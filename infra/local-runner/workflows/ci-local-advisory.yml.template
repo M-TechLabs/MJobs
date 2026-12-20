@@ -6,7 +6,8 @@ name: Local CPU runner advisory
 # NON-REQUIRED advisory workflow for the SELF-HOSTED runner. M-TechLabs/MJobs is a
 # PUBLIC repository, so this workflow is NEVER triggered by pull_request,
 # pull_request_target, workflow_call or any fork/PR-reachable event. It runs only on
-# merge_group (reviewed merge-queue commits), push to main (already-merged code) and
+# merge_group (merge-queue commits: the merged result of a PR that passed CI / required;
+# the ruleset requires no approving review), push to main (already-merged code) and
 # workflow_dispatch from main. Fork and pull_request jobs stay on GitHub-hosted
 # runners (CI / required is hosted ubuntu-24.04). No secret expressions, no
 # deployment targets, no cache, no artifacts consumed by privileged gates, and the
@@ -14,8 +15,9 @@ name: Local CPU runner advisory
 # CI / required, sibling gates, or any required-check aggregator.
 #
 # The allow-list in tools/ci/check_repository.py is a lint/reviewer aid, not a
-# runtime security boundary; fork-approval (all_external_contributors), CODEOWNERS
-# review of workflow changes and the operator rule are.
+# runtime security boundary; fork-approval (all_external_contributors), process-level
+# review of workflow changes (CODEOWNERS is advisory: code-owner review is not
+# required by the ruleset) and the operator rule are.
 on:
   push:
     branches: [main]

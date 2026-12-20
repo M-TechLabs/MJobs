@@ -52,7 +52,8 @@ FORK_GUARD = (
 # Local runner policy (public-repository threat model). This is a reviewed
 # lint/reviewer aid, not a runtime security control: workflow files in a PR are
 # PR-controlled code. GitHub's fork-approval setting (all_external_contributors),
-# the required review/CODEOWNERS path and the operator rule are the real boundary.
+# the process-level review of workflow changes and the operator rule are the real
+# boundary (the ruleset currently requires no approving or code-owner review).
 #
 # Because M-TechLabs/MJobs is a PUBLIC repository, a self-hosted runner label may
 # only appear in workflows whose EVERY trigger is merge_group, push to main or

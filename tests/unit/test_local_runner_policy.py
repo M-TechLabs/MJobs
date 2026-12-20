@@ -539,6 +539,27 @@ class LocalRunnerPolicyTests(unittest.TestCase):
         ):
             self.assertIn(phrase, readme)
 
+    def test_readme_states_actual_ruleset_facts_without_overclaiming(self):
+        readme = (ROOT / 'infra/local-runner/README.md').read_text(encoding='utf-8')
+        for phrase in (
+            'Live repository facts (verified 2026-12-20)',
+            'Merge queue is live, so `merge_group` is an active trigger',
+            'required_approving_review_count=0',
+            'require_code_owner_review=false',
+            'Activation gate',
+            'Residual risk',
+        ):
+            self.assertIn(phrase, readme)
+        for stale in (
+            'merge_group` is currently inert',
+            'merge queue is not enabled for this repository',
+            'ruleset still requires PR review',
+            'CODEOWNERS-protected',
+        ):
+            self.assertNotIn(stale, readme)
+        template = (ROOT / LOCAL_RUNNER_TEMPLATE).read_text(encoding='utf-8')
+        self.assertNotIn('reviewed merge-queue commits', template)
+
 
 if __name__ == '__main__':
     unittest.main()
