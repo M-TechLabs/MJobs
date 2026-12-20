@@ -182,6 +182,6 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: python -m tools.ci.changed_scope
       - name: Require sibling hosted gates (integration, Compose, dependencies, secret scan)
-        # Pull-request and merge-queue runs only; post-merge main gates are verified by the deployment gate.
+        # Pull-request and merge-queue runs only; post-merge main CI and security checks are verified by the deployment gate.
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --heavy "${{ steps.scope.outputs.heavy }}" --timeout-seconds 4200
