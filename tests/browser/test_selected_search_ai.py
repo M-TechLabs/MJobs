@@ -206,6 +206,9 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                     expect(grounded_history).to_contain_text('Input freshness cannot be verified')
                     grounded_history.get_by_text('Why this candidate was selected',exact=True).click()
                     expect(grounded_history).to_contain_text('Approved skill evidence baseline: 100')
+                    # Historical results use a stored baseline and explicitly mark
+                    # freshness unknown; the live candidate preview above separately
+                    # asserts skill coverage and the "not qualification" disclaimer.
                     expect(grounded_history).to_contain_text('ai_intensity: 5')
                     expect(grounded_history).to_contain_text('No verified posting quotes were recorded')
                     self.assertEqual(len(self.calls), 2)
