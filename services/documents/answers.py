@@ -207,6 +207,9 @@ _SEMANTIC_QUESTION_REWRITES = (
     # Expand one standard IT operations acronym; do not equate adjacent fields
     # such as service desk or service delivery with service management.
     (re.compile(r"\bitsm\b", re.IGNORECASE), "it service management"),
+    # Expand this specific business-software acronym without rewriting other
+    # uses of CRM, such as customer-response management.
+    (re.compile(r"\bcrm\b", re.IGNORECASE), "customer relationship management"),
     (re.compile(r"\b(what|which)\b", re.IGNORECASE), "which"),
     (re.compile(r"\bworked with\b", re.IGNORECASE), "used"),
     # "Tech stack" is a common shorthand for "technology stack". Keep this

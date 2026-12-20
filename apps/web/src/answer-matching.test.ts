@@ -120,6 +120,17 @@ describe('application answer question matching',()=>{
     }])).toMatchObject([{answer:{id:'itsm-tools'},match:{method:'CURATED_SEMANTIC',score:0.95}}]);
   });
 
+  it('labels the CRM acronym expansion as curated semantic and rejects a different expansion',()=>{
+    const query='What CRM systems have you used?';
+    const expanded='Which customer relationship management systems have you used?';
+    expect(matchAnswerQuestion(query,expanded)).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    expect(matchAnswerQuestion(query,'Which customer response management systems have you used?')).toBeNull();
+    expect(suggestAnswers(query,[{
+      id:'crm-tools',question:expanded,text:'Synthetic reviewed answer',
+      source:'Synthetic software inventory',confidence:93,verified:true,user_approved:true,
+    }],{minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.97})).toEqual([]);
+  });
+
   it('labels equivalent weekend availability wording and rejects weekday and legal near misses',()=>{
     expect(matchAnswerQuestion(
       'Are you available to work weekends?',

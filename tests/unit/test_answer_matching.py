@@ -162,6 +162,22 @@ class AnswerMatchingTests(unittest.TestCase):
 
         self.assertIsNone(result)
 
+    def test_crm_acronym_and_expansion_are_a_curated_ordinary_match(self):
+        result = self.matcher()(
+            "What CRM systems have you used?",
+            "Which customer relationship management systems have you used?",
+        )
+
+        self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
+
+    def test_crm_does_not_expand_to_a_different_phrase(self):
+        result = self.matcher()(
+            "What CRM systems have you used?",
+            "Which customer response management systems have you used?",
+        )
+
+        self.assertIsNone(result)
+
     def test_unrelated_near_miss_does_not_match(self):
         result = self.matcher()(
             "How many years of education?",

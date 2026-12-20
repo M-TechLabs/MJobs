@@ -45,6 +45,8 @@ const semanticQuestionKey = (value:string) => {
     .replace(/\bcloud providers\b/gi,'cloud platforms')
     // Expand only the standard ITSM acronym, not adjacent service-desk wording.
     .replace(/\bitsm\b/gi,'it service management')
+    // Expand this specific business-software acronym, not other CRM meanings.
+    .replace(/\bcrm\b/gi,'customer relationship management')
     .replace(/\b(what|which)\b/gi,'which')
     .replace(/\bworked with\b/gi,'used'));
 };
