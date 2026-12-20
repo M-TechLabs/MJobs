@@ -177,8 +177,10 @@ def _semantic_job_postings(content: str, page_url: str, origin: str) -> list[dic
             parent = node.parent
             nested = False
             while parent is not None and parent is not scope:
-                if (parent.has_attr("itemscope")
-                        and parent.get("itemtype") == "https://schema.org/JobPosting"):
+                # A property belongs to its nearest itemscope, regardless of
+                # entity type. Organization URLs/identifiers must not become
+                # job fields or make an otherwise unambiguous job look invalid.
+                if parent.has_attr("itemscope"):
                     nested = True
                     break
                 parent = parent.parent
@@ -402,7 +404,11 @@ class BrowserCollection:
                                                      timeout=launch_timeout)
                 try:
                     context = browser.new_context(
-                        service_workers="block", java_script_enabled=False,
+                        # Inline page code may render structured job data, but
+                        # every browser request still passes the one-document
+                        # route guard below. Service workers and all subresources
+                        # remain blocked; JavaScript does not grant network access.
+                        service_workers="block", java_script_enabled=True,
                     )
 
                     def record_route_failure(failure: SourceError):
@@ -542,6 +548,12 @@ class BrowserCollection:
                                 page_postings = _semantic_job_postings(
                                     content, page_url, self.origin,
                                 )
+                            if not page_postings:
+                                # With scripts disabled, a dynamic shell (or an
+                                # unsupported document) is not evidence of an
+                                # empty inventory. Never retire known jobs on
+                                # the strength of an uninterpreted page.
+                                raise SourceError("SOURCE_PAYLOAD_INVALID")
                             if len(page_postings) > _MAX_ITEMS_PER_PAGE:
                                 raise SourceError("BROWSER_ITEM_LIMIT")
                             for posting in page_postings:

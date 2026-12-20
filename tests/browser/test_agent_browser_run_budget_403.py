@@ -149,6 +149,17 @@ def build_microdata_posting_html(identifier, origin, *, title="Synthetic Microda
     </body></html>'''.encode("utf-8")
 
 
+def build_dynamic_jsonld_html(identifier, origin, *, title="Synthetic Dynamic Engineer"):
+    """Render bounded JSON-LD from inline page code without network access."""
+    posting = _posting(identifier, title).replace(ORIGIN, origin)
+    return ("<html><body><main id='jobs'></main><script>"
+            "const node=document.createElement('script');"
+            "node.type='application/ld+json';"
+            f"node.textContent={json.dumps(posting)};"
+            "document.querySelector('#jobs').append(node);"
+            "</script></body></html>").encode("utf-8")
+
+
 class LoopbackFixtureLifecycleTests(unittest.TestCase):
     class _Server:
         server_address = ("127.0.0.1", 12345)
@@ -597,7 +608,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         self.assertEqual(self.browser_context.next_locators[-1].count(), 0)
         self.assertEqual(self.browser_context.next_locators[-1].get_attribute_calls, 0)
         self.assertEqual(self.browser_context.context_options, {
-            "service_workers": "block", "java_script_enabled": False,
+            "service_workers": "block", "java_script_enabled": True,
         })
 
     def test_page_budget_exhaustion_is_durable_and_blocks_partial_import(self):
@@ -977,7 +988,6 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             redirect_target, redirect_target_origin = start_fixture_server(cleanup)
             primary["root"] = posting_html(
                 "fixture-live-success", primary_origin, include_pixel=True,
-                mutate_json_ld=True,
             )
             primary["next"] = posting_html("fixture-live-next", primary_origin)
 
@@ -1138,6 +1148,23 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             self.assertEqual(persisted_jobs[0]["attributes"]["provider"], "browser")
             self.assertEqual(persisted_jobs[0]["attributes"]["tenant"],
                              "fixture-rendered-microdata")
+
+            # Inline JavaScript may render the structured artifact. The page
+            # still receives only its single admitted document; no fetched
+            # assets, XHR, service worker or WebSocket is allowed.
+            dynamic_id = "fixture-dynamic-inline"
+            primary["root"] = build_dynamic_jsonld_html(dynamic_id, primary_origin)
+            operation_id, result = run_default_registry_case(
+                "fixture-dynamic-inline", primary_origin,
+                expected_count=1, expected_tail=dynamic_id,
+            )
+            self.assertEqual(result["status"], "COMPLETED", result)
+            operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+            self.assertEqual(operation["state"], "COMPLETED")
+            self.assertEqual(len(jobs), 3)
+            self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                             "SUCCESS_ARTIFACT_VERIFIED")
+            self.assertEqual(primary["requests"], {"/": 1})
         finally:
             cleanup.close()
 
