@@ -108,7 +108,7 @@
     },
     {
       "id": "MJ-PR-005",
-      "title": "Core Search Model: Domain Model â€” Core Concepts; Global Job Sources",
+      "title": "Core Search Model: Domain Model \u00e2\u20ac\u201d Core Concepts; Global Job Sources",
       "domain": "core_search_model",
       "requirements": [
         "MJ-REQ-015",
@@ -287,7 +287,7 @@
     },
     {
       "id": "MJ-PR-013",
-      "title": "Job Identity Dedupe: Deduplication â€” Strong Signals; Deduplication â€” Company Identity",
+      "title": "Job Identity Dedupe: Deduplication \u00e2\u20ac\u201d Strong Signals; Deduplication \u00e2\u20ac\u201d Company Identity",
       "domain": "job_identity_dedupe",
       "requirements": [
         "MJ-REQ-044",
@@ -410,7 +410,7 @@
       "status": "MERGED",
       "branch": "codex/mj-pr-017-company-ats-discovery",
       "draft_until_verified": true,
-      "notes": "GitHub reports MERGED. Exact head d93508f4da500e139c62eedc5171ff975ef70462 passed PR Verification run 36939463587 and push Verification run 36939459649; merge commit 5e66bfe7029698b590fb57987a7ac657a958b516. At that checkpoint MJ-REQ-058 and MJ-REQ-059 passed, while MJ-REQ-060 and MJ-REQ-061 were partial. Bounded #62 sitemap slice integrated locally on 2026-10-08 at d9f92cfdd9b9f5e1bc683004e2c713ac0a9c9d88; 49 focused discovery tests and connected synthetic browser proof PASS. That earlier sitemap slice left MJ-REQ-061 partial. Real-source, PostgreSQL and hosted verification were outside its local scope. Bounded #61 follow-up integrated locally on 2026-10-09: no-website discovery reuses a uniquely resolved company’s persisted verified/evidenced domain before optional search, preserves original evidence precedence, and leaves same-tier conflicts ambiguous. 42 focused integration tests and validators PASS; evidence docs/evidence/2026-10-09-official-domain-evidence-order.json. MJ-REQ-060 remains PARTIAL; hosted/PostgreSQL/live-employer checks NOT_RUN.\n\n2026-12-13: MJ-REQ-061 authored scope verified in protected PR #1385. Evidence docs/evidence/2026-12-13-mj-req-061-career-page-discovery.json. Other queue requirements retain their own status.",
+      "notes": "GitHub reports MERGED. Exact head d93508f4da500e139c62eedc5171ff975ef70462 passed PR Verification run 36939463587 and push Verification run 36939459649; merge commit 5e66bfe7029698b590fb57987a7ac657a958b516. At that checkpoint MJ-REQ-058 and MJ-REQ-059 passed, while MJ-REQ-060 and MJ-REQ-061 were partial. Bounded #62 sitemap slice integrated locally on 2026-10-08 at d9f92cfdd9b9f5e1bc683004e2c713ac0a9c9d88; 49 focused discovery tests and connected synthetic browser proof PASS. That earlier sitemap slice left MJ-REQ-061 partial. Real-source, PostgreSQL and hosted verification were outside its local scope. Bounded #61 follow-up integrated locally on 2026-10-09: no-website discovery reuses a uniquely resolved company\u2019s persisted verified/evidenced domain before optional search, preserves original evidence precedence, and leaves same-tier conflicts ambiguous. 42 focused integration tests and validators PASS; evidence docs/evidence/2026-10-09-official-domain-evidence-order.json. MJ-REQ-060 remains PARTIAL; hosted/PostgreSQL/live-employer checks NOT_RUN.\n\n2026-12-13: MJ-REQ-061 authored scope verified in protected PR #1385. Evidence docs/evidence/2026-12-13-mj-req-061-career-page-discovery.json. Other queue requirements retain their own status.",
       "pr_number": 444,
       "url": "https://github.com/MulattoTech/MJobs/pull/444",
       "head": "d93508f4da500e139c62eedc5171ff975ef70462",
@@ -2139,7 +2139,7 @@
     },
     {
       "id": "MJ-PR-047",
-      "title": "Orchestration Data Security: Security â€” Pii; Security â€” Web",
+      "title": "Orchestration Data Security: Security \u00e2\u20ac\u201d Pii; Security \u00e2\u20ac\u201d Web",
       "domain": "orchestration_data_security",
       "requirements": [
         "MJ-REQ-171",
@@ -2170,7 +2170,7 @@
     },
     {
       "id": "MJ-PR-048",
-      "title": "Orchestration Data Security: Security â€” Secret Management; Audit Log",
+      "title": "Orchestration Data Security: Security \u00e2\u20ac\u201d Secret Management; Audit Log",
       "domain": "orchestration_data_security",
       "requirements": [
         "MJ-REQ-175",
@@ -3312,7 +3312,7 @@
     },
     {
       "id": "MJ-PR-059",
-      "title": "Test Harness: Unit Tests â€” Company Resolution; Unit Tests â€” Ats Detection",
+      "title": "Test Harness: Unit Tests \u00e2\u20ac\u201d Company Resolution; Unit Tests \u00e2\u20ac\u201d Ats Detection",
       "domain": "test_harness",
       "requirements": [
         "MJ-REQ-216",
@@ -3332,7 +3332,7 @@
     },
     {
       "id": "MJ-PR-060",
-      "title": "Test Harness: Unit Tests â€” Application State; Application Idempotency Test",
+      "title": "Test Harness: Unit Tests \u00e2\u20ac\u201d Application State; Application Idempotency Test",
       "domain": "test_harness",
       "requirements": [
         "MJ-REQ-220",
@@ -3682,7 +3682,7 @@
           "At least three recent distinct source postings scoring in existing strong categories schedule sooner than the configured baseline.",
           "Six-month source history with no strong matches schedules less often.",
           "Insufficient evidence keeps the configured baseline.",
-          "Every interval is clamped to 300–604800 seconds; failures retain existing bounded retry behavior.",
+          "Every interval is clamped to 300\u2013604800 seconds; failures retain existing bounded retry behavior.",
           "Connected monitoring UI explains the learned interval and observed signal without claiming profile facts or changing the user-configured baseline."
         ],
         "status": "ACTIVE_IMPLEMENTATION",
@@ -5202,9 +5202,9 @@
           "issue_number": 294,
           "requirement_id": "MJ-REQ-293",
           "status": "VERIFIED_LOCAL_SLICE",
-          "scope": "The full Windows Python unit suite passed on protected 6663f046 after the credited fixture repairs. The recorded Windows/local result has zero failures, 60 skips and a separate scoped socket/DNS counter. The complete multi-source workflow, PostgreSQL/Redis integration, browser matrix, Compose persistence, operator checks and release remain open.",
+          "scope": "On tested source head 2d933329d70057c9fcc43e17e81668d6d2da4170, focused synthetic browser/application/scheduler/recovery scopes, frontend build/tests/lint, guarded PostgreSQL/Redis integration (25 tests, 64 subtests), and guarded Compose Redis/outbox recovery, restart, receipt, and public job/source-copy inventory (2 jobs, 4 source copies) passed. Full browser suite remains 511 passed/41 failed/20 skipped; isolated samples reproduced pre-existing stale test patch/expectation contracts on files identical to current origin/main. Two initial unit setup failures were fixed in test fixtures and the selectors pass 2/2; full unit suite not rerun. Full integration 5,351 tests not run and seven-domain local persistence remains NOT_RUN. MJ-REQ-293 remains PARTIAL pending resolution/review of broad local failures and remaining acceptance. Focused browser/application/scheduler/recovery matrix rerun on source head passed 16 tests and 2 subtests with zero skips.",
           "validation": [
-            "docs/evidence/2026-12-14-mj-req-293-protected-windows-unit.json"
+            "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
           ]
         },
         {
@@ -5214,6 +5214,15 @@
           "scope": "The first local Chromium shard on protected fd68c71 completed red. Two route-related tests had assumed preparation was available without a current resume preview. The repaired fixtures assert the ordinary tailoring default, explicitly opt out for these untailored route and capture workflows, and keep all route, cover-letter, privacy and duplicate controls. Both named regressions passed after the fixture-only repair. The second shard reached its time limit and the remaining two were not run. Three other first-shard failures and whole browser/release qualification remain open.",
           "validation": [
             "docs/evidence/2026-12-14-mj-req-293-fd68-local-browser-shard.json"
+          ]
+        },
+        {
+          "issue_number": 294,
+          "requirement_id": "MJ-REQ-293",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "On current head 2d933329d70057c9fcc43e17e81668d6d2da4170, the production web build and focused synthetic browser, full application journey, restart inventory, saved scheduling, company discovery, confirmation, scheduler/recovery and Compose contract tests passed. Frontend Vitest passed 2,521 cases and lint passed 446 files. The full browser suite is red (511 passed, 41 failed, 20 skipped; 146 subtests) and the full Windows unit suite is red (11,139 passed, 2 failed, 66 skipped, 2 xfailed; 10,179 subtests). The 5,351-test integration suite was collected but not run; focused local integration scopes passed. Guarded PostgreSQL/Redis integration and actual Compose persistence remain NOT_RUN because the fixture guard refused creation at its global active-fixture limit. MJ-REQ-293 remains PARTIAL.",
+          "validation": [
+            "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
           ]
         }
       ]
