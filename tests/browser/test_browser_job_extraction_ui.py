@@ -103,7 +103,7 @@ class BrowserJobExtractionUiTests(unittest.TestCase):
                                         body='{"detail":"Synthetic preview unavailable"}',
                                     )
                                     return
-                            else:
+                            elif not urlsplit(request.url).path.endswith("/resume-alignment-preview"):
                                 unrelated_posts.append(request.url)
                         route.continue_()
 

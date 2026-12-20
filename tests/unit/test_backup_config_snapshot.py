@@ -541,7 +541,11 @@ class BackupConfigurationSnapshotTests(unittest.TestCase):
             # The Windows initializer provisions empty Default\Network
             # directories; no session file may have been restored.
             self.assertEqual([path for path in recovered.rglob("*") if not path.is_dir()], [])
-            if os.name != "nt":
+            if os.name == "nt":
+                self.assertEqual([path.name for path in recovered.iterdir()], ["Default"])
+                self.assertEqual([path.name for path in (recovered / "Default").iterdir()], ["Network"])
+                self.assertEqual(list((recovered / "Default" / "Network").iterdir()), [])
+            else:
                 self.assertEqual(list(recovered.iterdir()), [])
             self.assertEqual((recovered_documents / application.name / selection.name).read_bytes(), original_selection)
 

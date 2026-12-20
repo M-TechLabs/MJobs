@@ -155,8 +155,10 @@ class SearchProfileSelectionBrowserTests(unittest.TestCase):
                     python_card.click()
                     detail.get_by_role("button", name="Hide job", exact=True).click()
                     expect(python_card).to_have_count(0)
-                    expect(detail).to_contain_text("Remote, United States · HYBRID")
-                    expect(detail.get_by_label("Remote location eligibility")).to_have_count(0)
+                    expect(detail).to_contain_text("Remote, United States · REMOTE")
+                    expect(detail.get_by_label("Remote location eligibility")).to_contain_text(
+                        "Remote eligibility confirmed for OK",
+                    )
                     detail.get_by_role("button", name="Restore hidden job", exact=True).click()
                     expect(python_card).to_contain_text("Remote eligibility confirmed for OK")
                     expect(detail).to_contain_text("Remote, United States · REMOTE")

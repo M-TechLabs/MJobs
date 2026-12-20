@@ -61,6 +61,7 @@ class LinkedInProfileImportConnectedBrowserTests(unittest.TestCase):
             with patch.dict(os.environ, {"MJOBS_DATABASE_URL": database_url}):
                 command.upgrade(migration_config, CONTACTS_REVISION)
                 command.upgrade(migration_config, LINKEDIN_IMPORT_REVISION)
+                command.upgrade(migration_config, "heads")
 
             store = Store(database_url)
             cleanup.callback(store.engine.dispose)

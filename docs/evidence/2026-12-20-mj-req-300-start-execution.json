@@ -112,5 +112,34 @@
       "progress_dashboard_check": "PASS",
       "diff_check": "PASS"
     }
+  },
+  "post_1860_revalidation": {
+    "recorded_at_utc": "2026-12-20T15:10:36Z",
+    "pre_merge_branch_head": "3d8103e8ed991843117a9583c47d0a2238eee16d",
+    "integrated_origin_main_revision": "8ac68481ebec17702281e88f82caed70946de3d2",
+    "scope": "Reran the #301 focused journey after merging #1860/current main, retaining main #294/MJ-REQ-293 matrix, index, queue, journal, and generated dashboard records.",
+    "command": "$env:MJOBS_RUN_ENCRYPTED_MOCK_JOURNEY_295='1'; H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -ra --tb=short -o faulthandler_timeout=50 --junitxml=$env:TEMP\\mj-req-300-after-1860-junit.xml tests/integration/test_mock_fixture_context_boundary_295.py tests/integration/test_mock_browser_profile_refusal_172.py tests/integration/test_product_outcome_sustain_300.py tests/integration/test_source_ats_failure_continuity.py tests/browser/test_full_application_e2e_encrypted_session_295.py",
+    "result": "PASS: 16 passed, 8 subtests passed, 0 failed, 0 skipped in 35.84 seconds.",
+    "junit_sha256": "c9eef59d34928d7c63d4d98167a19be921fddf5418ccbbedbaed83ec14fc9c86",
+    "source_sha256": {
+      "tests/integration/test_mock_fixture_context_boundary_295.py": "45148778cad8438c1a9633cd435ad22ba3af7b3e8d75631e571be5dd5985ee68",
+      "tests/integration/test_mock_browser_profile_refusal_172.py": "4a3d309b0ebf7b0912dda66af910dd8db08ddc67f92e69d16d6e60516b6251a4",
+      "tests/integration/test_product_outcome_sustain_300.py": "9782550d8cc5a543201fd62f7f23d9be00ab0f39ddd23231296d921e5198f88b",
+      "tests/integration/test_source_ats_failure_continuity.py": "280aa4d4ecbbefb5dcef67b0bd5ec8efd878ee3a0ed6ed19f6dada1a2a46fdb2",
+      "tests/browser/test_full_application_e2e_encrypted_session_295.py": "20ed3093b1068c01c39cb24a68a3705e55a30f901ad9cd71a9db5d84e3a3eba8",
+      "services/applications/mock_adapter.py": "de53916d4eeebf4efd87affebb169531c968166332733261dd58af80c2f11d72",
+      "services/applications/browser_profiles.py": "fb8ea3725a05e5a337a102115e6297fc2c9143f45164dd7ec2f73226b4ea5510",
+      "workers/tasks.py": "ac0e25d974fad0d4ff904fd5d1c6dae1d96873bbd9a622d79064c6ec4da55da7",
+      "services/company_discovery/monitoring.py": "5fc0d2ac83ca8369ac3eff78261f0efff3ac49ea2d165386761340d97d06d79d",
+      "services/company_discovery/verified_route_intents.py": "2902e06aa1ac29500115821071ad8d8256ef3ed7aa07322a8f36c4f4cdfc1cef",
+      "apps/web/src/main.tsx": "9ae45501b877f87324b81fd86b1d3a5b51c67c3ca46a663998813551f2333d02"
+    },
+    "web_build": "PASS: npm --prefix apps/web run build after integrating #1860.",
+    "validators": {
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "PASS after refresh",
+      "diff_check": "PASS"
+    }
   }
 }

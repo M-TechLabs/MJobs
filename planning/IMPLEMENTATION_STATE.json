@@ -11,8 +11,8 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261220-mj-req-300-main-1836-revalidation",
-  "current_objective": "Complete PR #1857 synchronization against main 4e6eae5 and submit the refreshed exact head for audit review.",
+  "current_milestone": "20261220-mj-req-300-main-1860-revalidation",
+  "current_objective": "Complete PR #1857 synchronization after merged #1860 and re-submit the refreshed exact head for audit review.",
   "status": "PARTIAL",
   "current_task": {
     "status": "PROTECTED_INTEGRATION_PENDING",
@@ -3962,6 +3962,61 @@
       "timestamp": "2026-12-20T13:15:35Z"
     },
     {
+      "milestone_id": "20261220-mj-req-293-local-dod-pass",
+      "timestamp": "2026-12-20T13:16:56Z",
+      "current_phase": "LOCAL_DOD_PASS_WITH_BROAD_SUITE_LIMITS",
+      "requirements": [
+        "MJ-REQ-293"
+      ],
+      "acceptance": "PASS for #294 locally buildable/testable DoD under Dylan 2026-12-20, not full-suite acceptance. The executable tree is identical to post-rebase tested source 517e0b924a355062b188a0cfe40fb7c1ef9177e2. Latest full browser: 547 passed/5 failed/20 skipped/146 subtests; four manual-auth/profile host failures on unchanged files vs origin/main (BROWSER_PROFILE_METADATA_UNAVAILABLE/UNSAFE), plus one isolated-passing browser-close response-disposal flake. Guarded PostgreSQL/Redis: 25 passed + 64 subtests. Guarded Compose: Redis outage discovery persistence, outbox/worker recovery, all 10 services healthy after restart, application/operation/receipt and public inventory survival. Post-rebase exact tree: 635 contract tests + 116 subtests, frontend 2,522, nine repaired browser selectors pass. Full unit latest before test setup fixes: 11,139 passed/2 failed/66 skipped/10,179 subtests; corrected two selectors passed 2/2. Full integration (5,351) and seven-domain persistence NOT_RUN. Live/operator/release observations remain coordinator verification.md.",
+      "source_commit": "9ebf76163921507c1c2b395cc5292bb03d116d75",
+      "evidence_paths": [
+        "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
+      ],
+      "completed_steps": [
+        "Merged origin/main into the original PR history and replayed author changes without force-push; executable files match the post-rebase tested tree.",
+        "Adapter and Compose/acceptance contracts: 635 tests + 116 subtests pass.",
+        "Frontend: 2,522 tests; lint 446 files; production build pass.",
+        "Nine repaired browser selectors pass post-rebase.",
+        "Guarded PostgreSQL/Redis: 25 tests + 64 subtests; fixture disposed.",
+        "Guarded Compose recovery passes Redis outage/outbox/worker recovery, ten-service restart health, application/receipt and inventory survival; fixture disposed."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
+      ],
+      "tests_completed": [
+        "Post-merge exact executable tree: 635 contracts/116 subtests; frontend 2,522; nine repaired browser selectors; repository catalogue/progress/dashboard/provenance/diff checks. Guarded PostgreSQL/Redis 25+64 and Compose recovery have executed evidence on byte-identical code/tests.",
+        "Post-latest-main merge: browser bulk/selected-search 2 passed; corrected unit selectors 2 passed; web build passed; frontend Vitest 2,538 passed; lint 448 files passed.",
+        "Guarded PostgreSQL route-save integration file: 51 passed, 29 subtests, 0 failures; fixture disposed. New tests cover source-route-before-match lock order and no-match ineligible behavior.",
+        "Catalogue, progress journal, dashboard, commit provenance and diff checks passed."
+      ],
+      "tests_remaining": [
+        "Full browser matrix not green: 547 passed/5 failed/20 skipped/146 subtests; four manual-auth/profile host cases fail BROWSER_PROFILE_METADATA_UNAVAILABLE or BROWSER_PROFILE_UNSAFE; fifth browser-close response-disposal failure passes isolated.",
+        "Full unit suite not rerun after two setup corrections passed 2/2; previous result 11,139 passed/2 failed/66 skipped/10,179 subtests.",
+        "Full integration (5,351 collected) and seven-domain persistence NOT_RUN; live-only observations stay in coordinator verification.md."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Local #294 PASS covers named executed acceptance scopes only; not a full browser/unit/integration-suite PASS.",
+        "Four unchanged manual-auth/profile cases remain blocked on Windows; no real sign-in or profile data was inspected.",
+        "Fifth browser failure is an isolated-passing Playwright response-disposal flake.",
+        "Full integration and seven-domain persistence remain NOT_RUN.",
+        "Live installed deployment, continuous-operation, HAR, authenticated Cloudflare Access, production and live provider observations remain coordinator-maintained verification.md items.",
+        "Full browser and unit suites were not rerun after latest origin/main merge; earlier red counts are retained as prior evidence, not current-head PASS/FAIL claims.",
+        "Full integration (5,351 collected) and seven-domain persistence remain NOT_RUN."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "9ebf76163921507c1c2b395cc5292bb03d116d75",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
+      }
+    },
+    {
       "milestone_id": "20261220-mj-req-300-main-1836-revalidation",
       "current_phase": "MJ-REQ-300 revalidated after integrating current main and PR #1836",
       "completed_steps": [
@@ -4001,11 +4056,55 @@
         "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
       },
       "timestamp": "2026-12-20T14:14:32Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-main-1860-revalidation",
+      "current_phase": "MJ-REQ-300 revalidated after main/#1860 synchronization",
+      "completed_steps": [
+        "Merged origin/main at 8ac68481ebec17702281e88f82caed70946de3d2 into MulattoTech/finish-301-impl.",
+        "Preserved the #301/#300/#298 records and merged #294/MJ-REQ-293 planning, index, queue, and dashboard updates.",
+        "Rebuilt the web application and reran the focused MJ-REQ-300 synthetic journey on the merged worktree.",
+        "Revalidated catalogue, progress journal, refreshed dashboard, and diff integrity."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "planning/PR_QUEUE.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      ],
+      "tests_completed": [
+        "npm --prefix apps/web run build after #1860 — PASS.",
+        "Focused MJ-REQ-300 journey after main sync — 16 passed, 8 subtests passed, 0 failures, 0 skips; JUnit SHA-256 c9eef59d34928d7c63d4d98167a19be921fddf5418ccbbedbaed83ec14fc9c86.",
+        "tools.verification.catalogue — PASS.",
+        "tools.verification.progress validate — PASS.",
+        "tools.verification.progress_dashboard --check — PASS after refresh.",
+        "git diff --check — PASS."
+      ],
+      "tests_remaining": [
+        "Hosted checks and fresh exact-head audit re-review remain pending. Persistent-profile readmission/recovery, Compose/deployment, hosted acceptance and live-provider observations remain coordinator-owned non-blocking verification.md items."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Full-product release readiness remains separate from MJ-REQ-300 acceptance.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "3d8103e8ed991843117a9583c47d0a2238eee16d",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T15:10:36Z"
     }
   ],
-  "current_phase": "MJ-REQ-300 revalidated after integrating current main and PR #1836",
+  "current_phase": "MJ-REQ-300 revalidated after main/#1860 synchronization",
   "last_safe_checkpoint": {
-    "git_commit": "4f99d9f0c19f8729388c1313d3982a5c1f627854",
+    "git_commit": "3d8103e8ed991843117a9583c47d0a2238eee16d",
     "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
   },
   "live_integrations_tested": [
@@ -6175,7 +6274,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-20T14:14:32Z",
+  "updated_at": "2026-12-20T15:10:36Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [

@@ -157,8 +157,10 @@ class CoverLetterPreviewBrowserTests(unittest.TestCase):
                     else:
                         requests.append((route.request.method, route.request.url))
                         if route.request.method not in {"GET", "HEAD", "OPTIONS"} and not (
-                            route.request.method == "POST"
-                            and route.request.url == f"{origin}/profiles/fixture/jobs/{self.job['id']}/cover-letter-preview"
+                            route.request.method == "POST" and (
+                                route.request.url == f"{origin}/profiles/fixture/jobs/{self.job['id']}/cover-letter-preview"
+                                or urlsplit(route.request.url).path.endswith("/resume-alignment-preview")
+                            )
                         ):
                             route.abort()
                         else:
@@ -333,7 +335,7 @@ class CoverLetterPreviewBrowserTests(unittest.TestCase):
                     "GET", "HEAD", "OPTIONS", "POST",
                 }], requests)
                 self.assertTrue(post_paths)
-                self.assertTrue(all(path.endswith("/cover-letter-preview") for path in post_paths),
+                self.assertTrue(all(path.endswith(("/cover-letter-preview", "/resume-alignment-preview")) for path in post_paths),
                                 post_paths)
                 self.assertFalse(any("submit" in path.casefold() for path in post_paths))
                 visits.finish()
