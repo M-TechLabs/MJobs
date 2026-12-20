@@ -25,7 +25,7 @@ import { JobsManualCollection, type JobsCollectionReceipt } from './jobs-manual-
 import { DiceSearchPreview } from './dice-search-preview';
 import { SearchHistoryPanel } from './search-history-panel';
 import { SavedSearchJobsEmptyState, type SearchReceiptLookup } from './saved-search-jobs-empty-state';
-import { DashboardMetricsView } from './dashboard-metrics';
+import { DashboardOverview } from './dashboard-overview';
 import { RecentlyViewedPanel } from './recently-viewed-panel';
 import { recentlyViewedClient } from './recently-viewed-client';
 import { SourceCandidateReviewPanel } from './source-candidate-review-panel';
@@ -2472,13 +2472,15 @@ function App() {
     ?searchReceiptLookupState.lookup:{status:'loading'};
   const reopenedSearchReceipt=historyReopen?.profileId===profileId&&historyReopen.searchId===selectedSearchProfileId
     ?currentSearchReceiptLookup:null;
+  const currentReviewQueueCount=selectApplicationReviewItems(reviewQueueApplications,profileId,operationMode).length;
+  const activeProfileName=profiles.find(profile=>profile.id===profileId)?.name||'';
   return <div className="layout" data-operation-mode={operationMode||'LOADING'}>
     <a className="skip-link" href="#main-content">Skip to main content</a>
     <MainNavigation
       tab={tab}
       jobsCount={jobs.length}
       applicationsCount={apps.length}
-      reviewQueueCount={selectApplicationReviewItems(reviewQueueApplications,profileId,operationMode).length}
+      reviewQueueCount={currentReviewQueueCount}
       servicesStatus={ready?.status||'checking'}
       onNavigate={(next,anchor)=>{pendingNavigationAnchor.current=anchor||'';setTab(next);}}
     />
@@ -2513,13 +2515,25 @@ function App() {
           });
         }}
       />
-      <div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>
+      {contentTab!=='Dashboard'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
       {error&&<div role="alert" className="alert"><strong>Action needs attention</strong><p>{error}</p></div>}
       {notice&&<div role="status" className="notice">{notice}</div>}
       {profileId&&opsProfileId===profileId&&<OperationNotifications key={`activity:${profileId}`} profileId={profileId} enabled={notificationsEnabled} operations={ops} loadError={notificationReadError}/>}
       {profileId&&desktopNotificationSnapshot?.profileId===profileId&&<DesktopNotifications key={`desktop:${profileId}`} profileId={profileId} enabled={notificationsEnabled} operations={desktopNotificationSnapshot.operations} loadError={notificationReadError}/>}
       {busy&&<div role="status" className="notice">{busy}… {activeOp&&<button className="quiet" onClick={()=>void api('/operations/'+activeOp+'/cancel',{method:'POST'}).then(()=>setNotice('Cancellation requested.')).catch(e=>setError(String(e)))}>Cancel operation</button>}</div>}
-      {contentTab==='Dashboard'&&<div id="dashboard"><DashboardMetricsView profileId={profileId}/></div>}
+      {contentTab==='Dashboard'&&<div id="dashboard"><DashboardOverview
+        profileId={profileId}
+        profileName={activeProfileName}
+        jobs={jobs}
+        applicationsCount={apps.length}
+        reviewQueueCount={currentReviewQueueCount}
+        sources={sources}
+        onOpenJobs={()=>setTab('Jobs')}
+        onOpenJob={jobId=>{setTab('Jobs');void showJob(jobId).catch(e=>setError(String(e)));}}
+        onOpenReviewQueue={()=>setTab('Review Queue')}
+        onOpenSources={()=>setTab('Sources')}
+        onOpenProfile={()=>setTab('Profile')}
+      /></div>}
       {contentTab==='Review Queue'&&<>
         <ApplicationReviewQueue applications={reviewQueueApplications} profileId={profileId} operationMode={operationMode} loading={reviewQueueLoading} loadError={reviewQueueLoadError} onReview={applicationId=>void showApp(applicationId).catch(e=>setError(String(e)))}/>
         {profileId&&<DailyReviewInboxConnected profileId={profileId}/>}
