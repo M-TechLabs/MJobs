@@ -17,6 +17,13 @@ const ok = f => evaluate(f).eligible;
 
 test('allows an owner documentation PR only after every listed exact-head check', () => assert.equal(ok(fixture()), true));
 test('rejects a fork even with green checks', () => {const f=fixture();f.pr.head.repo.full_name='attacker/MJobs';assert.equal(ok(f),false);});
+test('rejects the former repository slug even with green checks', async () => {
+  const f = fixture();
+  f.pr.head.repo.full_name = 'MulattoTech/MJobs';
+  f.pr.base.repo.full_name = 'MulattoTech/MJobs';
+  assert.equal(ok(f), false);
+  await assert.rejects(run({github: {}, context: {...context(), repo: {owner: 'MulattoTech', repo: 'MJobs'}}, core: core()}), /Trusted main context required/);
+});
 test('rejects unknown author', () => {const f=fixture();f.pr.user.login='other';assert.equal(ok(f),false);});
 test('rejects draft and closed PRs', () => {for(const key of ['draft','state']){const f=fixture();f.pr[key]=key==='draft'?true:'closed';assert.equal(ok(f),false);}});
 test('rejects missing checks', () => {const f=fixture();f.checks.pop();assert.equal(ok(f),false);});

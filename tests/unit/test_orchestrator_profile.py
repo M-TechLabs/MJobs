@@ -45,7 +45,7 @@ def test_native_pages_are_filtered_to_mjobs_and_counted_once(tmp_path):
     config, data, identity = make_profile(tmp_path)
     with sqlite3.connect(data / "ao.db") as db:
         db.executemany("INSERT INTO projects VALUES (?,?,?)", [
-            ("mjobs", "git@github.com:MulattoTech/MJobs.git", None),
+            ("mjobs", "git@github.com:M-TechLabs/MJobs.git", None),
             ("another", "https://github.com/other/MJobs.git", None),
             ("archived", "https://github.com/MulattoTech/MJobs.git", "2026-12-01"),
         ])
@@ -76,7 +76,7 @@ def test_native_pages_are_filtered_to_mjobs_and_counted_once(tmp_path):
 def test_duplicate_pages_are_partial_and_foreign_session_identity_is_rejected(tmp_path):
     config, data, identity = make_profile(tmp_path)
     with sqlite3.connect(data / "ao.db") as db:
-        db.execute("INSERT INTO projects VALUES (?,?,?)", ("mjobs", "https://github.com/MulattoTech/MJobs", None))
+        db.execute("INSERT INTO projects VALUES (?,?,?)", ("mjobs", "https://github.com/M-TechLabs/MJobs", None))
     original = (data / "ao.db").read_bytes()
     foreign = False
 

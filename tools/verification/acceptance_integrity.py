@@ -17,6 +17,8 @@ import re
 import subprocess
 import time
 
+from tools.verification.repository_provenance import GITHUB_PROVENANCE_ROOTS
+
 REPOSITORY = "M-TechLabs/MJobs"
 PROJECT_QUERY = '''query($endCursor:String){user(login:"MulattoTech"){
 projectV2(number:1){items(first:100,after:$endCursor){totalCount
@@ -27,7 +29,8 @@ repository{nameWithOwner}}} fieldValues(first:100){nodes{
 } pageInfo{hasNextPage}}}}}}}'''
 SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
 TEST_PATH = re.compile(r"\btests/[\w./-]+\.py(?:\:[\w:.[\]-]+)?")
-PUBLIC_URL = re.compile(r"https://github\.com/M-TechLabs/MJobs/(?:actions/[^\s\"<>]+|pull/\d+)")
+PROVENANCE_ROOT_RE = "|".join(map(re.escape, GITHUB_PROVENANCE_ROOTS))
+PUBLIC_URL = re.compile(rf"(?:{PROVENANCE_ROOT_RE})(?:actions/[^\s\"<>]+|pull/\d+)")
 REQUIREMENT = re.compile(r"\bMJ-(?:REQ|REF)-\d+(?:\.[A-Z]\d+)?\b")
 
 

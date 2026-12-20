@@ -5,9 +5,9 @@
   "issues_complete": true,
   "owners_complete": true,
   "project_items": [
-    {"issue_number": 10, "repository": "MulattoTech/MJobs", "status": "Ready", "priority": "P0", "area": "data", "category": "feature", "parent_issue": null},
-    {"issue_number": 12, "repository": "MulattoTech/MJobs", "status": "Ready", "priority": "P1", "area": "matching", "category": "feature", "parent_issue": null},
-    {"issue_number": 13, "repository": "MulattoTech/MJobs", "status": "Ready", "priority": "P0", "area": "security", "category": "feature", "parent_issue": null}
+    {"issue_number": 10, "repository": "M-TechLabs/MJobs", "status": "Ready", "priority": "P0", "area": "data", "category": "feature", "parent_issue": null},
+    {"issue_number": 12, "repository": "M-TechLabs/MJobs", "status": "Ready", "priority": "P1", "area": "matching", "category": "feature", "parent_issue": null},
+    {"issue_number": 13, "repository": "M-TechLabs/MJobs", "status": "Ready", "priority": "P0", "area": "security", "category": "feature", "parent_issue": null}
   ],
   "issues": [
     {"number": 10, "state": "open", "title": "Synthetic P0 data repair", "labels": ["priority:P0"], "blocked_by": [], "sub_issues": [], "hierarchy_complete": true},

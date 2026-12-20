@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import unittest
 
-from tools.verification.talenthop_catalog import validate_catalog
+from tools.verification.talenthop_catalog import _valid_delivery_reference, validate_catalog
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -17,6 +17,20 @@ class TalentHopCatalogTests(unittest.TestCase):
         before = [path.read_bytes() for path in paths]
         self.assertEqual(validate_catalog(self.data, ROOT), [])
         self.assertEqual(before, [path.read_bytes() for path in paths])
+
+    def test_repository_provenance_accepts_only_current_and_historical_mjobs(self):
+        for slug, accepted in (
+            ("MulattoTech/MJobs", True),
+            ("M-TechLabs/MJobs", True),
+            ("Unrelated/MJobs", False),
+        ):
+            with self.subTest(slug=slug):
+                data = copy.deepcopy(self.data)
+                data["repository"] = slug
+                self.assertEqual("CATALOG_PROVENANCE_INVALID" not in validate_catalog(data, ROOT), accepted)
+                self.assertEqual(
+                    _valid_delivery_reference(f"https://github.com/{slug}/actions/runs/123", ROOT), accepted,
+                )
 
     def test_closed_issue_does_not_establish_delivery_evidence(self):
         for state in ("VERIFIED IN TEST", "MERGED", "DEPLOYED", "ACCEPTED"):

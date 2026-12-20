@@ -32,7 +32,7 @@ from tools.verification.dependency_admission_runtime import (
 def config():
     return {
         "schema_version": 1,
-        "project": "MulattoTech/MJobs",
+        "project": "M-TechLabs/MJobs",
         "repo_id": "id:repo_mjobs_123456",
         "run_id": "run_123456",
         "item_number": 59,
@@ -324,7 +324,7 @@ def init_mjobs_repo(path: Path):
     path.mkdir(parents=True)
     subprocess.run(["git", "init", str(path)], check=True, capture_output=True)
     subprocess.run(["git", "-C", str(path), "remote", "add", "origin",
-                    "https://github.com/MulattoTech/MJobs.git"], check=True, capture_output=True)
+                    "https://github.com/M-TechLabs/MJobs.git"], check=True, capture_output=True)
     (path / "README.md").write_text("fixture\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(path), "add", "README.md"], check=True, capture_output=True)
     env = dict(os.environ, GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
