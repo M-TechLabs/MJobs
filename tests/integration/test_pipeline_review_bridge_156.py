@@ -119,4 +119,3 @@ class PipelineReviewTests(unittest.TestCase):
             "preview_fingerprint": result.json()["ai_preview"]["fingerprint"]})
         self.assertEqual(denied.status_code, 409, denied.text)
         self.assertEqual(self.calls, [])
-
