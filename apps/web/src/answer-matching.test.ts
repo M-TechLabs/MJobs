@@ -131,6 +131,32 @@ describe('application answer question matching',()=>{
     }],{minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.97})).toEqual([]);
   });
 
+  it('matches held job-title wording with positions but keeps desired roles separate',()=>{
+    expect(matchAnswerQuestion(
+      'Which job titles have you held?',
+      'Which positions have you held?',
+    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    expect(matchAnswerQuestion(
+      'What job title do you currently have?',
+      'What position do you currently have?',
+    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    expect(matchAnswerQuestion(
+      'Which job titles are you targeting?',
+      'Which positions have you held?',
+    )).toBeNull();
+  });
+
+  it('matches completed bachelors-degree phrasing but excludes in-progress study',()=>{
+    expect(matchAnswerQuestion(
+      "Have you completed your bachelor's degree?",
+      "Have you earned a bachelor's degree?",
+    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    expect(matchAnswerQuestion(
+      "Have you completed your bachelor's degree?",
+      "Are you currently pursuing a bachelor's degree?",
+    )).toBeNull();
+  });
+
   it('labels equivalent weekend availability wording and rejects weekday and legal near misses',()=>{
     expect(matchAnswerQuestion(
       'Are you available to work weekends?',

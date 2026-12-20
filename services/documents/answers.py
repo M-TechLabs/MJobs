@@ -210,6 +210,14 @@ _SEMANTIC_QUESTION_REWRITES = (
     # Expand this specific business-software acronym without rewriting other
     # uses of CRM, such as customer-response management.
     (re.compile(r"\bcrm\b", re.IGNORECASE), "customer relationship management"),
+    # Normalize the role label while preserving surrounding tense and intent;
+    # current, targeted, and desired roles remain distinguishable by their words.
+    (re.compile(r"\bjob titles\b", re.IGNORECASE), "positions"),
+    (re.compile(r"\bjob title\b", re.IGNORECASE), "position"),
+    # These whole degree-question forms ask whether the same credential was
+    # completed. Pursuing or studying toward it is deliberately not equivalent.
+    (re.compile(r"\bhave you (?:earned|completed) (?:a|your) bachelor(?:'|\s)?s degree\b",
+                re.IGNORECASE), "have you earned a bachelors degree"),
     (re.compile(r"\b(what|which)\b", re.IGNORECASE), "which"),
     (re.compile(r"\bworked with\b", re.IGNORECASE), "used"),
     # "Tech stack" is a common shorthand for "technology stack". Keep this

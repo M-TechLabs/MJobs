@@ -47,6 +47,13 @@ const semanticQuestionKey = (value:string) => {
     .replace(/\bitsm\b/gi,'it service management')
     // Expand this specific business-software acronym, not other CRM meanings.
     .replace(/\bcrm\b/gi,'customer relationship management')
+    // Keep current, targeted, and desired role wording distinct by normalizing
+    // the job-title synonym only within the role phrase.
+    .replace(/\bjob titles\b/gi,'positions')
+    .replace(/\bjob title\b/gi,'position')
+    // These full question forms ask about a completed bachelor's credential;
+    // studying toward it remains a different answer.
+    .replace(/\bhave you (?:earned|completed) (?:a|your) bachelor(?:'|\s)?s degree\b/gi,'have you earned a bachelors degree')
     .replace(/\b(what|which)\b/gi,'which')
     .replace(/\bworked with\b/gi,'used'));
 };

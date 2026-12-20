@@ -178,6 +178,40 @@ class AnswerMatchingTests(unittest.TestCase):
 
         self.assertIsNone(result)
 
+    def test_held_job_title_and_position_wording_are_curated_equivalents(self):
+        for question, saved_question in (
+            ("Which job titles have you held?", "Which positions have you held?"),
+            ("What job title do you currently have?", "What position do you currently have?"),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self.matcher()(question, saved_question), {
+                    "method": "CURATED_SEMANTIC", "score": 0.95,
+                })
+
+    def test_job_title_equivalence_does_not_match_a_desired_position(self):
+        result = self.matcher()(
+            "Which job titles are you targeting?",
+            "Which positions have you held?",
+        )
+
+        self.assertIsNone(result)
+
+    def test_completed_bachelors_degree_wording_is_a_curated_equivalent(self):
+        result = self.matcher()(
+            "Have you completed your bachelor's degree?",
+            "Have you earned a bachelor's degree?",
+        )
+
+        self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
+
+    def test_bachelors_degree_equivalence_does_not_include_in_progress_study(self):
+        result = self.matcher()(
+            "Have you completed your bachelor's degree?",
+            "Are you currently pursuing a bachelor's degree?",
+        )
+
+        self.assertIsNone(result)
+
     def test_unrelated_near_miss_does_not_match(self):
         result = self.matcher()(
             "How many years of education?",
