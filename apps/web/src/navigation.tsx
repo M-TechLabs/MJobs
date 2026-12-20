@@ -237,6 +237,7 @@ type MainNavigationProps = {
   jobsCount: number;
   applicationsCount: number;
   reviewQueueCount: number;
+  servicesStatus?: string;
   onNavigate: (tab: Tab, anchor?: string) => void;
 };
 
@@ -245,6 +246,7 @@ export function MainNavigation({
   jobsCount,
   applicationsCount,
   reviewQueueCount,
+  servicesStatus='checking',
   onNavigate,
 }: MainNavigationProps) {
   const workspaceTools = React.useRef<HTMLDetailsElement>(null);
@@ -288,7 +290,7 @@ export function MainNavigation({
       <summary>Workspace</summary><nav aria-label="Workspace">{WORKSPACE_TABS.map(renderTab)}</nav>
     </details>
     <div className="side-note">
-      <span className="status good"><Icon name="service" size={14}/> Local services</span>
+      <span className={`status ${servicesStatus==='ready'?'good':'warn'}`} role="status"><Icon name="service" size={14}/> {servicesStatus==='ready'?'Local services ready':servicesStatus==='degraded'?'Local services degraded':servicesStatus==='unavailable'?'Local services unavailable':'Local services checking'}</span>
       <p>Manual review only<br/>External submission OFF</p>
     </div>
   </aside>}

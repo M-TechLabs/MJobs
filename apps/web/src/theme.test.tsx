@@ -1,7 +1,8 @@
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {describe, expect, it} from 'vitest';
-import {readThemePreference, resolveTheme, saveThemePreference, ThemeControl} from './theme';
+import {readThemePreference, resolveTheme, saveThemePreference, ResponsiveThemeControl, ThemeControl} from './theme';
+import {JSDOM} from 'jsdom';
 
 describe('workspace appearance', () => {
   it('follows the system until a valid explicit preference is saved', () => {
@@ -33,5 +34,23 @@ describe('workspace appearance', () => {
     expect(html).toContain('Dark');
     expect(html).toContain('for="workspace-theme"');
     expect(html).toContain('<select id="workspace-theme"');
+  });
+
+  it('renders one Appearance select and one matching label in the responsive shell control', () => {
+    const document=new JSDOM(renderToStaticMarkup(<ResponsiveThemeControl servicesStatus="ready"/>)).window.document;
+    const selects=document.querySelectorAll('select#workspace-theme');
+    const labels=document.querySelectorAll('label[for="workspace-theme"]');
+    expect(selects).toHaveLength(1);
+    expect(labels).toHaveLength(1);
+    expect(labels[0].textContent).toBe('Appearance');
+    expect(document.querySelector('.mobile-service-state')?.textContent).toContain('Local services ready');
+  });
+
+  it('marks degraded local services as a warning with truthful status text', () => {
+    const document=new JSDOM(renderToStaticMarkup(<ResponsiveThemeControl servicesStatus="degraded"/>)).window.document;
+    const state=document.querySelector('.mobile-service-state');
+    expect(state?.textContent).toBe('Local services degraded');
+    expect(state?.classList.contains('warn')).toBe(true);
+    expect(state?.classList.contains('good')).toBe(false);
   });
 });

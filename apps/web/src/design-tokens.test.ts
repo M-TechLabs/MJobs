@@ -35,6 +35,11 @@ describe('Career Ledger design tokens', () => {
     expect(css).toMatch(/--radius-control:\s*6px/);
     expect(css).toMatch(/--radius-row:\s*4px/);
     expect(css).toMatch(/--radius-group:\s*4px/);
+    expect(css).toMatch(/--layout-rail:\s*248px/);
+    expect(css).toMatch(/--layout-rail-compact:\s*224px/);
+    expect(css).toMatch(/--layout-content:\s*1380px/);
+    expect(css).toContain('width:var(--layout-rail);flex:0 0 var(--layout-rail)');
+    expect(css).toContain('max-width:var(--layout-content)');
   });
   it('keeps form control sizing scoped and preserves text-area and comparison text sizes', () => {
     expect(css).toContain('input[type="checkbox"],input[type="radio"]');
@@ -44,6 +49,12 @@ describe('Career Ledger design tokens', () => {
     expect(css).toMatch(/\.resume-comparison-texts pre \{ font-size:\.9rem; \}/);
     expect(css).toMatch(/\.application-tracking time/);
     expect(css).toMatch(/\.job-card-field-label/);
+  });
+  it('gives quiet buttons explicit hover, active and disabled styles',()=>{
+    expect(css).toContain('.ui-button-quiet,button.quiet');
+    expect(css).toContain('.ui-button-quiet:hover:not(:disabled),button.quiet:hover:not(:disabled)');
+    expect(css).toContain('.ui-button-quiet:active:not(:disabled),button.quiet:active:not(:disabled)');
+    expect(css).toContain('.ui-button.ui-button-quiet:disabled,button.quiet:disabled');
   });
   for (const theme of ['light', 'dark'] as const) {
     const block = themeBlock(theme);
@@ -65,6 +76,10 @@ describe('Career Ledger design tokens', () => {
       for (const state of ['success', 'warning', 'danger', 'info']) {
         expect(contrast(color(block, `color-${state}`), color(block, `color-${state}-bg`)), state).toBeGreaterThanOrEqual(4.5);
       }
+    });
+    it(`${theme} rail brand text meets normal-text contrast`,()=>{
+      expect(css).toContain('.sidebar .brand span{color:var(--color-rail-text)}');
+      expect(contrast(color(block,'color-rail-text'),color(block,'color-rail'))).toBeGreaterThanOrEqual(4.5);
     });
   }
 });

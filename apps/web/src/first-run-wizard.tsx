@@ -67,7 +67,7 @@ export function FirstRunWizard({
         setHidden(true);
       }}>Set up later</button>
     </div>
-    <p className="safety"><Icon name="shield"/><strong>Manual review only.</strong> External submission stays off. MJobs will not submit applications for you.</p>
+    <p className="safety"><Icon name="shield"/><span><strong>Manual review only.</strong> External submission stays off. MJobs will not submit applications for you.</span></p>
     <button type="button" className="quiet setup-collapse" onClick={()=>setExpanded(false)}>Collapse setup</button>
     <ol ref={listRef} aria-label="First-run steps">
       {steps.map(step => <li key={step.id}>

@@ -71,6 +71,7 @@ it('expands the real ten-step setup once, keeps inline controls, collapses and r
  expect(host.querySelectorAll('ol[aria-label="First-run steps"]>li')).toHaveLength(10);expect(host.querySelector('ol')?.tagName).toBe('OL');expect(host.querySelector('ol li strong')?.textContent).toBe('Create profile');expect(host.querySelector('ol li strong')?.textContent).not.toMatch(/^\d+\./);
  expect(document.activeElement?.textContent).toBe('Configure desired jobs');
  expect(host.querySelector('#first-run-source')).toBeTruthy();expect(host.querySelector('#first-run-search-profile')).toBeTruthy();expect(host.textContent).toContain('External submission stays off');
+ const safety=host.querySelector('.setup-strip .safety');expect(safety?.querySelector('span')?.textContent).toContain('MJobs will not submit applications for you.');expect(safety?.firstElementChild?.tagName.toLowerCase()).toBe('svg');
  await act(async()=>{fireEvent.click([...host.querySelectorAll('button')].find(button=>button.textContent==='Set up later')!);});expect(storage.get('mjobs-first-run-wizard-hidden:profile-a')).toBe('1');
  expect(host.textContent).toContain('Resume first-run setup (3/10)');
  await act(async()=>{fireEvent.click(host.querySelector('button')!);});expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('3');expect(host.textContent).not.toContain('Resume first-run setup');

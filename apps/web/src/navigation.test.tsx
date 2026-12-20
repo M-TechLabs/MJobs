@@ -137,6 +137,20 @@ describe('primary navigation destinations', () => {
     act(() => root.unmount());
     container.remove();
   });
+
+  it('shows truthful rail service status and uses ready styling only for ready services', () => {
+    for(const [servicesStatus,label,expectedClass] of [
+      ['ready','Local services ready','good'],
+      ['degraded','Local services degraded','warn'],
+      ['unavailable','Local services unavailable','warn'],
+    ] as const){
+      const html=renderToStaticMarkup(<MainNavigation tab="Dashboard" jobsCount={0} applicationsCount={0} reviewQueueCount={0} servicesStatus={servicesStatus} onNavigate={()=>{}}/>);
+      const status=new JSDOM(html).window.document.querySelector('.side-note .status');
+      expect(status?.textContent).toContain(label);
+      expect(status?.classList.contains(expectedClass)).toBe(true);
+      if(servicesStatus!=='ready')expect(status?.classList.contains('good')).toBe(false);
+    }
+  });
 });
 
 describe('dashboard navigation', () => {

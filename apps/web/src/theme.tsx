@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import {Icon} from './icons';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 const THEME_KEY = 'mjobs-theme';
@@ -66,4 +67,16 @@ export function ThemeControl() {
     </select>
     {!saved && <small role="status">Appearance applies for this visit. Browser storage is unavailable.</small>}
   </div>;
+}
+
+export function ResponsiveThemeControl({servicesStatus='checking'}:{servicesStatus?:string}) {
+  const ready=servicesStatus==='ready';
+  const serviceLabel=ready?'Local services ready':servicesStatus==='degraded'?'Local services degraded':servicesStatus==='unavailable'?'Local services unavailable':'Local services checking';
+  return <details className="mobile-utilities">
+    <summary aria-label="Appearance and service status"><Icon name="more"/></summary>
+    <div className="mobile-utilities-menu">
+      <ThemeControl/>
+      <span className={`status mobile-service-state ${ready?'good':'warn'}`} role="status">{serviceLabel}</span>
+    </div>
+  </details>;
 }
