@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "task_id": "task_75cf77c16566",
+  "objective": "MJ-REF-033 issue 403 run deadline acceptance and remaining-gap handoff",
+  "owner": "Codex gpt-6-luna medium",
+  "branch": "MulattoTech/finish-403-luna",
+  "head_sha": "bc1d07469989e93ba2d8617953b39a30d7492fb9",
+  "routing_state": "PARTIALLY_BLOCKED",
+  "next_action": "Review PR 1835, run the required Linux/Redis RQ timeout validation, and resolve or explicitly retain the synchronous handler preemption and diagnostic-entrypoint gaps",
+  "created_at": "2026-12-20T07:24:08.742232+00:00",
+  "requirements": [],
+  "tests": [
+    {
+      "command": "Pinned Windows Python 3.12.10: pytest tests/integration/test_agent_tools.py tests/integration/test_agent_browser_budget_entrypoint_sustain_403.py tests/browser/test_agent_browser_run_budget_403.py tests/integration/test_discover_workhorse_deadline_403.py -q: 66 passed, 2 skipped, 47 subtests passed; git diff --check PASS; commit provenance PASS",
+      "result": "PASS"
+    },
+    {
+      "command": "Linux/Redis RQ signal validation; browser opt-in live loopback slot; hosted CI and independent review pending on draft PR 1835",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "AgentRuntime cannot preempt arbitrary synchronous tool handlers that never yield to cooperative budget checks; collection receipt acceptance is rejected if validation returns after the deadline."
+  ]
+}
