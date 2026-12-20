@@ -287,7 +287,7 @@ export function MainNavigation({
       {MAIN_TABS.map(renderTab)}
     </nav>
     <details ref={workspaceTools} className="workspace-tools">
-      <summary>Workspace</summary><nav aria-label="Workspace">{WORKSPACE_TABS.map(renderTab)}</nav>
+      <summary>Workspace tools</summary><nav aria-label="Workspace tools">{WORKSPACE_TABS.map(renderTab)}</nav>
     </details>
     <div className="side-note">
       <span className={`status ${servicesStatus==='ready'?'good':'warn'}`} role="status"><Icon name="service" size={14}/> {servicesStatus==='ready'?'Local services ready':servicesStatus==='degraded'?'Local services degraded':servicesStatus==='unavailable'?'Local services unavailable':'Local services checking'}</span>

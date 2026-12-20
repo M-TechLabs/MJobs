@@ -75,7 +75,7 @@ describe('primary navigation destinations', () => {
       ['Settings', 'AI Settings', undefined],
       ['Diagnostics', 'Diagnostics', 'diagnostics'],
     ]);
-    expect(html).toContain('<summary>Workspace</summary>');
+    expect(html).toContain('<summary>Workspace tools</summary>');
     expect(destinations).toHaveLength(12);
     expect(destinations).toHaveLength(12);
     const desktopDestinations=buttons.filter(button=>button.closest('.sidebar')&&button.hasAttribute('data-navigation-destination'));
@@ -127,7 +127,7 @@ describe('primary navigation destinations', () => {
       ['Diagnostics', 'diagnostics'],
     ]);
 
-    const workspaceNavigation = within(container).getByRole('navigation', { name: 'Workspace' });
+    const workspaceNavigation = within(container).getByRole('navigation', { name: 'Workspace tools' });
     const contactsButton = within(workspaceNavigation).getByRole('button', { name: 'Contacts' });
     expect(contactsButton.getAttribute('data-navigation-destination')).toBe('Contacts');
     expect(contactsButton.getAttribute('data-navigation-anchor')).toBeNull();

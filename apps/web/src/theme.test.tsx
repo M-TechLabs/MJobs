@@ -36,13 +36,15 @@ describe('workspace appearance', () => {
     expect(html).toContain('<select id="workspace-theme"');
   });
 
-  it('renders one Appearance select and one matching label in the responsive shell control', () => {
+  it('renders uniquely labeled desktop and mobile Appearance controls for their responsive viewports', () => {
     const document=new JSDOM(renderToStaticMarkup(<ResponsiveThemeControl servicesStatus="ready"/>)).window.document;
-    const selects=document.querySelectorAll('select#workspace-theme');
-    const labels=document.querySelectorAll('label[for="workspace-theme"]');
-    expect(selects).toHaveLength(1);
-    expect(labels).toHaveLength(1);
-    expect(labels[0].textContent).toBe('Appearance');
+    const selects=document.querySelectorAll('select[id^="workspace-theme"]');
+    expect(selects).toHaveLength(2);
+    expect(document.querySelectorAll('label[for="workspace-theme"]')).toHaveLength(1);
+    expect(document.querySelectorAll('label[for="workspace-theme-mobile"]')).toHaveLength(1);
+    expect([...document.querySelectorAll('label')].map(label=>label.textContent)).toContain('Appearance');
+    expect(document.querySelector('.desktop-appearance select#workspace-theme')).toBeTruthy();
+    expect(document.querySelector('.mobile-utilities select#workspace-theme-mobile')).toBeTruthy();
     expect(document.querySelector('.mobile-service-state')?.textContent).toContain('Local services ready');
   });
 

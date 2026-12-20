@@ -44,13 +44,12 @@ export function FirstRunWizard({
 }: FirstRunWizardProps) {
   const storageKey = `mjobs-first-run-wizard-hidden:${profileId || 'new-profile'}`;
   const [hidden, setHidden] = useState(() => localStorage.getItem(storageKey) === '1');
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const listRef=useRef<HTMLOListElement>(null);
   const completed = steps.filter(step => step.complete).length;
 
   if (hidden) return <button type="button" className="quiet" onClick={() => {
     localStorage.removeItem(storageKey);
-    setExpanded(false);
     setHidden(false);
   }}>Resume first-run setup ({completed}/{steps.length})</button>;
 
@@ -68,11 +67,10 @@ export function FirstRunWizard({
       }}>Set up later</button>
     </div>
     <p className="safety"><Icon name="shield"/><span><strong>Manual review only.</strong> External submission stays off. MJobs will not submit applications for you.</span></p>
-    <button type="button" className="quiet setup-collapse" onClick={()=>setExpanded(false)}>Collapse setup</button>
     <ol ref={listRef} aria-label="First-run steps">
-      {steps.map(step => <li key={step.id}>
+      {steps.map((step,index) => <li key={step.id}>
         <div>
-          <strong tabIndex={step.complete?-1:0} data-step-incomplete={!step.complete?'true':undefined}>{step.label}</strong>
+          <strong tabIndex={-1} data-step-incomplete={!step.complete?'true':undefined}>{index + 1}. {step.label}</strong>
           <p>{step.description}</p>
           <span className={'status ' + (step.complete ? 'good' : 'warn')}>
             {step.complete ? 'Complete' : 'Needs attention'}
@@ -98,6 +96,7 @@ export function FirstRunWizard({
         </div>
       </li>)}
     </ol>
+    <button type="button" className="quiet setup-collapse" onClick={()=>setExpanded(false)}>Collapse setup</button>
     </>}
   </section>;
 }
