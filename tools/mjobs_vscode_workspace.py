@@ -22,7 +22,7 @@ import shutil
 import subprocess
 import sys
 
-REPO_NAME = "MulattoTech/MJobs"
+REPO_NAME = "M-TechLabs/MJobs"
 
 
 def git(root: Path, *args: str, optional: bool = False) -> str | None:
@@ -48,7 +48,7 @@ def is_mjobs_remote(repo: Path) -> bool:
     if not remote:
         return False
     normalized = remote.replace("\\", "/").strip().lower()
-    return bool(re.search(r"(^|[:/])mulattotech/mjobs(?:\.git)?/?$", normalized))
+    return bool(re.search(r"(^|[:/])m-techlabs/mjobs(?:\.git)?/?$", normalized))
 
 
 def git_common_dir(repo: Path) -> Path | None:
@@ -161,7 +161,7 @@ def create_workspace(
         raise ValueError("MJobs main checkout does not exist")
     top = git(repo, "rev-parse", "--show-toplevel")
     if not top or Path(top).resolve() != repo or not is_mjobs_remote(repo):
-        raise ValueError("The selected root must be the MulattoTech/MJobs checkout")
+        raise ValueError("The selected root must be the M-TechLabs/MJobs checkout")
     if not output.name.lower().endswith(".generated.code-workspace"):
         raise ValueError(
             "Output name must end in .generated.code-workspace to protect edited workspaces"

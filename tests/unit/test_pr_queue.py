@@ -14,14 +14,14 @@ def pull(number=1, **updates):
     result = {"number": number, "state": "open", "draft": False,
               "user": {"id": 5900632, "login": "MulattoTech", "type": "User"},
               "head": {"sha": f"{number:040x}", "ref": f"feature/{number}",
-                       "repo": {"full_name": "MulattoTech/MJobs"}},
+                       "repo": {"full_name": "M-TechLabs/MJobs"}},
               "title": "Bump dependencies", "mergeable": None}
     result.update(updates)
     return result
 
 
 def candidate():
-    return {"head_sha": "f" * 40, "head_ref": "feature/new", "head_repo": "MulattoTech/MJobs", "work_id": "policy-32",
+    return {"head_sha": "f" * 40, "head_ref": "feature/new", "head_repo": "M-TechLabs/MJobs", "work_id": "policy-32",
             "owner": "mjobs-17", "commit_count": 1, "changed_files": 3,
             "meaningful_change": True, "local_validation": ["pytest: PASS"],
             "nonduplicate_review": "Compared live open PR scope and owned paths"}
@@ -168,7 +168,7 @@ def test_live_query_paginates_fixed_authenticated_endpoint(monkeypatch):
     monkeypatch.setattr("tools.verification.pr_queue.subprocess.run", run)
     assert len(github_pulls()) == 2
     assert calls[0][0] == ["gh", "api", "--hostname", "github.com", "--paginate", "--slurp",
-                          "repos/MulattoTech/MJobs/pulls?state=open&per_page=100"]
+                          "repos/M-TechLabs/MJobs/pulls?state=open&per_page=100"]
     assert calls[0][1]["check"] is True
     assert calls[0][1]["encoding"] == "utf-8"
 
@@ -193,10 +193,10 @@ def test_catalogue_consumes_policy_validation():
 def owned_update():
     """Reviewed operator input, independently bound to the old provider head."""
     pr = pull()
-    pr["base"] = {"ref": "main", "repo": {"full_name": "MulattoTech/MJobs"}}
+    pr["base"] = {"ref": "main", "repo": {"full_name": "M-TechLabs/MJobs"}}
     item = dict(candidate(), head_ref=pr["head"]["ref"],
                 previous_head_sha=pr["head"]["sha"], base_ref="main",
-                base_repo="MulattoTech/MJobs")
+                base_repo="M-TechLabs/MJobs")
     metadata = {"1": {"head_sha": pr["head"]["sha"], "reviewed_by": "integrator",
                       "review_reference": "owned-update-review/1", "owner": item["owner"],
                       "work_id": item["work_id"], "head_ref": item["head_ref"],
@@ -310,7 +310,7 @@ def test_update_requires_candidate_and_does_not_trust_pr_authored_identity():
 
 def test_update_repository_case_is_insensitive_but_refs_and_owner_are_exact():
     pr, item, metadata = owned_update()
-    item["head_repo"] = item["base_repo"] = "MULATTOTECH/mjobs"
+    item["head_repo"] = item["base_repo"] = "M-TECHLABS/mjobs"
     assert assess([pr], POLICY, metadata, item, update_pr=1)["allowed"]
 
 

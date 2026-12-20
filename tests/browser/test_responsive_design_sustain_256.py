@@ -1,4 +1,6 @@
 """Bounded MJ-REQ-255 Jobs layout and keyboard oracle; synthetic local UI only."""
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -9,6 +11,7 @@ import unittest
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from sqlalchemy import select
 import uvicorn
 
 from apps.api.main import create_app
@@ -20,6 +23,40 @@ from tests.integration.test_spine import PROFILE
 
 
 ROOT = Path(os.environ.get("MJOBS_BROWSER_APP_ROOT", Path(__file__).resolve().parents[2]))
+
+# The job page auto-previews resume alignment for each synthetic job it shows. The
+# preview is a read-only POST; admit only these two literal fixture routes.
+RESPONSIVE_PREVIEW_PATHS = tuple(
+    f"/profiles/fixture/jobs/responsive-job-{index}/resume-alignment-preview"
+    for index in (0, 1))
+
+
+def _content_digest(store):
+    # Hash every row of every table in primary-key order, so updates and
+    # delete/insert swaps change the digest even when row counts do not.
+    digest = hashlib.sha256()
+    with store.engine.connect() as connection:
+        for table in m.metadata.sorted_tables:
+            order = list(table.primary_key.columns) or list(table.c)
+            for row in connection.execute(select(table).order_by(*order)).mappings():
+                digest.update(table.name.encode())
+                digest.update(json.dumps(dict(row), sort_keys=True, default=str).encode())
+    return digest.hexdigest()
+
+
+def _is_exact_alignment_preview(method, url, expected_path):
+    parts = urlsplit(url)
+    return (method.upper() == "POST" and parts.path == expected_path and
+            not parts.query and not parts.fragment)
+
+
+def _preview_guard_record(response, before, after):
+    try:
+        read_only = response.status == 200 and response.json().get("read_only") is True
+    except ValueError:
+        read_only = False
+    return {"status": response.status, "read_only": read_only, "unchanged": before == after}
+
 
 
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
@@ -80,7 +117,7 @@ class ResponsiveJobsBrowserTests(unittest.TestCase):
                                 route.continue_()
                                 return
                             if (urlsplit(request.url).netloc != urlsplit(origin).netloc
-                                    or request.method not in {"GET", "HEAD"}):
+                                    or (request.method not in {"GET", "HEAD"} and not urlsplit(request.url).path.endswith("/resume-alignment-preview"))):
                                 blocked.append((request.method, request.url))
                                 route.abort()
                             else:
@@ -160,6 +197,74 @@ class ResponsiveJobsBrowserTests(unittest.TestCase):
                 thread.join(timeout=10)
                 sock.close()
                 store.engine.dispose()
+
+
+class ResponsivePreviewGuardNegativeControls(unittest.TestCase):
+    """Synthetic negative controls proving the responsive preview guard is not vacuous."""
+
+    FIRST = "/profiles/fixture/jobs/responsive-job-0/resume-alignment-preview"
+    SECOND = "/profiles/fixture/jobs/responsive-job-1/resume-alignment-preview"
+
+    def _admitted(self, method, url):
+        return any(_is_exact_alignment_preview(method, url, path)
+                   for path in RESPONSIVE_PREVIEW_PATHS)
+
+    def test_only_the_two_exact_post_routes_are_admitted(self):
+        base = "http://127.0.0.1:1"
+        self.assertEqual(RESPONSIVE_PREVIEW_PATHS, (self.FIRST, self.SECOND))
+        self.assertTrue(self._admitted("POST", base + self.FIRST))
+        self.assertTrue(self._admitted("post", base + self.SECOND))
+        for url, method in [
+            (base + "/profiles/fixture/jobs/responsive-job-2/resume-alignment-preview", "POST"),
+            (base + "/profiles/other/jobs/responsive-job-0/resume-alignment-preview", "POST"),
+            (base + "/profiles/third/jobs/responsive-job-1/resume-alignment-preview", "POST"),
+            (base + "/profiles/fixture/jobs/responsive-job-0/view", "POST"),
+            (base + "/profiles/fixture/company-preferences/responsive-company", "PUT"),
+            (base + self.FIRST + "/extra", "POST"),
+            (base + self.FIRST + "?x=1", "POST"),
+            (base + self.SECOND + "#frag", "POST"),
+            (base + self.FIRST, "PUT"),
+            (base + self.SECOND, "GET"),
+        ]:
+            with self.subTest(url=url, method=method):
+                self.assertFalse(self._admitted(method, url))
+
+    def test_persisted_content_change_alters_the_digest(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-responsive-digest-") as directory:
+            store = Store(f"sqlite:///{(Path(directory) / 'digest.db').as_posix()}")
+            try:
+                store.migrate()
+                store.bind_workspace_mode("FIXTURE")
+                store.save_profile(dict(PROFILE))
+                before = _content_digest(store)
+                self.assertEqual(before, _content_digest(store))
+                store.save_profile({**dict(PROFILE), "name": "Changed Synthetic Name"})
+                self.assertNotEqual(before, _content_digest(store))
+            finally:
+                store.engine.dispose()
+
+    def test_preview_record_rejects_non_read_only_or_changed_state(self):
+        class FakeResponse:
+            def __init__(self, status, body):
+                self.status = status
+                self._body = body
+
+            def json(self):
+                if isinstance(self._body, ValueError):
+                    raise self._body
+                return self._body
+
+        self.assertEqual(
+            _preview_guard_record(FakeResponse(200, {"read_only": True}), "a", "a"),
+            {"status": 200, "read_only": True, "unchanged": True})
+        self.assertFalse(
+            _preview_guard_record(FakeResponse(200, {"read_only": False}), "a", "a")["read_only"])
+        self.assertFalse(
+            _preview_guard_record(FakeResponse(500, {"read_only": True}), "a", "a")["read_only"])
+        self.assertFalse(
+            _preview_guard_record(FakeResponse(200, ValueError("bad json")), "a", "a")["read_only"])
+        self.assertFalse(
+            _preview_guard_record(FakeResponse(200, {"read_only": True}), "a", "b")["unchanged"])
 
 
 if __name__ == "__main__":

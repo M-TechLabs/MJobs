@@ -20,21 +20,30 @@ from services.documents.answers import (
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 _PROFILE_PATH = re.compile(r"^[A-Za-z0-9_-]{1,80}(?:\.[A-Za-z0-9_-]{1,80})?$")
 _UNEXPECTED_SENSITIVE_QUESTION = re.compile(
-    r"\b(race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|"
+    r"\b(?:race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|"
     r"date of birth|birth date|social security(?: number)?|ssn|national id|national origin|"
     r"age|marital|citizenship|citizen|authoriz\w*|work authorization|"
     r"eligible to work|work eligibility|right to work|permi(?:tted|ssion) to work|allow\w* to work|"
     r"visa|sponsorship|criminal|convict\w*|felon\w*|background (?:check|screen\w*)|"
     r"legally authorized|salary expectation\w*|salary range|"
     r"desired compensation|compensation expectation\w*|non[ -]?compete|conflict\w* of interest|"
-    r"minimum age|attest\w*|certif\w* under penalty)\b", re.IGNORECASE)
+    r"minimum age|years? (?:old|of age)|(?:at least|over) (?:18|eighteen)|18\s*\+|"
+    r"attest\w*|certif(?:y|ies)|legal\s+certif\w*|under\s+penalty|"
+    r"true\s+and\s+(?:complete|correct)|accurate\s+and\s+complete|"
+    r"sworn|affidavit|"
+    r"(?:acknowledg\w*|confirm)\s+(?:that\s+)?(?:all\s+)?(?:the\s+)?information)(?=\W|$)",
+    re.IGNORECASE)
 _PROFILE_PATHS = {
     "name", "email", "preferences.work_authorization", "preferences.sponsorship_needs",
-    "preferences.salary_expectations",
+    "preferences.salary_expectations", "preferences.criminal_history_attestation",
+    "preferences.minimum_age_attestation", "preferences.conflict_of_interest_disclosure",
+    "preferences.legal_certifications", "preferences.non_compete_obligations",
 }
 _LEGAL_PROFILE_PATHS = {
     "preferences.work_authorization", "preferences.sponsorship_needs",
-    "preferences.salary_expectations",
+    "preferences.salary_expectations", "preferences.criminal_history_attestation",
+    "preferences.minimum_age_attestation", "preferences.conflict_of_interest_disclosure",
+    "preferences.legal_certifications", "preferences.non_compete_obligations",
 }
 _SUPPORTED_WORK_AUTHORIZATION_QUESTION = re.compile(
     r"^\s*(?:(?:are you\s+)?(?:legally\s+)?authorized to work|"
@@ -50,6 +59,31 @@ _SUPPORTED_SPONSORSHIP_QUESTION = re.compile(
     r"(?: for (?:employment )?visa(?: status)?)?\s*[?.!]?$", re.IGNORECASE)
 _SUPPORTED_SALARY_EXPECTATIONS_QUESTION = re.compile(
     r"^\s*what are your salary expectations\?\s*$", re.IGNORECASE)
+# MJ-REQ-107: exact single-class wording only; anything else stays UNKNOWN.
+_SUPPORTED_CRIMINAL_HISTORY_QUESTION = re.compile(
+    r"^\s*have you ever been convicted of (?:a|any) (?:felony|crime)\s*[?.!]?$",
+    re.IGNORECASE)
+_SUPPORTED_MINIMUM_AGE_QUESTION = re.compile(
+    r"^\s*are you (?:at least|over) (?:18|eighteen)(?: years(?: old| of age)?)?\s*[?.!]?$",
+    re.IGNORECASE)
+_SUPPORTED_CONFLICT_OF_INTEREST_QUESTION = re.compile(
+    r"^\s*do you have any conflicts? of interest\s*[?.!]?$", re.IGNORECASE)
+_SUPPORTED_LEGAL_CERTIFICATION_QUESTION = re.compile(
+    r"^\s*do you certify that (?:the )?information (?:provided )?(?:in this application )?"
+    r"is true and (?:complete|correct)\s*[?.!]?$", re.IGNORECASE)
+_SUPPORTED_NON_COMPETE_QUESTION = re.compile(
+    r"^\s*are you (?:currently )?subject to (?:a|any) non[ -]?compete (?:agreement|obligation)s?"
+    r"\s*[?.!]?$", re.IGNORECASE)
+_LEGAL_QUESTION_CLASSES = {
+    "preferences.work_authorization": _SUPPORTED_WORK_AUTHORIZATION_QUESTION,
+    "preferences.sponsorship_needs": _SUPPORTED_SPONSORSHIP_QUESTION,
+    "preferences.salary_expectations": _SUPPORTED_SALARY_EXPECTATIONS_QUESTION,
+    "preferences.criminal_history_attestation": _SUPPORTED_CRIMINAL_HISTORY_QUESTION,
+    "preferences.minimum_age_attestation": _SUPPORTED_MINIMUM_AGE_QUESTION,
+    "preferences.conflict_of_interest_disclosure": _SUPPORTED_CONFLICT_OF_INTEREST_QUESTION,
+    "preferences.legal_certifications": _SUPPORTED_LEGAL_CERTIFICATION_QUESTION,
+    "preferences.non_compete_obligations": _SUPPORTED_NON_COMPETE_QUESTION,
+}
 _AMBIGUOUS_WORK_AUTHORIZATION = re.compile(
     r"\b(?:unknown|unspecified|not specified|not sure|unsure|uncertain|maybe|"
     r"i think|i believe|i expect|i hope|i guess|i assume|think|believe|expect|hope|guess|assume|"
@@ -320,9 +354,10 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             if result.get("answer_review"):
                 sensitive["answer_review"] = result["answer_review"]
             return sensitive
-        if (question["required"] and mapping is not None
-                and any(path in _LEGAL_PROFILE_PATHS for path in mapping["profile_paths"])
-                and legal_path is None):
+        if (question["required"] and mapping is not None and legal_path is None
+                and (_legal_question_classes(question)
+                     or any(path in _LEGAL_PROFILE_PATHS
+                            for path in mapping["profile_paths"]))):
             return _unknown(profile, route, questionnaire, document_kinds,
                             "UNMAPPED_REQUIRED_QUESTION")
         if mapping is None:
@@ -369,6 +404,12 @@ def _profile_value(profile, path):
     return isinstance(value, str) and bool(value.strip())
 
 
+def _legal_question_classes(question):
+    label = question["label"]
+    return [key for key, pattern in _LEGAL_QUESTION_CLASSES.items()
+            if pattern.fullmatch(label) is not None]
+
+
 def _legal_profile_mapping(question, mapping):
     """Return the one supported legal profile field only for its exact question class."""
     if mapping is None or any(mapping[key] for key in (
@@ -378,20 +419,10 @@ def _legal_profile_mapping(question, mapping):
     if len(paths) != 1:
         return None
     path = paths[0]
-    label = question["label"]
-    has_work_authorization = _SUPPORTED_WORK_AUTHORIZATION_QUESTION.fullmatch(label) is not None
-    has_sponsorship = _SUPPORTED_SPONSORSHIP_QUESTION.fullmatch(label) is not None
-    has_salary_expectations = (
-        _SUPPORTED_SALARY_EXPECTATIONS_QUESTION.fullmatch(label) is not None)
+    matched = _legal_question_classes(question)
     # A compound question requires two answers. This preflight intentionally
     # supports only one legal answer class per structured question.
-    if sum((has_work_authorization, has_sponsorship, has_salary_expectations)) != 1:
-        return None
-    if path == "preferences.work_authorization" and has_work_authorization:
-        return path
-    if path == "preferences.sponsorship_needs" and has_sponsorship:
-        return path
-    if path == "preferences.salary_expectations" and has_salary_expectations:
+    if len(matched) == 1 and matched[0] == path:
         return path
     return None
 

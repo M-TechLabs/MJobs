@@ -363,6 +363,12 @@ class AIEvaluationRequest(BaseModel):
     preview_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
+class PipelineEvaluationRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    request_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    preview_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class DiscoveryBaseInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     profile_id: str = Field(min_length=1, max_length=128)
@@ -712,6 +718,11 @@ class CompanyContextInput(BaseModel):
         if self.request_id != self.request_id.strip():
             raise ValueError("Company context request identifier cannot have surrounding whitespace")
         return self
+
+
+class CompanySourcePriorityRecomputeInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    profile_id: str = Field(min_length=1, max_length=128)
 
 
 class CompanyContextReviewInput(BaseModel):
@@ -1124,6 +1135,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_recently_viewed_router(store))
     from apps.api.resume_workspace_editor import create_resume_workspace_editor_router
     app.include_router(create_resume_workspace_editor_router(store))
+    from apps.api.resume_workspace_preview import (
+        REVISION_PREVIEW_PATH, create_resume_workspace_preview_router)
+    app.include_router(create_resume_workspace_preview_router(store, path=REVISION_PREVIEW_PATH))
     from apps.api.job_risk_signals import create_job_risk_signals_router
     app.include_router(create_job_risk_signals_router(store))
     from apps.api.recruiter_classification import create_recruiter_classification_router
@@ -1177,6 +1191,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_company_discovery_activity_router(store))
     from apps.api.company_discovery_queue import create_company_discovery_queue_router
     app.include_router(create_company_discovery_queue_router(store))
+    from apps.api.company_search_intent import create_company_search_intent_router
+    app.include_router(create_company_search_intent_router(store))
     from apps.api.company_route_discovery import create_company_route_discovery_router
     app.include_router(create_company_route_discovery_router(store))
     from apps.api.skill_gap_heatmap import create_skill_gap_heatmap_router
@@ -1201,6 +1217,11 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_cover_letter_preview_router(store, output_dir))
     from apps.api.interview_preparation import create_interview_preparation_router
     app.include_router(create_interview_preparation_router(store))
+    from apps.api.job_tasks import create_job_tasks_router, profile_job_authority
+    from services.notifications.configuration import load_config as load_notification_config
+    app.include_router(create_job_tasks_router(
+        store, lambda _profile_id: load_notification_config().quiet_hours,
+        profile_job_authority))
     from functools import partial
     from apps.api.networking_outreach import create_networking_outreach_router
     from packages.persistence.job_selection_authority import selected_job_authority
@@ -1210,6 +1231,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     ))
     from apps.api.professional_contacts import create_professional_contacts_router
     app.include_router(create_professional_contacts_router(store))
+    from apps.api.contact_proposals import create_contact_proposals_router
+    app.include_router(create_contact_proposals_router(store))
     from apps.api.role_lenses import create_role_lenses_router
     app.include_router(create_role_lenses_router(store))
     from apps.api.browser_job_extraction import create_browser_job_extraction_router
@@ -1236,6 +1259,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_source_relationship_graph_router(store))
     from apps.api.data_export import create_data_export_router
     app.include_router(create_data_export_router(store, output_dir=output_dir))
+    from apps.api.sheets_tracker import create_sheets_tracker_router
+    app.include_router(create_sheets_tracker_router(store))
     from apps.api.transient_retention import create_transient_retention_router
     app.include_router(create_transient_retention_router(store=store))
     from apps.api.operation_progress import create_operation_progress_router
@@ -1558,6 +1583,32 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             raise HTTPException(422, {"code": str(error)}) from None
         saved = store.save_ai_cost_policy(profile_id, asdict(policy))
         return {"profile_id": profile_id, "policy": saved}
+
+    @app.get("/profiles/{profile_id}/pipeline/{operation_id}/review")
+    def pipeline_review(profile_id: str, operation_id: str):
+        from services.discovery.pipeline_review import preview_pipeline
+        from services.ai.durable_evaluation import DurableEvaluationError
+        try:
+            return preview_pipeline(store, profile_id, operation_id)
+        except DurableEvaluationError as error:
+            raise HTTPException(404 if error.code.endswith("NOT_FOUND") else 409,
+                                {"code": error.code}) from None
+        except ValueError:
+            raise HTTPException(422, {"code": "PIPELINE_REVIEW_INPUT_INVALID"}) from None
+
+    @app.post("/profiles/{profile_id}/pipeline/{operation_id}/evaluate", status_code=202)
+    def pipeline_evaluate(profile_id: str, operation_id: str, value: PipelineEvaluationRequest):
+        from services.discovery.pipeline_review import queue_pipeline_evaluation
+        from services.ai.durable_evaluation import DurableEvaluationError
+        require_profile_automation_switch(store.profile(profile_id), "ai_processing_enabled")
+        try:
+            return queue_pipeline_evaluation(store, profile_id, operation_id,
+                                             value.request_id, value.preview_fingerprint)
+        except DurableEvaluationError as error:
+            raise HTTPException(404 if error.code.endswith("NOT_FOUND") else 409,
+                                {"code": error.code}) from None
+        except ValueError:
+            raise HTTPException(422, {"code": "PIPELINE_REVIEW_INPUT_INVALID"}) from None
 
     @app.get("/profiles/{profile_id}/ai-cost-plan")
     def ai_cost_plan(profile_id: str, search_profile_id: str | None = Query(default=None, min_length=1, max_length=128)):
@@ -2083,6 +2134,14 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             if str(exc) == "COMPANY_SOURCE_NOT_FOUND":
                 raise HTTPException(404, "Company source not found") from exc
             raise
+
+    @app.post("/company-sources/priority/recompute")
+    def company_source_priority_recompute(value: CompanySourcePriorityRecomputeInput):
+        from services.company_discovery.source_priority import recompute_source_priorities
+        try:
+            return {"results": recompute_source_priorities(store, value.profile_id)}
+        except (NoResultFound, LookupError, KeyError) as exc:
+            raise HTTPException(404, "Profile not found") from exc
 
     @app.put("/company-sources/{source_id}/pin")
     def company_source_pin(source_id: str, value: CompanySourcePinInput):

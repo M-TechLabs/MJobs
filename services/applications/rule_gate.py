@@ -73,6 +73,10 @@ def _number(value):
 
 
 def build_rule_facts(connection, application: dict, job: dict, match: dict) -> dict:
+    return build_job_rule_facts(connection, application["profile_id"], job, match)
+
+
+def build_job_rule_facts(connection, profile_id: str, job: dict, match: dict) -> dict:
     """Derive facts from persisted rows only; unknown/ambiguous values are ``None``."""
     attributes = job.get("attributes")
     attributes = attributes if isinstance(attributes, dict) else {}
@@ -88,7 +92,7 @@ def build_rule_facts(connection, application: dict, job: dict, match: dict) -> d
     level = attributes.get("experience_level")
     rows = connection.execute(select(
         m.audit.c.id, m.audit.c.entity_id, m.audit.c.payload, m.audit.c.timestamp,
-    ).where(m.audit.c.entity_id == application["profile_id"],
+    ).where(m.audit.c.entity_id == profile_id,
             m.audit.c.action == _ACTION)).mappings().all()
     preference = _latest_by_company(rows).get(job["company_id"])
     return {
@@ -108,11 +112,23 @@ def evaluate_application_rules(connection, application: dict, job: dict, match: 
     An allowed result means only that the rules passed; the caller must keep
     applying every other submission gate.
     """
+    # Preserve the application entry point's fail-closed behavior for bad inputs.
+    try:
+        if load_rules(environ) is None:
+            return None
+        return evaluate_job_rules(connection, application["profile_id"], job, match, environ)
+    except Exception:
+        return Decision(False, (RULES_UNAVAILABLE,))
+
+
+def evaluate_job_rules(connection, profile_id: str, job: dict, match: dict,
+                       environ=None) -> Decision | None:
+    """Evaluate a review-only candidate before an application exists."""
     try:
         rules = load_rules(environ)
         if rules is None:
             return None
-        decision = evaluate_rules(rules, build_rule_facts(connection, application, job, match))
+        decision = evaluate_rules(rules, build_job_rule_facts(connection, profile_id, job, match))
     except Exception:  # fail closed on any configuration, fact-source or engine error
         return Decision(False, (RULES_UNAVAILABLE,))
     if decision.allowed:

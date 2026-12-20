@@ -3,7 +3,12 @@ import hashlib
 import json
 import unittest
 
-from services.company_discovery.employer_statement import extract_employer_statement
+from services.company_discovery.employer_statement import (
+    canonical_response_url,
+    extract_employer_statement,
+    is_valid_employer_statement_provenance,
+    response_origin,
+)
 
 
 RESPONSE_URL = "https://careers.example.test/about"
@@ -254,6 +259,86 @@ class EmployerStatementTests(unittest.TestCase):
             self._extract(body, verified_aliases=("Example Holdings", "example-holdings"))
         with self.assertRaisesRegex(ValueError, "EMPLOYER_STATEMENT_ALIAS_AMBIGUOUS"):
             self._extract(body, verified_aliases=("Example Systems Inc",))
+
+    def test_public_provenance_helpers_canonicalize_https_origins_and_urls(self):
+        self.assertEqual(
+            canonical_response_url(
+                "https://CAREERS.Example.Test:443/about?session=private#details"
+            ),
+            "https://careers.example.test/about",
+        )
+        self.assertEqual(
+            response_origin("https://CAREERS.Example.Test:443/about?session=private"),
+            "https://careers.example.test",
+        )
+        for invalid in (
+            "http://careers.example.test/about",
+            "https://user@careers.example.test/about",
+            "https://careers.example.test:8443/about",
+        ):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "EMPLOYER_STATEMENT_ORIGIN_INVALID"):
+                    response_origin(invalid)
+
+    def test_persisted_provenance_validation_accepts_extracted_record_and_rejects_tampering(self):
+        response = _response(_organization(
+            "We build reliable systems.\nSecond line."
+        ))
+        result = self._extract(response)
+        self.assertTrue(is_valid_employer_statement_provenance(
+            result,
+            response_url=RESPONSE_URL,
+            response_sha256=result["response_sha256"],
+        ))
+        self.assertTrue(is_valid_employer_statement_provenance(
+            result,
+            response_url=RESPONSE_URL + "?session=private#details",
+            response_sha256=result["response_sha256"],
+        ))
+
+        def tampered(**changes):
+            changed = dict(result)
+            changed.update(changes)
+            return changed
+
+        invalid_records = (
+            None,
+            "not-a-record",
+            tampered(statement="Forged claim."),
+            tampered(statement_sha256="0" * 64),
+            tampered(response_sha256="0" * 64),
+            tampered(canonical_url="https://careers.example.test/other"),
+            tampered(statement_kind="PAGE_PROSE"),
+            tampered(attribution="USER_PROVIDED"),
+            tampered(organization_name=""),
+            tampered(organization_name="Example\x00Systems"),
+            tampered(statement="line\r\nbreak"),
+            tampered(statement="bad\x00text"),
+            {**result, "unexpected": "field"},
+            {key: value for key, value in result.items() if key != "canonical_url"},
+        )
+        for index, record in enumerate(invalid_records):
+            with self.subTest(index=index):
+                self.assertFalse(is_valid_employer_statement_provenance(
+                    record,
+                    response_url=RESPONSE_URL,
+                    response_sha256=result["response_sha256"],
+                ))
+        self.assertFalse(is_valid_employer_statement_provenance(
+            result,
+            response_url="https://careers.example.test/other",
+            response_sha256=result["response_sha256"],
+        ))
+        self.assertFalse(is_valid_employer_statement_provenance(
+            result,
+            response_url=RESPONSE_URL,
+            response_sha256="f" * 64,
+        ))
+        self.assertFalse(is_valid_employer_statement_provenance(
+            result,
+            response_url=RESPONSE_URL,
+            response_sha256="not-a-sha256",
+        ))
 
 
 if __name__ == "__main__":

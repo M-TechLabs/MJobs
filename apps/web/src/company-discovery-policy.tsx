@@ -10,6 +10,12 @@ export type CompanyDiscoveryPolicyValue = {
     mode: 'DISABLED' | 'GREENHOUSE_RECIPROCAL_V1';
     activation_id: string | null;
   };
+  company_search_approval?: {
+    schema_version: 1;
+    status: 'APPROVED' | 'REVOKED';
+    provider_id: string | null;
+    config_revision: string | null;
+  } | null;
 };
 
 export type CompanyDiscoveryPolicyProps = {
@@ -42,6 +48,13 @@ export function CompanyDiscoveryPolicy({ value, onValueChange, disabled = false 
     } });
   };
 
+  const searchIntent = value.company_search_approval ?? null;
+  const revokeSearchIntent = () => {
+    onValueChange({ ...value, company_search_approval:{
+      schema_version:1, status:'REVOKED', provider_id:null, config_revision:null,
+    } });
+  };
+
   return <section className="panel" aria-labelledby="company-discovery-policy-heading">
     <h2 id="company-discovery-policy-heading">Company discovery</h2>
     <p className="muted">These controls decide when the local discovery queue looks for company career sources. Priority scores move eligible work earlier in that queue. This never submits applications.</p>
@@ -57,6 +70,15 @@ export function CompanyDiscoveryPolicy({ value, onValueChange, disabled = false 
       Verify employer links from imported jobs
     </label>
     <p className="muted">Allow bounded public checks of Greenhouse links against the employer site after saving this profile. Site rules and existing collection limits still apply.</p>
+    <p className="muted" data-testid="company-search-intent">
+      Web search for official company sites: {searchIntent?.status === 'APPROVED'
+        ? 'your approval is recorded, but search stays off until the server has a matching provider.'
+        : searchIntent?.status === 'REVOKED' ? 'withdrawn. Search stays off.'
+        : 'not enabled. No search provider is configured, so search stays off.'}
+    </p>
+    {searchIntent?.status === 'APPROVED' && <button type="button" disabled={disabled} onClick={revokeSearchIntent}>
+      Withdraw web search approval
+    </button>}
     <div className="two-col">
       <label>Minimum match score for discovery
         <input aria-label="Minimum match score for discovery" type="number" min="0" max={policy.priority_match_for_discovery}

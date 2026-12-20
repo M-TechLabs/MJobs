@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-19T22:35:31Z",
+  "reference_id": "MJ-REF-027",
+  "github_issue": 397,
+  "result": "PASS",
+  "protected_pr": 1762,
+  "protected_merge": "0e044b78f422bfacd8a8ccca1708b7bf6268780a",
+  "historical_reviewed_head": "8c49ab68e592132fb5ce32c191af4d8bb4c3e4cc",
+  "tested_revision": "2d856dc03beb047da48b42efa153df95188a8e2c",
+  "tested_tree": "c1abcd2ffab9ece98686082351124b20a18e5079",
+  "closure_link": "Closes #397",
+  "authoring": {
+    "copilot_inline_completions": {
+      "status": "NOT_USED",
+      "reason": "No attached editor or inline-completion surface was available in this headless Orca worker; the installed copilot binary was GitHub Copilot CLI chat tooling, not inline completions, so it contributed nothing."
+    }
+  },
+  "merge_ancestry": {
+    "command": "git merge-base --is-ancestor 0e044b78f422bfacd8a8ccca1708b7bf6268780a HEAD",
+    "exit_code": 0,
+    "note": "The PR #1762 merge commit is an ancestor of the tested protected main revision."
+  },
+  "criteria": {
+    "optional_non_admin_user_session_startup": {
+      "result": "PASS",
+      "evidence": "Set-MJobsUserStartup.ps1 -Action OptIn leaves the Startup entry unchanged by default and only adds one hidden, detached, non-elevated watchdog line with -IncludeWatchdog; OptOut removes the owned entry. Inputs (absolute Python path, project name, port) are validated and unsafe/missing values write nothing.",
+      "tests": [
+        "tests/unit/test_mjobs_user_startup_397.py::test_default_opt_in_has_no_watchdog_line",
+        "tests/unit/test_mjobs_user_startup_397.py::test_include_watchdog_adds_user_session_line_and_opt_out_removes_it",
+        "tests/unit/test_mjobs_user_startup_397.py::test_include_watchdog_refuses_unsafe_or_missing_python_and_writes_nothing",
+        "tests/unit/test_mjobs_user_startup_397.py::test_include_watchdog_rejects_invalid_project_and_port"
+      ]
+    },
+    "health_and_readiness_checks": {
+      "result": "PASS",
+      "evidence": "evaluate() probes loopback /health and /ready and treats liveness-only success as unhealthy; missing workers or scheduler are read from /ready checks rather than process existence.",
+      "tests": [
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_healthy_and_ready_takes_no_action",
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_liveness_ok_but_readiness_refusal_is_unhealthy_not_ok",
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_missing_worker_restarts_only_that_workers_service",
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_unexpected_ready_response_does_not_restart_workers"
+      ]
+    },
+    "owned_restart_with_bounded_backoff": {
+      "result": "PASS",
+      "evidence": "Only allow-listed MJobs application services of one named Compose project are restarted through fixed-argv docker compose restart; postgres/redis/migrate and dependency/config/schema faults are report-only. No process is killed by PID or name. Exponential backoff (30s doubling to 600s) and a persisted cap of five consecutive restarts bound restart attempts.",
+      "tests": [
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_runner_refuses_unowned_services_and_bad_project",
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_runner_uses_fixed_project_scoped_argv_without_shell",
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_stateful_or_config_faults_are_reported_never_restarted",
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_backoff_is_bounded_and_blocks_immediate_retry",
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_retry_cap_stops_restarting_and_survives_supervisor_restart",
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_redis_outage_restarts_nothing_and_is_reported",
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_postgres_outage_health_500_consults_ready_and_does_not_restart_api"
+      ]
+    },
+    "supervisor_state_and_last_restart_reason": {
+      "result": "PASS",
+      "evidence": "Secret-free state JSON stores status, last_restart_reason, restarted/failed services, timestamps and counters in the per-user state directory; the status command reads it without changing state.",
+      "tests": [
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_state_persists_last_restart_reason_without_secrets",
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_cli_status_with_no_state_and_no_action",
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_malformed_state_fields_do_not_crash_startup"
+      ]
+    },
+    "compose_policy_compatible_and_single_supervisor": {
+      "result": "PASS",
+      "evidence": "PR #1762 leaves Compose restart policies untouched; the watchdog enforces a single supervisor per state directory with a non-blocking OS file lock, and the startup script refuses a second owned MJobs startup entry.",
+      "tests": [
+        "tests/unit/test_mjobs_desktop_watchdog_397.py::test_duplicate_supervisor_is_refused_and_lock_is_released",
+        "tests/unit/test_mjobs_user_startup_397.py::test_second_owned_entry_under_another_name_is_refused"
+      ]
+    }
+  },
+  "runs": [
+    {
+      "kind": "focused Python watchdog unit tests",
+      "command": "python -m pytest -q -p no:cacheprovider --junitxml=<private-receipt> tests/unit/test_mjobs_desktop_watchdog_397.py",
+      "selectors": [
+        "tests/unit/test_mjobs_desktop_watchdog_397.py"
+      ],
+      "tests": 34,
+      "passed": 34,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "junit_sha256": "525D1BEC0443C0E47BAE41D53AB3ED4CBCEF288720B693CEDECBEBE79A5058C4"
+    },
+    {
+      "kind": "focused Python startup watchdog opt-in tests",
+      "command": "python -m pytest -q -p no:cacheprovider --junitxml=<private-receipt> tests/unit/test_mjobs_user_startup_397.py -k watchdog",
+      "selectors": [
+        "tests/unit/test_mjobs_user_startup_397.py"
+      ],
+      "tests": 6,
+      "passed": 6,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "junit_sha256": "BF9292881C80E5F2459B6F10829B2E120B4C7C0F5E4B30D7AE865EE7C03187DB"
+    }
+  ],
+  "executed_validation": {
+    "scope": "Local synthetic unit checks on the tested protected main revision with the project venv; documentation and planning validators on the evidence commit.",
+    "commands": [
+      "python -m tools.ci.check_repository",
+      "python -m tools.verification.catalogue",
+      "python -m tools.verification.progress validate",
+      "python -m tools.verification.progress_dashboard --check",
+      "python -m tools.verification.agent_skills",
+      "python -m tools.verification.reference_provenance",
+      "python -m tools.verification.commit_provenance --commit HEAD",
+      "git diff --check"
+    ],
+    "results": [
+      "tools.ci.check_repository: PASS (0 errors).",
+      "tools.verification.catalogue: PASS.",
+      "tools.verification.progress validate: PASS.",
+      "tools.verification.progress_dashboard --check: CURRENT after refresh.",
+      "tools.verification.agent_skills: documented skill/reference checks PASS for this change scope.",
+      "tools.verification.reference_provenance: PASS.",
+      "tools.verification.commit_provenance --commit HEAD: PASS.",
+      "git diff --check: PASS."
+    ]
+  },
+  "limitations": [
+    "A real Windows sign-in trigger and real Docker Compose service restart were NOT_RUN; the tests exercise the supervisor and startup wiring with synthetic sandbox and fake probes/runners only.",
+    "On this worktree's DSH sandbox the full tests/unit/test_mjobs_user_startup_397.py file ran 54 passed, 3 skipped and 3 failed on unrelated NTFS junction tests; PR #1762 records the same pre-existing sandbox junction limitation on the base revision. The six watchdog startup tests and all 34 watchdog tests pass.",
+    "Hosted CI and deployment were NOT_RUN or not observed for this evidence commit; no production or release acceptance is claimed.",
+    "No third-party code was copied; the watchdog is an original clean-room implementation informed by the reference gap description."
+  ]
+}

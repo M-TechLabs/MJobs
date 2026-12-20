@@ -39,7 +39,7 @@ function Read-EligibleBoard {
         throw 'GitHub Project returned an empty or truncated item set. Refusing to select work.'
     }
     $rows = foreach ($item in $all) {
-        if ($item.content.repository -ne 'MulattoTech/MJobs') { continue }
+        if ($item.content.repository -ne 'M-TechLabs/MJobs') { continue }
         if ($item.priority -cnotin @('P0','P1')) { continue }
         if ($item.status -eq 'Done' -or $item.acceptance -eq 'PASS') { continue }
         $priorityLabels = @($item.labels | Where-Object { $_ -like 'priority:*' })

@@ -44,6 +44,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           DEEPSEEK_REVIEW_MODEL: ${{ vars.DEEPSEEK_REVIEW_MODEL }}
           DEEPSEEK_REVIEW_REASONING_EFFORT: high
+          DEEPSEEK_REVIEW_MAX_TOKENS: "16384"
+          DEEPSEEK_REVIEW_MAX_TOKENS_CEILING: "32768"
         run: |
           if [ ! -f tools/ci/deepseek_pr_review.py ]; then
             echo "SKIP: reviewer script is not on the default branch yet"

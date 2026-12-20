@@ -2,21 +2,21 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 276,
-    "partial": 56,
+    "pass": 277,
+    "partial": 55,
     "not_run": 34,
     "total": 366,
-    "accepted_percent": 75.4,
+    "accepted_percent": 75.7,
     "as_of": "2026-12-14T12:29:56Z"
   },
   "reference": {
-    "pass": 35,
+    "pass": 38,
     "partial": 11,
-    "not_run": 13,
+    "not_run": 10,
     "total": 59,
-    "accepted_percent": 59.3,
-    "as_of": "2026-12-16T09:27:50Z"
+    "accepted_percent": 64.4,
+    "as_of": "2026-12-19T23:23:43Z"
   },
-  "milestone": "20261215-mj-req-205-intention-api-acceptance",
+  "milestone": "20261220-mj-req-008-local-acceptance",
   "release_readiness": "UNKNOWN"
 }

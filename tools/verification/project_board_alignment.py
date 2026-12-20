@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 
-REPOSITORY = "MulattoTech/MJobs"
+REPOSITORY = "M-TechLabs/MJobs"
 OWNER = "MulattoTech"
 PROJECT_NUMBER = "1"
 

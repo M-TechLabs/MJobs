@@ -31,11 +31,18 @@ _COOKIE_DATABASES = (
     # second is the legacy pre-Network layout. MJobs default and named legacy
     # selections each pass their selected directory as the same user-data-dir.
     # No --profile-directory is supplied; Chromium may retain another internal
-    # last-used profile. This deliberately guards only the known Default paths.
+    # last-used profile, so existing sibling Chromium profile directories
+    # (see _CHROMIUM_SUBPROFILE) receive the same admission checks.
     ("Default", "Network", "Cookies"),
     ("Default", "Cookies"),
 )
+# Chromium's other per-profile directory names inside one user-data-dir.
+_CHROMIUM_SUBPROFILE = re.compile(
+    r"(?:profile [1-9][0-9]{0,8}|guest profile|system profile)\Z", re.IGNORECASE)
 _COOKIE_DATABASE_SUFFIXES = ("", "-journal", "-shm", "-wal")
+# Other SQLite stores that sit directly in a Chromium profile directory and hold
+# stored passwords, autofill contact details/addresses and browsing history.
+_PROFILE_PRIVATE_DATABASES = ("Login Data", "Login Data For Account", "Web Data", "History")
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
              *(f"lpt{i}" for i in range(1, 10))}
 
@@ -132,36 +139,55 @@ def _profile_directory(path: Path, *, initialize: bool = False) -> bool:
     return True
 
 
+def _chromium_profile_names(path: Path) -> tuple[str, ...]:
+    """Default plus every existing sibling Chromium profile directory name.
+
+    Names come from a closed pattern, so an unrelated user-controlled directory
+    is never opened. Each entry is later checked for aliases before any I/O.
+    """
+    names = set()
+    try:
+        with os.scandir(path) as entries:
+            for entry in entries:
+                if _CHROMIUM_SUBPROFILE.fullmatch(entry.name):
+                    names.add(entry.name)
+    except FileNotFoundError:
+        pass
+    return ("Default", *sorted(names, key=str.casefold))
+
+
 def _check_cookie_database_acls(path: Path) -> None:
     """Refuse existing Windows Chromium cookie databases with broad ACLs."""
     if os.name != "nt":
         return
-    # If Chromium's default profile directories already exist, they control
-    # creation and replacement of the cookie store even before its DB exists.
-    for parts in (("Default",), ("Default", "Network")):
-        directory = path.joinpath(*parts)
-        _unalias(directory)
-        try:
-            directory.lstat()
-        except FileNotFoundError:
-            continue
-        _profile_directory(directory)
-    for parts in _COOKIE_DATABASES:
-        database = path.joinpath(*parts)
-        for suffix in _COOKIE_DATABASE_SUFFIXES:
-            candidate = database.with_name(database.name + suffix)
-            _unalias(candidate)
+    for profile_name in _chromium_profile_names(path):
+        # If a Chromium profile directory already exists, it controls creation
+        # and replacement of the cookie store even before its DB exists.
+        for parts in ((profile_name,), (profile_name, "Network")):
+            directory = path.joinpath(*parts)
+            _unalias(directory)
             try:
-                metadata = candidate.lstat()
+                directory.lstat()
             except FileNotFoundError:
                 continue
-            if not stat.S_ISREG(metadata.st_mode):
-                raise BrowserProfileUnsafe() from None
-            try:
-                require_private_file_path(candidate, expected_root=path)
-            except PrivateStorageError:
-                raise BrowserProfileUnsafe() from None
-            _unalias(candidate)
+            _profile_directory(directory)
+        databases = [path.joinpath(profile_name, *layout[1:]) for layout in _COOKIE_DATABASES]
+        databases += [path.joinpath(profile_name, name) for name in _PROFILE_PRIVATE_DATABASES]
+        for database in databases:
+            for suffix in _COOKIE_DATABASE_SUFFIXES:
+                candidate = database.with_name(database.name + suffix)
+                _unalias(candidate)
+                try:
+                    metadata = candidate.lstat()
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(metadata.st_mode):
+                    raise BrowserProfileUnsafe() from None
+                try:
+                    require_private_file_path(candidate, expected_root=path)
+                except PrivateStorageError:
+                    raise BrowserProfileUnsafe() from None
+                _unalias(candidate)
 
 
 def browser_profile_path(application_root: Path, *, initialize: bool = False) -> Path:
@@ -210,6 +236,16 @@ def browser_profile_path(application_root: Path, *, initialize: bool = False) ->
             # Read-only lookups are not refused here: they run while a browser is
             # live (browser_profile_metadata records use after launch).
             raise BrowserProfileUnsafe()
+        if os.name == "nt" and initialize:
+            # Chromium creates these known cookie directories before writing its
+            # database. Provision them inside the proven-owned selected profile
+            # with the app's private DACL so Chromium-created grants cannot make
+            # a newly launched session fail readmission. _profile_directory
+            # refuses existing unsafe/reparse state without repairing it, and
+            # read-only lookup remains strictly no-create.
+            default_profile = profile / "Default"
+            _profile_directory(default_profile, initialize=True)
+            _profile_directory(default_profile / "Network", initialize=True)
         _check_cookie_database_acls(profile)
         return profile
     except OSError:

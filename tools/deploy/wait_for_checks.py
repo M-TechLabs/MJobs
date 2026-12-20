@@ -18,7 +18,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-REPOSITORY = "MulattoTech/MJobs"
+REPOSITORY = "M-TechLabs/MJobs"
 MAIN_GATES = (
     "CI / required",
     "Integration / PostgreSQL and Redis",

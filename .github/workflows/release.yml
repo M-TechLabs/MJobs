@@ -106,10 +106,10 @@ jobs:
           file: infra/docker/Dockerfile
           push: true
           tags: |
-            ghcr.io/mulattotech/mjobs:${{ inputs.version }}
-            ghcr.io/mulattotech/mjobs:sha-${{ github.sha }}
+            ghcr.io/m-techlabs/mjobs:${{ inputs.version }}
+            ghcr.io/m-techlabs/mjobs:sha-${{ github.sha }}
           labels: |
-            org.opencontainers.image.source=https://github.com/MulattoTech/MJobs
+            org.opencontainers.image.source=https://github.com/m-techlabs/mjobs
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=Apache-2.0
           sbom: true
@@ -118,7 +118,7 @@ jobs:
       - name: Attest image origin
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
-          subject-name: ghcr.io/mulattotech/mjobs
+          subject-name: ghcr.io/m-techlabs/mjobs
           subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
       - name: Create a traceable prerelease without rewriting existing tags

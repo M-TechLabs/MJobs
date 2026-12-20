@@ -15,14 +15,13 @@ import time
 from urllib.parse import urldefrag, urlsplit
 
 from bs4 import BeautifulSoup
-import httpx
 
 from services.discovery.sources.contract import (
     CollectionStrategy, SearchBatch, SourceCapabilities, SourceCapability,
     SourceCompany, SourceItem,
 )
 from services.discovery.sources.errors import SourceError
-from services.discovery.sources.http_transport import SourceTransport
+from services.discovery.sources.http_client import RequestPolicy, SourceHttpClient
 from services.discovery.sources.structured_text import structured_text
 
 
@@ -324,51 +323,37 @@ class BrowserCollection:
                 raise SourceError("SOURCE_TIME_LIMIT")
 
         bounded_check()
-        transport = SourceTransport(bounded_check)
-        content = bytearray()
+        def status_error(response):
+            return SourceError("SOURCE_SERVER_ERROR" if response.status_code >= 500
+                               else "SOURCE_UNAVAILABLE")
+
+        client = SourceHttpClient(
+            check=bounded_check,
+            request_timeout=self.request_timeout,
+            rate_limit=self.rate_limit,
+            user_agent="MJobs-Discovery/1.0 read-only",
+            accept="text/html,application/xhtml+xml",
+            identity_encoding_only=True,
+            max_body_bytes=MAX_DOCUMENT_BYTES,
+            watcher_name="mjobs-browser-collection-cancellation",
+            log_label="browser-collection",
+            # Browser route admission is reserved before the request is
+            # fulfilled, using the source's cancellation-aware rate gate.
+            admit_rate_limit=False,
+            policy=RequestPolicy(status_error=status_error),
+        )
         try:
-            with httpx.Client(
-                    transport=transport, timeout=timeout, follow_redirects=False,
-                    trust_env=False,
-                    headers={"Accept": "text/html,application/xhtml+xml",
-                             "User-Agent": "MJobs-Discovery/1.0 read-only"}) as client:
+            with client:
+                content_type = "text/html", "application/xhtml+xml"
+                content, media_type = client.get_bytes_with_content_type(
+                    url, content_type=content_type,
+                    absolute_deadline=deadline,
+                    response_chunk_size=_STREAM_CHUNK_BYTES,
+                )
                 bounded_check()
-                with client.stream("GET", url) as response:
-                    bounded_check()
-                    if response.is_redirect:
-                        raise SourceError("SOURCE_REDIRECT_BLOCKED")
-                    if response.status_code >= 500:
-                        raise SourceError("SOURCE_SERVER_ERROR")
-                    if response.status_code != 200:
-                        raise SourceError("SOURCE_UNAVAILABLE")
-                    media_type = response.headers.get(
-                        "content-type", "").partition(";")[0].strip().casefold()
-                    if media_type not in {"text/html", "application/xhtml+xml"}:
-                        raise SourceError("SOURCE_PAYLOAD_INVALID")
-                    encoding = response.headers.get("content-encoding", "identity").strip().casefold()
-                    if encoding not in {"", "identity"}:
-                        raise SourceError("SOURCE_PAYLOAD_INVALID")
-                    lengths = response.headers.get_list("content-length")
-                    if lengths:
-                        if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
-                            raise SourceError("SOURCE_PAYLOAD_INVALID")
-                        if len(lengths[0]) > 12 or int(lengths[0]) > MAX_DOCUMENT_BYTES:
-                            raise SourceError("SOURCE_PAYLOAD_LIMIT")
-                    for chunk in response.iter_raw(chunk_size=_STREAM_CHUNK_BYTES):
-                        bounded_check()
-                        if len(content) + len(chunk) > MAX_DOCUMENT_BYTES:
-                            raise SourceError("SOURCE_PAYLOAD_LIMIT")
-                        content.extend(chunk)
-                    bounded_check()
-                    return bytes(content), media_type
+                return content, media_type
         except SourceError:
             raise
-        except httpx.TimeoutException:
-            self.check()
-            raise SourceError("SOURCE_TIMEOUT") from None
-        except httpx.HTTPError:
-            self.check()
-            raise SourceError("SOURCE_NETWORK_ERROR") from None
 
     def search(self) -> SearchBatch:
         if not callable(getattr(self.check, "consume_page", None)):
@@ -535,11 +520,13 @@ class BrowserCollection:
                             script_values = page.locator(
                                 'script[type="application/ld+json"]'
                             ).all_text_contents()
+                            self.check()
                             refuse_crashed_page()
                             page_postings = []
                             malformed_json_ld = False
                             total_json_chars = 0
                             for script in script_values[:64]:
+                                self.check()
                                 if not isinstance(script, str):
                                     continue
                                 total_json_chars += len(script)
@@ -558,6 +545,11 @@ class BrowserCollection:
                             if len(page_postings) > _MAX_ITEMS_PER_PAGE:
                                 raise SourceError("BROWSER_ITEM_LIMIT")
                             for posting in page_postings:
+                                # Parsing a bounded JSON-LD payload can still
+                                # take measurable time. Recheck the operation
+                                # control while shaping results so an expired
+                                # run cannot continue importing the remainder.
+                                self.check()
                                 company = _plain(_field_text(
                                     posting.get("hiringOrganization"), "name"), 200)
                                 title = _plain(posting.get("title"), 500)

@@ -8,7 +8,7 @@ The original modernization is merged in [PR #528](https://github.com/MulattoTech
 
 | Resource | Location |
 |---|---|
-| Product documentation and screenshots | [Published documentation](https://mulattotech.github.io/MJobs/) |
+| Product documentation and screenshots | [Published documentation](https://m-techlabs.github.io/MJobs/) |
 | Install and use the two isolated modes | [Installation](../INSTALLATION.md) |
 | Prioritized delivery board | [MJobs Project](https://github.com/users/MulattoTech/projects/1) |
 | Required verification and scheduled checks | [GitHub Actions](https://github.com/MulattoTech/MJobs/actions) |

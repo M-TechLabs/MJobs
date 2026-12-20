@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -23,8 +24,29 @@ from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from workers.operations import OperationControlUnavailable, recover_expired
 from workers.tasks import execute_operation
-from workers.operations import recover_expired
+
+
+def _retry_transient_control_read(original, *, peer_exited, budget=5.0, interval=0.05):
+    """Retry a transient test-child control read without changing production fail-closed behavior."""
+    def read(store, operation_id):
+        deadline = time.monotonic() + budget
+        retried_after_peer_exit = False
+        while True:
+            try:
+                return original(store, operation_id)
+            except OperationControlUnavailable:
+                if time.monotonic() >= deadline:
+                    raise
+                if peer_exited():
+                    if retried_after_peer_exit:
+                        raise
+                    # One immediate retry still tolerates a lock released as the peer exited.
+                    retried_after_peer_exit = True
+                    continue
+                time.sleep(interval)
+    return read
 
 
 class RouteAttemptConcurrencyTests(unittest.TestCase):
@@ -110,15 +132,23 @@ class RouteAttemptConcurrencyTests(unittest.TestCase):
         code = '''import json,sys,time
 from pathlib import Path
 from services.applications import attempt_history as history
+from tests.integration.test_route_attempt_concurrency import _retry_transient_control_read
+import workers.operations as operations
 from workers.tasks import execute_operation
-gate=Path(sys.argv[2]); original=history.start_attempt
+operation_id=sys.argv[1]; gate=Path(sys.argv[2]); original=history.start_attempt
+(gate/(operation_id+'.started')).write_text('ready')
+def peer_exited():
+    return any(path.stem!=operation_id for path in gate.glob('*.exited'))
 def wait_for(predicate):
     deadline=time.monotonic()+30
     while not predicate():
+        if peer_exited(): raise AssertionError('Peer worker exited before route race completed')
         if time.monotonic()>deadline: raise AssertionError('Route race synchronization failed')
         time.sleep(0.02)
+operations._read_operation_control=_retry_transient_control_read(
+    operations._read_operation_control, peer_exited=peer_exited)
 def race(*args, **kwargs):
-    (gate/(sys.argv[1]+'.arrived')).write_text('ready')
+    (gate/(operation_id+'.arrived')).write_text('ready')
     wait_for(lambda:len(list(gate.glob('*.arrived')))==2)
     try: result=original(*args, **kwargs)
     except history.AttemptConflict:
@@ -127,7 +157,10 @@ def race(*args, **kwargs):
     wait_for(lambda:(gate/'blocked').exists())
     return result
 history.start_attempt=race
-print(json.dumps(execute_operation(sys.argv[1])))
+try:
+    print(json.dumps(execute_operation(operation_id)))
+finally:
+    (gate/(operation_id+'.exited')).write_text('exited')
 '''
         def run_child(operation):
             result = subprocess.run([sys.executable, '-c', code, operation, str(gate)],
@@ -162,6 +195,45 @@ print(json.dumps(execute_operation(sys.argv[1])))
         self.assertEqual(self.store.application(app['id'])['state'], 'CONFIRMED')
         self.assertEqual(len(json.loads(self.receipts.read_text())), 2)
         self.assertEqual(httpx.get(self.origin + '/_test/request-counts', trust_env=False).json()['submit'], 2)
+
+    def test_child_control_read_retry_recovers_from_transient_unavailability(self):
+        operation = queue_mock_run(self.store, self.store.application(self.app_ids[0])['profile_id'],
+                                   self.app_ids[0], submit=True,
+                                   request_id='forced-control-read-retry')['operation_id']
+        env = {'MJOBS_DATABASE_URL': self.url, 'MJOBS_OUTPUT_DIR': str(self.root),
+               'MJOBS_MOCK_ORIGIN': self.origin, 'MJOBS_OPERATION_MODE': 'FIXTURE',
+               'MJOBS_APPLICATION_AUTOMATION_CONCURRENCY': '2'}
+        code = '''import json,sys
+from tests.integration.test_route_attempt_concurrency import _retry_transient_control_read
+import workers.operations as operations
+from workers.tasks import execute_operation
+original=operations._read_operation_control
+calls=[]
+def unavailable_once(store, operation_id):
+    calls.append(operation_id)
+    if len(calls)==1:
+        raise operations.OperationControlUnavailable()
+    return original(store, operation_id)
+operations._read_operation_control=_retry_transient_control_read(
+    unavailable_once, peer_exited=lambda: False, budget=5, interval=0.01)
+print(json.dumps({"status": execute_operation(sys.argv[1])["status"], "calls": len(calls)}))
+'''
+        result = subprocess.run([sys.executable, '-c', code, operation],
+            cwd=Path(__file__).resolve().parents[2], env={**os.environ, **env},
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        outcome = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(outcome['status'], 'COMPLETED')
+        self.assertGreaterEqual(outcome['calls'], 2)
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation)).mappings().one()
+        self.assertEqual(row['state'], 'COMPLETED')
+        self.assertEqual(len(json.loads(self.receipts.read_text())), 1)
+        self.assertEqual(self.store.count('application_attempts'), 1)
+        self.assertEqual(self.store.application(self.app_ids[0])['state'], 'CONFIRMED')
+        self.assertEqual(httpx.get(self.origin + '/_test/request-counts', trust_env=False).json()['submit'], 1)
 
     def test_other_routes_remain_available_and_unknown_legacy_owner_fails_closed(self):
         first = self.reserve(0, 'first-route')
@@ -239,3 +311,30 @@ execute_operation(sys.argv[1])
         self.assertFalse(self.reserve(1, 'after-verified-recovery')['replayed'])
         self.assertEqual(history.read_attempt_history(self.store, app['profile_id'], app['id']), before)
         self.assertEqual(httpx.get(self.origin+'/_test/request-counts', trust_env=False).json()['submit'], 1)
+
+
+class TransientControlReadRetryTests(unittest.TestCase):
+    def test_retries_first_unavailable_control_read_then_returns_delivered_row(self):
+        calls = []
+        def read(_store, operation_id):
+            calls.append(operation_id)
+            if len(calls) == 1:
+                raise OperationControlUnavailable()
+            return ('RUNNING',)
+        wrapped = _retry_transient_control_read(
+            read, peer_exited=lambda: False, budget=1, interval=0.001)
+        self.assertEqual(wrapped(object(), 'owned-operation'), ('RUNNING',))
+        self.assertEqual(calls, ['owned-operation', 'owned-operation'])
+
+    def test_peer_exit_stops_retry_without_waiting_for_full_budget(self):
+        calls = []
+        def read(_store, _operation_id):
+            calls.append('unavailable')
+            raise OperationControlUnavailable()
+        wrapped = _retry_transient_control_read(
+            read, peer_exited=lambda: True, budget=30, interval=1)
+        started = time.monotonic()
+        with self.assertRaises(OperationControlUnavailable):
+            wrapped(object(), 'owned-operation')
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertEqual(len(calls), 2)

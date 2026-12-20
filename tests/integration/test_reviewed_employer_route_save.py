@@ -1419,6 +1419,100 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
         self.assertEqual(len(profile_locks), 1)
         self.assertTrue(profile_locks[0].endswith("FOR SHARE"), profile_locks[0])
 
+    @unittest.skipUnless(os.environ.get("MJOBS_TEST_POSTGRES_URL"),
+                         "Requires guarded disposable PostgreSQL")
+    def test_postgres_route_save_locks_source_before_match_and_missing_match_is_ineligible(self):
+        """Exercise the PostgreSQL lock order and the missing-match false branch."""
+        from alembic import command
+        from alembic.config import Config
+        from sqlalchemy import create_engine, text
+        from uuid import uuid4
+        from services.company_discovery import verified_route_intents
+        from tests.integration.test_lever_form_review_flow import _disposable_postgres_url
+
+        url = _disposable_postgres_url(os.environ["MJOBS_TEST_POSTGRES_URL"])
+        schema = "mjobs_route_save_" + uuid4().hex
+        admin = create_engine(url)
+        pg_store = None
+        suffix = uuid4().hex
+        profile = copy.deepcopy(PROFILE)
+        profile["id"] = f"route-save-pg-{suffix}"
+        company_id = f"route-save-pg-company-{suffix}"
+        job_id = f"route-save-pg-job-{suffix}"
+        route_id = f"route-save-pg-route-{suffix}"
+        match_id = f"route-save-pg-match-{suffix}"
+        try:
+            with admin.begin() as connection:
+                connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+            database_url = url.update_query_dict({
+                "options": f"-csearch_path={schema} -clock_timeout=5000 -cstatement_timeout=30000",
+            }).render_as_string(hide_password=False)
+            with patch.dict(os.environ, {"MJOBS_DATABASE_URL": database_url}):
+                command.upgrade(Config("alembic.ini"), "head")
+            pg_store = Store(database_url)
+            pg_store.bind_workspace_mode("PERSONAL")
+            pg_store.save_profile(profile)
+            profile_version = pg_store.profile(profile["id"])["version"]
+            with pg_store.engine.begin() as connection:
+                upsert(connection, m.companies, {
+                    "id": company_id, "name": "Synthetic Route Save Employer",
+                    "domain": f"{suffix}.example.invalid",
+                })
+                upsert(connection, m.jobs, {
+                    "id": job_id, "company_id": company_id,
+                    "requisition": suffix, "title": "Synthetic Systems Engineer",
+                    "description": "Synthetic route-save lock test.", "skills": [],
+                    "location": "Remote", "remote_type": "REMOTE", "attributes": {},
+                })
+                upsert(connection, m.routes, {
+                    "id": route_id, "job_id": job_id, "company_id": company_id,
+                    "provider": "job-board", "tenant": "", "requisition": suffix,
+                    "url": f"https://board.example.invalid/{suffix}",
+                })
+                upsert(connection, m.matches, {
+                    "id": match_id, "job_id": job_id, "profile_id": profile["id"],
+                    "profile_version": profile_version, "score": 91,
+                    "missing": [], "components": {},
+                })
+
+            lock_steps = []
+            original_lock_query = verified_route_intents._lock_query
+
+            def record_lock(query, connection, lock, *, exclusive=False):
+                if lock:
+                    tables = {table.name for table in query.get_final_froms()}
+                    lock_steps.append((tables, exclusive))
+                return original_lock_query(query, connection, lock, exclusive=exclusive)
+
+            with patch.object(verified_route_intents, "_lock_query", side_effect=record_lock):
+                with pg_store.engine.begin() as connection:
+                    eligible = verified_route_intents.validate_verified_route_save_scope(
+                        connection, pg_store, profile_id=profile["id"],
+                        profile_version=profile_version, job_id=job_id,
+                        source_route_id=route_id, lock=True,
+                    )
+            self.assertTrue(eligible)
+            route_lock_index = next(i for i, (tables, exclusive) in enumerate(lock_steps)
+                                    if m.routes.name in tables and exclusive)
+            match_lock_index = next(i for i, (tables, exclusive) in enumerate(lock_steps)
+                                    if m.matches.name in tables and not exclusive)
+            self.assertLess(route_lock_index, match_lock_index, lock_steps)
+
+            with pg_store.engine.begin() as connection:
+                connection.execute(m.matches.delete().where(m.matches.c.id == match_id))
+            with pg_store.engine.begin() as connection:
+                self.assertFalse(verified_route_intents.validate_verified_route_save_scope(
+                    connection, pg_store, profile_id=profile["id"],
+                    profile_version=profile_version, job_id=job_id,
+                    source_route_id=route_id, lock=True,
+                ))
+        finally:
+            if pg_store is not None:
+                pg_store.engine.dispose()
+            with admin.begin() as connection:
+                connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+            admin.dispose()
+
     def test_typed_worker_refuses_substituted_board_before_source_or_feed_enrollment(self):
         operation_id, intent, outcome, _employer_calls, ats_calls = (
             self.execute_typed_operation_with_fictional_board(
@@ -1980,10 +2074,12 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
                 self.assertNotIn("https://private.example", str(outcome))
 
     def test_typed_save_for_every_resolver_supported_provider_persists_route(self):
-        # Every host family the redirect resolver can verify must save (201). Only
-        # greenhouse and lever may create a discovery intent; the rest must report
-        # an explicit unavailable outcome rather than rolling the route save back.
+        # Every host family the redirect resolver can verify must save (201).
+        # Structurally tenant-qualified providers create a reviewed discovery
+        # intent; hosts without an exact structural identity still report an
+        # explicit unavailable outcome rather than rolling the route save back.
         from services.dedupe.route_redirects import ATS_HOSTS
+        from services.company_discovery.verified_route_intents import DISCOVERY_PROVIDERS
         path = ("/jobs/route-save-job/routes/route-save-aggregator/"
                 "save-verified-destination")
         with self.store.engine.begin() as connection:
@@ -2026,13 +2122,15 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
                     self.assertEqual(saved.json()["route"]["provider"], provider)
                     self.assertEqual(self.route_count(), before + 1)
                     discovery = saved.json()["verified_route_discovery_intent"]
-                    if provider in {"greenhouse", "lever"}:
+                    if provider in DISCOVERY_PROVIDERS:
                         self.assertEqual(discovery["state"], "NEEDS_ORIGIN_REVIEW")
+                        self.assertEqual(discovery["provider"], provider)
+                        self.assertEqual(discovery["tenant"], tenant)
                     else:
                         self.assertEqual(discovery, {"status": "UNSUPPORTED_PROVIDER", "intent": None})
         with self.store.engine.connect() as connection:
             intents = connection.execute(select(m.verified_route_discovery_intents.c.provider)).scalars().all()
-        self.assertEqual(sorted(intents), ["greenhouse", "lever"])
+        self.assertEqual(sorted(intents), sorted(DISCOVERY_PROVIDERS))
 
     def test_approve_and_dismiss_replays_carry_the_same_outcome_field_as_first_response(self):
         path = ("/jobs/route-save-job/routes/route-save-aggregator/"

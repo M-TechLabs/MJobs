@@ -22,8 +22,8 @@ import sys
 import time
 from urllib.request import Request, urlopen
 
-REPO = "https://github.com/MulattoTech/MJobs.git"
-API = "https://api.github.com/repos/MulattoTech/MJobs"
+REPO = "https://github.com/M-TechLabs/MJobs.git"
+API = "https://api.github.com/repos/M-TechLabs/MJobs"
 PROJECT = "mjobs-personal"
 HOME = Path("/var/lib/mjobs-cd")
 SECRETS = Path("/etc/mjobs/personal.env")

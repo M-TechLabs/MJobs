@@ -143,3 +143,140 @@ class WorkdayApplicationAdapterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkdayAdapterGateWiringTests(unittest.TestCase):
+    """The adapter exposes the fail-closed gate classifier without new capability."""
+
+    def setUp(self):
+        self.adapter = WorkdayApplicationAdapter()
+
+    def test_default_state_is_unknown_answer_human_review(self):
+        self.assertEqual(self.adapter.classify_gate(), {
+            "status": "HUMAN_REVIEW_REQUIRED", "reason": "UNKNOWN_ANSWER"})
+
+    def test_authentication_gate_wins_and_does_not_authorize_actions(self):
+        self.assertEqual(
+            self.adapter.classify_gate(authentication_required=True, answer_known=True),
+            {"status": "AUTHENTICATION_REQUIRED", "reason": "USER_AUTHENTICATION_REQUIRED"})
+        caps = self.adapter.capabilities()
+        self.assertIs(caps["live_form_interaction"], False)
+        self.assertIs(caps["submission"], False)
+
+    def test_ready_for_review_never_enables_submission(self):
+        self.assertEqual(self.adapter.classify_gate(answer_known=True),
+                         {"status": "READY_FOR_REVIEW", "reason": "SUPPORTED_KNOWN_ANSWER"})
+        self.assertIs(self.adapter.capabilities()["submission"], False)
+
+    def test_malformed_and_unknown_inputs_fail_closed(self):
+        self.assertEqual(self.adapter.classify_gate(answer_known="yes"),
+                         {"status": "HUMAN_REVIEW_REQUIRED", "reason": "INVALID_GATE_STATE"})
+        with self.assertRaises(TypeError):
+            self.adapter.classify_gate(password="x")
+
+    def test_capabilities_unchanged_by_gate_wiring(self):
+        self.assertNotIn("classify_gate", self.adapter.capabilities())
+
+
+class WorkdayAdapterGateCheckTests(unittest.TestCase):
+    """Existing navigation/auth signals map to gate flags; unclear means blocked."""
+
+    URL = "https://acme.wd5.myworkdayjobs.com/en-US/AcmeCareers/job/X_R1/apply"
+    CLEAR = {"authentication_required": False, "answer_known": True, "sensitive": False}
+
+    def setUp(self):
+        self.adapter = WorkdayApplicationAdapter()
+        self.obs = {"url": self.URL, "headings": ["Review"], "field_labels": [],
+                    "actions": []}
+
+    def _known(self):
+        from services.applications.adapters.workday_navigation import classify_step
+        if classify_step(self.obs)["status"] != "KNOWN":
+            from services.applications.adapters import workday_navigation as nav
+            self.obs["headings"] = [next(iter(nav._HEADING_STEPS))]
+        self.assertEqual(
+            __import__("services.applications.adapters.workday_navigation",
+                       fromlist=["x"]).classify_step(self.obs)["status"], "KNOWN")
+
+    def test_all_signals_clear_is_cleared_but_capabilities_stay_off(self):
+        self._known()
+        gate = self.adapter.check_gate(self.obs, self.CLEAR)
+        self.assertEqual(gate, {"status": "READY_FOR_REVIEW",
+                                "reason": "SUPPORTED_KNOWN_ANSWER", "cleared": True})
+        caps = self.adapter.capabilities()
+        self.assertIs(caps["live_form_interaction"], False)
+        self.assertIs(caps["submission"], False)
+
+    def test_auth_required_blocks(self):
+        self._known()
+        gate = self.adapter.check_gate(self.obs, dict(self.CLEAR, authentication_required=True))
+        self.assertEqual((gate["status"], gate["cleared"]), ("AUTHENTICATION_REQUIRED", False))
+
+    def test_missing_or_malformed_auth_signal_requires_authentication(self):
+        self._known()
+        for signals in ({"answer_known": True, "sensitive": False}, None, "x"):
+            with self.subTest(signals=signals):
+                gate = self.adapter.check_gate(self.obs, signals)
+                self.assertEqual((gate["status"], gate["cleared"]),
+                                 ("AUTHENTICATION_REQUIRED", False))
+        gate = self.adapter.check_gate(self.obs, dict(self.CLEAR, authentication_required="no"))
+        self.assertEqual((gate["status"], gate["reason"], gate["cleared"]),
+                         ("HUMAN_REVIEW_REQUIRED", "INVALID_GATE_STATE", False))
+
+    def test_unknown_or_unsupported_page_blocks(self):
+        for obs in ({}, None, {"url": self.URL, "headings": ["Mystery"]}):
+            with self.subTest(obs=obs):
+                gate = self.adapter.check_gate(obs, self.CLEAR)
+                self.assertEqual((gate["reason"], gate["cleared"]),
+                                 ("QUESTION_UNSUPPORTED", False))
+
+    def test_stale_observation_blocks_as_changed_question(self):
+        self._known()
+        gate = self.adapter.check_gate(dict(self.obs, stale=True), self.CLEAR)
+        self.assertEqual((gate["reason"], gate["cleared"]), ("QUESTION_CHANGED", False))
+
+    def test_sensitive_and_unknown_answer_block_including_when_unreported(self):
+        self._known()
+        cases = {
+            "SENSITIVE_ANSWER": [dict(self.CLEAR, sensitive=True), {
+                "authentication_required": False, "answer_known": True}],
+            "UNKNOWN_ANSWER": [dict(self.CLEAR, answer_known=False), {
+                "authentication_required": False, "sensitive": False}],
+        }
+        for reason, variants in cases.items():
+            for signals in variants:
+                with self.subTest(reason=reason, signals=signals):
+                    gate = self.adapter.check_gate(self.obs, signals)
+                    self.assertEqual((gate["reason"], gate["cleared"]), (reason, False))
+
+    def test_resume_requires_explicit_user_completion(self):
+        self._known()
+        resumed = dict(self.CLEAR, authentication_was_required=True)
+        gate = self.adapter.check_gate(self.obs, resumed)
+        self.assertEqual((gate["reason"], gate["cleared"]), ("USER_RESUME_UNCONFIRMED", False))
+        gate = self.adapter.check_gate(self.obs, dict(resumed, user_completed_authentication=True))
+        self.assertEqual((gate["status"], gate["cleared"]), ("SESSION_RESUMED", True))
+
+    def test_malformed_resume_attestations_fail_closed(self):
+        self._known()
+        for signals in (
+            dict(self.CLEAR, authentication_was_required=1),
+            dict(self.CLEAR, authentication_was_required="yes"),
+            dict(self.CLEAR, authentication_was_required="true"),
+            dict(self.CLEAR, authentication_was_required=True,
+                 user_completed_authentication=1),
+            dict(self.CLEAR, authentication_was_required=True,
+                 user_completed_authentication="yes"),
+            dict(self.CLEAR, authentication_was_required=True,
+                 user_completed_authentication="true"),
+            dict(self.CLEAR, answer_known="yes"),
+            dict(self.CLEAR, sensitive=1),
+        ):
+            with self.subTest(signals=signals):
+                gate = self.adapter.check_gate(self.obs, signals)
+                self.assertEqual(
+                    gate,
+                    {"status": "HUMAN_REVIEW_REQUIRED",
+                     "reason": "INVALID_GATE_STATE", "cleared": False},
+                )
+                self.assertNotEqual(gate["status"], "READY_FOR_REVIEW")

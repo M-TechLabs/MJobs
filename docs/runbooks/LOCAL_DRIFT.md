@@ -79,6 +79,46 @@ deleted with `git branch -d` only when it is fully merged into `origin/main`.
 Exit code: `0` on success or dry run, `1` if any removal or branch deletion failed, `2` on
 error or when apply is refused for an unverified origin.
 
+## Recovery and restore from the private archive
+
+A retirement run keeps a **private** recovery archive outside the repository (never commit
+or push it; it contains local paths, branch names and private file copies):
+
+- a git bundle of unpublished refs (local branches, `refs/orca/*`, tags, scratch/recovery
+  refs, and detached worktree HEADs under `refs/archive/*`), excluding history already
+  reachable from `origin/main`, with its SHA-256 in the private manifest;
+- per dirty worktree: `staged.patch`, `unstaged.patch`, `untracked-list.txt`, copied
+  `untracked/` files, and `ignored-list.txt` (paths only; ignored contents were not copied);
+- a private manifest/triage ledger that records the per-item inventory and classification.
+
+Restore procedure (use placeholders for private local paths; do not paste them into the
+repository or a PR):
+
+1. Fetch `origin` first so history already on main is present, and keep the archive outside
+   the repository.
+2. Restore bundled refs under a separate namespace:
+   `git fetch <private-bundle> 'refs/*:refs/restored/*'`. Inspect `refs/restored/*` and create
+   a normal local branch from the desired tip when you need to work on it.
+3. Restore a dirty worktree from its archived directory:
+   - create a fresh worktree at the relevant base commit (`git worktree add <new-path> <ref>`
+     or `git worktree add --detach <new-path> <commit>`);
+   - check and apply the patches in order:
+     `git -C <new-path> apply --check <archive-dir>/staged.patch` then
+     `git -C <new-path> apply --index <archive-dir>/staged.patch` (if present), and
+     `git -C <new-path> apply --check <archive-dir>/unstaged.patch` then
+     `git -C <new-path> apply <archive-dir>/unstaged.patch`;
+   - copy `<archive-dir>/untracked/` over the same relative paths in the new worktree;
+   - use `<archive-dir>/ignored-list.txt` to regenerate ignored files such as caches or
+     local settings (their contents were not archived).
+4. Restore a retired branch: branch tips retired by `cleanup-merged` / the merged-only
+   retirement were audited reachable from `origin/main`, so they can be recovered from the
+   main history or from `refs/restored/*` in the private bundle. Do not force-push, rewrite
+   `main`, or delete the archive until recovery is verified.
+5. Verify the restore with read-only
+   `python -m tools.maintenance.local_drift report --no-fetch` and compare against the
+   private manifest. Keep the archive and any recovery copy until the owner confirms the
+   verification is complete.
+
 ## Safety notes
 
 - Review the dry run output before `--apply`.

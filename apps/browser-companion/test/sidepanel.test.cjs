@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const core = require('../core.js');
+const draftReview = require('../draft-review.js');
+const { createHash } = require('node:crypto');
 
 const script = fs.readFileSync(path.join(__dirname, '..', 'sidepanel.js'), 'utf8');
 
@@ -22,6 +24,7 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
     'use-name', 'use-given-name', 'use-additional-name', 'use-family-name', 'use-email', 'use-tel',
     'use-address-line1', 'use-address-line2', 'use-address-level2', 'use-address-level1',
     'use-postal-code', 'use-country-name',
+    'draft-review-button', 'draft-review-status', 'draft-review-result', 'draft-review-before', 'draft-review-after', 'draft-review-facts',
     'offline-opt-in', 'offline-save-button', 'offline-load-button', 'offline-clear-button', 'offline-status',
   ]) {
     elements.set(id, {
@@ -30,7 +33,7 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
       checked: false,
       textContent: '',
       disabled: false,
-      hidden: ['capture-fields', 'autofill-fields'].includes(id),
+      hidden: ['capture-fields', 'autofill-fields', 'draft-review-result'].includes(id),
       children: [],
       listeners: {},
       addEventListener(type, callback) { this.listeners[type] = callback; },
@@ -62,7 +65,7 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
     Event: class { constructor(type, options) { this.type = type; this.bubbles = options.bubbles; } },
   };
   const context = {
-    window: { MJobsCompanionCore: core, MJobsSemanticTaxonomy: taxonomy },
+    window: { MJobsCompanionCore: core, MJobsCompanionDraftReview: draftReview, MJobsSemanticTaxonomy: taxonomy },
     Date: now === undefined ? Date : { now: typeof now === 'function' ? now : () => now },
     setTimeout: (callback) => setImmediate(callback),
     document: { getElementById: id => elements.get(id) },
@@ -1163,4 +1166,141 @@ test('rescanning stops when the active tab changes after the first fill', async 
   assert.equal(given.value, 'Example');
   assert.equal(family.value, '');
   assert.equal(harness.calls.injection.filter(call => call.args).length, 1);
+});
+
+// --- Draft review (MJ-REF-057) -------------------------------------------------
+const JOB_FP = 'a'.repeat(64);
+function reviewFixture({ jobs = [{ id: 'job-7', title: 'Systems Engineer', company: 'Example Employer' }], version = 2,
+  factOverrides = {}, workspace } = {}) {
+  const fact = { fact_id: 'fact-1', id: 'fact-1', kind: 'experience', source: 'resume_upload', text: 'Ran platforms',
+    confidence: 92, verified: true, user_approved: true, ...factOverrides };
+  const fingerprint = createHash('sha256').update(JSON.stringify({
+    confidence: fact.confidence, fact_id: fact.fact_id, kind: fact.kind, source: fact.source,
+    text: fact.text, user_approved: fact.user_approved, verified: fact.verified })).digest('hex');
+  const seen = [];
+  const preview = body => ({
+    profile_id: 'profile-1', job_id: 'job-7', workspace_version: body.workspace_version,
+    profile_version: 'pv-1', job_fingerprint: JOB_FP, template: { version: 'tv-1' },
+    preview_text: `Saved text v${body.workspace_version}`, rendered_sections: [],
+    source_refs: { facts: [{ fact_id: 'fact-1', source: fact.source, kind: fact.kind, profile_version: 'pv-1', fact_fingerprint: fingerprint }] },
+    read_only: true, text_only: true, document_generated: false,
+  });
+  const fetchResponse = async (url, options = {}) => {
+    const path = String(url);
+    seen.push(`${options.method || 'GET'} ${path}`);
+    const ok = body => ({ ok: true, status: 200, json: async () => body });
+    if (path.endsWith('/profiles')) return ok({ profiles: [{ id: 'profile-1', name: 'Profile' }] });
+    if (path.endsWith('/document-library')) return ok({ uploaded: [], generated: [] });
+    if (path.includes('/jobs?')) return ok({ jobs });
+    if (path.endsWith('/resume-workspace/templates')) return ok({ templates: [{ template_id: 'tpl', version: 'tv-1' }] });
+    if (path.endsWith('/resume-workspace/revision-preview')) return ok(preview(JSON.parse(options.body)));
+    if (path.endsWith('/resume-workspace')) return ok(workspace !== undefined ? workspace : { current: {
+      version, profile_version: 'pv-1', job_fingerprint: JOB_FP, template_id: 'tpl' } });
+    if (path === 'http://127.0.0.1:8000/profiles/profile-1') return ok({ id: 'profile-1', version: 'pv-1', facts: [fact] });
+    throw new Error(`Unexpected request: ${options.method || 'GET'} ${path}`);
+  };
+  return { fetchResponse, seen };
+}
+
+// Real WebCrypto digests complete off the microtask queue, so poll on timers.
+async function waitForPanel(condition) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (condition()) return;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  throw new Error('Timed out waiting for the draft review state.');
+}
+
+async function matchedHarness(fixture) {
+  const harness = createHarness({ fetchResponse: fixture.fetchResponse });
+  await activate(harness, 'connect-button');
+  harness.elements.get('profile-select').value = 'profile-1';
+  await activate(harness, 'capture-button');
+  await activate(harness, 'match-button');
+  return harness;
+}
+
+test('draft review is disabled and silent until an exact canonical match, and never auto-runs', async () => {
+  for (const jobs of [[], [
+    { id: 'a', title: 'Systems Engineer', company: 'Example Employer' },
+    { id: 'b', title: 'Systems Engineer', company: 'Example Employer' }]]) {
+    const fixture = reviewFixture({ jobs });
+    const harness = await matchedHarness(fixture);
+    assert.equal(harness.elements.get('draft-review-button').disabled, true);
+    harness.elements.get('draft-review-button').listeners.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(fixture.seen.some(entry => entry.includes('resume-workspace')), false);
+    assert.equal(harness.elements.get('draft-review-result').hidden, true);
+  }
+  const fixture = reviewFixture();
+  const harness = await matchedHarness(fixture);
+  assert.equal(harness.elements.get('draft-review-button').disabled, false);
+  assert.equal(fixture.seen.some(entry => entry.includes('resume-workspace')), false, 'no review traffic before the click');
+});
+
+test('draft review shows saved revision N-1 versus N through the revision-preview route, read-only', async () => {
+  const fixture = reviewFixture();
+  const harness = await matchedHarness(fixture);
+  await activate(harness, 'draft-review-button');
+  await waitForPanel(() => harness.elements.get('draft-review-result').hidden === false);
+  assert.equal(harness.elements.get('draft-review-before').textContent, 'Saved text v1');
+  assert.equal(harness.elements.get('draft-review-after').textContent, 'Saved text v2');
+  assert.match(harness.elements.get('draft-review-facts').textContent, /1 approved fact/);
+  const reviewCalls = fixture.seen.filter(entry => entry.includes('/jobs/job-7/'));
+  assert.deepEqual(reviewCalls.filter(entry => entry.startsWith('POST')).length, 2);
+  assert.equal(fixture.seen.some(entry => /^(PUT|DELETE|PATCH)/.test(entry)), false);
+  assert.equal(fixture.seen.some(entry => entry.includes('/resume-workspace/preview')), false);
+  assert.equal(harness.calls.injection.length, 1, 'review reads no page beyond the explicit capture');
+});
+
+test('draft review fails closed when a cited fact is no longer approved or has no workspace', async () => {
+  const unapproved = reviewFixture({ factOverrides: { user_approved: false } });
+  const blockedHarness = await matchedHarness(unapproved);
+  await activate(blockedHarness, 'draft-review-button');
+  await waitForPanel(() => /could not be verified/.test(blockedHarness.elements.get('draft-review-status').textContent));
+  assert.equal(blockedHarness.elements.get('draft-review-result').hidden, true);
+  assert.equal(blockedHarness.elements.get('draft-review-after').textContent, '');
+
+  const empty = reviewFixture({ workspace: { current: null } });
+  const emptyHarness = await matchedHarness(empty);
+  await activate(emptyHarness, 'draft-review-button');
+  await waitForPanel(() => /No saved resume workspace/.test(emptyHarness.elements.get('draft-review-status').textContent));
+  assert.equal(empty.seen.some(entry => entry.startsWith('POST') && entry.includes('revision-preview')), false);
+});
+
+test('changing profile after review invalidates the displayed draft and disables the control', async () => {
+  const fixture = reviewFixture();
+  const harness = await matchedHarness(fixture);
+  await activate(harness, 'draft-review-button');
+  await waitForPanel(() => harness.elements.get('draft-review-result').hidden === false);
+  harness.elements.get('profile-select').value = '';
+  harness.elements.get('profile-select').listeners.change();
+  assert.equal(harness.elements.get('draft-review-result').hidden, true);
+  assert.equal(harness.elements.get('draft-review-after').textContent, '');
+  assert.equal(harness.elements.get('draft-review-button').disabled, true);
+});
+
+test('a profile switch while the review is in flight discards the result', async () => {
+  const fixture = reviewFixture();
+  const harness = await matchedHarness(fixture);
+  const original = fixture.fetchResponse;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const slow = createHarness({ fetchResponse: async (url, options) => {
+    if (String(url).endsWith('/resume-workspace/templates')) await gate;
+    return original(url, options);
+  } });
+  await activate(slow, 'connect-button');
+  slow.elements.get('profile-select').value = 'profile-1';
+  await activate(slow, 'capture-button');
+  await activate(slow, 'match-button');
+  slow.elements.get('draft-review-button').listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  slow.elements.get('profile-select').value = '';
+  slow.elements.get('profile-select').listeners.change();
+  release();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(slow.elements.get('draft-review-result').hidden, true);
+  assert.equal(slow.elements.get('draft-review-after').textContent, '');
+  assert.equal(harness.elements.get('draft-review-result').hidden, true);
 });

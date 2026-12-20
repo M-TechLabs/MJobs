@@ -546,9 +546,15 @@ class MockApplicationTests(unittest.TestCase):
             # This is a real user click in the exact per-application browser
             # profile. No challenge-solving code exists in the adapter.
             with sync_playwright() as playwright:
-                context = playwright.chromium.launch_persistent_context(
-                    str(self.root / app_id / "browser-profile"), headless=True)
+                from services.applications.browser_profiles import (
+                    begin_owned_browser_session, browser_profile_path,
+                )
+                browser_profile = browser_profile_path(self.root / app_id, initialize=True)
+                user_session = begin_owned_browser_session(browser_profile)
+                context = None
                 try:
+                    context = playwright.chromium.launch_persistent_context(
+                        str(browser_profile), headless=True)
                     page = context.new_page()
                     page.goto(origin + "/ats/apply/B?challenge=true")
                     self.assertTrue(page.locator('[data-intervention="CAPTCHA"]').is_visible())
@@ -563,7 +569,15 @@ class MockApplicationTests(unittest.TestCase):
                     self.assertTrue(any(cookie["name"] == "mock_challenge_session"
                                         for cookie in context.cookies()))
                 finally:
-                    context.close()
+                    if context is None:
+                        user_session.abandon()
+                    else:
+                        try:
+                            context.close()
+                        except BaseException:
+                            user_session.abandon()
+                            raise
+                        user_session.end()
 
             resumed = apply_mock(self.store, app_id, origin, self.root, submit=False,
                                  request_id="challenge-fresh-dry-run")

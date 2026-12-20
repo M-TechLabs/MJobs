@@ -981,6 +981,22 @@ def build_runtime_proof(root: Path, data: dict, step_numbers: list[int], monkeyp
                            **{status: counts[status] for status in ledger.STATUSES if status != "PASS"}}
 
 
+@pytest.mark.parametrize(("slug", "accepted"), [
+    ("MulattoTech/MJobs", True),
+    ("M-TechLabs/MJobs", True),
+    ("Unrelated/MJobs", False),
+])
+def test_ledger_provenance_allows_historical_and_current_repository(slug, accepted):
+    data = make_ledger()
+    data["issue_url"] = f"https://github.com/{slug}/issues/293"
+    report = ledger.validate_ledger(data, ROOT)
+    assert report.structurally_valid is accepted
+    pr_url = f"https://github.com/{slug}/pull/123"
+    assert bool(ledger.PR_URL_RE.search(pr_url)) is accepted
+    assert ledger.PR_URL_RE.search(f"prefix{pr_url}") is None
+    assert ledger.PR_URL_RE.search(f"{pr_url}\n") is None
+
+
 def test_initial_ledger_validates_and_reports_recomputed_x_of_60():
     report = ledger.validate_ledger(make_ledger(), ROOT)
     assert report.errors == []

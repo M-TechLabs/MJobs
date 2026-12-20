@@ -11,7 +11,7 @@ from typing import Any
 
 REQUIREMENT_ID = "MJ-REQ-292"
 ISSUE_NUMBER = 293
-ISSUE_URL = "https://github.com/MulattoTech/MJobs/issues/293"
+ISSUE_URL = "https://github.com/M-TechLabs/MJobs/issues/293"
 ACCEPTANCE_CLAIM_SCOPE = "recorded ledger; independent runtime and merge gates remain separate"
 MAX_LEDGER_BYTES = 512_000
 MAX_HANDOFF_BYTES = 64_000

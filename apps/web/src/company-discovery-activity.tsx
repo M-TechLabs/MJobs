@@ -20,7 +20,7 @@ function activityDate(value: string | null): {dateTime: string; label: string} |
 
 /** Presents source activity already normalized by the caller; it never fetches or interprets event payloads. */
 export function CompanyDiscoveryActivity({rows, loading, error, onRetry}: Props) {
-  return <section className="panel" aria-labelledby="company-discovery-activity-heading">
+  return <section className="panel" aria-labelledby="company-discovery-activity-heading" aria-busy={loading}>
     <div className="toolbar"><div>
       <h2 id="company-discovery-activity-heading">Company discovery activity</h2>
       <p>Recent recorded changes to discovered companies and their job sources.</p>

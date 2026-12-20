@@ -126,7 +126,7 @@ def page(nodes, total, more=False, cursor="one"):
     }}}}}
 
 
-def item(number=293, repository="MulattoTech/MJobs"):
+def item(number=293, repository="M-TechLabs/MJobs"):
     return {"id": str(number), "content": {"number": number,
             "repository": {"nameWithOwner": repository}},
             "fieldValues": {"nodes": [

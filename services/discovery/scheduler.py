@@ -60,7 +60,10 @@ def _admission_stamp(value):
         return None, False
     if stamp.tzinfo is None or stamp.utcoffset() is None:
         return None, False
-    return stamp.astimezone(timezone.utc), True
+    try:
+        return stamp.astimezone(timezone.utc), True
+    except OverflowError:
+        return None, False
 
 
 def _limit_usage(records, at, window):
@@ -443,12 +446,15 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
         )
 
         last_enqueued = {}
+        invalid_receipts = set()
         for receipt in receipts:
             payload = receipt["payload"]
             if not isinstance(payload, dict) or not isinstance(payload.get("source_id"), str):
                 continue
             key = (receipt["entity_id"], payload["source_id"])
             stamp, valid = _admission_stamp(payload.get("scheduled_for"))
+            if not valid:
+                invalid_receipts.add(key)
             if valid and (key not in last_enqueued or stamp > last_enqueued[key]):
                 last_enqueued[key] = stamp
 
@@ -475,15 +481,34 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
                     skipped.append({'source_id': source_id, 'search_profile_id': search_profile['id'],
                                     'reason': reason})
                     continue
+                if (search_profile["id"], source_id) in invalid_receipts:
+                    skipped.append({"source_id": source_id,
+                                    "search_profile_id": search_profile["id"],
+                                    "reason": "SEARCH_PROFILE_SCHEDULE_INVALID"})
+                    continue
                 previous = last_enqueued.get((search_profile["id"], source_id))
-                due_at = (previous + timedelta(seconds=rule.interval_seconds)
-                          if previous else datetime.min.replace(tzinfo=timezone.utc))
+                try:
+                    due_at = (previous + timedelta(seconds=rule.interval_seconds)
+                              if previous else datetime.min.replace(tzinfo=timezone.utc))
+                except OverflowError:
+                    skipped.append({"source_id": source_id,
+                                    "search_profile_id": search_profile["id"],
+                                    "reason": "SEARCH_PROFILE_SCHEDULE_INVALID"})
+                    continue
                 if due_at > at:
                     skipped.append({"source_id": source_id,
                                     "search_profile_id": search_profile["id"],
                                     "reason": "PROFILE_NOT_DUE", "due_at": due_at.isoformat()})
                     continue
-                source_minimum = source_due_at(source)
+                try:
+                    source_minimum = source_due_at(source)
+                except (OverflowError, TypeError, ValueError):
+                    # Preserve invalid persisted evidence and isolate this source;
+                    # never reset its cadence to manufacture a due admission.
+                    skipped.append({"source_id": source_id,
+                                    "search_profile_id": search_profile["id"],
+                                    "reason": "SOURCE_SCHEDULE_INVALID"})
+                    continue
                 if source_minimum > at:
                     skipped.append({"source_id": source_id,
                                     "search_profile_id": search_profile["id"],
@@ -628,7 +653,11 @@ def schedule_due_sources(store, at=None, global_limits=None):
             skipped.append({"source_id": source["id"], "reason": "AMBIGUOUS_PRIMARY_PROFILE"})
             continue
         primary_profile_id = profile_ids[0]
-        due_at = source_due_at(source)
+        try:
+            due_at = source_due_at(source)
+        except (OverflowError, TypeError, ValueError):
+            skipped.append({"source_id": source["id"], "reason": "SOURCE_SCHEDULE_INVALID"})
+            continue
         if source["id"] in active_sources:
             skipped.append({"source_id": source["id"], "reason": "ACTIVE_OPERATION"})
             continue

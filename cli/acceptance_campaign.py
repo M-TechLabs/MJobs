@@ -60,7 +60,7 @@ def build_parser():
                         help="Operator-recorded startup receipt for this exact source, image and fixture target")
     parser.add_argument("--build-receipt", required=True,
                         help="Operator-recorded frontend build receipt for the same source and immutable image")
-    parser.add_argument("--source-label", default="https://github.com/MulattoTech/MJobs")
+    parser.add_argument("--source-label", default="https://github.com/M-TechLabs/MJobs")
     parser.add_argument("--lease-seconds", type=int, default=120)
     parser.add_argument("--public-source-provider", choices=("wwr", "remotive", "yubhub"), default="wwr",
                         help="Use one supported public source for this run; never retry or switch providers automatically")

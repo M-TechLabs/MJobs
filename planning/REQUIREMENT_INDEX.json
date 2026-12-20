@@ -161,7 +161,7 @@
       "priority": "P3",
       "area": "untriaged",
       "category": "subfeature",
-      "status": "NOT_RUN",
+      "status": "PASS",
       "triage_required": true
     },
     {
@@ -170,7 +170,7 @@
       "priority": "P3",
       "area": "untriaged",
       "category": "subfeature",
-      "status": "NOT_RUN",
+      "status": "PASS",
       "triage_required": true
     },
     {
@@ -241,7 +241,7 @@
       "priority": "P3",
       "area": "untriaged",
       "category": "subfeature",
-      "status": "NOT_RUN",
+      "status": "PASS",
       "triage_required": true
     },
     {
@@ -3383,7 +3383,7 @@
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-294",
@@ -3443,9 +3443,9 @@
     }
   ],
   "summary": {
-    "PASS": 310,
-    "NOT_RUN": 48,
-    "PARTIAL": 67
+    "PASS": 315,
+    "NOT_RUN": 44,
+    "PARTIAL": 66
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }
