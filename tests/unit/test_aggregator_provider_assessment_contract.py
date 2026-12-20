@@ -9,7 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from services.company_discovery.aggregator_assessment import validate_provider_assessment
+from services.company_discovery.aggregator_assessment import (
+    normalize_offline_fixture,
+    validate_provider_assessment,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -117,3 +120,65 @@ def test_synthetic_unsupported_path_and_capability_mutations_fail_closed(mutatio
 
     with pytest.raises(ValueError, match=expected):
         validate_provider_assessment(record)
+
+
+def _fixture(**overrides):
+    raw = {
+        "title": "Synthetic Platform Engineer",
+        "company": "Example Systems",
+        "location": "Remote",
+        "job_url": "https://jobs.example.invalid/posting/42",
+        "application_url": "https://careers.example.invalid/apply/42",
+    }
+    raw.update(overrides)
+    return {"fixture_only": True, "raw_payload": raw}
+
+
+def test_offline_fixture_maps_canonical_fields_and_digest_only_provenance():
+    result = normalize_offline_fixture(_load_provider("google_jobs"), _fixture())
+
+    assert result["provider_id"] == "google_jobs"
+    assert result["title"] == "Synthetic Platform Engineer"
+    assert result["company"] == "Example Systems"
+    assert result["collection_state"] == "SYNTHETIC_FIXTURE_ONLY"
+    assert result["source_health"] == "NOT_RUN"
+    assert result["raw_provenance"]["kind"] == "SYNTHETIC_FIXTURE"
+    assert len(result["raw_provenance"]["sha256"]) == 64
+    assert result["raw_provenance"]["raw_content_retained"] is False
+    assert result["raw_provenance"]["provider_collected"] is False
+    assert "raw_payload" not in result
+
+
+def test_offline_fixture_digest_is_stable_for_mapping_order_and_tracks_raw_change():
+    assessment = _load_provider("indeed")
+    original = _fixture()
+    reordered = {"fixture_only": True, "raw_payload": dict(reversed(list(original["raw_payload"].items())))}
+    changed = _fixture(title="Synthetic Staff Platform Engineer")
+
+    first = normalize_offline_fixture(assessment, original)
+    second = normalize_offline_fixture(assessment, reordered)
+    third = normalize_offline_fixture(assessment, changed)
+
+    assert first["raw_provenance"]["sha256"] == second["raw_provenance"]["sha256"]
+    assert first["raw_provenance"]["sha256"] != third["raw_provenance"]["sha256"]
+
+
+@pytest.mark.parametrize("fixture,expected", [
+    ({"raw_payload": {}}, "AGGREGATOR_FIXTURE_MARKER_REQUIRED"),
+    ({"fixture_only": True, "raw_payload": []}, "AGGREGATOR_FIXTURE_PAYLOAD_INVALID"),
+    (_fixture(job_url="http://jobs.example.invalid/posting/42"), "AGGREGATOR_FIXTURE_URL_INVALID"),
+    (_fixture(application_url="https://user:pass@careers.example.invalid/apply/42"), "AGGREGATOR_FIXTURE_URL_INVALID"),
+    (_fixture(title="  "), "AGGREGATOR_FIXTURE_REQUIRED_FIELD_INVALID"),
+    ({"fixture_only": True, "raw_payload": {"content": "x" * 65537}}, "AGGREGATOR_FIXTURE_PAYLOAD_TOO_LARGE"),
+])
+def test_offline_fixture_rejects_missing_marker_malformed_values_and_unbounded_payload(fixture, expected):
+    with pytest.raises(ValueError, match=expected):
+        normalize_offline_fixture(_load_provider("google_jobs"), fixture)
+
+
+def test_offline_fixture_rejects_assessment_that_claims_provider_enablement():
+    assessment = copy.deepcopy(_load_provider("google_jobs"))
+    assessment["adapter"]["enabled"] = True
+
+    with pytest.raises(ValueError, match="AGGREGATOR_ADAPTER_MUST_REMAIN_DISABLED"):
+        normalize_offline_fixture(assessment, _fixture())

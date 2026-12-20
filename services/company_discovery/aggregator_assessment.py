@@ -6,6 +6,8 @@ stable path and explicit capability record before collection can be enabled.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from urllib.parse import urlsplit
 
 
@@ -63,4 +65,60 @@ def validate_provider_assessment(record: object) -> dict:
         "adapter": dict(_DISABLED_ADAPTER),
         "capabilities": {name: False for name in sorted(CAPABILITIES)},
         "evidence": [dict(item) for item in evidence],
+    }
+
+
+def normalize_offline_fixture(assessment: object, fixture: object) -> dict:
+    """Map an explicitly synthetic posting fixture with digest-only provenance.
+
+    This exercises the future normalization boundary without enabling provider
+    access, treating fixture values as collected jobs, or retaining raw content.
+    """
+    checked = validate_provider_assessment(assessment)
+    if not isinstance(fixture, dict) or fixture.get("fixture_only") is not True:
+        raise ValueError("AGGREGATOR_FIXTURE_MARKER_REQUIRED")
+    raw = fixture.get("raw_payload")
+    if not isinstance(raw, dict):
+        raise ValueError("AGGREGATOR_FIXTURE_PAYLOAD_INVALID")
+    try:
+        serialized = json.dumps(raw, ensure_ascii=False, sort_keys=True,
+                                separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, UnicodeError) as exc:
+        raise ValueError("AGGREGATOR_FIXTURE_PAYLOAD_INVALID") from exc
+    if len(serialized) > 65536:
+        raise ValueError("AGGREGATOR_FIXTURE_PAYLOAD_TOO_LARGE")
+
+    fields = {}
+    for name in ("title", "company", "location"):
+        value = raw.get(name)
+        if not isinstance(value, str) or not value.strip() or len(value) > 500:
+            raise ValueError("AGGREGATOR_FIXTURE_REQUIRED_FIELD_INVALID")
+        fields[name] = value.strip()
+    for name in ("job_url", "application_url"):
+        value = raw.get(name)
+        try:
+            parsed = urlsplit(value) if isinstance(value, str) else None
+            valid = (parsed is not None and parsed.scheme == "https" and bool(parsed.hostname)
+                     and parsed.username is None and parsed.password is None)
+        except ValueError:
+            valid = False
+        if not valid or len(value) > 2000:
+            raise ValueError("AGGREGATOR_FIXTURE_URL_INVALID")
+        fields[name] = value
+
+    return {
+        "provider_id": checked["provider_id"],
+        "title": fields["title"],
+        "company": fields["company"],
+        "location": fields["location"],
+        "job_url": fields["job_url"],
+        "application_url": fields["application_url"],
+        "collection_state": "SYNTHETIC_FIXTURE_ONLY",
+        "source_health": "NOT_RUN",
+        "raw_provenance": {
+            "kind": "SYNTHETIC_FIXTURE",
+            "sha256": hashlib.sha256(serialized).hexdigest(),
+            "raw_content_retained": False,
+            "provider_collected": False,
+        },
     }
