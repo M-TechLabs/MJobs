@@ -11,7 +11,7 @@ import json
 import re
 
 from sqlalchemy import select
-from sqlalchemy.exc import NoResultFound
+from sqlalchemy.exc import DBAPIError, NoResultFound
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
@@ -263,15 +263,32 @@ def _rows_to_append(preview: dict, plan: dict) -> list[list[str]]:
 
 def _lock_sync_target(connection, profile_id: str):
     """Serialize confirmed syncs for one target across API workers/processes."""
-    if connection.dialect.name == "sqlite":
-        # SQLite ignores SELECT FOR UPDATE; reserve the writer before reading the
-        # external snapshot so a second sync cannot plan against the same rows.
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
-    row = connection.execute(
-        select(m.sheets_tracker_targets).where(
-            m.sheets_tracker_targets.c.profile_id == profile_id,
-        ).with_for_update()
-    ).mappings().one_or_none()
+    try:
+        if connection.dialect.name == "sqlite":
+            # SQLite ignores SELECT FOR UPDATE. Its Store connection timeout is
+            # bounded, and this narrower busy timeout also covers BEGIN IMMEDIATE.
+            connection.exec_driver_sql("PRAGMA busy_timeout=5000")
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        elif connection.dialect.name == "postgresql":
+            # A competing confirmation must not wait indefinitely for a caller
+            # holding the row lock during the remote compare/append operation.
+            connection.exec_driver_sql("SET LOCAL lock_timeout = '5s'")
+        row = connection.execute(
+            select(m.sheets_tracker_targets).where(
+                m.sheets_tracker_targets.c.profile_id == profile_id,
+            ).with_for_update()
+        ).mappings().one_or_none()
+    except DBAPIError as error:
+        original = error.orig
+        sqlstate = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
+        message = str(original).lower()
+        lock_conflict = (
+            sqlstate == "55P03"
+            or (connection.dialect.name == "sqlite" and "locked" in message)
+        )
+        if lock_conflict:
+            raise SheetsTrackerSyncError("SYNC_BUSY") from None
+        raise
     if row is None or not row["enabled"]:
         raise SheetsTrackerSyncError("TARGET_DISABLED")
     return row
@@ -303,6 +320,7 @@ def execute_sheets_tracker_sync(
     _validate_transport(transport)
     appended_count = 0
     header_appended = False
+    append_attempted = False
     # Hold a database target lock through read/compare/append. This serializes
     # simultaneous confirmations across threads and API processes sharing the
     # database; the second caller then re-reads and receives PLAN_STALE.
@@ -331,6 +349,7 @@ def execute_sheets_tracker_sync(
 
             rows_to_append = _rows_to_append(preview, plan)
             if rows_to_append:
+                append_attempted = True
                 try:
                     result = transport.append_rows(rows_to_append)
                 except Exception:
@@ -341,15 +360,29 @@ def execute_sheets_tracker_sync(
                     raise SheetsTrackerSyncError("TRANSPORT_APPEND_UNCONFIRMED")
                 appended_count = result["appended_row_count"]
                 header_appended = bool(plan["will_append_header_row"])
-            if transaction is not None:
-                transaction.commit()
-            else:
-                connection.commit()
+            try:
+                if transaction is not None:
+                    transaction.commit()
+                else:
+                    connection.commit()
+            except Exception:
+                # The sheet may already have accepted the append. Return the
+                # explicit unknown-outcome code so callers inspect before retry.
+                raise SheetsTrackerSyncError(
+                    "TRANSPORT_APPEND_UNCONFIRMED" if append_attempted
+                    else "SYNC_COMMIT_FAILED"
+                ) from None
         except Exception:
             if transaction is not None:
-                transaction.rollback()
+                try:
+                    transaction.rollback()
+                except Exception:
+                    pass
             else:
-                connection.rollback()
+                try:
+                    connection.rollback()
+                except Exception:
+                    pass
             raise
 
     return {

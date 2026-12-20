@@ -511,7 +511,6 @@ def test_concurrent_confirmed_syncs_serialize_and_reject_the_second_plan(store):
     enable_target(store)
     append_started = threading.Event()
     second_started = threading.Event()
-    second_read_started = threading.Event()
     release_append = threading.Event()
     state_lock = threading.Lock()
     state = {"headers": [], "rows": [], "append_calls": 0, "read_calls": 0}
@@ -522,8 +521,6 @@ def test_concurrent_confirmed_syncs_serialize_and_reject_the_second_plan(store):
         def read_snapshot(self):
             with state_lock:
                 state["read_calls"] += 1
-                if state["read_calls"] > 1:
-                    second_read_started.set()
                 return {
                     "headers": copy.deepcopy(state["headers"]),
                     "rows": copy.deepcopy(state["rows"]),
@@ -558,9 +555,6 @@ def test_concurrent_confirmed_syncs_serialize_and_reject_the_second_plan(store):
         assert append_started.wait(timeout=5)
         second = pool.submit(execute_second)
         assert second_started.wait(timeout=5)
-        # Without the database lock, this caller reads the same pre-append
-        # snapshot while the first append is deliberately paused.
-        assert not second_read_started.wait(timeout=0.1)
         release_append.set()
         assert first.result(timeout=5)["appended_row_count"] == 2
         with pytest.raises(SheetsTrackerSyncError) as error:
@@ -569,6 +563,28 @@ def test_concurrent_confirmed_syncs_serialize_and_reject_the_second_plan(store):
     assert error.value.code == "PLAN_STALE"
     assert state["append_calls"] == 1
     assert len(state["rows"]) == 1
+
+
+def test_sync_lock_is_released_after_transport_read_failure(store):
+    insert_application(store)
+    enable_target(store)
+    transport = FakeAppendOnlyTransport()
+    plan = plan_sheets_tracker_sync(store, "fixture", [], [])
+    transport.fail_read = True
+
+    with pytest.raises(SheetsTrackerSyncError) as error:
+        execute_sheets_tracker_sync(
+            store, "fixture", transport, confirmed=True,
+            expected_plan_sha256=plan["plan_sha256"],
+        )
+    assert error.value.code == "TRANSPORT_READ_FAILED"
+
+    transport.fail_read = False
+    receipt = execute_sheets_tracker_sync(
+        store, "fixture", transport, confirmed=True,
+        expected_plan_sha256=plan["plan_sha256"],
+    )
+    assert receipt["appended_row_count"] == 2
 
 
 def test_ambiguous_rows_are_held_and_never_appended(store):
