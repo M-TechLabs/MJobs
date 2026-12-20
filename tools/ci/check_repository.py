@@ -1,6 +1,7 @@
 """Read-only public workflow and curated-documentation checks."""
 from __future__ import annotations
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -19,6 +20,12 @@ DOCS = ['README.md', 'AGENTS.md', 'CODEX_START.md', 'CONTRIBUTING.md', 'SECURITY
         'docs/maintainers/PUBLIC_REPOSITORY_MODERNIZATION.md']
 PIN = re.compile(r'^[\w.-]+/[\w./-]+@[a-f0-9]{40}$')
 LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
+
+# Only the complete reviewed manual smoke workflow may use the pilot runner.
+# A workflow edit needs a fresh review, including a replacement of this pin.
+LOCAL_RUNNER_PILOT_FILE = 'local-runner-pilot.yml'
+LOCAL_RUNNER_PILOT_SHA256 = '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd'
+
 
 
 def check_markdown(root: Path, paths: list[str]) -> list[str]:
@@ -62,7 +69,12 @@ def _comment_only_review_errors(file_name: str, job_name: str, job: dict, writes
 def check_workflows(root: Path) -> list[str]:
     errors = []
     for path in sorted((root / '.github/workflows').glob('*.yml')):
-        doc = yaml.load(path.read_text('utf-8'), Loader=yaml.BaseLoader)
+        source = path.read_text('utf-8')
+        pilot = path.name == LOCAL_RUNNER_PILOT_FILE
+        exact_pilot = pilot and hashlib.sha256(source.encode('utf-8')).hexdigest() == LOCAL_RUNNER_PILOT_SHA256
+        if pilot and not exact_pilot:
+            errors.append(f'{path.name}: local runner pilot differs from the reviewed workflow')
+        doc = yaml.load(source, Loader=yaml.BaseLoader)
         if not isinstance(doc, dict):
             errors.append(f'{path.name}: invalid YAML')
             continue
@@ -80,12 +92,12 @@ def check_workflows(root: Path) -> list[str]:
                 and str(concurrency.get('cancel-in-progress', '')).lower() == 'true'):
             errors.append(
                 f'{path.name}: ready_for_review must not cancel an in-progress PR validation run')
-        if doc.get('permissions') != {'contents': 'read'}:
+        if doc.get('permissions') != {'contents': 'read'} and not exact_pilot:
             errors.append(f'{path.name}: default token permissions must be contents: read')
         for name, job in doc.get('jobs', {}).items():
             if 'uses' in job:
                 continue
-            if 'self-hosted' in str(job.get('runs-on', '')):
+            if 'self-hosted' in str(job.get('runs-on', '')) and not exact_pilot:
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
             if not str(job.get('timeout-minutes', '')).isdigit():
                 errors.append(f'{path.name}/{name}: explicit timeout required')
