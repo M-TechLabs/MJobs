@@ -335,21 +335,23 @@ class ApplicationAnswerExportBrowserTests(unittest.TestCase):
                     navigate_to_tab(page, "Profile")
                     expect(page.get_by_role('button', name='Add answer', exact=True)).to_be_enabled(timeout=10000)
                     page.get_by_role('button', name='Add answer', exact=True).click()
-                    answer_card = page.locator('.fact').last
+                    answer_panel = page.locator('section.panel').filter(
+                        has=page.get_by_role('heading', name='Reusable application answers', exact=True))
+                    answer_card = answer_panel.locator('fieldset.fact').last
                     answer_card.get_by_label('Question this answer addresses').fill(question)
                     answer_card.get_by_label('Answer text', exact=True).fill(answer)
                     answer_card.get_by_label('Provenance').fill('Reviewed synthetic profile')
                     answer_card.get_by_label('I reviewed and verified this answer').check()
                     answer_card.get_by_label('I approve exact reuse for this question').check()
                     page.get_by_role('button', name='Add answer', exact=True).click()
-                    sensitive_card = page.locator('.fact').last
+                    sensitive_card = answer_panel.locator('fieldset.fact').last
                     sensitive_card.get_by_label('Question this answer addresses').fill('What is your ethnic origin?')
                     sensitive_card.get_by_label('Answer text', exact=True).fill('Synthetic sensitive answer')
                     sensitive_card.get_by_label('Provenance').fill('Reviewed synthetic profile')
                     sensitive_card.get_by_label('I reviewed and verified this answer').check()
                     sensitive_card.get_by_label('I approve exact reuse for this question').check()
                     page.get_by_role('button', name='Add answer', exact=True).click()
-                    conflict_card = page.locator('.fact').last
+                    conflict_card = answer_panel.locator('fieldset.fact').last
                     conflict_card.get_by_label('Question this answer addresses').fill('What are your conflicts of interest?')
                     conflict_card.get_by_label('Answer text', exact=True).fill('Synthetic conflict response')
                     conflict_card.get_by_label('Provenance').fill('Reviewed synthetic profile')
@@ -360,7 +362,7 @@ class ApplicationAnswerExportBrowserTests(unittest.TestCase):
                     self.assertTrue(store.profile('fixture')['answers'][0]['user_approved'])
                     navigate_to_tab(page, "Profile")
                     page.get_by_role('button', name='Add answer', exact=True).click()
-                    itsm_card = page.locator('.fact').last
+                    itsm_card = answer_panel.locator('fieldset.fact').last
                     itsm_card.get_by_label('Question this answer addresses').fill(
                         'Which IT service management tools have you used?')
                     itsm_answer = 'Synthetic experience with a reviewed service platform.'
@@ -372,7 +374,7 @@ class ApplicationAnswerExportBrowserTests(unittest.TestCase):
                     expect(page.get_by_role('status').filter(has_text='Reusable answers saved')).to_be_visible()
                     navigate_to_tab(page, "Profile")
                     page.get_by_role('button', name='Add answer', exact=True).click()
-                    weekend_card = page.locator('.fact').last
+                    weekend_card = answer_panel.locator('fieldset.fact').last
                     weekend_card.get_by_label('Question this answer addresses').fill('Can you work weekends?')
                     weekend_answer = 'Yes, I am available for weekend shifts.'
                     weekend_card.get_by_label('Answer text', exact=True).fill(weekend_answer)

@@ -143,6 +143,8 @@ class JobRiskSignalsBrowserTests(unittest.TestCase):
                             route.abort()
                         elif visits.admit(request):
                             route.continue_()
+                        elif request.method == "POST" and parsed.path.endswith("/resume-alignment-preview"):
+                            route.continue_()
                         elif request.method not in {"GET", "HEAD"}:
                             writes.append((request.method, parsed.path))
                             if any(part in parsed.path.casefold() for part in (
@@ -210,6 +212,8 @@ class JobRiskSignalsBrowserTests(unittest.TestCase):
                     self.assertNotRegex(risk_text.casefold(), r"\bthis (job|employer) is (a )?scam\b")
                     self.assertNotRegex(risk_text.casefold(), r"\bthis employer is fraudulent\b")
                     expect(page.get_by_text("External submission OFF", exact=True)).to_be_visible()
+                    alignment = page.get_by_role("region", name="Resume keyword alignment preview", exact=True)
+                    expect(alignment.get_by_role("status")).to_contain_text("Read-only preview for this saved job")
 
                     prepare = page.get_by_role("button", name="Prepare Application", exact=True)
                     expect(prepare).to_be_visible()
