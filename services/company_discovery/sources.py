@@ -49,6 +49,7 @@ _REVIEWED_ORIGIN_LABELS = {
     **_DISCOVERED_FROM_LABELS,
     "remoteok": "Remote OK",
     "arbeitnow": "Arbeitnow",
+    "usajobs": "USAJOBS",
 }
 _PUBLIC_JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 _SHA256_HEX = re.compile(r"[a-f0-9]{64}\Z")
