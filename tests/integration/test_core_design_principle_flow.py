@@ -387,6 +387,37 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
         self.assertNotIn(PRIVATE_SENTINEL,
                          json.dumps(attempt_audits_after, sort_keys=True))
 
+    def test_owned_mock_submission_receipt_survives_reopen(self):
+        profile = deepcopy(PROFILE)
+        profile.update({
+            "id": "submitted",
+            "name": "Alex Submitted",
+            "email": "submitted@example.test",
+        })
+        self.store.save_profile(profile)
+
+        with fixture_server() as origin:
+            discover(self.store, origin, "submitted")
+            safe_job = next(row for row in self.store.jobs("submitted")
+                            if row["requisition"] == "B")
+            application_id = self._prepare("submitted", safe_job["id"])
+            result = apply_mock(
+                self.store, application_id, origin, self.root, submit=True,
+                request_id="core-design-owned-mock-submit",
+            )
+            self.assertEqual(result["state"], "CONFIRMED")
+            self.assertTrue(result["confirmation"])
+            receipt = httpx.get(origin + "/ats/receipts/" + application_id).json()
+            self.assertEqual(receipt["submission_count"], 1)
+
+        self.store.engine.dispose()
+        self.store = self._reopen_store()
+        self.store.bind_workspace_mode("FIXTURE")
+        reopened = self.store.application(application_id)
+        self.assertEqual(reopened["state"], "CONFIRMED")
+        self.assertEqual(reopened["confirmation"], result["confirmation"])
+        self.assertEqual(self.store.count("application_attempts"), 1)
+
 
 @unittest.skipUnless(
     os.environ.get("MJOBS_TEST_POSTGRES_URL"),
