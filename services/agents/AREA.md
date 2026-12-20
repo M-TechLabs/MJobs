@@ -14,8 +14,19 @@ exposed to a model, or external application submission.
   `AgentToolContext.consume_page()` immediately before each page fetch. The
   host checks the run deadline before granting a permit, grants no permit
   without an explicit limit, denies fetches after either budget is exhausted,
-  and persists only the declared limit and consumed count. A synchronous fetch
-  already in progress remains cooperative and is not forcibly interrupted.
+  and persists only the declared limit and consumed count. Direct in-process
+  `AgentRuntime` calls enforce deadlines cooperatively; the product diagnostic
+  entrypoint runs the complete read-only diagnostic in a child process and
+  terminates that process at its total declared attempt budget, then persists
+  a value-free `TIME_BUDGET_EXHAUSTED` terminal when a synchronous handler is
+  still running.
+- `POST /agents/diagnostics` accepts only bounded read-only slices and creates
+  a fresh `AgentRuntime` in an isolated process. The server owns the registry,
+  profile/task scope and per-attempt and total process deadlines. An optional
+  page maximum is rechecked and persisted even when a handler is preempted.
+  The route limits in-flight diagnostic workers to two; clients cannot submit
+  handlers or reopen proposals through this route. Diagnostic agreement
+  remains explicitly `NOT_ESTABLISHED` as correctness evidence.
 - A review proposal or explicit `REVIEW_REQUIRED` outcome terminates dispatch
   immediately. No later queued tool call or diagnostic attempt runs until a
   separate authorized action; the exact-proposal review path remains available.

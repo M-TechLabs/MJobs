@@ -40,7 +40,8 @@ class _PriorRunBinding:
 class AgentRuntime:
     """Runs only registered JSON tools against a host-bound profile/task scope."""
 
-    def __init__(self, store, registry: ToolRegistry, *, profile_id: str, task: str):
+    def __init__(self, store, registry: ToolRegistry, *, profile_id: str, task: str,
+                 _on_run_started=None, _on_page_consumed=None):
         if not isinstance(profile_id, str) or not profile_id.strip():
             raise ValueError("Agent runtime needs a bound profile")
         if not isinstance(task, str) or task not in TASK_PATHS:
@@ -50,6 +51,8 @@ class AgentRuntime:
         self.registry = registry
         self.profile_id = profile_id
         self.task = task
+        self._on_run_started = _on_run_started
+        self._on_page_consumed = _on_page_consumed
         self.registry.seal()
         # Bounded, process-local input snapshots only. Never persist arguments
         # or outputs, and never reconstruct a binding from a trace/run ID.
@@ -258,6 +261,8 @@ class AgentRuntime:
             started_event.update(prior_metadata)
             started_event["success_artifact"] = "DIAGNOSTIC_ONLY"
         append_agent_event(self.store, run_id, "AGENT_RUN_STARTED", started_event)
+        if self._on_run_started is not None:
+            self._on_run_started(run_id, started_event)
         if not isinstance(calls, list):
             calls = []
             state = "REJECTED"
@@ -267,7 +272,12 @@ class AgentRuntime:
         context = AgentToolContext(run_id=run_id, profile_id=self.profile_id,
                                    task=self.task, deadline_monotonic=deadline,
                                    max_duration_ms=max_duration_ms,
-                                   page_budget=PageBudget(max_pages) if max_pages is not None else None)
+                                   page_budget=(PageBudget(
+                                       max_pages,
+                                       on_consume=(lambda consumed: self._on_page_consumed(
+                                           run_id, consumed))
+                                       if self._on_page_consumed is not None else None,
+                                   ) if max_pages is not None else None))
         stop_reason = None
         collection_result = None
         for index, call in enumerate(calls[:step_limit], start=1):
