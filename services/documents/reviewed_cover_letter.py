@@ -290,12 +290,17 @@ def _validate_saved_artifacts(output_dir: str | Path, application_id: str,
                               record: dict) -> None:
     configured_root = Path(output_dir)
     windows_reader = _uses_windows_confined_reader()
+    # Every platform needs the canonical identity grammar before a request-derived
+    # value can name a filesystem component; the POSIX reader walks the same path.
+    if (not isinstance(application_id, str)
+            or re.fullmatch(r"[0-9a-f]{64}", application_id) is None):
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+    # Application IDs are identity() digests. Reconstruct the validated path
+    # component so request text never becomes a filesystem path directly.
+    application_path_id = f"{int(application_id, 16):064x}"
     if windows_reader:
-        if (not isinstance(application_id, str)
-                or re.fullmatch(r"[0-9a-f]{64}", application_id) is None):
-            raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
         configured_root = configured_root.absolute()
-    configured_application_root = configured_root / application_id
+    configured_application_root = configured_root / application_path_id
     if (_has_reparse_component(configured_root)
             or _has_reparse_component(configured_application_root)):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")

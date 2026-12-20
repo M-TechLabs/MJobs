@@ -102,6 +102,14 @@ context.
   naturally omits those headers.
 - Existing private-read, error-header, CSP and structured-job-text regressions
   remain separate checks.
+- `tests/integration/test_web_security_sustain_173.py` exercises the real
+  application factory: Host allow-listing against DNS rebinding (an unlisted
+  Host is rejected even when Origin and Sec-Fetch-Site agree with it), public
+  shell/asset/health exemptions that cannot be reused through traversal-shaped
+  raw paths, the generated API schema staying a private read on the public
+  host, no `Set-Cookie` from the API on reads, mutations or denials (session
+  cookies belong to Cloudflare Access), the CSP directive set, and a static
+  guard that production web sources contain no raw-HTML or code-execution sink.
 
 Run-specific source, review, failure and deployment receipts belong in the
 containing PR and dated evidence, not in this general contract.
