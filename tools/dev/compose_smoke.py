@@ -171,18 +171,23 @@ def _spawn_watchdog(project: str, token: str, expiry: int):
 
 
 def _cleanup_after_run(project: str, token: str, env: dict[str, str], *,
-                       up_succeeded: bool) -> str | None:
+                       up_succeeded: bool, up_started_at: float | None = None) -> str | None:
     """Verify ownership and remove only this disposable project.
 
-    Returns None when cleanup is proven (or when a failed startup left no
-    resources at all), otherwise a bounded sanitized reason.
+    When ``compose up`` failed before any container existed, the guard removes
+    only the strict-name, Compose-labelled volumes/networks this run created for
+    this exact project. Returns None when cleanup is proven (or when a failed
+    startup left no resources at all), otherwise a bounded sanitized reason.
     """
     try:
-        guard.cleanup(project, token, env=env)
+        guard.cleanup(
+            project, token, env=env,
+            failed_start_since=None if up_succeeded else up_started_at,
+        )
         return None
     except (RuntimeError, ValueError) as exc:
         message = str(exc)
-        if not up_succeeded and "No labelled containers" in message:
+        if not up_succeeded and up_started_at is None and "No labelled containers" in message:
             try:
                 resources = guard.project_resources(project, env=env)
             except (RuntimeError, ValueError):
@@ -227,12 +232,14 @@ def run(args: argparse.Namespace) -> int:
     cleanup_failed = False
     up_succeeded = False
     up_attempted = False
+    up_started_at: float | None = None
     watchdog = None
     elapsed = 0.0
     try:
         watchdog = _spawn_watchdog(project, token, expiry)
         build_flag = "--no-build" if args.no_build else "--build"
         up_attempted = True
+        up_started_at = time.time()
         guard.docker(
             *guard.compose_args(project),
             "up",
@@ -289,7 +296,8 @@ def run(args: argparse.Namespace) -> int:
     finally:
         if up_attempted:
             cleanup_error = _cleanup_after_run(
-                project, token, env, up_succeeded=up_succeeded
+                project, token, env, up_succeeded=up_succeeded,
+                up_started_at=up_started_at,
             )
             if cleanup_error is None:
                 print(f"Disposed disposable Compose project {project}", flush=True)
