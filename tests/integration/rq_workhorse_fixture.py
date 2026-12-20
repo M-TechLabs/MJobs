@@ -10,6 +10,7 @@ import time
 from urllib.parse import urlsplit
 
 from rq import Worker
+from rq.exceptions import InvalidJobOperation, NoSuchJobError
 from rq.executions import Execution
 
 
@@ -465,9 +466,18 @@ class OwnedWorker:
 
     def capture_horse(self, job):
         worker = self.registered()
-        if not worker or job.get_status(refresh=True) != "started":
+        if not worker:
             return None
-        job.refresh()
+        try:
+            status = job.get_status(refresh=True)
+            if status != "started":
+                return None
+            job.refresh()
+        except (InvalidJobOperation, NoSuchJobError):
+            # RQ can briefly remove the job hash while maintenance removes the
+            # abandoned reference and redelivers it. Poll again until the
+            # replacement execution appears or the caller's deadline expires.
+            return None
         if job.worker_name != worker.name or worker.get_current_job_id() != job.id:
             raise AssertionError("RQ job is not owned by the spawned production worker")
         executions = job.get_executions()

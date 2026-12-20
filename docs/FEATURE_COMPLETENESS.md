@@ -2,6 +2,10 @@
 
 > **CURRENT STATUS:** Read the [generated progress dashboard](PROGRESS_DASHBOARD.md) and its [batched-refresh policy](PROGRESS_TRACKING.md). The old numbers below are dated historical snapshots and must not be cited as current. Only the integration owner refreshes the dashboard after an accepted batch or changed session closeout, not on every turn.
 
+## Desktop watchdog and non-admin auto-start
+
+MJ-REF-027 meets all five issue criteria for #397 in local synthetic tests. The opt-in `Set-MJobsUserStartup.ps1 -Action OptIn -IncludeWatchdog` path adds a hidden, detached, non-elevated user-session watchdog line (default off; OptOut removes it), `tools/maintenance/desktop_watchdog.py` checks loopback `/health` and `/ready`, restarts only allow-listed owned Compose application services with bounded backoff and a persisted retry cap, stores secret-free state and last restart reason, leaves Compose restart policy untouched, and prevents duplicate supervisors with an OS file lock. On protected main `2d856dc03beb047da48b42efa153df95188a8e2c` the watchdog suite passed 34/34 and the startup watchdog subset passed 6/6; real Windows sign-in/Docker runtime proof and hosted CI remain NOT_RUN. [Acceptance evidence](evidence/2026-12-19-mj-ref-027-desktop-watchdog.json). Closes #397.
+
 ## Read-only Gmail verification
 
 MJ-REF-023 meets all five issue criteria in local synthetic tests. Gmail reads use the exact read-only scope, fetch minimal headers before selected bodies, and show candidates for the user to review without changing the mailbox or continuing an application. The scan audit retains counts. The current product revision passed 26 Python and mounted Chromium checks, including the false-positive regression. The unchanged web source passed eight focused frontend checks and the offline production build. Live Gmail and OAuth qualification remain pending. [Acceptance evidence](evidence/2026-12-13-mj-ref-023-gmail-verification-acceptance.json)

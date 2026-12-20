@@ -241,7 +241,7 @@
       "priority": "P3",
       "area": "untriaged",
       "category": "subfeature",
-      "status": "NOT_RUN",
+      "status": "PASS",
       "triage_required": true
     },
     {
@@ -3443,8 +3443,8 @@
     }
   ],
   "summary": {
-    "PASS": 310,
-    "NOT_RUN": 48,
+    "PASS": 312,
+    "NOT_RUN": 46,
     "PARTIAL": 67
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
