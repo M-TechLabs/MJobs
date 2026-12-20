@@ -32,7 +32,7 @@ DEFAULT_CHECKPOINT_PATH = "planning/agent_handoffs/MJ-REQ-292.json"
 SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 PROVENANCE_ROOT_RE = "|".join(map(re.escape, GITHUB_PROVENANCE_ROOTS))
-PR_URL_RE = re.compile(rf"(?:{PROVENANCE_ROOT_RE})pull/[1-9][0-9]*\Z")
+PR_URL_RE = re.compile(rf"\A(?:{PROVENANCE_ROOT_RE})pull/[1-9][0-9]*\Z")
 ISSUE_URLS = tuple(f"{root}issues/293" for root in GITHUB_PROVENANCE_ROOTS)
 EVIDENCE_KINDS = {
     "PUBLIC_READ_ONLY", "CONTROLLED_FIXTURE", "SYNTHETIC",

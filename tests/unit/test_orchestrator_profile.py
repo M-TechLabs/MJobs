@@ -47,7 +47,8 @@ def test_native_pages_are_filtered_to_mjobs_and_counted_once(tmp_path):
         db.executemany("INSERT INTO projects VALUES (?,?,?)", [
             ("mjobs", "git@github.com:M-TechLabs/MJobs.git", None),
             ("another", "https://github.com/other/MJobs.git", None),
-            ("archived", "https://github.com/MulattoTech/MJobs.git", "2026-12-01"),
+            ("archived", "https://github.com/M-TechLabs/MJobs.git", "2026-12-01"),
+            ("former", "https://github.com/MulattoTech/MJobs.git", None),
         ])
 
     def session(sid, display_status, readiness="ready"):
