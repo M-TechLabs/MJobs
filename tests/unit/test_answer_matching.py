@@ -212,6 +212,35 @@ class AnswerMatchingTests(unittest.TestCase):
 
         self.assertIsNone(result)
 
+    def test_skill_use_and_experience_stems_are_curated_equivalents(self):
+        for saved_question in (
+            "Do you have experience with Python in production?",
+            "Do you have experience using Python in production?",
+        ):
+            with self.subTest(saved_question=saved_question):
+                self.assertEqual(self.matcher()(
+                    "Have you used Python in production?", saved_question), {
+                        "method": "CURATED_SEMANTIC", "score": 0.95,
+                    })
+
+    def test_skill_experience_equivalence_requires_the_same_skill_and_context(self):
+        matcher = self.matcher()
+        question = "Have you used Python in production?"
+        for different in (
+            "Do you have experience with Linux in production?",
+            "Do you have experience with Python in testing?",
+            "Do you have experience teaching Python in production?",
+        ):
+            with self.subTest(different=different):
+                self.assertIsNone(matcher(question, different))
+
+    def test_skill_experience_equivalence_respects_negation(self):
+        matcher = self.matcher()
+        self.assertIsNone(matcher(
+            "Have you used Python in production?",
+            "Do you have no experience with Python in production?",
+        ))
+
     def test_unrelated_near_miss_does_not_match(self):
         result = self.matcher()(
             "How many years of education?",

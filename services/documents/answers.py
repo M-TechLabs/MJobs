@@ -218,6 +218,10 @@ _SEMANTIC_QUESTION_REWRITES = (
     # completed. Pursuing or studying toward it is deliberately not equivalent.
     (re.compile(r"\bhave you (?:earned|completed) (?:a|your) bachelor(?:'|\s)?s degree\b",
                 re.IGNORECASE), "have you earned a bachelors degree"),
+    # Normalize only the skill-question stem; the skill and its context must
+    # remain identical for experience wording to match prior use.
+    (re.compile(r"\bdo you have experience (?:with|using)\b", re.IGNORECASE),
+     "have you used"),
     (re.compile(r"\b(what|which)\b", re.IGNORECASE), "which"),
     (re.compile(r"\bworked with\b", re.IGNORECASE), "used"),
     # "Tech stack" is a common shorthand for "technology stack". Keep this

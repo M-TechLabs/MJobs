@@ -157,6 +157,29 @@ describe('application answer question matching',()=>{
     )).toBeNull();
   });
 
+  it('matches skill-use and experience stems only with the same skill and context',()=>{
+    expect(matchAnswerQuestion(
+      'Have you used Python in production?',
+      'Do you have experience with Python in production?',
+    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    expect(matchAnswerQuestion(
+      'Have you used Python in production?',
+      'Do you have experience using Python in production?',
+    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    expect(matchAnswerQuestion(
+      'Have you used Python in production?',
+      'Do you have experience with Linux in production?',
+    )).toBeNull();
+    expect(matchAnswerQuestion(
+      'Have you used Python in production?',
+      'Do you have experience teaching Python in production?',
+    )).toBeNull();
+    expect(matchAnswerQuestion(
+      'Have you used Python in production?',
+      'Do you have no experience with Python in production?',
+    )).toBeNull();
+  });
+
   it('labels equivalent weekend availability wording and rejects weekday and legal near misses',()=>{
     expect(matchAnswerQuestion(
       'Are you available to work weekends?',

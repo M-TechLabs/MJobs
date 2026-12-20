@@ -54,6 +54,8 @@ const semanticQuestionKey = (value:string) => {
     // These full question forms ask about a completed bachelor's credential;
     // studying toward it remains a different answer.
     .replace(/\bhave you (?:earned|completed) (?:a|your) bachelor(?:'|\s)?s degree\b/gi,'have you earned a bachelors degree')
+    // Match only when the skill and every contextual word remain identical.
+    .replace(/\bdo you have experience (?:with|using)\b/gi,'have you used')
     .replace(/\b(what|which)\b/gi,'which')
     .replace(/\bworked with\b/gi,'used'));
 };
