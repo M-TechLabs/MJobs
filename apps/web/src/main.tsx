@@ -1,16 +1,14 @@
-import {AIJobSourceEvidence,type AIJobEvidence,AIProviderAccess,type AIProviderAccessInfo,AIEvaluationFreshness,AICandidatePreview, AISearchProvenance, AIScoreDetails, type AISearchScope, type AIScoreEvidence, type AICandidate} from './ai-search-provenance';
+import {type AIJobEvidence, type AIProviderAccessInfo, type AISearchScope, type AIScoreEvidence, type AICandidate} from './ai-search-provenance';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import {initializeTheme, ResponsiveThemeControl} from './theme';
 import {safeExternalHref} from './safe-external-url';
 import { withRequestDeadline, api, eligible, requestWithDeadline, terminal } from './api';
-import {DurableAIEvaluation} from './durable-ai-evaluation';
-import { AIEvaluationUsageSummary, type AIEvaluationUsage } from './ai-cost-funnel';
-import { ProfileAIEvaluationUsage } from './profile-ai-usage';
+import { type AIEvaluationUsage } from './ai-cost-funnel';
+import { AISettingsScreen } from './ai-settings-screen';
 import {MockRunControls} from './mock-run-controls';
 import {ApplicationAutomationModePreference} from './application-automation-mode-preference';
 import {resumeMockAfterIntervention,resumeMockDryRun} from './mock-run-client';
-import {CredentialConnectionFeedback} from './credential-connection-feedback';
 import { GmailVerificationPanel } from './gmail-verification';
 import { updateReviewedFact } from './fact-review';
 import { CompanySources, type CompanySourceView } from './company-sources';
@@ -2297,6 +2295,27 @@ function App() {
   function setAITaskModel(task:AITaskKey,value:string) {
     setAITaskSettings(current=>({...current,[task]:{...current[task],model:value||null}}));
   }
+  async function reloadAITaskSettings() {
+    if(!profileId)return;
+    const selected=profileId;
+    const sequence=editorSequence.current;
+    setAISettingsReadError(null);
+    setAISettingsLoading(true);
+    try {
+      const r=await api<{tasks:AITaskSettings;fallback_capabilities:AITaskFallbacks}>(`/profiles/${encodeURIComponent(selected)}/ai-task-settings`);
+      if(sequence===editorSequence.current&&selected===profileRef.current){
+        setAITaskSettings(r.tasks);
+        setAITaskFallbacks(r.fallback_capabilities);
+        setAISettingsProfileId(selected);
+      }
+    }catch(e){
+      if(sequence===editorSequence.current&&selected===profileRef.current){
+        setAISettingsReadError({profileId:selected,message:e instanceof Error?e.message:String(e)});
+      }
+    }finally{
+      if(sequence===editorSequence.current)setAISettingsLoading(false);
+    }
+  }
   async function saveAITaskSettings() {
     if(!profileId)throw new Error('Select an active profile before saving AI task settings.');
     if(aiSettingsLoading||aiSettingsProfileId!==profileId||profileRef.current!==profileId)
@@ -2511,7 +2530,7 @@ function App() {
           });
         }}
       />
-      {contentTab!=='Dashboard'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
+      {contentTab!=='Dashboard'&&contentTab!=='AI Settings'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
       {error&&<div role="alert" className="alert"><strong>Action needs attention</strong><p>{error}</p></div>}
       {notice&&<div role="status" className="notice">{notice}</div>}
       {profileId&&opsProfileId===profileId&&<OperationNotifications key={`activity:${profileId}`} profileId={profileId} enabled={notificationsEnabled} operations={ops} loadError={notificationReadError}/>}
@@ -2539,9 +2558,55 @@ function App() {
         {!profileId?<section className="panel"><h2>Learning and match insights</h2><p>Select a profile to view profile-scoped match evidence.</p></section>:<SkillGapHeatmap status={skillGapStatus} data={skillGapData} error={skillGapError} onRetry={()=>void loadSkillGapHeatmap(profileId)} learningPlanStatus={skillGapLearningPlan.status==='idle'?undefined:skillGapLearningPlan.status} learningPlan={skillGapLearningPlan.plan} onGenerateLearningPlan={learningPlanProfileVersion?()=>void skillGapLearningPlan.requestLearningPlan():undefined}/>}
       </>}
       {contentTab==='Analytics'&&<div id="analytics"><AnalyticsConnected key={`analytics:${profileId}`} profileId={profileId}/><SourceAttributionAnalytics profileId={profileId}/><ResumeOutcomeAnalytics profileId={profileId}/></div>}
-      {contentTab==='AI Settings'&&<section className="panel" aria-label="AI task settings"><div className="toolbar"><div><h2>AI task configuration</h2><p>Choose a provider and model independently for each task and profile.</p></div></div><p className="muted">All tasks start disabled. Ollama uses the configured loopback-only local service. Saving a selection does not make a model call. OpenAI job scoring uses this profile's saved key when available; preview the credential source before requesting evaluation.</p><section className="fact" aria-label="No-AI fallback modes"><h3>No-AI fallback modes</h3><p className="muted">These are the explicit behaviors when a task has no usable AI provider. Deterministic paths do not generate unsupported career claims; unavailable tasks stay unavailable.</p><ul>{aiTaskRows.map(({key,label})=>{const fallback=aiTaskFallbacks[key];return <li key={key} aria-label={`${label} no-AI behavior`}>{label}: {fallback?fallback.mode.replaceAll('_',' '):'Loading'}{fallback?` — ${fallback.description}`:''}</li>;})}</ul></section>{!profileId&&<p className="muted">Select a profile to view and save its AI settings.</p>}{aiSettingsLoading&&<p role="status">Loading AI task settings…</p>}{aiSettingsReadError?.profileId===profileId&&<p role="alert">{aiSettingsReadError.message}</p>}<div className="ai-task-settings">{aiTaskRows.map(({key,label})=><fieldset className="fact" key={key}><legend>{label}</legend><div className="two-col"><label>{label} provider<select aria-label={`${label} provider`} disabled={!!busy||!profileId||aiSettingsLoading||aiSettingsProfileId!==profileId} value={aiTaskSettings[key].provider} onChange={event=>setAITaskProvider(key,event.target.value as AIProviderChoice)}><option value="disabled">Disabled</option><option value="ollama">Ollama (local)</option>{(key==='job_scoring'||aiTaskSettings[key].provider==='openai')&&<option value="openai">OpenAI</option>}</select></label><label>{label} model<input aria-label={`${label} model`} maxLength={128} disabled={!!busy||!profileId||aiSettingsLoading||aiSettingsProfileId!==profileId||aiTaskSettings[key].provider==='disabled'} value={aiTaskSettings[key].model||''} onChange={event=>setAITaskModel(key,event.target.value)} placeholder={aiTaskSettings[key].provider==='openai'?'Enter the OpenAI model ID':'For example, llama3.2:3b'}/></label></div></fieldset>)}</div><button className="primary" type="button" disabled={!!busy||!profileId||aiSettingsLoading||aiSettingsProfileId!==profileId} onClick={()=>void action('Saving AI task settings',saveAITaskSettings)}>Save AI task settings</button></section>}
-      {contentTab==='AI Settings'&&<section className="panel" aria-label="Provider credentials"><div className="toolbar"><div><h2>Provider credentials</h2><p>Store optional OpenAI or Anthropic keys for this profile.</p></div></div><p className="muted">Credentials are encrypted in the database with the server-only key from the private project .env file. MJobs returns masked metadata only. Saving a key does not enable model inference. Test connection sends one bounded authentication GET to the provider after you click; it sends no prompt, job, or profile data.</p>{!profileId&&<p className="muted">Select a profile before managing provider credentials.</p>}{(['openai','anthropic'] as CredentialProvider[]).map(provider=>{const credential=providerCredentials.find(item=>item.provider===provider);const label=provider==='openai'?'OpenAI':'Anthropic';return <fieldset className="fact" key={provider}><legend>{label}</legend><p aria-live="polite">{credential?`Configured · ${credential.masked} · rotated ${credential.rotation_count} time${credential.rotation_count===1?'':'s'} · last check: ${credential.last_test_status==='NOT_TESTED'?'not tested':credential.last_test_status.toLowerCase()} (${stamp(credential.last_tested_at)})`:'No credential saved for this profile.'}</p>{providerCredentialFeedback[provider]&&<CredentialConnectionFeedback {...providerCredentialFeedback[provider]!}/>}<label>{credential?'Replace or rotate credential':'Provider credential'}<input aria-label={`${label} credential`} type="password" autoComplete="new-password" spellCheck={false} maxLength={16384} disabled={!!busy||!profileId} value={credentialDrafts[provider]} onChange={event=>setCredentialDrafts(current=>({...current,[provider]:event.target.value}))}/></label><div className="toolbar"><button className="primary" type="button" disabled={!!busy||!profileId||!credentialDrafts[provider]} onClick={()=>void action(`Saving ${label} credential`,()=>saveProviderCredential(provider))}>{credential?'Rotate credential':'Save credential'}</button><button type="button" disabled={!!busy||!profileId||!credential} onClick={()=>void action(`Testing ${label} credential`,()=>testProviderCredential(provider))}>Test connection</button><button type="button" disabled={!!busy||!profileId||!credential} onClick={()=>void action(`Deleting ${label} credential`,()=>deleteProviderCredential(provider))}>Delete credential</button></div></fieldset>;})}</section>}
-      {contentTab==='AI Settings'&&<section className="panel" aria-label="AI cost controls"><div className="toolbar"><div><h2>AI cost controls</h2><p>Bound the deterministic funnel before any model or document work.</p></div></div><p className="muted">Defaults scan up to 5,000 jobs, require a score of 75, cap AI candidates at 75 and cap reviewed-document candidates at 20. Lower the limits to fit your workflow. Preview uses the selected saved search and its scoring weights, or this profile’s stored scores when no search is selected. Saved filters, hidden jobs and blacklisted employers are respected for a selected search. Preview makes no model calls. Evaluation runs only after you request it, uses the saved job-scoring provider, and creates no documents.</p>{aiCostLoading&&<p role="status">Loading AI cost policy…</p>}<label>AI candidate search<select aria-label="AI candidate search" value={selectedSearchProfileId} disabled={!!busy||!profileId} onChange={event=>selectSearchProfile(event.currentTarget.value)}><option value="">All profile candidates</option>{searchProfiles.filter(search=>search.profile_id===profileId).map(search=><option key={search.id} value={search.id}>{search.name}</option>)}</select></label><div className="two-col"><label>Minimum deterministic score<input aria-label="Minimum deterministic score" type="number" min="0" max="100" step="1" disabled={!!busy||!profileId||aiCostLoading||!aiCostReady} value={aiCostPolicy.minimum_score} onChange={event=>setAICostValue('minimum_score',Number(event.target.value))}/></label><label>Maximum jobs scanned<input aria-label="Maximum jobs scanned" type="number" min="1" max="100000" step="1" disabled={!!busy||!profileId||aiCostLoading||!aiCostReady} value={aiCostPolicy.max_input_candidates} onChange={event=>setAICostValue('max_input_candidates',Number(event.target.value))}/></label><label>Maximum AI candidates<input aria-label="Maximum AI candidates" type="number" min="0" max="75" step="1" disabled={!!busy||!profileId||aiCostLoading||!aiCostReady} value={aiCostPolicy.max_ai_candidates} onChange={event=>setAICostValue('max_ai_candidates',Number(event.target.value))}/></label><label>Maximum document candidates<input aria-label="Maximum document candidates" type="number" min="0" max={Math.min(20,aiCostPolicy.max_ai_candidates)} step="1" disabled={!!busy||!profileId||aiCostLoading||!aiCostReady} value={aiCostPolicy.max_document_candidates} onChange={event=>setAICostValue('max_document_candidates',Number(event.target.value))}/></label></div><div className="toolbar"><button className="primary" type="button" disabled={!!busy||!profileId||aiCostLoading||!aiCostReady} onClick={()=>void action('Saving AI cost policy',saveAICostPolicy)}>Save AI cost policy</button><button type="button" disabled={!!busy||!profileId||aiCostLoading||!aiCostReady} onClick={()=>void action('Previewing AI work plan',previewAICostPlan)}>Preview AI work plan</button></div>{aiCostPlan&&<p aria-live="polite">{aiCostPlan.scanned_job_count} jobs scanned · {aiCostPlan.eligible_count} eligible · {aiCostPlan.ai_candidate_count} AI {aiCostPlan.ai_candidate_count===1?'candidate':'candidates'} · {aiCostPlan.document_candidate_count} reviewed-document candidates</p>}{aiCostPlan&&<AICandidatePreview providerAccess={aiCostPlan.provider_access} scope={aiCostPlan.search_scope} basis={aiCostPlan.scoring_basis} unscoredCount={aiCostPlan.unscored_job_count} candidates={aiCostPlan.candidates}/>}<DurableAIEvaluation key={`${profileId}:${selectedSearchProfileId}:${aiCostPlan?.fingerprint||''}`} profileId={profileId} searchProfileId={selectedSearchProfileId||undefined} previewFingerprint={aiCostPlan?.fingerprint} canEvaluate={!busy&&!!profileId&&!!aiCostPlan?.ai_candidate_count} onCompleted={()=>{setAIUsageRefresh(value=>value+1);const selected=profileId;void api<{runs:AICostEvaluationResult[]}>(`/profiles/${encodeURIComponent(selected)}/ai-cost-plan/evaluations`).then(result=>{if(profileRef.current===selected)setAICostHistory(result.runs.map(run=>({...run,document_candidate_ids:[],documents_created:0,deterministic_matches_unchanged:true})));}).catch(error=>{if(profileRef.current===selected)setError(String(error));});}}/><ProfileAIEvaluationUsage profileId={profileId} refreshToken={aiUsageRefresh}/><section aria-label="AI evaluation history">{!aiCostHistory.length?<p>No saved AI evaluations for this profile.</p>:aiCostHistory.map(run=><section aria-label="AI evaluation results" key={run.run_id}><h3>AI evaluations for review</h3><AISearchProvenance scope={run.search_scope} basis={run.scoring_basis}/><AIProviderAccess value={run.provider_access}/><p role="status">{run.evaluated_candidate_count} candidates evaluated. These advisory results do not change deterministic matches. {run.documents_created} documents created.</p><AIEvaluationUsageSummary usage={run.usage}/><p className="muted">Saved {stamp(run.created_at)} · profile version {run.profile_version.slice(0,12)} · {run.task_provider}/{run.task_model} · score threshold {run.policy.minimum_score}</p>{run.evaluations.map(item=><article className="fact ai-evaluation" key={item.job_id}><h4>{item.title} · {item.company}</h4><AIScoreDetails value={item.score_evidence}/><p><strong>{item.category}</strong> — {item.rationale}</p><AIJobSourceEvidence value={item.job_evidence}/><p className="muted">Deterministic score: {item.deterministic_score} · Job ID: {item.job_id}</p>{item.input_status!=='CURRENT'?<AIEvaluationFreshness status={item.input_status}/>:item.document_reviewed?<button type="button" disabled={!!busy||!profileId} onClick={()=>void action('Opening reviewed job',()=>openReviewedAIDocumentCandidate(run,item))}>Prepare reviewed documents</button>:<><label className="consent"><input aria-label="I reviewed this AI result and approve document preparation" type="checkbox" disabled={!!busy||!profileId||run.policy.max_document_candidates===0||run.evaluations.filter(candidate=>candidate.document_reviewed).length>=run.policy.max_document_candidates} checked={!!aiDocumentReviewConsent[aiReviewKey(run.run_id,item.job_id)]} onChange={event=>setAIDocumentReviewConsent(current=>({...current,[aiReviewKey(run.run_id,item.job_id)]:event.target.checked}))}/> I reviewed this AI result and approve document preparation</label><button type="button" disabled={!!busy||!profileId||!aiDocumentReviewConsent[aiReviewKey(run.run_id,item.job_id)]||run.policy.max_document_candidates===0||run.evaluations.filter(candidate=>candidate.document_reviewed).length>=run.policy.max_document_candidates} onClick={()=>void action('Confirming document review',()=>confirmAIDocumentReview(run,item))}>Confirm review and open job</button></>}</article>)}</section>)}</section><p className="muted">Provider calls can incur cost. Evaluation is an explicit action, follows the saved per-profile threshold and candidate limits, and creates no documents. Document preparation requires a separate review and confirm action; it uses the existing factual workflow and never submits an application.</p></section>}
+      {contentTab==='AI Settings'&&<AISettingsScreen
+        view={tab==='Settings'?'settings':'ai-settings'}
+        profileId={profileId}
+        profileName={activeProfileName}
+        busy={!!busy}
+        taskRows={aiTaskRows}
+        aiTaskSettings={aiTaskSettings}
+        aiTaskFallbacks={aiTaskFallbacks}
+        aiSettingsLoading={aiSettingsLoading}
+        aiSettingsProfileId={aiSettingsProfileId}
+        aiSettingsReadError={aiSettingsReadError}
+        providerCredentials={providerCredentials}
+        credentialDrafts={credentialDrafts}
+        providerCredentialFeedback={providerCredentialFeedback}
+        aiCostPolicy={aiCostPolicy}
+        aiCostLoading={aiCostLoading}
+        aiCostReady={aiCostReady}
+        aiCostPlan={aiCostPlan}
+        aiCostHistory={aiCostHistory}
+        aiUsageRefresh={aiUsageRefresh}
+        selectedSearchProfileId={selectedSearchProfileId}
+        searchProfiles={searchProfiles}
+        aiDocumentReviewConsent={aiDocumentReviewConsent}
+        stamp={stamp}
+        aiReviewKey={aiReviewKey}
+        onSetAITaskProvider={setAITaskProvider}
+        onSetAITaskModel={setAITaskModel}
+        onSaveAITaskSettings={()=>void action('Saving AI task settings',saveAITaskSettings)}
+        onRetryLoadAISettings={()=>void reloadAITaskSettings()}
+        onChangeCredentialDraft={(provider,value)=>setCredentialDrafts(current=>({...current,[provider]:value}))}
+        onSaveProviderCredential={provider=>void action(`Saving ${provider==='openai'?'OpenAI':'Anthropic'} credential`,()=>saveProviderCredential(provider))}
+        onTestProviderCredential={provider=>void action(`Testing ${provider==='openai'?'OpenAI':'Anthropic'} credential`,()=>testProviderCredential(provider))}
+        onDeleteProviderCredential={provider=>void action(`Deleting ${provider==='openai'?'OpenAI':'Anthropic'} credential`,()=>deleteProviderCredential(provider))}
+        onSelectSearchProfile={selectSearchProfile}
+        onSetAICostValue={setAICostValue}
+        onSaveAICostPolicy={()=>void action('Saving AI cost policy',saveAICostPolicy)}
+        onPreviewAICostPlan={()=>void action('Previewing AI work plan',previewAICostPlan)}
+        onEvaluationCompleted={()=>{
+          setAIUsageRefresh(value=>value+1);
+          const selected=profileId;
+          void api<{runs:AICostEvaluationResult[]}>(`/profiles/${encodeURIComponent(selected)}/ai-cost-plan/evaluations`)
+            .then(result=>{if(profileRef.current===selected)setAICostHistory(result.runs.map(run=>({...run,document_candidate_ids:[],documents_created:0,deterministic_matches_unchanged:true})));})
+            .catch(error=>{if(profileRef.current===selected)setError(String(error));});
+        }}
+        onToggleDocumentReviewConsent={(key,checked)=>setAIDocumentReviewConsent(current=>({...current,[key]:checked}))}
+        onConfirmDocumentReview={(run,item)=>void action('Confirming document review',()=>confirmAIDocumentReview(run,item))}
+        onOpenReviewedDocumentCandidate={(run,item)=>void action('Opening reviewed job',()=>openReviewedAIDocumentCandidate(run,item))}
+        onOpenProfile={()=>setTab('Profile')}
+      />}
       {contentTab==='Jobs'&&<>
         {profileId&&<DiceSearchPreview key={profileId} profileId={profileId}/>}
         {reopenedSearchReceipt&&<section className="panel" aria-label="Latest saved-search run">
