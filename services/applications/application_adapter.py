@@ -12,6 +12,29 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Protocol, runtime_checkable
 
 from packages.domain.safety import Fact, Policy
+from services.applications.form_analysis import count_page_selector
+
+
+_ACCESS_BARRIER_SELECTORS = (
+    '[data-intervention]', '[data-auth-required]', '[data-sitekey]',
+    'iframe[src*="captcha" i]', 'iframe[src*="turnstile" i]',
+    'iframe[src*="challenges.cloudflare.com" i]',
+    '[class*="captcha" i]', '[id*="captcha" i]',
+    '[class*="challenge" i]', '[id*="challenge" i]',
+    '[data-cf-chl]',
+)
+
+
+def access_barrier_analysis(page: Any, *, check=None) -> dict[str, Any] | None:
+    """Return a value-free intervention result when a recognized barrier exists."""
+    for selector in _ACCESS_BARRIER_SELECTORS:
+        if count_page_selector(page, selector, check=check):
+            return {
+                "status": "USER_INTERVENTION_REQUIRED",
+                "reason": "ACCESS_BARRIER_DETECTED",
+                "fields": [],
+            }
+    return None
 
 
 @runtime_checkable
@@ -48,6 +71,9 @@ class ContextBoundApplicationAdapter:
                 or f"/ats/native/{self.native_provider}/" not in route["url"]
                 or self.context.browser_profile.scope != "OPERATION_EPHEMERAL_FIXTURE"):
             raise ValueError("APPLICATION_ADAPTER_CONTEXT_MISMATCH")
+        barrier = access_barrier_analysis(page, check=check)
+        if barrier is not None:
+            return barrier
         return self.implementation.analyze_page(page, check=check)
 
 

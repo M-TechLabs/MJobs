@@ -519,7 +519,7 @@
       "priority": "P0",
       "area": "governance_safety",
       "category": "bookkeeping",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-001",
@@ -3443,9 +3443,9 @@
     }
   ],
   "summary": {
-    "PASS": 315,
+    "PASS": 316,
     "NOT_RUN": 44,
-    "PARTIAL": 66
+    "PARTIAL": 65
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }
