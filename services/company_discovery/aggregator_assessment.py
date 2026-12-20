@@ -79,6 +79,10 @@ def normalize_offline_fixture(assessment: object, fixture: object) -> dict:
     checked = validate_provider_assessment(assessment)
     if not isinstance(fixture, dict) or fixture.get("fixture_only") is not True:
         raise ValueError("AGGREGATOR_FIXTURE_MARKER_REQUIRED")
+    if set(fixture) != {"fixture_only", "provider_id", "raw_payload"}:
+        raise ValueError("AGGREGATOR_FIXTURE_ENVELOPE_INVALID")
+    if fixture.get("provider_id") != checked["provider_id"]:
+        raise ValueError("AGGREGATOR_FIXTURE_PROVIDER_MISMATCH")
     raw = fixture.get("raw_payload")
     if not isinstance(raw, dict):
         raise ValueError("AGGREGATOR_FIXTURE_PAYLOAD_INVALID")
@@ -128,6 +132,9 @@ def normalize_offline_fixture(assessment: object, fixture: object) -> dict:
         "source_health": "NOT_RUN",
         "raw_provenance": {
             "kind": "SYNTHETIC_FIXTURE",
+            "provider_id": checked["provider_id"],
+            "assessment_classification": checked["classification"],
+            "stable_mjobs_collection_path": False,
             "sha256": hashlib.sha256(serialized).hexdigest(),
             "raw_content_retained": False,
             "provider_collected": False,

@@ -122,7 +122,7 @@ def test_synthetic_unsupported_path_and_capability_mutations_fail_closed(mutatio
         validate_provider_assessment(record)
 
 
-def _fixture(**overrides):
+def _fixture(*, provider_id="google_jobs", **overrides):
     raw = {
         "title": "Synthetic Platform Engineer",
         "company": "Example Systems",
@@ -131,7 +131,7 @@ def _fixture(**overrides):
         "application_url": "https://careers.example.invalid/apply/42",
     }
     raw.update(overrides)
-    return {"fixture_only": True, "raw_payload": raw}
+    return {"fixture_only": True, "provider_id": provider_id, "raw_payload": raw}
 
 
 def test_offline_fixture_maps_canonical_fields_and_digest_only_provenance():
@@ -146,6 +146,9 @@ def test_offline_fixture_maps_canonical_fields_and_digest_only_provenance():
     assert result["collection_state"] == "SYNTHETIC_FIXTURE_ONLY"
     assert result["source_health"] == "NOT_RUN"
     assert result["raw_provenance"]["kind"] == "SYNTHETIC_FIXTURE"
+    assert result["raw_provenance"]["provider_id"] == "google_jobs"
+    assert result["raw_provenance"]["assessment_classification"] == "NO_PUBLIC_RETRIEVAL_PATH"
+    assert result["raw_provenance"]["stable_mjobs_collection_path"] is False
     assert len(result["raw_provenance"]["sha256"]) == 64
     assert result["raw_provenance"]["raw_content_retained"] is False
     assert result["raw_provenance"]["provider_collected"] is False
@@ -154,9 +157,10 @@ def test_offline_fixture_maps_canonical_fields_and_digest_only_provenance():
 
 def test_offline_fixture_digest_is_stable_for_mapping_order_and_tracks_raw_change():
     assessment = _load_provider("indeed")
-    original = _fixture()
-    reordered = {"fixture_only": True, "raw_payload": dict(reversed(list(original["raw_payload"].items())))}
-    changed = _fixture(title="Synthetic Staff Platform Engineer")
+    original = _fixture(provider_id="indeed")
+    reordered = {"fixture_only": True, "provider_id": "indeed",
+                 "raw_payload": dict(reversed(list(original["raw_payload"].items())))}
+    changed = _fixture(provider_id="indeed", title="Synthetic Staff Platform Engineer")
 
     first = normalize_offline_fixture(assessment, original)
     second = normalize_offline_fixture(assessment, reordered)
@@ -168,14 +172,30 @@ def test_offline_fixture_digest_is_stable_for_mapping_order_and_tracks_raw_chang
 
 @pytest.mark.parametrize("fixture,expected", [
     ({"raw_payload": {}}, "AGGREGATOR_FIXTURE_MARKER_REQUIRED"),
-    ({"fixture_only": True, "raw_payload": []}, "AGGREGATOR_FIXTURE_PAYLOAD_INVALID"),
     (_fixture(job_url="http://jobs.example.invalid/posting/42"), "AGGREGATOR_FIXTURE_URL_INVALID"),
     (_fixture(application_url="https://user:pass@careers.example.invalid/apply/42"), "AGGREGATOR_FIXTURE_URL_INVALID"),
     (_fixture(title="  "), "AGGREGATOR_FIXTURE_REQUIRED_FIELD_INVALID"),
-    ({"fixture_only": True, "raw_payload": {"content": "x" * 65537}}, "AGGREGATOR_FIXTURE_PAYLOAD_TOO_LARGE"),
+    ({"fixture_only": True, "provider_id": "google_jobs",
+      "raw_payload": {"content": "x" * 65537}}, "AGGREGATOR_FIXTURE_PAYLOAD_TOO_LARGE"),
 ])
 def test_offline_fixture_rejects_missing_marker_malformed_values_and_unbounded_payload(fixture, expected):
     with pytest.raises(ValueError, match=expected):
+        normalize_offline_fixture(_load_provider("google_jobs"), fixture)
+
+
+def test_offline_fixture_rejects_assessment_provider_mismatch_and_extra_envelope_fields():
+    with pytest.raises(ValueError, match="AGGREGATOR_FIXTURE_PROVIDER_MISMATCH"):
+        normalize_offline_fixture(_load_provider("google_jobs"), _fixture(provider_id="indeed"))
+
+    malformed = _fixture()
+    malformed["provider_claim"] = "untrusted"
+    with pytest.raises(ValueError, match="AGGREGATOR_FIXTURE_ENVELOPE_INVALID"):
+        normalize_offline_fixture(_load_provider("google_jobs"), malformed)
+
+
+def test_offline_fixture_rejects_non_object_payload():
+    fixture = {"fixture_only": True, "provider_id": "google_jobs", "raw_payload": []}
+    with pytest.raises(ValueError, match="AGGREGATOR_FIXTURE_PAYLOAD_INVALID"):
         normalize_offline_fixture(_load_provider("google_jobs"), fixture)
 
 
