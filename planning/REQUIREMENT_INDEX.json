@@ -222,9 +222,10 @@
       "id": "MJ-REF-025",
       "issue": 395,
       "priority": "P3",
-      "area": "operations_ux_ci",
+      "area": "untriaged",
       "category": "subfeature",
-      "status": "PASS"
+      "status": "PASS",
+      "triage_required": true
     },
     {
       "id": "MJ-REF-026",
@@ -293,9 +294,10 @@
       "id": "MJ-REF-033",
       "issue": 403,
       "priority": "P3",
-      "area": "test_harness",
+      "area": "untriaged",
       "category": "subfeature",
-      "status": "PARTIAL"
+      "status": "PARTIAL",
+      "triage_required": true
     },
     {
       "id": "MJ-REF-034",
@@ -373,9 +375,10 @@
       "id": "MJ-REF-042",
       "issue": 426,
       "priority": "P3",
-      "area": "orchestration_data_security",
+      "area": "untriaged",
       "category": "subfeature",
-      "status": "PASS"
+      "status": "PASS",
+      "triage_required": true
     },
     {
       "id": "MJ-REF-043",
@@ -3359,7 +3362,7 @@
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-291",
@@ -3443,8 +3446,8 @@
     }
   ],
   "summary": {
-    "PASS": 314,
-    "NOT_RUN": 44,
+    "PASS": 315,
+    "NOT_RUN": 43,
     "PARTIAL": 67
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
