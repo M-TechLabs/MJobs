@@ -98,8 +98,14 @@ function evaluation(
         evidence_refs: ['provider-evidence'], applicability_evidence: [],
       },
     ],
-    score: null,
-    score_kind: null,
+    score: 50,
+    score_kind: 'LOCAL_FORMAT_PARSE_COMPATIBILITY',
+    scoring_explanation: {
+      basis: 'confidence-weighted share of evaluated generic local format/parser signals observed',
+      eligible_signal_ids: ['format', 'text'],
+      excluded_unknown_signal_ids: ['vendor-format'],
+      denominator: 2,
+    },
     limitations: [
       'These are local format and text-parser observations, not an employer hiring score.',
       'Provider-specific applicability remains UNKNOWN.',
@@ -192,6 +198,8 @@ describe('ATS resume compatibility panel', () => {
     expect(container.textContent).toContain('local-parser-contract');
     expect(container.textContent).toContain('confidence 1');
     expect(container.textContent).toContain('not an employer hiring score');
+    expect(container.textContent).toContain('Local format and parse compatibility: 50%');
+    expect(container.textContent).toContain('Unknown signals excluded: vendor-format');
     expect(container.textContent).toContain('Original document hash unchanged');
     expect(container.textContent).toContain(DOCUMENT_SHA);
     expect(container.textContent).toContain('Provider-specific applicability remains UNKNOWN.');
@@ -278,10 +286,10 @@ describe('ATS resume compatibility panel', () => {
       .toBe(1);
   });
 
-  it('rejects non-null score readback as malformed', async () => {
+  it('rejects a score outside the supported range as malformed', async () => {
     apiMock.mockImplementation(async (path: string) => {
       if (path.endsWith('/ats-resume-compatibility/profiles')) return profilesResponse;
-      return {...evaluation(), score: 87};
+      return {...evaluation(), score: 101};
     });
     await renderConnected();
     await selectOptions();

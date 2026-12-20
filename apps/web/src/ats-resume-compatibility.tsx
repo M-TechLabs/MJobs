@@ -70,8 +70,14 @@ export type AtsCompatibilityEvaluation = {
   document_unchanged: boolean;
   read_only: boolean;
   signals: AtsCompatibilitySignal[];
-  score: null;
-  score_kind: null;
+  score: number | null;
+  score_kind: 'LOCAL_FORMAT_PARSE_COMPATIBILITY' | null;
+  scoring_explanation: {
+    basis: string;
+    eligible_signal_ids: string[];
+    excluded_unknown_signal_ids: string[];
+    denominator: number;
+  } | null;
   limitations: string[];
 };
 
@@ -131,8 +137,21 @@ function isValidEvaluation(value: unknown): value is AtsCompatibilityEvaluation 
     && result.read_only === true
     && Array.isArray(result.signals)
     && Array.isArray(result.limitations)
-    && result.score === null
-    && result.score_kind === null;
+    && (result.score === null || (Number.isInteger(result.score)
+      && result.score >= 0 && result.score <= 100))
+    && (result.score_kind === null || result.score_kind === 'LOCAL_FORMAT_PARSE_COMPATIBILITY')
+    && (result.scoring_explanation === null || (
+      typeof result.scoring_explanation === 'object'
+      && typeof result.scoring_explanation.basis === 'string'
+      && Array.isArray(result.scoring_explanation.eligible_signal_ids)
+      && Array.isArray(result.scoring_explanation.excluded_unknown_signal_ids)
+      && typeof result.scoring_explanation.denominator === 'number'
+    ))
+    && ((result.score === null && result.score_kind === null
+      && result.scoring_explanation === null)
+      || (result.score !== null
+        && result.score_kind === 'LOCAL_FORMAT_PARSE_COMPATIBILITY'
+        && result.scoring_explanation !== null));
 }
 
 function profileListPath(profileId: string): string {
@@ -396,9 +415,18 @@ export function AtsResumeCompatibility(props: {
           && evaluation.input_sha256_after === evaluation.document_sha256
           ? 'Original document hash unchanged after read-only evaluation.'
           : 'Original document hash changed; do not trust this result.'}</p>
-        <p className="muted">No employer hiring score is produced. Compatibility is reported
-          only as local format and parse observations with evidence and limitations, and
-          evaluation does not modify your resume document.</p>
+        <p className="muted">This is a local format and parse compatibility score, not an
+          employer hiring score. Evaluation does not modify your resume document.</p>
+        {evaluation.score !== null && evaluation.scoring_explanation && <section
+          aria-label="Local compatibility score">
+          <h4>Local format and parse compatibility: {evaluation.score}%</h4>
+          <p>{evaluation.scoring_explanation.basis}. Score inputs:
+            {' '}{evaluation.scoring_explanation.eligible_signal_ids.join(', ')}.
+            {evaluation.scoring_explanation.excluded_unknown_signal_ids.length > 0
+              && <> Unknown signals excluded:
+                {' '}{evaluation.scoring_explanation.excluded_unknown_signal_ids.join(', ')}.</>}
+          </p>
+        </section>}
         {evaluation.signals.length > 0 ? <ol className="documents-signal-list" aria-label="Compatibility signals">
           {evaluation.signals.map(signal => <li key={signal.id} data-signal-id={signal.id}
             data-status={signal.status}>

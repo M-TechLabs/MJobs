@@ -82,8 +82,8 @@ class AtsCompatibilityAppMountTests(unittest.TestCase):
         self.assertTrue(body["document_unchanged"])
         self.assertEqual([item["status"] for item in body["signals"]],
                          ["OBSERVED", "OBSERVED", "UNKNOWN"])
-        self.assertIsNone(body["score"])
-        self.assertIsNone(body["score_kind"])
+        self.assertEqual(body["score"], 100)
+        self.assertEqual(body["score_kind"], "LOCAL_FORMAT_PARSE_COMPATIBILITY")
         self.assertEqual(self.store.workspace_status(), before)
         upload_path = self.root / "uploads" / f"{self.resume['id']}.txt"
         self.assertEqual(

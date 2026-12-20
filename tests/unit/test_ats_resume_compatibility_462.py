@@ -61,6 +61,9 @@ class AtsResumeCompatibility462Tests(unittest.TestCase):
         self.assertEqual(result["input_sha256_after"], digest)
         self.assertEqual(content, before)
         self.assertEqual([item["status"] for item in result["signals"]], ["OBSERVED", "OBSERVED"])
+        self.assertEqual(result["score"], 100)
+        self.assertEqual(result["score_kind"], "LOCAL_FORMAT_PARSE_COMPATIBILITY")
+        self.assertEqual(result["scoring_explanation"]["eligible_signal_ids"], ["format", "text"])
         self.assertTrue(all(item["evidence_refs"] and item["explanation"] for item in result["signals"]))
 
     def test_plausible_but_mismatched_evidence_hash_is_rejected(self):
@@ -118,7 +121,8 @@ class AtsResumeCompatibility462Tests(unittest.TestCase):
         self.assertEqual(vendor_signal["status"], "UNKNOWN")
         self.assertEqual(vendor_signal["applicability"], "UNKNOWN_PROVIDER_APPLICABILITY")
         self.assertIsNone(result["provider"])
-        self.assertIsNone(result["score"])
+        self.assertEqual(result["score"], 100)
+        self.assertEqual(result["scoring_explanation"]["excluded_unknown_signal_ids"], ["vendor-format"])
 
     def test_stale_profile_and_missing_authority_remain_unknown(self):
         stale = self.evaluate(expires_on="2026-12-13")

@@ -229,6 +229,31 @@ def evaluate_ats_resume_compatibility(
 
     has_known_signal = any(signal["status"] in {"OBSERVED", "NOT_OBSERVED"}
                            for signal in signals)
+    # This score summarizes only the local format/parser observations above.
+    # Provider-scoped rules and UNKNOWN observations have no verified weight.
+    scored_signals = [
+        signal for signal in signals
+        if signal["scope"] == "GENERIC"
+        and signal["applicability"] == "APPLICABLE"
+        and signal["status"] in {"OBSERVED", "NOT_OBSERVED"}
+        and signal["confidence"] > 0
+    ]
+    total_weight = sum(signal["confidence"] for signal in scored_signals)
+    score = (
+        round(100 * sum(
+            signal["confidence"] for signal in scored_signals
+            if signal["status"] == "OBSERVED"
+        ) / total_weight)
+        if total_weight else None
+    )
+    scoring_explanation = ({
+        "basis": "confidence-weighted share of evaluated generic local format/parser signals observed",
+        "eligible_signal_ids": [signal["id"] for signal in scored_signals],
+        "excluded_unknown_signal_ids": [
+            signal["id"] for signal in signals if signal["status"] == "UNKNOWN"
+        ],
+        "denominator": total_weight,
+    } if score is not None else None)
     return {
         "schema_version": 1,
         "status": "AVAILABLE" if has_known_signal else "UNKNOWN",
@@ -240,6 +265,7 @@ def evaluate_ats_resume_compatibility(
         "document_sha256": digest,
         "input_sha256_after": hashlib.sha256(document_bytes).hexdigest(),
         "signals": signals,
-        "score": None,
-        "score_kind": None,
+        "score": score,
+        "score_kind": "LOCAL_FORMAT_PARSE_COMPATIBILITY" if score is not None else None,
+        "scoring_explanation": scoring_explanation,
     }

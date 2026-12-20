@@ -462,6 +462,7 @@ def _unknown_result(
         "signals": [],
         "score": None,
         "score_kind": None,
+        "scoring_explanation": None,
         "limitations": list(LIMITATIONS) + list(extra_limitations),
     }
 

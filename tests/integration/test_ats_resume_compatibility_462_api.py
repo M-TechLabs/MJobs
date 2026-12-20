@@ -231,8 +231,9 @@ class AtsCompatibilityApiTests(unittest.TestCase):
         self.assertEqual(result["owner_profile_id"], "fixture")
         self.assertEqual(result["ats_profile_id"], "generic-v1")
         self.assertIsNone(result["provider"])
-        self.assertIsNone(result["score"])
-        self.assertIsNone(result["score_kind"])
+        self.assertEqual(result["score"], 100)
+        self.assertEqual(result["score_kind"], "LOCAL_FORMAT_PARSE_COMPATIBILITY")
+        self.assertEqual(result["scoring_explanation"]["eligible_signal_ids"], ["format", "text"])
         self.assertEqual(result["document_sha256"], self.txt_resume["sha256"])
         self.assertEqual(result["input_sha256_after"], self.txt_resume["sha256"])
         self.assertTrue(result["document_unchanged"])
@@ -277,7 +278,9 @@ class AtsCompatibilityApiTests(unittest.TestCase):
         self.assertEqual(result["signals"][2]["reason"],
                          "NO_VERIFIED_PROVIDER_APPLICABILITY_OR_RULE")
         self.assertIsNone(result["provider"])
-        self.assertIsNone(result["score"])
+        self.assertEqual(result["score"], 50)
+        self.assertEqual(result["score_kind"], "LOCAL_FORMAT_PARSE_COMPATIBILITY")
+        self.assertEqual(result["scoring_explanation"]["excluded_unknown_signal_ids"], ["vendor-format"])
         self.assertEqual(result["document_sha256"], self.empty_resume["sha256"])
         self.assertEqual(result["input_sha256_after"], self.empty_resume["sha256"])
 
