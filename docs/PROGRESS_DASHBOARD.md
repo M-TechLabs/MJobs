@@ -8,7 +8,7 @@ Additional reference gaps: **38 PASS / 11 PARTIAL / 10 NOT_RUN** (59 total; 64.4
 Full-spec release readiness: **UNKNOWN** (separate from local slice tests).
 
 Original matrix as of: `2026-12-14T12:29:56Z`. Reference matrix as of: `2026-12-19T23:23:43Z`.
-Latest recorded implementation milestone: `20261215-mj-req-205-intention-api-acceptance`.
+Latest recorded implementation milestone: `20261220-mj-req-008-local-acceptance`.
 
 PASS requires evidence for the whole acceptance contract of that ID. PARTIAL is not a percentage. NOT_RUN does not necessarily mean no code exists. Local PASS is not hosted CI or full release acceptance.
 
