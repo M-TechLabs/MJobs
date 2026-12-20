@@ -1,6 +1,7 @@
 """Connected profile-scoped generated company-context routes over SQLite."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -47,6 +48,25 @@ OTHER_PROFILE = {
     **PROFILE, "id": "other", "name": "Other Fixture",
     "email": "other@example.test",
 }
+
+
+def _jsonld_page(description, *, name="Acme",
+                 url="https://careers.acme.example/about"):
+    organization = {
+        "@type": "https://schema.org/Organization",
+        "name": name,
+        "url": url,
+        "description": description,
+    }
+    payload = json.dumps(
+        {"@context": "https://schema.org", "@graph": [organization]},
+        ensure_ascii=False, separators=(",", ":"),
+    )
+    return (
+        "<!doctype html><html><head>"
+        '<script type="application/ld+json">' + payload + "</script>"
+        "</head><body>Acme page</body></html>"
+    )
 
 
 class SyntheticClient:
@@ -718,6 +738,122 @@ class CompanyContextRefreshMountTests(unittest.TestCase):
         )
         self.assertTrue(reopened_rows[1]["user_approved"])
         self.assertEqual(self._revision_rows(reopened)[0], accepted_row)
+
+    def test_statement_provenance_round_trip_and_failed_refresh_preserve_approval(self):
+        self._enable_provider()
+        provider = SyntheticProvider(self._valid_summary())
+        client = self._open_app(
+            client_factory=self._client_factory,
+            router_factory=self._router_factory(provider),
+        )
+        page = _jsonld_page("Acme builds regional infrastructure.")
+        self.pages = {"/about": page}
+
+        created = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=0,
+            request_id="mount-statement-one",
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        revision = created.json()
+        statement = revision["source_snapshot"]["employer_statement"]
+        self.assertEqual(
+            set(statement),
+            {
+                "statement_kind", "statement", "organization_name",
+                "attribution", "canonical_url", "response_sha256",
+                "statement_sha256",
+            },
+        )
+        self.assertEqual(statement["statement"], "Acme builds regional infrastructure.")
+        self.assertEqual(statement["organization_name"], "Acme")
+        self.assertEqual(
+            statement["statement_kind"], "ORGANIZATION_DESCRIPTION",
+        )
+        self.assertEqual(
+            statement["attribution"], "EMPLOYER_STRUCTURED_PAGE_STATEMENT",
+        )
+        self.assertEqual(
+            statement["canonical_url"], "https://careers.acme.example/about",
+        )
+        self.assertEqual(
+            statement["response_sha256"],
+            hashlib.sha256(page.encode("utf-8")).hexdigest(),
+        )
+        self.assertEqual(revision["source_snapshot_integrity"], "VALID")
+        self.assertEqual(revision["review_state"], "PENDING")
+        self.assertFalse(revision["user_approved"])
+        self.assertEqual(len(provider.calls), 1)
+        prompt = provider.calls[0]["prompt"]
+        self.assertIn("Acme builds regional infrastructure.", prompt)
+        self.assertIn("employer_statement", prompt)
+        self.assertNotIn("Unapproved synthetic claim", prompt)
+        self.assertNotIn("Pending synthetic claim", prompt)
+        self.assertNotIn("alex@example.test", prompt)
+
+        reviewed = self._review_request(
+            client, "fixture", self.source["id"], revision["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256=revision["content_sha256"],
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        accepted = reviewed.json()
+        self.assertTrue(accepted["user_approved"])
+        self.assertEqual(accepted["source_snapshot"]["employer_statement"], statement)
+        accepted_baseline = self._rows()
+
+        self.pages = {
+            "/about": '<html><script type="application/ld+json">{broken</script></html>',
+        }
+        failed = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=1,
+            request_id="mount-statement-invalid",
+        )
+        self.assertEqual(failed.status_code, 409, failed.text)
+        self.assertEqual(
+            failed.json()["detail"]["code"], "COMPANY_CONTEXT_STATEMENT_INVALID",
+        )
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(self._rows(), accepted_baseline)
+
+        history = self._list_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version,
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        rows = history.json()["revisions"]
+        self.assertEqual([row["revision"] for row in rows], [1])
+        self.assertEqual(
+            rows[0]["source_snapshot"]["employer_statement"], statement,
+        )
+        self.assertTrue(rows[0]["user_approved"])
+        self.assertEqual(rows[0]["source_snapshot_integrity"], "VALID")
+
+        tampered = json.loads(json.dumps(accepted["source_snapshot"]))
+        tampered["employer_statement"]["statement"] = "Forged company claim."
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_intelligence_revisions).where(
+                m.company_intelligence_revisions.c.id == revision["id"],
+            ).values(source_snapshot=tampered))
+        tampered_history = self._list_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version,
+        )
+        self.assertEqual(tampered_history.status_code, 200, tampered_history.text)
+        tampered_row = tampered_history.json()["revisions"][0]
+        self.assertEqual(tampered_row["source_snapshot_integrity"], "MISMATCH")
+        self.assertFalse(tampered_row["user_approved"])
+        tampered_review = self._review_request(
+            client, "fixture", self.source["id"], revision["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256=revision["content_sha256"],
+        )
+        self.assertEqual(tampered_review.status_code, 409, tampered_review.text)
+        self.assertEqual(
+            tampered_review.json()["detail"]["code"],
+            "COMPANY_CONTEXT_CONTENT_CHANGED",
+        )
 
 
 if __name__ == "__main__":
