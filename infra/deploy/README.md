@@ -243,3 +243,34 @@ exact running source, and application readiness. Remote personal-document
 workflows and an automated rollback drill require their own recorded proof.
 The MJobs product remains a developer preview with unsatisfied acceptance
 criteria; publishing a new build does not complete those criteria.
+
+## Guarded SHA deployment rehearsal controls
+
+The owner-operated `windows/deploy_sha.ps1` script accepts `-Rehearsal` only
+with `-Project mjobs-deploy-rehearsal -Port 18901`. That explicit isolated mode
+may be repeated in the same `BaseDir`; it bypasses only the six-hour attempt
+rate limit for that rehearsal invocation. Without `-Rehearsal`, live
+`mjobs-micro:18801` remains subject to the six-hour limit. The rehearsal switch
+is rejected for live and all other projects.
+
+`-RehearsalFaultInject after_start` is accepted only with the rehearsal switch
+and exact rehearsal project/port. After the app services start and immediately
+before post-deploy verification, it records `fault_injected` in owner-only
+evidence and raises a controlled failure so the normal database-based R1/R2
+rollback path runs. `-RehearsalFaultInject none` is the default. These controls
+are test hooks and do not authorize live operations; this task validates them
+with mocks only.
+
+Add the following flags to the normal parameterized PowerShell invocation for
+each scenario:
+
+```powershell
+# Repeated isolated rehearsal, no six-hour delay
+-Project 'mjobs-deploy-rehearsal' -Port 18901 -Rehearsal
+
+# Isolated rehearsal with controlled failure after app start
+-Project 'mjobs-deploy-rehearsal' -Port 18901 -Rehearsal -RehearsalFaultInject after_start
+
+# Live deployment mode; no rehearsal bypass or fault injection
+-Project 'mjobs-micro' -Port 18801
+```
