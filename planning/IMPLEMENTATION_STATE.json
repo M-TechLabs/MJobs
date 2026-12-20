@@ -11,8 +11,8 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261220-mj-req-008-local-acceptance",
-  "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
+  "current_milestone": "20261220-mj-req-300-main-1836-revalidation",
+  "current_objective": "Complete PR #1857 synchronization against main 4e6eae5 and submit the refreshed exact head for audit review.",
   "status": "PARTIAL",
   "current_task": {
     "status": "PROTECTED_INTEGRATION_PENDING",
@@ -3800,6 +3800,48 @@
       }
     },
     {
+      "milestone_id": "20261220-mj-req-300-start-execution-local-acceptance",
+      "current_phase": "MJobs Finish Line 1.0 local acceptance",
+      "completed_steps": [
+        "Reconciled the assigned worktree and inspected the current application architecture, persistence model, frontend/backend technology and existing source/application code.",
+        "Built the local web bundle and executed the focused synthetic discovery-to-application journey, including durable receipt readback, source-failure continuity and unsafe-profile refusal controls.",
+        "Updated MJ-REQ-300 acceptance evidence and its canonical requirement records."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      ],
+      "files_modified": [
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md",
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "planning/PR_QUEUE.json",
+        "planning/IMPLEMENTATION_STATE.json"
+      ],
+      "tests_completed": [
+        "npm --prefix apps/web run build — PASS.",
+        "Focused synthetic suite — 16 passed, 8 subtests passed, 0 failures, 0 skips."
+      ],
+      "tests_remaining": [
+        "Persistent Windows browser-profile readmission/recovery observation — live-only verification.md item.",
+        "Compose/deployment observation — live-only verification.md item.",
+        "Hosted acceptance and live-provider observations — live-only verification.md items."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Focused local evidence covers the named synthetic workflow and controls, not every MJobs feature or whole-product release criterion.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "2d933329d70057c9fcc43e17e81668d6d2da4170",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T07:48:40Z"
+    },
+    {
       "milestone_id": "20261220-mj-req-298-confirmed-mock-receipt",
       "current_phase": "Issue #299 local acceptance verified; live observations remain coordinator-tracked",
       "completed_steps": [
@@ -3879,12 +3921,92 @@
         "git_commit": "7318ab9daa0c020ccaebbd38e92fdef3bb51fd2a",
         "evidence_path": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
       }
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-main-sync-revalidation",
+      "current_phase": "MJ-REQ-300 revalidated after synchronizing current main",
+      "completed_steps": [
+        "Merged origin/main at 9134960ee9892c9dd3361af9f5596d8844f574ae into MulattoTech/finish-301-impl, preserving main changes from #1858/#1822 and both #298/#300 journal and queue records.",
+        "Reran the focused MJ-REQ-300 synthetic journey on the merged worktree; all selected tests and subtests passed.",
+        "Revalidated catalogue, progress journal, progress dashboard and diff integrity."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      ],
+      "tests_completed": [
+        "Focused MJ-REQ-300 synthetic suite after main sync: 16 passed, 8 subtests passed, 0 failures, 0 skips; JUnit SHA-256 d1c09b0839fcf2dd9bf0c127f040f71d45fd926aff39a2509497679af7328a39.",
+        "tools.verification.catalogue — PASS.",
+        "tools.verification.progress validate — PASS.",
+        "tools.verification.progress_dashboard --check — PASS after refresh.",
+        "git diff --check — PASS."
+      ],
+      "tests_remaining": [
+        "Hosted checks and the fresh exact-head audit review remain pending. Persistent-profile readmission/recovery, Compose/deployment, hosted acceptance and live-provider observations remain non-blocking verification.md items."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Full-product release readiness remains separate from MJ-REQ-300 requirement acceptance.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "09342e62f81bc0e358885ca70274429a01ef0a01",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T13:15:35Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-main-1836-revalidation",
+      "current_phase": "MJ-REQ-300 revalidated after integrating current main and PR #1836",
+      "completed_steps": [
+        "Merged origin/main at 4e6eae5e21e6adfb3f3c02e891b000053153dc8b into MulattoTech/finish-301-impl, preserving the #301/#300/#298 journal entries and main #008/#009 records.",
+        "Resolved only generated dashboard and journal conflicts; retained the current #301 capability counts and main #1836 source/test changes.",
+        "Rebuilt the web application and reran the focused MJ-REQ-300 synthetic journey on the merged worktree.",
+        "Rechecked catalogue, progress journal, refreshed dashboard, and diff integrity."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      ],
+      "tests_completed": [
+        "npm --prefix apps/web run build after #1836 — PASS.",
+        "Focused MJ-REQ-300 journey after main sync — 16 passed, 8 subtests passed, 0 failures, 0 skips; JUnit SHA-256 5a49dc102c91a8938626640ff0b712ff927c32cac6d0832d5d36fffe941a9839.",
+        "tools.verification.catalogue — PASS.",
+        "tools.verification.progress validate — PASS.",
+        "tools.verification.progress_dashboard --check — PASS.",
+        "git diff --check — PASS."
+      ],
+      "tests_remaining": [
+        "Hosted checks and fresh exact-head audit review remain pending. Persistent-profile readmission/recovery, Compose/deployment, hosted acceptance, and live-provider observations remain coordinator-owned non-blocking verification.md items."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Whole-product release readiness remains separate from MJ-REQ-300 acceptance.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "4f99d9f0c19f8729388c1313d3982a5c1f627854",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T14:14:32Z"
     }
   ],
-  "current_phase": "MJ-REQ-008 local recovery acceptance verified; PR publication and re-review pending",
+  "current_phase": "MJ-REQ-300 revalidated after integrating current main and PR #1836",
   "last_safe_checkpoint": {
-    "git_commit": "7318ab9daa0c020ccaebbd38e92fdef3bb51fd2a",
-    "evidence_path": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
+    "git_commit": "4f99d9f0c19f8729388c1313d3982a5c1f627854",
+    "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",
@@ -6053,7 +6175,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-13T07:32:53Z",
+  "updated_at": "2026-12-20T14:14:32Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [
