@@ -1,5 +1,9 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { groupCareerStories, toCareerStoryBankRows } from './career-story-bank-connected';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { CareerStoryBankConnected, groupCareerStories, toCareerStoryBankRows } from './career-story-bank-connected';
 
 const row = {
   story_id: 'revision-1', story_key: 'story-1', revision: 1,
@@ -30,5 +34,22 @@ describe('connected career story bank mapping', () => {
     expect(toCareerStoryBankRows([{id:'python',kind:'skill',text:'Python 3.12',source:'Verified work record',verified:true,user_approved:true}])).toEqual([
       {factId:'python',kind:'skill',text:'Python 3.12',source:'Verified work record',verified:true,userApproved:true},
     ]);
+  });
+
+  it('renders a single heading with shared SkeletonRows while loading and uses only semantic tokens in career-stories.css', () => {
+    const html = renderToStaticMarkup(<CareerStoryBankConnected
+      profileId="profile-1"
+      facts={[]}
+      api={async () => ({ profile_id: 'profile-1', stories: [] }) as never}
+    />);
+    expect((html.match(/<h2[^>]*>Career story bank<\/h2>/g) || []).length).toBe(1);
+    expect(html).toContain('class="skeleton-rows"');
+    expect(html).toContain('role="status"');
+
+    const css = readFileSync(fileURLToPath(new URL('./career-stories.css', import.meta.url)), 'utf8');
+    const cssWithoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(cssWithoutComments).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(cssWithoutComments).not.toMatch(/[\s:]-(?:clamp|min|max|var)\(/);
+    expect(cssWithoutComments).toContain('overflow-wrap: anywhere');
   });
 });

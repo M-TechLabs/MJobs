@@ -80,7 +80,31 @@ describe('career story bank', () => {
     expect(html).toContain('Allow use: Application answer');
     expect(html).toContain('Allow use: Interview preparation');
     expect(html).toContain('Select at least one allowed use and one currently verified, user-approved fact before saving.');
-    expect(html).toMatch(/<button type="submit" disabled="">Save as new revision/i);
+    expect(html).toMatch(/<button type="submit"[^>]*disabled=""[^>]*>Save as new revision/i);
+  });
+
+  it('renders a single Career story bank heading, RecordTable rows, EmptyState, and wrapped fingerprints', () => {
+    const populatedHtml = renderToStaticMarkup(<CareerStoryBank
+      stories={stories}
+      approvedFacts={[{factId: 'fact-1', kind: 'accomplishment', text: 'Added service health checks', source: 'Acme work history', verified: true, userApproved: true}]}
+      onCreateRevision={async () => ({storyId: stories[0].storyId, revision: stories[0].revisions[1]})}
+      onReviewRevision={async () => stories[0].revisions[1]}
+    />);
+    expect((populatedHtml.match(/<h2[^>]*>Career story bank<\/h2>/g) || []).length).toBe(1);
+    expect(populatedHtml).toContain('role="table"');
+    expect(populatedHtml).toContain('aria-label="Saved career stories"');
+    expect(populatedHtml).toContain('class="career-story-fingerprint"');
+    expect(populatedHtml).toMatch(/aria-describedby="career-story-reuse-story-1"[^>]*><strong>Improved service reliability<\/strong><\/button>/);
+
+    const emptyHtml = renderToStaticMarkup(<CareerStoryBank
+      stories={[]}
+      approvedFacts={[]}
+      onCreateRevision={async () => ({storyId: stories[0].storyId, revision: stories[0].revisions[1]})}
+      onReviewRevision={async () => stories[0].revisions[1]}
+    />);
+    expect(emptyHtml).toContain('class="empty-state"');
+    expect(emptyHtml).toContain('No career stories yet.');
+    expect(emptyHtml).toContain('Start a story');
   });
 
   it('does not present an unverified linked claim as established fact', () => {
@@ -117,5 +141,6 @@ describe('career story bank', () => {
     expect(html).toContain('Legacy unstructured story text (not parsed as STAR fields)');
     expect(html).toContain('Led a migration and improved reliability.');
     expect(html).toContain('UNAVAILABLE FOR REUSE');
+    expect(html).not.toContain('career-story-star-dl');
   });
 });
