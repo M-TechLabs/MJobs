@@ -17,3 +17,15 @@ Working-source result: 60 passed, 32 subtests passed, zero skips. Exact committe
 NOT_RUN: full CI locally (task prohibits it), live providers, browser/OCR runtime, production deployment, independent review. No employer submissions were enabled. Rollback is a scoped revert.
 
 MJ-REQ-018 remains PARTIAL: complete documented-feed provenance, broader providers, and necessary browser/accessibility/DOM/OCR fallback evidence remain. Coordinator owns canonical acceptance records and follow-up allocation; this change does not promote them. Source scheduler, HTTP transport, matching, web UI and principal-18 adapter files are outside this slice.
+
+## DOM fallback follow-up (2026-12-20 UTC)
+
+The browser semantic parser now respects every nested microdata itemscope. Employer URLs and identifiers no longer make a valid job ambiguous, and an employer title cannot supply a missing job title. The existing JSON-LD-first decision and bounded read-only browser guards remain intact.
+
+Before the fix, both added regression tests failed (2 failed, 9 passed, 7 subtests passed). After the fix, focused semantic, shared HTTP, crash retry/recovery and strategy tests passed: 46 tests and 20 subtests. A real Chromium check with intercepted synthetic documents additionally passed both cases: scoped DOM fallback and JSON-LD precedence. No provider network or application actions occurred.
+
+Commands use H:\DEV\MJobs\.venv\Scripts\python.exe:
+- -m pytest -q tests/unit/test_browser_semantic_fallback.py tests/unit/test_browser_shared_http_234.py tests/unit/test_browser_discovery_page_crash_retry.py tests/integration/test_browser_discovery_crash_recovery_161.py tests/integration/test_mj_req_018_strategy_precedence.py --tb=short
+- -m pytest -q tests/integration/test_browser_semantic_strategy_018.py --tb=short
+
+Remaining: general documented-feed provenance and an integrated necessary-only OCR stage. No Tesseract command is on PATH, and pytesseract, easyocr and rapidocr_onnxruntime are absent from the pinned venv. Existing browser collection deliberately disables JavaScript; arbitrary dynamic rendering is not demonstrated by these tests. No OCR runtime was installed, external OCR service called, or source safety setting relaxed. Full issue acceptance remains PARTIAL.

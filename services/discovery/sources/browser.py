@@ -177,8 +177,10 @@ def _semantic_job_postings(content: str, page_url: str, origin: str) -> list[dic
             parent = node.parent
             nested = False
             while parent is not None and parent is not scope:
-                if (parent.has_attr("itemscope")
-                        and parent.get("itemtype") == "https://schema.org/JobPosting"):
+                # A property belongs to its nearest itemscope, regardless of
+                # entity type. Organization URLs/identifiers must not become
+                # job fields or make an otherwise unambiguous job look invalid.
+                if parent.has_attr("itemscope"):
                     nested = True
                     break
                 parent = parent.parent
