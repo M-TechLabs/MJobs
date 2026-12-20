@@ -205,7 +205,7 @@ class SourceCandidateBrowserTests(unittest.TestCase):
                     expect(reported).to_contain_text("Source URL: https://jobs.unknown.invalid/apply")
                     expect(reported).to_contain_text("Application destination: Unknown")
                     expect(reported).not_to_contain_text("private-token")
-                    expect(reported).to_contain_text("Linked job: None · Linked application: None")
+                    expect(reported).to_contain_text("Linked job: None · Linked posting: Unknown · Linked application: None")
                     page.reload(wait_until="domcontentloaded")
                     page.get_by_role("button", name="Sources", exact=True).click()
                     reported = page.get_by_role("article", name="Source candidate jobs.unknown.invalid")

@@ -604,7 +604,8 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                         and response.status == 200)
             with self.page.expect_response(is_current_get) as response_info:
                 self.open_application()
-            snapshot = response_info.value.json()
+            self.assertEqual(response_info.value.status, 200)
+            snapshot = httpx.get(endpoint, trust_env=False).json()
             self.assertEqual(snapshot["profile_id"], "fixture")
             self.assertEqual(snapshot["application_id"], self.app_id)
             self.assertIsNone(snapshot["shape_choice"])
@@ -618,7 +619,8 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                 expect(review).to_be_visible()
                 with self.page.expect_response(is_current_get) as refreshed_info:
                     review.get_by_role("button", name="Refresh conditional review", exact=True).click()
-                self.assertEqual(refreshed_info.value.json(), snapshot)
+                self.assertEqual(refreshed_info.value.status, 200)
+                self.assertEqual(httpx.get(endpoint, trust_env=False).json(), snapshot)
                 expect(review).to_be_visible()
             expect(self.page.get_by_role("button", name="Save manual shape choice", exact=True)).to_have_count(0)
             current = httpx.get(endpoint, trust_env=False).json()

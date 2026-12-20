@@ -17,7 +17,7 @@ export type ApplicationPriorityFactor = {
 export type ApplicationPriority = {
   profile_id: string;
   job_id: string;
-  match_score: number;
+  match_score: number | null;
   priority_score: number | null;
   priority_band: ApplicationPriorityBand;
   coverage_percent: number;
@@ -138,7 +138,7 @@ function normalizePostingDates(value: unknown): ApplicationPriority['posting_dat
 function normalizePriority(value: unknown, profileId: string, jobId: string): ApplicationPriority {
   if (!isRecord(value)) throw invalidResponse();
   if (value.profile_id !== profileId || value.job_id !== jobId) throw scopeMismatch();
-  if (!finiteScore(value.match_score) ||
+  if (!(value.match_score === null || finiteScore(value.match_score)) ||
       !(value.priority_score === null || finiteScore(value.priority_score)) ||
       !['UNKNOWN', 'LOW', 'NORMAL', 'HIGH'].includes(String(value.priority_band)) ||
       !finiteScore(value.coverage_percent) || !Array.isArray(value.factors) ||
