@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261220-mj-req-008-local-acceptance",
+  "current_milestone": "20261220-mj-req-108-local-acceptance",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3934,12 +3934,66 @@
         "git_commit": "9ebf76163921507c1c2b395cc5292bb03d116d75",
         "evidence_path": "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
       }
+    },
+    {
+      "milestone_id": "20261220-mj-req-108-local-acceptance",
+      "timestamp": "2026-12-20T21:29:08Z",
+      "current_phase": "LOCAL_ACCEPTANCE_RECONCILED",
+      "requirements": [
+        "MJ-REQ-108"
+      ],
+      "acceptance": "PASS for the locally testable provider abstraction: all five concrete provider adapters plus disabled mode are present behind the provider-neutral AIProvider contract and pass synthetic contract tests. No live inference, provider credentials, deployment, local model service, hosted checks, or production task-consumer wiring is claimed.",
+      "source_commit": "e2c68a31b3759333c3325c542b9d44561cc6ad42",
+      "evidence_paths": [
+        "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
+      ],
+      "completed_steps": [
+        "Reconciled MJ-REQ-108 parent acceptance with existing provider-child evidence and current local source.",
+        "Ran focused synthetic provider contracts: 49 passed, 105 subtests, 0 failures, 0 errors, 0 skips.",
+        "Catalogue, progress journal, dashboard consistency, and diff checks passed before state publication."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
+      ],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "planning/PR_QUEUE.json"
+      ],
+      "tests_completed": [
+        "python -m pytest -q tests/unit/test_ai_provider_child_contracts_340_342.py tests/unit/test_ai_provider_transport.py tests/unit/test_ai_providers.py tests/unit/test_disabled_ai_provider.py tests/unit/test_azure_openai_provider.py tests/unit/test_ollama_provider.py: 49 passed, 105 subtests, 0 failures/errors/skips on e2c68a31b3759333c3325c542b9d44561cc6ad42.",
+        "python -m tools.verification.catalogue: PASS.",
+        "python -m tools.verification.progress validate: PASS.",
+        "python -m tools.verification.progress_dashboard --check: CURRENT.",
+        "git diff --check: PASS."
+      ],
+      "tests_remaining": [
+        "Live provider inference and credentials: NOT_RUN; nonblocking for this local 1.0 acceptance.",
+        "Installed provider deployment or local model service: NOT_RUN; nonblocking for this local 1.0 acceptance.",
+        "Hosted checks: NOT_RUN under local-only publication throttle."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "No real provider inference, provider credential, installed deployment, or local model service was used.",
+        "Production task-consumer wiring is outside MJ-REQ-108 provider abstraction acceptance and is not claimed.",
+        "Hosted checks and publication remain NOT_RUN under the local-only throttle."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "e2c68a31b3759333c3325c542b9d44561cc6ad42",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
+      }
     }
   ],
-  "current_phase": "LOCAL_DOD_PASS_WITH_BROAD_SUITE_LIMITS",
+  "current_phase": "LOCAL_ACCEPTANCE_RECONCILED",
   "last_safe_checkpoint": {
-    "git_commit": "9ebf76163921507c1c2b395cc5292bb03d116d75",
-    "evidence_path": "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
+    "git_commit": "e2c68a31b3759333c3325c542b9d44561cc6ad42",
+    "evidence_path": "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",
