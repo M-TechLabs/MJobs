@@ -646,6 +646,55 @@ def test_education_state_abbreviation_and_required_mastery_do_not_false_match():
     assert mastery_edu["provenance"]["required_rank"] is None
 
 
+@pytest.mark.parametrize(
+    "degree_text",
+    [
+        "No college degree",
+        "Did not complete degree",
+        "Dropped out of bachelor's program",
+        "Bachelor of Science, not conferred",
+        "Withdrew from master's program",
+    ],
+)
+def test_education_rejects_negated_and_non_conferred_degree_statements(degree_text):
+    profile = {
+        "facts": [{"kind": "education", "text": degree_text, "user_approved": True, "verified": True}],
+    }
+    edu = next(
+        d for d in evaluate_match_components({"attributes": {"education_requirement": "BACHELORS_REQUIRED"}}, profile)["dimensions"]
+        if d["dimension"] == "education"
+    )
+    assert edu["raw_score"] == 20.0
+
+
+def test_education_completed_degree_with_expected_responsibility_and_punctuated_requirements():
+    profile = {
+        "facts": [{"kind": "education", "text": "BS in CS; expected to lead projects", "user_approved": True, "verified": True}],
+    }
+    for edu_req, expected_rank in (("B.S.", 2), ("BS/BA", 2), ("M.S.", 3), ("Ph.D.", 4)):
+        edu = next(
+            d for d in evaluate_match_components({"attributes": {"education_requirement": edu_req}}, profile)["dimensions"]
+            if d["dimension"] == "education"
+        )
+        assert edu["provenance"]["required_rank"] == expected_rank
+        if expected_rank == 2:
+            assert edu["raw_score"] == 100.0
+        else:
+            assert edu["raw_score"] == 50.0
+
+
+def test_experience_ignores_implausible_required_years_outlier():
+    outlier_job = {
+        "attributes": {"experience_requirements": [{"minimum_years": 500, "requirement_strength": "REQUIRED"}]},
+    }
+    exp = next(
+        d for d in evaluate_match_components(outlier_job, PROFILE)["dimensions"]
+        if d["dimension"] == "experience"
+    )
+    assert exp["provenance"]["source"] == "APPROVED_EXPERIENCE_FACTS"
+    assert "required_years" not in exp["provenance"]
+
+
 def test_verification_required_for_title_cert_and_explicit_education_values():
     # Missing verified key must NOT verify title or certification facts.
     missing_ver_profile = {
@@ -717,3 +766,25 @@ def test_salary_period_unknown_and_non_annual_comparisons():
     )
     assert monthly_ok["status"] == "KNOWN"
     assert monthly_ok["raw_score"] == 80.0
+
+    # Both periods omitted, clearly incompatible hourly vs annual magnitude -> UNKNOWN.
+    both_unknown_mismatch = next(
+        d for d in evaluate_match_components(
+            {"attributes": {"salary_min": 40, "salary_max": 50}},
+            {"preferences": {"salary_min": 120000}},
+        )["dimensions"]
+        if d["dimension"] == "salary"
+    )
+    assert both_unknown_mismatch["status"] == "UNKNOWN"
+    assert both_unknown_mismatch["provenance"]["reason"] == "PERIOD_MISMATCH"
+
+    # Both periods omitted and same hourly magnitude -> comparable.
+    both_unknown_hourly = next(
+        d for d in evaluate_match_components(
+            {"attributes": {"salary_min": 40, "salary_max": 50}},
+            {"preferences": {"salary_min": 45}},
+        )["dimensions"]
+        if d["dimension"] == "salary"
+    )
+    assert both_unknown_hourly["status"] == "KNOWN"
+    assert both_unknown_hourly["raw_score"] == 80.0

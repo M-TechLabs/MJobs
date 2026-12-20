@@ -93,3 +93,15 @@ def test_custom_exact_skill_and_non_skill_fact_types_keep_existing_boundaries():
     job={**JOB,"skills":["SyntheticCustomTool"]}
     assert build_explanation(job,profile(fact("SyntheticCustomTool")))["score"]==100
     assert build_explanation(JOB,profile(fact("Linux and Kubernetes",kind="untrusted_note")))["score"]==0
+
+
+def test_public_skill_fact_classifier_api():
+    from services.matching.skill_evidence import classify_skill_fact, has_denial_or_aspiration
+
+    pos, neg, unc = classify_skill_fact("Linux; no Kubernetes experience; learning AWS.")
+    assert "LINUX" in pos
+    assert "KUBERNETES" in neg
+    assert "AWS" in unc
+    assert has_denial_or_aspiration("No Kubernetes experience") is True
+    assert has_denial_or_aspiration("Interested in learning AWS") is True
+    assert has_denial_or_aspiration("Production Linux administration") is False

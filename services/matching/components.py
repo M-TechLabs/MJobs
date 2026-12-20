@@ -29,9 +29,8 @@ from services.discovery.skill_taxonomy import canonical_skill_id, extract_skills
 from services.discovery.requirement_parsers import parse_experience_requirements
 from services.discovery.search_semantics import normalize_title, parse_salary
 from services.matching.skill_evidence import (
-    _ASPIRATION as _SKILL_ASPIRATION_RE,
-    _NEGATIVE as _SKILL_NEGATIVE_RE,
-    _classify as _classify_skill_fact,
+    classify_skill_fact,
+    has_denial_or_aspiration,
 )
 
 
@@ -262,7 +261,7 @@ def _required_years_from_entries(entries: Sequence[Any]) -> float | None:
         if strength != "REQUIRED":
             continue
         val = _finite_nonnegative_number(entry.get("minimum_years"))
-        if val is not None and val > 0:
+        if val is not None and 0 < val <= 60.0:
             valid_mins.append(val)
     return max(valid_mins) if valid_mins else None
 
@@ -306,8 +305,15 @@ _IN_PROGRESS_DEGREE_RE = re.compile(
     r"\b(?:"
     r"incomplete|"
     r"not\s+completed|"
+    r"not\s+conferred|"
+    r"no\s+(?:college\s+|formal\s+|completed\s+)?degree|"
+    r"did\s+not\s+(?:complete|finish|graduate|earn)|"
+    r"never\s+(?:completed|finished|graduated|earned)|"
+    r"dropped\s+out|"
+    r"withdrew(?:\s+from)?|"
+    r"left\s+(?:before\s+graduating|the\s+program|school|college|university)|"
     r"in[\s\-]+progress|"
-    r"expected(?:\s+(?:in|graduation|\d{4}|spring|summer|fall|winter|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec))?|"
+    r"expected(?=\s*(?:$|[),;:]|\d{4}|in\b|graduation\b|spring\b|summer\b|fall\b|winter\b|jan\b|feb\b|mar\b|apr\b|may\b|jun\b|jul\b|aug\b|sep\b|sept\b|oct\b|nov\b|dec\b))|"
     r"pursuing|"
     r"candidate\s+for|"
     r"abd|"
@@ -363,7 +369,8 @@ def _degree_rank(text: str) -> int | None:
 
 
 def _required_degree_rank(edu_req: str) -> int | None:
-    cleaned = re.sub(r"[_\-]+", " ", str(edu_req or "")).strip()
+    cleaned = re.sub(r"[_\-/]+", " ", str(edu_req or "")).strip()
+    cleaned = re.sub(r"\.", "", cleaned)
     upper = cleaned.upper()
     tokens = set(upper.split())
     if tokens & {"PHD", "DOCTORATE", "DOCTORAL"} or "DOCTOR OF PHILOSOPHY" in upper:
@@ -463,7 +470,7 @@ def _approved_skills_set(profile: Mapping[str, Any]) -> set[str]:
             if not isinstance(text, str) or not text.strip():
                 continue
             cleaned = text.strip()
-            pos, neg, unc = _classify_skill_fact(cleaned)
+            pos, neg, unc = classify_skill_fact(cleaned)
             positive_ids.update(pos)
             denied_or_uncertain_ids.update(neg)
             denied_or_uncertain_ids.update(unc)
@@ -472,7 +479,7 @@ def _approved_skills_set(profile: Mapping[str, Any]) -> set[str]:
                 if cid and cid in pos and cid not in neg and cid not in unc:
                     positive_ids.add(cid)
                     exact_labels.add(label.casefold())
-            if not neg and not unc and not _SKILL_NEGATIVE_RE.search(cleaned) and not _SKILL_ASPIRATION_RE.search(cleaned):
+            if not neg and not unc and not has_denial_or_aspiration(cleaned):
                 exact_labels.add(cleaned.casefold())
 
     supported_ids = positive_ids - denied_or_uncertain_ids
@@ -726,7 +733,7 @@ def _evaluate_education(job: Mapping[str, Any], profile: Mapping[str, Any]) -> t
     if has_noncompletion and not has_degree:
         return (
             20.0,
-            "Candidate notes incomplete or in-progress degree while posting specifies an education requirement.",
+            "Candidate notes incomplete, in-progress, or absent degree while posting specifies an education requirement.",
             _edu_prov({"source": "EDUCATION_FACTS"}),
         )
     if has_degree and required_rank is not None and highest_rank < required_rank:
@@ -924,6 +931,11 @@ def _evaluate_salary(job: Mapping[str, Any], profile: Mapping[str, Any]) -> tupl
                 period_mismatch = True
             else:
                 period_assumed_comparable = True
+    elif job_period == "UNKNOWN" and pref_period == "UNKNOWN":
+        # Guard against comparing clearly hourly-magnitude values (< 1000) to
+        # annual-magnitude targets (>= 1000) when both pay periods are omitted.
+        if (j_max < 1000.0 and t_min >= 1000.0) or (t_min < 1000.0 and j_min >= 1000.0):
+            period_mismatch = True
 
     if period_mismatch:
         return (
