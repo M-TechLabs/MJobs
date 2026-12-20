@@ -33,17 +33,22 @@ function key(profileId: string, jobId: string) {
 function validSession(value: unknown, profileId: string, jobId: string): value is MockInterviewSession {
   if (!value || typeof value !== 'object') return false;
   const row = value as MockInterviewSession;
+  const startedAt = typeof row.startedAt === 'string' ? Date.parse(row.startedAt) : Number.NaN;
+  const stoppedAt = row.stoppedAt === null ? null
+    : typeof row.stoppedAt === 'string' ? Date.parse(row.stoppedAt) : Number.NaN;
   if (!Array.isArray(row.questions) || row.questions.length < 1 || row.questions.length > 50
       || !row.questions.every(q => q && typeof q.id === 'string' && q.id.length > 0 && typeof q.prompt === 'string')
       || !Array.isArray(row.responses)
       || !row.responses.every(r => r && typeof r.questionId === 'string' && typeof r.text === 'string'
         && r.text.length > 0 && r.text.length <= MAX_RESPONSE_CHARS
-        && typeof r.updatedAt === 'string' && Number.isFinite(Date.parse(r.updatedAt)))) return false;
+        && typeof r.updatedAt === 'string' && Number.isFinite(Date.parse(r.updatedAt))
+        && Date.parse(r.updatedAt) >= startedAt
+        && (stoppedAt === null || Date.parse(r.updatedAt) <= stoppedAt))) return false;
   return row.profileId === profileId && row.jobId === jobId
     && typeof row.id === 'string' && typeof row.packId === 'string'
     && Number.isSafeInteger(row.packVersion) && row.packVersion > 0
-    && typeof row.startedAt === 'string' && Number.isFinite(Date.parse(row.startedAt))
-    && (row.stoppedAt === null || (typeof row.stoppedAt === 'string' && Number.isFinite(Date.parse(row.stoppedAt))))
+    && Number.isFinite(startedAt)
+    && (stoppedAt === null || (Number.isFinite(stoppedAt) && stoppedAt >= startedAt))
     && validRetentionDays(row.retentionDays)
     && (row.audioPersistence === undefined || row.audioPersistence === 'volatile' || row.audioPersistence === 'local')
     && new Set(row.questions.map(q => q.id)).size === row.questions.length

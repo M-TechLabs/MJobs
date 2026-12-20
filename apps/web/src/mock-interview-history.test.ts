@@ -38,6 +38,19 @@ describe('private mock interview history', () => {
     expect(() => loadMockInterviewSessions(session.profileId, session.jobId, storage)).toThrow(/invalid or mismatched/);
   });
 
+  it('rejects timestamps that contradict the saved session chronology', () => {
+    const storage = new MemoryStorage();
+    const key = 'mjobs.mock-interview.v1:profile%2Fa:job%20b';
+    storage.setItem(key, JSON.stringify([{...session, stoppedAt: '2026-12-14T11:59:59.000Z'}]));
+    expect(() => loadMockInterviewSessions(session.profileId, session.jobId, storage)).toThrow(/invalid or mismatched/);
+    storage.setItem(key, JSON.stringify([{...session, responses: [{...session.responses[0],
+      updatedAt: '2026-12-14T11:59:59.000Z',
+    }]}]));
+    expect(() => loadMockInterviewSessions(session.profileId, session.jobId, storage)).toThrow(/invalid or mismatched/);
+    storage.setItem(key, JSON.stringify([{...session, stoppedAt: '2026-12-14T12:00:30.000Z'}]));
+    expect(() => loadMockInterviewSessions(session.profileId, session.jobId, storage)).toThrow(/invalid or mismatched/);
+  });
+
   it('expires sessions according to their selected retention and persists the prune', () => {
     const storage = new MemoryStorage();
     saveMockInterviewSession(session, storage);
