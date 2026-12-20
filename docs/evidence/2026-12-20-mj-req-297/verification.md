@@ -20,7 +20,7 @@ consent, operator rejection, and absent host operations.
 ## Validation
 
 Run from the assigned worktree with the pinned project interpreter on source
-head `e31c465bbd45636c414c1e0561974d24d942d575` (base `074e923bc0614d5209026dfb816bc8b8e54b15e5`).
+head `daf095c43d3e1f8322e72cc00bd66efbdd6057a2` (base `3a1e6b7d55892d0df77da159fe2c3dd216a40a87`).
 
 The five-file targeted command was:
 
