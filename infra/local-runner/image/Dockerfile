@@ -1,4 +1,4 @@
-# Pinned local advisory runner image for MulattoTech/MJobs Stage 1.
+# Pinned local advisory runner image for M-TechLabs/MJobs Stage 1.
 # Build context: repository root.
 #   docker build -f infra/local-runner/image/Dockerfile -t mjobs-ci-runner:local .
 # No Docker socket, compiler, sudo, browser, or host bind mount is included.

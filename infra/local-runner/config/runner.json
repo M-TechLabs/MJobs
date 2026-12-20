@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "repo": "MulattoTech/MJobs",
+  "repo": "M-TechLabs/MJobs",
   "runner_prefix": "mjobs-local-",
   "labels": ["mjobs-local"],
   "runner_group_id": 1,

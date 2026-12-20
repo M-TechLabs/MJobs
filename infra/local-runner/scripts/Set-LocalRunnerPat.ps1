@@ -6,7 +6,7 @@ Stores or removes the dedicated fine-grained runner PAT in Windows Credential Ma
 .DESCRIPTION
 Prompts with a secure input box and writes a generic credential; the PAT is
 never echoed, placed in process arguments, or written to disk. The dedicated
-PAT should be scoped to MulattoTech/MJobs only with repository Administration
+PAT should be scoped to M-TechLabs/MJobs only with repository Administration
 read/write (runner management) and no other permissions.
 #>
 param(

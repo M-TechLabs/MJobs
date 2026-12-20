@@ -860,7 +860,9 @@ class DriftAndHygieneTests(unittest.TestCase):
             Loader=yaml.BaseLoader,
         )
         self.assertEqual(workflow['name'], 'Local CPU runner advisory')
-        self.assertEqual(set(workflow['on']), {'pull_request', 'workflow_dispatch'})
+        self.assertEqual(set(workflow['on']), {'push', 'merge_group', 'workflow_dispatch'})
+        self.assertNotIn('pull_request', json.dumps(workflow['on']))
+        self.assertEqual(workflow['on']['push'], {'branches': ['main']})
         self.assertEqual(workflow['permissions'], {'contents': 'read'})
         ci = yaml.load(
             (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8'),

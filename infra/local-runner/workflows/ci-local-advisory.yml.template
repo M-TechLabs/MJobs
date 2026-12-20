@@ -1,32 +1,35 @@
 # TEMPLATE — activate only after explicit Dylan registration yes and runners online;
 # after registration, restore the workflow in a separate small PR by copying this
 # file to .github/workflows/ci-local-advisory.yml. While deferred it lives outside
-# .github/workflows, so no local-runner jobs queue on PR #1783 or elsewhere before
-# runners are registered.
+# .github/workflows, so no local-runner jobs queue before runners are registered.
 name: Local CPU runner advisory
-# NON-REQUIRED Stage 1 advisory workflow. Required CI / required stays hosted
-# ubuntu-24.04. This workflow is same-repository owner-only, pull_request +
-# workflow_dispatch only (no push/merge_group/schedule/workflow_run), has no
-# secret expressions, no deployment targets, no cache, no artifacts consumed by privileged gates,
-# and its name is not listed by any workflow_run workflow. Do not add it to the
-# ruleset, CI / required, sibling gates, or any required-check aggregator.
+# NON-REQUIRED advisory workflow for the SELF-HOSTED runner. M-TechLabs/MJobs is a
+# PUBLIC repository, so this workflow is NEVER triggered by pull_request,
+# pull_request_target, workflow_call or any fork/PR-reachable event. It runs only on
+# merge_group (reviewed merge-queue commits), push to main (already-merged code) and
+# workflow_dispatch from main. Fork and pull_request jobs stay on GitHub-hosted
+# runners (CI / required is hosted ubuntu-24.04). No secret expressions, no
+# deployment targets, no cache, no artifacts consumed by privileged gates, and the
+# name is not listed by any workflow_run workflow. Do not add it to the ruleset,
+# CI / required, sibling gates, or any required-check aggregator.
 #
 # The allow-list in tools/ci/check_repository.py is a lint/reviewer aid, not a
-# runtime security boundary; the fork-approval setting and operator review are.
+# runtime security boundary; fork-approval (all_external_contributors), CODEOWNERS
+# review of workflow changes and the operator rule are.
 on:
-  pull_request:
+  push:
     branches: [main]
-    types: [opened, synchronize, reopened]
+  merge_group:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: local-advisory-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: local-advisory-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   local-python:
     name: Local advisory / Python unit and integrity
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.actor == github.repository_owner)
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/'))
     runs-on: [self-hosted, mjobs-local]
     timeout-minutes: 20
     steps:
@@ -72,7 +75,7 @@ jobs:
         run: python -m tools.ci.test_summary outputs/ci/unit.xml
   local-web:
     name: Local advisory / Web Vitest and production build
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.actor == github.repository_owner)
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/'))
     runs-on: [self-hosted, mjobs-local]
     timeout-minutes: 20
     steps:
@@ -101,7 +104,7 @@ jobs:
       - run: npm run build --prefix apps/web
   local-repository:
     name: Local advisory / Repository policy and docs
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.actor == github.repository_owner)
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/'))
     runs-on: [self-hosted, mjobs-local]
     timeout-minutes: 10
     steps:

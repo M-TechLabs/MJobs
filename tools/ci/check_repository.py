@@ -49,16 +49,22 @@ FORK_GUARD = (
     'github.event.pull_request.head.repo.fork == false && '
     "github.event.pull_request.user.type != 'Bot'")
 
-# Stage 1 local runner policy. This is a reviewed lint/reviewer aid, not a
-# runtime security control: workflow files in a PR are PR-controlled code.
-# GitHub's fork-approval setting and the operator rule remain the real boundary.
+# Local runner policy (public-repository threat model). This is a reviewed
+# lint/reviewer aid, not a runtime security control: workflow files in a PR are
+# PR-controlled code. GitHub's fork-approval setting (all_external_contributors),
+# the required review/CODEOWNERS path and the operator rule are the real boundary.
+#
+# Because M-TechLabs/MJobs is a PUBLIC repository, a self-hosted runner label may
+# only appear in workflows whose EVERY trigger is merge_group, push to main or
+# workflow_dispatch. pull_request, pull_request_target and every other event that
+# fork or PR-authored code can reach (including workflow_call from a PR
+# workflow) must stay on GitHub-hosted runners.
 LOCAL_RUNNER_RUNS_ON = ['self-hosted', 'mjobs-local']
 LOCAL_RUNNER_GUARD = (
-    "github.event_name == 'workflow_dispatch' || "
-    "(github.event_name == 'pull_request' && "
-    "github.event.pull_request.head.repo.full_name == github.repository && "
-    "github.event.pull_request.user.type != 'Bot' && "
-    "github.actor == github.repository_owner)"
+    "(github.event_name == 'push' && github.ref == 'refs/heads/main') || "
+    "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || "
+    "(github.event_name == 'merge_group' && "
+    "startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/'))"
 )
 # Kept ready (dormant) for activation in a separate small PR after explicit
 # Dylan registration yes and runners online. While deferred there is no active
@@ -70,11 +76,16 @@ LOCAL_RUNNER_ALLOWLIST = frozenset({
     ('ci-local-advisory.yml', 'local-repository'),
 })
 LOCAL_RUNNER_TEMPLATE = 'infra/local-runner/workflows/ci-local-advisory.yml.template'
+LOCAL_RUNNER_TEMPLATE_DIR = 'infra/local-runner/workflows'
 LOCAL_RUNNER_ACTIVE_WORKFLOW = '.github/workflows/ci-local-advisory.yml'
-LOCAL_RUNNER_ALLOWED_TRIGGERS = frozenset({'pull_request', 'workflow_dispatch'})
+LOCAL_RUNNER_ALLOWED_TRIGGERS = frozenset({'push', 'merge_group', 'workflow_dispatch'})
 LOCAL_RUNNER_BANNED_TRIGGERS = frozenset({
-    'pull_request_target', 'workflow_run', 'merge_group', 'issue_comment', 'schedule',
+    'pull_request', 'pull_request_target', 'pull_request_review',
+    'pull_request_review_comment', 'workflow_run', 'workflow_call',
+    'issue_comment', 'issues', 'schedule',
 })
+LOCAL_RUNNER_PUSH_FILTER = {'branches': ['main']}
+SELF_HOSTED_MARKER = re.compile(r'(?i)self-hosted|mjobs-local')
 LOCAL_RUNNER_FORBIDDEN_JOB_KEYS = ('container', 'services', 'environment')
 # Fixed GitHub-hosted labels only. Lists, mappings, matrix/expressions and
 # custom labels are denied by default.
@@ -158,6 +169,46 @@ def _workflow_run_names(parsed: list[tuple[Path, dict]]) -> set[str]:
     return names
 
 
+def _has_self_hosted_marker(value: object) -> bool:
+    return any(SELF_HOSTED_MARKER.search(text) for text in _iter_strings(value))
+
+
+def _push_filter_errors(where: str, on_value: object, triggers: set[str]) -> list[str]:
+    """A local push trigger must be exactly `branches: [main]` (no tags/paths/others)."""
+    if 'push' not in triggers:
+        return []
+    configured = on_value.get('push') if isinstance(on_value, dict) else None
+    if configured != LOCAL_RUNNER_PUSH_FILTER:
+        return [
+            f'{where}: local runner push trigger must be exactly '
+            f'{LOCAL_RUNNER_PUSH_FILTER!r} (main branch only, no tags/paths filters)'
+        ]
+    return []
+
+
+def _self_hosted_trigger_errors(file_name: str, doc: dict, triggers: set[str]) -> list[str]:
+    """Fail any workflow that names a self-hosted label unless all triggers are safe.
+
+    Applies to every workflow (and template), allow-listed or not: a self-hosted
+    or mjobs-local label anywhere in jobs is only acceptable when every trigger of
+    the file is merge_group, push or workflow_dispatch. This also covers labels
+    smuggled through matrix/expressions and reusable (workflow_call) workflows
+    that a pull_request workflow could invoke.
+    """
+    jobs = doc.get('jobs')
+    if not isinstance(jobs, dict) or not _has_self_hosted_marker(jobs):
+        return []
+    unsafe = sorted(triggers - LOCAL_RUNNER_ALLOWED_TRIGGERS)
+    if unsafe or not triggers:
+        return [
+            f'{file_name}: self-hosted runner label is forbidden in a workflow with '
+            f'pull_request/fork-reachable trigger(s) {unsafe or ["<none>"]}; only '
+            f'{sorted(LOCAL_RUNNER_ALLOWED_TRIGGERS)} may target the self-hosted runner '
+            '(public repository: fork and pull_request jobs never run on it)'
+        ]
+    return []
+
+
 def _local_job_errors(
     file_name: str,
     job_id: str,
@@ -177,7 +228,8 @@ def _local_job_errors(
     actual_guard = ' '.join(str(job.get('if', '')).split())
     if actual_guard != LOCAL_RUNNER_GUARD:
         errors.append(
-            f'{where}: local runner requires the exact same-repository owner/bot guard'
+            f'{where}: local runner requires the exact merge_group/main-push/'
+            'workflow_dispatch(main) job guard'
         )
     if not triggers or not triggers <= LOCAL_RUNNER_ALLOWED_TRIGGERS:
         errors.append(
@@ -185,7 +237,12 @@ def _local_job_errors(
             f'{sorted(LOCAL_RUNNER_ALLOWED_TRIGGERS)}'
         )
     if triggers & LOCAL_RUNNER_BANNED_TRIGGERS:
-        errors.append(f'{where}: banned trigger in local runner workflow')
+        errors.append(
+            f'{where}: self-hosted runner is reachable from banned trigger(s) '
+            f'{sorted(triggers & LOCAL_RUNNER_BANNED_TRIGGERS)}; fork/PR jobs must '
+            'never target the self-hosted runner'
+        )
+    errors.extend(_push_filter_errors(where, workflow.get('on'), triggers))
     for key in LOCAL_RUNNER_FORBIDDEN_JOB_KEYS:
         if key in job:
             errors.append(f'{where}: local runner job must not define {key}')
@@ -249,6 +306,40 @@ def check_local_runner_template(root: Path) -> list[str]:
                 f'{LOCAL_RUNNER_ACTIVE_WORKFLOW}: active local-runner workflow must match '
                 f'{LOCAL_RUNNER_TEMPLATE} (copy/restore the template after registration)'
             )
+    # Dormant templates are validated with the same self-hosted policy as active
+    # workflows, so a template can never be restored into a PR/fork-reachable shape.
+    template_dir = root / LOCAL_RUNNER_TEMPLATE_DIR
+    if template_dir.is_dir():
+        for path in sorted(template_dir.glob('*.template')):
+            errors.extend(_template_policy_errors(path))
+    return errors
+
+
+def _template_policy_errors(path: Path) -> list[str]:
+    file_name = path.name.removesuffix('.template')
+    label = f'{LOCAL_RUNNER_TEMPLATE_DIR}/{path.name}'
+    try:
+        doc = yaml.load(path.read_text('utf-8'), Loader=yaml.BaseLoader)
+    except yaml.YAMLError:
+        return [f'{label}: invalid YAML']
+    if not isinstance(doc, dict):
+        return [f'{label}: invalid YAML']
+    on_value = doc.get('on', {})
+    triggers = _trigger_names(on_value) if isinstance(on_value, (str, list, dict)) else set()
+    errors = [error.replace(file_name, label, 1)
+              for error in _self_hosted_trigger_errors(file_name, doc, triggers)]
+    for job_id, job in (doc.get('jobs') or {}).items():
+        if not isinstance(job, dict) or 'uses' in job:
+            continue
+        if (file_name, job_id) in LOCAL_RUNNER_ALLOWLIST:
+            errors.extend(
+                _local_job_errors(label, job_id, job, triggers,
+                                  str(doc.get('name') or ''), set(), doc))
+        elif _has_self_hosted_marker(job):
+            errors.append(
+                f'{label}/{job_id}: self-hosted runner label requires an exact '
+                '(workflow file, job id) local-runner allow-list entry'
+            )
     return errors
 
 
@@ -273,6 +364,7 @@ def check_workflows(root: Path) -> list[str]:
             errors.append(f'{path.name}: missing triggers')
             continue
         names = _trigger_names(triggers)
+        errors.extend(_self_hosted_trigger_errors(path.name, doc, names))
         if 'pull_request_target' in names:
             errors.append(f'{path.name}: privileged PR event is forbidden')
         pull_request = triggers.get('pull_request') if isinstance(triggers, dict) else None

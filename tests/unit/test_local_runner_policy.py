@@ -38,15 +38,15 @@ def minimal_workflow(
     return (
         f'name: {name}\n'
         'on:\n'
-        '  pull_request:\n'
+        '  push:\n'
         '    branches: [main]\n'
-        '    types: [opened, synchronize, reopened]\n'
+        '  merge_group:\n'
         '  workflow_dispatch:\n'
         f'{extra_trigger}'
         'permissions: {contents: read}\n'
         'concurrency:\n'
-        '  group: local-${{ github.event.pull_request.number || github.ref }}\n'
-        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+        '  group: local-${{ github.ref }}\n'
+        '  cancel-in-progress: false\n'
         'jobs:\n'
         f'  {job_id}:\n'
         f'{guard_line}'
@@ -88,8 +88,9 @@ class LocalRunnerPolicyTests(unittest.TestCase):
                 ('ci-local-advisory.yml', 'local-repository'),
             },
         )
-        self.assertIn('github.event.pull_request.user.type != \'Bot\'', LOCAL_RUNNER_GUARD)
-        self.assertIn('github.actor == github.repository_owner', LOCAL_RUNNER_GUARD)
+        self.assertNotIn('pull_request', LOCAL_RUNNER_GUARD)
+        self.assertIn("github.ref == 'refs/heads/main'", LOCAL_RUNNER_GUARD)
+        self.assertIn('gh-readonly-queue/main/', LOCAL_RUNNER_GUARD)
         self.assertTrue((ROOT / LOCAL_RUNNER_TEMPLATE).is_file())
         self.assertTrue(LOCAL_RUNNER_TEMPLATE.endswith('.template'))
         self.assertFalse((ROOT / LOCAL_RUNNER_ACTIVE_WORKFLOW).exists())
@@ -104,7 +105,8 @@ class LocalRunnerPolicyTests(unittest.TestCase):
         ci = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
         self.assertNotIn('ci-local-advisory', ci)
         self.assertNotIn('local-python', ci)
-        self.assertTrue(policy.LOCAL_RUNNER_ALLOWED_TRIGGERS == {'pull_request', 'workflow_dispatch'})
+        self.assertEqual(policy.LOCAL_RUNNER_ALLOWED_TRIGGERS, {'push', 'merge_group', 'workflow_dispatch'})
+        self.assertFalse(policy.LOCAL_RUNNER_ALLOWED_TRIGGERS & policy.LOCAL_RUNNER_BANNED_TRIGGERS)
 
     def test_current_repository_has_no_active_local_runner_workflow(self):
         active_files = sorted((ROOT / '.github/workflows').glob('*.yml')) + sorted(
@@ -235,15 +237,21 @@ class LocalRunnerPolicyTests(unittest.TestCase):
     def test_guard_bypasses_are_denied(self):
         variants = {
             'missing': '',
-            'removed_actor': LOCAL_RUNNER_GUARD.replace(' && github.actor == github.repository_owner', ''),
-            'wrong_actor': LOCAL_RUNNER_GUARD.replace('github.repository_owner', "'someone'"),
-            'removed_bot': LOCAL_RUNNER_GUARD.replace(" && github.event.pull_request.user.type != 'Bot'", ''),
-            'removed_head_repo': LOCAL_RUNNER_GUARD.replace(
-                " && github.event.pull_request.head.repo.full_name == github.repository", ''
-            ),
-            'loosened_or_true': LOCAL_RUNNER_GUARD + ' || true',
             'always': 'always()',
-            'added_extra': LOCAL_RUNNER_GUARD + " || github.event_name == 'push'",
+            'loosened_or_true': LOCAL_RUNNER_GUARD + ' || true',
+            'added_pull_request': LOCAL_RUNNER_GUARD + " || github.event_name == 'pull_request'",
+            'added_pr_target': LOCAL_RUNNER_GUARD + " || github.event_name == 'pull_request_target'",
+            'dispatch_any_ref': LOCAL_RUNNER_GUARD.replace(
+                "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')",
+                "github.event_name == 'workflow_dispatch'",
+            ),
+            'push_any_ref': LOCAL_RUNNER_GUARD.replace(
+                "(github.event_name == 'push' && github.ref == 'refs/heads/main')",
+                "github.event_name == 'push'",
+            ),
+            'merge_group_any_ref': LOCAL_RUNNER_GUARD.replace(
+                " && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')", ''
+            ),
         }
         for kind, guard in variants.items():
             with self.subTest(kind=kind):
@@ -315,12 +323,16 @@ class LocalRunnerPolicyTests(unittest.TestCase):
 
     def test_workflow_triggers_are_restricted(self):
         variants = {
-            'push': '  push:\n    branches: [main]\n',
-            'schedule': '  schedule:\n    - cron: "0 0 * * *"\n',
-            'merge_group': '  merge_group:\n',
-            'issue_comment': '  issue_comment:\n    types: [created]\n',
-            'workflow_run': '  workflow_run:\n    workflows: [CI - fast]\n    types: [completed]\n',
+            'pull_request': '  pull_request:\n    branches: [main]\n',
             'pull_request_target': '  pull_request_target:\n    types: [opened]\n',
+            'pull_request_review': '  pull_request_review:\n    types: [submitted]\n',
+            'pull_request_review_comment': '  pull_request_review_comment:\n',
+            'workflow_call': '  workflow_call:\n',
+            'schedule': '  schedule:\n    - cron: "0 0 * * *"\n',
+            'issue_comment': '  issue_comment:\n    types: [created]\n',
+            'issues': '  issues:\n    types: [opened]\n',
+            'workflow_run': '  workflow_run:\n    workflows: [CI - fast]\n    types: [completed]\n',
+            'fork': '  fork:\n',
         }
         for kind, trigger in variants.items():
             with self.subTest(kind=kind):
@@ -330,6 +342,152 @@ class LocalRunnerPolicyTests(unittest.TestCase):
                 self.assertTrue(
                     any(('trigger' in error or 'privileged' in error) for error in errors), errors
                 )
+                self.assertTrue(
+                    any('self-hosted runner label is forbidden' in error for error in errors), errors
+                )
+
+    def test_pull_request_only_local_workflow_is_denied_everywhere(self):
+        pr_only = minimal_workflow().replace(
+            '  push:\n    branches: [main]\n  merge_group:\n  workflow_dispatch:\n',
+            '  pull_request:\n    branches: [main]\n',
+        )
+        for file_name in ('ci-local-advisory.yml', 'other.yml', 'other.yaml'):
+            with self.subTest(file=file_name):
+                self.write(file_name, pr_only)
+                errors = check_workflows(self.root)
+                self.assertTrue(
+                    any(file_name in e and 'self-hosted runner label is forbidden' in e for e in errors),
+                    errors,
+                )
+            (self.workflows / file_name).unlink()
+
+    def test_list_and_string_pull_request_triggers_are_denied(self):
+        for on_value in ('pull_request', '[pull_request, workflow_dispatch]', '[push, pull_request_target]'):
+            with self.subTest(on=on_value):
+                text = minimal_workflow()
+                start = text.index('on:\n')
+                end = text.index('permissions:')
+                self.write('ci-local-advisory.yml', text[:start] + f'on: {on_value}\n' + text[end:])
+                errors = check_workflows(self.root)
+                self.assertTrue(
+                    any('self-hosted runner label is forbidden' in e for e in errors), errors
+                )
+
+    def test_self_hosted_marker_cannot_be_smuggled_into_pull_request_workflows(self):
+        pr_workflow = (
+            'name: PR checks\n'
+            'on:\n  pull_request:\n'
+            'permissions: {contents: read}\n'
+            'jobs:\n  smuggle:\n'
+            '    runs-on: ubuntu-24.04\n'
+            '    timeout-minutes: 5\n'
+            '%s'
+            '    steps:\n      - run: echo ok\n'
+        )
+        variants = {
+            'matrix_label': (
+                '    strategy:\n      matrix:\n        os: [ubuntu-24.04, self-hosted]\n'
+            ),
+            'step_condition': '    if: contains(runner.labels, \'mjobs-local\')\n',
+            'env_value': '    env:\n      RUNNER: Self-Hosted\n',
+        }
+        for kind, extra in variants.items():
+            with self.subTest(kind=kind):
+                self.write('pr-checks.yml', pr_workflow % extra)
+                errors = check_workflows(self.root)
+                self.assertTrue(
+                    any('self-hosted runner label is forbidden' in e for e in errors), errors
+                )
+
+    def test_reusable_local_workflow_cannot_be_called_from_pull_request(self):
+        reusable = minimal_workflow(extra_trigger='  workflow_call:\n')
+        self.write('ci-local-advisory.yml', reusable)
+        caller = (
+            'name: PR caller\n'
+            'on:\n  pull_request:\n'
+            'permissions: {contents: read}\n'
+            'jobs:\n  call:\n    uses: ./.github/workflows/ci-local-advisory.yml\n'
+        )
+        self.write('caller.yml', caller)
+        errors = check_workflows(self.root)
+        self.assertTrue(any('workflow_call' in e for e in errors), errors)
+
+    def test_push_trigger_must_be_main_only(self):
+        for kind, push in {
+            'tags': '  push:\n    tags: ["*"]\n',
+            'any_branch': '  push:\n',
+            'wildcard': '  push:\n    branches: ["**"]\n',
+            'paths_filter': '  push:\n    branches: [main]\n    paths: [docs/**]\n',
+        }.items():
+            with self.subTest(kind=kind):
+                text = minimal_workflow().replace('  push:\n    branches: [main]\n', push)
+                self.write('ci-local-advisory.yml', text)
+                errors = check_workflows(self.root)
+                self.assertTrue(any('push trigger' in e for e in errors), errors)
+
+    def test_hosted_pull_request_workflows_are_unaffected(self):
+        self.write(
+            'hosted.yml',
+            'name: Hosted\n'
+            'on:\n  pull_request:\n  push:\n    branches: [main]\n  workflow_dispatch:\n'
+            'permissions: {contents: read}\n'
+            'jobs:\n  check:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n'
+            '    steps:\n      - run: echo ok\n',
+        )
+        self.assertEqual(check_workflows(self.root), [])
+
+    def test_real_workflows_never_combine_pr_triggers_with_self_hosted(self):
+        pr_triggers = {
+            'pull_request', 'pull_request_target', 'pull_request_review',
+            'pull_request_review_comment', 'workflow_call', 'workflow_run',
+            'issue_comment', 'issues', 'schedule', 'fork',
+        }
+        checked = 0
+        for path in sorted((ROOT / '.github/workflows').glob('*.y*ml')):
+            doc = yaml.load(path.read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+            on_value = doc.get('on', {})
+            names = {on_value} if isinstance(on_value, str) else {str(k) for k in on_value}
+            checked += 1
+            for job_id, job in (doc.get('jobs') or {}).items():
+                if isinstance(job, dict) and 'uses' not in job:
+                    runs_on = job.get('runs-on')
+                    self.assertIsInstance(runs_on, str, f'{path.name}/{job_id}')
+                    self.assertNotRegex(runs_on, r'(?i)self-hosted|mjobs-local')
+            if names & pr_triggers:
+                self.assertNotRegex(path.read_text(encoding='utf-8'), r'(?i)self-hosted|mjobs-local')
+        self.assertGreater(checked, 5)
+
+    def test_deferred_template_is_validated_for_forbidden_triggers_and_guard(self):
+        template_text = (ROOT / LOCAL_RUNNER_TEMPLATE).read_text(encoding='utf-8')
+        dest = self.root / LOCAL_RUNNER_TEMPLATE
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        variants = {
+            'pull_request': template_text.replace(
+                '  merge_group:\n', '  merge_group:\n  pull_request:\n', 1),
+            'pull_request_target': template_text.replace(
+                '  merge_group:\n', '  merge_group:\n  pull_request_target:\n', 1),
+            'guard_pr': template_text.replace(
+                "github.event_name == 'merge_group'", "github.event_name == 'pull_request'", 1),
+            'new_job': template_text + (
+                '  sneaky:\n    runs-on: [self-hosted, mjobs-local]\n    timeout-minutes: 5\n'
+                '    steps:\n      - run: echo sneaky\n'),
+        }
+        for kind, text in variants.items():
+            with self.subTest(kind=kind):
+                self.assertNotEqual(text, template_text)
+                dest.write_text(text, encoding='utf-8')
+                errors = check_local_runner_template(self.root)
+                self.assertTrue(errors, kind)
+        dest.write_text(template_text, encoding='utf-8')
+        self.assertEqual(check_local_runner_template(self.root), [])
+        extra = dest.parent / 'other.yml.template'
+        extra.write_text(
+            'name: Other\non:\n  pull_request:\npermissions: {contents: read}\n'
+            'jobs:\n  x:\n    runs-on: [self-hosted, mjobs-local]\n    steps:\n      - run: echo\n',
+            encoding='utf-8',
+        )
+        errors = check_local_runner_template(self.root)
+        self.assertTrue(any('other.yml.template' in e for e in errors), errors)
 
     def test_workflow_name_cannot_match_ci_fast_or_workflow_run(self):
         self.write('ci-local-advisory.yml', minimal_workflow(name='CI - fast'))
@@ -367,6 +525,19 @@ class LocalRunnerPolicyTests(unittest.TestCase):
         readme = (ROOT / 'infra/local-runner/README.md').read_text(encoding='utf-8')
         self.assertIn('lint/reviewer aid', readme.lower())
         self.assertIn('not a runtime security control', readme.lower())
+
+    def test_readme_documents_public_repository_safeguards(self):
+        readme = (ROOT / 'infra/local-runner/README.md').read_text(encoding='utf-8')
+        for phrase in (
+            'Public repository threat model',
+            'all_external_contributors',
+            'repos/M-TechLabs/MJobs/actions/permissions/fork-pr-contributor-approval',
+            'merge_group',
+            'workflow_dispatch',
+            'never pull_request',
+            'no secrets',
+        ):
+            self.assertIn(phrase, readme)
 
 
 if __name__ == '__main__':
