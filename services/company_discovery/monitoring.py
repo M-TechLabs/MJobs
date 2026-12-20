@@ -48,6 +48,13 @@ def source_version(source):
     return hashlib.sha256(json.dumps(_snapshot(source), sort_keys=True).encode()).hexdigest()
 
 
+def _verify_fetch_timeout():
+    operation_timeout = timeout()
+    if operation_timeout is None:
+        return 90
+    return max(1.0, min(90.0, operation_timeout - 5.0))
+
+
 def supported_source(source):
     return (not source['collector_source_id'] and source['tenant'] == source['company_id']
             and (source['provider'], source['collection_strategy']) in {
@@ -1171,7 +1178,7 @@ def _verify_company_source(store, operation, check):
         ats_endpoint_observation = None
         try:
             with closing(PublicCompanyClient(source['career_url'], check=authorized,
-                    total_timeout=min(90, timeout()-5), policy=policy,
+                    total_timeout=_verify_fetch_timeout(), policy=policy,
                     reserve_rate=lambda delay, deadline, wait: reserve_request(
                         store, operation, delay, deadline, wait))) as client:
                 careers = client.get(source['career_url'])
@@ -1310,7 +1317,7 @@ def refresh_company_source(store, operation, check=None):
         policy = MonitoringPolicy.from_row(monitor)
         if params.get('monitoring_policy', policy.as_dict()) != policy.as_dict():
             raise PublicFetchError('MONITOR_POLICY_CHANGED')
-        with closing(PublicCompanyClient(source['career_url'], check=authorized, total_timeout=min(90, timeout()-5),
+        with closing(PublicCompanyClient(source['career_url'], check=authorized, total_timeout=_verify_fetch_timeout(),
                      policy=policy, reserve_rate=lambda delay, deadline, wait: reserve_request(store, operation, delay, deadline, wait))) as client:
             network_started = True
             careers = client.get(source['career_url'])

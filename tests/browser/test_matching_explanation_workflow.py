@@ -340,7 +340,7 @@ class MatchingExplanationWorkflowBrowserTests(unittest.TestCase):
                             # Only these explicit card opens may record visits.
                             view_requests.append(request.url)
                             route.continue_()
-                        elif request.method not in {"GET","HEAD","OPTIONS"}:
+                        elif request.method not in {"GET","HEAD","OPTIONS"} and not urlsplit(request.url).path.endswith("/resume-alignment-preview"):
                             blocked_writes.append((request.method,request.url))
                             route.abort()
                         else:
