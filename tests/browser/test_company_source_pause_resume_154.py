@@ -148,6 +148,7 @@ class CompanySourcePauseResume154BrowserTests(unittest.TestCase):
                                 "button", name="Disable Pause Resume Fixture Employer source", exact=True,
                             )).to_be_enabled()
                             expect(card.locator(".source-monitoring")).to_contain_text("Idle")
+                            card.get_by_text("Recent discovery and company notes", exact=True).click()
                             history = card.locator(".company-source-history")
                             expect(history).to_be_visible()
                             # The persisted monitoring-review audit is retained in storage,

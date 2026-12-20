@@ -2,11 +2,11 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 279,
-    "partial": 53,
+    "pass": 280,
+    "partial": 52,
     "not_run": 34,
     "total": 366,
-    "accepted_percent": 76.2,
+    "accepted_percent": 76.5,
     "as_of": "2026-12-20T21:29:08Z"
   },
   "reference": {

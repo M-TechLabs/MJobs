@@ -24,6 +24,7 @@ from workers.operations import (
     MAX_ATTEMPTS, OperationCancelled, OperationTimedOut,
 )
 from workers.retries import discovery_retry_plan
+from tests.unit.test_browser_semantic_fallback import _card
 
 
 ORIGIN = "https://jobs.example.test"
@@ -206,7 +207,23 @@ class _Playwright:
 
 @contextmanager
 def _fixture_playwright(playwright):
-    yield playwright
+    # This semantic port has no Playwright coroutine bridge. Lifecycle bounds
+    # are exercised separately with native-shaped async ports and real Chromium.
+    def synthetic_call(budget, target, method, *args, cleanup=False, **kwargs):
+        if not cleanup:
+            budget.checkpoint()
+        if method == "evaluate":
+            from services.discovery.sources.browser_runtime import CONTENT_SCRIPT
+            result = (target.content() if args[0] == CONTENT_SCRIPT else
+                      target.locator('script[type="application/ld+json"]').all_text_contents())
+        else:
+            result = getattr(target, method)(*args, **kwargs)
+        if not cleanup:
+            budget.checkpoint()
+        return result
+
+    with patch("services.discovery.sources.browser_bounds.BrowserBudget.call", synthetic_call):
+        yield playwright
 
 
 class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
@@ -219,8 +236,8 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
         browser.close_error = browser_close_error
         source = BrowserCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
         with patch(
-                "playwright.sync_api.sync_playwright",
-                side_effect=lambda: _fixture_playwright(_Playwright(browser))):
+                "services.discovery.sources.browser_runtime.bounded_playwright",
+                side_effect=lambda _budget: _fixture_playwright(_Playwright(browser))):
             if fetch_error is not None:
                 with patch.object(BrowserCollection, "_fetch_document",
                                   side_effect=fetch_error):
@@ -235,8 +252,8 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
         raise AssertionError("synthetic browser search unexpectedly succeeded")
 
     def test_each_search_recycles_owned_browser_context_and_page(self):
-        first_page = _FreshFixturePage(authorized_routes=True)
-        second_page = _FreshFixturePage(authorized_routes=True)
+        first_page = _FreshFixturePage(authorized_routes=True, content=_card())
+        second_page = _FreshFixturePage(authorized_routes=True, content=_card())
         first_context = _Context(first_page)
         second_context = _Context(second_page)
         first_browser = _Browser(first_context)
@@ -245,8 +262,8 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
 
         with patch.dict(os.environ, {
                 "MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({"fixture": ORIGIN})}), \
-             patch("playwright.sync_api.sync_playwright",
-                   side_effect=lambda: _fixture_playwright(playwrights.pop(0))), \
+             patch("services.discovery.sources.browser_runtime.bounded_playwright",
+                   side_effect=lambda _budget: _fixture_playwright(playwrights.pop(0))), \
              patch.object(BrowserCollection, "_fetch_document",
                           return_value=(b"<html>synthetic page</html>", "text/html")):
             source = source_adapter({
@@ -309,7 +326,7 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
         check.remaining_seconds = lambda: max(0.0, 10.0 - clock["now"])
         source = BrowserCollection("fixture", check=check, trusted_origin=ORIGIN,
                                   rate_limit=60)
-        page = _Page(authorized_routes=True, paginate=True)
+        page = _Page(authorized_routes=True, paginate=True, content=_card())
         context = _Context(page)
         browser = _Browser(context)
         fetch_times = []
@@ -321,8 +338,8 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
             fetch_times.append((url, clock["now"]))
             return b"<html>synthetic</html>", "text/html"
 
-        with patch("playwright.sync_api.sync_playwright",
-                   side_effect=lambda: _fixture_playwright(_Playwright(browser))), \
+        with patch("services.discovery.sources.browser_runtime.bounded_playwright",
+                   side_effect=lambda _budget: _fixture_playwright(_Playwright(browser))), \
              patch.object(source, "_fetch_document", side_effect=fetch), \
              patch("services.discovery.sources.browser.time.monotonic",
                    side_effect=lambda: clock["now"]), \
@@ -342,8 +359,8 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
         denied_browser = _Browser(denied_context)
         admitted = []
         fetched = []
-        with patch("playwright.sync_api.sync_playwright",
-                   side_effect=lambda: _fixture_playwright(_Playwright(denied_browser))), \
+        with patch("services.discovery.sources.browser_runtime.bounded_playwright",
+                   side_effect=lambda _budget: _fixture_playwright(_Playwright(denied_browser))), \
              patch.object(denied_source, "_wait_for_rate_limit",
                           side_effect=lambda: admitted.append(True)), \
              patch.object(denied_source, "_fetch_document",

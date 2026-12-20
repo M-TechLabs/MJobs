@@ -162,7 +162,7 @@ def _sitemap_career_candidates(homepage, client, check):
 
 def _career_feed_candidates(page, homepage_url=None, *, require_explicit_job_feed=False):
     """Homepage and unsupported-ATS feeds need corroborating job context."""
-    feeds = machine_readable_job_endpoints(str(page.url), page.text)
+    feeds = machine_readable_job_endpoints(str(page.url), page.text, include_provenance=True)
     if not feeds:
         return []
     if (not require_explicit_job_feed and (homepage_url is None
@@ -928,6 +928,8 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 "collection_strategy": feed["strategy"], "jobs_enumerated": len(feed_jobs),
                 "jobs_imported": jobs_imported,
             }
+            if "declaration" in feed:
+                source_audit["feed_declaration"] = feed["declaration"]
             search_origin = _web_search_origin(search_context, homepage.url)
             if search_origin is not None:
                 source_audit["web_search_origin"] = search_origin
