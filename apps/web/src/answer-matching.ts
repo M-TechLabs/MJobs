@@ -37,7 +37,7 @@ const semanticQuestionKey = (value:string) => {
   const normalized=normalizeAnswerQuestion(value);
   // This is a deliberately exact, ordinary availability paraphrase. Do not
   // generalize it to adjacent scheduling questions or infer an answer.
-  if(normalized==='are you available to work weekends'||normalized==='can you work weekends'||normalized==='can you work on weekends')
+  if(normalized==='are you available to work weekends'||normalized==='are you available on weekends'||normalized==='can you work weekends'||normalized==='can you work on weekends')
     return 'can you work weekends';
   return normalizeAnswerQuestion(normalized
     // Keep relocation willingness distinct from travel and location terms.

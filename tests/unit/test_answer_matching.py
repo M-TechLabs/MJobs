@@ -99,12 +99,15 @@ class AnswerMatchingTests(unittest.TestCase):
         self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
 
     def test_weekend_availability_wording_is_a_curated_ordinary_match(self):
-        result = self.matcher()(
+        for question in (
             "Are you available to work weekends?",
-            "Can you work on weekends?",
-        )
-
-        self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
+            "Are you available on weekends?",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self.matcher()(
+                    question, "Can you work on weekends?"), {
+                        "method": "CURATED_SEMANTIC", "score": 0.95,
+                    })
 
     def test_weekend_availability_does_not_match_weekday_availability(self):
         self.assertIsNone(self.matcher()(

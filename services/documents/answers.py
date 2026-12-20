@@ -196,7 +196,8 @@ def normalize_question(value):
 _SEMANTIC_QUESTION_REWRITES = (
     # Curate only this ordinary scheduling pair. Weekday availability and
     # sensitive/legal questions stay outside this equivalence.
-    (re.compile(r"\b(are you available to work weekends|can you work (?:on )?weekends)\b", re.IGNORECASE),
+    (re.compile(r"\b(are you available (?:to work )?(?:on )?weekends|can you work (?:on )?weekends)\b",
+                re.IGNORECASE),
      "can you work weekends"),
     # Match only the direct relocation-preference pair, not travel or location
     # requirements, which may carry different constraints.
