@@ -24,7 +24,7 @@ jobs:
     if: >-
       github.repository == 'M-TechLabs/MJobs' &&
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+      (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.pull_requests[0].number != null))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

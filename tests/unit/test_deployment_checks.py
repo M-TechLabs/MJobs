@@ -5,6 +5,7 @@ import errno
 from http.client import BadStatusLine, IncompleteRead
 import io
 import json
+from pathlib import Path
 import socket
 import ssl
 import threading
@@ -29,6 +30,12 @@ def check(name, conclusion="success", *, id=1, status="completed", app="github-a
 
 
 class DeploymentCheckTests(unittest.TestCase):
+    def test_main_deploy_gate_waits_only_for_checks_that_run_on_main(self):
+        self.assertEqual(MAIN_GATES, ("CI / required", "Security / secret scan"))
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/mjobs-deployment-candidate.yml").read_text()
+        self.assertIn("Wait for exact-SHA main CI and security checks", workflow)
+        self.assertIn("python -m tools.deploy.wait_for_checks --sha", workflow)
+
     def test_exact_success_required_for_all_independent_gates(self):
         rows = [check(name, id=i) for i, name in enumerate(MAIN_GATES)]
         self.assertEqual(assess_checks(rows), {name: "SUCCESS" for name in MAIN_GATES})
@@ -40,7 +47,6 @@ class DeploymentCheckTests(unittest.TestCase):
         state = assess_checks(rows)
         self.assertEqual(state[MAIN_GATES[0]], "PENDING")
         self.assertEqual(state[MAIN_GATES[1]], "SKIPPED")
-        self.assertEqual(state[MAIN_GATES[2]], "MISSING")
 
     def test_newer_failure_cannot_be_hidden_by_old_success(self):
         rows = [check(MAIN_GATES[0], id=10),
@@ -252,7 +258,7 @@ class DeploymentLookupTests(unittest.TestCase):
 
     def test_pagination_failure_discards_partial_success_before_retry(self):
         first_page = [check(name, id=index) for index, name in enumerate(MAIN_GATES)]
-        first_page.extend(check("unrelated", id=index) for index in range(3, 100))
+        first_page.extend(check("unrelated", id=index) for index in range(2, 100))
         result, request, _, _ = self.run_gate([
             self.response(first_page), self.http_error(502), self.response(first_page),
             self.response([check(MAIN_GATES[0], "failure", id=1000)])])
@@ -288,7 +294,7 @@ class DeploymentLookupTests(unittest.TestCase):
 
     def test_each_page_request_timeout_uses_remaining_budget(self):
         rows = [check(name, id=index) for index, name in enumerate(MAIN_GATES)]
-        rows.extend(check("unrelated", id=index) for index in range(3, 100))
+        rows.extend(check("unrelated", id=index) for index in range(2, 100))
         replies = iter([self.response(rows), self.response([])])
 
         def respond(*_args, **_kwargs):
