@@ -13,8 +13,8 @@ Before and after captures for the Profile screen redesign (#1851), built on top 
 - Replaced 15 stacked `.panel` boxes and duplicate primary save buttons with ruled `LedgerSection`s, a compact summary scope strip, a section jump nav, and one primary `Save profile` button.
 - Normalized raw identifier-derived contact labels to sentence case (`First name`, `Address line 1`, `Postal code`, `LinkedIn`, `GitHub`, `Portfolio`).
 - Replaced `<select multiple>` boxes with accessible checkbox chip groups for employment types, work arrangements, and shifts.
-- Collapsed secondary policy and admin utilities (`Company discovery policy`, `Sensitive answer preferences`, `Settings transfer`, `Data export`, `Google Sheets tracker sync (append-only)`, `Restore a profile backup`, and `Try the local demo` in fixture mode) into ruled `<details>` disclosures.
-- Content desktop height dropped from **11,282px** baseline to **6,439px** (42.9% reduction), with zero horizontal overflow at `1440×900` and `390×844` and zero raw lowercase labels.
+- Grouped policy and admin utilities (`Company discovery policy`, `Sensitive answer preferences`, `Settings transfer`, `Data export`, `Google Sheets tracker sync (append-only)`, `Restore a profile backup`, and `Try the local demo` in fixture mode) into ruled, initially open `<details>` disclosures. Each remains collapsible.
+- With the policy and admin disclosures open, the content desktop capture measures **9,184px**, down from **11,282px** baseline (18.6% reduction), with zero horizontal overflow at `1440×900` and `390×844` and zero raw lowercase labels.
 - Preserved all `data-first-run-anchor` attributes, fact verification/approval/rejection safety flows, and review-only / external submission OFF boundaries.
 
 ## Files
@@ -22,7 +22,7 @@ Before and after captures for the Profile screen redesign (#1851), built on top 
 | Folder | Images | Notes |
 |---|---|---|
 | `before/`, `after/` | `light-desktop`, `dark-desktop`, `light-mobile`, `dark-mobile` | Initial view with `First-run setup` expanded (default behavior preserved). |
-| `before/`, `after/` | `content-light-desktop`, `fullpage-light-desktop` | Main Profile view after dismissing setup (`Set up later`). |
+| `before/`, `after/` | `content-light-desktop`, `fullpage-light-desktop` | Main Profile view after dismissing setup (`Set up later`); the refreshed full-page after capture shows policy and admin disclosures open by default. |
 | `after/` | `content-dark-desktop`, `content-light-mobile`, `content-dark-mobile`, `no-profile-light-desktop` | Additional dark/mobile content views and the new-profile (`Create profile`) state. |
 
 Viewports: desktop `1440×900`, mobile `390×844`, device scale 1, headless Chrome. Images are median-cut 256-colour PNGs to keep repository size small.
