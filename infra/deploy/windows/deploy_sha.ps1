@@ -400,7 +400,9 @@ function Assert-AppContainerHealth {
         if ($lines.Count -ne 1) { throw "Application container inspection failed: $service" }
         $parts = $lines[0] -split '\|',4
         if ($service -eq 'migrate') {
-            if ($parts[0] -ne 'exited' -or $parts[1] -ne '0') { throw 'Migration container did not exit successfully' }
+            if ($parts[0] -notin @('created','exited') -or ($parts[0] -eq 'exited' -and $parts[1] -ne '0')) {
+                throw 'Migration container is neither safely created nor successfully exited'
+            }
         } elseif ($parts[0] -ne 'running' -or $parts[2] -ne '0' -or $parts[3] -ne 'healthy') {
             throw "Application container is not healthy: $service"
         }
@@ -948,8 +950,7 @@ function Invoke-DeploySha {
         $script:Evidence.steps.stateful_after = $verified.stateful_after
         $script:Evidence.steps.post_deploy = $verified
         $script:Evidence.result = 'PASS'
-        Write-DeploymentState $Sha -AttemptUtc ([DateTime]::UtcNow.ToString('o')) -SuccessUtc ([DateTime]::UtcNow.ToString('o'))
-        return
+        $deploymentVerified = $true
     } catch {
         $script:Evidence.failure = Protect-FailureMessage $_.Exception.Message
         if (-not $mutationStarted) { throw }
@@ -978,7 +979,8 @@ function Invoke-DeploySha {
                 throw 'Automatic rollback refused because database data changed; writers are stopped and operator intervention is required.'
             }
             Invoke-AutomaticRollback -Decision $decision -ProjectName $Project -OldSha $oldSha -OldRelease $oldRelease `
-                -Archive $archive -OldSnapshot $before -OldHead $before.head -OldWriterIds $oldWriterIds `
+                -Archive $archive -OldSnapshot $before -PostMigrationBaseline $postMigrationBaseline `
+                -OldHead $before.head -OldWriterIds $oldWriterIds `
                 -OldImageId $oldImageId -RestoreRelease $releasePath -RestoreImage $image.tag
         } catch {
             if ($script:Evidence.rollback -notmatch '^(R1|R2)_PASS$|MANUAL_REQUIRED') {
@@ -990,6 +992,9 @@ function Invoke-DeploySha {
         throw
     } finally {
         foreach ($name in $composeEnv.Keys) { [Environment]::SetEnvironmentVariable($name,$priorEnv[$name],'Process') }
+    }
+    if ($deploymentVerified) {
+        Write-DeploymentState $Sha -AttemptUtc ([DateTime]::UtcNow.ToString('o')) -SuccessUtc ([DateTime]::UtcNow.ToString('o'))
     }
 }
 
@@ -1113,6 +1118,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             $script:Evidence.finished_utc = [DateTime]::UtcNow.ToString('o')
             $script:Evidence | ConvertTo-Json -Depth 16
         } else {
+            [void](Assert-DeploymentTarget $Project $Port)
             $script:DeployLock = Enter-DeployLock
             Invoke-DeploySha
         }

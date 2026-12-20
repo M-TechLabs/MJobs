@@ -139,6 +139,21 @@ Describe 'deploy_sha parsing and guarded command decisions' {
         $created | Should Be $false
     }
 
+    It 'accepts a safely created or successfully exited migrate container during rollback health checks' {
+        $script:migrateHealth = 'created|0|0|none'
+        Mock Invoke-Native {
+            if ($Arguments[-1] -like '*-migrate-1') { return ,@($script:migrateHealth) }
+            return ,@('running|0|0|healthy')
+        }
+        Assert-AppContainerHealth 'mjobs-test'
+        $script:migrateHealth = 'exited|0|0|none'
+        Assert-AppContainerHealth 'mjobs-test'
+        $script:migrateHealth = 'exited|1|0|none'
+        $rejected=$false
+        try { Assert-AppContainerHealth 'mjobs-test' } catch { $rejected=$true }
+        $rejected | Should Be $true
+    }
+
     It 'accepts only the fixed live and named rehearsal target contracts' {
         (Assert-DeploymentTarget 'mjobs-deploy-rehearsal' 18901) | Should Be 'rehearsal'
         (Assert-DeploymentTarget 'mjobs-micro' 18801) | Should Be 'live'
@@ -245,8 +260,10 @@ Describe 'deploy_sha parsing and guarded command decisions' {
         } finally { Remove-Item -LiteralPath $path -Force }
     }
 
-    It 'fails preflight on readiness, updater, queue, and external submission gates' {
+    It 'passes clean preflight and rejects each readiness, updater, queue, and safety fault specifically' {
         $script:preflightFault = ''
+        $script:Project = 'mjobs-micro'
+        $script:AccessProbeCount = 0
         $script:preflightData = @{
             '/__deployment'=@{status=200;body=@{commit=('b' * 40);operation_mode='PERSONAL'}}
             '/ready'=@{status=200;body=@{status='ready';checks=@{schema=$true;workers=@{}}}}
@@ -259,7 +276,7 @@ Describe 'deploy_sha parsing and guarded command decisions' {
             $script:preflightData['/worker-health'].body.queues += @{name=$queue;active_workers=1;stale_workers=0;queue_depth=0;running_tasks=0}
         }
         Mock Get-CheckStatus { return @{deployment_candidate='success'} }
-        Mock Invoke-HttpJson { return $script:preflightData[([uri]$Uri).AbsolutePath] }
+        Mock Invoke-HttpJson { return $script:preflightData[([uri]$Url).AbsolutePath] }
         Mock Test-UpdaterDisabled { if ($script:preflightFault -eq 'updater') { throw 'not disabled' }; return 'Disabled' }
         Mock Get-DatabaseInventory { return @{head='20261219mh01';table_count=2;row_counts=@{alembic_version=1;workspace_identity=1}} }
         Mock Get-QueueLengths {
@@ -267,17 +284,50 @@ Describe 'deploy_sha parsing and guarded command decisions' {
             if ($script:preflightFault -eq 'queue') { $result[$script:Queues[0]]=1 }
             return $result
         }
-        Mock Get-AccessStatus { return @{status=302;destination='cloudflare-access-login'} }
-        foreach ($fault in @('ready','updater','queue','external')) {
+        Mock Get-AccessStatus { $script:AccessProbeCount++; return @{status=302;destination='cloudflare-access-login'} }
+
+        $positive = Get-Preflight ('a' * 40) 'http://127.0.0.1:18801' 'mjobs.example.com'
+        $positive.database_mode | Should Be 'baseline'
+        $positive.updater | Should Be 'Disabled'
+        $positive.public.status | Should Be 302
+        $script:AccessProbeCount | Should Be 1
+
+        $faults = @(
+            @{name='ready';message='Live /ready did not report ready with the expected schema'},
+            @{name='ready_missing_queue';message='Live worker readiness checks are incomplete'},
+            @{name='updater';message='not disabled'},
+            @{name='queue';message='Live queues are not quiescent'},
+            @{name='worker_busy';message='Live worker-health queue coverage or quiescence is incomplete'},
+            @{name='external';message='External submission must remain disabled'}
+        )
+        foreach ($faultItem in $faults) {
+            $fault = $faultItem.name
             $script:preflightFault = $fault
             if ($fault -eq 'ready') { $script:preflightData['/ready'].body.status='not-ready' }
+            if ($fault -eq 'ready_missing_queue') { $script:preflightData['/ready'].body.checks.workers.Remove($script:Queues[0]) }
             if ($fault -eq 'external') { $script:preflightData['/health'].body.external_submission_enabled=$true }
-            $rejected=$false
-            try { Get-Preflight ('a' * 40) 'http://127.0.0.1:18801' 'mjobs.example.com' | Out-Null } catch { $rejected=$true }
-            $rejected | Should Be $true
+            if ($fault -eq 'worker_busy') { $script:preflightData['/worker-health'].body.queues[0].queue_depth=1 }
+            $message=''
+            try { Get-Preflight ('a' * 40) 'http://127.0.0.1:18801' 'mjobs.example.com' | Out-Null } catch { $message=$_.Exception.Message }
+            $message | Should Be $faultItem.message
             if ($fault -eq 'ready') { $script:preflightData['/ready'].body.status='ready' }
+            if ($fault -eq 'ready_missing_queue') { $script:preflightData['/ready'].body.checks.workers[$script:Queues[0]]=$true }
             if ($fault -eq 'external') { $script:preflightData['/health'].body.external_submission_enabled=$false }
+            if ($fault -eq 'worker_busy') { $script:preflightData['/worker-health'].body.queues[0].queue_depth=0 }
         }
+        $script:preflightFault='worker_busy'
+        $script:preflightData['/worker-health'].body.queues[0].running_tasks=1
+        $message=''
+        try { Get-Preflight ('a' * 40) 'http://127.0.0.1:18801' 'mjobs.example.com' | Out-Null } catch { $message=$_.Exception.Message }
+        $message | Should Be 'Live worker-health queue coverage or quiescence is incomplete'
+        $script:preflightData['/worker-health'].body.queues[0].running_tasks=0
+
+        $script:preflightFault=''
+        $script:Project='mjobs-deploy-rehearsal'
+        $script:AccessProbeCount=0
+        $isolated = Get-Preflight ('a' * 40) 'http://127.0.0.1:18901' 'mjobs.example.com'
+        $isolated.public.status | Should Be 'NOT_PROBED'
+        $script:AccessProbeCount | Should Be 0
     }
 
     It 'reports absent exact-SHA image build and load actions in a read-only plan' {
@@ -366,6 +416,97 @@ Describe 'deploy_sha release staging integrity' {
             $resolvedRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $root).Path)
             $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
             if (-not $resolvedRoot.StartsWith($tempRoot,[StringComparison]::OrdinalIgnoreCase)) { throw 'Refusing to remove stage fixture outside TEMP' }
+            Remove-Item -LiteralPath $resolvedRoot -Recurse -Force
+        }
+    }
+}
+
+Describe 'deploy_sha R2 rollback execution' {
+    It 'restores through project-scoped copy rollback and refuses absent archive or changed DB' {
+        $root = Join-Path $env:TEMP ('deploysha-r2-' + [guid]::NewGuid().ToString('N'))
+        $archive = Join-Path $root 'guarded-archive'
+        $oldRelease = Join-Path $root 'old-release'
+        $restoreRelease = Join-Path $root 'new-release'
+        New-Item -ItemType Directory -Path $archive,$oldRelease,$restoreRelease -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $archive 'manifest.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $root 'override.rollback-prod.yml') -Value 'synthetic override'
+        Set-Content -LiteralPath (Join-Path $oldRelease '.env') -Value 'synthetic=not-secret'
+        $script:ArchiveRoot = $root
+        $script:NativeCalls = @()
+        $script:ComposeCalls = @()
+        $script:R2Current = @{head='new-head';table_count=1;row_counts=@{items=2};data_sha256=('b' * 64)}
+        $oldSnapshot = @{head='old-head';table_count=1;row_counts=@{items=2};data_sha256=('a' * 64)}
+        $postMigration = @{head='new-head';table_count=1;row_counts=@{items=2};data_sha256=('b' * 64)}
+        Mock Get-PythonExecutable { return 'C:\Windows\System32\where.exe' }
+        Mock Get-DatabaseSnapshot { return $script:R2Current }
+        Mock Invoke-Native {
+            $script:NativeCalls += ,([pscustomobject]@{File=$File;Arguments=@($Arguments);Environment=$Environment})
+            return ,@('verified')
+        }
+        Mock Invoke-Compose {
+            $script:ComposeCalls += ,([pscustomobject]@{ProjectName=$ProjectName;Arguments=@($Arguments)})
+            return ,@('started')
+        }
+        Mock Assert-PrivateAcl {}
+        Mock Assert-RunningImageId {}
+        Mock Assert-AppContainerHealth {}
+        Mock Assert-RollbackHealth {}
+        Mock Get-HttpStatus { return 200 }
+        Mock Get-FileHash { return [pscustomobject]@{Hash='4dea643dc4bad090201fad2903a0ca4cc3d0c58234d13e9ddc65a02c69547203'} }
+
+        try {
+            foreach ($case in @(
+                @{project='mjobs-micro';port=18801;expected=18801},
+                @{project='mjobs-deploy-rehearsal';port=18901;expected=18902}
+            )) {
+                $script:Project=$case.project
+                $script:Port=$case.port
+                $script:Evidence.rollback=$null
+                $script:NativeCalls=@()
+                $script:ComposeCalls=@()
+                Invoke-AutomaticRollback -Decision R2 -ProjectName $case.project -OldSha ('c' * 40) `
+                    -OldRelease $oldRelease -Archive $archive -OldSnapshot $oldSnapshot -PostMigrationBaseline $postMigration `
+                    -OldHead 'old-head' -OldWriterIds @() -OldImageId ('sha256:' + ('d' * 64)) `
+                    -RestoreRelease $restoreRelease -RestoreImage 'mjobs-micro:sha-new'
+                $script:Evidence.rollback | Should Be 'R2_PASS'
+                $restore = @($script:NativeCalls | Where-Object { $_.Arguments -contains 'restore' })[0]
+                ($restore.Arguments -contains '--leave-stopped') | Should Be $true
+                ($restore.Arguments -contains '--image') | Should Be $true
+                ($restore.Arguments -contains 'mjobs-micro:sha-new') | Should Be $true
+                ($restore.Arguments -contains '--target-project') | Should Be $true
+                ($restore.Arguments -contains ($case.project + '-rb')) | Should Be $true
+                ($restore.Arguments -contains '--port') | Should Be $true
+                ($restore.Arguments -contains ([string]$case.expected)) | Should Be $true
+                $script:ComposeCalls[0].ProjectName | Should Be ($case.project + '-rb')
+                Assert-MockCalled Assert-RollbackHealth -Times 1 -ParameterFilter { $ProjectName -eq ($case.project + '-rb') }
+            }
+
+            $script:NativeCalls=@()
+            $missingRejected=$false
+            try {
+                Invoke-AutomaticRollback -Decision R2 -ProjectName 'mjobs-deploy-rehearsal' -OldSha ('c' * 40) `
+                    -OldRelease $oldRelease -Archive (Join-Path $root 'missing-archive') -OldSnapshot $oldSnapshot `
+                    -PostMigrationBaseline $postMigration -OldHead 'old-head' -OldWriterIds @() `
+                    -OldImageId ('sha256:' + ('d' * 64)) -RestoreRelease $restoreRelease -RestoreImage 'mjobs-micro:sha-new'
+            } catch { $missingRejected=$_.Exception.Message -like '*guarded migration archive is missing*' }
+            $missingRejected | Should Be $true
+            $script:NativeCalls.Count | Should Be 0
+
+            $script:NativeCalls=@()
+            $script:R2Current=@{head='new-head';table_count=1;row_counts=@{items=3};data_sha256=('e' * 64)}
+            $changedRejected=$false
+            try {
+                Invoke-AutomaticRollback -Decision R2 -ProjectName 'mjobs-deploy-rehearsal' -OldSha ('c' * 40) `
+                    -OldRelease $oldRelease -Archive $archive -OldSnapshot $oldSnapshot -PostMigrationBaseline $postMigration `
+                    -OldHead 'old-head' -OldWriterIds @() -OldImageId ('sha256:' + ('d' * 64)) `
+                    -RestoreRelease $restoreRelease -RestoreImage 'mjobs-micro:sha-new'
+            } catch { $changedRejected=$_.Exception.Message -like '*database changed after the rollback decision*' }
+            $changedRejected | Should Be $true
+            @($script:NativeCalls | Where-Object { $_.Arguments -contains 'restore' }).Count | Should Be 0
+        } finally {
+            $resolvedRoot=[IO.Path]::GetFullPath((Resolve-Path -LiteralPath $root).Path)
+            $tempRoot=[IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')+'\'
+            if (-not $resolvedRoot.StartsWith($tempRoot,[StringComparison]::OrdinalIgnoreCase)) { throw 'Refusing to remove R2 fixture outside TEMP' }
             Remove-Item -LiteralPath $resolvedRoot -Recurse -Force
         }
     }
