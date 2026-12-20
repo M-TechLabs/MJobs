@@ -357,6 +357,19 @@ raise SystemExit(progress.main())
         self.assertEqual(self.state.read_bytes(), before)
         self.assert_current_output()
 
+    def test_sync_repairs_derived_checkpoint_with_missing_evidence_without_changing_canonical(self):
+        payload = json.loads(self.output.read_text(encoding="utf-8"))
+        payload["last_safe_checkpoint"]["evidence_path"] = "docs/evidence/missing-checkpoint.json"
+        self.output.write_text(json.dumps(payload), encoding="utf-8")
+        before = self.state.read_bytes()
+
+        self.assertTrue(progress.validate_journal(self.root))
+        repaired = self.cli("sync")
+
+        self.assertEqual(repaired.returncode, 0, repaired.stderr)
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assert_current_output()
+
     def test_sync_refuses_invalid_canonical_even_with_valid_derived_output(self):
         canonical = self.state.read_bytes()
         for defect in ("invalid_json", "missing_evidence", "phase_mismatch"):

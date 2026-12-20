@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-20T07:23:10Z",
+  "requirement_id": "MJ-REQ-008",
+  "issue": 9,
+  "result": "PARTIAL",
+  "tested_base_revision": "2d933329d70057c9fcc43e17e81668d6d2da4170",
+  "finding": {
+    "before_repair": "The local derived outputs journal referenced evidence from closed PR #1825 that was not present in this worktree; repository journal validation failed.",
+    "repair": "Regenerated the derived outputs journal from the valid canonical implementation state using the documented progress sync command.",
+    "regression_test": "Added an isolated recovery test proving that sync repairs a structurally valid derived checkpoint whose evidence path is missing, while preserving canonical state bytes."
+  },
+  "executed_checks": [
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short tests/unit/test_progress_journal.py tests/unit/test_progress_journal_concurrency.py tests/unit/test_progress_journal_durability.py tests/unit/test_progress_journal_readers.py tests/unit/test_progress_journal_recovery.py tests/browser/test_journal_browser_crash_008.py",
+      "result": "44 passed, 9 skipped, 47 subtests passed",
+      "environment": "Pinned project Python 3.12.10 venv, Windows",
+      "skip_scope": "Platform-specific POSIX durability/symlink cases and opt-in live Chromium crash cases; retained Dec 14 evidence separately records a guarded Windows run of the Chromium crash cases."
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.verification.progress validate",
+      "result": "PASS after sync and checkpoint publication"
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.verification.catalogue",
+      "result": "PASS"
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "retained_recovery_evidence": [
+    "docs/evidence/2026-12-14-mj-req-008-journal-browser-recovery.json",
+    "docs/evidence/2026-12-14-mj-req-008-codex-turn-recovery.json"
+  ],
+  "remaining_limits": [
+    "Physical host restart and power-loss recovery remain NOT_RUN; no host reboot was performed.",
+    "Protected CI and independent review for the new candidate remain pending.",
+    "MJ-REQ-008 and issue #9 remain PARTIAL and must not be closed by this PR."
+  ]
+}
