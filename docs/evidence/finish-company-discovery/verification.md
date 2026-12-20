@@ -1,67 +1,77 @@
-# Wave-2 company discovery verification
+# Company discovery 1.0 local acceptance
 
-2026-12-20 UTC. Issues #55 / MJ-REQ-054, #56 / MJ-REQ-055, #61 / MJ-REQ-060.
+2026-12-20 UTC; #55 / MJ-REQ-054, #56 / MJ-REQ-055, #61 / MJ-REQ-060.
 Branch: MulattoTech/finish-company-discovery.
 Validated base: f549d11ead44d776f398216338aafb71fb03d3b7.
 
 ## Delivered behavior
 
-Repeated observations now preserve the strongest official-domain evidence method.
-Previously later verified observations could downgrade the recorded method, while
-stronger candidate observations failed to upgrade it. Ranking now follows the
-documented order even when methods have equal confidence. Existing verified-to-
-candidate no-op behavior, locks, owner identity and evidence merging remain intact.
+Persisted domain observations retain the strongest documented evidence method,
+including equal-confidence ties. Stronger candidate evidence upgrades the method;
+weaker verified observations cannot downgrade it. Existing verified-to-candidate
+no-op behavior, identity, locks and evidence retention remain intact. The 49-pair
+regression proves all seven tiers in both orders and persistence after reopen.
+ExitStack disposes both SQLite engines before temporary directory removal.
 
-The regression exercises all 49 ordered pairs of the seven documented tiers,
-checks confidence/verification/evidence/first-seen preservation, then reopens the
-database and checks every persisted method. ExitStack disposes both engines before
-TemporaryDirectory exits, including on assertion failure. The earlier Windows
-cleanup failure is resolved; the focused suite passed twice consecutively.
+The new finish-line contract composes real aggregator intake, operation execution,
+domain corroboration, employer enrollment, canonical imports, matching, API
+readback, restart and scheduler refresh. Only external responses are controlled.
+A pre-existing unrestricted saved search admits the automatically learned source:
+no user adds that source to an allowlist after enrollment. Initial Job A exposes
+employer-only B/C; after reopening the database, normal scheduling imports later
+Job D. A second scheduling pass coalesces active work. Disabling the collector
+prevents further scheduling. Application attempts remain zero.
 
-## Executed verification
+## Acceptance mapping
 
-Windows, Python 3.12, SQLite; synthetic fixtures and controlled HTTP transports.
-These checks ran against final executable source, unchanged throughout the runs.
-Only this documentation was subsequently updated.
-
-1. `python -m pytest -q tests/integration/test_domain_evidence_lock.py tests/unit/test_employer_domain_precedence.py`
-   Twice: **9 passed, 129 subtests passed**, 1.97s and 1.72s.
-2. `python -m pytest -q -rs tests/unit/test_employer_domain_precedence.py tests/integration/test_domain_evidence_lock.py tests/integration/test_company_discovery_trigger_matrix_054.py tests/integration/test_company_discovery.py tests/integration/test_official_domain_acquisition.py tests/integration/test_aggregator_bootstrap_worker.py tests/integration/test_public_company_discovery.py`
-   **128 passed, 16 skipped, 176 subtests passed**, 88.04s. Skips require the
-   disposable PostgreSQL subclass for actual lock-order races.
-3. `python -m pytest -q tests/unit/test_official_domain_acquisition.py tests/unit/test_official_domain_preflight.py tests/unit/test_official_domain_review.py tests/unit/test_official_domain_sameas.py tests/integration/test_company_discovery_origin_review_55.py tests/integration/test_company_discovery_policy.py tests/integration/test_official_domain_sameas.py`
-   **58 passed, 32 skipped, 120 subtests passed**, 20.79s. Skips are the policy
-   PostgreSQL subclass because MJOBS_TEST_POSTGRES_URL is not configured.
-4. `python -m tools.verification.catalogue`: PASS.
-5. `python -m tools.verification.progress validate`: PASS.
-6. `python -m tools.verification.progress_dashboard --check`: CURRENT.
-7. `python -m compileall -q services/company_discovery/domains.py tests/integration/test_domain_evidence_lock.py`: PASS.
-8. `git diff --check`: PASS.
-
-## Issue acceptance and remaining gaps
-
-| Issue | Locally demonstrated | Remaining scope |
+| Requirement | Executed local proof | Disposition |
 | --- | --- | --- |
-| #55 | Useful-job triggers, durable requests, corroborated enrollment, review/disablement/cancellation controls | Unverified origins without supported native/bootstrap proof remain NEEDS_ORIGIN_REVIEW; arbitrary employer-name-only intake is not automatic verified acquisition |
-| #56 | Aggregator Job A produces employer-only B/C, matched API jobs survive reopen; native/feed refresh recurs through scheduler; replay is idempotent | Automatic chain remains bounded to supported proof and collection paths; unsupported ATS enumeration is explicit |
-| #61 | Seven-tier ordering, intermediary exclusion, ambiguity, persisted reconciliation, candidate isolation, 49 reobservation combinations | Automatic native job-link acquisition is Greenhouse-specific; exhaustive acquisition across evidence producers is not claimed |
+| #55: attempt recruiting-infrastructure discovery for useful unmonitored employers | trigger-matrix automatic intake tests; aggregator bootstrap worker; native first-party acquisition; new finish-line restart contract | Local 1.0 PASS |
+| #56: aggregator, employer identity/domain, career infrastructure/ATS, automatic source enrollment, current jobs, normal pipeline, continued monitoring | test_aggregator_trigger_immediately_imports_employer_only_jobs_through_api_after_reopen plus test_aggregator_flywheel_restarts_refreshes_and_respects_disable; public/native enrollment and scheduler tests | Local 1.0 PASS |
+| #61: seven ordered evidence tiers and exclusion of intermediaries | EmployerDomainPrecedenceTests; persisted tier reconciliation/reopen tests; all 49 ordered persistence pairs; origin-review and acquisition negative controls | Local 1.0 PASS |
 
-These are product scope limits, not live-network test blockers. Precise boundaries:
-requests.record_discovery_request retains NEEDS_ORIGIN_REVIEW without supported
-proof; domain_acquisition.native_job_link accepts Greenhouse; ats_enrollment
-returns COMPANY_ATS_ENUMERATION_UNSUPPORTED outside Greenhouse/Lever.
-This focused PR does not claim closure of #55/#56/#61 or change canonical acceptance.
-Coordinator/auditor may assess whether separately approved 1.0 scope accepts
-existing bounded paths; this worker does not infer that waiver.
+The earlier gap table conflated these requirements with universal ATS collection
+and exhaustive acquisition from every possible evidence producer. The exact #61
+text specifies preference order and intermediary exclusion; it does not require
+a collector for every ATS. The exact #55 requires an attempt, not fabricated
+success when origin proof is absent. NEEDS_ORIGIN_REVIEW is a preserved safe
+outcome. Section 63 of the area spec separately owns provider detection breadth.
 
-## Unrun and publication boundaries
+Supported automatic native-link acquisition is Greenhouse-specific; ATS enumeration
+supports Greenhouse/Lever and bounded supported feeds/structured pages. Unsupported,
+ambiguous, opted-out, disabled or uncorroborated paths retain existing explicit
+review/refusal behavior. This is not a claim of universal provider compatibility.
+No guard, consent setting or trust boundary was relaxed for acceptance.
 
-Live employer/provider/search network evidence: NOT_RUN, not a 1.0 blocker under
-the assignment. PostgreSQL/RQ, browser, full repository suite: NOT_RUN.
-Web build/type checks: not applicable to Python-only change.
-Independent exact-head audit and hosted CI remain pending at publication.
-Commit provenance is checked after committing and recorded in the PR/handoff.
-Shared matrices, implementation state and PR queue remain coordinator-owned.
-No secrets, rulesets, settings, workflows, submissions or main-branch writes.
-Rollback is the focused source/test commit; no migration or data deletion needed.
+## Verification
 
+Windows/Python 3.12/SQLite, controlled HTTP responses, no live employer requests.
+
+- `python -m pytest -q tests/integration/test_domain_evidence_lock.py tests/unit/test_employer_domain_precedence.py`:
+  twice 9 passed, 129 subtests passed (previous source commit, unchanged here).
+- `python -m pytest -q -rs tests/integration/test_company_discovery_finish_line.py tests/unit/test_employer_domain_precedence.py tests/integration/test_domain_evidence_lock.py tests/integration/test_company_discovery_trigger_matrix_054.py tests/integration/test_company_discovery.py tests/integration/test_official_domain_acquisition.py tests/integration/test_aggregator_bootstrap_worker.py tests/integration/test_public_company_discovery.py`:
+  129 passed, 16 PostgreSQL-only skips, 176 subtests passed, 93.74s.
+- After strengthening the new test to use a pre-existing unrestricted saved search,
+  `python -m pytest -q tests/integration/test_company_discovery_finish_line.py`:
+  1 passed, 4.41s. This is the only executable change after the broad run.
+- Affected acquisition/origin/policy suite from the prior source commit, unchanged:
+  58 passed, 32 PostgreSQL-only skips, 120 subtests passed.
+- Catalogue, progress validation, dashboard, Python compilation: PASS.
+- Diff check covers the complete PR and staged changes, including the documentation
+  EOF whitespace responsible for the prior hosted policy-job failure.
+- Commit provenance is run after commit; exact head recorded in PR/handoff.
+
+## Remaining gates and live-only evidence
+
+Live employer/provider/search-provider responses, real latency/rate behavior and
+availability: NOT_RUN; not 1.0 blockers under the assigned DoD.
+PostgreSQL lock-order subclasses: NOT_RUN (48 skipped across recorded suites);
+these results establish SQLite behavior, not PostgreSQL concurrency.
+RQ, browser and full repository suite: NOT_RUN. Web build/type checks are not
+applicable to this Python/test change. No UI was changed.
+Independent exact-head audit and CI / required remain mandatory pending gates.
+Local acceptance is not merged acceptance, release authorization or a live claim.
+
+Shared acceptance matrices, implementation state and PR queue remain coordinator-
+owned. No secrets/settings/workflows/main changes or real application submissions.
+Rollback is the focused commits; no migration or data deletion is required.
