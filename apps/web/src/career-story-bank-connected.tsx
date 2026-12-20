@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CareerStoryBank, type ApprovedCareerFact, type CareerStory, type CareerStoryRevision, type CareerStoryRevisionInput, type CareerStoryRevisionResult } from './career-story-bank';
-import { groupStoryRows, toCreatePayload, type CareerStoryApiRow, type CareerStoryRevisionView } from './career-story-bank-adapter';
+import { groupStoryRows, toCreatePayload, type CareerStoryApiRow } from './career-story-bank-adapter';
+import { Button, ErrorState, PageHeader, SkeletonRows } from './ui/components';
+import './career-stories.css';
 
 type ProfileFact = {id:string;fact_id?:string;kind:string;text:string;source:string;verified:boolean;user_approved:boolean};
 type ApiCall = <T>(path:string,init?:RequestInit)=>Promise<T>;
@@ -39,28 +41,6 @@ export function toCareerStoryBankRows(facts:readonly ProfileFact[]):ApprovedCare
     verified:fact.verified,
     userApproved:fact.user_approved,
   }));
-}
-
-function mapRevision(revision:CareerStoryRevisionView):CareerStoryRevision {
-  return {
-    revisionId:revision.revisionId,
-    revision:revision.revision,
-    createdAt:revision.createdAt,
-    title:revision.title,
-    situation:revision.situation,
-    task:revision.task,
-    action:revision.action,
-    result:revision.result,
-    factIds:revision.factIds,
-    allowedUses:revision.allowedUses,
-    factFingerprints:revision.factFingerprints.map(value=>({factId:value.fact_id,fingerprint:value.fingerprint})),
-    provenance:revision.provenance,
-    reviewStatus:revision.reviewStatus as CareerStoryRevision['reviewStatus'],
-    reviewedAt:revision.reviewedAt,
-    unstructuredText:revision.unstructuredText??null,
-    staleFactIds:revision.staleFactIds,
-    isLatest:revision.isLatest,
-  };
 }
 
 export function CareerStoryBankConnected({profileId,facts,api}: {
@@ -132,17 +112,45 @@ export function CareerStoryBankConnected({profileId,facts,api}: {
     return confirmed;
   },[api,load,profilePath,stories]);
 
-  return <section className="panel" aria-label="Connected career story bank">
-    <h2>Career story bank</h2>
-    <p>Save user-authored STAR stories linked to verified, user-approved facts. Each revision stays unavailable for reuse until you review that exact revision.</p>
-    {loading&&<p role="status">Loading career story history…</p>}
-    {error&&<div role="alert"><p>{error}</p><button type="button" disabled={loading} onClick={()=>void load().catch(()=>undefined)}>Reload career stories</button></div>}
-    {!loading&&!error&&<CareerStoryBank
-      key={profileId}
-      stories={stories}
-      approvedFacts={toCareerStoryBankRows(facts)}
-      onCreateRevision={createRevision}
-      onReviewRevision={reviewRevision}
-    />}
-  </section>;
+  if (loading || error) {
+    return (
+      <section className="career-stories-screen" aria-label="Connected career story bank">
+        <PageHeader
+          headingLevel={2}
+          title="Career story bank"
+          description="Save user-authored STAR stories linked to verified, user-approved facts. Each revision stays unavailable for reuse until you review that exact revision."
+        />
+        {loading && (
+          <>
+            <span className="career-story-sr-only">Loading career story history…</span>
+            <SkeletonRows count={3} />
+          </>
+        )}
+        {error && (
+          <ErrorState
+            title="Could not load career stories"
+            problem={error}
+            recovery="Reload career stories to retry fetching history for this profile."
+            action={
+              <Button type="button" variant="secondary" disabled={loading} onClick={() => void load().catch(() => undefined)}>
+                Reload career stories
+              </Button>
+            }
+          />
+        )}
+      </section>
+    );
+  }
+
+  return (
+    <div className="career-stories-screen" aria-label="Connected career story bank">
+      <CareerStoryBank
+        key={profileId}
+        stories={stories}
+        approvedFacts={toCareerStoryBankRows(facts)}
+        onCreateRevision={createRevision}
+        onReviewRevision={reviewRevision}
+      />
+    </div>
+  );
 }

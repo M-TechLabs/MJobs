@@ -1,4 +1,19 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { Icon } from './icons';
+import {
+  Button,
+  EmptyState,
+  Field,
+  LedgerSection,
+  PageHeader,
+  RecordCell,
+  RecordHeader,
+  RecordRow,
+  RecordTable,
+  SplitView,
+  StatusChip,
+} from './ui/components';
+import './career-stories.css';
 
 export type ApprovedCareerFact = {
   factId: string;
@@ -125,6 +140,24 @@ function sameStoryContent(left: CareerStoryRevision, right: CareerStoryRevision)
     && JSON.stringify(left.provenance || []) === JSON.stringify(right.provenance || []);
 }
 
+function reviewChipVariant(status: CareerStoryRevision['reviewStatus']): 'current' | 'stale' | 'degraded' {
+  if (status === 'APPROVED') return 'current';
+  if (status === 'REJECTED') return 'degraded';
+  return 'stale';
+}
+
+function reviewChipIcon(status: CareerStoryRevision['reviewStatus']): 'check' | 'clock' | 'warning' {
+  if (status === 'APPROVED') return 'check';
+  if (status === 'REJECTED') return 'warning';
+  return 'clock';
+}
+
+function reviewChipLabel(status: CareerStoryRevision['reviewStatus']): string {
+  if (status === 'APPROVED') return 'Approved';
+  if (status === 'REJECTED') return 'Rejected';
+  return 'Pending';
+}
+
 export function CareerStoryBank({ stories: initialStories, approvedFacts, onCreateRevision, onReviewRevision }: CareerStoryBankProps) {
   const [stories, setStories] = useState<CareerStory[]>(() => initialStories.map(story => ({ ...story, revisions: [...story.revisions] })));
   const [selectedStoryId, setSelectedStoryId] = useState<string | null>(() => initialStories[0]?.storyId ?? null);
@@ -136,22 +169,39 @@ export function CareerStoryBank({ stories: initialStories, approvedFacts, onCrea
   const [saving, setSaving] = useState(false);
   const [reviewingRevisionId, setReviewingRevisionId] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   const selectedStory = stories.find(story => story.storyId === selectedStoryId) || null;
   const reusableFacts = approvedFacts.filter(fact => fact.verified && fact.userApproved);
   const canSaveDraft = isStoryDraftSaveReady(draft, approvedFacts);
   const currentStoryId = selectedStory?.storyId ?? null;
+  const creatingNew = selectedStory === null;
 
   function startNewStory() {
     setSelectedStoryId(null);
     setDraft({ ...emptyDraft, factIds: [] });
     setError('');
+    titleInputRef.current?.focus();
   }
 
   function startRevision(story: CareerStory, revision: CareerStoryRevision) {
     setSelectedStoryId(story.storyId);
     setDraft(toDraft(revision));
     setError('');
+  }
+
+  function handleListKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const buttons = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('button.career-story-select-button') || []);
+    if (!buttons.length) return;
+    const currentIndex = buttons.findIndex(button => button === document.activeElement);
+    if (currentIndex === -1) return;
+    event.preventDefault();
+    const nextIndex = event.key === 'ArrowDown'
+      ? Math.min(buttons.length - 1, currentIndex + 1)
+      : Math.max(0, currentIndex - 1);
+    buttons[nextIndex].focus();
   }
 
   async function saveRevision(event: React.FormEvent<HTMLFormElement>) {
@@ -253,123 +303,355 @@ export function CareerStoryBank({ stories: initialStories, approvedFacts, onCrea
     }));
   }
 
-  return <section aria-label="Career story bank">
-    <header>
-      <h2>Career story bank</h2>
-      <p>Build reusable stories from your own approved career facts. Each saved edit creates a new revision.</p>
-    </header>
-
-    <div aria-label="Saved career stories">
-      <h3>Saved stories</h3>
-      {stories.length
-        ? <ul>{stories.map(story => {
-          const latest = latestRevision(story);
-          if (!latest) return null;
-          return <li key={story.storyId}>
-            <button type="button" aria-pressed={selectedStoryId === story.storyId} onClick={() => startRevision(story, latest)}>{latest.title}</button>
-            <span> · {story.revisions.length} revision{story.revisions.length === 1 ? '' : 's'}</span>
-          </li>;
-        })}</ul>
-        : <p>No career stories yet.</p>}
-      <button type="button" onClick={startNewStory}>New career story</button>
+  const listPane = (
+    <div className="career-stories-list-section" aria-label="Saved career stories" ref={listRef} onKeyDown={handleListKeyDown}>
+      <div className="career-stories-list-head">
+        <h3>Saved stories</h3>
+        <span className="career-stories-count num">{stories.length} {stories.length === 1 ? 'story' : 'stories'}</span>
+      </div>
+      {stories.length ? (
+        <div className="career-stories-table">
+          <RecordTable label="Saved career stories">
+            <RecordHeader columns={['Story', 'Revisions', 'Review']} />
+            {stories.map(story => {
+              const latest = latestRevision(story);
+              if (!latest) return null;
+              const selected = selectedStoryId === story.storyId;
+              const reusable = isStoryRevisionReusable(latest, approvedFacts);
+              return (
+                <RecordRow key={story.storyId} selected={selected}>
+                  <RecordCell className="career-story-cell-title">
+                    <button
+                      type="button"
+                      className="career-story-select-button"
+                      aria-pressed={selected}
+                      onClick={() => startRevision(story, latest)}
+                    >
+                      <strong>{latest.title}</strong>
+                      <span className="career-story-select-meta">
+                        {reusable ? 'Available for reuse' : 'Unavailable for reuse'}
+                      </span>
+                    </button>
+                  </RecordCell>
+                  <RecordCell className="career-story-cell-revisions">
+                    <span className="num">{story.revisions.length} revision{story.revisions.length === 1 ? '' : 's'}</span>
+                  </RecordCell>
+                  <RecordCell className="career-story-cell-status">
+                    <StatusChip variant={reviewChipVariant(latest.reviewStatus)} icon={reviewChipIcon(latest.reviewStatus)}>
+                      {reviewChipLabel(latest.reviewStatus)}
+                    </StatusChip>
+                  </RecordCell>
+                </RecordRow>
+              );
+            })}
+          </RecordTable>
+        </div>
+      ) : (
+        <EmptyState
+          title="No career stories yet"
+          reason="Write a user-authored STAR story and link it to verified, user-approved career facts."
+          action={<Button type="button" variant="secondary" onClick={startNewStory}>Start a story</Button>}
+        />
+      )}
     </div>
+  );
 
-    <form onSubmit={event => void saveRevision(event)}>
-      <h3>{selectedStory ? `Edit ${draft.title || 'career story'} as a new revision` : 'New career story'}</h3>
-      <p>A saved revision is unavailable for reuse until you review that exact revision.</p>
-      <label>Story title<input aria-label="Story title" value={draft.title} maxLength={160} required onChange={event => updateDraft('title', event.target.value)} /></label>
-      <label>Situation<textarea aria-label="Situation" value={draft.situation} maxLength={5000} required onChange={event => updateDraft('situation', event.target.value)} /></label>
-      <label>Task<textarea aria-label="Task" value={draft.task} maxLength={5000} required onChange={event => updateDraft('task', event.target.value)} /></label>
-      <label>Action<textarea aria-label="Action" value={draft.action} maxLength={10000} required onChange={event => updateDraft('action', event.target.value)} /></label>
-      <label>Result<textarea aria-label="Result" value={draft.result} maxLength={5000} required onChange={event => updateDraft('result', event.target.value)} /></label>
+  const editorPane = (
+    <form className="career-story-editor" onSubmit={event => void saveRevision(event)}>
+      <div className="career-story-editor-head">
+        <h3>{selectedStory ? `Edit ${draft.title || 'career story'} as a new revision` : 'New career story'}</h3>
+        <p>A saved revision is unavailable for reuse until you review that exact revision.</p>
+      </div>
 
-      <fieldset>
-        <legend>Link approved career facts</legend>
-        {reusableFacts.length
-          ? reusableFacts.map(fact => <label key={fact.factId}>
-            <input
-              type="checkbox"
-              aria-label={`Link approved fact: ${fact.text}`}
-              checked={draft.factIds.includes(fact.factId)}
-              onChange={event => updateFact(fact.factId, event.target.checked)}
-            />
-            <span><strong>FACT VERIFIED</strong> · <strong>FACT USER-APPROVED</strong> · {fact.kind}: {fact.text}<br /><small>Provenance: {fact.source}</small></span>
-          </label>)
-          : <p>No verified, user-approved career facts are available to link. Select a current approved fact before saving a story revision.</p>}
-      </fieldset>
+      <Field id="career-story-title" label="Story title">
+        <input
+          ref={titleInputRef}
+          aria-label="Story title"
+          value={draft.title}
+          maxLength={160}
+          required
+          onChange={event => updateDraft('title', event.target.value)}
+        />
+      </Field>
 
-      <fieldset>
-        <legend>Allowed uses</legend>
-        <p>Choose at least one purpose. These permissions do not verify the story text.</p>
-        {CAREER_STORY_ALLOWED_USES.map(use => <label key={use.value}>
-          <input
-            type="checkbox"
-            aria-label={`Allow use: ${use.label}`}
-            checked={draft.allowedUses.includes(use.value)}
-            onChange={event => updateAllowedUse(use.value, event.target.checked)}
+      <div className="career-story-star-grid">
+        <Field id="career-story-situation" label="Situation">
+          <textarea
+            aria-label="Situation"
+            value={draft.situation}
+            maxLength={5000}
+            required
+            onChange={event => updateDraft('situation', event.target.value)}
           />
-          {use.label}
-        </label>)}
+        </Field>
+        <Field id="career-story-task" label="Task">
+          <textarea
+            aria-label="Task"
+            value={draft.task}
+            maxLength={5000}
+            required
+            onChange={event => updateDraft('task', event.target.value)}
+          />
+        </Field>
+        <Field id="career-story-action" label="Action">
+          <textarea
+            aria-label="Action"
+            value={draft.action}
+            maxLength={10000}
+            required
+            onChange={event => updateDraft('action', event.target.value)}
+          />
+        </Field>
+        <Field id="career-story-result" label="Result">
+          <textarea
+            aria-label="Result"
+            value={draft.result}
+            maxLength={5000}
+            required
+            onChange={event => updateDraft('result', event.target.value)}
+          />
+        </Field>
+      </div>
+
+      <fieldset className="career-story-fieldset">
+        <legend>Link approved career facts</legend>
+        <p className="career-story-fieldset-hint">Only verified, user-approved facts from your active profile can be linked.</p>
+        <div className="career-story-check-list">
+          {reusableFacts.length
+            ? reusableFacts.map(fact => (
+              <label key={fact.factId} className="career-story-check-item">
+                <input
+                  type="checkbox"
+                  aria-label={`Link approved fact: ${fact.text}`}
+                  checked={draft.factIds.includes(fact.factId)}
+                  onChange={event => updateFact(fact.factId, event.target.checked)}
+                />
+                <span className="career-story-check-copy">
+                  <span className="career-story-fact-tags">
+                    <StatusChip variant="current" icon="check">FACT VERIFIED</StatusChip>
+                    <StatusChip variant="current" icon="check">FACT USER-APPROVED</StatusChip>
+                  </span>
+                  <span className="career-story-fact-text"><strong>{fact.kind}:</strong> {fact.text}</span>
+                  <small className="career-story-provenance-meta">Provenance: {fact.source}</small>
+                </span>
+              </label>
+            ))
+            : <p className="career-story-provenance-meta">No verified, user-approved career facts are available to link. Select a current approved fact before saving a story revision.</p>}
+        </div>
       </fieldset>
 
-      {!canSaveDraft && <p role="status">Select at least one allowed use and one currently verified, user-approved fact before saving.</p>}
-
-      {error && <p role="alert">{error}</p>}
-      <button type="submit" disabled={saving || !canSaveDraft}>{saving ? 'Saving revision…' : 'Save as new revision'}</button>
-    </form>
-
-    {selectedStory && <section aria-label="Story revision history">
-      <h3>Revision history: {latestRevision(selectedStory)?.title}</h3>
-      {[...selectedStory.revisions].sort((a, b) => a.revision - b.revision).map(revision => {
-        const linkedFacts = revision.factIds.map(id => approvedFacts.find(fact => fact.factId === id));
-        const reusable = isStoryRevisionReusable(revision, approvedFacts);
-        return <article key={revision.revisionId} aria-label={`Revision ${revision.revision}`}>
-          <h4>Revision {revision.revision}: {revision.title}</h4>
-          <p><strong>STORY REVIEW STATUS: {revision.reviewStatus}</strong> · <strong>{reusable ? 'AVAILABLE FOR REUSE' : 'UNAVAILABLE FOR REUSE'}</strong></p>
-          {revision.reviewedAt && !reusable && <p role="status">This revision was reviewed, but it cannot be reused unless it is current, has an allowed use, and links only current verified, user-approved facts.</p>}
-          <p>Saved {revision.createdAt}</p>
-          <dl>
-            <dt>Situation</dt><dd>{revision.situation}</dd>
-            <dt>Task</dt><dd>{revision.task}</dd>
-            <dt>Action</dt><dd>{revision.action}</dd>
-            <dt>Result</dt><dd>{revision.result}</dd>
-          </dl>
-          <h5>Linked career facts and provenance</h5>
-          {linkedFacts.length
-            ? <ul>{linkedFacts.map((fact, index) => <li key={revision.factIds[index]}>
-              {fact && <>
-                <strong>{fact.verified ? 'FACT VERIFIED' : 'FACT NOT VERIFIED'}</strong> · <strong>{fact.userApproved ? 'FACT USER-APPROVED' : 'FACT NOT USER-APPROVED'}</strong>
-                {!fact.verified && ' · This fact is not verified; its linked story text is not established as true.'}
-                {fact.verified && !fact.userApproved && ' · This fact has not been approved for reuse.'}
-                {revision.staleFactIds?.includes(revision.factIds[index]) && ' · This fact changed after the saved revision; its link is stale.'}
-                {' · '}{fact.kind}: {fact.text}<br /><small>Provenance: {fact.source}</small>
-                {revision.factFingerprints?.find(entry => entry.factId === revision.factIds[index]) && <small>Linked fact fingerprint: {revision.factFingerprints.find(entry => entry.factId === revision.factIds[index])?.fingerprint}</small>}
-              </>}
-              {!fact && <><strong>FACT NOT CURRENTLY AVAILABLE</strong> · {revision.factIds[index]} is missing from approved career facts. Its story text is not established as true.</>}
-            </li>)}</ul>
-            : <p>No approved career facts are linked to this revision.</p>}
-          {revision.unstructuredText && <p><strong>Legacy unstructured story text (not parsed as STAR fields):</strong> {revision.unstructuredText}</p>}
-          <p><strong>Allowed uses:</strong> {revision.allowedUses.length ? revision.allowedUses.map(use => CAREER_STORY_ALLOWED_USES.find(option => option.value === use)?.label || 'Unknown use').join(', ') : 'None selected'}</p>
-          {revision.provenance?.length ? <p><strong>Story provenance references:</strong> {revision.provenance.join('; ')}</p> : null}
-          {!revision.reviewedAt && <>
-            <label>
+      <fieldset className="career-story-fieldset">
+        <legend>Allowed uses</legend>
+        <p className="career-story-fieldset-hint">Choose at least one purpose. These permissions do not verify the story text.</p>
+        <div className="career-story-check-grid">
+          {CAREER_STORY_ALLOWED_USES.map(use => (
+            <label key={use.value} className="career-story-check-item">
               <input
                 type="checkbox"
-                aria-label={`I reviewed Revision ${revision.revision} and confirm it is accurate`}
-                checked={reviewConfirmations[revision.revisionId] || false}
-                onChange={event => setReviewConfirmations(previous => ({ ...previous, [revision.revisionId]: event.target.checked }))}
+                aria-label={`Allow use: ${use.label}`}
+                checked={draft.allowedUses.includes(use.value)}
+                onChange={event => updateAllowedUse(use.value, event.target.checked)}
               />
-              I reviewed this exact revision and confirm it is accurate.
+              <span>{use.label}</span>
             </label>
-            <button
-              type="button"
-              disabled={!reviewConfirmations[revision.revisionId] || reviewingRevisionId === revision.revisionId}
-              onClick={() => void reviewRevision(selectedStory, revision)}
-            >{reviewingRevisionId === revision.revisionId ? 'Reviewing revision…' : 'Review this revision'}</button>
-          </>}
-          <button type="button" onClick={() => startRevision(selectedStory, revision)}>Edit Revision {revision.revision} as new revision</button>
-        </article>;
-      })}
-    </section>}
-  </section>;
+          ))}
+        </div>
+      </fieldset>
+
+      {error && (
+        <div className="career-story-inline-alert" role="alert">
+          <Icon name="warning" size={16} />
+          <p>{error}</p>
+        </div>
+      )}
+
+      <div className="career-story-save-bar">
+        {!canSaveDraft
+          ? <p className="career-story-save-hint" role="status">Select at least one allowed use and one currently verified, user-approved fact before saving.</p>
+          : <p className="career-story-save-hint">Saving creates a new pending revision for your review.</p>}
+        <Button
+          type="submit"
+          variant={creatingNew ? 'primary' : 'secondary'}
+          loading={saving}
+          disabled={saving || !canSaveDraft}
+        >
+          {saving ? 'Saving revision…' : 'Save as new revision'}
+        </Button>
+      </div>
+    </form>
+  );
+
+  return (
+    <section className="career-stories-bank" aria-label="Career story bank">
+      <PageHeader
+        headingLevel={2}
+        title="Career story bank"
+        description="Save user-authored STAR stories linked to verified, user-approved facts. Each revision stays unavailable for reuse until you review that exact revision."
+        action={
+          <Button type="button" variant={creatingNew ? 'secondary' : 'primary'} onClick={startNewStory}>
+            <Icon name="plus" size={16} />
+            New career story
+          </Button>
+        }
+      />
+
+      <SplitView
+        list={listPane}
+        detail={editorPane}
+        detailLabel={selectedStory ? `Edit ${draft.title || 'career story'}` : 'New career story'}
+      />
+
+      {selectedStory && (
+        <LedgerSection
+          title={`Revision history: ${latestRevision(selectedStory)?.title || ''}`}
+          description="Immutable snapshots of this story. Confirm review on the exact revision before reusing it."
+        >
+          <section className="career-story-revisions-list" aria-label="Story revision history">
+            {[...selectedStory.revisions].sort((a, b) => a.revision - b.revision).map(revision => {
+              const linkedFacts = revision.factIds.map(id => approvedFacts.find(fact => fact.factId === id));
+              const reusable = isStoryRevisionReusable(revision, approvedFacts);
+              return (
+                <article key={revision.revisionId} className="career-story-revision" aria-label={`Revision ${revision.revision}`}>
+                  <div className="career-story-revision-head">
+                    <div>
+                      <h3>Revision {revision.revision}: {revision.title}</h3>
+                      <p className="career-story-revision-date">Saved <time>{revision.createdAt}</time></p>
+                    </div>
+                    <div className="career-story-revision-badges">
+                      <StatusChip variant={reviewChipVariant(revision.reviewStatus)} icon={reviewChipIcon(revision.reviewStatus)}>
+                        STORY REVIEW STATUS: {revision.reviewStatus}
+                      </StatusChip>
+                      <StatusChip variant={reusable ? 'current' : 'attribute'} icon={reusable ? 'check' : undefined}>
+                        {reusable ? 'AVAILABLE FOR REUSE' : 'UNAVAILABLE FOR REUSE'}
+                      </StatusChip>
+                    </div>
+                  </div>
+
+                  {revision.reviewedAt && !reusable && (
+                    <p className="career-story-revision-note" role="status">
+                      This revision was reviewed, but it cannot be reused unless it is current, has an allowed use, and links only current verified, user-approved facts.
+                    </p>
+                  )}
+
+                  {(!revision.unstructuredText || revision.situation || revision.task || revision.action || revision.result) && (
+                    <dl className="career-story-star-dl">
+                      <div><dt>Situation</dt><dd>{revision.situation || '—'}</dd></div>
+                      <div><dt>Task</dt><dd>{revision.task || '—'}</dd></div>
+                      <div><dt>Action</dt><dd>{revision.action || '—'}</dd></div>
+                      <div><dt>Result</dt><dd>{revision.result || '—'}</dd></div>
+                    </dl>
+                  )}
+
+                  {revision.unstructuredText && (
+                    <p className="career-story-legacy">
+                      <strong>Legacy unstructured story text (not parsed as STAR fields):</strong> {revision.unstructuredText}
+                    </p>
+                  )}
+
+                  <div className="career-story-facts-section">
+                    <h4>Linked career facts and provenance</h4>
+                    {linkedFacts.length ? (
+                      <ul className="career-story-facts-list">
+                        {linkedFacts.map((fact, index) => {
+                          const factId = revision.factIds[index];
+                          const isStale = revision.staleFactIds?.includes(factId);
+                          const fingerprintEntry = revision.factFingerprints?.find(entry => entry.factId === factId);
+                          return (
+                            <li key={factId} className="career-story-fact-row">
+                              {fact ? (
+                                <>
+                                  <div className="career-story-fact-tags">
+                                    <StatusChip variant={fact.verified ? 'current' : 'degraded'} icon={fact.verified ? 'check' : 'warning'}>
+                                      {fact.verified ? 'FACT VERIFIED' : 'FACT NOT VERIFIED'}
+                                    </StatusChip>
+                                    <StatusChip variant={fact.userApproved ? 'current' : 'stale'} icon={fact.userApproved ? 'check' : 'clock'}>
+                                      {fact.userApproved ? 'FACT USER-APPROVED' : 'FACT NOT USER-APPROVED'}
+                                    </StatusChip>
+                                    {isStale && <StatusChip variant="stale" icon="warning">Stale link</StatusChip>}
+                                  </div>
+                                  {!fact.verified && (
+                                    <span className="career-story-provenance-meta">This fact is not verified; its linked story text is not established as true.</span>
+                                  )}
+                                  {fact.verified && !fact.userApproved && (
+                                    <span className="career-story-provenance-meta">This fact has not been approved for reuse.</span>
+                                  )}
+                                  {isStale && (
+                                    <span className="career-story-provenance-meta">This fact changed after the saved revision; its link is stale.</span>
+                                  )}
+                                  <span className="career-story-fact-text"><strong>{fact.kind}:</strong> {fact.text}</span>
+                                  <small className="career-story-provenance-meta">Provenance: {fact.source}</small>
+                                  {fingerprintEntry && (
+                                    <details className="career-story-fingerprint-details">
+                                      <summary>Fact fingerprint</summary>
+                                      <small className="career-story-fingerprint">Linked fact fingerprint: {fingerprintEntry.fingerprint}</small>
+                                    </details>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  <div className="career-story-fact-tags">
+                                    <StatusChip variant="degraded" icon="warning">FACT NOT CURRENTLY AVAILABLE</StatusChip>
+                                  </div>
+                                  <span className="career-story-provenance-meta">
+                                    {factId} is missing from approved career facts. Its story text is not established as true.
+                                  </span>
+                                </>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : (
+                      <p className="career-story-provenance-meta">No approved career facts are linked to this revision.</p>
+                    )}
+                  </div>
+
+                  <p className="career-story-meta-row">
+                    <strong>Allowed uses:</strong> {revision.allowedUses.length ? revision.allowedUses.map(use => CAREER_STORY_ALLOWED_USES.find(option => option.value === use)?.label || 'Unknown use').join(', ') : 'None selected'}
+                  </p>
+                  {revision.provenance?.length ? (
+                    <p className="career-story-meta-row">
+                      <strong>Story provenance references:</strong> {revision.provenance.join('; ')}
+                    </p>
+                  ) : null}
+
+                  <div className="career-story-review-bar">
+                    {!revision.reviewedAt ? (
+                      <label className="career-story-review-confirm">
+                        <input
+                          type="checkbox"
+                          aria-label={`I reviewed Revision ${revision.revision} and confirm it is accurate`}
+                          checked={reviewConfirmations[revision.revisionId] || false}
+                          onChange={event => setReviewConfirmations(previous => ({ ...previous, [revision.revisionId]: event.target.checked }))}
+                        />
+                        <span>I reviewed this exact revision and confirm it is accurate.</span>
+                      </label>
+                    ) : (
+                      <span className="career-story-provenance-meta">Reviewed <time>{revision.reviewedAt}</time></span>
+                    )}
+                    <div className="career-story-review-actions">
+                      {!revision.reviewedAt && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          loading={reviewingRevisionId === revision.revisionId}
+                          disabled={!reviewConfirmations[revision.revisionId] || reviewingRevisionId === revision.revisionId}
+                          onClick={() => void reviewRevision(selectedStory, revision)}
+                        >
+                          {reviewingRevisionId === revision.revisionId ? 'Reviewing revision…' : 'Review this revision'}
+                        </Button>
+                      )}
+                      <Button type="button" variant="quiet" onClick={() => startRevision(selectedStory, revision)}>
+                        Edit Revision {revision.revision} as new revision
+                      </Button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        </LedgerSection>
+      )}
+    </section>
+  );
 }
