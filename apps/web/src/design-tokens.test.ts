@@ -66,6 +66,26 @@ describe('Career Ledger design tokens', () => {
     expect(css).toContain('.ui-button-quiet:active:not(:disabled),button.quiet:active:not(:disabled)');
     expect(css).toContain('.ui-button.ui-button-quiet:disabled,button.quiet:disabled');
   });
+  it('gives primary, secondary and danger buttons their own hover and pressed states',()=>{
+    // button:hover (0,1,1) outranks a single class, so each variant needs a :not(:disabled) state rule.
+    expect(css).toContain('.ui-button-primary:hover:not(:disabled),.ui-button-primary:active:not(:disabled){background:var(--color-primary-hover);border-color:var(--color-primary-hover);color:var(--color-primary-text)}');
+    expect(css).toContain('.ui-button-secondary:active:not(:disabled){background:var(--color-active)}');
+    expect(css).toContain('.ui-button-danger:hover:not(:disabled),.ui-button-danger:active:not(:disabled){background:var(--color-danger);border-color:var(--color-danger);color:var(--color-danger-bg)}');
+  });
+  it('lets disabled and invalid states outrank the base control rule',()=>{
+    // The base control selector has four :not() classes; state rules must match it to win the cascade.
+    const base='input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])';
+    expect(css).toContain(`${base}:disabled,select:disabled,textarea:disabled {`);
+    expect(css).toContain(`${base}[aria-invalid="true"],select[aria-invalid="true"],textarea[aria-invalid="true"] { border-color:var(--color-error-border); }`);
+    expect(css).toContain('.field{align-content:start}');
+  });
+  it('keeps selected record cells aligned and grade steps distinguishable',()=>{
+    expect(css).toContain('.record-table .record-row{padding-left:36px}');
+    expect(css).toContain('.record-table .record-row:not(.record-header){position:relative}');
+    expect(css).toContain('.record-table .record-row-marker{position:absolute;top:50%;left:12px;transform:translateY(-50%)}');
+    expect(css).toContain('.grade-meter i{box-sizing:border-box;width:5px;border:1px solid var(--color-border-control);background:transparent}');
+    expect(css).toContain('.grade-meter i.is-filled{border-color:var(--color-accent);background:var(--color-accent)}');
+  });
   for (const theme of ['light', 'dark'] as const) {
     const block = themeBlock(theme);
     it(`${theme} defines the complete semantic palette`, () => {
@@ -93,6 +113,7 @@ describe('Career Ledger design tokens', () => {
         ['color-selection-text','color-selection',4.5],['color-rail-muted','color-rail',4.5],['color-rail-text','color-rail-selected',4.5],
         ['color-link','color-surface',4.5],['color-disabled-text','color-disabled',4.5],['color-accent','color-selection',3],
         ['color-focus','color-surface',3],['color-border-control','color-bg',3],['color-error-border','color-surface',3],
+        ['color-primary-text','color-primary-hover',4.5],['color-border-control','color-surface',3],['color-accent','color-surface',3],['color-danger-bg','color-danger',4.5],['color-text','color-hover',4.5],['color-text','color-active',4.5],
       ];
       for (const [fg,bg,minimum] of pairs) expect(contrast(color(block,fg),color(block,bg)),`${fg} on ${bg}`).toBeGreaterThanOrEqual(minimum);
     });

@@ -136,8 +136,8 @@ button:focus-visible,.button-link:focus-visible,a:focus-visible,input:focus-visi
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),select { width:100%; min-height:var(--height-control); border:1px solid var(--color-border-control); border-radius:var(--radius-control); background:var(--color-surface); color:var(--color-text); padding:8px 12px; font-size:var(--type-sm); }
 textarea { width:100%; min-height:75px; border:1px solid var(--color-border-control); border-radius:var(--radius-control); background:var(--color-surface); color:var(--color-text); padding:8px 12px; font-size:var(--type-sm); resize:vertical; }
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])::placeholder,textarea::placeholder { color:var(--color-muted); opacity:1; }
-input:not([type="checkbox"]):not([type="radio"]):disabled,select:disabled,textarea:disabled { background:var(--color-disabled); color:var(--color-disabled-text); border-color:var(--color-disabled-border); opacity:1; }
-input:not([type="checkbox"]):not([type="radio"])[aria-invalid="true"],select[aria-invalid="true"],textarea[aria-invalid="true"] { border-color:var(--color-error-border); }
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):disabled,select:disabled,textarea:disabled { background:var(--color-disabled); color:var(--color-disabled-text); border-color:var(--color-disabled-border); opacity:1; }
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])[aria-invalid="true"],select[aria-invalid="true"],textarea[aria-invalid="true"] { border-color:var(--color-error-border); }
 input[type="checkbox"],input[type="radio"] { appearance:auto; width:17px; height:17px; min-width:0; min-height:0; padding:0; border:revert; border-radius:revert; background:revert; color:revert; }
 label { color:var(--color-text); font-size:var(--type-sm); font-weight:var(--weight-label); }
 h1,h2,h3,h4 { color:var(--color-text); line-height:var(--line-heading); font-weight:var(--weight-title); }
@@ -314,3 +314,17 @@ pre { font-size:var(--type-xs); }
 .skip-link{position:absolute;z-index:var(--z-toast);top:8px;left:8px;padding:10px 14px;border-radius:var(--radius-control);background:var(--color-surface);color:var(--color-link);font-weight:var(--weight-label);transform:translateY(-200%)}
 .skip-link:focus-visible{transform:none}
 main:focus{outline:none}
+/* Design-system completion (#1808): every Button variant keeps its own hover and pressed colours, because the base button:hover rule outranks a single class. */
+.ui-button-primary:hover:not(:disabled),.ui-button-primary:active:not(:disabled){background:var(--color-primary-hover);border-color:var(--color-primary-hover);color:var(--color-primary-text)}
+.ui-button-secondary:active:not(:disabled){background:var(--color-active)}
+.ui-button-danger:hover:not(:disabled),.ui-button-danger:active:not(:disabled){background:var(--color-danger);border-color:var(--color-danger);color:var(--color-danger-bg)}
+/* Record tables reserve a marker gutter so a selected row's cells stay aligned with the column headers. */
+.record-table .record-row{padding-left:36px}
+.record-table .record-row:not(.record-header){position:relative}
+.record-table .record-row-marker{position:absolute;top:50%;left:12px;transform:translateY(-50%)}
+@media(max-width:780px){.record-table .record-row-marker{top:var(--space-4);transform:none}}
+/* Grade meter: empty steps are hollow so filled and empty stay distinct in both themes. */
+.grade-meter i{box-sizing:border-box;width:5px;border:1px solid var(--color-border-control);background:transparent}
+.grade-meter i.is-filled{border-color:var(--color-accent);background:var(--color-accent)}
+/* Field keeps its control at the control height when a neighbouring field in the same row has a hint or an error. */
+.field{align-content:start}

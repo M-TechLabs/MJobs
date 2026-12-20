@@ -20,7 +20,7 @@ describe('shared Career Ledger primitives',()=>{
    const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
    act(()=>root.render(<><EmptyState title="No jobs yet" reason="Choose a source to collect local results."/><SkeletonRows count={2}/><RecordTable label="Jobs"><RecordRow selected><RecordCell>Example role</RecordCell><RecordCell>Python, SQL</RecordCell></RecordRow></RecordTable><SafetyCallout>Manual review only. External submission is off.</SafetyCallout><Button variant="quiet">Quiet action</Button></>));
    expect(within(host).getByRole('heading',{name:'No jobs yet'})).toBeTruthy();expect(within(host).getByRole('status',{name:'Loading records'})).toBeTruthy();expect(host.querySelector('.record-row.is-selected')).toBeTruthy();expect(within(host).getByText(/Manual review only/)).toBeTruthy();
-   const table=within(host).getByRole('table',{name:'Jobs'});expect(within(table).getAllByRole('row')).toHaveLength(1);expect(within(table).getAllByRole('cell')).toHaveLength(2);expect(within(table).getByRole('row').getAttribute('aria-selected')).toBe('true');expect(within(host).getByRole('button',{name:'Quiet action'}).className).toContain('ui-button-quiet');
+   const table=within(host).getByRole('table',{name:'Jobs'});expect(within(table).getAllByRole('row')).toHaveLength(1);expect(within(table).getAllByRole('cell')).toHaveLength(2);expect(within(table).getByRole('row').getAttribute('aria-selected')).toBeNull();expect(within(table).getByRole('row').getAttribute('aria-current')).toBe('true');expect(within(host).getByRole('button',{name:'Quiet action'}).className).toContain('ui-button-quiet');
    act(()=>root.unmount());host.remove();
  });
 
