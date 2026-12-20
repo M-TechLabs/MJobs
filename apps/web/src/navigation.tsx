@@ -1,5 +1,7 @@
 import React from 'react';
 import { AutomationGlobalSwitches } from './automation-global-switches';
+import { Icon, type IconName } from './icons';
+import { Dialog } from './ui/components';
 
 export type Tab = 'Dashboard'|'Jobs'|'Saved Searches'|'Companies'|'Applications'|'Review Queue'|'Documents'|'Automation'|'Sources'|'Analytics'|'Settings'|'Diagnostics'|'Pipeline'|'Profile'|'Career Stories'|'Contacts'|'Learning'|'AI Settings'|'Activity';
 
@@ -235,6 +237,7 @@ type MainNavigationProps = {
   jobsCount: number;
   applicationsCount: number;
   reviewQueueCount: number;
+  servicesStatus?: string;
   onNavigate: (tab: Tab, anchor?: string) => void;
 };
 
@@ -243,38 +246,60 @@ export function MainNavigation({
   jobsCount,
   applicationsCount,
   reviewQueueCount,
+  servicesStatus='checking',
   onNavigate,
 }: MainNavigationProps) {
   const workspaceTools = React.useRef<HTMLDetailsElement>(null);
+  const [moreOpen,setMoreOpen]=React.useState(false);
+  const moreButton=React.useRef<HTMLButtonElement>(null);
+  const [mobile,setMobile]=React.useState(()=>typeof window!=='undefined'&&window.innerWidth<=780);
+  React.useEffect(()=>{const update=()=>setMobile(window.innerWidth<=780);window.addEventListener('resize',update);return()=>window.removeEventListener('resize',update);},[]);
   React.useEffect(() => {
     // Reopen for a newly selected destination, but leave manual collapse alone
     // on unrelated rerenders (including profile or count refreshes).
     if (WORKSPACE_TABS.includes(tab) && workspaceTools.current) workspaceTools.current.open = true;
   }, [tab]);
+  const icons:Record<Tab,IconName>={'Dashboard':'dashboard','Jobs':'jobs','Saved Searches':'saved','Companies':'companies','Applications':'applications','Review Queue':'review','Documents':'documents','Automation':'automation','Sources':'sources','Analytics':'analytics','Settings':'settings','Diagnostics':'diagnostics','Pipeline':'pipeline','Profile':'profile','Career Stories':'stories','Contacts':'contacts','Learning':'learning','AI Settings':'ai','Activity':'activity'};
+  const descriptions:Record<Tab,string>={'Dashboard':'Daily overview','Jobs':'Browse and save roles','Saved Searches':'Opens Jobs saved-search view','Companies':'Company sources','Applications':'Track applications','Review Queue':'Items needing review','Documents':'Resume and work files','Automation':'Schedules and controls','Sources':'Discovery sources','Analytics':'Activity and outcomes','Settings':'Workspace preferences','Diagnostics':'Failures and recovery','Pipeline':'Opportunity stages','Profile':'Career facts and preferences','Career Stories':'Reusable experience stories','Contacts':'Professional network','Learning':'Skill and match insights','AI Settings':'Models and task controls','Activity':'Recent workspace events'};
+  const countFor=(item:Tab)=>item==='Jobs'?jobsCount:item==='Applications'?applicationsCount:item==='Review Queue'?reviewQueueCount:0;
   const renderTab = (item: Tab) => <button
     key={item}
+    type="button"
     data-navigation-destination={navigationSurface(item)}
     data-navigation-anchor={navigationAnchor(item)}
     aria-current={tab===item?'page':undefined}
+    aria-label={countFor(item)>0?`${item} ${countFor(item)}`:item}
     onClick={()=>onNavigate(item, navigationAnchor(item))}
   >
-    {item}
-    <span>{item==='Jobs'?jobsCount:item==='Applications'?applicationsCount:item==='Review Queue'?reviewQueueCount:''}</span>
+    <Icon name={icons[item]}/><span className="nav-label">{item}</span>
+    {countFor(item)>0&&<span className="nav-badge count-badge" aria-hidden="true">{countFor(item)}</span>}
   </button>;
 
-  return <aside className="sidebar">
-    <a className="brand" href="/">M<span>Jobs</span><small>YOUR LOCAL WORKSPACE</small></a>
+  const currentInMore=!['Dashboard','Jobs','Applications','Review Queue'].includes(tab);
+  const moreTabs:Tab[]=[...MAIN_TABS,...WORKSPACE_TABS].filter(item=>!['Dashboard','Jobs','Applications','Review Queue'].includes(item));
+  const selectDestination=(item:Tab)=>{setMoreOpen(false);onNavigate(item,navigationAnchor(item));};
+  return <>
+  {!mobile&&<aside className="sidebar">
+    <a className="brand" href="/">M<span>Jobs</span><small>Career ledger</small></a>
+    <div className="workspace-name"><span>Local workspace</span><Icon name="chevron" size={15}/></div>
+    <h2 className="nav-group-label">Daily work</h2>
     <nav aria-label="Main navigation">
       {MAIN_TABS.map(renderTab)}
     </nav>
     <details ref={workspaceTools} className="workspace-tools">
-      <summary>Workspace tools</summary>
-      <nav aria-label="Workspace tools">{WORKSPACE_TABS.map(renderTab)}</nav>
+      <summary>Workspace tools</summary><nav aria-label="Workspace tools">{WORKSPACE_TABS.map(renderTab)}</nav>
     </details>
     <div className="side-note">
-      <strong>Built around your facts.</strong>
-      <p>Discover opportunities, prepare truthful documents, and keep a clear record.</p>
-      <span className="status">External submission OFF</span>
+      <span className={`status ${servicesStatus==='ready'?'good':'warn'}`} role="status"><Icon name="service" size={14}/> {servicesStatus==='ready'?'Local services ready':servicesStatus==='degraded'?'Local services degraded':servicesStatus==='unavailable'?'Local services unavailable':'Local services checking'}</span>
+      <p>Manual review only<br/>External submission OFF</p>
     </div>
-  </aside>;
+  </aside>}
+  {mobile&&<nav className="mobile-bottom-nav" aria-label="Daily work">
+    {(['Dashboard','Jobs','Applications','Review Queue'] as Tab[]).map(renderTab)}
+    <button ref={moreButton} type="button" aria-label={currentInMore?`More · ${tab}`:'More pages'} aria-expanded={moreOpen} aria-current={currentInMore?'page':undefined} onClick={()=>setMoreOpen(true)}><Icon name="more"/><span className="nav-label">{currentInMore?`More · ${tab}`:'More'}</span></button>
+  </nav>}
+  {mobile&&<Dialog open={moreOpen} title="More pages" onClose={()=>{setMoreOpen(false);moreButton.current?.focus();}}>
+    <div className="more-sheet-list">{[['Daily work',['Dashboard','Jobs','Saved Searches','Companies','Applications','Review Queue'] as Tab[]],['Workspace',['Documents','Automation','Sources','Analytics','Settings','Diagnostics','Pipeline','Profile','Career Stories','Contacts','Learning','AI Settings','Activity'] as Tab[]]].map(([group,items])=><section key={group as string}><h3>{group as string}</h3>{(items as Tab[]).map(item=><button type="button" key={item} className="more-sheet-item" data-navigation-destination={navigationSurface(item)} data-navigation-anchor={navigationAnchor(item)} aria-current={tab===item?'page':undefined} onClick={()=>selectDestination(item)}><Icon name={icons[item]}/><span><strong>{item}</strong><small>{descriptions[item]}</small></span>{tab===item&&<span className="current-marker">Current page</span>}</button>)}</section>)}</div>
+  </Dialog>}
+  </>;
 }

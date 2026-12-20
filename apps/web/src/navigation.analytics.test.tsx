@@ -12,6 +12,7 @@ describe('source attribution analytics navigation', () => {
       onNavigate={vi.fn()}
     />);
 
-    expect(html).toContain('>Analytics<span></span></button>');
+    expect(html).toContain('aria-label="Analytics"');
+    expect(html).toContain('data-navigation-destination="Analytics"');
   });
 });
