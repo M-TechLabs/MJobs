@@ -170,6 +170,103 @@ class BrowserProfilePrivacyTests(unittest.TestCase):
                     (profile / "Default" / "Network" / f"Cookies{suffix}").write_bytes(b"")
                 self.assertEqual(browser_profile_path(root), profile)
 
+    def test_chromium_subprofile_names_use_a_closed_pattern(self):
+        from services.applications.browser_profiles import _chromium_profile_names
+
+        root = self.application("subprofile-names")
+        profile = root / "browser-profile"
+        profile.mkdir()
+        for name in ("Default", "Profile 1", "profile 12", "Guest Profile",
+                     "System Profile", "Profile 0", "Profile 01", "Profile X",
+                     "Profile 1 copy", "Extensions", "Local State"):
+            (profile / name).mkdir()
+        self.assertEqual(
+            _chromium_profile_names(profile),
+            ("Default", "Guest Profile", "Profile 1", "profile 12", "System Profile"))
+        self.assertEqual(_chromium_profile_names(root / "missing"), ("Default",))
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
+    def test_windows_existing_chromium_subprofiles_are_admitted_when_private(self):
+        from services.documents.private_storage import create_private_directory
+
+        root = self.application("windows-subprofile-private")
+        profile = browser_profile_path(root, initialize=True)
+        for name in ("Profile 1", "Guest Profile"):
+            create_private_directory(profile / name)
+            create_private_directory(profile / name / "Network")
+            (profile / name / "Network" / "Cookies").write_bytes(b"")
+            (profile / name / "Cookies-journal").write_bytes(b"")
+        # An unrelated sibling that is not a Chromium profile name is not opened.
+        (profile / "Unrelated").mkdir()
+        self.assertEqual(browser_profile_path(root), profile)
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
+    def test_windows_broad_chromium_subprofile_directories_are_refused_without_repair(self):
+        from services.documents.private_storage import create_private_directory
+        from tests.integration.private_storage_fixture import _create_windows_directory
+
+        for layout in (("Profile 2",), ("Profile 2", "Network")):
+            with self.subTest(layout=layout):
+                root = self.application("windows-subprofile-dir-" + "-".join(
+                    part.replace(" ", "") for part in layout).lower())
+                profile = browser_profile_path(root, initialize=True)
+                directory = profile
+                for index, component in enumerate(layout):
+                    directory = directory / component
+                    if index == len(layout) - 1:
+                        _create_windows_directory(str(directory), broad_users_read=True)
+                    else:
+                        create_private_directory(directory)
+                marker = directory / "synthetic-marker"
+                marker.write_bytes(b"fixture-only")
+                for initialize in (False, True):
+                    with self.assertRaisesRegex(ValueError, "^BROWSER_PROFILE_UNSAFE$"):
+                        browser_profile_path(root, initialize=initialize)
+                self.assertEqual(marker.read_bytes(), b"fixture-only")
+
+    @unittest.skipUnless(os.name == "nt", "Windows cookie-file ACL admission")
+    def test_windows_broad_chromium_subprofile_cookie_files_are_refused_without_repair(self):
+        from services.documents.private_storage import create_private_directory
+        from tests.unit.test_manual_auth_path_security import _create_broad_synthetic_cookie
+
+        layouts = (("Profile 3", "Network", "Cookies"), ("Profile 3", "Cookies"),
+                   ("Profile 3", "Network", "Cookies-wal"))
+        for layout in layouts:
+            with self.subTest(layout=layout):
+                root = self.application("windows-subprofile-cookie-" + "-".join(
+                    part.replace(" ", "") for part in layout).lower())
+                profile = browser_profile_path(root, initialize=True)
+                directory = profile
+                for component in layout[:-1]:
+                    directory = directory / component
+                    create_private_directory(directory)
+                cookie = directory / layout[-1]
+                _create_broad_synthetic_cookie(cookie)
+                self.assertEqual(cookie.stat().st_size, 0)
+                for initialize in (False, True):
+                    with self.assertRaisesRegex(ValueError, "^BROWSER_PROFILE_UNSAFE$"):
+                        browser_profile_path(root, initialize=initialize)
+                self.assertEqual(cookie.stat().st_size, 0)
+
+    @unittest.skipUnless(os.name == "nt", "Windows cookie-path reparse admission")
+    def test_windows_chromium_subprofile_junction_is_refused(self):
+        import _winapi
+
+        from services.documents.private_storage import create_private_directory
+
+        root = self.application("windows-subprofile-junction")
+        profile = browser_profile_path(root, initialize=True)
+        outside = self.root / "synthetic-outside-subprofile"
+        create_private_directory(outside)
+        (outside / "Cookies").write_bytes(b"")
+        junction = profile / "Profile 4"
+        _winapi.CreateJunction(str(outside), str(junction))
+        self.addCleanup(junction.rmdir)
+        for initialize in (False, True):
+            with self.assertRaisesRegex(ValueError, "^BROWSER_PROFILE_UNSAFE$"):
+                browser_profile_path(root, initialize=initialize)
+        self.assertEqual((outside / "Cookies").read_bytes(), b"")
+
     @unittest.skipUnless(os.name == "nt", "Windows file-handle confinement")
     def test_windows_cookie_file_handle_must_stay_under_the_admitted_profile(self):
         from services.documents.private_storage import (
