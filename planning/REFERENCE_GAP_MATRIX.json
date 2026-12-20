@@ -1193,5 +1193,19 @@
         "User-approved commercial inspiration: Jobscan / LoopCV / Huntr / Simplify / Careerflow / Teal / Rezi / AIApply / Sonara; no product-specific implementation claims or copied material."
       ]
     }
+  },
+  "classification_overrides": {
+    "MJ-REF-025": {
+      "owner_area": "operations_ux_ci",
+      "priority": "P3"
+    },
+    "MJ-REF-033": {
+      "owner_area": "test_harness",
+      "priority": "P3"
+    },
+    "MJ-REF-042": {
+      "owner_area": "orchestration_data_security",
+      "priority": "P3"
+    }
   }
 }

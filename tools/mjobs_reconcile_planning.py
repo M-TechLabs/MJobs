@@ -44,6 +44,9 @@ def compile_index() -> dict:
     issue_map = load("GITHUB_ISSUE_MAP.json")
     reference = load("REFERENCE_GAP_MATRIX.json")
     ref_issue_map = load("REFERENCE_GAP_ISSUE_MAP.json")
+    classification_overrides = reference.get("classification_overrides", {})
+    if not isinstance(classification_overrides, dict):
+        raise ValueError("Reference classification overrides must be an object")
     seed_ids = _unique_ids([seed["id"] for seed in seeds], "seed requirement")
     matrix_ids = _unique_ids([entry["requirement_id"] for entry in matrix["requirements"]],
                              "capability requirement")
@@ -61,6 +64,15 @@ def compile_index() -> dict:
             or reference.get("reference_gap_count") != 59
             or reference.get("original_catalogue_count") != 366):
         raise ValueError("Reference catalogue/map/result coverage mismatch")
+    if set(classification_overrides) - expected_reference:
+        raise ValueError("Unknown reference classification override")
+    for identifier, override in classification_overrides.items():
+        if (not isinstance(override, dict)
+                or set(override) != {"owner_area", "priority"}
+                or not isinstance(override.get("owner_area"), str)
+                or not override["owner_area"].strip()
+                or override.get("priority") not in {"P3", "P4", "P5"}):
+            raise ValueError(f"Invalid reference classification override: {identifier}")
     for identifier, entry in {**by_id, **reference["result_by_id"]}.items():
         _validate_result(identifier, entry)
     for identifier, number in {**issue_map["issues"], **ref_issue_map["issues"]}.items():
@@ -87,14 +99,17 @@ def compile_index() -> dict:
         meta[rid] = {"priority": priority, "area": area, "category": category}
     for rid in reference["canonical_ids"]:
         feature = reference.get("commercial_features", {}).get(rid, {})
+        override = classification_overrides.get(rid, {})
+        priority = override.get("priority", feature.get("priority", "P3"))
+        area = override.get("owner_area", feature.get("owner_area", "untriaged"))
         rows.append({
             "id": rid,
             "issue": ref_issue_map["issues"][rid],
-            "priority": feature.get("priority", "P3"),
-            "area": feature.get("owner_area", "untriaged"),
+            "priority": priority,
+            "area": area,
             "category": "subfeature",
             "status": reference["result_by_id"][rid]["result"],
-            **({"triage_required": True} if not feature.get("priority") else {}),
+            **({"triage_required": True} if not (override or feature.get("priority")) else {}),
         })
 
     rows.sort(key=lambda item: (item["id"].split("-")[1], item["id"]))

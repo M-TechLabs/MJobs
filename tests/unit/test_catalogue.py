@@ -1,6 +1,7 @@
 """Catch lost requirements, invalid dependencies, and ambiguous issue markers."""
 import json
 from pathlib import Path
+import shutil
 import unittest
 
 from tools.verification.catalogue import validate_catalogue, validate_provider_task_matrix
@@ -63,6 +64,22 @@ class CatalogueTests(unittest.TestCase):
 
     def test_real_catalogue_covers_every_requirement(self):
         self.assertEqual(validate_catalogue(ROOT), [])
+
+    def test_reference_classification_overrides_are_validated(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("ISSUE_SEED.jsonl", "PR_QUEUE.json", "CAPABILITY_MATRIX.json",
+                         "REFERENCE_GAP_MATRIX.json", "REFERENCE_GAP_ISSUE_MAP.json"):
+                target = root / "planning" / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / "planning" / name, target)
+            shutil.copytree(ROOT / "docs/spec/areas", root / "docs/spec/areas")
+            matrix_path = root / "planning/REFERENCE_GAP_MATRIX.json"
+            matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
+            matrix["classification_overrides"]["MJ-REF-025"]["owner_area"] = "not-an-area"
+            matrix_path.write_text(json.dumps(matrix), encoding="utf-8")
+            self.assertIn("Invalid reference override area: MJ-REF-025", validate_catalogue(root))
 
     def test_validator_catches_missing_requirement_and_cycle(self):
         import tempfile

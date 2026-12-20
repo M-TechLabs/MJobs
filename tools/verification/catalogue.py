@@ -142,6 +142,24 @@ def validate_catalogue(root: Path) -> list[str]:
             if not isinstance(features, dict):
                 errors.append("Commercial feature records must be an object")
                 features = {}
+            overrides = matrix.get("classification_overrides", {})
+            if not isinstance(overrides, dict):
+                errors.append("Reference classification overrides must be an object")
+                overrides = {}
+            for identifier, override in overrides.items():
+                if identifier not in expected:
+                    errors.append(f"Unknown reference classification override: {identifier}")
+                    continue
+                if (not isinstance(override, dict)
+                        or set(override) != {"owner_area", "priority"}):
+                    errors.append(f"Invalid reference classification override: {identifier}")
+                    continue
+                owner_area = override.get("owner_area")
+                valid_areas = {path.stem for path in (root / "docs/spec/areas").glob("*.md")}
+                if not isinstance(owner_area, str) or owner_area not in valid_areas:
+                    errors.append(f"Invalid reference override area: {identifier}")
+                if override.get("priority") not in {"P3", "P4", "P5"}:
+                    errors.append(f"Invalid reference override priority: {identifier}")
             commercial = {identifier for identifier in expected if int(identifier[-3:]) >= 43}
             area_root = root / "docs/spec/areas"
             for identifier in sorted(commercial):

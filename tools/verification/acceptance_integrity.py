@@ -427,13 +427,16 @@ def build_census(root: Path, snapshot: dict | None = None) -> dict:
     for rid, entry in sorted(canonical.items()):
         seed = seed_by_id.get(rid)
         feature = reference.get("commercial_features", {}).get(rid, {})
+        override = reference.get("classification_overrides", {}).get(rid, {})
         issue = issues.get(issue_map[rid])
         project = projects.get(issue_map[rid])
-        priority = seed["priority"] if seed else feature.get("priority", "P3")
+        priority = seed["priority"] if seed else override.get("priority", feature.get("priority", "P3"))
         row = {"id": rid, "issue": issue_map[rid], "priority": priority,
                "status": entry["result"], "evidence": entry.get("evidence", []),
                "proposed_state": entry["result"], "fresh_acceptance": "NOT_RUN"}
-        row["priority_basis"] = "ISSUE_SEED" if seed else "COMMERCIAL_CONTRACT" if feature.get("priority") else "INFERRED_DEFAULT_REQUIRES_TRIAGE"
+        row["priority_basis"] = ("ISSUE_SEED" if seed else "CLASSIFICATION_OVERRIDE" if override
+                                  else "COMMERCIAL_CONTRACT" if feature.get("priority")
+                                  else "INFERRED_DEFAULT_REQUIRES_TRIAGE")
         row["implementation_lineage"] = {
             "basis": "TEXT_REFERENCE_ONLY_NOT_ACCEPTANCE", "commits": commits.get(rid, []),
             "pulls": pr_lineage(rid, issue_map[rid], snapshot.get("pulls", [])) if snapshot else [],
