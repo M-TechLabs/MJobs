@@ -26,7 +26,8 @@ describe('shared Career Ledger primitives',()=>{
 
  it('restores the safe Capture a job action, supports optional Clear filters, and keeps source navigation available',()=>{
    const host=document.createElement('div');document.body.append(host);const root=createRoot(host);const manage=vi.fn(),capture=vi.fn(),clear=vi.fn();
-   act(()=>root.render(<EmptyState title="No matching jobs yet" reason="Clear filters or capture a role." action={<JobsEmptyActions onManageSources={manage} onCaptureJob={capture} onClearFilters={clear}/>} />));
+   act(()=>root.render(<EmptyState ariaLabel="Empty jobs for Saved" title="No matching jobs yet" reason="Clear filters or capture a role." action={<JobsEmptyActions onManageSources={manage} onCaptureJob={capture} onClearFilters={clear}/>} />));
+   expect(within(host).getByRole('region',{name:'Empty jobs for Saved'})).toBeTruthy();
    fireEvent.click(within(host).getByRole('button',{name:'Clear filters'}));fireEvent.click(within(host).getByRole('button',{name:'Capture a job'}));fireEvent.click(within(host).getByRole('button',{name:'Manage sources'}));
    expect(clear).toHaveBeenCalledOnce();expect(capture).toHaveBeenCalledOnce();expect(manage).toHaveBeenCalledOnce();
    act(()=>root.render(<EmptyState title="Filtered jobs" reason="Adjust filters." action={<JobsEmptyActions showManageSources={false} onManageSources={manage} onCaptureJob={capture}/>} />));

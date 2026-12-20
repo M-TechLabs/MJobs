@@ -1,9 +1,11 @@
-import React from 'react';
+// @vitest-environment jsdom
+import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { getByRole } from '@testing-library/dom';
-import { describe, expect, it } from 'vitest';
-import { JobCard, matchGradeLevel } from './job-card';
+import { fireEvent, getByRole } from '@testing-library/dom';
+import { describe, expect, it, vi } from 'vitest';
+import { JobCard, matchGradeLevel, moveJobsListFocus } from './job-card';
 
 const exampleJob = {
   id: 'job-1',
@@ -31,7 +33,7 @@ const exampleJob = {
 };
 
 describe('Jobs ledger row (JobCard)', () => {
-  it('shows concise ledger columns, one grade meter + score, and only evidence-backed chips', () => {
+  it('shows concise ledger columns, visible salary provenance, one grade meter + score, and evidence-backed chips', () => {
     const html = renderToStaticMarkup(<JobCard
       job={exampleJob}
       applicationStatus="APPLIED"
@@ -45,9 +47,11 @@ describe('Jobs ledger row (JobCard)', () => {
     expect(button.textContent).toContain('Chicago, IL');
     expect(button.textContent).toContain('Remote (US)');
     expect(button.textContent).toContain('USD 120,000–150,000 per year');
+    expect(button.textContent).toContain('Source-reported (not verified)');
+    const payEl = button.querySelector('.job-ledger-pay');
+    expect(payEl?.textContent).toContain('Source-reported (not verified)');
     expect(button.textContent).toContain('Posted 6h ago');
     expect(button.textContent).toContain('91% · Excellent');
-    // Match score appears exactly once (no duplicate score/pill noise).
     expect(button.textContent?.match(/91%/g)).toHaveLength(1);
     expect(button.textContent).not.toContain('EXCELLENT MATCH');
     expect(button.querySelector('[aria-label="Grade level 3 of 3"]')?.querySelectorAll('.is-filled')).toHaveLength(3);
@@ -67,7 +71,23 @@ describe('Jobs ledger row (JobCard)', () => {
     expect(button.querySelector('div,p,h1,h2,h3,h4,h5,h6')).toBeNull();
   });
 
-  it('keeps missing posting, salary, route, and score data explicitly unknown', () => {
+  it('exposes estimated and unspecified salary provenance inside the accessible description', () => {
+    const estimatedHtml = renderToStaticMarkup(<JobCard
+      job={{...exampleJob, salary_source: 'ESTIMATED'}}
+      onActivate={() => undefined}
+    />);
+    const estimatedPay = new JSDOM(estimatedHtml).window.document.querySelector('.job-ledger-pay');
+    expect(estimatedPay?.textContent).toContain('Estimated (not employer-confirmed)');
+
+    const unknownProvHtml = renderToStaticMarkup(<JobCard
+      job={{...exampleJob, salary_source: null}}
+      onActivate={() => undefined}
+    />);
+    const unknownProvPay = new JSDOM(unknownProvHtml).window.document.querySelector('.job-ledger-pay');
+    expect(unknownProvPay?.textContent).toContain('Provenance not specified');
+  });
+
+  it('keeps missing posting, salary, route, and score data explicitly unknown with Not scored meter', () => {
     const html = renderToStaticMarkup(<JobCard
       job={{...exampleJob, salary_min: null, salary_max: null, salary_source: null,
         match_score: null, posting_sources: [], attributes: {reported_posted_at: null}, routes: []}}
@@ -80,11 +100,22 @@ describe('Jobs ledger row (JobCard)', () => {
     expect(button?.textContent).toContain('Not reported');
     expect(button?.textContent).toContain('Posted Unknown');
     expect(button?.textContent).toContain('Unscored');
-    expect(button?.querySelector('[aria-label="Grade level 0 of 3"]')?.querySelectorAll('.is-filled')).toHaveLength(0);
+    expect(button?.querySelector('[aria-label="Not scored"]')?.querySelectorAll('.is-filled')).toHaveLength(0);
+    expect(button?.querySelector('[aria-label="Grade level 0 of 3"]')).toBeNull();
     expect(button?.textContent).toContain('0 sources');
     expect(button?.textContent).not.toContain('Direct employer');
     expect(button?.textContent).not.toContain('Review required');
     expect(button?.textContent).not.toContain('New');
+  });
+
+  it('uses Grade level 0 of 3 for a low numeric score (distinct from unscored)', () => {
+    const html = renderToStaticMarkup(<JobCard
+      job={{...exampleJob, match_score: 25}}
+      onActivate={() => undefined}
+    />);
+    const button = new JSDOM(html).window.document.querySelector('button');
+    expect(button?.querySelector('[aria-label="Grade level 0 of 3"]')).toBeTruthy();
+    expect(button?.querySelector('[aria-label="Not scored"]')).toBeNull();
   });
 
   it('marks selected rows with aria-current and a check marker gutter', () => {
@@ -130,6 +161,98 @@ describe('Jobs ledger row (JobCard)', () => {
     expect(matchGradeLevel(45)).toBe(1);
     expect(matchGradeLevel(72)).toBe(2);
     expect(matchGradeLevel(91)).toBe(3);
+  });
+});
+
+describe('moveJobsListFocus listbox keyboard navigation', () => {
+  it('moves focus across job rows with ArrowDown, ArrowUp, Home, End, clamps at boundaries, and selects via click', () => {
+    const onActivate = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const jobs = [
+      {...exampleJob, id: 'j1', title: 'Alpha Role'},
+      {...exampleJob, id: 'j2', title: 'Beta Role'},
+      {...exampleJob, id: 'j3', title: 'Gamma Role'},
+    ];
+
+    act(() => root.render(
+      <div className="job-list" onKeyDown={moveJobsListFocus}>
+        {jobs.map(job => (
+          <JobCard key={job.id} job={job} onActivate={() => onActivate(job.id)}/>
+        ))}
+      </div>
+    ));
+
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.job-card'));
+    expect(buttons).toHaveLength(3);
+
+    buttons[0].focus();
+    expect(document.activeElement).toBe(buttons[0]);
+
+    // ArrowUp at top clamps to first row.
+    fireEvent.keyDown(buttons[0], { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(buttons[0]);
+
+    // ArrowDown moves 0 -> 1 -> 2.
+    fireEvent.keyDown(buttons[0], { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(buttons[1]);
+    fireEvent.keyDown(buttons[1], { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(buttons[2]);
+
+    // ArrowDown at bottom clamps to last row.
+    fireEvent.keyDown(buttons[2], { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(buttons[2]);
+
+    // Home jumps to first row; End jumps to last row.
+    fireEvent.keyDown(buttons[2], { key: 'Home' });
+    expect(document.activeElement).toBe(buttons[0]);
+    fireEvent.keyDown(buttons[0], { key: 'End' });
+    expect(document.activeElement).toBe(buttons[2]);
+
+    // Modifier keys are ignored.
+    fireEvent.keyDown(buttons[2], { key: 'ArrowUp', ctrlKey: true });
+    expect(document.activeElement).toBe(buttons[2]);
+    fireEvent.keyDown(buttons[2], { key: 'Home', altKey: true });
+    expect(document.activeElement).toBe(buttons[2]);
+    fireEvent.keyDown(buttons[2], { key: 'ArrowUp', shiftKey: true });
+    expect(document.activeElement).toBe(buttons[2]);
+    fireEvent.keyDown(buttons[2], { key: 'ArrowUp', metaKey: true });
+    expect(document.activeElement).toBe(buttons[2]);
+
+    // ArrowUp moves 2 -> 1 and native activation triggers onActivate with that job id.
+    fireEvent.keyDown(buttons[2], { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(buttons[1]);
+    fireEvent.click(buttons[1]);
+    expect(onActivate).toHaveBeenCalledWith('j2');
+
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it('does nothing when focus is not on a job row or when the list is empty', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+
+    act(() => root.render(
+      <div className="job-list" onKeyDown={moveJobsListFocus}>
+        <input type="checkbox" aria-label="Outside row"/>
+        <JobCard job={exampleJob} onActivate={() => undefined}/>
+      </div>
+    ));
+
+    const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    checkbox.focus();
+    fireEvent.keyDown(checkbox, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(checkbox);
+
+    act(() => root.render(<div className="job-list" onKeyDown={moveJobsListFocus}/>));
+    const list = host.querySelector<HTMLDivElement>('.job-list')!;
+    expect(() => fireEvent.keyDown(list, { key: 'ArrowDown' })).not.toThrow();
+
+    act(() => root.unmount());
+    host.remove();
   });
 });
 

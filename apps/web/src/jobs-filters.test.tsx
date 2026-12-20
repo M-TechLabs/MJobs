@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 describe('JobsFiltersBar progressive disclosure', () => {
-  it('keeps advanced filters collapsed on desktop until toggled and shows active counts', () => {
+  it('keeps desktop filters and visibility toggles directly visible by default and allows collapsing', () => {
     stubMatchMedia(false);
     const onClear = vi.fn();
     const host = document.createElement('div');
@@ -38,12 +38,21 @@ describe('JobsFiltersBar progressive disclosure', () => {
       onClearFilters={onClear}
     />));
 
-    const trigger = within(host).getByRole('button', { name: 'Filters (2)' });
-    expect(trigger.getAttribute('aria-expanded')).toBe('false');
-    expect(within(host).queryByLabelText('ATS')).toBeNull();
+    // Default open on desktop so existing controls remain directly reachable.
+    const hideTrigger = within(host).getByRole('button', { name: 'Hide filters (2)' });
+    expect(hideTrigger.getAttribute('aria-expanded')).toBe('true');
+    expect(within(host).getByLabelText('ATS')).toBeTruthy();
+    expect(within(host).getByLabelText('Show hidden')).toBeTruthy();
 
-    act(() => { fireEvent.click(trigger); });
-    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    // Collapsing hides advanced filters while keeping visibility toggles accessible.
+    act(() => { fireEvent.click(hideTrigger); });
+    const openTrigger = within(host).getByRole('button', { name: 'Filters (2)' });
+    expect(openTrigger.getAttribute('aria-expanded')).toBe('false');
+    expect(within(host).queryByLabelText('ATS')).toBeNull();
+    expect(within(host).getByLabelText('Show hidden')).toBeTruthy();
+
+    // Re-expanding restores advanced filters.
+    act(() => { fireEvent.click(openTrigger); });
     expect(within(host).getByLabelText('ATS')).toBeTruthy();
 
     act(() => { fireEvent.click(within(host).getByRole('button', { name: 'Clear filters' })); });
@@ -53,7 +62,7 @@ describe('JobsFiltersBar progressive disclosure', () => {
     host.remove();
   });
 
-  it('uses one Filters (n) dialog trigger on mobile and returns focus when closed', () => {
+  it('uses one Filters (n) dialog trigger on mobile, supports Clear/Show results, and returns focus on Escape', () => {
     stubMatchMedia(true);
     const onClear = vi.fn();
     const host = document.createElement('div');
@@ -80,8 +89,17 @@ describe('JobsFiltersBar progressive disclosure', () => {
     const dialog = within(host).getByRole('dialog', { name: 'Filters' });
     expect(within(dialog).getByLabelText('Saved search')).toBeTruthy();
     expect(within(dialog).getByLabelText('ATS')).toBeTruthy();
+    expect(within(dialog).getByLabelText('Show hidden')).toBeTruthy();
+
+    act(() => { fireEvent.click(within(dialog).getByRole('button', { name: 'Clear filters' })); });
+    expect(onClear).toHaveBeenCalledOnce();
 
     act(() => { fireEvent.keyDown(dialog, { key: 'Escape' }); });
+    expect(document.activeElement).toBe(trigger);
+
+    act(() => { fireEvent.click(trigger); });
+    const reopened = within(host).getByRole('dialog', { name: 'Filters' });
+    act(() => { fireEvent.click(within(reopened).getByRole('button', { name: 'Show results' })); });
     expect(document.activeElement).toBe(trigger);
 
     act(() => root.unmount());

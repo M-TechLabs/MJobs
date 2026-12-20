@@ -124,12 +124,36 @@ export function matchGradeLevel(score: number | null | undefined): 0 | 1 | 2 | 3
   return 0;
 }
 
-function formatCompactSalary(job: JobCardData): {text: string; title?: string; missing: boolean} {
+export function moveJobsListFocus(event: React.KeyboardEvent<HTMLElement>): boolean {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return false;
+  const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.job-card'));
+  if (!rows.length) return false;
+  const currentIndex = rows.findIndex(row => row === event.currentTarget.ownerDocument.activeElement);
+  if (currentIndex < 0) return false;
+  let nextIndex = currentIndex;
+  if (event.key === 'ArrowDown') nextIndex = Math.min(rows.length - 1, currentIndex + 1);
+  else if (event.key === 'ArrowUp') nextIndex = Math.max(0, currentIndex - 1);
+  else if (event.key === 'Home') nextIndex = 0;
+  else if (event.key === 'End') nextIndex = rows.length - 1;
+  if (nextIndex === currentIndex) return false;
+  event.preventDefault();
+  rows[nextIndex].focus();
+  return true;
+}
+
+function formatCompactSalary(job: JobCardData): {text: string; provenance?: string; title?: string; missing: boolean} {
   const full = formatJobSalarySummary(job);
   if (!full) return {text: 'Not reported', missing: true};
   const colon = full.indexOf(':');
-  const concise = colon >= 0 ? full.slice(colon + 1).trim() : full;
-  return {text: concise, title: full, missing: false};
+  if (colon < 0) return {text: full, title: full, missing: false};
+  const rawProvenance = full.slice(0, colon).trim().toLowerCase();
+  const provenance = rawProvenance.includes('estimated')
+    ? 'Estimated (not employer-confirmed)'
+    : rawProvenance.includes('source-reported')
+      ? 'Source-reported (not verified)'
+      : 'Provenance not specified';
+  return {text: full.slice(colon + 1).trim(), provenance, title: full, missing: false};
 }
 
 export function JobCard({
@@ -201,11 +225,11 @@ export function JobCard({
       <span className="job-card-title" id={titleId}>{job.title}</span>
       <span className="job-ledger-location muted">{locationText}</span>
       {chips.length > 0 && <span className="job-ledger-chips">
-        {chips.map(chip => <span className={`job-ledger-chip is-${chip.tone}`} key={chip.text}>{chip.text}</span>)}
+        {chips.map((chip, index) => <span className={`job-ledger-chip is-${chip.tone}`} key={`${chip.tone}-${chip.text}-${index}`}>{chip.text}</span>)}
       </span>}
     </span>
     <span className="job-ledger-cell job-ledger-grade" id={gradeId}>
-      <span className="grade-meter" role="img" aria-label={`Grade level ${gradeLevel} of 3`}>
+      <span className="grade-meter" role="img" aria-label={validScore ? `Grade level ${gradeLevel} of 3` : 'Not scored'}>
         {[1, 2, 3].map(level => <i key={level} className={level <= gradeLevel ? 'is-filled' : undefined}/>)}
       </span>
       <span className={`score num${validScore ? '' : ' is-unscored'}`}>{score}</span>
@@ -213,6 +237,7 @@ export function JobCard({
     <span className={`job-ledger-cell job-ledger-pay num${salary.missing ? ' is-missing' : ''}`} id={payId} title={salary.title}>
       <span className="job-ledger-mobile-label">Pay</span>
       <span>{salary.text}</span>
+      {salary.provenance && <span className="job-ledger-pay-provenance muted">{salary.provenance}</span>}
     </span>
     <span className="job-ledger-cell job-ledger-source" id={metaId}>
       <span className="job-ledger-source-line">{sourceLine}</span>

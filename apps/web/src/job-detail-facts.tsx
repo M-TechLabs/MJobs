@@ -68,6 +68,9 @@ export function JobDetailFacts({ job }: { job: JobDetailFactsData }) {
   const unshownRequired = required.filter(skill => !skillSet.has(skill));
   const unshownPreferred = preferred.filter(skill => !skillSet.has(skill));
   const unshownNice = niceToHave.filter(skill => !skillSet.has(skill));
+  const hasStructuredRequirements = required.length > 0 || preferred.length > 0 || niceToHave.length > 0
+    || experience.length > 0 || !!educationRequirement || certifications.length > 0 || clearanceIsKnown
+    || authorizationStatements.some(statement => !!statement.raw) || authorizationFlags.length > 0;
   const hasAdditionalRequirements = experience.length > 0 || !!educationRequirement || certifications.length > 0
     || clearanceIsKnown || authorizationStatements.some(statement => !!statement.raw)
     || authorizationFlagsWithoutStatements.length > 0
@@ -77,7 +80,7 @@ export function JobDetailFacts({ job }: { job: JobDetailFactsData }) {
   return <div className="job-detail-facts">
     <section className="job-detail-section" aria-label="Job requirements">
       <h3>Skills and requirements</h3>
-      <div className="job-detail-subgroup" aria-label="Job skills">
+      <section className="job-detail-subgroup" aria-label="Job skills">
         {skills.length ? <ul className="job-detail-skill-list">{skills.map((skill, index) => {
           const strength = required.includes(skill) ? 'Required'
             : preferred.includes(skill) ? 'Preferred'
@@ -86,7 +89,7 @@ export function JobDetailFacts({ job }: { job: JobDetailFactsData }) {
             <strong>{skill}</strong> — <span className="muted">{strength}</span>
           </li>;
         })}</ul> : <p className="muted">No skills were extracted from the saved job data.</p>}
-      </div>
+      </section>
       {hasAdditionalRequirements ? <ul className="job-detail-requirement-list">
         {experience.map((item, index) => item.raw
           ? <li key={`experience-${index}`}>{item.raw}{item.requirement_strength
@@ -104,7 +107,7 @@ export function JobDetailFacts({ job }: { job: JobDetailFactsData }) {
         {unshownRequired.map((skill, index) => <li key={`required-${index}`}>{skill} — Required</li>)}
         {unshownPreferred.map((skill, index) => <li key={`preferred-${index}`}>{skill} — Preferred</li>)}
         {unshownNice.map((skill, index) => <li key={`nice-${index}`}>{skill} — Nice to have</li>)}
-      </ul> : <p className="muted">No structured requirements were extracted from the saved job data.</p>}
+      </ul> : !hasStructuredRequirements ? <p className="muted">No structured requirements were extracted from the saved job data.</p> : null}
     </section>
 
     <section className="job-detail-section" aria-label="Remote restrictions">

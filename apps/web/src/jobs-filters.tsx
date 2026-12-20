@@ -24,11 +24,11 @@ function useIsMobileViewport(breakpoint = 780): boolean {
 }
 
 export type JobsFiltersBarProps = {
-  /** Number of active advanced (collapsed) filters for desktop badge. */
+  /** Number of active advanced filters for desktop badge. */
   advancedCount: number;
   /** Number of all active filters (including primary controls) for mobile badge & Clear action. */
   totalActiveCount: number;
-  /** Optional control slots for the compact primary row. */
+  /** Primary control slots. */
   savedSearchControl: React.ReactNode;
   searchControl: React.ReactNode;
   remoteControl: React.ReactNode;
@@ -37,7 +37,7 @@ export type JobsFiltersBarProps = {
   advancedFilters: React.ReactNode;
   /** Visibility toggles (show dismissed, show blacklisted). */
   visibilityControls: React.ReactNode;
-  /** Reset all filters to defaults. */
+  /** Reset all filters, saved search selection, and sort to defaults. */
   onClearFilters: () => void;
 };
 
@@ -53,7 +53,9 @@ export function JobsFiltersBar({
   onClearFilters,
 }: JobsFiltersBarProps) {
   const isMobile = useIsMobileViewport(780);
-  const [desktopOpen, setDesktopOpen] = useState(false);
+  // Keep desktop filters expanded by default so all controls remain directly accessible;
+  // mobile keeps a single "Filters (n)" bottom-sheet Dialog trigger.
+  const [desktopOpen, setDesktopOpen] = useState(true);
   const [sheetOpen, setSheetOpen] = useState(false);
   const panelId = useId();
 
@@ -89,7 +91,7 @@ export function JobsFiltersBar({
           </div>
           <div className="jobs-filters-sheet-footer">
             {totalActiveCount > 0 && (
-              <Button type="button" variant="quiet" onClick={onClearFilters}>
+              <Button type="button" variant="quiet" title="Clear filters, saved search selection, and reset sort" onClick={onClearFilters}>
                 Clear filters
               </Button>
             )}
@@ -102,8 +104,10 @@ export function JobsFiltersBar({
     </div>;
   }
 
-  const desktopLabel = advancedCount > 0 ? `Filters (${advancedCount})` : 'Filters';
-  return <div className="jobs-filters-shell">
+  const desktopLabel = desktopOpen
+    ? (advancedCount > 0 ? `Hide filters (${advancedCount})` : 'Hide filters')
+    : (advancedCount > 0 ? `Filters (${advancedCount})` : 'Filters');
+  return <div className="jobs-filters-shell filters">
     <div className="jobs-filters-primary">
       <div className="jobs-filter-slot">{savedSearchControl}</div>
       <div className="jobs-filter-slot jobs-filter-search">{searchControl}</div>
@@ -112,7 +116,7 @@ export function JobsFiltersBar({
       <div className="jobs-filters-actions">
         <Button
           type="button"
-          variant={desktopOpen || advancedCount > 0 ? 'primary' : 'secondary'}
+          variant={advancedCount > 0 ? 'primary' : 'secondary'}
           className="jobs-filters-trigger"
           aria-expanded={desktopOpen}
           aria-controls={panelId}
@@ -121,24 +125,19 @@ export function JobsFiltersBar({
           <span>{desktopLabel}</span>
         </Button>
         {totalActiveCount > 0 && (
-          <Button type="button" variant="quiet" onClick={onClearFilters}>
+          <Button type="button" variant="quiet" title="Clear filters, saved search selection, and reset sort" onClick={onClearFilters}>
             Clear filters
           </Button>
         )}
       </div>
     </div>
+    <div className="jobs-filters-visibility-strip">
+      <div className="jobs-filters-toggles">{visibilityControls}</div>
+    </div>
     {desktopOpen && (
       <div id={panelId} className="jobs-filters-advanced" role="region" aria-label="Additional job filters">
         <div className="jobs-filters-grid">
           {advancedFilters}
-        </div>
-        <div className="jobs-filters-footer">
-          <div className="jobs-filters-toggles">{visibilityControls}</div>
-          {advancedCount > 0 && (
-            <Button type="button" variant="quiet" size="small" onClick={onClearFilters}>
-              Clear all filters
-            </Button>
-          )}
         </div>
       </div>
     )}

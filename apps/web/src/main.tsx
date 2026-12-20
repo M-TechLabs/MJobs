@@ -35,7 +35,7 @@ import { addSelectedExtraction, cleanLines } from './profile-import';
 import { ResumeLibrary, type Resume, type Extraction } from './resume-library';
 import { SourceValueEvidence, type SourceValueResolution } from './source-value-evidence';
 import { SelectableCard } from './selectable-card';
-import { JobCard, matchGradeLevel } from './job-card';
+import { JobCard, matchGradeLevel, moveJobsListFocus } from './job-card';
 import { JobsFiltersBar } from './jobs-filters';
 import {
   BulkApplicationActions,
@@ -2500,17 +2500,7 @@ function App() {
     setSort('score');
   }
   function handleJobsListKeyDown(event:React.KeyboardEvent<HTMLDivElement>) {
-    if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
-    const rows=Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.job-card'));
-    if(!rows.length)return;
-    const currentIndex=rows.findIndex(row=>row===document.activeElement);
-    if(currentIndex<0)return;
-    let nextIndex=currentIndex;
-    if(event.key==='ArrowDown')nextIndex=Math.min(rows.length-1,currentIndex+1);
-    else if(event.key==='ArrowUp')nextIndex=Math.max(0,currentIndex-1);
-    else if(event.key==='Home')nextIndex=0;
-    else if(event.key==='End')nextIndex=rows.length-1;
-    if(nextIndex!==currentIndex){event.preventDefault();rows[nextIndex].focus();}
+    moveJobsListFocus(event);
   }
   return <div className="layout" data-operation-mode={operationMode||'LOADING'}>
     <a className="skip-link" href="#main-content">Skip to main content</a>
@@ -2696,6 +2686,7 @@ function App() {
             {jobs.length===0&&(activeSavedSearch&&!activeSearchViewOnly
               ?<SavedSearchJobsEmptyState searchName={activeSavedSearch.name} enabledSourceCount={enabledSourcesForSearch(activeSavedSearch,sources).length} sourcesLoaded={searchProfilesLoadedFor===profileId} lookup={currentSearchReceiptLookup} onManageSources={()=>setTab('Sources')} onCaptureJob={()=>setManualCaptureOpen(true)}/>
               :<EmptyState
+                ariaLabel={activeSavedSearch?`Empty jobs for ${activeSavedSearch.name}`:undefined}
                 title="No matching jobs yet."
                 reason={activeSearchViewOnly?'Adjust these filters to see jobs already in the workspace.':operationMode==='FIXTURE'?'Clear your filters, load a fictional demo, or configure a public job board in Sources.':'Clear your filters or configure a public job board in Sources.'}
                 action={<JobsEmptyActions showManageSources={!activeSearchViewOnly} onManageSources={()=>setTab('Sources')} onCaptureJob={()=>setManualCaptureOpen(true)} onClearFilters={totalActiveFilterCount>0?clearJobFilters:undefined}/>}
@@ -2910,15 +2901,15 @@ function App() {
               return result;
             }}
           /><div className="toolbar"><p className="muted">Save changes to make these inexpensive filters part of this search profile.</p><Button type="button" variant="secondary" disabled={!!busy} onClick={()=>void savePrefilterCriteria()}>Save title and keyword filters</Button></div><RoleScoringProfileEditor profileId={profileId} searchProfileId={selectedSearchProfileId} load={roleScoringProfileClient.load} save={roleScoringProfileClient.save} readback={roleScoringProfileClient.readback}/><EmployerSearchRules key={`${profileId}:${selectedSearchProfileId}`} criteria={employerCriteria} disabled={!!busy} onSave={criteria=>void saveEmployerCriteria(criteria)}/></>}
-          {profileId&&<details className="jobs-disclosure">
+          {profileId&&<details className="jobs-disclosure" open>
             <summary>Recently viewed jobs</summary>
             <RecentlyViewedPanel key={profileId} profileId={profileId} refreshToken={viewsRevision} onOpenJob={jobId=>{void showJob(jobId).catch(error=>setError(String(error)));}}/>
           </details>}
-          {profileId&&<details className="jobs-disclosure">
+          {profileId&&<details className="jobs-disclosure" open>
             <summary>Suggested job titles</summary>
             <SearchProfileSuggestions profiles={searchProfiles.filter(search=>search.profile_id===profileId).map(({id,name})=>({id,name}))} selectedProfileId={selectedSearchProfileId} onSelectProfile={selectSearchProfile} suggestions={titleSuggestionsLoading?[]:titleSuggestions} onAddTitle={addSuggestedTitle} loading={titleSuggestionsLoading} error={titleSuggestionsError} onRetry={()=>setTitleSuggestionsRefresh(value=>value+1)}/>
           </details>}
-          {profileId&&<details className="jobs-disclosure">
+          {profileId&&<details className="jobs-disclosure" open>
             <summary>Preview Dice jobs</summary>
             <DiceSearchPreview key={profileId} profileId={profileId}/>
           </details>}
