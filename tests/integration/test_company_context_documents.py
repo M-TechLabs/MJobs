@@ -4,10 +4,15 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import httpx
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from services.company_discovery.company_context import review_company_context, save_company_context
 from services.company_discovery.domains import record_company_domain
+from services.company_discovery.company_context_refresh import (
+    refresh_company_context,
+    review_generated_company_context,
+)
 from services.company_discovery.sources import upsert_company_job_source
 from services.documents.cover_letter import build_cover_letter
 from services.documents.generate import prepare
@@ -42,6 +47,102 @@ def approved_context():
 
 
 class CompanyContextDocumentTests(unittest.TestCase):
+    def test_reviewed_source_grounded_summary_is_used_in_cover_letter_history(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = Store(f"sqlite:///{(root / 'documents.db').as_posix()}")
+            store.migrate()
+            profile = dict(PROFILE)
+            profile_version = store.save_profile(profile)
+            with store.engine.begin() as connection:
+                upsert(connection, m.companies, {
+                    "id": "acme", "name": "Acme", "domain": "acme.example",
+                })
+                upsert(connection, m.jobs, {
+                    "id": "job-generated-context", "company_id": "acme",
+                    "requisition": "REQ-GENERATED", "title": "Systems Administrator",
+                    "description": "Responsibilities:\nMaintain Python systems.",
+                    "skills": ["Python"], "location": "Remote", "remote_type": "REMOTE",
+                    "attributes": {"required_skills": ["Python"]},
+                })
+                upsert(connection, m.routes, {
+                    "id": "route-generated-context", "job_id": "job-generated-context",
+                    "company_id": "acme", "provider": "rss", "tenant": "acme",
+                    "requisition": "REQ-GENERATED",
+                    "url": "https://careers.acme.example/jobs/1",
+                })
+            source = upsert_company_job_source(
+                store, company_id="acme", provider="rss", tenant_identifier="acme",
+                career_url="https://careers.acme.example/jobs",
+                feed_url="https://careers.acme.example/jobs.xml",
+                collection_strategy="RSS", confidence=0.90,
+            )
+            with store.engine.begin() as connection:
+                upsert(connection, m.postings, {
+                    "id": "generated-context-posting", "job_id": "job-generated-context",
+                    "source": "company-feed:" + source["id"], "source_job_id": "REQ-GENERATED",
+                    "source_url": "https://careers.acme.example/jobs.xml",
+                    "application_url": "https://careers.acme.example/jobs/1",
+                    "raw": {"id": "REQ-GENERATED"}, "fetched_at": "2026-12-20T00:00:00Z",
+                })
+            record_company_domain(
+                store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
+                ["synthetic verified record"],
+            )
+
+            class SyntheticClient:
+                def get(self, url):
+                    request = httpx.Request("GET", url)
+                    return httpx.Response(
+                        200, content=b"Acme builds regional infrastructure.",
+                        headers={"content-type": "text/plain"}, request=request,
+                    )
+
+            revision = refresh_company_context(
+                store, source["id"], profile_id="fixture",
+                expected_profile_version=profile_version, expected_revision=0,
+                request_id="letter-generated-context",
+                source_url="https://careers.acme.example/about",
+                summarize=lambda _evidence: {
+                    "company_name": "Acme", "industry": "Regional infrastructure",
+                    "summary": "Acme builds regional infrastructure.",
+                    "key_signals": ["Regional infrastructure"],
+                },
+                client=SyntheticClient(),
+            )
+            application_id = prepare(store, "job-generated-context", "fixture", root)
+            pending_letter = next(
+                row for row in application_documents(store, application_id, root)
+                if row["kind"] == "cover-letter"
+            )
+            self.assertNotIn("Company context", pending_letter["preview_text"])
+
+            approved = review_generated_company_context(
+                store, revision["id"], profile_id="fixture",
+                company_source_id=source["id"], approved=True,
+                content_sha256=revision["content_sha256"],
+            )
+            self.assertTrue(approved["user_approved"])
+            self.assertEqual(prepare(store, "job-generated-context", "fixture", root), application_id)
+            store.engine.dispose()
+
+            reopened = Store(f"sqlite:///{(root / 'documents.db').as_posix()}")
+            try:
+                documents = application_documents(reopened, application_id, root)
+            finally:
+                reopened.engine.dispose()
+        letters = {row["version"]: row for row in documents if row["kind"] == "cover-letter"}
+        self.assertEqual(set(letters), {1, 2})
+        generated_letter = letters[2]
+        self.assertIn("AI-GENERATED; SOURCE-GROUNDED; SOURCE IDENTITY VERIFIED; reviewed by you", generated_letter["preview_text"])
+        self.assertIn("Acme builds regional infrastructure.", generated_letter["preview_text"])
+        self.assertIn("https://careers.acme.example/about", generated_letter["preview_text"])
+        snapshot = generated_letter["generation_context"]["company_context"]
+        self.assertEqual(snapshot["id"], revision["id"])
+        self.assertEqual(snapshot["source_snapshot_sha256"], revision["source_snapshot_sha256"])
+        self.assertEqual(generated_letter["generation_context"]["job_snapshot"]["company_context"], snapshot)
+        self.assertIsNone(generated_letter["preview_error"])
+
     def test_letter_includes_only_reviewed_context_and_preserves_source_snapshot(self):
         paragraphs, context = build_cover_letter(
             PROFILE, job_with_company_context(approved_context()), PROFILE["facts"])

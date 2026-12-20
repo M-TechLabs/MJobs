@@ -2744,7 +2744,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.documents.errors import PreparationError
         try:
             result["cover_letter_preview_fingerprint"] = (
-                cover_letter_preview_fingerprint_for_store(store, result)
+                cover_letter_preview_fingerprint_for_store(store, result, profile_id)
             )
         except PreparationError as error:
             raise HTTPException(422, {"code": error.code}) from None
