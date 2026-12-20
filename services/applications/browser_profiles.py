@@ -40,6 +40,9 @@ _COOKIE_DATABASES = (
 _CHROMIUM_SUBPROFILE = re.compile(
     r"(?:profile [1-9][0-9]{0,8}|guest profile|system profile)\Z", re.IGNORECASE)
 _COOKIE_DATABASE_SUFFIXES = ("", "-journal", "-shm", "-wal")
+# Other SQLite stores that sit directly in a Chromium profile directory and hold
+# stored passwords, autofill contact details/addresses and browsing history.
+_PROFILE_PRIVATE_DATABASES = ("Login Data", "Login Data For Account", "Web Data", "History")
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
              *(f"lpt{i}" for i in range(1, 10))}
 
@@ -168,8 +171,9 @@ def _check_cookie_database_acls(path: Path) -> None:
             except FileNotFoundError:
                 continue
             _profile_directory(directory)
-        for layout in _COOKIE_DATABASES:
-            database = path.joinpath(profile_name, *layout[1:])
+        databases = [path.joinpath(profile_name, *layout[1:]) for layout in _COOKIE_DATABASES]
+        databases += [path.joinpath(profile_name, name) for name in _PROFILE_PRIVATE_DATABASES]
+        for database in databases:
             for suffix in _COOKIE_DATABASE_SUFFIXES:
                 candidate = database.with_name(database.name + suffix)
                 _unalias(candidate)

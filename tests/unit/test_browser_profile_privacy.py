@@ -248,6 +248,33 @@ class BrowserProfilePrivacyTests(unittest.TestCase):
                         browser_profile_path(root, initialize=initialize)
                 self.assertEqual(cookie.stat().st_size, 0)
 
+    @unittest.skipUnless(os.name == "nt", "Windows cookie-file ACL admission")
+    def test_windows_broad_credential_and_autofill_databases_are_refused_without_repair(self):
+        from services.documents.private_storage import create_private_directory
+        from tests.unit.test_manual_auth_path_security import _create_broad_synthetic_cookie
+
+        for profile_name in ("Default", "Profile 4"):
+            for store in ("Login Data", "Login Data For Account", "Web Data", "History", "Web Data-wal"):
+                with self.subTest(profile=profile_name, store=store):
+                    root = self.application("windows-store-" + (profile_name + store).replace(" ", "").lower())
+                    profile = browser_profile_path(root, initialize=True)
+                    directory = profile / profile_name
+                    if not directory.exists():
+                        create_private_directory(directory)
+                    private = directory / "History"
+                    if store != "History":
+                        private.write_bytes(b"")
+                    # Private (inherited) stores are admitted; a broad one is refused.
+                    self.assertEqual(browser_profile_path(root), profile)
+                    broad = directory / store
+                    if broad.exists():
+                        broad.unlink()
+                    _create_broad_synthetic_cookie(broad)
+                    for initialize in (False, True):
+                        with self.assertRaisesRegex(ValueError, "^BROWSER_PROFILE_UNSAFE$"):
+                            browser_profile_path(root, initialize=initialize)
+                    self.assertEqual(broad.stat().st_size, 0)
+
     @unittest.skipUnless(os.name == "nt", "Windows cookie-path reparse admission")
     def test_windows_chromium_subprofile_junction_is_refused(self):
         import _winapi
