@@ -68,12 +68,14 @@ def cover_letter_preview_fingerprint(
     return _job_snapshot(job, approved_company_context=approved_company_context)["fingerprint"]
 
 
-def approved_company_context_job(store_or_connection, job: dict) -> tuple[dict, dict | None]:
+def approved_company_context_job(store_or_connection, job: dict,
+                                 profile_id=None) -> tuple[dict, dict | None]:
     """Return a private job copy hydrated only from the exact reviewed feed source."""
     if not isinstance(job, dict):
         _fail("COVER_LETTER_PREVIEW_JOB_REQUIRED", "A saved target job is required")
     context = approved_company_context_for_job(
         store_or_connection, job.get("id"), job.get("company_id"),
+        profile_id, store=(store_or_connection if hasattr(store_or_connection, "profile") else None),
     )
     # Keep private attributes in a shallow, confidential copy and discard any
     # denormalized cache before adding the producer's current approved record.
@@ -87,10 +89,12 @@ def approved_company_context_job(store_or_connection, job: dict) -> tuple[dict, 
     return hydrated, context
 
 
-def cover_letter_preview_fingerprint_for_store(store_or_connection, job: dict) -> str:
+def cover_letter_preview_fingerprint_for_store(store_or_connection, job: dict,
+                                               profile_id=None) -> str:
     """Fingerprint a public job view with separately resolved context authority."""
     context = approved_company_context_for_job(
         store_or_connection, job.get("id"), job.get("company_id"),
+        profile_id, store=(store_or_connection if hasattr(store_or_connection, "profile") else None),
     ) if isinstance(job, dict) else None
     return cover_letter_preview_fingerprint(job, approved_company_context=context)
 
