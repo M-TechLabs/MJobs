@@ -325,7 +325,14 @@ class AgentRuntime:
         if state == "COMPLETED" and collection_contract is not None and _prior_slice is None:
             collection_result = validate_collection_output(
                 results[-1]["output"] if results else None, collection_contract)
-            if collection_result.code != "OUTPUT_VALID":
+            # Validation is part of the run budget, not evidence that can be
+            # accepted after it expires. This boundary is cooperative; it does
+            # not preempt a synchronous validator already in progress.
+            if time.monotonic() >= deadline:
+                collection_result = None
+                state = "LIMIT_REACHED"
+                stop_reason = "TIME_BUDGET_EXHAUSTED"
+            elif collection_result.code != "OUTPUT_VALID":
                 state = "OUTPUT_UNVERIFIED"
                 stop_reason = collection_result.code
             else:
