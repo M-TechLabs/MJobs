@@ -1090,7 +1090,7 @@ class CompanyDiscoveryTests(unittest.TestCase):
         self.assertEqual(source["provider"], "json_feed")
         self.assertEqual(source["collection_strategy"], "PUBLIC_JSON")
 
-    def test_job_titled_generic_json_parse_failure_falls_through_to_rss(self):
+    def test_rss_precedes_job_titled_generic_json_parse_failure(self):
         from types import SimpleNamespace
         from services.company_discovery.flywheel import discover_company_source
 
@@ -1131,10 +1131,10 @@ class CompanyDiscoveryTests(unittest.TestCase):
         self.assertEqual(result["endpoint"], origin + "/jobs.xml")
         self.assertEqual(result["jobs_enumerated"], 0)
         self.assertEqual(result["feed_errors"], [{
-            "feed_index": 1, "strategy": "PUBLIC_JSON", "error_code": "SOURCE_UNAVAILABLE",
+            "feed_index": 2, "strategy": "PUBLIC_JSON", "error_code": "SOURCE_UNAVAILABLE",
         }])
         self.assertEqual(client.urls, [
-            origin + "/", origin + "/careers", origin + "/jobs.json", origin + "/jobs.xml",
+            origin + "/", origin + "/careers", origin + "/jobs.xml", origin + "/jobs.json",
         ])
         with self.store.engine.connect() as connection:
             source = connection.execute(select(m.company_sources).where(
