@@ -7,7 +7,7 @@ Original requirements: **278 PASS / 54 PARTIAL / 34 NOT_RUN** (366 total; 76.0% 
 Additional reference gaps: **38 PASS / 11 PARTIAL / 10 NOT_RUN** (59 total; 64.4% fully accepted).
 Full-spec release readiness: **UNKNOWN** (separate from local slice tests).
 
-Original matrix as of: `2026-12-20T16:38:45Z`. Reference matrix as of: `2026-12-19T23:23:43Z`.
+Original matrix as of: `2026-12-20T14:51:48Z`. Reference matrix as of: `2026-12-19T23:23:43Z`.
 Latest recorded implementation milestone: `20261220-mj-req-008-local-acceptance`.
 
 PASS requires evidence for the whole acceptance contract of that ID. PARTIAL is not a percentage. NOT_RUN does not necessarily mean no code exists. Local PASS is not hosted CI or full release acceptance.
@@ -20,9 +20,9 @@ PASS requires evidence for the whole acceptance contract of that ID. PARTIAL is 
 | `career_profile_documents` | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨🟨🟨 | 16 | 4 | 0 | 20 |
 | `company_ats_discovery` | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨🟨🟨🟨 | 41 | 12 | 0 | 53 |
 | `core_search_model` | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨⬜⬜⬜⬜ | 29 | 3 | 9 | 41 |
-| `delivery_control` | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨🟨🟨🟨⬜⬜⬜ | 6 | 3 | 2 | 11 |
+| `delivery_control` | 🟩🟩🟩🟩🟩🟩🟩🟨🟨🟨🟨🟨🟨⬜⬜⬜ | 5 | 4 | 2 | 11 |
 | `docs_verification` | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 9 | 0 | 0 | 9 |
-| `governance_safety` | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨🟨🟨 | 12 | 3 | 0 | 15 |
+| `governance_safety` | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨🟨 | 13 | 2 | 0 | 15 |
 | `job_identity_dedupe` | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 14 | 0 | 0 | 14 |
 | `job_lifecycle` | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 3 | 0 | 0 | 3 |
 | `matching_ai` | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨🟨🟨🟨 | 14 | 5 | 0 | 19 |

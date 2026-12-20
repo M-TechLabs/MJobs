@@ -7084,5 +7084,33 @@
       "next_action": "Publish the verified fix to PR #1139 and obtain independent re-review; keep acceptance PARTIAL until it passes."
     },
     "next_action": "Finish the PR #1139 review follow-up, preserve PARTIAL acceptance pending independent review, and complete exact-head verification."
+  },
+  "finish_line_1_campaign": {
+    "issue": "#1 / MJ-REQ-000",
+    "task_id": "task_642f9a114d22",
+    "dispatch_id": "ctx_1a956271cf7a",
+    "branch": "MulattoTech/finish-1-impl",
+    "baseline": "2d933329d70057c9fcc43e17e81668d6d2da4170",
+    "status": "LOCAL_ACCEPTANCE_VERIFIED_PENDING_LIVE_ONLY",
+    "scope": "Shared owned-adapter access-barrier guard and intervention stop mapping",
+    "tests": [
+      "413 passed, 1 skipped, 759 subtests on source head 1eafc1b81b5916df34588514ba0e329854e007fa; the skipped POSIX directory-mode admission case at test_manual_auth_path_security.py:179 is not run on Windows."
+    ],
+    "not_run": [
+      "Live ATS/provider authentication and browser-session recovery",
+      "Seven-dimension observations against live provider instances",
+      "Real external submissions (OFF)"
+    ],
+    "updated_at": "2026-12-20T14:51:48Z",
+    "pr_number": 1834,
+    "head_sha": "1eafc1b81b5916df34588514ba0e329854e007fa",
+    "tested_source_head": "1eafc1b81b5916df34588514ba0e329854e007fa",
+    "latest_change": "Context-bound barrier wiring regression matrix",
+    "live_only": [
+      "Live ATS/provider authentication and browser-session recovery",
+      "Seven-dimension observations against live provider instances"
+    ],
+    "closes_issue_on_merge": true,
+    "evidence": "docs/evidence/2026-12-20-mj-req-000-local-acceptance.md"
   }
 }
