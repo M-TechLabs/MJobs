@@ -6,11 +6,11 @@
   "tested": {
     "repository": "MulattoTech/MJobs",
     "branch": "MulattoTech/finish-294-impl",
-    "commit": "2db2ffb0b03b3631c1fcdcca35b11738cabff50e",
+    "commit": "ab2452ed35212ce18dc43987f01aa79b4747cdbb",
     "platform": "Windows",
     "python": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe",
     "web_build": "npm --prefix apps/web run build",
-    "source_state": "Full browser matrix ran against this HEAD plus tracked follow-up source/test changes committed with this evidence record."
+    "source_state": "Latest full browser run used this HEAD plus the tracked source/test changes committed with this evidence record; apps/web was rebuilt from the changed main.tsx before browser verification."
   },
   "results": [
     {
@@ -228,14 +228,76 @@
         "tests/browser/test_selected_search_ai.py::SelectedSearchAIBrowserTests::test_selection_stale_preview_worker_and_history_reload"
       ],
       "failure_summary": "Full browser acceptance remains PARTIAL. Seven previous failures were cleared by follow-up fixes; 13 remain, spanning bulk preparation, cover-letter preview, dynamic-form response-body capture, risk/app gating, manual-auth host/profile behavior, mock profile safety, tailoring gating, and two stale UI fixture assertions."
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/browser -q --tb=short",
+      "result": "FAIL",
+      "collected": 572,
+      "passed": 547,
+      "failed": 5,
+      "skipped": 20,
+      "subtests_passed": 146,
+      "duration_seconds": 2400.4,
+      "failed_tests": [
+        "tests/browser/test_job_actions_193.py::JobActions193BrowserTests::test_blacklist_is_profile_scoped_for_same_persisted_job_after_reload",
+        "tests/browser/test_manual_auth_close_lifecycle.py::test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun",
+        "tests/browser/test_manual_auth_isolated.py::ManualAuthIsolatedBrowserTests::test_native_sign_in_persists_for_separate_worker_dry_run_without_replay",
+        "tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_lost_manual_resume_acknowledgement_keeps_pending_request_and_does_not_post_again",
+        "tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_separate_manual_sign_in_resumes_worker_in_new_dry_run_not_terminal_legacy_row"
+      ],
+      "failure_summary": "Four unchanged manual-auth/profile cases fail on this Windows host with BROWSER_PROFILE_METADATA_UNAVAILABLE or BROWSER_PROFILE_UNSAFE. A fifth job blacklist case failed during browser close because a test route handler read a disposed Playwright response; the same selector passed when rerun in isolation (1 passed in 7.50 seconds)."
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short tests/browser/test_job_actions_193.py::JobActions193BrowserTests::test_blacklist_is_profile_scoped_for_same_persisted_job_after_reload",
+      "result": "PASS",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 7.5,
+      "note": "Reproduced job-blacklist browser case passed in isolation after it failed in the full matrix due to Playwright response disposal during browser shutdown."
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short --junitxml=outputs/mj294-browser-fixed-local.xml <nine previously failing browser selectors>",
+      "result": "PASS",
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "note": "Bulk preparation, cover-letter preview, dynamic form review (2), job risk signals, mock CAPTCHA safety, resume-tailoring gate, saved-search UI and selected-search AI all passed with the rebuilt web bundle."
+    },
+    {
+      "command": "npm --prefix apps/web test",
+      "result": "PASS",
+      "test_files_passed": 237,
+      "tests_passed": 2522,
+      "failed": 0
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short --junitxml=outputs/mj294-manual-auth-isolated.xml tests/browser/test_manual_auth_close_lifecycle.py::test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun tests/browser/test_manual_auth_isolated.py::ManualAuthIsolatedBrowserTests::test_native_sign_in_persists_for_separate_worker_dry_run_without_replay tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_lost_manual_resume_acknowledgement_keeps_pending_request_and_does_not_post_again tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_separate_manual_sign_in_resumes_worker_in_new_dry_run_not_terminal_legacy_row",
+      "result": "FAIL",
+      "passed": 0,
+      "failed": 4,
+      "skipped": 0,
+      "duration_seconds": 18.36,
+      "failure_summary": "Two tests log BROWSER_PROFILE_METADATA_UNAVAILABLE for expected metadata under synthetic temp profiles; two worker-resume cases return BROWSER_PROFILE_UNSAFE. No real account authentication or local profile data was accessed."
+    },
+    {
+      "command": "git diff --quiet origin/main -- services/applications/manual_auth.py services/applications/manual_auth_isolated.py services/applications/browser_profiles.py services/applications/mock_adapter.py tests/browser/test_manual_auth_close_lifecycle.py tests/browser/test_manual_auth_isolated.py tests/browser/test_manual_auth_worker_resume.py",
+      "result": "PASS",
+      "origin_main": "fce48abde",
+      "note": "All listed manual-auth/profile implementation and test files match origin/main; no exact-head hosted CI result was available."
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS",
+      "notes": "TypeScript check and Vite production build passed; existing large-chunk advisory."
+    },
+    {
+      "command": "npm --prefix apps/web run lint",
+      "result": "PASS",
+      "files_linted": 446
     }
   ],
   "blocked_or_not_run": [
-    {
-      "check": "Full browser matrix and full PostgreSQL/Redis release integration",
-      "result": "PARTIAL",
-      "reason": "Full current-head browser matrix ran with 511 passed, 41 failed, and 20 skipped; full PostgreSQL/Redis runtime remains NOT_RUN."
-    },
     {
       "check": "Full tests/integration suite",
       "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/integration",
@@ -252,10 +314,28 @@
       "check": "Full local persistence inventory across seven domains",
       "result": "NOT_RUN",
       "reason": "The guarded Compose recovery baseline verifies canonical public jobs/source copies, application/operation/receipt, Redis outage/outbox recovery and all-service restart, but does not carry the seven-domain local_persistence inventory."
+    },
+    {
+      "check": "Full tests/integration suite",
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/integration",
+      "result": "NOT_RUN",
+      "collection": "5,351 tests previously collected",
+      "reason": "The full integration suite is a full-CI-sized run. The focused guarded PostgreSQL/Redis and Compose integration evidence is already recorded; the remaining browser matrix alone required 40 minutes locally. The full integration matrix was not started."
+    },
+    {
+      "check": "Seven-domain local persistence inventory",
+      "result": "NOT_RUN",
+      "reason": "The guarded Compose recovery run proves service recovery, application/operation/receipt and canonical public job/source-copy persistence; no repository-local command or checked-in fixture for the separate seven-domain inventory was found, so it was not run or inferred from the narrower baseline."
+    },
+    {
+      "check": "Manual authentication/profile browser cases",
+      "result": "PARTIAL",
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short --junitxml=outputs/mj294-manual-auth-isolated.xml tests/browser/test_manual_auth_close_lifecycle.py::test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun tests/browser/test_manual_auth_isolated.py::ManualAuthIsolatedBrowserTests::test_native_sign_in_persists_for_separate_worker_dry_run_without_replay tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_lost_manual_resume_acknowledgement_keeps_pending_request_and_does_not_post_again tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_separate_manual_sign_in_resumes_worker_in_new_dry_run_not_terminal_legacy_row",
+      "reason": "Local Windows run logs BROWSER_PROFILE_METADATA_UNAVAILABLE for the expected synthetic temp profile metadata and BROWSER_PROFILE_UNSAFE for two worker-resume cases. Test and implementation files for these paths are unchanged vs origin/main fce48abde; no exact-head CI run was available. No real provider credentials, personal browser profile or interactive authentication was accessed; these failures remain unverified rather than claimed fixed."
     }
   ],
-  "acceptance_decision": "PARTIAL. The latest full synthetic browser matrix ran 539 passed, 13 failed, 20 skipped, and 146 subtests; seven previously failing selectors were cleared, but 13 local browser failures remain and no full browser PASS is claimed. Focused synthetic browser/application/scheduler/recovery tests, frontend tests/lint/build, guarded PostgreSQL/Redis integration (25 tests, 64 subtests), and guarded Compose Redis/outbox recovery plus application/receipt and canonical public job/source-copy persistence passed. Full integration (5,351 tests) and seven-domain local persistence inventory remain NOT_RUN. Live/operator/release checks remain coordinator-maintained in verification.md.",
-  "recorded_at_utc": "2026-12-20T11:59:52Z",
+  "acceptance_decision": "PARTIAL. The latest full browser matrix ran 547 passed, 5 failed, 20 skipped, and 146 subtests. Four unchanged manual-auth/profile cases fail on the local Windows host, and one job-blacklist route disposal race passed in isolation; the nine repaired local browser selectors passed with the rebuilt web bundle. Frontend tests passed 2,522/2,522, build passed, and guarded PostgreSQL/Redis (25 tests, 64 subtests) plus guarded Compose recovery remain PASS. Full tests/integration and the separate seven-domain local persistence inventory remain NOT_RUN; live/operator/release checks remain coordinator-maintained in verification.md.",
+  "recorded_at_utc": "2026-12-20T13:02:41Z",
   "unit_suite_failure_analysis": {
     "initial_full_run": "11,139 passed, 2 failed, 66 skipped, 2 xfailed, 10,179 subtests",
     "cause": "Both failures were test setup assumptions: browser_profile_path(initialize=True) creates Default/Network, and tests attempted mkdir without exist_ok or expected an empty initialized profile.",

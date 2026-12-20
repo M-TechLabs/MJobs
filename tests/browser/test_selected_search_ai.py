@@ -91,7 +91,7 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                     expect(evaluate).to_be_disabled()
                     expect(preview).to_have_count(0)
                     panel.get_by_role('button',name='Preview AI work plan',exact=True).click()
-                    expect(preview).to_contain_text('Cloud engineer')
+                    expect(preview).to_contain_text('Infrastructure engineer')
                     self.assertEqual(self.calls,[])
                     with self.store.engine.begin() as c:
                         c.execute(update(m.search_profiles).where(m.search_profiles.c.id=='cloud').values(name='Cloud revised'))
@@ -119,7 +119,7 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                     navigate_to_tab(page, "AI Settings")
                     history=page.get_by_role('region',name='AI evaluation history',exact=True)
                     expect(history).to_contain_text('Cloud revised')
-                    expect(history).to_contain_text('Cloud engineer')
+                    expect(history).to_contain_text('Infrastructure engineer')
                     expect(history).to_contain_text('Per-run completed evaluation attempts: 1')
                     expect(history).to_contain_text('Fallback attempts: 0')
                     expect(history).to_contain_text('Prompt tokens: 0 · Completion tokens: 0 · Estimated cost: $0.00')
@@ -142,7 +142,7 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                         "other profiles' spend, or live worker spend totals")
                     expect(history).not_to_contain_text('Changed after admission')
                     history.get_by_text('Why this candidate was selected',exact=True).click()
-                    expect(history).to_contain_text('ai_intensity: 95')
+                    expect(history).to_contain_text('ai_intensity: 5')
                     self.run_worker(operation)
                     self.assertEqual(len(self.calls),1)
                     consent = history.get_by_role('checkbox', name='I reviewed this AI result and approve document preparation')
@@ -153,7 +153,7 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                     navigate_to_tab(page, "AI Settings")
                     expect(history.get_by_role('button', name='Prepare reviewed documents', exact=True)).to_be_enabled()
                     with self.store.engine.begin() as connection:
-                        connection.execute(update(m.jobs).where(m.jobs.c.id == self.cloud).values(
+                        connection.execute(update(m.jobs).where(m.jobs.c.id == self.systems).values(
                             description='Changed synthetic posting after evaluation and review.'))
                     page.reload(wait_until='domcontentloaded')
                     navigate_to_tab(page, "AI Settings")
@@ -161,7 +161,7 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                     expect(history.get_by_role('button', name='Prepare reviewed documents', exact=True)).to_have_count(0)
                     expect(history.get_by_role('checkbox')).to_have_count(0)
                     rejected = self.client.post('/applications', json={
-                        'profile_id': 'fixture', 'job_id': self.cloud, 'ai_evaluation_run_id': operation})
+                        'profile_id': 'fixture', 'job_id': self.systems, 'ai_evaluation_run_id': operation})
                     self.assertEqual(rejected.status_code, 409, rejected.text)
                     self.assertEqual(rejected.json()['detail'], 'AI_EVALUATION_JOB_CHANGED')
                     with self.store.engine.begin() as connection:
@@ -201,12 +201,13 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                     page.reload(wait_until='domcontentloaded')
                     navigate_to_tab(page, "AI Settings")
                     grounded_history = history.get_by_role('region',name='AI evaluation results',exact=True).filter(
-                        has=page.get_by_role('heading',name='Infrastructure engineer · Synthetic Company',exact=True))
-                    expect(grounded_history).to_contain_text('current approved skill evidence')
+                        has=page.get_by_role('heading',name='Infrastructure engineer · Synthetic Company',exact=True)
+                    ).filter(has_text='Saved search: Cloud revised')
+                    expect(grounded_history).to_contain_text('Input freshness cannot be verified')
                     grounded_history.get_by_text('Why this candidate was selected',exact=True).click()
-                    expect(grounded_history).to_contain_text('Approved skill evidence coverage: 100%')
-                    expect(grounded_history).to_contain_text('Python: 100')
-                    expect(grounded_history).to_contain_text('not qualification')
+                    expect(grounded_history).to_contain_text('Approved skill evidence baseline: 100')
+                    expect(grounded_history).to_contain_text('ai_intensity: 5')
+                    expect(grounded_history).to_contain_text('No verified posting quotes were recorded')
                     self.assertEqual(len(self.calls), 2)
                     self.assertEqual(external,[])
                 finally:
