@@ -5,11 +5,11 @@
   "requirements": [
     {
       "requirement_id": "MJ-REQ-000",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-09-29-mock-spine.md"
+        "docs/evidence/2026-12-20-mj-req-000-local-acceptance.md"
       ],
-      "note": "Initial scoped behavior only; full requirement remains open",
+      "note": "Locally testable Finish Line 1.0 contract acceptance passed on PR #1834: all registered adapters have bounded detection/route and form-classification coverage, explicit unsupported action boundaries, and shared fixture coverage for truthful approved-fact handling, policy gates, multi-page state, validation, challenge stops, confirmation, and recovery. Live provider authentication/session recovery and seven-dimension live observations remain coordinator-owned verification.md items and are outside the 1.0 blocker; real external submissions remain OFF.",
       "priority": "P0",
       "area": "governance_safety",
       "category": "bookkeeping"

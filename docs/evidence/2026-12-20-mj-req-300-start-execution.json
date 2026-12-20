@@ -278,5 +278,45 @@
       "diff_check": "PASS"
     },
     "web_build": "NOT_RUN for this synchronization"
+  },
+  "mj_req_000_acceptance_restore": {
+    "recorded_at_utc": "2026-12-20T20:05:11Z",
+    "source_head_before_fix": "b0efb3474fa51ded0c0efd429e7f8900b3c296af",
+    "main_revision": "3a1e6b7d55892d0df77da159fe2c3dd216a40a87",
+    "restored_source_row": {
+      "requirement": "MJ-REQ-000",
+      "status": "PASS",
+      "evidence": "docs/evidence/2026-12-20-mj-req-000-local-acceptance.md"
+    },
+    "preserved_statuses": {
+      "MJ-REQ-000": "PASS",
+      "MJ-REQ-001": "PASS",
+      "MJ-REQ-294": "PARTIAL",
+      "MJ-REQ-300": "PASS"
+    },
+    "index_counts": {
+      "PASS": 317,
+      "PARTIAL": 64,
+      "NOT_RUN": 44,
+      "total": 425
+    },
+    "reference_area_overrides": {
+      "MJ-REF-025": "operations_ux_ci",
+      "MJ-REF-033": "test_harness",
+      "MJ-REF-042": "orchestration_data_security"
+    },
+    "tests": {
+      "focused_start_execution": "16 passed, 8 subtests passed, 0 failed, 0 skipped in 47.36 seconds",
+      "junit_sha256": "ba207359b0f013d41acf093cf127713d67a597cc56dfdf07fb12fb73f087e15e",
+      "reconcile_unit": "8 passed"
+    },
+    "checks": {
+      "index_generator_consistency": "PASS",
+      "canonical_evidence_reference": "PASS",
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "PASS",
+      "diff_check": "PASS"
+    }
   }
 }
