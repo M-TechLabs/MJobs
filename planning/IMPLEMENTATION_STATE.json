@@ -6840,26 +6840,29 @@
     "dispatch_id": "ctx_1a956271cf7a",
     "branch": "MulattoTech/finish-1-impl",
     "baseline": "2d933329d70057c9fcc43e17e81668d6d2da4170",
-    "status": "LOCAL_ACCEPTANCE_VERIFIED_PENDING_LIVE_ONLY",
+    "status": "LOCAL_ACCEPTANCE_REVIEW_HOLD",
     "scope": "Shared owned-adapter access-barrier guard and intervention stop mapping",
     "tests": [
-      "412 passed, 1 skipped, 755 subtests across focused MJ-REQ-000 safety, adapter, truth, policy, multipage, and recovery suites"
+      "412 passed, 1 skipped, 755 subtests across focused MJ-REQ-000 safety, adapter, truth, policy, multipage, and recovery suites; these results establish the listed local contracts, not exhaustive end-to-end coverage of all seven dimensions for each provider adapter."
     ],
     "not_run": [
       "Live ATS/provider/authentication/session recovery",
       "Full per-adapter seven-dimension evidence",
       "Real external submissions (OFF)"
     ],
-    "updated_at": "2026-12-20T07:45:39Z",
+    "updated_at": "2026-12-20T07:55:23Z",
     "pr_number": 1834,
-    "head_sha": "5aeff39e60277013dfc0a8c7bd289f07be98d72f",
+    "head_sha": "3dfc6a9a27e58d06507944e242230afdd5c6684f",
     "tested_source_head": "7b3585e43ec42b88161ae5c48121dac66cbbfc11",
     "latest_change": "Context-bound barrier wiring regression matrix",
-    "local_gaps": [],
     "live_only": [
       "Live ATS/provider authentication and browser-session recovery",
       "Seven-dimension live adapter evidence"
     ],
-    "closes_issue_on_merge": true
+    "closes_issue_on_merge": true,
+    "remaining_local_gaps": [
+      "Per-adapter end-to-end local evidence does not yet exercise every one of the seven capability dimensions for every registered provider; current coverage combines adapter-specific route/form/upload/validation tests with shared mock workflow and recovery tests.",
+      "Most provider adapters intentionally expose review-only behavior for upload, interaction, submission, confirmation, and persistent-session dimensions; a complete provider-by-dimension local support/unsupported matrix is not yet recorded."
+    ]
   }
 }
