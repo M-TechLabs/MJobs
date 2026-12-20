@@ -1,4 +1,6 @@
-import React from 'react';
+import React,{act} from 'react';
+import {createRoot} from 'react-dom/client';
+import {fireEvent} from '@testing-library/dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { within } from '@testing-library/dom';
 import { JSDOM } from 'jsdom';
@@ -49,16 +51,32 @@ it('renders all ten setup steps and keeps external submission unavailable', asyn
     onRunSearch={vi.fn()}
   />);
 
-  expect(html).toContain('First-run setup');
-  for (const step of steps) expect(html).toContain(step.label);
-  expect(html).toContain('Manual review only');
-  expect(html).toContain('External submission stays off');
-  expect(html).toContain('Open Create profile');
-  expect(html).toContain('Run first search');
-  expect(html).toContain('Choose an enabled source');
-  expect(html).toContain('First-run saved search profile');
+  expect(html).toContain('Continue setup');
+  expect(html).toContain('1/10');
+  expect(html).toContain('Next: Upload resume');
+  expect(html).not.toContain('External submission stays off');
   expect(html).not.toContain('Submit application');
   expect(html).not.toContain('Automatic applications');
+});
+
+it('expands the real ten-step setup once, keeps inline controls, collapses and resumes per profile',async()=>{
+ const {FirstRunWizard}=await modules['./first-run-wizard.tsx']!();const storage=new Map<string,string>();
+ vi.stubGlobal('localStorage',{getItem:(key:string)=>storage.get(key)||null,setItem:(key:string,value:string)=>storage.set(key,value),removeItem:(key:string)=>storage.delete(key)});
+ const labels=['Create profile','Upload resume','Review extracted facts','Configure desired jobs','Configure location and remote preferences','Configure application preferences','Configure AI','Enable sources','Choose automation level','Run first search'];
+ const steps=labels.map((label,index)=>({id:`step-${index}`,label,description:`Description ${label}`,complete:index<3,action:index===9?'search' as const:index===8?'acknowledge' as const:'navigate' as const,actionLabel:index===9?'Run first search':`Open ${label}`}));
+ const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+ const render=(profileId:string)=>act(()=>root.render(<FirstRunWizard key={profileId} profileId={profileId} steps={steps} sources={[{id:'source-1',name:'Source',provider:'Local'}]} searches={[{id:'search-1',name:'Saved search'}]} selectedSourceId="source-1" selectedSearchId="search-1" canRunSearch busy={false} onNavigate={()=>{}} onAcknowledge={()=>{}} onSelectSource={()=>{}} onSelectSearch={()=>{}} onRunSearch={()=>{}}/>));
+ render('profile-a');expect(host.textContent).toContain('3/10');expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('3');
+ act(()=>fireEvent.click(host.querySelector('button.primary')!));await act(async()=>{await new Promise(resolve=>setTimeout(resolve,5));});
+ expect(host.querySelectorAll('ol[aria-label="First-run steps"]>li')).toHaveLength(10);expect(host.querySelector('ol')?.tagName).toBe('OL');expect(host.querySelector('ol li strong')?.textContent).toBe('Create profile');expect(host.querySelector('ol li strong')?.textContent).not.toMatch(/^\d+\./);
+ expect(document.activeElement?.textContent).toBe('Configure desired jobs');
+ expect(host.querySelector('#first-run-source')).toBeTruthy();expect(host.querySelector('#first-run-search-profile')).toBeTruthy();expect(host.textContent).toContain('External submission stays off');
+ await act(async()=>{fireEvent.click([...host.querySelectorAll('button')].find(button=>button.textContent==='Set up later')!);});expect(storage.get('mjobs-first-run-wizard-hidden:profile-a')).toBe('1');
+ expect(host.textContent).toContain('Resume first-run setup (3/10)');
+ await act(async()=>{fireEvent.click(host.querySelector('button')!);});expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('3');expect(host.textContent).not.toContain('Resume first-run setup');
+ await act(async()=>{fireEvent.click(host.querySelector('button.primary')!);});expect(host.querySelectorAll('ol[aria-label="First-run steps"]>li')).toHaveLength(10);
+ render('profile-b');expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('3');expect(host.textContent).not.toContain('Resume first-run setup');
+ act(()=>root.unmount());host.remove();
 });
 
 it('renders native first-run controls with accessible names and non-submitting buttons', async () => {
@@ -86,9 +104,9 @@ it('renders native first-run controls with accessible names and non-submitting b
   for (const button of document.querySelectorAll('button')) {
     expect(button.getAttribute('type')).toBe('button');
   }
-  const controls = within(document.body);
-  controls.getByRole('combobox', { name: 'First-run saved search profile' });
-  controls.getByRole('combobox', { name: 'Enabled source for this search' });
+  expect(html).toContain('Continue setup');
+  expect(html).not.toContain('first-run-search-profile');
+  expect(html).not.toContain('first-run-source');
   expect(html).not.toMatch(/<(?:div|span)[^>]*role="button"/);
   expect(html).not.toMatch(/<(?:button|select)[^>]*tabindex="-1"/i);
 });
@@ -118,3 +136,4 @@ it('keeps the collapsed first-run resume action a named native button', async ()
   expect(html).toContain('<button type="button" class="quiet">Resume first-run setup (0/0)</button>');
   expect(html).not.toContain('role="button"');
 });
+// @vitest-environment jsdom

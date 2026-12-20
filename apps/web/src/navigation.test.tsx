@@ -4,6 +4,7 @@ import * as navigation from './navigation';
 import { createRoot } from 'react-dom/client';
 import { fireEvent, within } from '@testing-library/dom';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { JSDOM } from 'jsdom';
 import { describe, expect, it, vi } from 'vitest';
 import { MAIN_TABS, MainNavigation } from './navigation';
 
@@ -18,7 +19,7 @@ describe('primary navigation destinations', () => {
         reviewQueueCount={0} onNavigate={onNavigate} />,
     ));
     const details = () => container.querySelector('details')!;
-    const summary = () => within(container).getByText('Workspace tools');
+    const summary = () => container.querySelector('.workspace-tools summary')!;
 
     render('Dashboard');
     expect(details().open).toBe(false);
@@ -51,11 +52,12 @@ describe('primary navigation destinations', () => {
         onNavigate={() => {}}
       />,
     );
-    const buttons = [...html.matchAll(/<button\b([^>]*)>(.*?)<\/button>/gs)];
-    const destinations = buttons.slice(0, 12).map(([, attributes, content]) => {
-      const label = content.replace(/<span>.*?<\/span>/s, '').trim();
-      const target = attributes.match(/data-navigation-destination="([^"]+)"/)?.[1];
-      const anchor = attributes.match(/data-navigation-anchor="([^"]+)"/)?.[1];
+    const document=new JSDOM(html).window.document;
+    const buttons = [...document.querySelectorAll('button')];
+    const destinations = buttons.filter(button=>button.hasAttribute('data-navigation-destination')).slice(0, 12).map(button => {
+      const label = button.querySelector('.nav-label')?.textContent||button.getAttribute('aria-label')||'';
+      const target = button.getAttribute('data-navigation-destination');
+      const anchor = button.getAttribute('data-navigation-anchor')||undefined;
       return [label, target, anchor];
     });
 
@@ -73,10 +75,12 @@ describe('primary navigation destinations', () => {
       ['Settings', 'AI Settings', undefined],
       ['Diagnostics', 'Diagnostics', 'diagnostics'],
     ]);
-    expect(html).toContain('<summary>Workspace tools</summary>');
+    expect(html).toContain('<summary>Workspace</summary>');
     expect(destinations).toHaveLength(12);
-    expect(buttons).toHaveLength(19);
-    const workspaceDestinations = buttons.slice(12).map(([, , content]) => content.replace(/<span>.*?<\/span>/s, '').trim());
+    expect(destinations).toHaveLength(12);
+    const desktopDestinations=buttons.filter(button=>button.closest('.sidebar')&&button.hasAttribute('data-navigation-destination'));
+    expect(desktopDestinations).toHaveLength(19);
+    const workspaceDestinations = desktopDestinations.slice(12).map(button=>button.querySelector('.nav-label')?.textContent||button.getAttribute('aria-label'));
     expect(workspaceDestinations).toHaveLength(7);
     expect(workspaceDestinations).toEqual([
       'Pipeline',
@@ -104,7 +108,7 @@ describe('primary navigation destinations', () => {
       />,
     ));
 
-    const buttons = within(within(container).getByRole('navigation', { name: 'Main navigation' }))
+    const buttons = within(container.querySelector('.sidebar nav[aria-label="Main navigation"]') as HTMLElement)
       .getAllByRole('button');
     buttons.forEach(button => fireEvent.click(button));
 
@@ -123,7 +127,7 @@ describe('primary navigation destinations', () => {
       ['Diagnostics', 'diagnostics'],
     ]);
 
-    const workspaceNavigation = within(container).getByRole('navigation', { name: 'Workspace tools' });
+    const workspaceNavigation = within(container).getByRole('navigation', { name: 'Workspace' });
     const contactsButton = within(workspaceNavigation).getByRole('button', { name: 'Contacts' });
     expect(contactsButton.getAttribute('data-navigation-destination')).toBe('Contacts');
     expect(contactsButton.getAttribute('data-navigation-anchor')).toBeNull();
