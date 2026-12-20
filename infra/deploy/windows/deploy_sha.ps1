@@ -9,7 +9,9 @@ param(
     [Parameter(Mandatory=$true)][string]$ArchiveRoot,
     [Parameter(Mandatory=$true)][string]$EnvSource,
     [Parameter(Mandatory=$true)][string]$PythonExe,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$Rehearsal,
+    [ValidateSet('none','after_start')][string]$RehearsalFaultInject='none'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -151,6 +153,17 @@ function Assert-DeploymentTarget {
     }
     if ($ProjectName -eq 'mjobs-deploy-rehearsal' -and $TargetPort -eq 18901) { return 'rehearsal' }
     throw 'Only the protected live target or the isolated mjobs-deploy-rehearsal target is accepted'
+}
+
+function Assert-RehearsalControls {
+    $targetMode = Assert-DeploymentTarget $Project $Port
+    if ($Rehearsal -and $targetMode -ne 'rehearsal') {
+        throw '-Rehearsal is accepted only for mjobs-deploy-rehearsal on port 18901'
+    }
+    if ($RehearsalFaultInject -ne 'none' -and (-not $Rehearsal -or $targetMode -ne 'rehearsal')) {
+        throw 'Fault injection is accepted only with -Rehearsal on the isolated rehearsal target'
+    }
+    return $targetMode
 }
 
 function Parse-PsqlRows {
@@ -596,8 +609,9 @@ function Assert-DataBearingProof {
 }
 
 function Test-DeploymentRateLimit {
+    if ($Rehearsal) { return 'bypassed_explicit_rehearsal' }
     $statePath = Join-Path $BaseDir ("deploy-state-$Project.json")
-    if (-not (Test-Path -LiteralPath $statePath)) { return }
+    if (-not (Test-Path -LiteralPath $statePath)) { return 'enforced_no_previous_attempt' }
     Assert-PrivateAcl -Path $statePath
     $state = ConvertFrom-JsonMap (Get-Content -LiteralPath $statePath -Raw)
     $timestamp = if ($state.last_attempt_utc) { $state.last_attempt_utc } else { $state.last_success_utc }
@@ -605,6 +619,16 @@ function Test-DeploymentRateLimit {
         $last = ConvertTo-UtcDateTimeOffset $timestamp
         if (([DateTimeOffset]::UtcNow - $last).TotalHours -lt 6) { throw 'One deployment per six-hour window is enforced' }
     }
+    return 'enforced'
+}
+
+function Invoke-RehearsalFaultInjection {
+    if ($RehearsalFaultInject -eq 'none') { return }
+    if (-not $Rehearsal -or (Assert-DeploymentTarget $Project $Port) -ne 'rehearsal') {
+        throw 'Refusing fault injection outside the isolated rehearsal target'
+    }
+    $script:Evidence.fault_injected = @{name=$RehearsalFaultInject; at='after_app_start_before_verification'}
+    throw "Controlled rehearsal fault injection: $RehearsalFaultInject"
 }
 
 function Write-DeploymentState {
@@ -876,10 +900,10 @@ function Get-ComposeFiles([string]$ReleasePath) {
 }
 
 function Invoke-DeploySha {
-    $targetMode = Assert-DeploymentTarget $Project $Port
+    $targetMode = Assert-RehearsalControls
     $script:Evidence.steps.target_mode = $targetMode
     Ensure-PrivateDirectory -Path $BaseDir
-    Test-DeploymentRateLimit
+    $script:Evidence.steps.rate_limit = Test-DeploymentRateLimit
     Ensure-PrivateDirectory -Path $ArchiveRoot
     $staged = Stage-Release $Sha
     $script:Evidence.steps.staging = @{sha=$staged.sha; compose_blob=$staged.compose_blob; overlay_sha256=$staged.overlay_sha256}
@@ -946,6 +970,7 @@ function Invoke-DeploySha {
         if ($postMigrationBaseline.head -ne $targetHead) { throw 'Database head after migration does not match candidate head' }
         $script:Evidence.steps.post_migration_database = $postMigrationBaseline
         [void](Invoke-Compose $releasePath $Project $envPath $files (@('up','-d','--no-build','--no-deps','--wait','--wait-timeout','150') + $script:Services))
+        Invoke-RehearsalFaultInjection
         $verified = Get-PostDeployVerification $Sha $targetHead "http://127.0.0.1:$Port" $postMigrationBaseline $statefulBefore $releasePath
         $script:Evidence.steps.stateful_after = $verified.stateful_after
         $script:Evidence.steps.post_deploy = $verified
@@ -1066,11 +1091,11 @@ function Invoke-AutomaticRollback {
 }
 
 function Invoke-DryRun {
-    $targetMode = Assert-DeploymentTarget $Project $Port
+    $targetMode = Assert-RehearsalControls
     $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
     $check = (Invoke-Native 'git.exe' @('-C',$repoRoot,'rev-parse',"$Sha^{commit}"))[0].Trim()
     if ($check -ne $Sha) { throw 'Git did not resolve requested SHA' }
-    Test-DeploymentRateLimit
+    $rateLimit = Test-DeploymentRateLimit
     Assert-PrivateAcl -Path $EnvSource
     $vars = @{}
     foreach ($line in Get-Content -LiteralPath $EnvSource) {
@@ -1092,6 +1117,7 @@ function Invoke-DryRun {
     $script:Evidence.steps.preflight = $preflight
     $script:Evidence.steps.backup = $backupProof
     $script:Evidence.steps.database_proof = $dataProof
+    $script:Evidence.steps.rate_limit = $rateLimit
     $script:Evidence.steps.database_plan = @{live_head=$preflight.database.head; target_head=$targetHead; action=$migrationPlan}
     $script:Evidence.steps.image = $image
     $script:Evidence.steps.plan = @('stage or verify exact git archive release','load or build exact-SHA image',
@@ -1118,7 +1144,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             $script:Evidence.finished_utc = [DateTime]::UtcNow.ToString('o')
             $script:Evidence | ConvertTo-Json -Depth 16
         } else {
-            [void](Assert-DeploymentTarget $Project $Port)
+            [void](Assert-RehearsalControls)
             $script:DeployLock = Enter-DeployLock
             Invoke-DeploySha
         }

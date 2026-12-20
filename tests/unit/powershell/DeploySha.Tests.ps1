@@ -511,3 +511,87 @@ Describe 'deploy_sha R2 rollback execution' {
         }
     }
 }
+
+Describe 'deploy_sha rehearsal controls' {
+    It 'restricts rehearsal switch and fault injection and bypasses only rehearsal rate limits' {
+        $script:Project='mjobs-micro'; $script:Port=18801; $script:Rehearsal=$true; $script:RehearsalFaultInject='none'
+        $liveRehearsalRejected=$false
+        try { Assert-RehearsalControls | Out-Null } catch { $liveRehearsalRejected=$true }
+        $liveRehearsalRejected | Should Be $true
+
+        $script:Rehearsal=$false; $script:RehearsalFaultInject='after_start'
+        $liveFaultRejected=$false
+        try { Assert-RehearsalControls | Out-Null } catch { $liveFaultRejected=$true }
+        $liveFaultRejected | Should Be $true
+
+        $script:Project='mjobs-deploy-rehearsal'; $script:Port=18901; $script:Rehearsal=$true; $script:RehearsalFaultInject='none'
+        (Assert-RehearsalControls) | Should Be 'rehearsal'
+        $script:BaseDir=Join-Path $env:TEMP ('deploysha-rehearsal-rate-'+[guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:BaseDir | Out-Null
+        Mock Assert-PrivateAcl {}
+        try {
+            $liveState=Join-Path $script:BaseDir 'deploy-state-mjobs-micro.json'
+            Set-Content -LiteralPath $liveState -Value (@{last_attempt_utc=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json)
+            $script:Project='mjobs-micro'; $script:Rehearsal=$false
+            $liveRateRejected=$false
+            try { Test-DeploymentRateLimit | Out-Null } catch { $liveRateRejected=$_.Exception.Message -like '*six-hour window*' }
+            $liveRateRejected | Should Be $true
+
+            $rehearsalState=Join-Path $script:BaseDir 'deploy-state-mjobs-deploy-rehearsal.json'
+            Set-Content -LiteralPath $rehearsalState -Value (@{last_attempt_utc=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json)
+            $script:Project='mjobs-deploy-rehearsal'; $script:Rehearsal=$true
+            (Test-DeploymentRateLimit) | Should Be 'bypassed_explicit_rehearsal'
+            (Test-DeploymentRateLimit) | Should Be 'bypassed_explicit_rehearsal'
+        } finally { Remove-Item -LiteralPath $script:BaseDir -Recurse -Force }
+    }
+
+    It 'records an injected post-start failure and routes it through the existing R1 rollback decision' {
+        $root=Join-Path $env:TEMP ('deploysha-fault-'+[guid]::NewGuid().ToString('N'))
+        $release=Join-Path $root 'new-release'
+        $archiveRoot=Join-Path $root 'archives'
+        New-Item -ItemType Directory -Path $release,$archiveRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $release '.env') -Value @(
+            "MJOBS_DEPLOY_SHA=$('a'*40)","MJOBS_IMAGE=mjobs-micro:sha-$('a'*40)",
+            'MJOBS_PORT=18901','MJOBS_OPERATION_MODE=PERSONAL','MJOBS_COMPOSE_MOCK=0',
+            'MJOBS_NOTIFICATIONS_ENABLED=0','MJOBS_PUBLIC_HOST=mjobs.example.com'
+        )
+        $script:Project='mjobs-deploy-rehearsal'; $script:Port=18901; $script:Rehearsal=$true
+        $script:RehearsalFaultInject='after_start'; $script:ReleaseRoot=$root
+        $script:BaseDir=Join-Path $root 'base'; $script:ArchiveRoot=$archiveRoot; $script:EnvSource=Join-Path $root 'unused.env'
+        $script:Sha='a'*40; $script:Evidence=[ordered]@{sha=$script:Sha;project=$script:Project;steps=[ordered]@{};result='NOT_RUN'}
+        $snapshot=@{head='same-head';table_count=1;row_counts=@{items=2};data_sha256=('a'*64)}
+        $script:CapturedCompose=@()
+        $script:RollbackDecisionCaptured=''
+        Mock Ensure-PrivateDirectory {}
+        Mock Stage-Release { return @{path=$release;sha=$script:Sha;compose_blob='blob';overlay_sha256='overlay';env_sha256='env'} }
+        Mock Assert-TargetEnvironment { return 'mjobs.example.com' }
+        Mock Get-ImageForSha { return @{tag="mjobs-micro:sha-$script:Sha";image_id=('sha256:'+('a'*64))} }
+        Mock Get-Preflight { return @{live_sha=('b'*40);database_mode='baseline';database=@{head='same-head'}} }
+        Mock Find-BackupArchive { return (Join-Path $archiveRoot 'backup') }
+        Mock Verify-BackupAndRestoreProof { return @{restore_proof='PASS';manifest_sha256=('c'*64)} }
+        Mock Assert-DataBearingProof { return 'baseline_restore_proof_only' }
+        Mock Get-DatabaseSnapshot { return $snapshot }
+        Mock Get-TargetMigrationHead { return 'same-head' }
+        Mock Get-WriterContainerIds { return @('aabbccddeeff') }
+        Mock Get-StatefulContainerIds { return @{postgres=@{id='postgres-id';restart_count=0};redis=@{id='redis-id';restart_count=0}} }
+        Mock Assert-ExistingRelease { return @{} }
+        Mock Invoke-Native { return ,@('sha256:'+('b'*64)) }
+        Mock Invoke-Compose { $script:CapturedCompose += ,@($Arguments); return ,@('ok') }
+        Mock Write-DeploymentState {}
+        Mock Get-PostDeployVerification { throw 'Fault injection should precede verification' }
+        Mock Invoke-AutomaticRollback {
+            $script:RollbackDecisionCaptured=$Decision
+            $script:Evidence.rollback='R1_PASS'
+        }
+        try {
+            $failure=''
+            try { Invoke-DeploySha } catch { $failure=$_.Exception.Message }
+            $failure | Should Be 'Controlled rehearsal fault injection: after_start'
+            $script:Evidence.fault_injected.name | Should Be 'after_start'
+            $script:Evidence.rollback_decision | Should Be 'R1'
+            $script:RollbackDecisionCaptured | Should Be 'R1'
+            Assert-MockCalled Invoke-AutomaticRollback -Times 1 -ParameterFilter { $Decision -eq 'R1' }
+            Assert-MockCalled Get-PostDeployVerification -Times 0
+        } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+    }
+}
