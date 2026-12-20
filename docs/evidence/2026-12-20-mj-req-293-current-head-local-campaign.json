@@ -6,11 +6,11 @@
   "tested": {
     "repository": "MulattoTech/MJobs",
     "branch": "MulattoTech/finish-294-impl",
-    "commit": "9ebf76163921507c1c2b395cc5292bb03d116d75",
+    "commit": "2b8c2494872e70031b9e06d7495a48ebe9854d37",
     "platform": "Windows",
     "python": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe",
     "web_build": "npm --prefix apps/web run build",
-    "source_state": "Latest test source is after merging origin/main through 29ccd2f95d32a6c9730b8518547c449b312a371b. Exact-head focused browser (2), unit setup selectors (2), frontend (2,538), production build, lint (448 files), and guarded route-save PostgreSQL suite (51 tests/29 subtests) passed. Full browser and full unit counts retained above are earlier evidence and were not rerun after this latest main merge."
+    "source_state": "After merging origin/main 4e6eae5e21e6adfb3f3c02e891b000053153dc8b. Exact-source reruns: focused browser selectors (3 passed), guarded PostgreSQL route-save (51 tests + 29 subtests), progress-journal and corrected unit selectors (17 tests + 31 subtests), catalogue/progress/dashboard validators, diff check, and web production build passed. Full browser and integration matrices were not rerun."
   },
   "results": [
     {
@@ -448,7 +448,7 @@
     "Saved profile UI reports REMOTE where the test expects HYBRID.",
     "Selected-search AI UI reports Infrastructure engineer rather than the expected Cloud engineer."
   ],
-  "rebase_note": "PR #1860 had become CONFLICTING. origin/main 9134960ee9892c9dd3361af9f5596d8844f574ae was merged into the original PR history (no force-push); original author commits were replayed. The executable tree matches the post-rebase tested tree exactly. Full browser result (547 passed/5 failed/20 skipped/146 subtests), guarded PostgreSQL and guarded Compose evidence are valid for this byte-identical executable tree; no full browser/unit/integration-suite or seven-domain persistence PASS is claimed.",
+  "rebase_note": "Merged origin/main 4e6eae5e21e6adfb3f3c02e891b000053153dc8b into the prior exact PR head 14a79e8d1fa61165c7d2034f18bcdc1b1c9091f8; only planning/IMPLEMENTATION_STATE.json conflicted. Resolution preserves main MJ-REQ-008 journal-integrity milestone and the MJ-REQ-293 local DoD milestone. Exact merged source selectors and guarded route-save rerun passed. Full browser, full unit, full integration-suite and seven-domain persistence remain NOT_RUN as recorded; live/operator/release items remain in coordinator-maintained verification.md.",
   "local_dod_summary": {
     "result": "PASS",
     "contracts": "635 tests + 116 subtests in the post-rebase exact executable tree; earlier focused ATS/application adapter contract evidence also retained.",
@@ -465,6 +465,46 @@
       "First isolated guard attempt failed because Store.migrate is not supported for PostgreSQL; updated test setup to create an owned schema and use Alembic.",
       "Second/third isolated attempts exposed test observer predicates using generic table names; corrected them to use models table names. The final guarded full route-save file then passed."
     ],
-    "latest_status": "PASS"
+    "latest_status": "PASS after origin/main merge; focused browser, guarded route-save and merge-added unit recovery checks rerun.",
+    "post_merge_exact_head_checks": [
+      {
+        "command": "H:\\\\DEV\\\\MJobs\\\\.venv\\\\Scripts\\\\python.exe -m pytest -q --tb=short tests/browser/test_bulk_actions.py tests/browser/test_selected_search_ai.py tests/browser/test_search_profile_selection.py",
+        "result": "PASS",
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "command": "H:\\\\DEV\\\\MJobs\\\\.venv\\\\Scripts\\\\python.exe -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 60 -- H:\\\\DEV\\\\MJobs\\\\.venv\\\\Scripts\\\\python.exe -m pytest -q --tb=short tests/integration/test_reviewed_employer_route_save.py",
+        "result": "PASS",
+        "passed": 51,
+        "subtests_passed": 29,
+        "failed": 0,
+        "skipped": 0,
+        "fixture_disposed": true
+      },
+      {
+        "command": "H:\\\\DEV\\\\MJobs\\\\.venv\\\\Scripts\\\\python.exe -m pytest -q --tb=short tests/unit/test_progress_journal_recovery.py tests/unit/test_backup_config_snapshot.py::BackupConfigurationSnapshotTests::test_backup_preserves_pinned_selection_but_excludes_all_named_and_legacy_cookies tests/unit/test_browser_profile_acl.py::OperatorRecoveryGateTests::test_gate_stays_closed_until_recovery_verifies_clean",
+        "result": "PASS",
+        "passed": 17,
+        "subtests_passed": 31,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "command": "npm --prefix apps/web run build",
+        "result": "PASS"
+      },
+      {
+        "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check",
+        "result": "PASS"
+      }
+    ],
+    "browser_expectation_root_causes": [
+      "Saved-search Hide/Restore keeps the selected candidate-detail projection, whose remote arrangement is the normalized saved-search evidence REMOTE; the prior assertion expected the raw persisted HYBRID value and omitted the eligibility evidence shown by that projection.",
+      "The Cloud saved-search fixture includes the synthetic systems job; the AI preview and saved history identify the job by its actual title Infrastructure engineer, not by the profile label Cloud engineer.",
+      "The evaluation history renders the selected candidate rationale using its normalized ai_intensity factor value of 5; 95 was not the fixture result.",
+      "The stale-posting mutation must target the job id stored in the evaluation (the systems candidate), otherwise the test mutates a different job and cannot validate evaluation freshness; persisted history also exposes an approved-evidence baseline and freshness warning rather than claiming current coverage."
+    ]
   }
 }
