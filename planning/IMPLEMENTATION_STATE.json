@@ -11,8 +11,8 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261220-mj-req-300-requirement-index-summary-reconciled",
-  "current_objective": "Keep PR #1857 canonical acceptance counts generated from rows, then submit refreshed head for audit review.",
+  "current_milestone": "20261220-mj-req-300-reference-classification-regression-fixed",
+  "current_objective": "Preserve canonical reference classifications through requirement-index regeneration and refresh exact-head review.",
   "status": "PARTIAL",
   "current_task": {
     "status": "PROTECTED_INTEGRATION_PENDING",
@@ -4146,11 +4146,50 @@
         "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
       },
       "timestamp": "2026-12-20T15:19:59Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-reference-classification-regression-fixed",
+      "current_phase": "MJ-REQ-300 generated index classification regression fixed",
+      "completed_steps": [
+        "Added explicit source classifications for MJ-REF-025, MJ-REF-033, and MJ-REF-042 and taught the index generator to preserve them.",
+        "Regenerated the index and verified row/summary counts of 316 PASS / 65 PARTIAL / 44 NOT_RUN with MJ-REQ-293 PASS, MJ-REQ-294 PARTIAL, and MJ-REQ-300 PASS intact.",
+        "Focused reconciler unit suite passed 8 tests; focused start-execution suite passed 16 tests and 8 subtests with no skips.",
+        "Catalogue, progress, dashboard freshness, generator equality, and diff checks passed."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/REFERENCE_GAP_MATRIX.json",
+        "tools/mjobs_reconcile_planning.py",
+        "planning/REQUIREMENT_INDEX.json",
+        "tests/unit/test_reconcile_planning.py",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      ],
+      "tests_completed": [
+        "tests/unit/test_reconcile_planning.py: 8 passed.",
+        "Focused MJ-REQ-300 journey: 16 passed, 8 subtests passed, 0 failures, 0 skips.",
+        "Requirement index generator equality and status/count assertions: PASS.",
+        "Catalogue, progress validation, dashboard check, diff check: PASS."
+      ],
+      "tests_remaining": [
+        "Hosted checks and fresh exact-head audit re-review pending."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "No whole-product release-readiness claim is made.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "f98bb884b6dee3ce5677153061de14d1a16def60",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T15:27:09Z"
     }
   ],
-  "current_phase": "MJ-REQ-300 index summary reconciled to canonical rows",
+  "current_phase": "MJ-REQ-300 generated index classification regression fixed",
   "last_safe_checkpoint": {
-    "git_commit": "0ac600c483ae0cf9b369827b9c9142aa37621b89",
+    "git_commit": "f98bb884b6dee3ce5677153061de14d1a16def60",
     "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
   },
   "live_integrations_tested": [
@@ -6320,7 +6359,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-20T15:19:59Z",
+  "updated_at": "2026-12-20T15:27:09Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [
