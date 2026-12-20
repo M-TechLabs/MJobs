@@ -59,7 +59,9 @@ class ThemeBrowserTests(unittest.TestCase):
                         context.route('**/*', local_only)
                         page = context.new_page()
                         page.goto(origin)
-                        select = page.get_by_label('Appearance', exact=True)
+                        select = page.locator('.desktop-appearance select#workspace-theme')
+                        expect(page.locator('.desktop-appearance label[for="workspace-theme"]')).to_have_count(1)
+                        self.assert_visible_appearance(select)
                         expect(select).to_have_value('system')
                         expect(page.locator('html')).to_have_attribute('data-theme', 'light')
                         page.emulate_media(color_scheme='dark')
@@ -77,7 +79,9 @@ class ThemeBrowserTests(unittest.TestCase):
                         expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
                         sibling = context.new_page()
                         sibling.goto(origin)
-                        expect(sibling.get_by_label('Appearance', exact=True)).to_have_value('dark')
+                        sibling_select=sibling.locator('.desktop-appearance select#workspace-theme')
+                        self.assert_visible_appearance(sibling_select)
+                        expect(sibling_select).to_have_value('dark')
                         select.select_option('light')
                         expect(sibling.locator('html')).to_have_attribute('data-theme', 'light')
                         for theme in ('light', 'dark'):
@@ -109,9 +113,15 @@ class ThemeBrowserTests(unittest.TestCase):
                             Path('outputs').mkdir(exist_ok=True)
                             page.screenshot(path=f'outputs/theme-{theme}-desktop.png', full_page=True)
                             page.set_viewport_size({'width': 390, 'height': 844})
-                            expect(select).to_be_visible()
+                            mobile_appearance=page.locator('.mobile-utilities')
+                            mobile_appearance.locator('summary').click()
+                            mobile_select=mobile_appearance.locator('select#workspace-theme-mobile')
+                            expect(mobile_appearance.locator('label[for="workspace-theme-mobile"]')).to_have_count(1)
+                            self.assert_visible_appearance(mobile_select)
+                            expect(mobile_select).to_have_value(theme)
                             self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'), 390)
                             page.screenshot(path=f'outputs/theme-{theme}-mobile.png', full_page=True)
+                            mobile_appearance.locator('summary').click()
                             page.set_viewport_size({'width': 1400, 'height': 1000})
                         # Invalid saved values and storage removal recover to system.
                         page.evaluate("localStorage.setItem('mjobs-theme','invalid')")
@@ -142,6 +152,14 @@ class ThemeBrowserTests(unittest.TestCase):
 
     def assert_readable(self, page, selector):
         self.assert_readable_node(page.locator(selector))
+
+    def assert_visible_appearance(self, select):
+        expect(select).to_be_visible()
+        geometry=select.evaluate("element => { const style=getComputedStyle(element), rect=element.getBoundingClientRect(); return {display:style.display,visibility:style.visibility,width:rect.width,height:rect.height}; }")
+        self.assertNotEqual(geometry['display'], 'none', geometry)
+        self.assertNotIn(geometry['visibility'], ('hidden', 'collapse'), geometry)
+        self.assertGreater(geometry['width'], 0, geometry)
+        self.assertGreater(geometry['height'], 0, geometry)
 
     def assert_readable_node(self, node, foreground='color'):
         colors = node.evaluate("""(element,foreground) => {

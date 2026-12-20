@@ -162,6 +162,9 @@ def _observe(page, native, check, adapter=None):
     if page.locator("[data-auth-required], [data-intervention]").count():
         raise OwnedATSFixtureError("OWNED_ATS_INTERVENTION_REQUIRED")
     analysis = (adapter or _adapter(native)).analyze_page(page, check=check)
+    if (isinstance(analysis, dict)
+            and analysis.get("status") == "USER_INTERVENTION_REQUIRED"):
+        raise OwnedATSFixtureError("OWNED_ATS_INTERVENTION_REQUIRED")
     fields = analysis.get("fields", [])
     if (analysis.get("status") != "PASS" or len(fields) != len(_LABELS)
             or {field.get("name") for field in fields} != set(_LABELS)

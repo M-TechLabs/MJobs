@@ -484,7 +484,8 @@ class BackupConfigurationSnapshotTests(unittest.TestCase):
             with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": "job-search"}):
                 profile = browser_profile_path(application, initialize=True)
             cookie = profile / "Default" / "Network" / "Cookies"
-            cookie.parent.mkdir(parents=True)
+            # On Windows the initializer already provisioned Default\Network.
+            cookie.parent.mkdir(parents=True, exist_ok=True)
             cookie.write_text(PRIVATE_SENTINEL, encoding="utf-8")
             other_profile = application / "browser-profile" / "other-label"
             other_profile.mkdir()
@@ -537,7 +538,15 @@ class BackupConfigurationSnapshotTests(unittest.TestCase):
                 recovered = browser_profile_path(recovered_documents / application.name, initialize=True)
             self.assertEqual(recovered, recovered_documents / application.name / "browser-profile" / "job-search")
             self.assertTrue(recovered.is_dir())
-            self.assertEqual(list(recovered.iterdir()), [])
+            # The Windows initializer provisions empty Default\Network
+            # directories; no session file may have been restored.
+            self.assertEqual([path for path in recovered.rglob("*") if not path.is_dir()], [])
+            if os.name == "nt":
+                self.assertEqual([path.name for path in recovered.iterdir()], ["Default"])
+                self.assertEqual([path.name for path in (recovered / "Default").iterdir()], ["Network"])
+                self.assertEqual(list((recovered / "Default" / "Network").iterdir()), [])
+            else:
+                self.assertEqual(list(recovered.iterdir()), [])
             self.assertEqual((recovered_documents / application.name / selection.name).read_bytes(), original_selection)
 
 

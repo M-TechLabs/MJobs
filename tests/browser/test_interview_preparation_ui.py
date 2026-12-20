@@ -148,7 +148,8 @@ class InterviewPreparationUiBrowserTests(unittest.TestCase):
                     ) as first_write:
                         workspace.get_by_role("button", name="Create interview prep pack", exact=True).click()
                     self.assertEqual(first_write.value.status, 503)
-                    expect(workspace.get_by_role("alert")).to_contain_text("Could not load or save")
+                    expect(workspace.get_by_role("alert")).to_contain_text(
+                        "Could not complete this interview preparation or private session action")
                     expect(story_checkbox).to_be_checked()
 
                     with page.expect_response(

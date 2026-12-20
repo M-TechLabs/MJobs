@@ -98,8 +98,36 @@ describe('dashboard metrics view', () => {
       <DashboardMetricsPanelView profileId="profile one" state={{ status: 'error' }} onRetry={() => {}} />,
     );
 
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Dashboard metrics unavailable');
     expect(html).toContain('Could not load dashboard metrics. Try again.');
     expect(html).toContain('Retry loading dashboard metrics');
+  });
+
+  it('renders skeleton rows while loading and marks zero counts cleanly', () => {
+    const loadingHtml = renderToStaticMarkup(
+      <DashboardMetricsPanelView profileId="profile one" state={{ status: 'loading' }} onRetry={() => {}} />,
+    );
+    expect(loadingHtml).toContain('role="status"');
+    expect(loadingHtml).toContain('skeleton-row');
+
+    const zeroHtml = renderToStaticMarkup(
+      <DashboardMetricsPanelView
+        profileId="profile one"
+        state={{
+          status: 'ready',
+          response: {
+            ...response,
+            metrics: { ...response.metrics, offers: 0, manual_reviews: 2 },
+          },
+        }}
+        onRetry={() => {}}
+      />,
+    );
+    expect(zeroHtml).toContain('dashboard-metric is-zero');
+    expect(zeroHtml).toContain('Needs review');
+    expect(zeroHtml).toContain('Workspace totals');
+    expect(zeroHtml).toContain('Selected profile outcomes');
   });
 
   it('does not render counts from a response for a different selected profile', () => {

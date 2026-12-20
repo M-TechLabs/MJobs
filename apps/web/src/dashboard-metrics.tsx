@@ -3,6 +3,14 @@ import {
   loadDashboardMetrics,
   type DashboardMetricsResponse,
 } from './dashboard-metrics-client';
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  LedgerSection,
+  SkeletonRows,
+  StatusChip,
+} from './ui/components';
 
 export type { DashboardMetricsResponse } from './dashboard-metrics-client';
 
@@ -44,78 +52,131 @@ const METRICS: MetricDefinition[] = [
     description: 'Applications with a current user-reported offer stage.' },
 ];
 
+const WORKSPACE_METRICS = METRICS.filter(metric => metric.scope === 'workspace');
+const PROFILE_METRICS = METRICS.filter(metric => metric.scope === 'profile');
+
 type DashboardMetricsPanelViewProps = {
   profileId: string;
   state: DashboardMetricsState;
   onRetry: () => void;
+  onOpenProfile?: () => void;
 };
 
-export function DashboardMetricsPanelView({
-  profileId, state, onRetry,
-}: DashboardMetricsPanelViewProps) {
-  if (!profileId) {
-    return <section className="panel" aria-labelledby="dashboard-metrics-heading">
-      <h2 id="dashboard-metrics-heading">Dashboard metrics</h2>
-      <p className="muted">Select a profile to view profile-scoped metrics.</p>
-    </section>;
-  }
-
-  if (state.status === 'ready' && state.response.profile_id !== profileId) {
-    return <section className="panel" aria-labelledby="dashboard-metrics-heading">
-      <h2 id="dashboard-metrics-heading">Dashboard metrics</h2>
-      <div role="alert">
-        <p>Could not load dashboard metrics. Try again.</p>
-        <button type="button" aria-label="Retry loading dashboard metrics" onClick={onRetry}>
-          Retry
-        </button>
-      </div>
-    </section>;
-  }
-
-  return <section className="panel" aria-labelledby="dashboard-metrics-heading">
-    <div className="toolbar">
-      <div>
-        <h2 id="dashboard-metrics-heading">Dashboard metrics</h2>
-        <p className="muted">Workspace totals and outcomes reported for the selected profile.</p>
-      </div>
-      <button type="button" onClick={onRetry}>Refresh metrics</button>
+function renderMetricGroup(
+  title: string,
+  description: string,
+  items: MetricDefinition[],
+  metrics: DashboardMetricsResponse['metrics'],
+) {
+  return <section className="dashboard-ledger-group" aria-label={title}>
+    <div className="dashboard-ledger-group-head">
+      <h3>{title}</h3>
+      <p className="muted">{description}</p>
     </div>
-    {state.status === 'loading'
-      ? <p className="muted" role="status" aria-live="polite">Loading dashboard metrics…</p>
-      : state.status === 'error'
-        ? <div role="alert">
-          <p>Could not load dashboard metrics. Try again.</p>
-          <button type="button" aria-label="Retry loading dashboard metrics" onClick={onRetry}>
-            Retry
-          </button>
-        </div>
-        : <>
-          <p className="muted">As of {state.response.as_of_date_utc} (UTC). Submission, interview, and offer totals use your reported application statuses; local MOCK confirmations are excluded.</p>
-          <div className="dashboard-metrics-grid" aria-label="Dashboard metrics">
-            {METRICS.map(metric => <article
-              className="dashboard-metric"
-              key={metric.key}
-              aria-label={`${metric.label}: ${state.response.metrics[metric.key]}`}
-            >
+    <div className="dashboard-metrics-list">
+      {items.map(metric => {
+        const value = metrics[metric.key];
+        const isZero = value === 0;
+        const needsReview = metric.key === 'manual_reviews' && value > 0;
+        const strongMatch = metric.key === 'strong_matches' && value > 0;
+        return <article
+          className={`dashboard-metric${isZero ? ' is-zero' : ''}${strongMatch ? ' is-highlight' : ''}`}
+          key={metric.key}
+          aria-label={`${metric.label}: ${value}`}
+        >
+          <div className="dashboard-metric-copy">
+            <div className="dashboard-metric-title-row">
+              <h3>{metric.label}</h3>
               <span className="dashboard-metric-scope">
                 {metric.scope === 'workspace' ? 'Workspace' : 'Selected profile'}
               </span>
-              <h3>{metric.label}</h3>
-              <p className="dashboard-metric-value">{state.response.metrics[metric.key]}</p>
-              <p className="muted">{metric.description}</p>
-            </article>)}
+            </div>
+            <p className="muted">{metric.description}</p>
+          </div>
+          <div className="dashboard-metric-end">
+            {needsReview && <StatusChip variant="stale" icon="warning">Needs review</StatusChip>}
+            <p className="dashboard-metric-value num">{value}</p>
+          </div>
+        </article>;
+      })}
+    </div>
+  </section>;
+}
+
+export function DashboardMetricsPanelView({
+  profileId, state, onRetry, onOpenProfile,
+}: DashboardMetricsPanelViewProps) {
+  if (!profileId) {
+    return <LedgerSection
+      title="Dashboard metrics"
+      description="Workspace totals and outcomes reported for the selected profile."
+    >
+      <EmptyState
+        title="No profile selected"
+        reason="Select a profile to view profile-scoped metrics."
+        action={onOpenProfile ? <Button variant="secondary" onClick={onOpenProfile}>Set up profile</Button> : undefined}
+      />
+    </LedgerSection>;
+  }
+
+  if (state.status === 'ready' && state.response.profile_id !== profileId) {
+    return <LedgerSection
+      title="Dashboard metrics"
+      description="Workspace totals and outcomes reported for the selected profile."
+    >
+      <ErrorState
+        title="Dashboard metrics unavailable"
+        problem="Could not load dashboard metrics. Try again."
+        recovery="Confirm the active profile is available and local services are running, then retry."
+        action={<Button variant="secondary" aria-label="Retry loading dashboard metrics" onClick={onRetry}>Retry</Button>}
+      />
+    </LedgerSection>;
+  }
+
+  return <LedgerSection
+    title="Dashboard metrics"
+    description="Workspace totals and outcomes reported for the selected profile."
+    action={<Button variant="secondary" onClick={onRetry}>Refresh metrics</Button>}
+  >
+    {state.status === 'loading'
+      ? <SkeletonRows count={4} />
+      : state.status === 'error'
+        ? <ErrorState
+          title="Dashboard metrics unavailable"
+          problem="Could not load dashboard metrics. Try again."
+          recovery="Check that local services are running, then retry."
+          action={<Button variant="secondary" aria-label="Retry loading dashboard metrics" onClick={onRetry}>Retry</Button>}
+        />
+        : <>
+          <p className="dashboard-provenance-note muted">
+            As of <span className="num">{state.response.as_of_date_utc} (UTC)</span>. Submission, interview, and offer totals use your reported application statuses; local MOCK confirmations are excluded.
+          </p>
+          <div className="dashboard-metrics-grid" aria-label="Dashboard metrics">
+            {renderMetricGroup(
+              'Workspace totals',
+              'Shared across every profile in this local workspace.',
+              WORKSPACE_METRICS,
+              state.response.metrics,
+            )}
+            {renderMetricGroup(
+              'Selected profile outcomes',
+              'Scoped to the active profile version and your reported statuses.',
+              PROFILE_METRICS,
+              state.response.metrics,
+            )}
           </div>
         </>}
-  </section>;
+  </LedgerSection>;
 }
 
 type DashboardMetricsViewProps = {
   profileId: string;
   loadMetrics?: (profileId: string) => Promise<DashboardMetricsResponse>;
+  onOpenProfile?: () => void;
 };
 
 export function DashboardMetricsView({
-  profileId, loadMetrics = loadDashboardMetrics,
+  profileId, loadMetrics = loadDashboardMetrics, onOpenProfile,
 }: DashboardMetricsViewProps) {
   const [state, setState] = useState<DashboardMetricsState>({ status: 'loading' });
   const [retryVersion, setRetryVersion] = useState(0);
@@ -127,7 +188,7 @@ export function DashboardMetricsView({
     const requestSequence = ++sequence.current;
     let active = true;
     if (!profileId) {
-      setState({ status: 'error' });
+      setState({ status: 'loading' });
       return () => { active = false; };
     }
     setState({ status: 'loading' });
@@ -152,5 +213,6 @@ export function DashboardMetricsView({
     profileId={profileId}
     state={visibleState}
     onRetry={() => setRetryVersion(value => value + 1)}
+    onOpenProfile={onOpenProfile}
   />;
 }
