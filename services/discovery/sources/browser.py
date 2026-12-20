@@ -404,7 +404,11 @@ class BrowserCollection:
                                                      timeout=launch_timeout)
                 try:
                     context = browser.new_context(
-                        service_workers="block", java_script_enabled=False,
+                        # Inline page code may render structured job data, but
+                        # every browser request still passes the one-document
+                        # route guard below. Service workers and all subresources
+                        # remain blocked; JavaScript does not grant network access.
+                        service_workers="block", java_script_enabled=True,
                     )
 
                     def record_route_failure(failure: SourceError):

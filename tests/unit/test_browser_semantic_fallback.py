@@ -267,7 +267,7 @@ class BrowserSemanticFallbackTests(unittest.TestCase):
         self.assertEqual([route.action for route in context.route_results], ["fulfill"])
         self.assertEqual(fetch.call_args.args, (ORIGIN + "/",))
         self.assertEqual(context.options, {
-            "service_workers": "block", "java_script_enabled": False,
+            "service_workers": "block", "java_script_enabled": True,
         })
         self.assertTrue(playwright.launch_kwargs["headless"])
         self.assertEqual((context.close_count, browser.close_count), (1, 1))
