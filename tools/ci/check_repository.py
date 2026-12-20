@@ -125,6 +125,9 @@ SCOPE_JOB_CONDITION = "needs.changes.outputs.heavy == 'true'"
 FAST_SCOPE_JOB_CONDITION = ("github.event_name != 'pull_request' || "
                             "(github.event.pull_request.draft == false && "
                             "needs.changes.outputs.heavy == 'true')")
+HEAVY_SCOPE_JOB_CONDITION = ("github.event_name != 'pull_request' || "
+                             "(github.event.pull_request.draft == false && "
+                             "needs.changes.outputs.heavy == 'true')")
 
 
 HEAVY_JOB_IDS = frozenset({'shard', 'full-stack'})
@@ -140,6 +143,7 @@ def _enforced_job(job: dict, job_id: str | None = None) -> bool:
     needs = [needs] if isinstance(needs, str) else needs
     scoped_needs = isinstance(needs, list) and 'changes' in needs
     return ((condition == SCOPE_JOB_CONDITION and job_id in HEAVY_JOB_IDS and scoped_needs)
+            or (condition == HEAVY_SCOPE_JOB_CONDITION and job_id in HEAVY_JOB_IDS and scoped_needs)
             or (condition == FAST_SCOPE_JOB_CONDITION and job_id in {'python', 'web'} and scoped_needs))
 
 

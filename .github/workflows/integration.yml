@@ -41,7 +41,7 @@ jobs:
   shard:
     name: Integration / shard ${{ matrix.shard }}
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
@@ -152,9 +152,14 @@ jobs:
       HEAVY: ${{ needs.changes.outputs.heavy }}
       SHARD_COUNT: ${{ inputs.shards || '8' }}
       POSTGRES_TEMPLATE: ${{ inputs.postgres_template && '1' || '0' }}
+      DRAFT: ${{ github.event.pull_request.draft }}
     steps:
       - name: Require all integration shards to have passed
         run: |
+          if [ "$DRAFT" = true ] && [ "$RESULT" = skipped ]; then
+            echo 'Draft PR: integration shards are deferred until ready_for_review.'
+            exit 0
+          fi
           if [ "$HEAVY" = false ] && [ "$RESULT" = skipped ]; then
             echo 'Documentation-only change: integration shards legitimately skipped.'
             exit 0

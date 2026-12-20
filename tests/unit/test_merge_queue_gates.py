@@ -51,13 +51,16 @@ def test_sibling_verdicts():
 
 
 def test_scope_condition_is_only_accepted_on_heavy_jobs():
-    from tools.ci.check_repository import FAST_SCOPE_JOB_CONDITION, SCOPE_JOB_CONDITION, _enforced_job
+    from tools.ci.check_repository import (FAST_SCOPE_JOB_CONDITION, HEAVY_SCOPE_JOB_CONDITION,
+                                           SCOPE_JOB_CONDITION, _enforced_job)
     job = {'if': SCOPE_JOB_CONDITION, 'needs': 'changes'}
     assert _enforced_job(job, 'shard') and _enforced_job(job, 'full-stack')
     assert not _enforced_job(job, 'python') and not _enforced_job(job)
     assert _enforced_job({'if': FAST_SCOPE_JOB_CONDITION, 'needs': 'changes'}, 'python')
     assert _enforced_job({'if': FAST_SCOPE_JOB_CONDITION, 'needs': 'changes'}, 'web')
     assert not _enforced_job({'if': FAST_SCOPE_JOB_CONDITION, 'needs': 'changes'}, 'repository')
+    assert _enforced_job({'if': HEAVY_SCOPE_JOB_CONDITION, 'needs': 'changes'}, 'shard')
+    assert _enforced_job({'if': HEAVY_SCOPE_JOB_CONDITION, 'needs': ['changes']}, 'full-stack')
 
 
 def test_only_scope_condition_keeps_a_job_an_enforced_boundary():
@@ -192,6 +195,10 @@ def test_ci_and_sibling_workflows_rerun_on_ready_for_review():
     assert ci['jobs']['required']['if'] == 'always()'
     assert "github.event.pull_request.draft == false" in ci['jobs']['python']['if']
     assert "needs.changes.outputs.heavy == 'true'" in ci['jobs']['web']['if']
+    assert 'github.event.pull_request.draft == false' in docs['integration.yml']['jobs']['shard']['if']
+    assert 'github.event.pull_request.draft == false' in docs['connected-acceptance.yml']['jobs']['full-stack']['if']
+    assert 'github.event.pull_request.draft == false' in docs['dependency-review.yml']['jobs']['review']['if']
+    assert 'github.event.pull_request.draft == false' in docs['secret-scan.yml']['jobs']['scan']['if']
 
 
 def test_merge_group_uses_separate_non_cancelling_ci_group():

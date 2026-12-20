@@ -35,7 +35,7 @@ jobs:
   full-stack:
     name: Disposable Compose / mock end-to-end (run)
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -149,9 +149,14 @@ jobs:
     env:
       HEAVY: ${{ needs.changes.outputs.heavy }}
       RESULT: ${{ needs.full-stack.result }}
+      DRAFT: ${{ github.event.pull_request.draft }}
     steps:
       - name: Require the end-to-end run to pass, or be skipped for documentation-only scope
         run: |
+          if [ "$DRAFT" = true ] && [ "$RESULT" = skipped ]; then
+            echo 'Draft PR: Compose acceptance is deferred until ready_for_review.'
+            exit 0
+          fi
           if [ "$HEAVY" = false ] && [ "$RESULT" = skipped ]; then
             echo 'Documentation-only change: Compose end-to-end legitimately skipped.'
           elif [ "$RESULT" != success ]; then
