@@ -357,6 +357,28 @@ raise SystemExit(progress.main())
         self.assertEqual(self.state.read_bytes(), before)
         self.assert_current_output()
 
+    def test_sync_repairs_missing_derived_evidence_without_rewriting_canonical(self):
+        payload = json.loads(self.output.read_text(encoding="utf-8"))
+        payload["last_safe_checkpoint"]["evidence_path"] = "docs/evidence/missing-checkpoint.json"
+        self.output.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+                               encoding="utf-8")
+        before = self.state.read_bytes()
+
+        errors = progress.validate_journal(self.root)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Outputs journal evidence is missing or outside repository", errors[0])
+        repaired = self.cli("sync")
+
+        self.assertEqual(repaired.returncode, 0, repaired.stderr)
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assert_current_output()
+        repaired_output = self.output.read_bytes()
+        self.assertNotIn(b"missing-checkpoint.json", repaired_output)
+
+        repeated_sync = self.cli("sync")
+        self.assertEqual(repeated_sync.returncode, 0, repeated_sync.stderr)
+        self.assertEqual(self.output.read_bytes(), repaired_output)
+
     def test_sync_refuses_invalid_canonical_even_with_valid_derived_output(self):
         canonical = self.state.read_bytes()
         for defect in ("invalid_json", "missing_evidence", "phase_mismatch"):
