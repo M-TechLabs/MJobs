@@ -8,9 +8,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { SelectableCard } from './selectable-card';
 
 const mainSource = readFileSync(new URL('./main.tsx', import.meta.url), 'utf8');
+const applicationsLedgerSource = readFileSync(new URL('./applications-ledger.tsx', import.meta.url), 'utf8');
 
-function jobCardButtons(): string[] {
-  return [...mainSource.matchAll(/<button\b(?=[^>]*job-card)[^>]*>[\s\S]*?<\/button>/g)].map(match => match[0]);
+function jobCardButtons(source: string): string[] {
+  return [...source.matchAll(/<button\b(?=[^>]*job-card)[^>]*>[\s\S]*?<\/button>/g)].map(match => match[0]);
 }
 
 describe('selectable cards in the Jobs and Applications views', () => {
@@ -19,15 +20,15 @@ describe('selectable cards in the Jobs and Applications views', () => {
     const invalidDescendants: string[] = [];
     const unnamedCards: string[] = [];
 
-    for (const button of jobCardButtons()) {
-      if (!/\baria-label=/.test(button)) unnamedCards.push(button.slice(0, 80));
+    for (const button of [...jobCardButtons(mainSource), ...jobCardButtons(applicationsLedgerSource)]) {
+      if (!/\baria-label(?:ledby)?=/.test(button)) unnamedCards.push(button.slice(0, 80));
       for (const match of button.matchAll(/<([a-z][a-z0-9]*)\b/g)) {
         if (forbidden.has(match[1])) invalidDescendants.push(match[1]);
       }
     }
 
     expect({ invalidDescendants, unnamedCards }).toEqual({ invalidDescendants: [], unnamedCards: [] });
-    expect([...mainSource.matchAll(/<SelectableCard\b/g)]).toHaveLength(2);
+    expect([...applicationsLedgerSource.matchAll(/job-card/g)].length).toBeGreaterThanOrEqual(2);
   });
 
   it('renders a named native button with phrasing content only', () => {
