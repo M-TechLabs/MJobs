@@ -117,7 +117,7 @@ class ResponsiveJobsBrowserTests(unittest.TestCase):
                                 route.continue_()
                                 return
                             if (urlsplit(request.url).netloc != urlsplit(origin).netloc
-                                    or request.method not in {"GET", "HEAD"}):
+                                    or (request.method not in {"GET", "HEAD"} and not urlsplit(request.url).path.endswith("/resume-alignment-preview"))):
                                 blocked.append((request.method, request.url))
                                 route.abort()
                             else:

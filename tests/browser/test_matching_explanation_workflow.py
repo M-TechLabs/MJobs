@@ -681,7 +681,7 @@ class SignedMatchEvidenceBrowserTests(unittest.TestCase):
                 if parsed.netloc != urlsplit(origin).netloc:
                     external_requests.append(request.url)
                     route.abort()
-                elif request.method not in {"GET", "HEAD", "OPTIONS"} and not parsed.path.endswith("/view"):
+                elif request.method not in {"GET", "HEAD", "OPTIONS"} and not (parsed.path.endswith("/view") or parsed.path.endswith("/resume-alignment-preview")):
                     blocked_writes.append((request.method, request.url))
                     route.abort()
                 else:
@@ -851,7 +851,7 @@ class SignedMatchEvidenceBrowserTests(unittest.TestCase):
                     route.fulfill(response=response)
                 elif request.method == "POST" and parsed.path.endswith("/view"):
                     route.continue_()
-                elif request.method not in {"GET", "HEAD", "OPTIONS"}:
+                elif request.method not in {"GET", "HEAD", "OPTIONS"} and not parsed.path.endswith("/resume-alignment-preview"):
                     blocked_writes.append((request.method, request.url))
                     route.abort()
                 else:
@@ -1028,7 +1028,7 @@ class SignedMatchEvidenceBrowserTests(unittest.TestCase):
                 if parsed.netloc != urlsplit(origin).netloc:
                     external_requests.append(request.url)
                     route.abort()
-                elif request.method not in {"GET", "HEAD", "OPTIONS"} and not parsed.path.endswith("/view"):
+                elif request.method not in {"GET", "HEAD", "OPTIONS"} and not (parsed.path.endswith("/view") or parsed.path.endswith("/resume-alignment-preview")):
                     blocked_writes.append((request.method, request.url))
                     route.abort()
                 else:

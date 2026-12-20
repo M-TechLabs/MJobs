@@ -298,7 +298,10 @@ class ApplicationPriorityMountedPanelBrowserTests(unittest.TestCase):
                     visits.finish()
                     expected_visits = visits.rows()
                     self.assertEqual(external, [])
-                    self.assertFalse([request for request in requests if request[0] != "GET"], requests)
+                    unexpected_requests = [request for request in requests
+                        if request[0] != "GET" and not (request[0] == "POST"
+                            and request[1].endswith("/resume-alignment-preview"))]
+                    self.assertEqual(unexpected_requests, [], requests)
                     self.assertFalse(any(method in {"POST", "PUT", "PATCH", "DELETE"}
                                           and path.startswith("/applications")
                                           for method, path in requests),

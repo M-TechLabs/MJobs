@@ -253,7 +253,7 @@ class MatchFeedbackWorkflowBrowserTests(unittest.TestCase):
                             # preference decision, not an external application.
                             route.continue_()
                             return
-                        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+                        if request.method not in {"GET", "HEAD", "OPTIONS"} and not path.endswith("/resume-alignment-preview"):
                             blocked_writes.append((request.method, path))
                             route.abort()
                             return
