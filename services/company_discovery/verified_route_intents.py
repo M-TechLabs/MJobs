@@ -26,9 +26,14 @@ from workers.dispatch import enqueue_operation
 _ROUTE_FIELDS = ("id", "job_id", "company_id", "provider", "tenant", "requisition", "url")
 _ROUTE_INTENT_PREFIX = "verified-route-discovery-v1"
 _TYPED_REASON = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
-# Providers with a bounded discovery collector. Other resolver-verifiable ATS
-# providers still save their route; they simply have no discovery intent.
-DISCOVERY_PROVIDERS = frozenset({"greenhouse", "lever"})
+# Providers whose exact tenant URL form the redirect resolver can verify.
+# Reviewed route-save intents persist uniform route/tenant provenance for all
+# of them, while only providers with a bounded discovery collector may enqueue
+# collection after approval.
+DISCOVERY_PROVIDERS = frozenset({
+    "greenhouse", "lever", "ashby", "workable", "smartrecruiters", "jobvite", "workday",
+})
+COLLECTOR_PROVIDERS = frozenset({"greenhouse", "lever"})
 
 
 def _digest(value):
@@ -142,6 +147,13 @@ def _load_bound_context(connection, store, *, profile_id, profile_version,
             or tenant["provider"] != provider
             or tenant["tenant_identifier"] != tenant_id):
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_TENANT_CHANGED")
+    from services.dedupe.route_redirects import qualified_ats_tenant
+    qualified_tenant = qualified_ats_tenant(str(destination["url"] or ""), [dict(tenant)])
+    if (qualified_tenant is None
+            or qualified_tenant.get("provider") != provider
+            or qualified_tenant.get("tenant") != tenant_id):
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_DESTINATION_UNVERIFIED")
+    collector_supported = provider in COLLECTOR_PROVIDERS
     if provider == "greenhouse":
         from services.discovery.sources.greenhouse import tenant_identifier
         collector_endpoint = "https://boards-api.greenhouse.io/v1/boards/" + tenant_identifier(tenant_id) + "/jobs"
@@ -149,7 +161,7 @@ def _load_bound_context(connection, store, *, profile_id, profile_version,
         from services.discovery.sources.lever import endpoint as lever_endpoint
         collector_endpoint = lever_endpoint(tenant_id)
     else:
-        raise ValueError("VERIFIED_ROUTE_DISCOVERY_TENANT_CHANGED")
+        collector_endpoint = None
     return {
         "profile": profile,
         "policy_enabled": policy.get("company_discovery_enabled", True) is True,
@@ -161,6 +173,7 @@ def _load_bound_context(connection, store, *, profile_id, profile_version,
         "tenant_record_id": tenant["id"],
         "destination_url": destination["url"],
         "collector_endpoint": collector_endpoint,
+        "collector_supported": collector_supported,
         "company_id": job["company_id"],
     }
 
@@ -261,8 +274,8 @@ def create_verified_route_discovery_intent(
             or resolver_result.get("status") != "RESOLVED_ATS_ROUTE"):
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_RESULT_INVALID")
     if str(resolver_result.get("provider") or "").casefold() not in DISCOVERY_PROVIDERS:
-        # The route save itself is already verified; discovery simply has no
-        # collector for this provider. Do not create an intent or fail the save.
+        # The route save itself is already verified; unknown or structurally
+        # unqualified ATS labels create no intent and do not fail the save.
         return {"status": "UNSUPPORTED_PROVIDER", "intent": None}
     # Save phase two already holds the profile's version-fencing FOR SHARE lock;
     # do not upgrade it after the route rows are locked. Review/worker callers
@@ -540,7 +553,8 @@ def read_verified_route_discovery_intent(
     context = _context_for_row(connection, store, row, lock=False)
     origin = _origin_snapshot(connection, row["company_id"], lock=False)
     payload = _intent_payload(row, can_approve=(
-        context["policy_enabled"] and row["state"] == "NEEDS_ORIGIN_REVIEW" and origin is not None
+        context["policy_enabled"] and context["collector_supported"]
+        and row["state"] == "NEEDS_ORIGIN_REVIEW" and origin is not None
     ))
     payload["outcome"] = _route_intent_outcome(connection, row)
     return payload
@@ -754,6 +768,8 @@ def approve_verified_route_discovery_intent(
     origin = _origin_snapshot(connection, row["company_id"], lock=True)
     if origin is None:
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_EMPLOYER_ORIGIN_UNPROVEN")
+    if not context["collector_supported"]:
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED")
     _lock_tenant_after_domain(connection, context, lock=True)
     origin_digest = _digest(origin)
     monitored_id = connection.execute(select(m.company_sources.c.id).where(
@@ -835,7 +851,8 @@ def authorize_verified_route_discovery_intent(
         connection, store, row, lock=lock, lock_tenant=False,
         profile_exclusive=False,
     )
-    if not context["policy_enabled"] or row["state"] != "QUEUED":
+    if (not context["policy_enabled"] or not context["collector_supported"]
+            or row["state"] != "QUEUED"):
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
     if (row["operation_id"] != operation.get("id")
             or row["profile_id"] != params.get("profile_id")
