@@ -71,4 +71,3 @@ pass. Repository catalogue, progress validation, commit provenance, and
 - Live ATS/provider authentication and browser-session recovery.
 - Seven-dimension observations against live provider instances.
 - Real external application submissions (OFF).
-
