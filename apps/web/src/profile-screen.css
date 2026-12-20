@@ -1,0 +1,657 @@
+/* Career Ledger Profile screen (#1851): token-only ruled layout, zero raw colors. */
+.profile-ledger {
+  min-width: 0;
+}
+
+.profile-ledger .page-header {
+  margin-top: var(--space-2);
+  margin-bottom: var(--space-5);
+}
+
+.profile-ledger .page-header h2 {
+  margin: 0;
+  font-size: var(--type-detail-heading);
+  line-height: var(--line-heading);
+  letter-spacing: -0.015em;
+}
+
+.profile-ledger .page-header-action {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.profile-scope-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.profile-scope-strip > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.profile-scope-strip dt {
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-muted);
+}
+
+.profile-scope-strip dd {
+  margin: 0;
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.profile-section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-6);
+  padding: 0 0 var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.profile-section-nav button {
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-control);
+  white-space: nowrap;
+}
+
+.profile-section-nav button:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.profile-section-nav button:active:not(:disabled) {
+  background: var(--color-active);
+  color: var(--color-text);
+}
+
+.profile-loading-banner {
+  margin: 0 0 var(--space-6);
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.profile-loading-banner > p {
+  margin: 0 0 var(--space-3);
+  font-size: var(--type-sm);
+  color: var(--color-muted);
+}
+
+.profile-anchor-wrap {
+  scroll-margin-top: var(--space-6);
+}
+
+.profile-anchor-wrap:focus {
+  outline: none;
+}
+
+.profile-anchor-wrap:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 4px;
+  border-radius: var(--radius-group);
+}
+
+.profile-field-stack {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.profile-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.profile-field-group {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.profile-field-group:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.profile-field-group h3 {
+  margin: 0;
+  font-size: var(--type-detail);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+}
+
+.profile-field-group > p {
+  margin: 0;
+  font-size: var(--type-sm);
+  color: var(--color-muted);
+  max-width: 72ch;
+}
+
+.profile-chip-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.profile-chip-fieldset > legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+}
+
+.profile-chip-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.profile-chip-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--height-control);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-control);
+  cursor: pointer;
+}
+
+.profile-chip-option:hover {
+  background: var(--color-hover);
+}
+
+.profile-chip-option:has(input:checked) {
+  border-color: var(--color-accent);
+  background: var(--color-selection);
+  color: var(--color-selection-text);
+}
+
+.profile-chip-option:has(input:focus-visible) {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.profile-chip-option:has(input:disabled) {
+  background: var(--color-disabled);
+  border-color: var(--color-disabled-border);
+  color: var(--color-disabled-text);
+  cursor: not-allowed;
+}
+
+.profile-chip-option input[type="checkbox"] {
+  margin: 0;
+  flex: 0 0 auto;
+}
+
+.profile-inline-check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-height: var(--height-control);
+  padding: var(--space-2) 0;
+  font-size: var(--type-sm);
+  font-weight: var(--weight-control);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.profile-inline-check input[type="checkbox"] {
+  margin-top: 2px;
+  flex: 0 0 auto;
+}
+
+.profile-record-list {
+  display: grid;
+  border-top: 1px solid var(--color-border);
+}
+
+.profile-record-item {
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-5) 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 0;
+  background: transparent;
+  display: grid;
+  gap: var(--space-4);
+}
+
+.profile-record-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.profile-record-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.profile-record-title legend,
+.profile-record-title h3 {
+  margin: 0;
+  padding: 0;
+  font-size: var(--type-detail);
+  font-weight: var(--weight-title);
+  color: var(--color-text);
+}
+
+.profile-record-approvals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-5);
+  padding-top: var(--space-1);
+}
+
+.profile-record-approvals label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-control);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.profile-record-approvals input[type="checkbox"] {
+  margin: 0;
+  flex: 0 0 auto;
+}
+
+.profile-record-note {
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+  max-width: 72ch;
+}
+
+.profile-fact-footnote {
+  margin: var(--space-3) 0 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+  max-width: 72ch;
+}
+
+.profile-error-slot {
+  margin-bottom: var(--space-4);
+}
+
+.profile-ledger .fact-rejection {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
+.profile-ledger .fact-rejection p {
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+  max-width: 72ch;
+}
+
+.profile-ledger .fact-rejection label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-control);
+  color: var(--color-text);
+}
+
+.profile-ledger .fact-review-reload {
+  margin-bottom: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-group);
+  background: var(--color-danger-bg);
+  color: var(--color-text);
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
+.profile-ledger .fact-review-reload p {
+  margin: 0;
+  font-size: var(--type-sm);
+  color: var(--color-text);
+}
+
+/* Flatten embedded legacy .panel boxes so Profile reads as one cohesive ruled ledger. */
+.profile-embedded-host > .panel,
+.profile-embedded-host > fieldset.panel {
+  margin: 0;
+  padding: var(--space-4) 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.profile-embedded-host > fieldset.panel > legend {
+  padding: var(--space-4) 0 0;
+  font-size: var(--type-detail);
+  font-weight: var(--weight-title);
+  color: var(--color-text);
+}
+
+.profile-embedded-host > fieldset.panel > label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-control);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.profile-embedded-host > fieldset.panel > label input[type="radio"] {
+  margin: 0;
+  flex: 0 0 auto;
+}
+
+.profile-embedded-host > .panel > h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--type-detail);
+  font-weight: var(--weight-title);
+}
+
+.profile-embedded-host > .panel > p {
+  margin: 0 0 var(--space-3);
+  font-size: var(--type-sm);
+  max-width: 72ch;
+}
+
+.profile-embedded-host .document {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.profile-embedded-host .document strong {
+  font-size: var(--type-sm);
+  color: var(--color-text);
+}
+
+.profile-embedded-host .document p {
+  margin: var(--space-1) 0 var(--space-2);
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+.profile-embedded-host .extraction-review {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+}
+
+.profile-resume-host > .panel {
+  padding-top: 0;
+  border-top: 0;
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+
+.profile-resume-host > .panel > label,
+.profile-resume-host > .panel > .two-col,
+.profile-resume-host > .panel > .resume-group,
+.profile-resume-host > .panel > .extraction-review {
+  width: 100%;
+}
+
+.profile-resume-host .two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.profile-resume-host > .panel > h2,
+.profile-resume-host > .panel > p:first-of-type {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Ruled collapsible disclosures for secondary policies and admin utilities. */
+.profile-disclosures {
+  display: grid;
+  border-top: 1px solid var(--color-border);
+}
+
+.ledger-disclosure {
+  border-bottom: 1px solid var(--color-border);
+  min-width: 0;
+}
+
+.ledger-disclosure > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: 56px;
+  padding: var(--space-3) 0;
+  cursor: pointer;
+  color: var(--color-text);
+}
+
+.ledger-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ledger-disclosure > summary:hover {
+  background: var(--color-hover);
+}
+
+.ledger-disclosure > summary:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+.ledger-disclosure-summary-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ledger-disclosure-summary-copy strong {
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+}
+
+.ledger-disclosure-summary-copy span {
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+.ledger-disclosure-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+.ledger-disclosure-body {
+  padding: 0 0 var(--space-5);
+  min-width: 0;
+}
+
+.ledger-disclosure-body > .panel,
+.ledger-disclosure-body > section {
+  margin: 0;
+  padding: var(--space-3) 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.ledger-disclosure-body > .panel > h2,
+.ledger-disclosure-body > section > h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.ledger-disclosure-body .fact {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+}
+
+.ledger-disclosure-body fieldset {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.ledger-disclosure-body fieldset legend {
+  padding: 0 var(--space-1);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+}
+
+.ledger-disclosure-body .toolbar {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.profile-demo-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) 0 0;
+}
+
+.profile-demo-card p {
+  margin: 0;
+  font-size: var(--type-sm);
+  color: var(--color-muted);
+  max-width: 65ch;
+}
+
+@media (max-width: 1100px) {
+  .profile-scope-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 780px) {
+  .profile-ledger .page-header {
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .profile-ledger .page-header-action,
+  .profile-ledger .page-header-action .ui-button {
+    width: 100%;
+  }
+
+  .profile-scope-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .profile-scope-strip > div:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .profile-section-nav {
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding-bottom: var(--space-2);
+  }
+
+  .profile-section-nav button {
+    min-height: var(--height-control-touch);
+    flex: 0 0 auto;
+    padding-inline: var(--space-2);
+  }
+
+  .profile-field-grid,
+  .profile-resume-host .two-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .profile-chip-option {
+    min-height: var(--height-control-touch);
+  }
+
+  .profile-record-approvals {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .ledger-disclosure > summary {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+}
