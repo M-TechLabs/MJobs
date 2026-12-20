@@ -12,6 +12,10 @@ const GATE_CHECKS = [
   'Disposable Compose / mock end-to-end',
   'Dependencies / introduced vulnerabilities', 'Security / secret scan',
 ];
+const UPSTREAM_WORKFLOWS = [
+  'CI - fast', 'Integration - PostgreSQL and Redis', 'Connected acceptance — synthetic',
+  'Dependency review', 'Secret scan - reviewed history',
+];
 const SAFE_DOCS = /^(?:README\.md|docs\/(?:INSTALLATION\.md|DEVELOPMENT\.md|ARCHITECTURE\.md|assets\/[A-Za-z0-9_.-]+\.(?:png|svg|webp)|maintainers\/[A-Za-z0-9_.-]+\.md))$/;
 
 function markerFor(sha) {
@@ -55,7 +59,9 @@ async function run({github, context, core}) {
     if (!/^[1-9][0-9]*$/.test(n)) throw new Error('Invalid PR number');
     numbers = [Number(n)];
   } else if (context.eventName === 'workflow_run') {
-    if (event.workflow_run?.conclusion !== 'success' || event.workflow_run?.repository?.full_name !== REPO) return;
+    if (!UPSTREAM_WORKFLOWS.includes(event.workflow_run?.name) || event.workflow_run?.conclusion !== 'success'
+        || event.workflow_run?.repository?.full_name !== REPO
+        || !Array.isArray(event.workflow_run?.pull_requests) || event.workflow_run.pull_requests.length === 0) return;
     const open = await github.paginate(github.rest.pulls.list, {owner, repo, state: 'open', base: 'main', per_page: 100});
     numbers = open.filter(pr => pr.head.sha === event.workflow_run.head_sha && pr.head.repo?.full_name === REPO).map(pr => pr.number);
   } else throw new Error('Unsupported event');
