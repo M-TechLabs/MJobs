@@ -12,7 +12,7 @@
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
   "current_milestone": "20261220-mj-req-108-local-acceptance",
-  "current_objective": "Preserve main acceptance records and publish PR #1857 with corrected MJ-REQ-000 PASS and exact-head evidence.",
+  "current_objective": "Complete and publish the locally testable MJ-REQ-108 AI provider abstraction for issue #109 with exact-source synthetic evidence; keep live-only observations NOT_RUN and nonblocking.",
   "status": "PARTIAL",
   "current_task": {
     "status": "PROTECTED_INTEGRATION_PENDING",
@@ -159,7 +159,8 @@
     "2026-12-14. MJ-REQ-121 / #122 verifies the eight-field application adapter context in mounted native and ordinary owned flows with existing policy gates and scoped audit projection. Evidence docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json.",
     "2026-12-14. MJ-REF-025 / #395 verifies local networking draft creation from selected approved facts and job/company evidence, generic role guidance, contact-detail scrubbing and durable private versions through the normal Jobs UI. Evidence docs/evidence/2026-12-14-mj-ref-025-networking-outreach-drafts.json.",
     "MJ-REF-042 verified the bounded mounted user-facing data-flow disclosure Evidence docs/evidence/2026-12-14-mj-ref-042-data-flow-disclosure.json.",
-    "2026-12-14. MJ-REQ-114 PASS for signed saved match explanations through recompute, reopen and mounted UI. Evidence docs/evidence/2026-12-14-mj-req-114-signed-preferred-denial.json."
+    "2026-12-14. MJ-REQ-114 PASS for signed saved match explanations through recompute, reopen and mounted UI. Evidence docs/evidence/2026-12-14-mj-req-114-signed-preferred-denial.json.",
+    "MJ-REQ-108 / issue #109 local acceptance PASS: the provider-neutral AIProvider contract and factory support OpenAI-compatible, OpenAI, Azure OpenAI, Ollama, local endpoint, and disabled modes, verified by synthetic tests in docs/evidence/2026-12-20-mj-req-108-local-acceptance.json. Live inference/credentials/deployment and hosted checks remain NOT_RUN under the 2026-12-20 local DoD; production consumer wiring is outside this issue criterion."
   ],
   "partially_completed_capabilities": [
     "Protected PRs #1500 and #1502 through #1506 add scoped Lever strategy, submission-denial, PREPARE default, durable iCIMS form review, connected pipeline and POSIX reader proof. Whole issue, hosted execution and scanner disposition remain open where recorded. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
@@ -190,11 +191,9 @@
     "MJ-REQ-006 current workspace inventory and KEEP classification are evidenced and integrated at 124b084925a807079cce78c168211f73b7bf97fb; issue #7 is CLOSED after GitHub readback (docs/evidence/2026-10-06-current-workspace-inspection.json).",
     "MJ-REQ-004 native PDF/DOCX parsing now propagates extraction-request disconnects into the parser child, terminates/reaps it, and caps streamed stdout at 2 MiB; OCR already in progress, real provider/AI/ATS calls and complete operation-category policies remain incomplete (docs/evidence/2026-10-06-native-parser-disconnect-cancellation.json).",
     "MJ-REQ-004 now cancels native parser and OCR subprocesses from an explicit profile/resume-scoped UI action and from observed transport disconnects; all-category external-operation policy and unavailable real ATS/AI provider paths remain PARTIAL (docs/evidence/2026-10-06-resume-extraction-cancellation.json).",
-    "MJ-REQ-108 provider-neutral contract and disabled/no-AI provider locally verified; real provider implementations and matching consumer wiring remain incomplete.",
     "MJ-REQ-109: immutable per-task provider/model router across seven task types; user-facing persistence and production consumer wiring remain incomplete.",
     "MJ-REQ-110: deterministic funnel, profile-scoped cost policy, production structured consumer, durable evaluation history and review-gated factual preparation locally verified; live configured-provider inference and full acceptance remain NOT_RUN (docs/evidence/2026-10-07-ai-cost-consumer-resume.json).",
     "MJ-REQ-111: strict Pydantic result schemas, schema-capable router negotiation, bounded duplicate-safe JSON parsing and sanitized errors pass locally; no remote provider or production consumer exists (docs/evidence/2026-10-06-ai-structured-output.json).",
-    "MJ-REQ-108: registered loopback-only Ollama provider supports bounded text and schema requests with stable sanitized errors; no live inference, remote providers, persistent settings, or production task consumer (docs/evidence/2026-10-06-ai-local-ollama-provider.json).",
     "MJ-REQ-004 structured AI evaluation now has real loopback transport-disconnect evidence through pure ASGI origin middleware; synthetic in-flight work is discarded without partial history. Other operation categories and real provider paths remain incomplete (docs/evidence/2026-10-07-ai-real-disconnect-transport.json).",
     "MJ-REQ-004 structured AI evaluation now has explicit profile/request-scoped UI/API cancellation, bounded in-flight completion and no partial history; synthetic provider and connected Chromium only. Other operation categories and real provider acceptance remain incomplete (docs/evidence/2026-10-07-ai-evaluation-ui-cancel.json).",
     "MJ-REQ-004 structured AI evaluation cancellation now closes blocked loopback Ollama transport promptly and discards partial batches; synthetic local HTTP only. Other operation categories and live provider acceptance remain incomplete (docs/evidence/2026-10-07-ai-ollama-active-cancel.json).",
@@ -4319,20 +4318,20 @@
     },
     {
       "milestone_id": "20261220-mj-req-108-local-acceptance",
-      "timestamp": "2026-12-20T21:29:08Z",
+      "timestamp": "2026-12-20T23:09:32Z",
       "current_phase": "LOCAL_ACCEPTANCE_RECONCILED",
       "requirements": [
         "MJ-REQ-108"
       ],
-      "acceptance": "PASS for the locally testable provider abstraction: all five concrete provider adapters plus disabled mode are present behind the provider-neutral AIProvider contract and pass synthetic contract tests. No live inference, provider credentials, deployment, local model service, hosted checks, or production task-consumer wiring is claimed.",
-      "source_commit": "e2c68a31b3759333c3325c542b9d44561cc6ad42",
+      "acceptance": "PASS for the locally testable issue #109 abstraction clauses under the 2026-12-20 local DoD; all six listed modes are provided behind the provider-neutral contract and validated with synthetic tests. Live inference, credentials, deployment/local service, hosted checks, and production consumer wiring are not claimed.",
+      "source_commit": "c2b4f366f37537c94cca28451f0e9e474e5335a8",
       "evidence_paths": [
         "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
       ],
       "completed_steps": [
-        "Reconciled MJ-REQ-108 parent acceptance with existing provider-child evidence and current local source.",
-        "Ran focused synthetic provider contracts: 49 passed, 105 subtests, 0 failures, 0 errors, 0 skips.",
-        "Catalogue, progress journal, dashboard consistency, and diff checks passed before state publication."
+        "Reconciled issue #109 clauses and the 2026-12-20 local DoD against current provider contract/tests.",
+        "Ran focused synthetic provider suite: 49 passed, 107 subtests, 0 failures, 0 errors, 0 skips.",
+        "Regenerated the requirement index; summary now matches its 425 generated rows."
       ],
       "files_added": [
         "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
@@ -4347,34 +4346,30 @@
         "planning/PR_QUEUE.json"
       ],
       "tests_completed": [
-        "python -m pytest -q tests/unit/test_ai_provider_child_contracts_340_342.py tests/unit/test_ai_provider_transport.py tests/unit/test_ai_providers.py tests/unit/test_disabled_ai_provider.py tests/unit/test_azure_openai_provider.py tests/unit/test_ollama_provider.py: 49 passed, 105 subtests, 0 failures/errors/skips on e2c68a31b3759333c3325c542b9d44561cc6ad42.",
-        "python -m tools.verification.catalogue: PASS.",
-        "python -m tools.verification.progress validate: PASS.",
-        "python -m tools.verification.progress_dashboard --check: CURRENT.",
-        "git diff --check: PASS."
+        "Focused provider suite: 49 passed, 107 subtests, 0 failures/errors/skips.",
+        "Requirement index generator equality: 318 PASS / 63 PARTIAL / 44 NOT_RUN (425 total)."
       ],
       "tests_remaining": [
-        "Live provider inference and credentials: NOT_RUN; nonblocking for this local 1.0 acceptance.",
-        "Installed provider deployment or local model service: NOT_RUN; nonblocking for this local 1.0 acceptance.",
-        "Hosted checks: NOT_RUN under local-only publication throttle."
+        "Hosted checks and fresh exact-head independent review are pending.",
+        "Live provider inference/credentials and installed deployment/local service are NOT_RUN and nonblocking under the cited local DoD."
       ],
       "migrations_applied": [],
       "live_integrations_tested": [],
       "known_errors": [],
       "known_limitations": [
-        "No real provider inference, provider credential, installed deployment, or local model service was used.",
-        "Production task-consumer wiring is outside MJ-REQ-108 provider abstraction acceptance and is not claimed.",
-        "Hosted checks and publication remain NOT_RUN under the local-only throttle."
+        "No real provider inference, credentials, deployment, or local model service was used.",
+        "Production consumer wiring is outside the issue #109 abstraction criterion and is not claimed.",
+        "Hosted checks remain pending."
       ],
       "last_safe_checkpoint": {
-        "git_commit": "e2c68a31b3759333c3325c542b9d44561cc6ad42",
+        "git_commit": "c2b4f366f37537c94cca28451f0e9e474e5335a8",
         "evidence_path": "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
       }
     }
   ],
   "current_phase": "LOCAL_ACCEPTANCE_RECONCILED",
   "last_safe_checkpoint": {
-    "git_commit": "e2c68a31b3759333c3325c542b9d44561cc6ad42",
+    "git_commit": "c2b4f366f37537c94cca28451f0e9e474e5335a8",
     "evidence_path": "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
   },
   "live_integrations_tested": [
