@@ -1,19 +1,24 @@
 """Bounded public-flow evidence for the MJ-REQ-299 product outcome."""
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
 import httpx
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
+from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications.attempt_history import read_attempt_history
+from services.company_discovery.monitoring import source_version
+from services.discovery.scheduler import scheduler_tick
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
@@ -166,6 +171,19 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
                           if row["provider"] == "mock-ats")
             assert direct["enabled"]
             assert direct["tenant"] == "example"
+            monitoring_path = (
+                f"/profiles/fixture/company-sources/{direct['id']}/fixture-monitoring"
+            )
+            with store.engine.connect() as connection:
+                direct_record = dict(connection.execute(select(m.company_sources).where(
+                    m.company_sources.c.id == direct["id"])).mappings().one())
+            monitoring = _json(client.put(monitoring_path, json={
+                "source_version": source_version(direct_record),
+                "revision": 0,
+                "poll_interval": 300,
+            }))
+            assert monitoring["enabled"] is True
+            assert monitoring["external_submission_enabled"] is False
 
             prepare_payload = {
                 "profile_id": "fixture",
@@ -238,66 +256,102 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
                 },
             }
 
-    store.engine.dispose()
-    reopened = Store(database_url)
-    reopened.migrate()
-    try:
-        app = create_app(reopened, "http://127.0.0.1:1", root,
-                         "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
-        with TestClient(app) as client:
-            assert _json(client.get("/profiles/fixture")) == durable_before["profile"]
-            assert _json(client.get("/search-profiles/" + search_payload["id"])) == durable_before["search"]
-            job_detail = _json(client.get(
-                f"/jobs/{primary['id']}", params={"profile_id": "fixture"}))
-            expected_job = dict(durable_before["job"])
-            assert expected_job.pop("application") is None
-            # #189 (MJ-REQ-188) links the job to its application after the snapshot.
-            assert job_detail.pop("application") == {
-                "id": application_id,
-                "profile_id": "fixture",
-                "job_id": primary["id"],
-                "title": "Python Developer",
-                "company": "Example Systems Inc.",
-                "state": "DRY_RUN_COMPLETE",
-                "target": "MOCK",
-                "document_version": 1,
-                "pipeline_status": None,
-                "pipeline_attribution": None,
-            }
-            assert job_detail == expected_job
-            assert _json(client.get(
-                f"/profiles/fixture/applications/{application_id}")) == durable_before["application"]
-            assert _json(client.get(
-                f"/profiles/fixture/applications/{application_id}/documents"))["documents"] == durable_before["documents"]
-            assert read_attempt_history(reopened, "fixture", application_id) == durable_before["attempts"]
-            assert {
-                name: reopened.count(name)
-                for name in durable_before["counts"]
-            } == durable_before["counts"]
+        store.engine.dispose()
+        reopened = Store(database_url)
+        reopened.migrate()
+        try:
+            app = create_app(reopened, origin, root,
+                             "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
+            with TestClient(app) as client:
+                assert _json(client.get("/profiles/fixture")) == durable_before["profile"]
+                assert _json(client.get("/search-profiles/" + search_payload["id"])) == durable_before["search"]
+                job_detail = _json(client.get(
+                    f"/jobs/{primary['id']}", params={"profile_id": "fixture"}))
+                expected_job = dict(durable_before["job"])
+                assert expected_job.pop("application") is None
+                # #189 (MJ-REQ-188) links the job to its application after the snapshot.
+                assert job_detail.pop("application") == {
+                    "id": application_id,
+                    "profile_id": "fixture",
+                    "job_id": primary["id"],
+                    "title": "Python Developer",
+                    "company": "Example Systems Inc.",
+                    "state": "DRY_RUN_COMPLETE",
+                    "target": "MOCK",
+                    "document_version": 1,
+                    "pipeline_status": None,
+                    "pipeline_attribution": None,
+                }
+                assert job_detail == expected_job
+                assert _json(client.get(
+                    f"/profiles/fixture/applications/{application_id}")) == durable_before["application"]
+                assert _json(client.get(
+                    f"/profiles/fixture/applications/{application_id}/documents"))["documents"] == durable_before["documents"]
+                assert read_attempt_history(reopened, "fixture", application_id) == durable_before["attempts"]
+                assert {
+                    name: reopened.count(name)
+                    for name in durable_before["counts"]
+                } == durable_before["counts"]
 
-            replay_prepare = _json(client.post("/applications", json=prepare_payload), 202)
-            assert replay_prepare["operation_id"] == first_prepare["operation_id"]
-            assert replay_prepare["state"] == "COMPLETED"
-            replay_run = _json(client.post(run_path, json=run_payload), 202)
-            assert replay_run["operation_id"] == first_run["operation_id"]
-            assert replay_run["state"] == "COMPLETED"
-            assert replay_run["replayed"] is True
-            assert reopened.count("applications") == 1
-            assert reopened.count("application_attempts") == 1
-    finally:
-        reopened.engine.dispose()
+                replay_prepare = _json(client.post("/applications", json=prepare_payload), 202)
+                assert replay_prepare["operation_id"] == first_prepare["operation_id"]
+                assert replay_prepare["state"] == "COMPLETED"
+                replay_run = _json(client.post(run_path, json=run_payload), 202)
+                assert replay_run["operation_id"] == first_run["operation_id"]
+                assert replay_run["state"] == "COMPLETED"
+                assert replay_run["replayed"] is True
+                assert reopened.count("applications") == 1
+                assert reopened.count("application_attempts") == 1
 
-    # Source metadata now reports a fixed omission count. Do not confuse
-    # the public field label with the private data it reports as omitted.
-    privacy_checked = deepcopy(durable_before)
-    for posting in privacy_checked["job"]["postings"]:
-        metadata = posting["source_metadata"]
-        count = metadata["omissions"].pop("private_fields")
-        assert type(count) is int and count >= 0
-        if "PRIVATE_FIELDS_OMITTED" in metadata["reason_codes"]:
-            assert count > 0
-            metadata["reason_codes"].remove("PRIVATE_FIELDS_OMITTED")
-        else:
-            assert count == 0
-    # Every other field and value still passes the original broad check.
-    assert "private" not in json.dumps(privacy_checked, sort_keys=True).casefold()
+                # A new store/API process picks up the persisted employer watch,
+                # enqueues its due refresh, and completes one local refresh.
+                saved_monitor = _json(client.get(monitoring_path))
+                assert saved_monitor["revision"] == monitoring["revision"]
+                due = datetime.fromisoformat(saved_monitor["next_due"])
+                if due.tzinfo is None:
+                    due = due.replace(tzinfo=timezone.utc)
+                redis = Mock()
+                with patch.dict(os.environ, {"MJOBS_MOCK_ORIGIN": origin}):
+                    tick = scheduler_tick(reopened, redis, at=due + timedelta(seconds=1))
+                scheduled_watches = tick["fixture_company_sources"]["scheduled"]
+                refresh = next(row for row in scheduled_watches
+                               if row["source_id"] == direct["id"])
+                redis.set.assert_called_once()
+                resumed_monitor = _json(client.get(monitoring_path))
+                assert resumed_monitor["status"] == "SCHEDULED"
+                assert resumed_monitor["operation_id"] == refresh["operation_id"]
+                with reopened.engine.connect() as connection:
+                    operation = dict(connection.execute(select(m.operations).where(
+                        m.operations.c.id == refresh["operation_id"])).mappings().one())
+                assert operation["state"] == "QUEUED"
+                assert operation["params"]["fixture_monitoring"] == "direct-company-source-v1"
+
+                with patch.dict(os.environ, {
+                    "MJOBS_DATABASE_URL": database_url,
+                    "MJOBS_MOCK_ORIGIN": origin,
+                    "MJOBS_OUTPUT_DIR": str(root),
+                    "MJOBS_OPERATION_MODE": "FIXTURE",
+                }):
+                    refreshed = execute_operation(refresh["operation_id"])
+                assert refreshed["status"] == "COMPLETED", refreshed
+                completed_monitor = _json(client.get(monitoring_path))
+                assert completed_monitor["status"] == "HEALTHY"
+                assert completed_monitor["completed_operation_id"] == refresh["operation_id"]
+                assert datetime.fromisoformat(completed_monitor["next_due"]) > due
+        finally:
+            reopened.engine.dispose()
+
+        # Source metadata now reports a fixed omission count. Do not confuse
+        # the public field label with the private data it reports as omitted.
+        privacy_checked = deepcopy(durable_before)
+        for posting in privacy_checked["job"]["postings"]:
+            metadata = posting["source_metadata"]
+            count = metadata["omissions"].pop("private_fields")
+            assert type(count) is int and count >= 0
+            if "PRIVATE_FIELDS_OMITTED" in metadata["reason_codes"]:
+                assert count > 0
+                metadata["reason_codes"].remove("PRIVATE_FIELDS_OMITTED")
+            else:
+                assert count == 0
+        # Every other field and value still passes the original broad check.
+        assert "private" not in json.dumps(privacy_checked, sort_keys=True).casefold()

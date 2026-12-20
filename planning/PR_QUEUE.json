@@ -5250,10 +5250,10 @@
       "depends_on": [
         "MJ-PR-146"
       ],
-      "status": "QUEUED",
-      "branch": "codex/mj-pr-147-delivery-control",
+      "status": "IN_PROGRESS",
+      "branch": "MulattoTech/finish-300-impl",
       "draft_until_verified": true,
-      "notes": "Restores catalogued requirements omitted from the original queue; full acceptance remains required.\n\n2026-12-13: MJ-REQ-299 verified locally on protected main. Scoped status PARTIAL. Evidence docs/evidence/2026-12-13-mj-req-299-local-product-journey.json.\n\n2026-12-13: MJ-REQ-300 links workspace inspection, protected implementation and the exact local execution run to the journal. The protected PR #1431 guarded retest reached a consented synthetic confirmation and reopened readback. Deployment and broader runtime remain outstanding. Evidence docs/evidence/2026-12-13-mj-req-294-300-local-execution.json."
+      "notes": "Restores catalogued requirements omitted from the original queue; full acceptance remains required.\n\n2026-12-13: MJ-REQ-299 verified locally on protected main. Scoped status PARTIAL. Evidence docs/evidence/2026-12-13-mj-req-299-local-product-journey.json.\n\n2026-12-13: MJ-REQ-300 links workspace inspection, protected implementation and the exact local execution run to the journal. The protected PR #1431 guarded retest reached a consented synthetic confirmation and reopened readback. Deployment and broader runtime remain outstanding. Evidence docs/evidence/2026-12-13-mj-req-294-300-local-execution.json.\n\n2026-12-20: Issue #300 local synthetic continuity acceptance is verified on the assigned branch. The product-outcome integration test covers the connected fixture journey and, after SQLite/API reopen, scheduler re-enqueue plus completion of a direct employer refresh; application submission remains disabled. Focused checks: 25 passed, 9 subtests passed. Guarded Docker validation is NOT_RUN because its one-fixture limit found an existing unrelated running PostgreSQL fixture; it was left untouched. Live installed deployment, production continuous-operation, HAR, authenticated Cloudflare Access, and official-domain verification remain coordinator checklist items. One coherent PR for #300 is being prepared."
     },
     {
       "id": "MJ-PR-148",
