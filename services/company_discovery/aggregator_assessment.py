@@ -10,6 +10,8 @@ import hashlib
 import json
 from urllib.parse import urlsplit
 
+from services.normalization.jobs import canonical_job_view
+
 
 PROVIDER_CLASSIFICATIONS = {
     "google_jobs": "NO_PUBLIC_RETRIEVAL_PATH",
@@ -106,11 +108,20 @@ def normalize_offline_fixture(assessment: object, fixture: object) -> dict:
             raise ValueError("AGGREGATOR_FIXTURE_URL_INVALID")
         fields[name] = value
 
-    return {
-        "provider_id": checked["provider_id"],
+    canonical = canonical_job_view({
+        "id": f"synthetic:{checked['provider_id']}:{hashlib.sha256(serialized).hexdigest()[:16]}",
+        "company_id": None,
         "title": fields["title"],
         "company": fields["company"],
         "location": fields["location"],
+        "description": "",
+        "remote_type": "UNKNOWN",
+        "skills": [],
+        "attributes": {"synthetic_fixture_only": True},
+    })
+    return {
+        "provider_id": checked["provider_id"],
+        "canonical_job": canonical,
         "job_url": fields["job_url"],
         "application_url": fields["application_url"],
         "collection_state": "SYNTHETIC_FIXTURE_ONLY",

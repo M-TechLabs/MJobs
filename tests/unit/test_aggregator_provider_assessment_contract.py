@@ -138,8 +138,11 @@ def test_offline_fixture_maps_canonical_fields_and_digest_only_provenance():
     result = normalize_offline_fixture(_load_provider("google_jobs"), _fixture())
 
     assert result["provider_id"] == "google_jobs"
-    assert result["title"] == "Synthetic Platform Engineer"
-    assert result["company"] == "Example Systems"
+    assert result["canonical_job"]["title"] == "Synthetic Platform Engineer"
+    assert result["canonical_job"]["company_name"] == "Example Systems"
+    assert result["canonical_job"]["normalized_company_name"] == "example systems"
+    assert result["canonical_job"]["location_text"] == "Remote"
+    assert result["canonical_job"]["attributes"]["synthetic_fixture_only"] is True
     assert result["collection_state"] == "SYNTHETIC_FIXTURE_ONLY"
     assert result["source_health"] == "NOT_RUN"
     assert result["raw_provenance"]["kind"] == "SYNTHETIC_FIXTURE"
