@@ -198,6 +198,10 @@ _SEMANTIC_QUESTION_REWRITES = (
     # sensitive/legal questions stay outside this equivalence.
     (re.compile(r"\b(are you available to work weekends|can you work (?:on )?weekends)\b", re.IGNORECASE),
      "can you work weekends"),
+    # Match only the direct relocation-preference pair, not travel or location
+    # requirements, which may carry different constraints.
+    (re.compile(r"\b(?:are you open to relocation|are you willing to relocate)\b",
+                re.IGNORECASE), "are you willing to relocate"),
     (re.compile(r"\b(coding|software development)\s+languages?\b", re.IGNORECASE),
      "programming languages"),
     # "Provider" and "platform" are interchangeable here only as part of the

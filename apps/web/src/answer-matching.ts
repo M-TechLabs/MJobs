@@ -40,6 +40,8 @@ const semanticQuestionKey = (value:string) => {
   if(normalized==='are you available to work weekends'||normalized==='can you work weekends'||normalized==='can you work on weekends')
     return 'can you work weekends';
   return normalizeAnswerQuestion(normalized
+    // Keep relocation willingness distinct from travel and location terms.
+    .replace(/\b(?:are you open to relocation|are you willing to relocate)\b/gi,'are you willing to relocate')
     .replace(/\b(coding|software development)\s+languages?\b/gi,'programming languages')
     // A narrow ordinary-question synonym; this is not a general semantic model.
     .replace(/\bcloud providers\b/gi,'cloud platforms')

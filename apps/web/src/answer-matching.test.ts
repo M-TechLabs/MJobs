@@ -180,6 +180,26 @@ describe('application answer question matching',()=>{
     )).toBeNull();
   });
 
+  it('matches direct relocation-preference wording but rejects travel and office questions',()=>{
+    expect(matchAnswerQuestion(
+      'Are you open to relocation?',
+      'Are you willing to relocate?',
+    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    expect(matchAnswerQuestion(
+      'Are you open to relocation?',
+      'Are you willing to travel?',
+    )).toBeNull();
+    expect(matchAnswerQuestion(
+      'Are you open to relocation?',
+      'Are you willing to work in the office?',
+    )).toBeNull();
+    expect(suggestAnswers('Are you open to relocation?',[{
+      id:'relocation',question:'Are you willing to relocate?',
+      text:'Synthetic preference answer',source:'Synthetic profile',
+      confidence:93,verified:true,user_approved:true,
+    }])).toMatchObject([{answer:{id:'relocation'},match:{method:'CURATED_SEMANTIC',score:0.95}}]);
+  });
+
   it('labels equivalent weekend availability wording and rejects weekday and legal near misses',()=>{
     expect(matchAnswerQuestion(
       'Are you available to work weekends?',

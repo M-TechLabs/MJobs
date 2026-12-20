@@ -241,6 +241,22 @@ class AnswerMatchingTests(unittest.TestCase):
             "Do you have no experience with Python in production?",
         ))
 
+    def test_relocation_preference_paraphrases_are_curated_equivalents(self):
+        self.assertEqual(self.matcher()(
+            "Are you open to relocation?",
+            "Are you willing to relocate?",
+        ), {"method": "CURATED_SEMANTIC", "score": 0.95})
+
+    def test_relocation_preference_does_not_match_travel_or_location_questions(self):
+        matcher = self.matcher()
+        question = "Are you open to relocation?"
+        for different in (
+            "Are you willing to travel?",
+            "Are you willing to work in the office?",
+        ):
+            with self.subTest(different=different):
+                self.assertIsNone(matcher(question, different))
+
     def test_unrelated_near_miss_does_not_match(self):
         result = self.matcher()(
             "How many years of education?",
