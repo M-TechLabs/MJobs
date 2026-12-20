@@ -215,6 +215,7 @@ class ApplicationRoutePreferenceBrowserTests(unittest.TestCase):
                                                    "save-verified-destination")) as saved_response:
                         page.get_by_role("button", name="Save detected destination as selectable route",
                                          exact=True).click()
+                    self.assertEqual(saved_response.value.status, 201, saved_response.value.text())
                     saved_route = saved_response.value.json()["route"]
                     saved_route_id = saved_route["id"]
                     expect(page.get_by_text(
@@ -247,7 +248,12 @@ class ApplicationRoutePreferenceBrowserTests(unittest.TestCase):
                     self.assertEqual(application_requests[0]["route_mode"], "THIS_ROUTE")
                     self.assertEqual(application_requests[0]["route_id"], saved_route_id)
                     self.assertEqual(route_checks, [None])
-                    self.assertEqual(route_saves, [None, None])
+                    saved_bodies = [json.loads(body) for body in route_saves]
+                    self.assertEqual(len(saved_bodies), 2)
+                    self.assertTrue(all(body["profile_id"] == "fixture"
+                                        and body["expected_profile_version"]
+                                            == store.profile("fixture")["version"]
+                                        and body["request_id"] for body in saved_bodies))
                     self.assertEqual(errors, [])
                     self.assertEqual(external, [])
                     context.close()
@@ -491,8 +497,10 @@ def test_pending_route_save_blocks_recheck_and_later_result_starts_unsaved(
                 traffic["detail_gets"].append({
                     "path": parsed.path, "profile_id": parse_qs(parsed.query).get("profile_id", [""])[0],
                 })
+            safe_preview = (method == "POST" and parsed.path.endswith(
+                "/resume-alignment-preview"))
             if method not in {"GET", "HEAD", "OPTIONS"} and not (
-                    method == "POST" and parsed.path in allowed_posts):
+                    method == "POST" and parsed.path in allowed_posts) and not safe_preview:
                 traffic["unexpected_mutations"].append({"method": method, "path": parsed.path})
                 route.abort()
                 return
@@ -670,7 +678,9 @@ def test_pending_route_save_blocks_recheck_and_later_result_starts_unsaved(
         assert traffic["post_paths"].count(visit_path) == 1
         assert traffic["post_paths"].count(resolve_path) == 2
         assert traffic["post_paths"].count(save_path) == 1
-        assert len(traffic["post_paths"]) == 4 and resolver.call_count == 3
+        preview_path = f"/profiles/{PROFILE['id']}/jobs/{job_id}/resume-alignment-preview"
+        assert traffic["post_paths"].count(preview_path) == 1
+        assert len(traffic["post_paths"]) == 5 and resolver.call_count == 3
         assert traffic["unexpected_mutations"] == [] and traffic["external_requests"] == 0
         assert traffic["page_errors"] == 0 and gate.target_requests == 1
         evidence["phases"].append({

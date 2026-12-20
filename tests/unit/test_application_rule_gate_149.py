@@ -41,6 +41,18 @@ MATCH = {"score": 90}
 
 
 class RuleGateTests(unittest.TestCase):
+    def test_pre_application_interface_preserves_rule_decisions(self):
+        for configuration in ({}, env(), env([]), env(RULES, MJOBS_APPLICATION_RULES_ENABLED="bad")):
+            with self.subTest(configuration=configuration), self.store.engine.connect() as connection:
+                self.assertEqual(
+                    rg.evaluate_job_rules(connection, "p1", JOB, MATCH, configuration),
+                    rg.evaluate_application_rules(connection, APP, JOB, MATCH, configuration),
+                )
+        self.blacklist()
+        with self.store.engine.connect() as connection:
+            self.assertFalse(rg.evaluate_job_rules(connection, "p1", JOB, MATCH, env()).allowed)
+            self.assertTrue(rg.evaluate_job_rules(connection, "other", JOB, MATCH, env()).allowed)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="mjobs-rule-gate-")
         self.addCleanup(tmp.cleanup)

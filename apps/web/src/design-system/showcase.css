@@ -1,0 +1,38 @@
+/* Career Ledger design-system reference page (#1808). Development only; uses shared tokens and no raw colours. */
+.ds-page{max-width:var(--layout-content);margin:0 auto;padding:var(--space-4) var(--page-gutter) var(--space-12)}
+.ds-page:focus{outline:none}
+.ds-muted{color:var(--color-muted)}
+.ds-page code{font-size:var(--type-xs);color:var(--color-text)}
+.ds-theme-switch{display:inline-flex;border:1px solid var(--color-border-control);border-radius:var(--radius-control);overflow:hidden}
+.ds-theme-switch button{min-height:36px;padding:6px 14px;border:0;border-radius:0;background:var(--color-surface);color:var(--color-text);font-size:var(--type-sm)}
+.ds-theme-switch button+button{border-left:1px solid var(--color-border-control)}
+.ds-theme-switch button[aria-pressed="true"]{background:var(--color-selection);color:var(--color-selection-text)}
+.ds-swatches,.ds-type,.ds-spacing,.ds-radius{list-style:none;margin:0;padding:0}
+.ds-swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:var(--space-4) var(--space-6)}
+.ds-swatches li{display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:var(--space-3);align-items:center}
+.ds-swatch{grid-row:span 2;width:40px;height:40px;border:1px solid var(--color-border-control);border-radius:var(--radius-control)}
+.ds-swatches .ds-muted{font-size:var(--type-sm)}
+.ds-type li{display:grid;grid-template-columns:180px minmax(0,1fr);gap:var(--space-4);align-items:baseline;padding:var(--space-3) 0;border-bottom:1px solid var(--color-border);line-height:var(--line-heading)}
+.ds-specimen-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-6);align-items:start}
+.ds-specimen-grid.ds-two{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:var(--space-6)}
+.ds-specimen{display:grid;gap:var(--space-3);min-width:0}
+.ds-specimen h3{margin:0;font-size:var(--type-sm);font-weight:var(--weight-label);color:var(--color-muted)}
+.ds-spacing li{display:grid;grid-template-columns:90px minmax(0,1fr);gap:var(--space-3);align-items:center;padding:var(--space-1) 0}
+.ds-spacing li span{display:block;height:12px;background:var(--color-primary);border-radius:2px}
+.ds-radius{display:grid;gap:var(--space-3)}
+.ds-radius li{display:grid;grid-template-columns:48px auto minmax(0,1fr);gap:var(--space-3);align-items:center}
+.ds-radius li>span:first-child{width:48px;height:32px;border:1px solid var(--color-border-control);background:var(--color-surface-raised)}
+.ds-elevation{display:grid;gap:var(--space-1);padding:var(--space-6) var(--space-4);border-radius:var(--radius-group);background:var(--color-surface);box-shadow:var(--elevation-overlay)}
+.ds-row{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center}
+.ds-chips{margin-top:var(--space-4)}
+.ds-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-6)}
+.ds-record-title{display:grid;gap:2px;min-width:0}
+.ds-record-title span{color:var(--color-muted);font-size:var(--type-sm)}
+.ds-page .record-row>div.record-cell:first-of-type{flex:2}
+.ds-page .record-row .record-cell{flex-wrap:wrap}
+.ds-detail{display:grid;gap:var(--space-3)}
+.ds-detail h3{margin:0;font-size:var(--type-detail-heading)}
+.ds-detail p{margin:0;max-width:65ch}
+.ds-dialog-actions{margin-top:var(--space-4)}
+@media(max-width:1100px){.ds-specimen-grid,.ds-specimen-grid.ds-two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:780px){.ds-page{padding-inline:var(--space-4)}.ds-fields{grid-template-columns:minmax(0,1fr)}.ds-type li{grid-template-columns:minmax(0,1fr);gap:var(--space-1)}.ds-page .page-header{flex-direction:column}}

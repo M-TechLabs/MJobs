@@ -78,6 +78,23 @@ class BulkActionsBrowserTests(unittest.TestCase):
 
                     context.route("**/*", local_only)
 
+                    preview_mismatches = set()
+                    preview_requests = []
+
+                    def preview_response(route):
+                        request = route.request
+                        job_id = urlsplit(request.url).path.split("/")[-2]
+                        preview_requests.append(job_id)
+                        response = route.fetch()
+                        if job_id in preview_mismatches:
+                            payload = response.json()
+                            payload["job_id"] = "different-synthetic-job"
+                            route.fulfill(response=response, json=payload)
+                        else:
+                            route.fulfill(response=response)
+
+                    context.route("**/resume-alignment-preview", preview_response)
+
                     def execute_preparation(route):
                         self.assertEqual(urlsplit(route.request.url).netloc,
                                          urlsplit(origin).netloc)
@@ -146,6 +163,7 @@ class BulkActionsBrowserTests(unittest.TestCase):
                     self.assertEqual(set(selected_apps), {jobs[0]["id"], jobs[1]["id"]})
                     self.assertEqual({request["job_id"] for request in prepared_requests},
                                      set(selected_apps))
+                    self.assertEqual(set(preview_requests), set(selected_apps))
                     self.assertTrue(all(request["profile_id"] == "fixture"
                                         for request in prepared_requests))
                     self.assertEqual(store.applications("other"), [])
@@ -197,12 +215,26 @@ class BulkActionsBrowserTests(unittest.TestCase):
                     self.assertIsNone(untouched["status"])
 
                     nav.get_by_role("button").filter(has_text="Jobs").click()
+                    preview_mismatches.add(jobs[4]["id"])
                     checkbox(4).check()  # No application route: this item must fail.
-                    checkbox(5).check()  # A distinct valid item must still complete.
+                    checkbox(5).check()  # A mismatched preview must fail closed.
                     page.get_by_role("button", name="Queue applications for selected jobs",
                                      exact=True).click()
-                    notice("1 of 2 selected jobs completed queueing application preparation.")
+                    notice("0 of 2 selected jobs completed queueing application preparation.")
                     expect(checkbox(4)).to_be_checked()
+                    expect(checkbox(5)).to_be_checked()
+                    application_jobs = {row["job_id"] for row in store.applications("fixture")}
+                    self.assertNotIn(jobs[3]["id"], application_jobs)
+                    self.assertNotIn(jobs[4]["id"], application_jobs)
+
+                    # The same selected job can be retried after its preview identity
+                    # is corrected; the unrelated missing-route job remains isolated.
+                    preview_mismatches.remove(jobs[4]["id"])
+                    checkbox(4).uncheck()
+                    page.get_by_role("button", name="Queue applications for selected jobs",
+                                     exact=True).click()
+                    notice("1 of 1 selected jobs completed queueing application preparation.")
+                    expect(checkbox(4)).not_to_be_checked()
                     expect(checkbox(5)).not_to_be_checked()
                     application_jobs = {row["job_id"] for row in store.applications("fixture")}
                     self.assertNotIn(jobs[3]["id"], application_jobs)
