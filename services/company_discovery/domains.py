@@ -296,11 +296,17 @@ def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNV
         if current:
             if current["verified"] and not verified:
                 return dict(current)
+            # Repeated discovery must not replace stronger provenance with a
+            # later, lower-ranked observation (or strand a candidate at its
+            # initial weaker tier). Confidence ties still use evidence order.
+            current_priority = METHOD_PRIORITY.get(current["verification_method"], len(METHOD_PRIORITY))
+            strongest_method = (method if METHOD_PRIORITY[method] < current_priority
+                                else current["verification_method"])
             data = {
                 "id": current["id"], "company_id": company_id, "domain": current["domain"],
                 "confidence": max(float(current["confidence"]), confidence),
                 "verified": bool(current["verified"] or verified),
-                "verification_method": method if verified else current["verification_method"],
+                "verification_method": strongest_method,
                 "first_seen_at": current["first_seen_at"],
                 "last_verified_at": now if verified else current["last_verified_at"],
                 "evidence": list(dict.fromkeys(list(current["evidence"] or []) + evidence)),
