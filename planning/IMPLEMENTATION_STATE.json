@@ -6840,7 +6840,7 @@
     "dispatch_id": "ctx_1a956271cf7a",
     "branch": "MulattoTech/finish-1-impl",
     "baseline": "2d933329d70057c9fcc43e17e81668d6d2da4170",
-    "status": "PARTIAL_IMPLEMENTATION_VERIFIED",
+    "status": "PARTIAL_IMPLEMENTATION_VERIFIED_DRAFT_OPEN",
     "scope": "Shared owned-adapter access-barrier guard and intervention stop mapping",
     "tests": [
       "47 passed, 21 subtests passed: tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_state_contract.py"
@@ -6850,6 +6850,8 @@
       "Full per-adapter seven-dimension evidence",
       "Real external submissions (OFF)"
     ],
-    "updated_at": "2026-12-20"
+    "updated_at": "2026-12-20T13:00:00Z",
+    "pr_number": 1834,
+    "head_sha": "5aeff39e60277013dfc0a8c7bd289f07be98d72f"
   }
 }
