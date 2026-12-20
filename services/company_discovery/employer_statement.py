@@ -44,6 +44,10 @@ _ORGANIZATION_TYPES = {
     "https://schema.org/organization",
     "http://schema.org/organization",
 }
+_STATEMENT_RECORD_KEYS = frozenset({
+    "statement_kind", "statement", "organization_name", "attribution",
+    "canonical_url", "response_sha256", "statement_sha256",
+})
 _HORIZONTAL_SPACE = re.compile(r"[\t\f\v ]+")
 _HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
@@ -348,3 +352,58 @@ def extract_employer_statement(
         "response_sha256": hashlib.sha256(response_bytes).hexdigest(),
         "statement_sha256": hashlib.sha256(statement.encode("utf-8")).hexdigest(),
     }
+
+
+def _sha256_hex(value) -> bool:
+    return (isinstance(value, str) and len(value) == 64
+            and all(char in "0123456789abcdef" for char in value))
+
+
+def canonical_response_url(value: str) -> str:
+    """Return the canonical HTTPS origin-and-path URL for a response."""
+    return _canonical_response_url(value)
+
+
+def response_origin(value: str) -> str:
+    """Return the canonical HTTPS origin string for an approved response URL."""
+    scheme, host, _ = _origin_tuple(value)
+    return f"{scheme}://{host}"
+
+
+def is_valid_employer_statement_provenance(
+    record, *, response_url: str, response_sha256: str,
+) -> bool:
+    """Validate a persisted statement record against its exact response snapshot.
+
+    This checks only self-consistency and binding to the supplied response URL
+    and response-byte hash. It never grants identity or approval status.
+    """
+    if (not isinstance(record, dict) or set(record) != _STATEMENT_RECORD_KEYS
+            or record.get("statement_kind") != "ORGANIZATION_DESCRIPTION"
+            or record.get("attribution") != "EMPLOYER_STRUCTURED_PAGE_STATEMENT"):
+        return False
+    statement = record.get("statement")
+    if (not isinstance(statement, str) or not statement
+            or len(statement) > _MAX_STATEMENT_CHARS or "\r" in statement
+            or any(unicodedata.category(char) == "Cc" and char != "\n"
+                   for char in statement)):
+        return False
+    try:
+        if len(statement.encode("utf-8")) > _MAX_RAW_STATEMENT_BYTES:
+            return False
+    except UnicodeEncodeError:
+        return False
+    if (not _sha256_hex(record.get("statement_sha256"))
+            or record["statement_sha256"] != hashlib.sha256(
+                statement.encode("utf-8")).hexdigest()
+            or not _sha256_hex(response_sha256)
+            or record.get("response_sha256") != response_sha256):
+        return False
+    try:
+        _identity_name(record.get("organization_name"),
+                       "EMPLOYER_STATEMENT_ORGANIZATION_NAME_INVALID")
+        if record.get("canonical_url") != _canonical_response_url(response_url):
+            return False
+    except ValueError:
+        return False
+    return True
