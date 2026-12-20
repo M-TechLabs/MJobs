@@ -30,7 +30,20 @@
       "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting. Live GitHub reconciliation: PR #367 merged at b7bdd711bc7f4984e59620e585557aeb4fc06fa6. Follow-up issue #3 / MJ-REQ-002 passed full local acceptance and is CLOSED (evidence docs/evidence/2026-10-06-gpu-independence.json, main 08a6cc59f02bdec252a71c01452f1964fc87990e). Current issue #2 / MJ-REQ-001 candidate 6105f8cc99c3978919b945f0b9e0bf66dbeac7ad adds host-safety command guard and patches source-map-js; focused/build/browser/audit checks pass, one full-suite Uvicorn shutdown assertion was isolated; evidence docs/evidence/2026-10-06-protected-host-safety.json. Integrated by non-force fast-forward at d726c91423343cb6285973b019dec0a7c98a2692; issue #2 closed after evidence readback https://github.com/MulattoTech/MJobs/issues/2#issuecomment-6017177918. Issue #4 / MJ-REQ-003 current headless acceptance is locally documented at docs/evidence/2026-10-06-headless-browser-acceptance.json; 36 browser and 62 web tests pass. Requirement stays PARTIAL/OPEN until real authenticated ATS persistence is available. Hosted checks NOT_RUN by policy. Acceptance-recording update for original #4 / MJ-REQ-003: literal-criterion execution on 06ffb07a and independent review support the scoped PASS entry proposed in this recording PR; docs/evidence/2026-10-15-headless-development-full-criterion.json. All 971 recorded source inputs still match after policy main da8e43d9. Historical real-ATS/provider blocker is superseded for this literal requirement; external submission stays OFF. Protected acceptance integration and official Project readback remain pending with the primary; no other requirement in this historical item is promoted.",
       "pr_number": 367,
       "merge_commit": "b7bdd711bc7f4984e59620e585557aeb4fc06fa6",
-      "merged_at": "2026-09-30T19:38:24Z"
+      "merged_at": "2026-09-30T19:38:24Z",
+      "current_issue_slice": {
+        "issue": "#1 / MJ-REQ-000",
+        "task_id": "task_642f9a114d22",
+        "branch": "MulattoTech/finish-1-impl",
+        "status": "LOCAL_ACCEPTANCE_VERIFIED_PENDING_LIVE_ONLY",
+        "scope": "Value-free cross-adapter access-barrier detection and owned execution intervention stop",
+        "tests": "413 passed, 1 skipped, 759 subtests; evidence docs/evidence/2026-12-20-mj-req-000-local-acceptance.md.",
+        "remaining": "Live ATS/provider auth/session recovery and seven-dimension live provider observations are coordinator verification.md items and are outside the 1.0 blocker; real external submissions remain OFF.",
+        "pr_number": 1834,
+        "head_sha": "1eafc1b81b5916df34588514ba0e329854e007fa",
+        "tested_source_head": "1eafc1b81b5916df34588514ba0e329854e007fa",
+        "closes_issue_on_merge": true
+      }
     },
     {
       "id": "MJ-PR-002",
