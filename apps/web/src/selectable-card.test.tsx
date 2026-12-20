@@ -28,7 +28,10 @@ describe('selectable cards in the Jobs and Applications views', () => {
     }
 
     expect({ invalidDescendants, unnamedCards }).toEqual({ invalidDescendants: [], unnamedCards: [] });
-    expect([...applicationsLedgerSource.matchAll(/job-card/g)].length).toBeGreaterThanOrEqual(2);
+    expect(jobCardButtons(applicationsLedgerSource)).toHaveLength(2);
+    expect(jobCardButtons(mainSource)).toHaveLength(0);
+    expect([...applicationsLedgerSource.matchAll(/className=\{`job-card\b/g)]).toHaveLength(2);
+    expect([...mainSource.matchAll(/<SelectableCard\b/g)]).toHaveLength(0);
   });
 
   it('renders a named native button with phrasing content only', () => {
