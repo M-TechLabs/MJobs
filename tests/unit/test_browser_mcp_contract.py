@@ -2,7 +2,8 @@
 import unittest
 
 from services.applications.browser_mcp_contract import (
-    BrowserMcpPolicy, tool_schemas, validate_tool_call,
+    BrowserMcpPolicy, BrowserMcpRequest, InMemoryBrowserMcpTransport, tool_schemas,
+    validate_tool_call,
 )
 
 
@@ -65,6 +66,29 @@ class BrowserMcpContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "^BROWSER_MCP_POLICY_UNSAFE$"):
             validate_tool_call("mjobs.read", {"resource": "page_summary"},
                                policy=BrowserMcpPolicy(enabled=True, external_submission=True))
+
+    def test_in_memory_transport_is_versioned_and_records_only_proposals(self):
+        transport = InMemoryBrowserMcpTransport(policy=self.policy)
+        reply = transport.exchange(BrowserMcpRequest(
+            1, "mjobs.fill", {"field": "email", "value": "SYNTHETIC:user@example.test"},
+        ))
+        self.assertEqual(reply.protocol_version, 1)
+        self.assertEqual(reply.proposal.operation, "propose_fill")
+        self.assertEqual(transport.proposals, (reply.proposal,))
+        self.assertFalse(hasattr(transport, "requests"))
+        self.assertFalse(reply.proposal.execution_available)
+
+    def test_transport_rejects_bad_versions_and_default_disabled_policy(self):
+        transport = InMemoryBrowserMcpTransport(policy=self.policy)
+        with self.assertRaisesRegex(ValueError, "^BROWSER_MCP_PROTOCOL_VERSION_INVALID$"):
+            transport.exchange(BrowserMcpRequest(
+                2, "mjobs.read", {"resource": "page_summary"},
+            ))
+        self.assertEqual(transport.proposals, ())
+        with self.assertRaisesRegex(ValueError, "^BROWSER_MCP_DISABLED$"):
+            InMemoryBrowserMcpTransport().exchange(BrowserMcpRequest(
+                1, "mjobs.read", {"resource": "page_summary"},
+            ))
 
 
 if __name__ == "__main__":

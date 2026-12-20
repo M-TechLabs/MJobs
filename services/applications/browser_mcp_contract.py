@@ -8,7 +8,7 @@ through the existing owned browser operation boundary.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Mapping, Protocol
 from urllib.parse import urlsplit
 
 
@@ -41,6 +41,47 @@ class BrowserMcpProposal:
     review_required: bool
     execution_available: bool = False
     value_sha256: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BrowserMcpRequest:
+    """Versioned in-process envelope; arguments are never persisted by this module."""
+
+    protocol_version: int
+    tool: str
+    arguments: Mapping[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class BrowserMcpReply:
+    protocol_version: int
+    proposal: BrowserMcpProposal
+
+
+class BrowserMcpTransport(Protocol):
+    """Injection seam for a future locally authenticated, non-browser transport."""
+
+    def exchange(self, request: BrowserMcpRequest) -> BrowserMcpReply: ...
+
+
+class InMemoryBrowserMcpTransport:
+    """Test-only in-process stand-in; retains proposal metadata, never arguments."""
+
+    def __init__(self, *, policy: BrowserMcpPolicy | None = None):
+        self._policy = policy if policy is not None else BrowserMcpPolicy()
+        self._proposals: list[BrowserMcpProposal] = []
+
+    @property
+    def proposals(self) -> tuple[BrowserMcpProposal, ...]:
+        return tuple(self._proposals)
+
+    def exchange(self, request: BrowserMcpRequest) -> BrowserMcpReply:
+        if (not isinstance(request, BrowserMcpRequest) or type(request.protocol_version) is not int
+                or request.protocol_version != 1):
+            raise ValueError("BROWSER_MCP_PROTOCOL_VERSION_INVALID")
+        proposal = validate_tool_call(request.tool, request.arguments, policy=self._policy)
+        self._proposals.append(proposal)
+        return BrowserMcpReply(1, proposal)
 
 
 def tool_schemas() -> dict[str, dict[str, Any]]:
