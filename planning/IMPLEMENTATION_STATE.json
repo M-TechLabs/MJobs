@@ -6840,18 +6840,26 @@
     "dispatch_id": "ctx_1a956271cf7a",
     "branch": "MulattoTech/finish-1-impl",
     "baseline": "2d933329d70057c9fcc43e17e81668d6d2da4170",
-    "status": "PARTIAL_IMPLEMENTATION_VERIFIED_DRAFT_OPEN",
+    "status": "LOCAL_ACCEPTANCE_VERIFIED_PENDING_LIVE_ONLY",
     "scope": "Shared owned-adapter access-barrier guard and intervention stop mapping",
     "tests": [
-      "47 passed, 21 subtests passed: tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_state_contract.py"
+      "412 passed, 1 skipped, 755 subtests across focused MJ-REQ-000 safety, adapter, truth, policy, multipage, and recovery suites"
     ],
     "not_run": [
       "Live ATS/provider/authentication/session recovery",
       "Full per-adapter seven-dimension evidence",
       "Real external submissions (OFF)"
     ],
-    "updated_at": "2026-12-20T13:00:00Z",
+    "updated_at": "2026-12-20T07:45:39Z",
     "pr_number": 1834,
-    "head_sha": "5aeff39e60277013dfc0a8c7bd289f07be98d72f"
+    "head_sha": "5aeff39e60277013dfc0a8c7bd289f07be98d72f",
+    "tested_source_head": "7b3585e43ec42b88161ae5c48121dac66cbbfc11",
+    "latest_change": "Context-bound barrier wiring regression matrix",
+    "local_gaps": [],
+    "live_only": [
+      "Live ATS/provider authentication and browser-session recovery",
+      "Seven-dimension live adapter evidence"
+    ],
+    "closes_issue_on_merge": true
   }
 }
