@@ -241,6 +241,7 @@ export function SourceCandidateReviewQueue({
   const [updatedCandidates, setUpdatedCandidates] = useState<Record<string, SourceCandidate>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failedStates, setFailedStates] = useState<Record<string, SourceCandidateReviewState | undefined>>({});
+  const [expandedCandidateIds, setExpandedCandidateIds] = useState<string[]>([]);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const requestIds = useRef<Record<string, string>>({});
   const selectionGeneration = useRef(0);
@@ -251,6 +252,7 @@ export function SourceCandidateReviewQueue({
     setUpdatedCandidates({});
     setErrors({});
     setFailedStates({});
+    setExpandedCandidateIds([]);
     setPendingId(null);
     requestIds.current = {};
     return () => {
@@ -334,7 +336,21 @@ export function SourceCandidateReviewQueue({
           const blockers = blockersFor(candidate);
           const stateChip = candidateStateChipVariant(candidate.state);
           return <li key={candidate.id}>
-            <details className="source-candidate-disclosure">
+            <article className="source-candidate-record" aria-label={`Source candidate ${candidate.domain}`}>
+              <details
+                className="source-candidate-disclosure"
+                open={expandedCandidateIds.includes(candidate.id)}
+                onToggle={event => {
+                  const isOpen = event.currentTarget.open;
+                  setExpandedCandidateIds(current => {
+                    const currentlyOpen = current.includes(candidate.id);
+                    if (currentlyOpen === isOpen) return current;
+                    return isOpen
+                      ? [...current, candidate.id]
+                      : current.filter(id => id !== candidate.id);
+                  });
+                }}
+              >
               <summary className="source-candidate-disclosure-summary">
                 <div className="source-candidate-disclosure-title">
                   <h3>{candidate.display_name}</h3>
@@ -346,7 +362,7 @@ export function SourceCandidateReviewQueue({
                   <Icon name="chevron" size={16} className="sources-disclosure-chevron" />
                 </div>
               </summary>
-              <article className="source-candidate-review-card" aria-label={`Source candidate ${candidate.domain}`}>
+              <div className="source-candidate-review-card">
                 <header className="source-candidate-card-head">
                   <div>
                     <p className="muted"><code>{candidate.domain}</code></p>
@@ -450,8 +466,9 @@ export function SourceCandidateReviewQueue({
                         onClick={() => void submitReview(candidate, option.state)}>{option.label}</Button>)}
                   </div>
                 </div>
-              </article>
-            </details>
+              </div>
+              </details>
+            </article>
           </li>;
         })}
       </ul>}

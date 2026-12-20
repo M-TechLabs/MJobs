@@ -2933,7 +2933,7 @@ function App() {
               reason="Choose an authorized provider above and add it to start tracking source health and collecting jobs."
             />
           ):(
-            <div className="sources-enrolled-list">
+            <section className="panel sources-enrolled-list" aria-label="Enrolled public job sources">
               <RecordTable label="Enrolled public job sources">
                 {sources.map(source=>(
                   <EnrolledPublicSourceRow
@@ -2962,7 +2962,7 @@ function App() {
                   />
                 ))}
               </RecordTable>
-            </div>
+            </section>
           )}
         </SourcesSectionAnchor>
         <div id="sources">

@@ -103,9 +103,11 @@ type PanelProps = {
   onRetry: () => void;
   selected?: SourceRelationshipSelection | null;
   onSelect: (selection: SourceRelationshipSelection) => void;
+  graphExpanded?: boolean;
+  onGraphExpandedChange?: (expanded: boolean) => void;
 };
 
-export function SourceRelationshipGraphPanel({profileId,graph,loading,error,onRetry,selected,onSelect}:PanelProps) {
+export function SourceRelationshipGraphPanel({profileId,graph,loading,error,onRetry,selected,onSelect,graphExpanded,onGraphExpandedChange}:PanelProps) {
   if (!profileId) return <LedgerSection title="Source relationship graph">
     <EmptyState title="No profile selected" reason="Select a profile to view its source relationships." />
   </LedgerSection>;
@@ -162,7 +164,8 @@ export function SourceRelationshipGraphPanel({profileId,graph,loading,error,onRe
     description="Explore how this profile’s companies, feeds, jobs, routes, and applications connect."
     action={<Button type="button" size="small" onClick={onRetry}>Refresh graph</Button>}
   >
-    <details className="sources-disclosure source-relationship-graph" aria-label="Source relationship graph">
+    <details className="sources-disclosure source-relationship-graph" aria-label="Source relationship graph"
+      open={graphExpanded} onToggle={event=>onGraphExpandedChange?.(event.currentTarget.open)}>
       <summary className="sources-disclosure-summary">
         <span className="sources-disclosure-label">
           <Icon name="chevron" size={16} className="sources-disclosure-chevron" />
@@ -228,6 +231,7 @@ export function SourceRelationshipGraphPanel({profileId,graph,loading,error,onRe
 
 export function SourceRelationshipGraph({profileId}:{profileId:string|null}) {
   const [attempt,setAttempt]=useState(0);
+  const [graphExpanded,setGraphExpanded]=useState(false);
   const [loaded,setLoaded]=useState<{profileId:string;graph:SourceRelationshipGraphResponse}|null>(null);
   const [loading,setLoading]=useState(!!profileId);
   const [error,setError]=useState(false);
@@ -251,5 +255,6 @@ export function SourceRelationshipGraph({profileId}:{profileId:string|null}) {
 
   const graph=loaded?.profileId===profileId?loaded.graph:null;
   return <SourceRelationshipGraphPanel profileId={profileId} graph={graph} loading={loading||!!profileId&&!graph&&!error}
-    error={error} onRetry={()=>setAttempt(value=>value+1)} selected={selected} onSelect={setSelected}/>;
+    error={error} onRetry={()=>setAttempt(value=>value+1)} selected={selected} onSelect={setSelected}
+    graphExpanded={graphExpanded} onGraphExpandedChange={setGraphExpanded}/>;
 }

@@ -78,6 +78,7 @@ class SourceCandidateLocalTaskBrowserTests(unittest.TestCase):
                     card = page.get_by_role("article", name="Source candidate jobs.unknown.invalid")
                     expect(card).to_be_visible()
                     expect(card).to_contain_text("Collection is disabled")
+                    card.locator(".source-candidate-disclosure-summary").click()
                     card.get_by_label("Site type assessment for jobs.unknown.invalid").select_option("JOB_BOARD")
                     card.get_by_label("Review reason for jobs.unknown.invalid", exact=True).fill(
                         "Evaluate only documented and authorized feed options.")
