@@ -54,6 +54,21 @@ def _classify(text):
     return positive,negative,uncertain
 
 
+def classify_skill_fact(text: str) -> tuple[set[str], set[str], set[str]]:
+    """Return ``(positive_ids, negative_ids, uncertain_ids)`` for a fact string.
+
+    Public clause-level classifier exposing the bounded denial/aspiration
+    safeguards without requiring ``source``/``confidence`` gates from
+    ``collect_positive_skill_evidence``.
+    """
+    return _classify(text)
+
+
+def has_denial_or_aspiration(text: str) -> bool:
+    """Return True if ``text`` contains an explicit denial or aspiration cue."""
+    return bool(_NEGATIVE.search(text) or _ASPIRATION.search(text))
+
+
 def collect_positive_skill_evidence(facts, kinds):
     """Keep approval/source/confidence gates and withhold explicit contradictions.
 
