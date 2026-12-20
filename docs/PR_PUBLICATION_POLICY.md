@@ -45,7 +45,7 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    triggers, and **CI / required** aggregates them. The ruleset was switched on
    2026-12-18: **CI / required** is the single required status and the owner-operated
    **MJobs / local change validation** status is retired as the required gate. GitHub
-   merge queue is **not** enabled (see the live merge gate below).
+   merge queue is enabled (see the live merge gate below).
 7. **Independent review.** Review is by a reviewer who did not author the change.
    DeepSeek Flash High is the only approved hosted AI reviewer (an approved exception)
    and may run in parallel with an optional Codex or Claude reviewer. No other paid
@@ -151,7 +151,7 @@ headRefOid,statusCheckRollup,mergeable`). Never treat missing, queued, stale or
 skipped checks as PASS. A report without a candidate is inventory only;
 `publication_checked` distinguishes it from publication preflight.
 
-## Live merge gate: CI / required, no merge queue
+## Live merge gate: CI / required and merge queue
 
 The repository ruleset was switched on 2026-12-18. This section describes the live state.
 
@@ -163,15 +163,12 @@ The repository ruleset was switched on 2026-12-18. This section describes the li
   changes through a job-level `if` (never a workflow-level `paths:` filter), and their
   aggregate jobs still report so a required check never stays pending. A failed, cancelled
   or missing gate fails the aggregate.
-- **No merge queue:** GitHub merge queue is not enabled. GitHub offers it only for
-  organization-owned repositories; `MulattoTech` is a user account and the rule is rejected
-  (HTTP 422). Dylan decided on 2026-12-18/19 to keep required **CI / required** without
-  merge queue. The `merge_group` triggers stay in the workflows, inert, for a future
-  organization move.
-- **Strict up-to-date off:** it stays off until, and unless, merge queue can be enabled. Do
-  not update a PR with `main` only to catch up; update only when GitHub reports a merge
-  conflict, validate the current head and record the base SHA validated against. Repeat
-  checks on the new exact head whenever it changes; never reuse a result from an older head.
+- **Merge queue:** the active `MJobs verified pull-request integration` ruleset enables
+  the `ALLGREEN` merge queue. It requires **CI / required**, allows up to five entries
+  to build and merge, and starts a group after one entry or a one-minute wait. Queue
+  groups run the same sibling gates on their exact merge-group head. Do not bypass the
+  queue; resolve reported conflicts through the normal PR workflow and rerun checks on
+  the changed exact head.
 - **Auto-merge eligibility:** a PR is eligible for native auto-merge after an independent
   non-author review GO on the exact head (DeepSeek Flash High; the reviewer stays
   comment-only and never itself merges or labels) and no unresolved review threads. The

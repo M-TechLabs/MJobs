@@ -84,6 +84,7 @@ class CompanyContextBrowserTests(unittest.TestCase):
                         card = page.get_by_role("article", name="Acme source")
                         expect(card).to_be_visible()
                         expect(card).to_contain_text("No company context saved.")
+                        card.get_by_text("Company context and generated proposals", exact=True).click()
                         page.get_by_role("textbox", name="Company context for Acme", exact=True).fill(
                             "Acme provides regional infrastructure support.")
                         page.get_by_label("Company context source URL for Acme", exact=True).fill(

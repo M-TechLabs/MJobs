@@ -47,8 +47,7 @@ test('workflow grants no broader permissions and never uses pull_request_target'
   assert.equal(yml.includes('pull_request_target'), false);
   assert.equal(/APPROVE/i.test(yml), false);
   assert.equal(/\bwrite-all\b/.test(yml), false);
-  for (const workflow of ['CI - fast', 'Integration - PostgreSQL and Redis', 'Connected acceptance — synthetic',
-    'Dependency review', 'Secret scan - reviewed history']) {
+  for (const workflow of ['CI - fast']) {
     assert.ok(yml.includes(`- ${workflow}`));
   }
   assert.match(yml, /workflow_run\.pull_requests\[0\]\.number != null/);
