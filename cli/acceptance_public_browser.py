@@ -461,12 +461,16 @@ def run(base_url: str, baseline: dict, public_artifact: dict, *,
                 if urlsplit(request.url).netloc != local_origin:
                     external_requests.append(request.url)
                     route.abort()
-                elif request.method not in {"GET", "HEAD"}:
-                    blocked_writes.append({"method": request.method,
-                                           "path": urlsplit(request.url).path})
-                    route.abort()
                 else:
-                    route.continue_()
+                    path = urlsplit(request.url).path
+                    safe_preview = (request.method == "POST" and re.fullmatch(
+                        r"/profiles/[A-Za-z0-9_-]{1,128}/jobs/[A-Za-z0-9_-]{1,128}/resume-alignment-preview",
+                        path) is not None)
+                    if request.method not in {"GET", "HEAD"} and not safe_preview:
+                        blocked_writes.append({"method": request.method, "path": path})
+                        route.abort()
+                    else:
+                        route.continue_()
 
             context.route("**/*", local_read_only)
             def open_jobs_page(page):

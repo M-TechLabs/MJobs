@@ -136,7 +136,8 @@ class NetworkingOutreachConnectedBrowserTests(unittest.TestCase):
                     return
                 if request.method not in {"GET", "HEAD"} and not (
                         request.method == "POST"
-                        and parsed.path in {draft_path, view_path}):
+                        and (parsed.path in {draft_path, view_path}
+                             or parsed.path.endswith("/resume-alignment-preview"))):
                     forbidden_writes.append((request.method, parsed.path))
                     route.abort()
                     return
@@ -214,7 +215,7 @@ class NetworkingOutreachConnectedBrowserTests(unittest.TestCase):
             self.assertEqual(forbidden_writes, [])
             self.assertCountEqual(
                 [(method, path) for method, path in requests
-                 if method not in {"GET", "HEAD"}],
+                 if method not in {"GET", "HEAD"} and not path.endswith("/resume-alignment-preview")],
                 [("POST", draft_path), ("POST", view_path), ("POST", view_path)],
                 requests,
             )

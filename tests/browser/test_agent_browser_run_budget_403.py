@@ -859,7 +859,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         client.__exit__ = Mock(return_value=False)
         client.stream.return_value = response
 
-        with patch("services.discovery.sources.browser.httpx.Client", return_value=client):
+        with patch("services.discovery.sources.http_client.httpx.Client", return_value=client):
             source = BrowserCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
             with self.assertRaises(SourceError) as failure:
                 source._fetch_document(ORIGIN + "/")
@@ -892,7 +892,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         client.__exit__ = Mock(return_value=False)
         client.stream.return_value = response
 
-        with patch("services.discovery.sources.browser.httpx.Client", return_value=client):
+        with patch("services.discovery.sources.http_client.httpx.Client", return_value=client):
             source = BrowserCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
             with self.assertRaises(SourceError) as failure:
                 source._fetch_document(ORIGIN + "/")
@@ -916,13 +916,13 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         response.is_redirect = False
         response.status_code = 200
         response.headers = httpx.Headers({"content-type": "text/html"})
-        response.iter_raw.return_value = iter((b"a" * MAX_DOCUMENT_BYTES, b"b"))
+        response.iter_bytes.return_value = iter((b"a" * MAX_DOCUMENT_BYTES, b"b"))
         client = Mock()
         client.__enter__ = Mock(return_value=client)
         client.__exit__ = Mock(return_value=False)
         client.stream.return_value = response
 
-        with patch("services.discovery.sources.browser.httpx.Client", return_value=client):
+        with patch("services.discovery.sources.http_client.httpx.Client", return_value=client):
             source = BrowserCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
             with self.assertRaises(SourceError) as failure:
                 source._fetch_document(ORIGIN + "/")

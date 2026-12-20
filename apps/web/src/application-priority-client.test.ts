@@ -94,11 +94,32 @@ describe('application priority API client', () => {
     }
   });
 
+  it('preserves an explicitly unknown match score in a successful advisory projection', async () => {
+    const noMatch = {
+      ...result,
+      match_score: null,
+      priority_score: 60,
+      priority_band: 'NORMAL',
+      coverage_percent: 0,
+      factors: [
+        { key: 'match', label: 'Match score', score: null, contribution: null,
+          status: 'UNKNOWN', explanation: 'No match signal is available.', source: 'UNKNOWN' },
+      ],
+      unknowns: ['match'],
+    };
+    const client = createApplicationPriorityClient({
+      fetchImpl: vi.fn().mockResolvedValue(jsonResponse(noMatch)),
+    });
+    await expect(client.load(result.profile_id, result.job_id)).resolves.toMatchObject({
+      match_score: null, priority_band: 'NORMAL', unknowns: ['match'],
+    });
+  });
+
   it('rejects malformed priority data instead of coercing unknowns or scores', async () => {
     const malformed = [
       { ...result, priority_score: 80, priority_band: 'UNKNOWN' },
       { ...result, unknowns: [] },
-      { ...result, match_score: Number.POSITIVE_INFINITY },
+      { ...result, match_score: 101 },
       { ...result, factors: [{ ...result.factors[1], score: 0 }] },
     ];
     for (const body of malformed) {

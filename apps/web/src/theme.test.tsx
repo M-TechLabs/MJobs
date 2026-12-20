@@ -1,7 +1,8 @@
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {describe, expect, it} from 'vitest';
-import {readThemePreference, resolveTheme, saveThemePreference, ThemeControl} from './theme';
+import {readThemePreference, resolveTheme, saveThemePreference, ResponsiveThemeControl, ThemeControl} from './theme';
+import {JSDOM} from 'jsdom';
 
 describe('workspace appearance', () => {
   it('follows the system until a valid explicit preference is saved', () => {
@@ -33,5 +34,25 @@ describe('workspace appearance', () => {
     expect(html).toContain('Dark');
     expect(html).toContain('for="workspace-theme"');
     expect(html).toContain('<select id="workspace-theme"');
+  });
+
+  it('renders uniquely labeled desktop and mobile Appearance controls for their responsive viewports', () => {
+    const document=new JSDOM(renderToStaticMarkup(<ResponsiveThemeControl servicesStatus="ready"/>)).window.document;
+    const selects=document.querySelectorAll('select[id^="workspace-theme"]');
+    expect(selects).toHaveLength(2);
+    expect(document.querySelectorAll('label[for="workspace-theme"]')).toHaveLength(1);
+    expect(document.querySelectorAll('label[for="workspace-theme-mobile"]')).toHaveLength(1);
+    expect([...document.querySelectorAll('label')].map(label=>label.textContent)).toContain('Appearance');
+    expect(document.querySelector('.desktop-appearance select#workspace-theme')).toBeTruthy();
+    expect(document.querySelector('.mobile-utilities select#workspace-theme-mobile')).toBeTruthy();
+    expect(document.querySelector('.mobile-service-state')?.textContent).toContain('Local services ready');
+  });
+
+  it('marks degraded local services as a warning with truthful status text', () => {
+    const document=new JSDOM(renderToStaticMarkup(<ResponsiveThemeControl servicesStatus="degraded"/>)).window.document;
+    const state=document.querySelector('.mobile-service-state');
+    expect(state?.textContent).toBe('Local services degraded');
+    expect(state?.classList.contains('warn')).toBe(true);
+    expect(state?.classList.contains('good')).toBe(false);
   });
 });
