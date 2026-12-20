@@ -2450,6 +2450,7 @@ function App() {
   const reopenedSearchReceipt=historyReopen?.profileId===profileId&&historyReopen.searchId===selectedSearchProfileId
     ?currentSearchReceiptLookup:null;
   return <div className="layout" data-operation-mode={operationMode||'LOADING'}>
+    <a className="skip-link" href="#main-content">Skip to main content</a>
     <MainNavigation
       tab={tab}
       jobsCount={jobs.length}
@@ -2458,7 +2459,7 @@ function App() {
       servicesStatus={ready?.status||'checking'}
       onNavigate={(next,anchor)=>{pendingNavigationAnchor.current=anchor||'';setTab(next);}}
     />
-    <main><header className="app-topbar"><div className="topbar-page"><h1>{tabTitle(tab)}</h1><div className="service-state"><span className={'status '+(ready?.status==='ready'?'good':'warn')}><Icon name="service" size={14}/>{ready?.status==='ready'?'Services ready':'Services '+(ready?.status||'checking')}</span></div></div><div className="profile-switch"><label htmlFor="active-profile">Active profile</label><select id="active-profile" disabled={!!busy} value={profileId} onChange={e=>switchProfile(e.target.value)}><option value="">Select a profile</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="quiet" disabled={!!busy} onClick={()=>{++editorSequence.current;switchProfile('');profileBaselineRef.current=null;setEditor(newProfile());setTab('Profile');}}>New profile</button><ResponsiveThemeControl servicesStatus={ready?.status||'checking'}/><div className="persistent-safety"><Icon name="shield" size={16}/><span><strong>Manual review only</strong><small>External submission OFF</small></span></div></div></header>
+    <main id="main-content" tabIndex={-1}><header className="app-topbar"><div className="topbar-page"><h1>{tabTitle(tab)}</h1><div className="service-state"><span className={'status '+(ready?.status==='ready'?'good':'warn')}><Icon name="service" size={14}/>{ready?.status==='ready'?'Services ready':'Services '+(ready?.status||'checking')}</span></div></div><div className="profile-switch"><label htmlFor="active-profile">Active profile</label><select id="active-profile" disabled={!!busy} value={profileId} onChange={e=>switchProfile(e.target.value)}><option value="">Select a profile</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="quiet" disabled={!!busy} onClick={()=>{++editorSequence.current;switchProfile('');profileBaselineRef.current=null;setEditor(newProfile());setTab('Profile');}}>New profile</button><ResponsiveThemeControl servicesStatus={ready?.status||'checking'}/><div className="persistent-safety"><Icon name="shield" size={16}/><span><strong>Manual review only</strong><small>External submission OFF</small></span></div></div></header>
       <FirstRunWizard
         key={profileId||'new-profile'}
         profileId={profileId}
