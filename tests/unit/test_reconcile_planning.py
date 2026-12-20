@@ -62,6 +62,15 @@ def test_valid_generation_keeps_separate_catalogues_and_is_read_only(planning):
     assert {p.name: p.read_bytes() for p in planning.iterdir()} == before
 
 
+def test_reference_area_overrides_preserve_curated_noncommercial_areas(planning):
+    rows = {row["id"]: row for row in reconcile.compile_index()["index"]["requirements"]}
+    assert rows["MJ-REF-025"]["area"] == "operations_ux_ci"
+    assert rows["MJ-REF-033"]["area"] == "test_harness"
+    assert rows["MJ-REF-042"]["area"] == "orchestration_data_security"
+    assert all("triage_required" not in rows[key] for key in (
+        "MJ-REF-025", "MJ-REF-033", "MJ-REF-042"))
+
+
 def test_apply_rejects_conflict_before_any_canonical_write(planning, monkeypatch):
     change(planning, "CAPABILITY_MATRIX.json",
            lambda d: d["requirements"].append(dict(d["requirements"][0])))
