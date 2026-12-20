@@ -122,6 +122,9 @@ def _unconditional_failure_gate(item: object) -> bool:
 # pull-request/merge-queue scope (tools.ci.changed_scope) skips the heavy job, and a sibling
 # always-run aggregate job reports the stable required check name.
 SCOPE_JOB_CONDITION = "needs.changes.outputs.heavy == 'true'"
+FAST_SCOPE_JOB_CONDITION = ("github.event_name != 'pull_request' || "
+                            "(github.event.pull_request.draft == false && "
+                            "needs.changes.outputs.heavy == 'true')")
 
 
 HEAVY_JOB_IDS = frozenset({'shard', 'full-stack'})
@@ -135,8 +138,9 @@ def _enforced_job(job: dict, job_id: str | None = None) -> bool:
         return True
     needs = job.get('needs')
     needs = [needs] if isinstance(needs, str) else needs
-    return (condition == SCOPE_JOB_CONDITION and job_id in HEAVY_JOB_IDS
-            and isinstance(needs, list) and 'changes' in needs)
+    scoped_needs = isinstance(needs, list) and 'changes' in needs
+    return ((condition == SCOPE_JOB_CONDITION and job_id in HEAVY_JOB_IDS and scoped_needs)
+            or (condition == FAST_SCOPE_JOB_CONDITION and job_id in {'python', 'web'} and scoped_needs))
 
 
 def _has_custom_run_shell(item: dict) -> bool:
@@ -402,12 +406,44 @@ def check_acceptance_dashboard_gate(root: Path) -> list[str]:
     if len(dashboard_steps) != 1:
         return ['ci.yml: missing unique progress dashboard freshness command']
     dashboard_step = dashboard_steps[0]
-    if dashboard_step.get('if') is not None or python_job.get('if') is not None:
-        return ['ci.yml: progress dashboard freshness check must be unconditional']
+    if dashboard_step.get('if') is not None or ' '.join(str(python_job.get('if', '')).split()) != FAST_SCOPE_JOB_CONDITION:
+        return ['ci.yml: progress dashboard freshness check must run for every non-draft heavy PR and every main/queue run']
+    if 'changes' not in (python_job.get('needs') if isinstance(python_job.get('needs'), list)
+                         else [python_job.get('needs')]):
+        return ['ci.yml: Python scope skip requires the exact-head changes job']
     if any(step.get('continue-on-error') not in (None, False, 'false')
            for step in (python_job, dashboard_step)):
         return ['ci.yml: progress dashboard freshness failure must fail CI']
     return []
+
+
+def check_fast_skip_contract(root: Path) -> list[str]:
+    """Keep draft/docs-only skips scoped while the required check always reports."""
+    path = root / '.github/workflows/ci.yml'
+    try:
+        doc = yaml.load(path.read_text('utf-8'), Loader=yaml.BaseLoader)
+    except (OSError, yaml.YAMLError):
+        return ['ci.yml: cannot inspect fast skip contract']
+    jobs = doc.get('jobs', {}) if isinstance(doc, dict) else {}
+    errors = []
+    for name in ('python', 'web'):
+        job = jobs.get(name, {})
+        if ' '.join(str(job.get('if', '')).split()) != FAST_SCOPE_JOB_CONDITION:
+            errors.append(f'ci.yml: {name} may skip only draft or docs-only PR work')
+        needs = job.get('needs') if isinstance(job.get('needs'), list) else [job.get('needs')]
+        if 'changes' not in needs:
+            errors.append(f'ci.yml: {name} skip must depend on the exact-head changes job')
+    required = jobs.get('required', {})
+    expected_needs = {'changes', 'python', 'web', 'repository'}
+    needs = set(required.get('needs', [])) if isinstance(required.get('needs'), list) else {required.get('needs')}
+    if required.get('if') != 'always()' or needs != expected_needs:
+        errors.append('ci.yml: CI / required must always aggregate the exact fast job inventory')
+    required_steps = required.get('steps', []) if isinstance(required, dict) else []
+    required_script = '\n'.join(str(step.get('run', '')) for step in required_steps
+                                 if isinstance(step, dict))
+    if 'fast_gate_skip_allowed' not in required_script:
+        errors.append('ci.yml: required skip acceptance must use the tested fast gate contract')
+    return errors
 
 
 def check_private_paths(root: Path) -> list[str]:
@@ -430,6 +466,7 @@ def main() -> int:
     ownership_current, ownership_message = check_index(root)
     errors = (check_markdown(root, DOCS) + check_workflows(root)
               + check_required_ci(root) + check_acceptance_dashboard_gate(root)
+              + check_fast_skip_contract(root)
               + check_private_paths(root)
               + ([] if ownership_current else [ownership_message]))
     for error in errors:
