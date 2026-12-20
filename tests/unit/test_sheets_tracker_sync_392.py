@@ -645,3 +645,36 @@ def test_profile_isolation_and_foreign_profile_never_see_each_other(store):
     ]
     assert owner_transport.rows[1][:2] == ["Owner Co", "Owner Role"]
     assert "Other Co" not in repr(owner_transport.rows)
+
+
+def test_profiles_and_store_instances_sharing_a_sheet_reject_stale_second_sync(store):
+    insert_application(store, "fixture", suffix="shared-one", company="First Co",
+                       title="First Role", url="https://jobs.example.test/shared/1")
+    insert_application(store, "other-profile", suffix="shared-two", company="Second Co",
+                       title="Second Role", url="https://jobs.example.test/shared/2")
+    enable_target(store, "fixture", spreadsheet_id="shared-sheet")
+    enable_target(store, "other-profile", spreadsheet_id="shared-sheet")
+    headers = ["Company", "Title", "Application URL", "Status", "Created At", "Submitted At"]
+    first_plan = plan_sheets_tracker_sync(store, "fixture", headers, [])
+    second_plan = plan_sheets_tracker_sync(store, "other-profile", headers, [])
+    transport = FakeAppendOnlyTransport(headers=headers)
+
+    # A second Store object represents another app deployment using the same DB.
+    other_deployment = Store(store.engine.url)
+    try:
+        first_receipt = execute_sheets_tracker_sync(
+            store, "fixture", transport, confirmed=True,
+            expected_plan_sha256=first_plan["plan_sha256"],
+        )
+        assert first_receipt["appended_row_count"] == 1
+        with pytest.raises(SheetsTrackerSyncError) as error:
+            execute_sheets_tracker_sync(
+                other_deployment, "other-profile", transport, confirmed=True,
+                expected_plan_sha256=second_plan["plan_sha256"],
+            )
+        assert error.value.code == "PLAN_STALE"
+        assert len(transport.append_calls) == 1
+        assert transport.rows[0][:2] == ["First Co", "First Role"]
+        assert "Second Co" not in repr(transport.rows)
+    finally:
+        other_deployment.engine.dispose()

@@ -11,6 +11,8 @@ import json
 import re
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError, NoResultFound
 
 from packages.persistence import models as m
@@ -262,7 +264,7 @@ def _rows_to_append(preview: dict, plan: dict) -> list[list[str]]:
 
 
 def _lock_sync_target(connection, profile_id: str):
-    """Serialize confirmed syncs for one target across API workers/processes."""
+    """Lock the profile target and its shared sheet across API deployments."""
     try:
         if connection.dialect.name == "sqlite":
             # SQLite ignores SELECT FOR UPDATE. Its Store connection timeout is
@@ -291,6 +293,23 @@ def _lock_sync_target(connection, profile_id: str):
         raise
     if row is None or not row["enabled"]:
         raise SheetsTrackerSyncError("TARGET_DISABLED")
+    resource_key = hashlib.sha256(
+        f'{row["spreadsheet_id"]}\0{row["sheet_name"]}'.encode("utf-8")
+    ).hexdigest()
+    lock_table = m.sheets_tracker_sync_locks
+    insert = pg_insert if connection.dialect.name == "postgresql" else sqlite_insert
+    connection.execute(
+        insert(lock_table).values(
+            id=resource_key, resource_key=resource_key,
+        ).on_conflict_do_nothing(
+            index_elements=[lock_table.c.resource_key],
+        )
+    )
+    connection.execute(
+        select(lock_table.c.resource_key)
+        .where(lock_table.c.resource_key == resource_key)
+        .with_for_update()
+    ).one()
     return row
 
 
