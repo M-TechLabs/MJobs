@@ -51,7 +51,7 @@ function Read-Board {
         throw 'Project #1 returned an empty or incomplete queue. Refusing to dispatch.'
     }
     $eligible = foreach ($item in $all) {
-        if ($item.content.repository -ne 'MulattoTech/MJobs' -or $item.content.type -ne 'Issue') { continue }
+        if ($item.content.repository -ne 'M-TechLabs/MJobs' -or $item.content.type -ne 'Issue') { continue }
         if ($item.priority -cnotin @('P0','P1') -or $item.status -eq 'Done' -or $item.acceptance -eq 'PASS') { continue }
         $labels = @($item.labels | Where-Object {$_ -like 'priority:*'})
         if ($labels.Count -ne 1 -or $labels[0] -cne "priority:$($item.priority)") {
@@ -82,7 +82,7 @@ function Read-MainAcceptance {
 $queue = @(Read-Board)
 $p0 = @($queue | Where-Object priority -eq 'P0').Count
 $p1 = @($queue | Where-Object priority -eq 'P1').Count
-$openPRs = @(Invoke-External 'gh' @('pr','list','--repo','MulattoTech/MJobs','--state','open','--limit','100','--json','number,title,headRefName') | ConvertFrom-Json)
+$openPRs = @(Invoke-External 'gh' @('pr','list','--repo','M-TechLabs/MJobs','--state','open','--limit','100','--json','number,title,headRefName') | ConvertFrom-Json)
 Write-Host "Project #1: $p0 incomplete P0 and $p1 incomplete P1; $($openPRs.Count) open PRs. P2-P6 excluded."
 if ($Preview) {
     $baseline = Read-MainAcceptance

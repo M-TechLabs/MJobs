@@ -30,7 +30,7 @@ LEDGER_PATH = "planning/acceptance/MJ-REQ-292.json"
 DEFAULT_CHECKPOINT_PATH = "planning/agent_handoffs/MJ-REQ-292.json"
 SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-PR_URL_RE = re.compile(r"^https://github\.com/MulattoTech/MJobs/pull/[1-9][0-9]*$")
+PR_URL_RE = re.compile(r"^https://github\.com/M-TechLabs/MJobs/pull/[1-9][0-9]*$")
 EVIDENCE_KINDS = {
     "PUBLIC_READ_ONLY", "CONTROLLED_FIXTURE", "SYNTHETIC",
     "LOCAL_INTEGRATION", "HOSTED_CI", "MANUAL", "OTHER",
@@ -423,7 +423,7 @@ def _verify_merge_receipt(step: dict, source_commit: str,
             url = check.get("url")
             if (check.get("result") != "SUCCESS" or check.get("head_commit") != head
                     or not isinstance(url, str)
-                    or not url.startswith("https://github.com/MulattoTech/MJobs/")):
+                    or not url.startswith("https://github.com/M-TechLabs/MJobs/")):
                 errors.append(f"{label} protected check is failed, stale or lacks its GitHub run link")
         if set(names) != REQUIRED_PROTECTED_CONTEXTS or len(names) != len(set(names)):
             errors.append(f"{label} protected check contexts are missing, duplicate or unknown")
@@ -1200,7 +1200,7 @@ def validate_ledger(data: Any, root: Path, *,
         errors.append("schema_version must be 1")
     if data.get("requirement_id") != REQUIREMENT_ID:
         errors.append(f"requirement_id must be {REQUIREMENT_ID}")
-    if "issue_url" in data and data["issue_url"] != "https://github.com/MulattoTech/MJobs/issues/293":
+    if "issue_url" in data and data["issue_url"] != "https://github.com/M-TechLabs/MJobs/issues/293":
         errors.append("issue_url must identify MJobs issue 293")
     if "acceptance_policy" in data and (
             not isinstance(data["acceptance_policy"], str) or not data["acceptance_policy"].strip()):

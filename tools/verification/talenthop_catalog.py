@@ -128,7 +128,7 @@ def validate_catalog(data: object, root: Path) -> list[str]:
     errors = []
     if not isinstance(data, dict) or data.get("schema_version") != 1 or data.get("initiative_id") != "MJ-TH":
         return ["CATALOG_SCHEMA_INVALID"]
-    if data.get("repository") != "MulattoTech/MJobs" or not SHA.fullmatch(str(data.get("source_revision", ""))):
+    if data.get("repository") != "M-TechLabs/MJobs" or not SHA.fullmatch(str(data.get("source_revision", ""))):
         errors.append("CATALOG_PROVENANCE_INVALID")
     stamp = data.get("as_of")
     try:

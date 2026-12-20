@@ -12,7 +12,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 OWNER = 'MulattoTech'
-REPO = 'MulattoTech/MJobs'
+REPO = 'M-TechLabs/MJobs'
 
 
 def gh(*args: str, data: dict | None = None) -> dict | list:

@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $script:Owner = 'MULATTOTECHBOX\Dylan'
-$script:Repo = 'MulattoTech/MJobs'
+$script:Repo = 'M-TechLabs/MJobs'
 $script:Services = @('api','worker','scheduler','source-worker','company-discovery-worker','ai-worker','document-worker','migrate')
 $script:Writers = @('api','worker','scheduler','source-worker','company-discovery-worker','ai-worker','document-worker','migrate')
 $script:Queues = @('mjobs-ai','mjobs-application','mjobs-company-discovery','mjobs-discovery','mjobs-document')

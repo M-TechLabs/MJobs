@@ -99,7 +99,7 @@ Write-Host "GitHub authenticated: MulattoTech | Project #1: $($projectAccess.tit
 $queue = @(Read-Board)
 $p0 = @($queue | Where-Object priority -eq 'P0').Count
 $p1 = @($queue | Where-Object priority -eq 'P1').Count
-$openPRs = @(Invoke-External 'gh' @('pr','list','--repo','MulattoTech/MJobs','--state','open','--limit','100','--json','number,title,headRefName') | ConvertFrom-Json)
+$openPRs = @(Invoke-External 'gh' @('pr','list','--repo','M-TechLabs/MJobs','--state','open','--limit','100','--json','number,title,headRefName') | ConvertFrom-Json)
 Write-Host "Project #1: $p0 incomplete P0 and $p1 incomplete P1; $($openPRs.Count) open PRs. P2-P6 excluded."
 if ($Preview) {
     $baseline = Read-MainAcceptance
@@ -163,7 +163,7 @@ try {
         $worktree = Join-Path $workspaceParent "MJobs-Round3-$stamp"
         $runDir = Join-Path (Join-Path $worktree '.mjobs-run') $campaign
         if (Test-Path $worktree) { throw "Clone destination already exists: $worktree" }
-        Invoke-External git @('clone','--single-branch','--branch','main','https://github.com/MulattoTech/MJobs.git',$worktree) | Out-Null
+        Invoke-External git @('clone','--single-branch','--branch','main','https://github.com/M-TechLabs/MJobs.git',$worktree) | Out-Null
         Invoke-External git @('-C',$worktree,'switch','-c',$branch) | Out-Null
         $iteration = 0
     }

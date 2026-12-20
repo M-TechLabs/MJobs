@@ -17,7 +17,7 @@ import re
 import subprocess
 import time
 
-REPOSITORY = "MulattoTech/MJobs"
+REPOSITORY = "M-TechLabs/MJobs"
 PROJECT_QUERY = '''query($endCursor:String){user(login:"MulattoTech"){
 projectV2(number:1){items(first:100,after:$endCursor){totalCount
 pageInfo{hasNextPage endCursor} nodes{id content{... on Issue{number
@@ -27,7 +27,7 @@ repository{nameWithOwner}}} fieldValues(first:100){nodes{
 } pageInfo{hasNextPage}}}}}}}'''
 SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
 TEST_PATH = re.compile(r"\btests/[\w./-]+\.py(?:\:[\w:.[\]-]+)?")
-PUBLIC_URL = re.compile(r"https://github\.com/MulattoTech/MJobs/(?:actions/[^\s\"<>]+|pull/\d+)")
+PUBLIC_URL = re.compile(r"https://github\.com/M-TechLabs/MJobs/(?:actions/[^\s\"<>]+|pull/\d+)")
 REQUIREMENT = re.compile(r"\bMJ-(?:REQ|REF)-\d+(?:\.[A-Z]\d+)?\b")
 
 

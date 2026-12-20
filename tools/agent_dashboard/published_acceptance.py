@@ -29,7 +29,7 @@ EVIDENCE_PATHS = (
     "docs/PROGRESS_DASHBOARD.md", "docs/PROGRESS_CARD.json", "docs/PROGRESS_CARD.svg",
 )
 CANONICAL_ORIGIN = re.compile(
-    r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)mulattotech/mjobs(?:\.git)?/?",
+    r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)m-techlabs/mjobs(?:\.git)?/?",
     re.IGNORECASE,
 )
 

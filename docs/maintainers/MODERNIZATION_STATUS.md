@@ -23,7 +23,7 @@ The six-stage implementation is tracked in [PR #528](https://github.com/MulattoT
 - [Reviewable modernization PR](https://github.com/MulattoTech/MJobs/pull/528)
 - [Delivery Project](https://github.com/users/MulattoTech/projects/1)
 - [GitHub Actions](https://github.com/MulattoTech/MJobs/actions)
-- [Documentation site](https://mulattotech.github.io/MJobs/) - deployed by the trusted main-only Pages workflow
+- [Documentation site](https://m-techlabs.github.io/MJobs/) - deployed by the trusted main-only Pages workflow
 - [Discussions](https://github.com/MulattoTech/MJobs/discussions)
 
 ## Boundaries that remain real
