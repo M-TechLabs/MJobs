@@ -3084,7 +3084,7 @@ function App() {
             setCampaignOverride(null);
             setSearchName('');setSearchTitles('');setSearchOptionalSkills([]);setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setSearchSource('all');setEditingSearchId('');setNotice(selected?`Updated ${searchName}.`:'Search saved. Its schedule is off until you enable it on the saved search.');
           });}}>
-            <details className="saved-search-disclosure">
+            <details className="saved-search-disclosure" open>
               <summary>Start with an example</summary>
               <div className="saved-search-disclosure-body"><SearchProfileSeed disabled={!!busy} onApply={applySearchProfileSeed}/></div>
             </details>
@@ -3101,11 +3101,11 @@ function App() {
               <label>Allowed cities<textarea aria-label="Allowed cities" value={searchCities} onChange={e=>setSearchCities(e.target.value)} placeholder={"Durant\nDenison\nSherman"}/></label>
             </div>
             <fieldset><legend>Work arrangement</legend>{(['REMOTE','HYBRID','ONSITE'] as const).map(value=><label key={value}><input type="checkbox" checked={searchWorkArrangements.includes(value)} onChange={e=>setSearchWorkArrangements(current=>e.target.checked?[...current,value]:current.filter(item=>item!==value))}/>{value==='REMOTE'?'Remote':value==='HYBRID'?'Hybrid':'On-site'}</label>)}</fieldset>
-            <details className="saved-search-disclosure">
+            <details className="saved-search-disclosure" open>
               <summary>Optional technology preferences{searchOptionalSkills.length>0?` (${searchOptionalSkills.length} selected)`:''}</summary>
               <div className="saved-search-disclosure-body"><TechnologySkillSeed values={searchOptionalSkills} disabled={!!busy} onChange={setSearchOptionalSkills}/></div>
             </details>
-            <details className="saved-search-disclosure">
+            <details className="saved-search-disclosure" open>
               <summary>Campaign configuration and limits</summary>
               <div className="saved-search-disclosure-body">{campaignConfiguration?<CampaignConfigurationEditor value={campaignConfiguration} disabled={!!busy} onChange={value=>setCampaignOverride({profileId,searchId:editingSearchId,value})}/>:<p role="status">The saved campaign configuration is unavailable. Reload it before updating this search.</p>}</div>
             </details>

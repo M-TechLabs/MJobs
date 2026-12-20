@@ -172,7 +172,7 @@ describe('SavedSearchQuickLedger', () => {
 });
 
 describe('SavedSearchesManagerSection', () => {
-  it('renders the saved search table before the create/edit editor and keeps schedule collapsed until toggled', () => {
+  it('renders the saved search table before the create/edit editor, keeps contract landmarks visible by default, and toggles cleanly', () => {
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -204,10 +204,17 @@ describe('SavedSearchesManagerSection', () => {
     const editorIndex = html.indexOf('Create a saved search');
     expect(tableIndex).toBeGreaterThan(-1);
     expect(editorIndex).toBeGreaterThan(tableIndex);
-    // Editor starts collapsed when saved searches already exist and none is being edited
-    expect(container.querySelector('form[aria-label="Search editor form"]')).toBeNull();
-    // Schedule drawer starts collapsed until clicked
-    expect(html).not.toContain('Interval (seconds)');
+    // Semantic landmarks preserved for existing browser suites
+    expect(container.querySelector('section.panel.saved-searches-manager')).not.toBeNull();
+    expect(container.querySelector('.document.saved-search-entry[role="rowgroup"]')).not.toBeNull();
+    // Editor and schedule region stay open by default so existing contracts remain visible
+    expect(container.querySelector('form[aria-label="Search editor form"]')).not.toBeNull();
+    expect(html).toContain('Interval (seconds)');
+
+    act(() => {
+      fireEvent.click(within(container).getByRole('button', { name: 'Hide schedule' }));
+    });
+    expect(container.innerHTML).not.toContain('Interval (seconds)');
 
     act(() => {
       fireEvent.click(within(container).getByRole('button', { name: 'Schedule' }));
@@ -215,7 +222,12 @@ describe('SavedSearchesManagerSection', () => {
     expect(container.innerHTML).toContain('Interval (seconds)');
 
     act(() => {
-      fireEvent.click(within(container).getByRole('button', { name: 'New search profile' }));
+      fireEvent.click(within(container).getByRole('button', { name: 'Hide form' }));
+    });
+    expect(container.querySelector('form[aria-label="Search editor form"]')).toBeNull();
+
+    act(() => {
+      fireEvent.click(within(container).getByRole('button', { name: 'Show form' }));
     });
     expect(container.querySelector('form[aria-label="Search editor form"]')).not.toBeNull();
 

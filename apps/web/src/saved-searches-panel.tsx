@@ -410,19 +410,17 @@ export function SavedSearchesManagerSection({
   editorSlot,
   analyticsSlot,
 }: SavedSearchesManagerSectionProps) {
-  const [expandedScheduleIds, setExpandedScheduleIds] = useState<Record<string, boolean>>({});
-  const [editorExpanded, setEditorExpanded] = useState<boolean>(
-    () => Boolean(editingSearchId) || searchProfiles.length === 0,
-  );
+  const [collapsedScheduleIds, setCollapsedScheduleIds] = useState<Record<string, boolean>>({});
+  const [editorCollapsed, setEditorCollapsed] = useState<boolean>(false);
 
-  const isEditorOpen = Boolean(editingSearchId) || searchProfiles.length === 0 || editorExpanded;
+  const isEditorOpen = Boolean(editingSearchId) || searchProfiles.length === 0 || !editorCollapsed;
 
   const toggleSchedule = (searchId: string) => {
-    setExpandedScheduleIds(current => ({ ...current, [searchId]: !current[searchId] }));
+    setCollapsedScheduleIds(current => ({ ...current, [searchId]: !current[searchId] }));
   };
 
   return (
-    <section className="saved-searches-manager ledger-section" aria-labelledby="automation">
+    <section className="panel saved-searches-manager ledger-section" aria-labelledby="automation">
       <div className="ledger-section-heading">
         <div>
           <h2 id="automation" data-first-run-anchor="configure-desired-jobs">
@@ -440,7 +438,7 @@ export function SavedSearchesManagerSection({
               variant="primary"
               size="small"
               onClick={() => {
-                setEditorExpanded(true);
+                setEditorCollapsed(false);
                 onNewSearch?.();
               }}
             >
@@ -508,14 +506,14 @@ export function SavedSearchesManagerSection({
               const savedSchedule = getSavedSchedule(search);
               const hasScheduleDraft = Boolean(searchScheduleDrafts[search.id]);
               const schedule = searchScheduleDrafts[search.id] || savedSchedule;
-              const scheduleOpen = !viewOnly && (Boolean(expandedScheduleIds[search.id]) || hasScheduleDraft);
+              const scheduleOpen = !viewOnly && (!collapsedScheduleIds[search.id] || hasScheduleDraft);
               const collection = getCollectionState(search);
               const locationMeta = formatLocationMeta(search);
               const optionalSkills = displayTechnologySkillPreferences(search.criteria.optional_skills);
               const scheduler = search.scheduler || search.criteria.scheduler;
 
               return (
-                <React.Fragment key={search.id}>
+                <div key={search.id} className="document saved-search-entry" role="rowgroup">
                   <RecordRow selected={search.id === editingSearchId}>
                     <RecordCell className="saved-search-cell-primary">
                       <div className="saved-search-primary-block">
@@ -616,7 +614,7 @@ export function SavedSearchesManagerSection({
                           size="small"
                           disabled={busy}
                           onClick={() => {
-                            setEditorExpanded(true);
+                            setEditorCollapsed(false);
                             onEditSearch(search);
                           }}
                         >
@@ -689,7 +687,7 @@ export function SavedSearchesManagerSection({
                       )}
                     </div>
                   )}
-                </React.Fragment>
+                </div>
               );
             })}
           </RecordTable>
@@ -711,7 +709,7 @@ export function SavedSearchesManagerSection({
                 variant="quiet"
                 size="small"
                 aria-expanded={isEditorOpen}
-                onClick={() => setEditorExpanded(open => !open)}
+                onClick={() => setEditorCollapsed(closed => !closed)}
               >
                 {isEditorOpen ? 'Hide form' : 'Show form'}
               </Button>
