@@ -47,6 +47,8 @@ test('workflow grants no broader permissions and never uses pull_request_target'
   assert.equal(yml.includes('pull_request_target'), false);
   assert.equal(/APPROVE/i.test(yml), false);
   assert.equal(/\bwrite-all\b/.test(yml), false);
+  assert.match(yml, /workflows:\s*\n\s+- CI - fast\s*\n\s+types: \[completed\]/);
+  assert.match(yml, /workflow_run\.pull_requests\[0\]/);
 });
 
 // Offline mock of the GitHub client used by run(). Any approval call would be a TypeError,
@@ -74,7 +76,7 @@ function mockGithub({pr, files, checks, reviews = [], comments = [], freshSha, r
 function context({eventName = 'workflow_run', actor = 'MulattoTech', head_sha = SHA} = {}) {
   return {eventName, actor, ref: 'refs/heads/main', repo: {owner: 'M-TechLabs', repo: 'MJobs'},
     payload: eventName === 'workflow_run'
-      ? {workflow_run: {conclusion: 'success', head_sha, repository: {full_name: 'M-TechLabs/MJobs'}}}
+      ? {workflow_run: {name: 'CI - fast', conclusion: 'success', head_sha, pull_requests: [{number: 1705}], repository: {full_name: 'M-TechLabs/MJobs'}}}
       : {}};
 }
 function core() {
@@ -139,6 +141,14 @@ test('mock: failed upstream workflow_run returns before any API call', async () 
   const {github, calls} = eligibleFixtureMock();
   const ctx = context();
   ctx.payload.workflow_run.conclusion = 'failure';
+  await run({github, context: ctx, core: core()});
+  assert.equal(calls.createComment.length, 0);
+  assert.equal(calls.getCount, 0);
+});
+test('mock: successful non-PR workflow_run returns before any API call', async () => {
+  const {github, calls} = eligibleFixtureMock();
+  const ctx = context();
+  ctx.payload.workflow_run.pull_requests = [];
   await run({github, context: ctx, core: core()});
   assert.equal(calls.createComment.length, 0);
   assert.equal(calls.getCount, 0);

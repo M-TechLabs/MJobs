@@ -55,7 +55,9 @@ async function run({github, context, core}) {
     if (!/^[1-9][0-9]*$/.test(n)) throw new Error('Invalid PR number');
     numbers = [Number(n)];
   } else if (context.eventName === 'workflow_run') {
-    if (event.workflow_run?.conclusion !== 'success' || event.workflow_run?.repository?.full_name !== REPO) return;
+    if (event.workflow_run?.name !== 'CI - fast' || event.workflow_run?.conclusion !== 'success'
+        || event.workflow_run?.repository?.full_name !== REPO
+        || !Array.isArray(event.workflow_run?.pull_requests) || event.workflow_run.pull_requests.length === 0) return;
     const open = await github.paginate(github.rest.pulls.list, {owner, repo, state: 'open', base: 'main', per_page: 100});
     numbers = open.filter(pr => pr.head.sha === event.workflow_run.head_sha && pr.head.repo?.full_name === REPO).map(pr => pr.number);
   } else throw new Error('Unsupported event');

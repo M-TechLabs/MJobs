@@ -118,6 +118,26 @@ def test_every_gating_workflow_runs_on_merge_group():
         assert 'merge_group' in docs[name]['on'], name
 
 
+def test_integration_runs_for_pr_queue_manual_and_nightly_only():
+    doc = dict(_workflows())["integration.yml"]
+    triggers = doc["on"]
+    assert {"pull_request", "merge_group", "workflow_dispatch", "schedule"} <= set(triggers)
+    assert "push" not in triggers
+    assert triggers["schedule"] == [{"cron": "17 3 * * *"}]
+    assert doc["jobs"]["required"]["name"] == "Integration / PostgreSQL and Redis"
+
+
+def test_verification_comment_workflow_is_pr_success_only_and_runner_skips_pushes():
+    doc = dict(_workflows())["verified-review.yml"]
+    trigger = doc["on"]["workflow_run"]
+    assert trigger["workflows"] == ["CI - fast"]
+    assert trigger["types"] == ["completed"]
+    condition = " ".join(doc["jobs"]["review"]["if"].split())
+    assert "github.event.workflow_run.conclusion == 'success'" in condition
+    assert "github.event.workflow_run.pull_requests[0].user.login == 'MulattoTech'" in condition
+    assert "github.event.workflow_run.pull_requests[0].head.repo.full_name == github.repository" in condition
+
+
 def test_cancel_in_progress_is_never_unconditional_for_push_or_queue_runs():
     for name, doc in _workflows():
         concurrency = doc.get('concurrency')
