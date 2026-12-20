@@ -11,8 +11,8 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261220-mj-req-300-reference-classification-regression-fixed",
-  "current_objective": "Preserve canonical reference classifications through requirement-index regeneration and refresh exact-head review.",
+  "current_milestone": "20261220-mj-req-300-main-1834-revalidation",
+  "current_objective": "Keep PR #1857 synchronized with main and preserve canonical MJ-REQ-300 evidence and classifications.",
   "status": "PARTIAL",
   "current_task": {
     "status": "PROTECTED_INTEGRATION_PENDING",
@@ -4185,11 +4185,57 @@
         "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
       },
       "timestamp": "2026-12-20T15:27:09Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-main-1834-revalidation",
+      "current_phase": "MJ-REQ-300 revalidated after main/#1834 synchronization",
+      "completed_steps": [
+        "Merged origin/main 074e923bc0614d5209026dfb816bc8b8e54b15e5 and resolved matrix/dashboard conflicts preserving MJ-REQ-300 PASS and main #1/#294 records.",
+        "Regenerated the requirement index and dashboard from canonical matrices; row and summary counts agree at 316 PASS / 65 PARTIAL / 44 NOT_RUN.",
+        "Retained generator-owned classifications for MJ-REF-025, MJ-REF-033, and MJ-REF-042.",
+        "Focused start-execution suite passed 16 tests and 8 subtests with no skips; reconciler unit suite passed 8 tests.",
+        "Catalogue, progress, dashboard freshness, generator equality, and diff checks passed."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-20-mj-req-000-local-acceptance.md",
+        "docs/design/screenshots/1839/README.md"
+      ],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json"
+      ],
+      "tests_completed": [
+        "Focused MJ-REQ-300 journey: 16 passed, 8 subtests passed, 0 failures, 0 skips.",
+        "tests/unit/test_reconcile_planning.py: 8 passed.",
+        "Requirement index generator equality and classification/status/count checks: PASS.",
+        "Catalogue, progress validation, dashboard check, diff check: PASS."
+      ],
+      "tests_remaining": [
+        "Hosted checks and fresh exact-head audit re-review pending."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "No whole-product release-readiness claim is made.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "274b12d274e5fa5c9c63f23ba1ebfad1b29a6244",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T17:06:24Z"
     }
   ],
-  "current_phase": "MJ-REQ-300 generated index classification regression fixed",
+  "current_phase": "MJ-REQ-300 revalidated after main/#1834 synchronization",
   "last_safe_checkpoint": {
-    "git_commit": "f98bb884b6dee3ce5677153061de14d1a16def60",
+    "git_commit": "274b12d274e5fa5c9c63f23ba1ebfad1b29a6244",
     "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
   },
   "live_integrations_tested": [
@@ -6359,7 +6405,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-20T15:27:09Z",
+  "updated_at": "2026-12-20T17:06:24Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [
@@ -7327,5 +7373,33 @@
       "next_action": "Publish the verified fix to PR #1139 and obtain independent re-review; keep acceptance PARTIAL until it passes."
     },
     "next_action": "Finish the PR #1139 review follow-up, preserve PARTIAL acceptance pending independent review, and complete exact-head verification."
+  },
+  "finish_line_1_campaign": {
+    "issue": "#1 / MJ-REQ-000",
+    "task_id": "task_642f9a114d22",
+    "dispatch_id": "ctx_1a956271cf7a",
+    "branch": "MulattoTech/finish-1-impl",
+    "baseline": "2d933329d70057c9fcc43e17e81668d6d2da4170",
+    "status": "LOCAL_ACCEPTANCE_VERIFIED_PENDING_LIVE_ONLY",
+    "scope": "Shared owned-adapter access-barrier guard and intervention stop mapping",
+    "tests": [
+      "413 passed, 1 skipped, 759 subtests on source head 1eafc1b81b5916df34588514ba0e329854e007fa; the skipped POSIX directory-mode admission case at test_manual_auth_path_security.py:179 is not run on Windows."
+    ],
+    "not_run": [
+      "Live ATS/provider authentication and browser-session recovery",
+      "Seven-dimension observations against live provider instances",
+      "Real external submissions (OFF)"
+    ],
+    "updated_at": "2026-12-20T14:51:48Z",
+    "pr_number": 1834,
+    "head_sha": "1eafc1b81b5916df34588514ba0e329854e007fa",
+    "tested_source_head": "1eafc1b81b5916df34588514ba0e329854e007fa",
+    "latest_change": "Context-bound barrier wiring regression matrix",
+    "live_only": [
+      "Live ATS/provider authentication and browser-session recovery",
+      "Seven-dimension observations against live provider instances"
+    ],
+    "closes_issue_on_merge": true,
+    "evidence": "docs/evidence/2026-12-20-mj-req-000-local-acceptance.md"
   }
 }

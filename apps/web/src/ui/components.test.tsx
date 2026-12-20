@@ -3,7 +3,7 @@ import React, {act} from 'react';
 import {createRoot} from 'react-dom/client';
 import {fireEvent, within} from '@testing-library/dom';
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {Button,Dialog,EmptyState,ErrorState,EvidenceBlock,Field,JobsEmptyActions,LedgerSection,RecordCell,RecordHeader,RecordRow,RecordTable,SafetyCallout,SkeletonRows,SplitView,StatusChip} from './components';
+import {Button,Dialog,EmptyState,ErrorState,EvidenceBlock,Field,JobsEmptyActions,LedgerSection,PageHeader,RecordCell,RecordHeader,RecordRow,RecordTable,SafetyCallout,SkeletonRows,SplitView,StatusChip} from './components';
 
 describe('shared Career Ledger primitives',()=>{
  it('renders named semantic chips and evidence state',()=>{
@@ -71,6 +71,13 @@ describe('shared Career Ledger primitives',()=>{
    expect(within(table).getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['Role','Grade','Pay','Source']);
    expect(within(table).getAllByRole('row')).toHaveLength(2);
    const detail=within(host).getByRole('region',{name:'Job detail'});expect(detail.getAttribute('tabindex')).toBe('-1');
+   act(()=>root.unmount());host.remove();
+ });
+ it('supports heading level 1 (default) and 2 on PageHeader for semantic outlines',()=>{
+   const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+   act(()=>root.render(<><PageHeader title="Top page" description="Primary heading."/><PageHeader headingLevel={2} title="Dashboard overview" description="Secondary heading."/></>));
+   expect(within(host).getByRole('heading',{level:1,name:'Top page'})).toBeTruthy();
+   expect(within(host).getByRole('heading',{level:2,name:'Dashboard overview'})).toBeTruthy();
    act(()=>root.unmount());host.remove();
  });
 });
