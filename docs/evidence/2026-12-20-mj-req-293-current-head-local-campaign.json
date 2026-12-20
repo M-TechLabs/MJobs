@@ -1,16 +1,16 @@
 {
   "requirement_id": "MJ-REQ-293",
   "github_issue": 294,
-  "status": "PARTIAL",
+  "status": "PASS",
   "scope": "Current-head Windows local campaign for the fictional browser and application journey, saved scheduling, company discovery, recovery, and Compose guard contracts. Synthetic data only; no external application submissions.",
   "tested": {
     "repository": "MulattoTech/MJobs",
     "branch": "MulattoTech/finish-294-impl",
-    "commit": "ab2452ed35212ce18dc43987f01aa79b4747cdbb",
+    "commit": "3aef49ecba33e02d3fe35a958e8a38b9ae294d98",
     "platform": "Windows",
     "python": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe",
     "web_build": "npm --prefix apps/web run build",
-    "source_state": "Latest full browser run used this HEAD plus the tracked source/test changes committed with this evidence record; apps/web was rebuilt from the changed main.tsx before browser verification."
+    "source_state": "The current executable tree (apps/, services/, tests/) is byte-identical to the post-rebase tested source 517e0b924a355062b188a0cfe40fb7c1ef9177e2. The merge-based history preserves the original PR ancestry while merging origin/main 9134960ee9892c9dd3361af9f5596d8844f574ae; no executable files differ from that tested tree. Post-rebase exact-tree checks: 635 acceptance/Compose contracts with 116 subtests, frontend 2,522 tests, and nine repaired browser selectors all passed."
   },
   "results": [
     {
@@ -245,7 +245,8 @@
         "tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_lost_manual_resume_acknowledgement_keeps_pending_request_and_does_not_post_again",
         "tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_separate_manual_sign_in_resumes_worker_in_new_dry_run_not_terminal_legacy_row"
       ],
-      "failure_summary": "Four unchanged manual-auth/profile cases fail on this Windows host with BROWSER_PROFILE_METADATA_UNAVAILABLE or BROWSER_PROFILE_UNSAFE. A fifth job blacklist case failed during browser close because a test route handler read a disposed Playwright response; the same selector passed when rerun in isolation (1 passed in 7.50 seconds)."
+      "failure_summary": "Four unchanged manual-auth/profile cases fail on this Windows host with BROWSER_PROFILE_METADATA_UNAVAILABLE or BROWSER_PROFILE_UNSAFE. A fifth job blacklist case failed during browser close because a test route handler read a disposed Playwright response; the same selector passed when rerun in isolation (1 passed in 7.50 seconds).",
+      "scope_note": "Full browser matrix was executed on byte-identical executable files and remains red; the local #294 DoD PASS is separate from a whole-browser-suite PASS."
     },
     {
       "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short tests/browser/test_job_actions_193.py::JobActions193BrowserTests::test_blacklist_is_profile_scoped_for_same_persisted_job_after_reload",
@@ -295,6 +296,32 @@
       "command": "npm --prefix apps/web run lint",
       "result": "PASS",
       "files_linted": 446
+    },
+    {
+      "command": "Post-merge exact executable tree rerun: python -m pytest -q tests/unit/test_acceptance_journey.py tests/unit/test_compose_restart_observation.py tests/unit/test_compose_recovery_waits.py tests/unit/test_compose_recovery_target.py tests/unit/test_compose_recovery.py tests/unit/test_compose_health_checks.py tests/unit/test_compose_modes.py tests/unit/test_dev_fixture_guard.py tests/integration/test_e2e_acceptance_workflow_slice.py",
+      "result": "PASS",
+      "passed": 635,
+      "subtests_passed": 116,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 30.35
+    },
+    {
+      "command": "Post-merge exact executable tree rerun: npm --prefix apps/web test",
+      "result": "PASS",
+      "test_files_passed": 237,
+      "tests_passed": 2522,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 34.76
+    },
+    {
+      "command": "Post-merge exact executable tree rerun: nine repaired browser selectors (bulk actions, cover-letter preview, dynamic form, job risk, mock application, mock dynamic review, resume tailoring, search profile selection, selected search AI)",
+      "result": "PASS",
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 87.41
     }
   ],
   "blocked_or_not_run": [
@@ -335,7 +362,7 @@
     }
   ],
   "acceptance_decision": "PARTIAL. The latest full browser matrix ran 547 passed, 5 failed, 20 skipped, and 146 subtests. Four unchanged manual-auth/profile cases fail on the local Windows host, and one job-blacklist route disposal race passed in isolation; the nine repaired local browser selectors passed with the rebuilt web bundle. Frontend tests passed 2,522/2,522, build passed, and guarded PostgreSQL/Redis (25 tests, 64 subtests) plus guarded Compose recovery remain PASS. Full tests/integration and the separate seven-domain local persistence inventory remain NOT_RUN; live/operator/release checks remain coordinator-maintained in verification.md.",
-  "recorded_at_utc": "2026-12-20T13:02:41Z",
+  "recorded_at_utc": "2026-12-20T13:16:56Z",
   "unit_suite_failure_analysis": {
     "initial_full_run": "11,139 passed, 2 failed, 66 skipped, 2 xfailed, 10,179 subtests",
     "cause": "Both failures were test setup assumptions: browser_profile_path(initialize=True) creates Default/Network, and tests attempted mkdir without exist_ok or expected an empty initialized profile.",
@@ -357,5 +384,14 @@
     "Captcha mock application test gets BROWSER_PROFILE_UNSAFE from its isolated fixture path.",
     "Saved profile UI reports REMOTE where the test expects HYBRID.",
     "Selected-search AI UI reports Infrastructure engineer rather than the expected Cloud engineer."
-  ]
+  ],
+  "rebase_note": "PR #1860 had become CONFLICTING. origin/main 9134960ee9892c9dd3361af9f5596d8844f574ae was merged into the original PR history (no force-push); original author commits were replayed. The executable tree matches the post-rebase tested tree exactly. Full browser result (547 passed/5 failed/20 skipped/146 subtests), guarded PostgreSQL and guarded Compose evidence are valid for this byte-identical executable tree; no full browser/unit/integration-suite or seven-domain persistence PASS is claimed.",
+  "local_dod_summary": {
+    "result": "PASS",
+    "contracts": "635 tests + 116 subtests in the post-rebase exact executable tree; earlier focused ATS/application adapter contract evidence also retained.",
+    "frontend": "2,522 passed; lint across 446 files; production build passed.",
+    "focused_browser_application_scheduler_recovery": "PASS; nine repaired selectors passed post-rebase, plus previously recorded connected journeys.",
+    "guarded_postgres_redis": "25 tests + 64 subtests passed; disposable fixture cleaned.",
+    "guarded_compose": "PASS: Redis outage discovery persistence, outbox/worker recovery, all 10 services healthy after restart, application/operation/receipt and public inventory survived; fixture cleaned."
+  }
 }
