@@ -37,11 +37,11 @@
         "branch": "MulattoTech/finish-1-impl",
         "status": "LOCAL_ACCEPTANCE_REVIEW_HOLD",
         "scope": "Value-free cross-adapter access-barrier detection and owned execution intervention stop",
-        "tests": "412 passed, 1 skipped, 755 subtests across focused local suites; not exhaustive seven-dimension end-to-end coverage for every provider.",
+        "tests": "413 passed, 1 skipped, 759 subtests on merged source head; provider-by-dimension coverage is not exhaustive.",
         "remaining": "Known local evidence gap: provider-by-dimension end-to-end evidence is incomplete. Existing tests combine adapter-specific route/form/upload/validation contracts with shared mock workflow and recovery coverage. Live provider auth/session recovery and seven-dimension live evidence remain coordinator verification.md items.",
         "pr_number": 1834,
-        "head_sha": "3dfc6a9a27e58d06507944e242230afdd5c6684f",
-        "tested_source_head": "7b3585e43ec42b88161ae5c48121dac66cbbfc11",
+        "head_sha": "addf7db1ee27a781c03dd2ae26f5ac94f13b42dc",
+        "tested_source_head": "addf7db1ee27a781c03dd2ae26f5ac94f13b42dc",
         "closes_issue_on_merge": true
       }
     },
