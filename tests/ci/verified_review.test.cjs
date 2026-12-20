@@ -47,6 +47,11 @@ test('workflow grants no broader permissions and never uses pull_request_target'
   assert.equal(yml.includes('pull_request_target'), false);
   assert.equal(/APPROVE/i.test(yml), false);
   assert.equal(/\bwrite-all\b/.test(yml), false);
+  for (const workflow of ['CI - fast', 'Integration - PostgreSQL and Redis', 'Connected acceptance — synthetic',
+    'Dependency review', 'Secret scan - reviewed history']) {
+    assert.ok(yml.includes(`- ${workflow}`));
+  }
+  assert.match(yml, /workflow_run\.pull_requests\[0\]\.number != null/);
 });
 
 // Offline mock of the GitHub client used by run(). Any approval call would be a TypeError,
@@ -71,10 +76,10 @@ function mockGithub({pr, files, checks, reviews = [], comments = [], freshSha, r
   };
   return {github, calls, recordedRefs};
 }
-function context({eventName = 'workflow_run', actor = 'MulattoTech', head_sha = SHA} = {}) {
+function context({eventName = 'workflow_run', actor = 'MulattoTech', head_sha = SHA, workflowName = 'CI - fast'} = {}) {
   return {eventName, actor, ref: 'refs/heads/main', repo: {owner: 'M-TechLabs', repo: 'MJobs'},
     payload: eventName === 'workflow_run'
-      ? {workflow_run: {conclusion: 'success', head_sha, repository: {full_name: 'M-TechLabs/MJobs'}}}
+      ? {workflow_run: {name: workflowName, conclusion: 'success', head_sha, pull_requests: [{number: 1705, head: {sha: head_sha, ref: 'owner/docs-update'}, base: {ref: 'main'}}], repository: {full_name: 'M-TechLabs/MJobs'}}}
       : {}};
 }
 function core() {
@@ -96,6 +101,19 @@ test('mock: eligible PR posts exactly one comment and never calls an approval AP
   assert.ok(calls.createComment[0].body.includes(markerFor(SHA)));
   assert.ok(calls.createComment[0].body.includes('not an approval'));
   assert.equal('event' in calls.createComment[0], false);
+});
+test('mock: realistic workflow_run PR payload without user or repository fields reaches API eligibility checks', async () => {
+  const ctx = context();
+  assert.equal('user' in ctx.payload.workflow_run.pull_requests[0], false);
+  assert.equal('repo' in ctx.payload.workflow_run.pull_requests[0].head, false);
+  const {github, calls} = eligibleFixtureMock();
+  await run({github, context: ctx, core: core()});
+  assert.equal(calls.createComment.length, 1);
+});
+test('mock: a later sibling workflow completion can post after all five exact-head gates pass', async () => {
+  const {github, calls} = eligibleFixtureMock();
+  await run({github, context: context({workflowName: 'Secret scan - reviewed history'}), core: core()});
+  assert.equal(calls.createComment.length, 1);
 });
 test('mock: refusal writes nothing to the PR and logs the reason', async () => {
   const f = fixture();
@@ -142,6 +160,19 @@ test('mock: failed upstream workflow_run returns before any API call', async () 
   await run({github, context: ctx, core: core()});
   assert.equal(calls.createComment.length, 0);
   assert.equal(calls.getCount, 0);
+});
+test('mock: successful non-PR workflow_run returns before any API call', async () => {
+  const {github, calls} = eligibleFixtureMock();
+  const ctx = context();
+  ctx.payload.workflow_run.pull_requests = [];
+  await run({github, context: ctx, core: core()});
+  assert.equal(calls.createComment.length, 0);
+  assert.equal(calls.getCount, 0);
+});
+test('workflow_run job guard uses only actual payload fields and skips absent PR associations', () => {
+  const yml = fs.readFileSync(path.join(__dirname, '../../.github/workflows/verified-review.yml'), 'utf8');
+  assert.match(yml, /workflow_run\.pull_requests\[0\]\.number != null/);
+  assert.doesNotMatch(yml, /pull_requests\[0\]\.(?:user|head\.repo)/);
 });
 // Run fn with PR_NUMBER set, then restore the previous value (or remove it) even on failure.
 async function withPrNumber(value, fn) {

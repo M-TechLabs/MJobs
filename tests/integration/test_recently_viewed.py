@@ -178,6 +178,31 @@ class RecentlyViewedTests(unittest.TestCase):
         self.assertEqual(self.client.get(self.path("other")).json()["items"], other_rows)
         self.assertEqual(self.client.delete(self.path()).json()["cleared"], 0)
 
+    def test_read_limit_returns_recent_prefix_without_pruning_history(self):
+        with self.store.engine.begin() as connection:
+            company_id = connection.execute(select(m.jobs.c.company_id).where(
+                m.jobs.c.id == self.job_id)).scalar_one()
+            connection.execute(m.jobs.insert(), [{
+                "id": f"recent-limit-{index}", "company_id": company_id,
+                "requisition": f"RVL{index}", "title": f"Limit fixture {index}",
+                "description": "Fixture only", "skills": [], "location": "Remote",
+                "remote_type": "REMOTE_US", "attributes": {},
+            } for index in range(2)])
+
+        job_ids = [self.job_id, "recent-limit-0", "recent-limit-1"]
+        for job_id in job_ids:
+            self.assertEqual(self.visit(job_id).status_code, 201)
+
+        response = self.client.get(self.path(), params={"limit": 2})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([item["job_id"] for item in response.json()["items"]], job_ids[-2:][::-1])
+        self.assertEqual(response.json()["max_items"], MAX_VIEWS_PER_PROFILE)
+        with self.store.engine.connect() as connection:
+            stored_count = connection.execute(select(func.count()).select_from(
+                m.profile_job_views).where(
+                    m.profile_job_views.c.profile_id == "fixture")).scalar_one()
+        self.assertEqual(stored_count, len(job_ids))
+
     def test_clear_expired_only_history_preserves_other_profile(self):
         self.assertEqual(self.visit().status_code, 201)
         self.assertEqual(self.visit(profile="other").status_code, 201)
