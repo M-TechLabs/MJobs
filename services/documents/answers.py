@@ -209,6 +209,10 @@ _SEMANTIC_QUESTION_REWRITES = (
     (re.compile(r"\bitsm\b", re.IGNORECASE), "it service management"),
     (re.compile(r"\b(what|which)\b", re.IGNORECASE), "which"),
     (re.compile(r"\bworked with\b", re.IGNORECASE), "used"),
+    # "Tech stack" is a common shorthand for "technology stack". Keep this
+    # as a whole-phrase rewrite so unrelated uses of "tech" or "stack" do
+    # not become semantic matches.
+    (re.compile(r"\btech stack\b", re.IGNORECASE), "technology stack"),
 )
 
 

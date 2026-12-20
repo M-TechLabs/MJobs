@@ -138,6 +138,22 @@ class AnswerMatchingTests(unittest.TestCase):
 
         self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
 
+    def test_technology_stack_shorthand_is_a_curated_ordinary_match(self):
+        result = self.matcher()(
+            "What tech stack have you worked with?",
+            "Which technology stack have you used?",
+        )
+
+        self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
+
+    def test_technology_stack_rewrite_does_not_match_a_different_topic(self):
+        result = self.matcher()(
+            "What tech stack have you worked with?",
+            "Which software license stack have you used?",
+        )
+
+        self.assertIsNone(result)
+
     def test_itsm_does_not_expand_to_the_near_miss_service_desk_term(self):
         result = self.matcher()(
             "Which ITSM tools have you used?",
