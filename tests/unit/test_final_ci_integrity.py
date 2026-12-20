@@ -166,13 +166,14 @@ def test_all_hosted_workflows_enforce_skip_contract():
             assert len(matching)==1 and "--hosted" in matching[0]
 
 
-def test_cancel_sensitive_pr_workflows_do_not_rerun_when_draft_becomes_ready():
-    for workflow in ("ci.yml", "integration.yml"):
+def test_cancel_sensitive_pr_workflows_rerun_when_draft_becomes_ready():
+    for workflow in ("ci.yml", "integration.yml", "connected-acceptance.yml",
+                     "dependency-review.yml", "secret-scan.yml"):
         events = yaml.load(
             (ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8"),
             Loader=yaml.BaseLoader,
         )["on"]["pull_request"]
-        assert "ready_for_review" not in events.get("types", [])
+        assert "ready_for_review" in events.get("types", [])
 
 
 def test_startup_requires_win32_skips_are_registered_under_their_exact_marker_reason():

@@ -61,6 +61,14 @@ def compile_index() -> dict:
             or reference.get("reference_gap_count") != 59
             or reference.get("original_catalogue_count") != 366):
         raise ValueError("Reference catalogue/map/result coverage mismatch")
+    classification_overrides = reference.get("classification_overrides", {})
+    if not isinstance(classification_overrides, dict) or not set(classification_overrides) <= expected_reference:
+        raise ValueError("Invalid reference classification overrides")
+    for identifier, override in classification_overrides.items():
+        if (not isinstance(override, dict) or set(override) != {"owner_area", "priority"}
+                or not isinstance(override["owner_area"], str) or not override["owner_area"].strip()
+                or override["priority"] not in {f"P{i}" for i in range(7)}):
+            raise ValueError(f"Invalid reference classification override: {identifier}")
     for identifier, entry in {**by_id, **reference["result_by_id"]}.items():
         _validate_result(identifier, entry)
     for identifier, number in {**issue_map["issues"], **ref_issue_map["issues"]}.items():
@@ -87,14 +95,15 @@ def compile_index() -> dict:
         meta[rid] = {"priority": priority, "area": area, "category": category}
     for rid in reference["canonical_ids"]:
         feature = reference.get("commercial_features", {}).get(rid, {})
+        classification = classification_overrides.get(rid, {})
         rows.append({
             "id": rid,
             "issue": ref_issue_map["issues"][rid],
-            "priority": feature.get("priority", "P3"),
-            "area": feature.get("owner_area", "untriaged"),
+            "priority": classification.get("priority", feature.get("priority", "P3")),
+            "area": classification.get("owner_area", feature.get("owner_area", "untriaged")),
             "category": "subfeature",
             "status": reference["result_by_id"][rid]["result"],
-            **({"triage_required": True} if not feature.get("priority") else {}),
+            **({"triage_required": True} if not (classification.get("priority") or feature.get("priority")) else {}),
         })
 
     rows.sort(key=lambda item: (item["id"].split("-")[1], item["id"]))
