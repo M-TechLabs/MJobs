@@ -4250,18 +4250,27 @@
     "requirement_ids": [
       "MJ-REQ-299"
     ],
-    "status": "LOCAL_ACCEPTANCE_VERIFIED_PENDING_PUBLICATION",
+    "status": "LOCAL_ACCEPTANCE_PASS_PENDING_REVIEW",
     "title": "[MJ-REQ-299] Product Outcome",
     "branch": "MulattoTech/finish-300-impl",
     "base_commit": "2d933329d70057c9fcc43e17e81668d6d2da4170",
     "started_at": "2026-12-20T07:47:00Z",
     "scope": "Synthetic end-to-end product journey and employer-monitoring scheduler recovery across SQLite/API process reopen.",
-    "acceptance_state": "The locally testable synthetic journey now verifies resume fact review, search/discovery, employer enrollment and openings, deduplication, matching, truthful documents, application dry run, durable readback, and employer monitoring re-enqueue plus refresh after reopening SQLite. Real installed deployment, production continuous operation, HAR, authenticated Cloudflare Access, and official-domain verification remain live-only checklist items; application submission remains disabled.",
-    "verified_at": "2026-12-20T07:53:42Z",
+    "source_revision": "4894f7f7a8a0b8df693b750b85a149fc4ab26997",
+    "pr_number": 1859,
+    "pr_url": "https://github.com/M-TechLabs/MJobs/pull/1859",
+    "publication_state": "CANONICAL_RECORDS_LOCAL_ONLY; RECONCILE_AFTER_PR_1857_AND_1858; PUSH_PENDING_COORDINATOR_SLOT",
+    "evidence": "docs/evidence/2026-12-20-mj-req-299-local-acceptance.json",
+    "acceptance_state": "PASS under the 2026-12-20 local Definition of Done. The synthetic journey covers first-run onboarding, resume fact review, search/discovery, employer enrollment and openings, deduplication, matching, truthful documents, review-only application preparation, guarded Docker mock confirmation, durable readback, and employer scheduler/worker refresh after restart. Installed production deployment, continuous-operation observation, official-domain validation, HAR, authenticated Cloudflare Access, production observations, and live provider checks remain coordinator checklist items and do not block local 1.0 acceptance.",
+    "verified_at": "2026-12-20T08:18:37Z",
     "validation": [
       "PASS: H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/integration/test_product_outcome_sustain_300.py tests/integration/test_fixture_company_monitoring.py tests/integration/test_fixture_monitoring_worker_recovery.py tests/integration/test_scheduled_fixture_discover_156.py -q (25 passed, 9 subtests passed)",
-      "NOT_RUN_ENVIRONMENT: guarded full Docker fixture refused startup because one unrelated PostgreSQL fixture is already running and the guard permits one fixture; audit preserved it.",
-      "NOT_RUN_LIVE: installed deployment, production continuous operation, HAR, authenticated Cloudflare Access, and official-domain validation are coordinator checklist items."
+      "PASS: H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/browser/test_first_run_wizard.py -q -rs (1 passed)",
+      "PASS: npm --prefix apps/web ci; npm --prefix apps/web run build (TypeScript and Vite)",
+      "PASS: guarded disposable Docker Compose mock E2E reached a synthetic confirmation with external submission disabled; project-scoped cleanup verified.",
+      "PASS: catalogue, progress validate, progress_dashboard --check, commit provenance, and git diff checks; exact results are in the evidence record.",
+      "PENDING: hosted CI and independent exact-head review.",
+      "NOT_RUN_LIVE: installed production deployment, continuous-operation observation, HAR, authenticated Cloudflare Access, official-domain validation, production observations, and live provider checks are coordinator checklist items."
     ]
   },
   "historical_control_snapshots": [

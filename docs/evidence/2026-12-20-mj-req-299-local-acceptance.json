@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-20T08:16:59Z",
+  "requirement_id": "MJ-REQ-299",
+  "issue": 300,
+  "result": "PASS",
+  "source_pr": 1859,
+  "tested": {
+    "revision": "4894f7f7a8a0b8df693b750b85a149fc4ab26997",
+    "tree": "ff3f0a7a0cb9fd43a5a7b4dea1cfc2a71b43b18f",
+    "runs": [
+      {
+        "kind": "local synthetic product and employer-continuity integration",
+        "result": "PASS",
+        "tests": 25,
+        "subtests": 9,
+        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/integration/test_product_outcome_sustain_300.py tests/integration/test_fixture_company_monitoring.py tests/integration/test_fixture_monitoring_worker_recovery.py tests/integration/test_scheduled_fixture_discover_156.py -q",
+        "observations": [
+          "Resume facts remain unverified until reviewed; approved facts and search profile persist.",
+          "Synthetic discovery enrolls the fixture employer, keeps employer-only openings, deduplicates postings, and produces explainable matches and truthful documents.",
+          "Application preparation and dry run are idempotent; external submission remains disabled.",
+          "After SQLite and API reopen, a scheduler tick queues the persisted employer watch and the local worker completes its mock refresh; monitoring returns HEALTHY with a future next_due."
+        ]
+      },
+      {
+        "kind": "first-run onboarding browser",
+        "result": "PASS",
+        "tests": 1,
+        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/browser/test_first_run_wizard.py -q -rs"
+      },
+      {
+        "kind": "web production build",
+        "result": "PASS",
+        "command": "npm --prefix apps/web run build",
+        "setup": "npm --prefix apps/web ci installed the locked local dependencies after an initial build attempt reported missing tsc.",
+        "note": "TypeScript and Vite build passed; Vite emitted its existing large-chunk advisory."
+      },
+      {
+        "kind": "guarded disposable Docker Compose mock E2E",
+        "result": "PASS",
+        "timestamp_utc": "2026-12-20T08:13:12Z",
+        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.dev_fixture_guard run --build --ttl-minutes 60 --port 18741 -- H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m cli.mock_e2e --api http://127.0.0.1:18741 --evidence outputs/mock-ephemeral-mjreq299.json",
+        "observations": [
+          "Disposable PostgreSQL, Redis, RQ worker, API and mock ATS reached synthetic confirmation.",
+          "External submission flag was false; the single confirmation was against the local mock ATS.",
+          "The fixture guard verified project-scoped cleanup."
+        ]
+      }
+    ],
+    "source_sha256": {
+      "tests/integration/test_product_outcome_sustain_300.py": "262905370C7DF604596DB3219C4F8143F73AB37D4F141F167A21897FAFF03B6A",
+      "tests/browser/test_first_run_wizard.py": "7CFFD085FBD645434F3A61789071D2033C6CD992C0F59FD20E16332D1BA3AD47"
+    }
+  },
+  "criteria": {
+    "verified": "Under the 2026-12-20 Definition of Done, the locally testable install-to-continuous-operation journey passes using synthetic data: first-run onboarding, reviewed resume/profile flow, discovery and employer enrollment, dedupe and matching, truthful document generation, review-only application dry run, durable restart/readback, resumed scheduler dispatch, and local employer refresh.",
+    "remaining_live_only": [
+      "Installed production deployment and continuous-operation observation.",
+      "Official employer domain and careers infrastructure validation.",
+      "HAR capture and authenticated Cloudflare Access checks.",
+      "Production observations and live provider credential checks."
+    ],
+    "submission_safety": "No real application was submitted; the local mock confirmation is synthetic and the external submission flag remained false."
+  },
+  "scope": "Local synthetic acceptance only. Hosted CI and independent review are not included. Live-only verification remains in H:\\DEV\\MJobs-campaign\\verification.md, maintained by the coordinator, and is not a 1.0 blocker under the current Definition of Done."
+}
