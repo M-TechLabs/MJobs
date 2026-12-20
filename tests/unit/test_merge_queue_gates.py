@@ -130,12 +130,16 @@ def test_integration_runs_for_pr_queue_manual_and_nightly_only():
 def test_verification_comment_workflow_is_pr_success_only_and_runner_skips_pushes():
     doc = dict(_workflows())["verified-review.yml"]
     trigger = doc["on"]["workflow_run"]
-    assert trigger["workflows"] == ["CI - fast"]
+    assert trigger["workflows"] == [
+        "CI - fast", "Integration - PostgreSQL and Redis", "Connected acceptance — synthetic",
+        "Dependency review", "Secret scan - reviewed history",
+    ]
     assert trigger["types"] == ["completed"]
     condition = " ".join(doc["jobs"]["review"]["if"].split())
     assert "github.event.workflow_run.conclusion == 'success'" in condition
-    assert "github.event.workflow_run.pull_requests[0].user.login == 'MulattoTech'" in condition
-    assert "github.event.workflow_run.pull_requests[0].head.repo.full_name == github.repository" in condition
+    assert "github.event.workflow_run.pull_requests[0].number != null" in condition
+    assert ".user.login" not in condition
+    assert ".head.repo.full_name" not in condition
 
 
 def test_cancel_in_progress_is_never_unconditional_for_push_or_queue_runs():
