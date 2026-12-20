@@ -107,6 +107,15 @@ class DocumentProvenanceTests(unittest.TestCase):
             self.assertEqual(row['generation_context']['document_language'], 'es-mx')
             text_path = self.root / app_id / row['files']['txt']
             self.assertIn('administración de sistemas Linux', text_path.read_text(encoding='utf-8'))
+            docx = Document(BytesIO((self.root / app_id / row['files']['docx']).read_bytes()))
+            self.assertTrue(docx.paragraphs)
+            self.assertEqual(
+                docx.paragraphs[0].runs[0]._element.rPr.find('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}lang').get(
+                    '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val'),
+                'es-mx',
+            )
+            pdf = PdfReader(self.root / app_id / row['files']['pdf'])
+            self.assertEqual(pdf.trailer['/Root']['/Lang'], 'es-mx')
 
     def test_migration_preserves_legacy_bytes_and_refuses_new_provenance_loss(self):
         from alembic import command

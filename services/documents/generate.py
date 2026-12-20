@@ -28,7 +28,11 @@ from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_l
 from services.documents.errors import PreparationError
 from services.documents.failure_status import DOCUMENT_GENERATION_FAILED, validate_generated_outputs
 from services.documents.history import application_documents
-from services.documents.language import document_language_metadata
+from services.documents.language import (
+    document_language_metadata,
+    set_docx_run_language,
+    set_pdf_document_language,
+)
 from services.documents.jd_quality import audit_and_regenerate
 from services.documents.page_fit import fit_to_page_target
 from services.documents.private_storage import PrivateStorageError, create_private_directory
@@ -1029,6 +1033,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             for index,text in enumerate(paragraphs):
                 paragraph=document.add_paragraph(style='Heading 1' if index in headings else 'Normal')
                 run=paragraph.add_run(text)
+                set_docx_run_language(run, language_metadata['document_language'])
                 if index in bold_indices:run.bold=True
             docx_path = staging / f"{kind}.docx"
             pdf_path = staging / f"{kind}.pdf"
@@ -1038,6 +1043,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 '\n'.join(paragraphs) + '\n', encoding='utf-8', newline='\n'))
             _generate_document_artifact(pdf_path, lambda path: render_pdf(
                 path, paragraphs, heading_indices=headings, bold_indices=bold_indices))
+            set_pdf_document_language(pdf_path, language_metadata['document_language'])
             validate_generated_outputs({'docx': docx_path, 'pdf': pdf_path, 'txt': txt_path})
             artifact_sha256 = {path.suffix[1:]: hashlib.sha256(path.read_bytes()).hexdigest()
                                for path in (docx_path, pdf_path, txt_path)}
