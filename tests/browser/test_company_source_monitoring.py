@@ -470,7 +470,10 @@ class CompanySourceMonitoringBrowserTests(unittest.TestCase):
                         persisted_scores = dict(score_rows)
                         self.assertEqual(set(persisted_scores), {"Python Engineer", "Customer Success Manager"})
                         self.assertGreaterEqual(persisted_scores["Python Engineer"], possible_floor)
-                        self.assertLess(persisted_scores["Customer Success Manager"], possible_floor)
+                        # Missing approved skill evidence is represented as UNKNOWN
+                        # rather than fabricated as a zero-score match.
+                        self.assertTrue(persisted_scores["Customer Success Manager"] is None
+                                        or persisted_scores["Customer Success Manager"] < possible_floor)
                         page.reload(wait_until="domcontentloaded")
                         with page.expect_response(lambda response:
                                 response.request.method == "GET"

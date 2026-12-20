@@ -1759,12 +1759,28 @@ function App() {
   function bulkQueueApplications(ids:string[]) {
     void performBulkAction('Queueing application preparation',ids,'jobs',async(jobId,selectedProfile)=>{
       if(!selectedProfile)throw new Error('Select a profile before queueing applications.');
-      const job=jobs.find(row=>row.id===jobId)||await api<Job>(
+      const job=await api<Job>(
         '/jobs/'+encodeURIComponent(jobId)+'?profile_id='+encodeURIComponent(selectedProfile));
       if(profileRef.current!==selectedProfile)throw new Error('The active profile changed before this job could be queued.');
       if(apps.some(application=>application.profile_id===profileId&&application.job_id===jobId))
         throw new Error('An application already exists for this job. Select it in Applications to regenerate documents.');
-      await prepareJobRoute(job,'DEFAULT',undefined,false);
+      let alignmentOverride: {profileId:string;jobId:string;profileVersion:string;jobFingerprint:string}|undefined;
+      if(tailorResume){
+        const currentProfile=await api<Profile>(`/profiles/${encodeURIComponent(selectedProfile)}`);
+        if(profileRef.current!==selectedProfile)throw new Error('The active profile changed while reading approved facts.');
+        const preview=await api<{profile_id:string;profile_version:string;job_id:string;job_fingerprint:string;read_only:boolean}>(
+          `/profiles/${encodeURIComponent(selectedProfile)}/jobs/${encodeURIComponent(jobId)}/resume-alignment-preview`,{
+            method:'POST',body:JSON.stringify({expected_profile_version:currentProfile.version,
+              expected_job_fingerprint:job.alignment_fingerprint,selected_fact_ids:null}),
+          });
+        if(preview.read_only!==true||preview.profile_id!==selectedProfile
+          ||preview.profile_version!==currentProfile.version||preview.job_id!==jobId
+          ||preview.job_fingerprint!==job.alignment_fingerprint)
+          throw new Error('The resume alignment preview did not match the selected profile and job. Reload them and retry.');
+        alignmentOverride={profileId:selectedProfile,jobId,profileVersion:preview.profile_version,
+          jobFingerprint:preview.job_fingerprint};
+      }
+      await prepareJobRoute(job,'DEFAULT',undefined,false,alignmentOverride);
     });
   }
   function bulkGenerateDocuments(ids:string[]) {
@@ -1995,13 +2011,17 @@ function App() {
     setCampaignOverride(null);
     setEditor(newProfile());setError('');setNotice('');setProfileId(id);
   }
-  async function prepareJobRoute(job:Job, routeMode:JobApplicationRouteMode='DEFAULT', routeId?:string, selectApplication=true) {
+  async function prepareJobRoute(job:Job, routeMode:JobApplicationRouteMode='DEFAULT', routeId?:string, selectApplication=true,
+    alignmentOverride?:{profileId:string;jobId:string;profileVersion:string;jobFingerprint:string}) {
+    const activeResumeSelection=alignmentOverride?null:resumeSelection;
+    const activeAlignmentPreview=alignmentOverride||resumeAlignmentPreview;
+    const activeProfileVersion=alignmentOverride?.profileVersion||editor.version;
     if(editor.preferences?.application_route_preference==='USER_CHOICE'&&(routeMode!=='THIS_ROUTE'||!routeId))
       throw new Error('Choose the application route for this job before preparing documents.');
-    if(tailorResume&&resumeSelection&&(!resumeSelection.version||!resumeSelection.ids.length||resumeSelection.profileId!==profileId||resumeSelection.jobId!==job.id))throw new Error('Reload approved facts and select at least one fact for this resume.');
-    if(tailorResume&&(!resumeAlignmentPreview||resumeAlignmentPreview.profileId!==profileId||resumeAlignmentPreview.jobId!==job.id||resumeAlignmentPreview.profileVersion!==editor.version||resumeAlignmentPreview.jobFingerprint!==job.alignment_fingerprint||(resumeSelection&&resumeAlignmentPreview.profileVersion!==resumeSelection.version)))throw new Error('Preview resume keyword alignment for the current saved job and profile before preparing documents.');
-    if(tailorResume&&resumeSelection&&(!resumeSelection.version||!resumeSelection.ids.length))throw new Error('Reload approved facts and select at least one fact for this resume.');
-    if(tailorResume&&resumeSelection?.rewrites.some(item=>!item.reviewed))throw new Error('Review each rewritten resume fact before preparing documents.');
+    if(tailorResume&&activeResumeSelection&&(!activeResumeSelection.version||!activeResumeSelection.ids.length||activeResumeSelection.profileId!==profileId||activeResumeSelection.jobId!==job.id))throw new Error('Reload approved facts and select at least one fact for this resume.');
+    if(tailorResume&&(!activeAlignmentPreview||activeAlignmentPreview.profileId!==profileId||activeAlignmentPreview.jobId!==job.id||activeAlignmentPreview.profileVersion!==activeProfileVersion||activeAlignmentPreview.jobFingerprint!==job.alignment_fingerprint||(activeResumeSelection&&activeAlignmentPreview.profileVersion!==activeResumeSelection.version)))throw new Error('Preview resume keyword alignment for the current saved job and profile before preparing documents.');
+    if(tailorResume&&activeResumeSelection&&(!activeResumeSelection.version||!activeResumeSelection.ids.length))throw new Error('Reload approved facts and select at least one fact for this resume.');
+    if(tailorResume&&activeResumeSelection?.rewrites.some(item=>!item.reviewed))throw new Error('Review each rewritten resume fact before preparing documents.');
     const confirmedRoleLens = roleLensSelection?.profileId===profileId&&roleLensSelection.jobId===job.id
       ? roleLensSelection
       : null;
@@ -2024,9 +2044,9 @@ function App() {
     const op=await queue('/applications',{profile_id:profileId,job_id:job.id,request_id:crypto.randomUUID(),route_mode:routeMode,tailor_resume:tailorResume,include_resume_contact:includeResumeContact,
       cover_letter_length:coverLetterLength,cover_letter_style:coverLetterStyle,
       ...(confirmedRoleLens?{role_lens_id:confirmedRoleLens.id,expected_role_lens_version:confirmedRoleLens.version}:{}),
-      ...(tailorResume&&resumeAlignmentPreview?{expected_profile_version:resumeSelection?.version||resumeAlignmentPreview.profileVersion,expected_job_fingerprint:resumeAlignmentPreview.jobFingerprint}:{}),
-      ...(tailorResume&&resumeSelection?{tailor_fact_ids:resumeSelection.ids}:{}),
-      ...(tailorResume&&resumeSelection?.rewrites.length?{tailor_fact_rewrites:resumeSelection.rewrites}:{}),...(routeId?{route_id:routeId}:{}),
+      ...(tailorResume&&activeAlignmentPreview?{expected_profile_version:activeResumeSelection?.version||activeAlignmentPreview.profileVersion,expected_job_fingerprint:activeAlignmentPreview.jobFingerprint}:{}),
+      ...(tailorResume&&activeResumeSelection?{tailor_fact_ids:activeResumeSelection.ids}:{}),
+      ...(tailorResume&&activeResumeSelection?.rewrites.length?{tailor_fact_rewrites:activeResumeSelection.rewrites}:{}),...(routeId?{route_id:routeId}:{}),
       ...(selectedStoryIds.length?{cover_letter_story_ids:selectedStoryIds,expected_profile_version:editor.version,expected_job_fingerprint:job.alignment_fingerprint}:{}),
       ...(selectedResumeStoryIds.length?{resume_story_ids:selectedResumeStoryIds,expected_profile_version:editor.version,expected_job_fingerprint:job.alignment_fingerprint}:{}),
       ...(aiDocumentPreparation?.jobId===job.id?{ai_evaluation_run_id:aiDocumentPreparation.runId}:{})});
@@ -2376,7 +2396,9 @@ function App() {
     ? applicationRoutePlan.plan : null;
   const directRouteAvailable=Boolean(activeApplicationRoutePlan?.all_options.some(option=>
     ['VERIFIED_EMPLOYER','VERIFIED_ATS','DIRECT_EMPLOYER'].includes(option.preferred_route.authority)));
-  const resumePreparationBlocked=tailorResume&&(!resumeAlignmentPreview||resumeAlignmentPreview.profileId!==profileId||resumeAlignmentPreview.jobId!==detail?.id||resumeAlignmentPreview.profileVersion!==editor.version||resumeAlignmentPreview.jobFingerprint!==detail?.alignment_fingerprint||(resumeSelection&&(!resumeSelection.version||!resumeSelection.ids.length||resumeAlignmentPreview.profileVersion!==resumeSelection.version)));
+  const currentResumeSelection=resumeSelection?.profileId===profileId&&resumeSelection.jobId===detail?.id?resumeSelection:null;
+  const resumeRewriteReviewBlocked=!!currentResumeSelection?.rewrites.some(item=>!item.reviewed);
+  const resumePreparationBlocked=tailorResume&&(!resumeAlignmentPreview||resumeAlignmentPreview.profileId!==profileId||resumeAlignmentPreview.jobId!==detail?.id||resumeAlignmentPreview.profileVersion!==editor.version||resumeAlignmentPreview.jobFingerprint!==detail?.alignment_fingerprint||(currentResumeSelection&&(!currentResumeSelection.version||!currentResumeSelection.ids.length||resumeAlignmentPreview.profileVersion!==currentResumeSelection.version))||resumeRewriteReviewBlocked);
   const manualApplicationUrlMissing=detail?.attributes.source_type==='MANUAL_USER_ENTRY'&&!detail.postings?.some(posting=>posting.source==='manual'&&posting.raw?.submitted_fields?.application_url);
   const applicationActionsDisabled=!!busy||!profileId||!!resumePreparationBlocked||!!manualApplicationUrlMissing;
   const applicationReviewIssues:string[]=[];

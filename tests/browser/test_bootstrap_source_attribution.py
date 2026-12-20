@@ -35,7 +35,7 @@ def test_react_preserves_aggregator_provenance_with_native_primary_values(reques
     received_methods = []
     async def observed_api(scope, receive, send):
         if scope['type'] == 'http':
-            received_methods.append(scope['method'])
+            received_methods.append((scope['method'], scope.get('path', '')))
         await case['app'](scope, receive, send)
     server = uvicorn.Server(uvicorn.Config(observed_api, log_level='error', access_log=False))
     thread = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
@@ -69,7 +69,7 @@ def test_react_preserves_aggregator_provenance_with_native_primary_values(reques
     assert row['checks']['snapshot_hash_visible'] is True
     assert row['checks']['canonical_job_id_bound_to_selected_detail_readback'] is True
     assert evidence['browser']['get_head_only'] and evidence['browser']['external_requests'] == 0
-    assert set(received_methods) <= {'GET', 'HEAD'}
+    assert all(method in {'GET', 'HEAD'} or (method == 'POST' and path.endswith('/resume-alignment-preview')) for method, path in received_methods)
     # The ordinary UI records a view on selection. Observation's unchanged
     # GET/HEAD gate must block that write before it reaches the real API.
     assert evidence['browser']['blocked_write_attempts'] == 1
