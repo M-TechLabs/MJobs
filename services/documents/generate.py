@@ -28,6 +28,7 @@ from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_l
 from services.documents.errors import PreparationError
 from services.documents.failure_status import DOCUMENT_GENERATION_FAILED, validate_generated_outputs
 from services.documents.history import application_documents
+from services.documents.language import document_language_metadata
 from services.documents.jd_quality import audit_and_regenerate
 from services.documents.page_fit import fit_to_page_target
 from services.documents.private_storage import PrivateStorageError, create_private_directory
@@ -456,7 +457,8 @@ def _resolved_role_lens(store, profile, job, profile_id, role_lens_id,
     }
 
 
-def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=None, route_mode="DEFAULT", route_id=None, tailor_resume=False, tailor_fact_ids=None, tailor_fact_rewrites=None, include_resume_contact=False, cover_letter_style="professional", cover_letter_length="normal", resume_page_target=None, resume_page_fit_job_fingerprint=None, role_lens_id=None, expected_role_lens_version=None, cover_letter_story_ids=None, cover_letter_story_job_fingerprint=None, resume_story_ids=None, resume_story_job_fingerprint=None, expected_job_fingerprint=None, ai_evaluation_run_id=None, reprepare_expected=None, preserve_fact_ids=None, resolved_route_id=None, reviewed_cover_letter_document_id=None, reviewed_cover_letter_sha256=None, ai_resume_review=None):
+def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=None, route_mode="DEFAULT", route_id=None, tailor_resume=False, tailor_fact_ids=None, tailor_fact_rewrites=None, include_resume_contact=False, cover_letter_style="professional", cover_letter_length="normal", resume_page_target=None, resume_page_fit_job_fingerprint=None, role_lens_id=None, expected_role_lens_version=None, cover_letter_story_ids=None, cover_letter_story_job_fingerprint=None, resume_story_ids=None, resume_story_job_fingerprint=None, expected_job_fingerprint=None, ai_evaluation_run_id=None, reprepare_expected=None, preserve_fact_ids=None, resolved_route_id=None, reviewed_cover_letter_document_id=None, reviewed_cover_letter_sha256=None, ai_resume_review=None, source_language="en", document_language="en"):
+    language_metadata = document_language_metadata(source_language, document_language)
     if ((reviewed_cover_letter_document_id is None)
             != (reviewed_cover_letter_sha256 is None)):
         raise ValueError('reviewed cover-letter ID and hash must be selected together')
@@ -652,6 +654,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         cover_letter_paragraphs, cover_letter_context = build_cover_letter(
             profile, job, profile["facts"], cover_letter_style, cover_letter_length,
             selected_stories=selected_stories)
+        cover_letter_context.update(language_metadata)
         if role_lens:
             cover_letter_context["role_lens"] = role_lens
             cover_letter_context["job_snapshot"]["role_lens"] = role_lens
@@ -727,6 +730,8 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 (resume_page_target is not None and prior_page_fit is not None and
                  prior_page_fit.get('target_page_count') == resume_page_target))
             prior_resume_context = (prior_resume['generation_context'] or {}) if prior_resume else {}
+            same_language = all(prior_resume_context.get(key) == value
+                                for key, value in language_metadata.items())
             same_ai_proposal = prior_resume_context.get('ai_proposal') == ai_proposal
             same_resume_stories = bool(prior_resume and
                 prior_resume_context.get('story_refs', []) == resume_story_refs and
@@ -739,7 +744,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             same_letter=bool(prior_letter and prior_letter['template']==COVER_LETTER_TEMPLATE
                 and {key:value for key,value in prior_letter_context.items()
                      if key not in {'claim_validation', 'prompt_provenance'}} == cover_letter_context)
-            if same_route and reviewed_cover_letter is None and prior["profile_version"] == profile["version"] and same_mode and same_target and same_selection and same_rephrases and same_ai_proposal and same_page_fit and same_resume_stories and same_letter and prior['state'] != 'REVIEW_REQUIRED':
+            if same_route and reviewed_cover_letter is None and prior["profile_version"] == profile["version"] and same_mode and same_target and same_selection and same_rephrases and same_ai_proposal and same_page_fit and same_resume_stories and same_language and same_letter and prior['state'] != 'REVIEW_REQUIRED':
                 persist_route_choices(connection, prior["id"], route_plan)
                 return prior["id"]
             if prior["state"] not in ("PREPARED", "DRY_RUN_COMPLETE", "REVIEW_REQUIRED"):
@@ -989,6 +994,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                                  if can_regenerate_for_quality else None),
         )
         context = dict(context or {})
+        context.update(language_metadata)
         context['jd_quality_audit'] = quality_audit
         for kind, paragraphs in kinds.items():
             output_path = 'resume' if kind == 'resume' else 'cover letter'

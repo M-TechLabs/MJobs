@@ -91,6 +91,23 @@ class DocumentProvenanceTests(unittest.TestCase):
                 if row['version']==2:
                     self.assertEqual([f['text'] for f in row['facts_used']], ['Python systems','SQL'])
 
+    def test_non_english_source_text_and_language_metadata_survive_generation(self):
+        from services.documents.history import application_documents
+        spanish_fact = dict(PROFILE['facts'][0], text='Python; administración de sistemas Linux')
+        self.store.save_profile(dict(PROFILE, facts=[spanish_fact]))
+        with fixture_server() as origin:
+            discover(self.store, origin, 'fixture')
+            job = self.store.jobs()[0]
+            app_id = prepare(self.store, job['id'], 'fixture', self.root,
+                             source_language='es-MX', document_language='es')
+        rows = application_documents(self.store, app_id, self.root)
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row['generation_context']['source_language'], 'es-mx')
+            self.assertEqual(row['generation_context']['document_language'], 'es')
+            text_path = self.root / app_id / row['files']['txt']
+            self.assertIn('administración de sistemas Linux', text_path.read_text(encoding='utf-8'))
+
     def test_migration_preserves_legacy_bytes_and_refuses_new_provenance_loss(self):
         from alembic import command
         from alembic.config import Config
