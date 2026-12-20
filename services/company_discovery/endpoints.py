@@ -12,13 +12,12 @@ from bs4 import BeautifulSoup
 
 _FEED_TYPES = {
     # JSON Feed is explicit; generic JSON remains parseable as JSON Feed but
-    # ranks below RSS/Atom unless its alternate title explicitly identifies jobs.
+    # ranks below RSS/Atom. A job-context title does not establish feed format.
     "application/feed+json": ("PUBLIC_JSON", 0),
     "application/rss+xml": ("RSS", 2),
     "application/atom+xml": ("RSS", 2),
     "application/json": ("PUBLIC_JSON", 3),
 }
-_JOB_FEED_TITLE = re.compile(r"\b(?:jobs?|careers?|vacancies|openings)\b", re.IGNORECASE)
 _MAX_FEED_BYTES = 2_000_000
 _MAX_JOBS = 1000
 _MAX_STRUCTURED_HTML_JOBS = 100
@@ -68,9 +67,6 @@ def machine_readable_job_endpoints(page_url, html):
         candidate = _FEED_TYPES.get(media_type)
         if candidate is None:
             continue
-        if media_type == "application/json" and _JOB_FEED_TITLE.search(
-                str(link.get("title") or "")[:250]):
-            candidate = (candidate[0], 1)
         try:
             target = urljoin(page_url, str(link["href"]).strip())
         except ValueError:

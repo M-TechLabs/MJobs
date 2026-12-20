@@ -80,19 +80,24 @@ class CompanyJobEndpointTests(unittest.TestCase):
                     "https://careers.employer.example/careers", "".join(ordered)
                 ), expected)
 
-    def test_explicitly_job_titled_generic_json_precedes_rss_but_not_json_feed(self):
-        html = """
-        <link rel="alternate" type="application/rss+xml" href="/jobs.xml">
-        <link rel="alternate" type="application/json" title="Employer Jobs Feed" href="/jobs.json">
-        <link rel="alternate" type="application/feed+json" href="/explicit.json">
-        """
-        self.assertEqual(machine_readable_job_endpoints(
-            "https://careers.employer.example/careers", html
-        ), [
+    def test_job_title_does_not_promote_generic_json_above_rss_or_atom(self):
+        declarations = (
+            '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">',
+            '<link rel="alternate" type="application/atom+xml" href="/jobs.atom">',
+            '<link rel="alternate" type="application/json" title="Employer Jobs Feed" href="/jobs.json">',
+            '<link rel="alternate" type="application/feed+json" href="/explicit.json">',
+        )
+        expected = [
             {"url": "https://careers.employer.example/explicit.json", "strategy": "PUBLIC_JSON"},
-            {"url": "https://careers.employer.example/jobs.json", "strategy": "PUBLIC_JSON"},
+            {"url": "https://careers.employer.example/jobs.atom", "strategy": "RSS"},
             {"url": "https://careers.employer.example/jobs.xml", "strategy": "RSS"},
-        ])
+            {"url": "https://careers.employer.example/jobs.json", "strategy": "PUBLIC_JSON"},
+        ]
+        for ordered in (declarations, tuple(reversed(declarations))):
+            with self.subTest(ordered=ordered):
+                self.assertEqual(machine_readable_job_endpoints(
+                    "https://careers.employer.example/careers", "".join(ordered)
+                ), expected)
 
     def test_non_job_generic_json_title_does_not_outrank_rss(self):
         html = """

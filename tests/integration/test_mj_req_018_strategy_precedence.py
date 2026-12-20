@@ -491,8 +491,9 @@ def test_discovery_prefers_public_json_over_atom_and_falls_back_stably_without_b
         fallback_store.engine.dispose()
 
 
+@pytest.mark.parametrize("title", ["", ' title="Employer Jobs Feed"'])
 def test_generic_json_ranks_after_atom_without_rebinding_sources_and_can_fallback(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, title
 ):
     _forbid_browser(monkeypatch)
     origin = "https://employer.example"
@@ -512,7 +513,7 @@ def test_generic_json_ranks_after_atom_without_rebinding_sources_and_can_fallbac
     )
     html = (
         '<html><head>'
-        '<link rel="alternate" type="application/json" href="/a-generic.json">'
+        f'<link rel="alternate" type="application/json"{title} href="/a-generic.json">'
         '<link rel="alternate" type="application/atom+xml" href="/z-atom.xml">'
         '</head><body><h1>Careers</h1></body></html>'
     )
