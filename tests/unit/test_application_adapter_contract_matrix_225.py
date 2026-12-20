@@ -239,6 +239,81 @@ def test_static_matrix_covers_detection_and_route_normalization_boundaries():
                 assert declared.get(key, False) is False, (provider, key)
 
 
+def test_seven_stage_contract_matrix_accounts_for_every_registered_adapter():
+    """Pin the locally testable boundary for every requirement stage.
+
+    Provider journeys remain outside this offline contract. Each registered
+    adapter must still be explicitly accounted for at all seven stages, and
+    unsupported actions must not appear as callable adapter operations.
+    """
+    registered = set(providers())
+    stage_providers = {
+        "ats_detection": registered - {"generic_html"},
+        "navigation": registered,
+        "field_fill": set(),
+        "upload": set(FIXTURE_PROVIDERS),
+        "question_handling": registered,
+        "validation": set(VALIDATION_PROVIDERS),
+        "confirmation": set(),
+    }
+    assert set(stage_providers) == {
+        "ats_detection", "navigation", "field_fill", "upload",
+        "question_handling", "validation", "confirmation",
+    }
+
+    for stage, supported in stage_providers.items():
+        assert supported <= registered, (stage, supported - registered)
+
+    for provider in sorted(registered):
+        adapter = get_provider(provider)
+        declared = capabilities(provider)
+        assert adapter is not None and declared is not None, provider
+
+        detected = detect_ats(CANONICAL_ROUTES[provider])
+        if provider == "generic_html":
+            assert (detected.status, detected.provider) == ("NO_MATCH", None)
+        else:
+            assert (detected.status, detected.provider) == ("MATCH", provider)
+
+        assert normalize_route(
+            provider, {"provider": provider, "url": CANONICAL_ROUTES[provider]},
+        ) is not None, ("navigation", provider)
+
+        # No built-in provider exposes automatic field filling or confirmation.
+        assert not declared.get("autofill", False), ("field_fill", provider)
+        assert not declared.get("live_form_interaction", False), ("field_fill", provider)
+        assert not declared.get("confirmation", False), ("confirmation", provider)
+        for operation in ("fill", "click", "set_input_files", "submit", "confirm"):
+            assert not callable(getattr(adapter, operation, None)), (operation, provider)
+
+        # Metadata analysis is the local question contract; ambiguity remains
+        # behind a human review gate rather than becoming an automatic answer.
+        report = analyze_application_form(
+            provider,
+            '<form><textarea name="custom_q" aria-label="Unrecognized question">'
+            'SYNTHETIC_ANSWER</textarea></form>',
+            route_url=CANONICAL_ROUTES[provider],
+        )
+        assert report["status"] in {"ANALYZED", "REVIEW_REQUIRED", "UNKNOWN"}, (
+            "question_handling", provider, report,
+        )
+        assert all("value" not in field for field in report["fields"]), (
+            "question_handling", provider, report,
+        )
+        assert "SYNTHETIC_ANSWER" not in json.dumps(report, sort_keys=True)
+
+        assert declared.get("mock_fixture_upload", False) is (
+            provider in stage_providers["upload"]
+        ), ("upload", provider)
+        assert callable(getattr(adapter, "validate_page", None)) is (
+            provider in stage_providers["validation"] or provider == "workday"
+        ), ("validation", provider)
+        if provider == "workday":
+            assert adapter.validate_page(_ForbiddenFixtureInput()) == {
+                "status": "UNKNOWN", "reason": "WORKDAY_DOM_INSPECTION_UNAVAILABLE",
+            }
+
+
 class _ForbiddenFixtureInput:
     """Any attribute read on a rejected input is a contract failure."""
 
