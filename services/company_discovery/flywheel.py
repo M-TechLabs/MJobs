@@ -29,6 +29,7 @@ from services.company_discovery.quality import record_known_feed_failure
 from services.company_discovery.resolution import resolve_company
 from services.company_discovery.public_resolution import resolve_public_company
 from services.company_discovery.public_client import PublicFetchError, HTTPStatusError as PublicHTTPStatusError
+from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
 from services.company_discovery.search import search_company_careers
 from services.company_discovery.sources import register_ats_tenant, upsert_company_job_source
 from services.ats_detection.detector import detect_ats
@@ -599,7 +600,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         # conflicting ATS identities still require explicit review.
         supported_api = (native_apply_proof is not None
                          or (detected.status == "MATCH" and detected.authoritative_enrollment
-                             and detected.provider in {"greenhouse", "lever"}))
+                             and public_ats_provider_contract(detected.provider) is not None))
         feeds = (_career_feed_candidates(careers, homepage.url,
                  require_explicit_job_feed=detected.status == "MATCH")
                  if not supported_api and detected.status != "AMBIGUOUS" else [])
