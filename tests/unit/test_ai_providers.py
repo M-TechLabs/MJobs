@@ -77,6 +77,13 @@ class AIProvidersFactoryTests(unittest.TestCase):
             create_provider("unknown-ai-system")
         self.assertEqual(str(error.exception), "AI_PROVIDER_UNSUPPORTED")
 
+    def test_factory_rejects_malformed_provider_selection_safely(self):
+        for selection in (None, [], {}, object()):
+            with self.subTest(selection_type=type(selection).__name__):
+                with self.assertRaises(ValueError) as error:
+                    create_provider(selection)
+                self.assertEqual(str(error.exception), "AI_PROVIDER_UNSUPPORTED")
+
 
 class OpenAICompatibleProviderTests(unittest.TestCase):
     def test_url_sanitization_and_endpoint(self):
