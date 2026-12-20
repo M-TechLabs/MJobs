@@ -44,9 +44,8 @@ import {
   runBulkAction,
 } from './bulk-actions';
 import { DocumentHistory, type GeneratedDocument } from './document-history';
-import { DocumentLibrary } from './document-library';
-import { LinkedInProfileImport } from './linkedin-profile-import';
-import { DocumentArchive, type ArchivableDocument } from './document-archive';
+import { type ArchivableDocument } from './document-archive';
+import { DocumentsScreen } from './documents-screen';
 import { ResumeFactSelection,type ResumeFactChoice } from './resume-fact-selection';
 import { matchCategory } from './match-category';
 import { JobMatchScoreFilter } from './job-match-score-filter';
@@ -155,7 +154,6 @@ import { JobComparisonWorkspace } from './job-comparison-workspace';
 import { createJobComparisonClient, JobComparisonClientError, requireJobsMembership, type JobsMembershipContext } from './job-comparison-client';
 import { ResumeWorkspaceConnected } from './resume-workspace-connected';
 import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';
-import { AtsResumeCompatibility } from './ats-resume-compatibility';
 import { SettingsTransfer } from './settings-transfer';
 import { DataExport } from './data-export';
 import { SheetsTrackerPreview } from './sheets-tracker-preview';
@@ -2820,23 +2818,23 @@ function App() {
             return {ok:true,importedCount:result.imported_count};
           }}/>}
       </form>}
-      {contentTab==='Documents'&&<section id="documents" aria-label="Documents screen">
-        <h2>Resumes and cover letters</h2>
-        <p>Review saved versions, download or compare them, upload edited files as new revisions, and archive documents you no longer want active.</p>
-        {!profileId?<p className="muted">Select or create a profile to view its documents.</p>:<>
-          <DocumentLibrary key={'documents-'+profileId} profileId={profileId} saved={profiles.some(profile=>profile.id===profileId)}
-            baseResumes={resumes} busy={!!busy} action={action}
-            onBaseStored={async()=>{const rows=await api<{resumes:Resume[]}>('/profiles/'+encodeURIComponent(profileId)+'/resumes');if(profileId===profileRef.current)setResumes(rows.resumes);}}
-            onEditApplication={editApplicationDocuments}/>
-          <AtsResumeCompatibility key={'ats-compat:'+profileId} profileId={profileId} resumes={resumes} disabled={!!busy}/>
-          <LinkedInProfileImport key={'linkedin-import-'+profileId} profileId={profileId}
-            saved={profiles.some(profile=>profile.id===profileId)} busy={!!busy}/>
-          {documentArchiveLoading&&<p role="status">Loading active and archived document revisions…</p>}
-          {documentArchiveError&&<div role="alert" className="alert"><p>{documentArchiveError}</p><button type="button" disabled={documentArchiveLoading||documentArchiveBusy} onClick={()=>void loadDocumentArchive(profileId)}>Refresh document archive</button></div>}
-          {(documentArchive.length>0||(!documentArchiveLoading&&!documentArchiveError))&&<DocumentArchive documents={documentArchive} busy={!!busy||documentArchiveBusy}
-            onArchive={document=>void setDocumentArchived(document,true)} onRestore={document=>void setDocumentArchived(document,false)}/>}
-        </>}
-      </section>}
+      {contentTab==='Documents'&&<DocumentsScreen
+        profileId={profileId}
+        profileSaved={profiles.some(profile=>profile.id===profileId)}
+        resumes={resumes}
+        busy={!!busy}
+        action={action}
+        onBaseStored={async()=>{const rows=await api<{resumes:Resume[]}>('/profiles/'+encodeURIComponent(profileId)+'/resumes');if(profileId===profileRef.current)setResumes(rows.resumes);}}
+        onEditApplication={editApplicationDocuments}
+        archiveDocuments={documentArchive}
+        archiveLoading={documentArchiveLoading}
+        archiveBusy={documentArchiveBusy}
+        archiveError={documentArchiveError}
+        onRefreshArchive={()=>void loadDocumentArchive(profileId)}
+        onArchiveDocument={document=>void setDocumentArchived(document,true)}
+        onRestoreDocument={document=>void setDocumentArchived(document,false)}
+        onOpenProfile={()=>setTab('Profile')}
+      />}
       {contentTab==='Profile'&&profileId&&editor.id===profileId&&<DataExport profileId={profileId} busy={!!busy}/>}
       {contentTab==='Profile'&&profileId&&editor.id===profileId&&<SheetsTrackerPreview profileId={profileId} busy={!!busy}/>}
       {contentTab==='Profile'&&<ProfileRestore profileId={profileId} onRestored={id=>{setProfileId(id);void refresh(id).catch(e=>setError(String(e)));setNotice('Profile recovered. Review the imported facts before using them.');}}/>}
