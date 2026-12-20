@@ -18,6 +18,50 @@ class Heartbeat:
         pass
 
 
+@pytest.mark.parametrize("stamp", [
+    "9999-12-31T23:59:59+00:00",
+    "9999-12-31T23:59:59-01:00",
+    "invalid-synthetic-receipt",
+    "2026-12-20T00:00:00",
+])
+def test_saved_search_receipt_overflow_does_not_block_other_sources(tmp_path, stamp):
+    store = Store(f"sqlite:///{(tmp_path / 'receipt-overflow.sqlite').as_posix()}")
+    try:
+        store.migrate()
+        store.bind_workspace_mode("FIXTURE")
+        store.save_profile(deepcopy(PROFILE))
+        sources = {}
+        for name in ("broken", "healthy"):
+            sources[name] = configure_source(store, name, provider="remotive", jitter_seconds=0)
+            save_search_profile(store, {
+                "id": name, "profile_id": "fixture", "name": name,
+                "enabled": True, "include_titles": ["Engineer"], "remote": "ANY",
+                "employment_types": [], "source_ids": [sources[name]],
+                "scheduler": {"enabled": True, "interval_seconds": 300},
+            })
+        payload = {"profile_id": "fixture", "source_id": sources["broken"],
+                   "scheduled_for": stamp}
+        with store.engine.begin() as connection:
+            store._audit(connection, "broken", "SEARCH_PROFILE_SCHEDULE_ENQUEUED", payload)
+        for _ in range(2):
+            tick = scheduler_tick(store, Heartbeat(), at=datetime(2026, 12, 20, tzinfo=timezone.utc))
+            assert {"source_id": sources["broken"], "search_profile_id": "broken",
+                    "reason": "SEARCH_PROFILE_SCHEDULE_INVALID"} in tick["saved_searches"]["skipped"]
+            assert "company_sources" in tick
+            store.engine.dispose()
+        with store.engine.connect() as connection:
+            operations = list(connection.execute(select(m.operations)).mappings())
+            receipt = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == "broken",
+                m.audit.c.action == "SEARCH_PROFILE_SCHEDULE_ENQUEUED")).scalar_one()
+        assert receipt == payload
+        assert len(operations) == 1
+        assert operations[0]["params"]["source_id"] == sources["healthy"]
+        assert operations[0]["kind"] == "DISCOVER"
+    finally:
+        store.engine.dispose()
+
+
 @pytest.mark.parametrize("saved_search", [False, True])
 @pytest.mark.parametrize("timing", [
     {"last_attempt": "invalid-synthetic-timestamp"},
