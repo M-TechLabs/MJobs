@@ -125,7 +125,7 @@ def test_git_matrix_history_proves_real_main_promotion_and_not_baseline(repo):
     req = next(event for event in events if event["requirement_id"] == "MJ-REQ-277")
     assert req["before"] == "PARTIAL" and req["after"] == "PASS"
     assert req["verified_pass"] is True and req["sha"] == promotion
-    assert req["url"] == "https://github.com/MulattoTech/MJobs/issues/278"
+    assert req["url"] == "https://github.com/M-TechLabs/MJobs/issues/278"
     assert coverage["original"]["compared"] == 1
 
 

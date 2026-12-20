@@ -21,7 +21,7 @@ from urllib.parse import quote
 
 from .progress_history import ProgressHistory
 
-REPO = "MulattoTech/MJobs"
+REPO = "M-TechLabs/MJobs"
 SHA = re.compile(r"^[a-f0-9]{40}$", re.I)
 REQ = re.compile(r"MJ-(?:REQ|REF)-\d{3}(?:\.[A-Za-z0-9_-]+)?", re.I)
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)

@@ -2,7 +2,7 @@
 // Comment-only machine verification. This is not an approval, human review, semantic code review,
 // security certification, or product acceptance, and it never merges or changes branch protection.
 // Called only from trusted default-branch code; never execute PR files/artifacts.
-const REPO = 'MulattoTech/MJobs';
+const REPO = 'M-TechLabs/MJobs';
 const BOT_LOGIN = 'github-actions[bot]';
 const GITHUB_ACTIONS_APP_ID = 15368;
 // Workflow-policy list of exact-head check names. It is NOT the repository's branch-protection

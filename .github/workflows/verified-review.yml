@@ -22,7 +22,7 @@ concurrency:
 jobs:
   review:
     if: >-
-      github.repository == 'MulattoTech/MJobs' &&
+      github.repository == 'M-TechLabs/MJobs' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04

@@ -219,6 +219,39 @@ def test_restore_uses_original_database_documents_and_manifest_after_source_chan
         assert (archive / "database.dump").read_bytes() == b"unverified dump"
 
 
+def test_restore_can_use_pinned_image_and_leave_application_stopped():
+    with tempfile.TemporaryDirectory() as directory:
+        archive = Path(directory) / "archive"
+        archive.mkdir()
+        fixtures.LocalBackupTests.archive_fixture(archive)
+        compose_actions = []
+        inspected_images = []
+
+        def compose(_project, *arguments, action=None, **_kwargs):
+            compose_actions.append((arguments, action))
+            return b""
+
+        def run(arguments, **_kwargs):
+            if arguments[:3] == ["docker", "image", "inspect"]:
+                inspected_images.append(arguments[3])
+            return b""
+
+        with patch.object(local_backup, "_config", return_value={}), \
+             patch.object(local_backup, "_compose", side_effect=compose), \
+             patch.object(local_backup, "_run", side_effect=run), \
+             patch.object(local_backup, "_sql", side_effect=("0", "synthetic-revision", "PERSONAL")), \
+             patch.object(local_backup, "_volumes", return_value=[]), \
+             patch.object(local_backup, "_container", return_value="synthetic-api"):
+            local_backup.restore_backup(archive, "synthetic-restored", 18712,
+                                        "mjobs-micro:sha-" + "a" * 40,
+                                        start_application=False)
+
+        assert inspected_images == ["mjobs-micro:sha-" + "a" * 40]
+        assert not any(action == "Start restored application" for _, action in compose_actions)
+        assert not any("--wait-timeout" in arguments and "api" in arguments
+                       for arguments, _ in compose_actions)
+
+
 def _archive_with_runtime_review_settings(archive, settings):
     manifest = fixtures.LocalBackupTests.archive_fixture(archive)
     config = archive / "configuration"

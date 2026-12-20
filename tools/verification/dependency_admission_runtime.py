@@ -142,8 +142,8 @@ def _validate_config(raw: Any) -> dict[str, Any]:
     root = dict(_object(raw, _TOP_KEYS, "configuration", _TOP_REQUIRED_KEYS))
     if root["schema_version"] != CONFIG_SCHEMA_VERSION or isinstance(root["schema_version"], bool):
         raise RuntimeConfigError("unsupported configuration schema version")
-    if root["project"] != "MulattoTech/MJobs":
-        raise RuntimeConfigError("project must be MulattoTech/MJobs")
+    if root["project"] != "M-TechLabs/MJobs":
+        raise RuntimeConfigError("project must be M-TechLabs/MJobs")
     _text(root["repo_id"], "repo_id", pattern=re.compile(r"^id:[A-Za-z0-9_.:-]{1,120}$"))
     _text(root["run_id"], "run_id", pattern=re.compile(r"^run_[A-Za-z0-9]{6,64}$"))
     _integer(root["item_number"], "item_number", 1, 10**9)
@@ -784,8 +784,8 @@ def _verify_mjobs_checkout(repo: Path) -> Path:
     if top != root:
         raise RuntimeConfigError("runtime source is not an exact Git worktree root")
     remote = _git_read(root, "config", "--get", "remote.origin.url").replace("\\", "/").lower()
-    if not re.search(r"(?:^|[:/])mulattotech/mjobs(?:\.git)?/?$", remote):
-        raise RuntimeConfigError("runtime checkout is not the registered MulattoTech/MJobs repository")
+    if not re.search(r"(?:^|[:/])m-techlabs/mjobs(?:\.git)?/?$", remote):
+        raise RuntimeConfigError("runtime checkout is not the registered M-TechLabs/MJobs repository")
     return root
 
 

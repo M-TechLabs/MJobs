@@ -8,8 +8,8 @@ const SHA = '1'.repeat(40);
 function fixture() {
   return {expectedSha: SHA,
     pr: {number: 1705, state: 'open', draft: false, user: {login: 'MulattoTech'}, changed_files: 1,
-      head: {sha: SHA, repo: {full_name: 'MulattoTech/MJobs'}},
-      base: {ref: 'main', repo: {full_name: 'MulattoTech/MJobs'}}},
+      head: {sha: SHA, repo: {full_name: 'M-TechLabs/MJobs'}},
+      base: {ref: 'main', repo: {full_name: 'M-TechLabs/MJobs'}}},
     files: [{filename: 'README.md', status: 'modified'}], reviews: [],
     checks: GATE_CHECKS.map((name, id) => ({name, id, head_sha: SHA, app: {id: 15368}, status: 'completed', conclusion: 'success'}))};
 }
@@ -17,6 +17,13 @@ const ok = f => evaluate(f).eligible;
 
 test('allows an owner documentation PR only after every listed exact-head check', () => assert.equal(ok(fixture()), true));
 test('rejects a fork even with green checks', () => {const f=fixture();f.pr.head.repo.full_name='attacker/MJobs';assert.equal(ok(f),false);});
+test('rejects the former repository slug even with green checks', async () => {
+  const f = fixture();
+  f.pr.head.repo.full_name = 'MulattoTech/MJobs';
+  f.pr.base.repo.full_name = 'MulattoTech/MJobs';
+  assert.equal(ok(f), false);
+  await assert.rejects(run({github: {}, context: {...context(), repo: {owner: 'MulattoTech', repo: 'MJobs'}}, core: core()}), /Trusted main context required/);
+});
 test('rejects unknown author', () => {const f=fixture();f.pr.user.login='other';assert.equal(ok(f),false);});
 test('rejects draft and closed PRs', () => {for(const key of ['draft','state']){const f=fixture();f.pr[key]=key==='draft'?true:'closed';assert.equal(ok(f),false);}});
 test('rejects missing checks', () => {const f=fixture();f.checks.pop();assert.equal(ok(f),false);});
@@ -65,9 +72,9 @@ function mockGithub({pr, files, checks, reviews = [], comments = [], freshSha, r
   return {github, calls, recordedRefs};
 }
 function context({eventName = 'workflow_run', actor = 'MulattoTech', head_sha = SHA} = {}) {
-  return {eventName, actor, ref: 'refs/heads/main', repo: {owner: 'MulattoTech', repo: 'MJobs'},
+  return {eventName, actor, ref: 'refs/heads/main', repo: {owner: 'M-TechLabs', repo: 'MJobs'},
     payload: eventName === 'workflow_run'
-      ? {workflow_run: {conclusion: 'success', head_sha, repository: {full_name: 'MulattoTech/MJobs'}}}
+      ? {workflow_run: {conclusion: 'success', head_sha, repository: {full_name: 'M-TechLabs/MJobs'}}}
       : {}};
 }
 function core() {

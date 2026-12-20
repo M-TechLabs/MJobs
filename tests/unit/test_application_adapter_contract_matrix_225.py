@@ -1,0 +1,552 @@
+"""Controlled adapter contract matrix for MJ-REQ-224 / #225.
+
+These tests add the remaining provider-specific contract assertions for the
+registered application adapters using only local, synthetic fixtures:
+
+* ATS detection and route normalization boundaries for every adapter.
+* Exact, value-free static form/question review outcomes for five controlled
+  fixture forms across every adapter.
+* The native validation stage for the four adapters that implement
+  ``validate_page`` (Greenhouse, Lever, Ashby, Recruitee), driven through an
+  in-process synthetic DOM facade without a Playwright runtime or network.
+* The fixture upload and native confirmation boundaries for every adapter,
+  including the exact owned-fixture provider allowlist.
+
+No test here launches a browser process, reads a real page, fills a control,
+selects a document, submits or confirms an application. External submission
+remains OFF.
+"""
+from __future__ import annotations
+
+import json
+from subprocess import Popen
+from unittest.mock import patch
+
+import pytest
+
+from services.applications.form_review_providers import analyze_application_form
+from services.applications.owned_ats_execution import (
+    _adapter as native_adapter,
+    _forwarding,
+    native_route,
+)
+from services.applications.owned_ats_fixture import (
+    OwnedATSFixtureError,
+    freeze_fixture,
+)
+from services.applications.provider_registry import (
+    capabilities,
+    get_provider,
+    normalize_route,
+    providers,
+)
+from services.ats_detection.detector import detect_ats
+from tests.unit.test_application_adapter_contract import CANONICAL_ROUTES
+from workers.operations import OperationCancelled, OperationTimedOut
+
+
+FIXTURE_PROVIDERS = frozenset({"ashby", "greenhouse", "lever"})
+VALIDATION_PROVIDERS = frozenset({"ashby", "greenhouse", "lever", "recruitee"})
+UPLOAD_REJECTIONS = {
+    "recruitee": "RECRUITEE_DOCUMENT_UPLOAD_UNSUPPORTED",
+    "workday": "WORKDAY_FIXTURE_UPLOAD_UNAVAILABLE",
+}
+REVIEW_REASONS = frozenset({
+    None, "CREDENTIAL_FIELD", "SENSITIVE_FIELD", "AMBIGUOUS_FIELD",
+    "UNSAFE_IDENTIFIER", "UNIDENTIFIABLE_FIELD", "UNSUPPORTED_FIELD_TYPE",
+    "UNKNOWN_QUESTION", "REQUIRED_FIELD_REVIEW",
+})
+
+PRIVATE_MARKERS = (
+    "PRIVATE_EMAIL",
+    "PRIVATE_NAME",
+    "PRIVATE_ANSWER",
+    "PRIVATE_PASSWORD",
+    "PRIVATE_SITEKEY",
+    "Why do you want to work here?",
+)
+
+CONTROLLED_STATIC_FORMS = {
+    "standard_contact": (
+        '<form><input id="email" name="email" type="email" aria-label="Email" '
+        'value="PRIVATE_EMAIL"><input id="full_name" name="full_name" type="text" '
+        'aria-label="Full name" value="PRIVATE_NAME"></form>'
+    ),
+    "custom_question": (
+        '<form><textarea id="custom_q" name="custom_q" '
+        'aria-label="Why do you want to work here?" required>'
+        "PRIVATE_ANSWER</textarea></form>"
+    ),
+    "credential": (
+        '<form><input id="password" name="password" type="password" '
+        'aria-label="Password" value="PRIVATE_PASSWORD"></form>'
+    ),
+    "challenge": (
+        '<form><div class="cf-turnstile" data-sitekey="PRIVATE_SITEKEY"></div>'
+        '<input id="email" name="email" type="email" aria-label="Email"></form>'
+    ),
+    "malformed": '<form><input id="email" name="email" type="email"',
+}
+
+# Provider groups for each controlled fixture.  The helper below validates that
+# every fixture partitions the registered adapters exactly once.
+STATIC_OUTCOMES = {
+    "standard_contact": {
+        ("ANALYZED", None): ("ashby", "greenhouse", "icims", "lever", "recruitee"),
+        ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
+        ("REVIEW_REQUIRED", "MANUAL_REVIEW_REQUIRED"): ("breezy",),
+        ("REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW"): ("generic_html",),
+        ("REVIEW_REQUIRED", "DOM_INSPECTION_REQUIRED"): (
+            "smartrecruiters", "teamtailor", "workable",
+        ),
+        ("REVIEW_REQUIRED", "WORKDAY_DYNAMIC_SEMANTICS_UNOBSERVED"): ("workday",),
+    },
+    "custom_question": {
+        ("ANALYZED", None): ("greenhouse",),
+        ("REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW"): (
+            "ashby", "generic_html", "icims", "lever", "recruitee",
+        ),
+        ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
+        ("REVIEW_REQUIRED", "MANUAL_REVIEW_REQUIRED"): ("breezy",),
+        ("REVIEW_REQUIRED", "DOM_INSPECTION_REQUIRED"): (
+            "smartrecruiters", "teamtailor", "workable",
+        ),
+        ("REVIEW_REQUIRED", "WORKDAY_DYNAMIC_SEMANTICS_UNOBSERVED"): ("workday",),
+    },
+    "credential": {
+        ("REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW"): (
+            "ashby", "generic_html", "greenhouse", "icims", "lever", "recruitee",
+        ),
+        ("REVIEW_REQUIRED", "MANUAL_REVIEW_REQUIRED"): ("breezy",),
+        ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
+        ("REVIEW_REQUIRED", "DOM_INSPECTION_REQUIRED"): (
+            "smartrecruiters", "teamtailor", "workable",
+        ),
+        ("REVIEW_REQUIRED", "WORKDAY_DYNAMIC_SEMANTICS_UNOBSERVED"): ("workday",),
+    },
+    "challenge": {
+        ("REVIEW_REQUIRED", "CHALLENGE_PROTECTED"): (
+            "ashby", "breezy", "greenhouse", "icims", "lever", "recruitee", "workday",
+        ),
+        ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
+        ("REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW"): ("generic_html",),
+        ("REVIEW_REQUIRED", "DOM_INSPECTION_REQUIRED"): (
+            "smartrecruiters", "teamtailor", "workable",
+        ),
+    },
+    "malformed": {
+        ("REVIEW_REQUIRED", "MARKUP_PARSE_FAILED"): (
+            "ashby", "breezy", "icims", "lever", "recruitee",
+        ),
+        ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
+        ("UNKNOWN", "FORM_STRUCTURE_UNSUPPORTED"): ("generic_html",),
+        ("REVIEW_REQUIRED", "NO_FORM_CONTROLS"): ("greenhouse",),
+        ("REVIEW_REQUIRED", "DOM_INSPECTION_REQUIRED"): (
+            "smartrecruiters", "teamtailor", "workable",
+        ),
+        ("REVIEW_REQUIRED", "INVALID_WORKDAY_MARKUP"): ("workday",),
+    },
+}
+
+
+def _status_expectations(fixture_name: str) -> dict[str, tuple[str, str | None]]:
+    """Expand and validate one matrix row before exercising the adapters."""
+    groups = STATIC_OUTCOMES[fixture_name]
+    expected: dict[str, tuple[str, str | None]] = {}
+    for outcome, members in groups.items():
+        assert len(members) == len(set(members)), (fixture_name, outcome, members)
+        assert not (set(members) & set(expected)), (fixture_name, outcome, members)
+        for provider in members:
+            expected[provider] = outcome
+    assert set(expected) == set(providers()), (fixture_name, sorted(set(providers()) - set(expected)))
+    assert set(expected) == set(CANONICAL_ROUTES), fixture_name
+    return expected
+
+
+def _assert_value_free(report: dict, provider: str) -> None:
+    allowed_top_level = {"status", "reason", "fields"}
+    if provider == "workday":
+        allowed_top_level.add("dynamic_review")
+    assert set(report) <= allowed_top_level
+    assert {"status", "reason", "fields"} <= set(report)
+    assert report["status"] in {"ANALYZED", "REVIEW_REQUIRED", "UNKNOWN"}
+    assert isinstance(report["fields"], list)
+    for field in report["fields"]:
+        assert set(field) == {"id", "name", "type", "required", "review_reason"}
+        assert isinstance(field["type"], str)
+        assert type(field["required"]) is bool
+        assert field["review_reason"] in REVIEW_REASONS
+    serialized = json.dumps(report, sort_keys=True)
+    for marker in PRIVATE_MARKERS:
+        assert marker not in serialized, (marker, serialized)
+    assert "submission" not in serialized
+    assert "confirmation" not in serialized
+
+
+def _offline_sentinels():
+    return (
+        patch("socket.create_connection", side_effect=AssertionError("network forbidden")),
+        patch("socket.socket", side_effect=AssertionError("network forbidden")),
+        patch.object(Popen, "__init__", side_effect=AssertionError("browser forbidden")),
+    )
+
+
+@pytest.mark.parametrize("fixture_name", tuple(CONTROLLED_STATIC_FORMS))
+def test_static_contract_matrix_matches_each_registered_adapter_value_free(fixture_name):
+    expectations = _status_expectations(fixture_name)
+    markup = CONTROLLED_STATIC_FORMS[fixture_name]
+    first, second, browser = _offline_sentinels()
+    with first, second, browser:
+        for provider in providers():
+            report = analyze_application_form(
+                provider, markup, route_url=CANONICAL_ROUTES[provider],
+            )
+            repeat = analyze_application_form(
+                provider, markup, route_url=CANONICAL_ROUTES[provider],
+            )
+            assert report == repeat, (fixture_name, provider)
+            assert (report["status"], report["reason"]) == expectations[provider], (
+                fixture_name, provider, report,
+            )
+            _assert_value_free(report, provider)
+
+
+def test_static_matrix_covers_detection_and_route_normalization_boundaries():
+    assert set(CONTROLLED_STATIC_FORMS) == set(STATIC_OUTCOMES)
+    for fixture_name in CONTROLLED_STATIC_FORMS:
+        _status_expectations(fixture_name)
+    first, second, browser = _offline_sentinels()
+    with first, second, browser:
+        for provider in providers():
+            url = CANONICAL_ROUTES[provider]
+            detected = detect_ats(url)
+            assert detected.application_supported is False
+            if provider == "generic_html":
+                assert detected.status == "NO_MATCH"
+                assert detected.provider is None
+            else:
+                assert detected.status == "MATCH"
+                assert detected.provider == provider
+
+            normalized = normalize_route(provider, {"provider": provider, "url": url})
+            assert normalized is not None, provider
+            assert normalized["provider"] == provider
+
+            declared = capabilities(provider)
+            assert declared is not None
+            for key in ("submission", "document_upload", "live_form_interaction",
+                        "autofill", "confirmation"):
+                assert declared.get(key, False) is False, (provider, key)
+
+
+class _ForbiddenFixtureInput:
+    """Any attribute read on a rejected input is a contract failure."""
+
+    def __getattribute__(self, name):
+        raise AssertionError("rejected fixture input was inspected")
+
+
+class _SyntheticLocator:
+    """Read-only DOM locator facade for in-process validation contracts."""
+
+    def __init__(self, page: "_SyntheticFormPage", selector: str):
+        self._page = page
+        self._selector = selector
+
+    @property
+    def first(self):
+        return self
+
+    def count(self) -> int:
+        self._page.reads.append(("count", self._selector))
+        if self._selector == "form":
+            return self._page.form_count
+        return self._page.challenge_count
+
+    def evaluate(self, script: str, *args, **kwargs):
+        if "willValidate" in script:
+            self._page.reads.append(("evaluate", "validity"))
+            return list(self._page.validity)
+        self._page.reads.append(("evaluate", "metadata"))
+        return list(self._page.controls)
+
+    def _forbidden(self, *args, **kwargs):
+        raise AssertionError("adapter attempted a mutating browser action")
+
+    fill = click = check = set_input_files = select_option = press = _forbidden
+
+
+class _SyntheticFormPage:
+    """Minimal controlled page metadata consumed by the shared DOM analyzer."""
+
+    def __init__(self, controls, validity, *, form_count=1, challenge_count=0):
+        self.controls = list(controls)
+        self.validity = list(validity)
+        self.form_count = form_count
+        self.challenge_count = challenge_count
+        self.reads = []
+
+    def locator(self, selector: str) -> _SyntheticLocator:
+        return _SyntheticLocator(self, selector)
+
+
+def _control(name: str, input_type: str = "text", *, tag: str = "input",
+             aria_label: str | None = None):
+    return {
+        "tag": tag,
+        "labels": [],
+        "name": name,
+        "id": name,
+        "placeholder": None,
+        "aria_label": aria_label,
+        "input_type": input_type if tag == "input" else None,
+        "nearby_text": None,
+        "section_heading": None,
+        "fieldset_legend": None,
+        "unsafe_text_context": False,
+        "options": [],
+    }
+
+
+def _contact_controls():
+    return [_control("email", "email", aria_label="Email")]
+
+
+def _custom_question_controls():
+    return [
+        _control("email", "email", aria_label="Email"),
+        _control("custom_q", tag="textarea",
+                 aria_label="Why do you want to work here?"),
+    ]
+
+
+def _document_controls():
+    return [
+        _control("resume", "file", aria_label="Resume"),
+        _control("cover_letter", "file", aria_label="Cover letter"),
+    ]
+
+
+VALIDATION_EXPECTED = {
+    "greenhouse": {
+        "custom_question": (False, {"status": "PASS", "reason": None}),
+        "documents": (False, {"status": "PASS", "reason": None}),
+    },
+    "lever": {
+        "custom_question": (True, {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        }),
+        "documents": (True, {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        }),
+    },
+    "ashby": {
+        "custom_question": (True, {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        }),
+        "documents": (True, {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        }),
+    },
+    "recruitee": {
+        "custom_question": (True, {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        }),
+        "documents": (True, {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        }),
+    },
+}
+
+
+@pytest.mark.parametrize("provider", sorted(VALIDATION_PROVIDERS))
+def test_synthetic_validation_stage_proves_contract_for_implemented_adapters(provider):
+    assert set(VALIDATION_EXPECTED) == set(VALIDATION_PROVIDERS)
+    adapter = get_provider(provider)
+    assert adapter is not None
+    first, second, browser = _offline_sentinels()
+    with first, second, browser:
+        # A complete, valid standard contact control passes the native validity
+        # check without reading or returning applicant values.
+        page = _SyntheticFormPage(
+            _contact_controls(), [{"validates": True, "valid": True}],
+        )
+        analysis = adapter.analyze_page(page)
+        assert analysis["status"] == "PASS"
+        assert adapter.requires_human_review(analysis) is False
+        assert adapter.validate_page(page, analysis) == {"status": "PASS", "reason": None}
+        assert all(mode in {"count", "evaluate"} for mode, _ in page.reads)
+        assert "value" not in json.dumps(analysis, sort_keys=True)
+
+        # Native constraint failures block the stage while preserving output.
+        invalid = _SyntheticFormPage(
+            _contact_controls(), [{"validates": True, "valid": False}],
+        )
+        invalid_analysis = adapter.analyze_page(invalid)
+        assert adapter.validate_page(invalid, invalid_analysis) == {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID",
+        }
+
+        # A controlled DOM change invalidates the previously reviewed analysis.
+        changed = _SyntheticFormPage(
+            _contact_controls(), [{"validates": True, "valid": True}],
+        )
+        previous = adapter.analyze_page(changed)
+        changed.controls.append(
+            _control("full_name", "text", aria_label="Full name"),
+        )
+        assert adapter.validate_page(changed, previous) == {
+            "status": "UNKNOWN", "reason": "FORM_CHANGED",
+        }
+
+        # Unknown custom questions and file controls retain each provider's
+        # established review policy; Greenhouse's metadata-only acceptance is
+        # still not an action, upload or submission permission.
+        for fixture_name, controls, validity in (
+            ("custom_question", _custom_question_controls(),
+             [{"validates": True, "valid": True}, {"validates": True, "valid": True}]),
+            ("documents", _document_controls(), []),
+        ):
+            expected_review, expected_validation = VALIDATION_EXPECTED[provider][fixture_name]
+            fixture = _SyntheticFormPage(controls, validity)
+            fixture_analysis = adapter.analyze_page(fixture)
+            assert fixture_analysis["status"] == "PASS"
+            assert adapter.requires_human_review(fixture_analysis) is expected_review, (
+                provider, fixture_name, fixture_analysis,
+            )
+            assert adapter.validate_page(fixture, fixture_analysis) == expected_validation, (
+                provider, fixture_name,
+            )
+            assert "PRIVATE_" not in json.dumps(fixture_analysis, sort_keys=True)
+            assert all(mode in {"count", "evaluate"} for mode, _ in fixture.reads)
+
+
+@pytest.mark.parametrize("provider", sorted(VALIDATION_PROVIDERS))
+@pytest.mark.parametrize("error_type", (OperationCancelled, OperationTimedOut))
+def test_validation_stage_preserves_operation_control_failure_before_page_access(
+    provider, error_type,
+):
+    adapter = get_provider(provider)
+    error = error_type("synthetic operation control failure")
+
+    def check():
+        raise error
+
+    with pytest.raises(error_type) as caught:
+        adapter.validate_page(_ForbiddenFixtureInput(), None, check=check)
+    assert caught.value is error
+
+
+def test_validation_stage_surface_matrix_is_complete_and_fail_closed():
+    assert VALIDATION_PROVIDERS <= set(providers())
+    assert "workday" not in VALIDATION_PROVIDERS
+    workday = get_provider("workday")
+    assert workday is not None
+    assert workday.analyze_page(_ForbiddenFixtureInput()) == {
+        "provider": "workday", "status": "UNKNOWN",
+        "reason": "WORKDAY_DOM_INSPECTION_UNAVAILABLE", "fields": [],
+    }
+    assert workday.validate_page(_ForbiddenFixtureInput()) == {
+        "status": "UNKNOWN", "reason": "WORKDAY_DOM_INSPECTION_UNAVAILABLE",
+    }
+    for provider in set(providers()) - VALIDATION_PROVIDERS - {"workday"}:
+        adapter = get_provider(provider)
+        assert adapter is not None
+        assert callable(getattr(adapter, "validate_page", None)) is False, provider
+
+
+def test_fixture_upload_and_owned_provider_allowlist_cover_every_registered_adapter():
+    registered = set(providers())
+    assert registered == set(CANONICAL_ROUTES)
+    assert FIXTURE_PROVIDERS <= registered
+    assert set(UPLOAD_REJECTIONS) <= registered
+    without_upload_surface = registered - FIXTURE_PROVIDERS - set(UPLOAD_REJECTIONS)
+    assert len(without_upload_surface) == 7
+    poison = _ForbiddenFixtureInput()
+
+    for provider in sorted(registered):
+        adapter = get_provider(provider)
+        declared = capabilities(provider)
+        assert adapter is not None and declared is not None
+        assert declared.get("mock_fixture_upload", False) is (
+            provider in FIXTURE_PROVIDERS
+        ), provider
+        upload = getattr(adapter, "upload_mock_fixture_documents", None)
+        if provider in FIXTURE_PROVIDERS or provider in UPLOAD_REJECTIONS:
+            assert callable(upload), provider
+        else:
+            assert upload is None, provider
+        if provider in UPLOAD_REJECTIONS:
+            checked = []
+            with pytest.raises(ValueError, match=f"^{UPLOAD_REJECTIONS[provider]}$"):
+                upload(poison, poison, poison, check=lambda: checked.append("check"))
+            assert checked == ["check"], provider
+        for forbidden in ("fill", "set_input_files", "click", "submit", "confirmation"):
+            assert not callable(getattr(adapter, forbidden, None)), (provider, forbidden)
+
+    for provider in sorted(registered - FIXTURE_PROVIDERS):
+        with pytest.raises(
+            OwnedATSFixtureError, match="^OWNED_ATS_PROVIDER_UNSUPPORTED$",
+        ):
+            freeze_fixture(
+                workspace_mode="FIXTURE",
+                application_id="application-1",
+                provider=provider,
+                route=poison,
+                origin=poison,
+                page_url=poison,
+                template=poison,
+                analysis=poison,
+                profile=poison,
+                document_version=1,
+                documents=(),
+            )
+        with pytest.raises(
+            OwnedATSFixtureError, match="^OWNED_ATS_PROVIDER_UNSUPPORTED$",
+        ):
+            native_adapter({"provider": provider})
+
+    for provider in sorted(FIXTURE_PROVIDERS):
+        assert native_adapter({"provider": provider}) is not None
+
+
+def test_native_route_and_confirmation_boundaries_are_limited_to_owned_adapters():
+    origin = "http://127.0.0.1:8090"
+    for provider in providers():
+        # A public provider URL is never upgraded to the owned fixture path.
+        assert native_route({"provider": provider, "url": CANONICAL_ROUTES[provider]},
+                            origin) is None, provider
+        native_url = f"{origin}/ats/native/{provider}/B"
+        native_route_input = {
+            "provider": "mock-ats", "tenant": "example", "requisition": "B",
+            "url": native_url,
+        }
+        if provider in FIXTURE_PROVIDERS:
+            assert native_route(native_route_input, origin) == {
+                "provider": provider,
+                "requisition": "B",
+                "path": f"/ats/native/{provider}/B",
+            }
+        else:
+            with pytest.raises(
+                OwnedATSFixtureError, match="^OWNED_ATS_NATIVE_ROUTE_INVALID$",
+            ):
+                native_route(native_route_input, origin)
+
+    for provider in sorted(FIXTURE_PROVIDERS):
+        path = f"/ats/native/{provider}/B"
+        native = {"provider": provider, "requisition": "B", "path": path}
+        dry = _forwarding(native, origin, "application-1", "request-1", submit=False)
+        assert dry["routes"] == [("GET", path)]
+        if provider == "ashby":
+            with pytest.raises(
+                OwnedATSFixtureError, match="^OWNED_ATS_ASHBY_SUBMISSION_UNSUPPORTED$",
+            ):
+                _forwarding(native, origin, "application-1", "request-1", submit=True)
+        else:
+            submitted = _forwarding(
+                native, origin, "application-1", "request-1", submit=True,
+            )
+            assert submitted["routes"] == [
+                ("GET", path), ("POST", path + "/submit"),
+            ]

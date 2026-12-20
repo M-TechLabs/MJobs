@@ -95,7 +95,7 @@ function Select-MJobsQueue {
     if ($all.Count -ne [int]$Document.totalCount) { throw 'MJOBS_QUEUE_INCOMPLETE: Partial Project response; refusing dispatch.' }
     $seen=@{}
     $eligible=foreach ($item in $all) {
-        if ($item.content.type -ne 'Issue' -or $item.content.repository -ne 'MulattoTech/MJobs') { continue }
+        if ($item.content.type -ne 'Issue' -or $item.content.repository -ne 'M-TechLabs/MJobs') { continue }
         $number=[int]$item.content.number
         if ($number -lt 1 -or $seen.ContainsKey($number)) { throw 'MJOBS_QUEUE_INVALID: Invalid or duplicate issue card.' }
         $seen[$number]=$true
@@ -116,10 +116,10 @@ function Get-MJobsQueue {
     return @(Select-MJobsQueue (Convert-MJobsJson $read.StdOut 'Project items'))
 }
 function Get-MJobsMainAcceptance {
-    $ref=Invoke-MJobsRead gh @('api','--hostname','github.com','repos/MulattoTech/MJobs/commits/main') -RetryRead
+    $ref=Invoke-MJobsRead gh @('api','--hostname','github.com','repos/M-TechLabs/MJobs/commits/main') -RetryRead
     $head=(Convert-MJobsJson $ref.StdOut 'GitHub main').sha
     if ($head -notmatch '^[0-9a-f]{40,64}$') { throw 'MJOBS_MAIN_INVALID: Missing main SHA.' }
-    $read=Invoke-MJobsRead gh @('api','--hostname','github.com',"repos/MulattoTech/MJobs/contents/planning/CAPABILITY_MATRIX.json?ref=$head") -RetryRead
+    $read=Invoke-MJobsRead gh @('api','--hostname','github.com',"repos/M-TechLabs/MJobs/contents/planning/CAPABILITY_MATRIX.json?ref=$head") -RetryRead
     $blob=Convert-MJobsJson $read.StdOut 'acceptance matrix'
     if ($blob.encoding -ne 'base64') { throw 'MJOBS_MATRIX_INVALID: Unsupported contents encoding.' }
     $matrix=Convert-MJobsJson ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($blob.content))) 'decoded acceptance matrix'

@@ -195,7 +195,7 @@ class MissionControl:
             return {
                 "available": True, "observed_at": observed_at,
                 "source": "PUBLISHED CANONICAL MATRICES" if published_revision else "LIVE LOCAL CANONICAL MATRICES",
-                "source_root": "MulattoTech/MJobs main" if published_revision else str(self.root.resolve()),
+                "source_root": "M-TechLabs/MJobs main" if published_revision else str(self.root.resolve()),
                 "original": original, "reference": reference,
                 "original_as_of": state["original_as_of"],
                 "reference_as_of": state["reference_as_of"],

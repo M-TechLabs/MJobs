@@ -26,7 +26,7 @@ BASE = Path(r'C:\Tools\Dev\MJobs-Micro')
 OPS_PYTHON = Path(r'C:\Tools\Dev\MJobs\.venv\Scripts\python.exe')
 STATE = HOME / 'state.json'
 LOG = HOME / 'update.log'
-REPOSITORY = 'MulattoTech/MJobs'
+REPOSITORY = 'M-TechLabs/MJobs'
 REQUIRED = ('Deployment / candidate', 'CI / required',
             'Integration / PostgreSQL and Redis', 'Security / secret scan')
 WRITERS = ('api', 'worker', 'source-worker', 'document-worker', 'ai-worker',

@@ -22,7 +22,7 @@ import re
 import subprocess
 
 
-REPOSITORY = "MulattoTech/MJobs"
+REPOSITORY = "M-TechLabs/MJobs"
 CATEGORIES = {"feature", "docs-maintenance", "security", "acceptance", "integration"}
 SHA = re.compile(r"[0-9a-f]{40}")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")

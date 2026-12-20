@@ -30,7 +30,7 @@ import httpx
 import pytest
 from redis import Redis
 from rq import Queue, Worker
-from rq.exceptions import InvalidJobOperation
+from rq.exceptions import InvalidJobOperation, NoSuchJobError
 from rq.job import Job
 from rq.registry import DeferredJobRegistry, ScheduledJobRegistry, StartedJobRegistry
 from rq.results import Result
@@ -114,6 +114,46 @@ class WorkhorseFixtureAdmissionTests(unittest.TestCase):
             with self.subTest(pttl=pttl), self.assertRaisesRegex(RuntimeError, "TTL"):
                 redis.pttl.return_value = pttl
                 workhorse_fixture.redelivery_seconds(redis, job)
+
+    def test_capture_horse_retries_transient_missing_job_hash_and_remains_bounded(self):
+        fixture = OwnedWorker(None, Mock(), "redis://127.0.0.1:6379/0",
+                              "http://127.0.0.1:1", Path("."), "capture-retry")
+        fixture.identity = ProcessIdentity(100, 50, 100, 100, 1000)
+        fixture.process = SimpleNamespace(pid=100)
+        horse = ProcessIdentity(200, 100, 200, 100, 2000)
+        worker = SimpleNamespace(name="replacement-worker",
+                                 get_current_job_id=Mock(return_value="owned-job"))
+        execution = SimpleNamespace(id="replacement-execution", job_id="owned-job",
+                                    worker_name=worker.name)
+        job = SimpleNamespace(id="owned-job", worker_name=worker.name, refresh=Mock(),
+                              get_status=Mock(side_effect=[InvalidJobOperation("transient missing hash"),
+                                                           "started"]),
+                              get_executions=Mock(return_value=[execution]))
+
+        with patch.object(fixture, "registered", return_value=worker), patch(
+                "tests.integration.rq_workhorse_fixture.descendants", side_effect=[[horse], []]):
+            captured = until(lambda: fixture.capture_horse(job),
+                             "Replacement execution did not appear after transient missing hash", seconds=.5)
+
+        self.assertIs(captured, execution)
+        self.assertEqual(job.get_status.call_count, 2)
+        self.assertEqual(fixture.horse, horse)
+
+        job.get_status.side_effect = None
+        job.get_status.return_value = "started"
+        job.refresh.side_effect = [NoSuchJobError("transient missing hash"), None]
+        with patch.object(fixture, "registered", return_value=worker), patch(
+                "tests.integration.rq_workhorse_fixture.descendants", side_effect=[[horse], []]):
+            captured = until(lambda: fixture.capture_horse(job),
+                             "Replacement execution did not survive transient refresh gap", seconds=.5)
+        self.assertIs(captured, execution)
+
+        job.refresh.side_effect = None
+        job.get_status.side_effect = InvalidJobOperation("job hash remains absent")
+        with patch.object(fixture, "registered", return_value=worker):
+            with self.assertRaisesRegex(AssertionError, "replacement job hash stayed unavailable"):
+                until(lambda: fixture.capture_horse(job),
+                      "replacement job hash stayed unavailable", seconds=.1)
 
     def test_cleanup_only_prunes_captured_expired_references_after_complete_tree_death(self):
         redis, worker = Mock(), Mock(spec=OwnedWorker)
@@ -274,6 +314,38 @@ class WorkhorseFixtureAdmissionTests(unittest.TestCase):
                             case.await_recovery("owned", job, "COMPLETED")
                         self.assertLessEqual(clock[0], 90.1)
                         output.assert_called_once()
+
+    def test_recovery_refreshes_grace_deadline_after_abandoned_execution_maintenance(self):
+        case = RqWorkhorseRecoveryTests("test_abandoned_execution_maintenance_redelivers_to_fresh_production_workhorse")
+        case.redis = Mock()
+        case.redis.pttl.side_effect = (1000, 59000, 59000)
+        clock = [0.0]
+        deadline_seen = []
+
+        def status(**_kwargs):
+            return "finished" if clock[0] >= 60 else "failed"
+
+        job = SimpleNamespace(execution_registry=SimpleNamespace(key="rq:executions:owned"),
+                              get_status=status, refresh=lambda: None,
+                              exc_info="AbandonedJobError")
+
+        def observe_replacement(deadline):
+            deadline_seen.append(deadline)
+            self.assertGreaterEqual(deadline - clock[0], 80,
+                                    "Replacement execution must receive its refreshed natural grace")
+
+        with patch("time.monotonic", side_effect=lambda: clock[0]), patch(
+                "time.sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)), patch.object(
+                case, "read", return_value={"state": "COMPLETED"}), patch.object(
+                case, "recovery_snapshot", return_value={"owned_status": "synthetic"}), patch(
+                "builtins.print") as output:
+            case.await_recovery("owned", job, "COMPLETED", on_abandoned=observe_replacement)
+
+        self.assertEqual(len(deadline_seen), 1)
+        self.assertGreaterEqual(clock[0], 60)
+        self.assertLess(clock[0], 90)
+        self.assertEqual(case.redis.pttl.call_count, 3)
+        output.assert_not_called()
 
     @contextmanager
     def signals(self):
@@ -605,8 +677,16 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
 
             until(abandoned, "Replacement never exposed actual abandoned-job maintenance", seconds=10)
             snapshots.append(self.recovery_snapshot(identifier, job))
+            # RQ maintenance can add a replacement execution reference and
+            # refresh the registry TTL. The pre-maintenance TTL is no longer
+            # the natural grace deadline for the job we are now observing.
+            deadline = time.monotonic() + workhorse_fixture.redelivery_seconds(self.redis, job)
             if on_abandoned is not None:
                 on_abandoned(deadline)
+
+            # The callback may observe the replacement workhorse registering
+            # its execution, which can refresh the natural reference TTL again.
+            deadline = time.monotonic() + workhorse_fixture.redelivery_seconds(self.redis, job)
 
             def finished():
                 if self.read(identifier)["state"] != state:
@@ -1380,12 +1460,24 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
                           "Submission execution did not naturally expire", seconds=100)
                     with self.worker(origin, "submit-replacement", queue="mjobs-application") as replacement:
                         until(replacement.registered, "Submission replacement worker did not register")
-                        self.await_recovery(identifier, job, "BLOCKED")
+
+                        def capture_replacement_execution(deadline):
+                            replacement_execution = until(
+                                lambda: replacement.capture_horse(job),
+                                "Submission replacement execution identity was not established",
+                                seconds=max(0, deadline - time.monotonic()),
+                            )
+                            self.assertNotEqual(replacement_execution.id, execution.id)
+                            self.capture_execution(identifier, replacement_execution)
+
+                        self.await_recovery(identifier, job, "BLOCKED",
+                                            on_abandoned=capture_replacement_execution)
                         job.refresh()
                         self.assertEqual(job.worker_name, replacement.worker.name)
                         self.assertNotEqual(first.worker.name, replacement.worker.name)
                         self.assertEqual(self.read(identifier)["attempt_count"], 2)
                         self.assertEqual(dispatch_pending(self.store, self.redis_url)["count"], 0)
+                        self.assertEqual(len(self.captured_executions[identifier]), 2)
                     self.assertTrue(any(identifier in line and "AbandonedJobError" in line
                                         for line in replacement.log_path.read_text().splitlines()))
 

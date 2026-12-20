@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 
 
 OWNER = "MulattoTech"
-REPOSITORY = "MulattoTech/MJobs"
+REPOSITORY = "M-TechLabs/MJobs"
 PROJECT_NUMBER = 1
 MAX_CANDIDATES = 5
 MAX_AGE_SECONDS = 600

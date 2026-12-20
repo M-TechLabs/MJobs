@@ -62,6 +62,79 @@ class LegalCategoryTests(unittest.TestCase):
         result = run({"criminal_history_attestation": SECRET}, item)
         self.assertEqual(result["result"], "UNKNOWN")
 
+    def test_required_categories_mismapped_to_ordinary_fields_stay_unknown(self):
+        prefs = {field: SECRET for field, _ in CATEGORIES}
+        for field, label in CATEGORIES:
+            for path in ("name", "email"):
+                with self.subTest(field=field, path=path):
+                    result = run(prefs, question(label, path, f"{field}-to-{path}"))
+                    self.assertEqual(result["result"], "UNKNOWN")
+                    self.assertIn(result["reason"], {
+                        "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
+                        "UNMAPPED_REQUIRED_QUESTION",
+                    })
+                    self.assertEqual(result["mappings"], [])
+                    self.assertNotIn(SECRET, str(result))
+
+    def test_broad_attestation_and_certification_wording_mismapped_stays_unknown(self):
+        labels = (
+            ("Do you certify that the information provided is true and correct?",
+             "certify-exact-variant"),
+            ("Do you certify that the information you have provided is accurate and complete?",
+             "certify-paraphrase"),
+            ("I certify that all information provided is true and complete.",
+             "first-person-certify"),
+            ("Do you confirm that the information provided is true and complete?",
+             "confirm-attestation"),
+            ("Do you attest that the information provided is accurate and complete?", "attest"),
+            ("Under penalty of perjury, is the information provided true and complete?", "perjury"),
+            ("Do you acknowledge that the information provided is true and complete?", "acknowledge"),
+            ("Are you over 18 years old?", "age"),
+            ("Are you 18 years of age or older?", "age-of"),
+            ("Are you 18+?", "age-plus"),
+        )
+        prefs = {field: SECRET for field, _ in CATEGORIES}
+        for label, case in labels:
+            for path in ("name", "email"):
+                with self.subTest(case=case, path=path):
+                    result = run(prefs, question(label, path, f"{case}-{path}"))
+                    self.assertEqual(result["result"], "UNKNOWN")
+                    self.assertIn(result["reason"], {
+                        "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
+                        "UNMAPPED_REQUIRED_QUESTION",
+                    })
+                    self.assertEqual(result["mappings"], [])
+                    self.assertNotIn(SECRET, str(result))
+
+    def test_legal_class_questions_mismapped_to_other_requirement_sources_stay_unknown(self):
+        prefs = {field: SECRET for field, _ in CATEGORIES}
+        for field, label in CATEGORIES:
+            for requirements in (
+                {"fact_ids": ["python"]},
+                {"answer_ids": ["fixture_question"]},
+                {"document_kinds": ["resume"]},
+                {"application_context": ["application_id"]},
+            ):
+                item = {"id": f"{field}-mismapped-source", "label": label,
+                        "required": True, "requirements": requirements}
+                with self.subTest(field=field, requirements=requirements):
+                    result = run(prefs, item)
+                    self.assertEqual(result["result"], "UNKNOWN")
+                    self.assertIn(result["reason"], {
+                        "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
+                        "UNMAPPED_REQUIRED_QUESTION",
+                    })
+                    self.assertEqual(result["mappings"], [])
+                    self.assertNotIn(SECRET, str(result))
+
+    def test_ordinary_name_and_email_mappings_still_pass(self):
+        for path, label in (("name", "What is your full name?"),
+                            ("email", "What is your email address?")):
+            with self.subTest(path=path):
+                result = run({}, question(label, path, f"ordinary-{path}"))
+                self.assertEqual(result["result"], "PASS")
+                self.assertEqual(result["mappings"][0]["profile_paths"], [path])
+
     def test_schema_backward_compatible_and_strict(self):
         prefs = JobPreferences()
         for field, _ in CATEGORIES:
