@@ -1980,10 +1980,12 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
                 self.assertNotIn("https://private.example", str(outcome))
 
     def test_typed_save_for_every_resolver_supported_provider_persists_route(self):
-        # Every host family the redirect resolver can verify must save (201). Only
-        # greenhouse and lever may create a discovery intent; the rest must report
-        # an explicit unavailable outcome rather than rolling the route save back.
+        # Every host family the redirect resolver can verify must save (201).
+        # Structurally tenant-qualified providers create a reviewed discovery
+        # intent; hosts without an exact structural identity still report an
+        # explicit unavailable outcome rather than rolling the route save back.
         from services.dedupe.route_redirects import ATS_HOSTS
+        from services.company_discovery.verified_route_intents import DISCOVERY_PROVIDERS
         path = ("/jobs/route-save-job/routes/route-save-aggregator/"
                 "save-verified-destination")
         with self.store.engine.begin() as connection:
@@ -2026,13 +2028,15 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
                     self.assertEqual(saved.json()["route"]["provider"], provider)
                     self.assertEqual(self.route_count(), before + 1)
                     discovery = saved.json()["verified_route_discovery_intent"]
-                    if provider in {"greenhouse", "lever"}:
+                    if provider in DISCOVERY_PROVIDERS:
                         self.assertEqual(discovery["state"], "NEEDS_ORIGIN_REVIEW")
+                        self.assertEqual(discovery["provider"], provider)
+                        self.assertEqual(discovery["tenant"], tenant)
                     else:
                         self.assertEqual(discovery, {"status": "UNSUPPORTED_PROVIDER", "intent": None})
         with self.store.engine.connect() as connection:
             intents = connection.execute(select(m.verified_route_discovery_intents.c.provider)).scalars().all()
-        self.assertEqual(sorted(intents), ["greenhouse", "lever"])
+        self.assertEqual(sorted(intents), sorted(DISCOVERY_PROVIDERS))
 
     def test_approve_and_dismiss_replays_carry_the_same_outcome_field_as_first_response(self):
         path = ("/jobs/route-save-job/routes/route-save-aggregator/"
