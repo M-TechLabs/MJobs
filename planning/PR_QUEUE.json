@@ -88,13 +88,14 @@
         "requirement": "MJ-REQ-008",
         "issue": 9,
         "pull_request": 1836,
-        "tested_source_commit": "cf40c5b49cb48a6ac4df15ddda675e9539c421f8",
-        "status": "LOCAL_ACCEPTANCE_REVIEW_PENDING",
+        "tested_source_commit": "7318ab9daa0c020ccaebbd38e92fdef3bb51fd2a",
+        "status": "LOCAL_ACCEPTANCE_PASS_REVIEW_PENDING",
         "evidence": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json",
         "live_only": [
           "physical host restart",
-          "power-loss recovery"
-        ]
+          "power-loss durability"
+        ],
+        "local_environment_skip": "Two optional PostgreSQL worker cases skipped by fixture concurrency guard; SQLite worker crash test passed."
       }
     },
     {

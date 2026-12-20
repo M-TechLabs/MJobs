@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261220-mj-req-008-draft-pr-1836",
+  "current_milestone": "20261220-mj-req-008-local-acceptance",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3798,11 +3798,52 @@
         "git_commit": "cf40c5b49cb48a6ac4df15ddda675e9539c421f8",
         "evidence_path": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
       }
+    },
+    {
+      "milestone_id": "20261220-mj-req-008-local-acceptance",
+      "timestamp": "2026-12-20T08:20:00Z",
+      "current_phase": "MJ-REQ-008 local recovery acceptance verified; PR publication and re-review pending",
+      "completed_steps": [
+        "Corrected journal recovery regression to assert invalid evidence before sync, canonical byte preservation, missing-path exclusion, and idempotent output.",
+        "Clarified that ignored outputs recovery was local environment repair and is not a PR source change.",
+        "Ran focused recovery, crash/browser, worker lifecycle, and repository validation checks on exact source 7318ab9daa0c020ccaebbd38e92fdef3bb51fd2a.",
+        "Verified controlled network-disabled container restart recovery; exact owned container cleanup confirmed."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "tests/unit/test_progress_journal_recovery.py",
+        "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json"
+      ],
+      "tests_completed": [
+        "Pinned Python 3.12.10 focused suite: 69 passed, 9 skipped, 47 subtests passed.",
+        "Pinned venv progress validate: PASS.",
+        "Pinned venv catalogue: PASS.",
+        "Commit provenance and git diff --check: PASS."
+      ],
+      "tests_remaining": [
+        "Physical host restart and power-loss durability: NOT_RUN; live-only under Finish Line 1.0 DoD.",
+        "Two optional PostgreSQL worker recovery cases skipped because fixture guard refused a second concurrent fixture; SQLite worker crash recovery passed.",
+        "Hosted CI and fresh audit re-review for final PR head: pending publication."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Physical host restart and power-loss durability are live-only and are not local acceptance blockers.",
+        "Optional PostgreSQL-specific worker cases remain unrun due to the guarded fixture concurrency limit."
+      ],
+      "evidence_path": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json",
+      "last_safe_checkpoint": {
+        "git_commit": "7318ab9daa0c020ccaebbd38e92fdef3bb51fd2a",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
+      }
     }
   ],
-  "current_phase": "MJ-REQ-008 local recovery acceptance; host and power-loss checks remain live-only",
+  "current_phase": "MJ-REQ-008 local recovery acceptance verified; PR publication and re-review pending",
   "last_safe_checkpoint": {
-    "git_commit": "cf40c5b49cb48a6ac4df15ddda675e9539c421f8",
+    "git_commit": "7318ab9daa0c020ccaebbd38e92fdef3bb51fd2a",
     "evidence_path": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
   },
   "live_integrations_tested": [

@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "recorded_at_utc": "2026-12-20T07:23:10Z",
+  "recorded_at_utc": "2026-12-20T08:20:00Z",
   "requirement_id": "MJ-REQ-008",
   "issue": 9,
   "result": "LOCAL_ACCEPTANCE_PASS",
-  "tested_source_commit_before_follow_up": "cf40c5b49cb48a6ac4df15ddda675e9539c421f8",
+  "tested_source_commit": "7318ab9daa0c020ccaebbd38e92fdef3bb51fd2a",
   "published_candidate": {
     "pr_number": 1836,
     "url": "https://github.com/M-TechLabs/MJobs/pull/1836",
-    "status": "OPEN_DRAFT",
-    "issue_reference": "Refs #9"
+    "status": "OPEN_READY",
+    "issue_reference": "Closes #9"
   },
   "local_environment_recovery": {
     "observation": "Before this task's initial validation, an ignored local outputs/job-platform-implementation-state.json referenced a missing evidence file. The tracked canonical journal remained valid.",
@@ -65,5 +65,5 @@
   ],
   "local_gaps": [],
   "non_blocking_environment_skip": "Two optional PostgreSQL worker cases were not run because the fixture guard refused a second concurrent fixture. The issue's local worker-crash criterion passed with SQLite; no existing fixture was inspected or modified.",
-  "hosted_ci_and_review": "Pending for the updated exact PR head; local test results are not a substitute."
+  "hosted_ci_and_review": "Pending after publication of the final exact head; a fresh audit re-review is requested. Local test results are not a substitute."
 }
