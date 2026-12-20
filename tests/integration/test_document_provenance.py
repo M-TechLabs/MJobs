@@ -99,12 +99,12 @@ class DocumentProvenanceTests(unittest.TestCase):
             discover(self.store, origin, 'fixture')
             job = self.store.jobs()[0]
             app_id = prepare(self.store, job['id'], 'fixture', self.root,
-                             source_language='es-MX', document_language='es')
+                             source_language='es-MX')
         rows = application_documents(self.store, app_id, self.root)
         self.assertEqual(len(rows), 2)
         for row in rows:
             self.assertEqual(row['generation_context']['source_language'], 'es-mx')
-            self.assertEqual(row['generation_context']['document_language'], 'es')
+            self.assertEqual(row['generation_context']['document_language'], 'es-mx')
             text_path = self.root / app_id / row['files']['txt']
             self.assertIn('administración de sistemas Linux', text_path.read_text(encoding='utf-8'))
 

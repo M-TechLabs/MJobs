@@ -10,6 +10,16 @@ class DocumentLanguageMetadataTests(unittest.TestCase):
             "document_language": "es",
         })
 
+    def test_omitted_document_language_falls_back_to_source_language(self):
+        self.assertEqual(document_language_metadata("es-MX"), {
+            "source_language": "es-mx",
+            "document_language": "es-mx",
+        })
+        self.assertEqual(document_language_metadata("es", "fr"), {
+            "source_language": "es",
+            "document_language": "fr",
+        })
+
     def test_invalid_or_implicit_language_values_are_rejected(self):
         for value in ("", "English", "en_US", "en--US", None):
             with self.subTest(value=value), self.assertRaises(ValueError):
