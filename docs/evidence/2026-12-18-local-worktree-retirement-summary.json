@@ -1,0 +1,299 @@
+{
+  "schema_version": 1,
+  "issue": 526,
+  "title": "Local worktree and obsolete branch retirement summary (sanitized public acceptance evidence)",
+  "requirement": "maintenance/bookkeeping (area:delivery_control, category:bookkeeping); no canonical matrix row or MJ-REQ-292 numbered step",
+  "result": "DRAFT_EVIDENCE_FOR_OWNER_REVIEW",
+  "recorded_at_utc": "2026-12-19T00:39:00Z",
+  "audited_base_commit": "a8531c173ead0e06b025b5cc72a9ce239e3b792f",
+  "scope": "Sanitized before/after bookkeeping for the 2026-12-18 local worktree and obsolete-branch retirement run, the merged safe-tooling lineage, and the private recovery-archive reference and restore procedure. Aggregate counts and reason categories only; no raw local paths, user names, tokens, sensitive branch names, worktree contents, or per-item manifests are included.",
+  "issue_acceptance_mapping": {
+    "before_after_manifest": "Sanitized before/after totals and classifications in cleanup_run; per-item private manifest retained outside the repository (see recovery_archive).",
+    "documented_recovery_procedure": "docs/runbooks/LOCAL_DRIFT.md section 'Recovery and restore from the private archive' plus recovery_procedure in this record.",
+    "validated_clean_main": "Read-only observation 2026-12-19T00:37Z: canonical maintainer checkout clean tracked tree at f3fa54cfa8e39f68a136870a3b2752478908b8c8 (main, 107 commits behind origin/main); assigned evidence worktree clean at a8531c173ead0e06b025b5cc72a9ce239e3b792f. Earlier audit packet recorded the same canonical tree clean on 2026-12-18.",
+    "safe_removal_count": "183 clean merged worktrees and 178 fully merged local branches retired; 5 detached worktrees had no branch.",
+    "explicit_preserved_blocked_list": "Aggregate preserved/blocked counts and reason categories below; explicit per-item list remains in the private local manifest/triage ledger and is not published."
+  },
+  "source_artifacts_read": [
+    {
+      "artifact": "private local sprint archive: README.md",
+      "lines": 7,
+      "sha256": "ce784cac264b230f8b159b0cb507edb2445b259b4521ed44e1ad16492922e1e0"
+    },
+    {
+      "artifact": "private local sprint archive: cleanup/report-before.txt",
+      "lines": 2139,
+      "sha256": "2c19b5a1b12e5b381e3e11d90949da62a48e6dab63b93a45382c04e267dbaa5b"
+    },
+    {
+      "artifact": "private local sprint archive: cleanup/cleanup-dry-run.txt",
+      "lines": 1482,
+      "sha256": "428a879ed73206283abddc7594fa0e21fcf6fa547572860405bf9419369310cc"
+    },
+    {
+      "artifact": "private local sprint archive: cleanup/removal-log.jsonl",
+      "lines": 183,
+      "sha256": "cb29eb45e9118920c23eb6722b3ade8f203562528c8d279c28a8ccdbd16c0ee6"
+    },
+    {
+      "artifact": "private local sprint archive: cleanup/report-after.txt",
+      "lines": 1968,
+      "sha256": "21f0a3367165655a065475a3f76dfa0be9ee88d727f9b8a62c8d4224991d515c"
+    },
+    {
+      "artifact": "private local sprint archive: triage/SUMMARY.md",
+      "lines": 145,
+      "sha256": "07a7039720020ee8122252599b1651b769f1dc080edf0d8162eaf551e6cf8b06"
+    },
+    {
+      "artifact": "private local sprint archive: triage/LEDGER-UPDATE.md",
+      "lines": 60,
+      "sha256": "7f923cd71d31098cc94cdd287a01877b768bc5fdf119bcfca1616fd48bf7ef34"
+    }
+  ],
+  "tooling": {
+    "utility": "tools/maintenance/local_drift.py",
+    "utility_lines": 448,
+    "runbook": "docs/runbooks/LOCAL_DRIFT.md",
+    "tests": "tests/unit/test_local_drift.py",
+    "test_count": 22,
+    "merged_prs": [
+      {
+        "number": 1704,
+        "merge_commit": "5cd7f9bc6d2eea9d790ea473b53286c999773f53",
+        "merged_at": "2026-12-18T14:25:26-06:00",
+        "summary": "Add local drift report and merged-worktree cleanup (report vs cleanup-merged; clean merged-worktree-only removal; no force)."
+      },
+      {
+        "number": 1709,
+        "merge_commit": "bff6a40d9d9a97ee8f4033e7b0286d030411b536",
+        "merged_at": "2026-12-18T15:18:35-06:00",
+        "summary": "Correct local drift docs and label ignored-only worktrees as local (preserved), not clean; PR body reports tests/unit/test_local_drift.py: 22 passed."
+      }
+    ],
+    "safety_contract": [
+      "report fetches/prunes only origin unless --no-fetch; failed fetch yields UNVERIFIED snapshot and cleanup --apply is refused.",
+      "cleanup-merged removes only linked worktrees with no tracked changes, no untracked non-ignored files, no ignored content at all, HEAD reachable from origin/main, not main checkout/current directory/locked/missing.",
+      "apply re-checks path, branch, HEAD and .git marker immediately before each removal; changed/replaced worktrees and newly eligible worktrees not in the plan are refused.",
+      "removal uses git worktree remove without --force; branch deletion uses git branch -d only when fully merged into origin/main; never refs/orca/*, stashes, or dirty work.",
+      "report prints counts and paths only, never file contents."
+    ]
+  },
+  "cleanup_run": {
+    "run_date_local": "2026-12-18",
+    "snapshot_verification": "Both report headers state: origin fetch --prune origin succeeded (authoritative snapshots).",
+    "before": {
+      "source": "cleanup/report-before.txt line 2139 summary; worktree rows lines 4-1478",
+      "total_worktrees": 1475,
+      "clean": 186,
+      "local_with_local_work": 649,
+      "stale": 640,
+      "with_local_work": 1289,
+      "unreadable_inventory_failures": 0,
+      "branches_with_unpublished_commits": 657,
+      "branches_local_not_stale": 1,
+      "branches_stale": 656
+    },
+    "dry_run": {
+      "source": "cleanup/cleanup-dry-run.txt line 1482; 1297 keep rows + 184 would-remove rows",
+      "total_worktrees": 1481,
+      "keep": 1297,
+      "would_remove": 184,
+      "would_remove_with_branch": 179,
+      "would_remove_without_branch_detached": 5,
+      "note": "1481 = 1475 before-snapshot paths plus 6 worktrees created after the before report; all 184 would-remove paths were clean in the before snapshot."
+    },
+    "actual_removal": {
+      "source": "cleanup/removal-log.jsonl 183 records (one JSON object per line)",
+      "worktrees_removed": 183,
+      "unique_worktrees_removed": 183,
+      "all_removed_were_clean_in_before": true,
+      "removed_set_equals_before_minus_after_paths": true,
+      "orca_records": {
+        "orca_returncode_zero": 183,
+        "orca_ok_true": 183,
+        "orca_result_removed_true": 183,
+        "orca_result_branchDeleted_true": 0,
+        "worktree_removed_true": 183,
+        "outcome_removed": 183
+      },
+      "planned_candidates_not_removed": 1,
+      "planned_candidate_not_removed_basis": "Clean workspace candidate in the dry run and before snapshot; absent from removal log; still present and clean in the after snapshot. The removal log records no reason for retaining it; identified in the private list only, not named publicly."
+    },
+    "after": {
+      "source": "cleanup/report-after.txt line 1968 summary; worktree rows lines 4-1307",
+      "total_worktrees": 1304,
+      "clean": 4,
+      "local_with_local_work": 660,
+      "stale": 640,
+      "with_local_work": 1300,
+      "unreadable_inventory_failures": 0,
+      "branches_with_unpublished_commits": 657,
+      "branches_local_not_stale": 1,
+      "branches_stale": 656
+    },
+    "reconciliation": {
+      "before_1475_minus_removed_183": 1292,
+      "new_worktrees_after_before_snapshot": 12,
+      "new_after_worktrees_state": "all 12 local (not stale, with local work)",
+      "state_transition_among_common_worktrees": "1 local -> clean",
+      "arithmetic": "1475 - 183 + 12 = 1304; clean 186 - 183 = 3 preserved clean, plus 1 local->clean transition = 4; local 649 - 1 transition + 12 new = 660; stale 640 unchanged.",
+      "retained_dry_run_candidate": "The 184th dry-run candidate remained clean in after; 186 clean before - 183 removed = 3 preserved clean (1 retained candidate + 2 clean worktrees whose HEAD is not reachable from origin/main)."
+    },
+    "preserved_blocked": {
+      "before_snapshot_preserved_total": 1292,
+      "before_snapshot_preserved_composition": {
+        "local_with_local_work_not_stale": 649,
+        "stale_unpublished_or_unreadable": 640,
+        "clean_preserved": 3
+      },
+      "clean_preserved_reasons": {
+        "retained_dry_run_candidate_reason_not_recorded": 1,
+        "head_not_reachable_from_origin_main": 2
+      },
+      "dry_run_keep_reason_counts_overlapping": {
+        "ignored_content_present": 1081,
+        "head_not_reachable_from_origin_main": 464,
+        "tracked_changes": 154,
+        "untracked_non_ignored_files": 133,
+        "main_checkout_or_current_directory": 1
+      },
+      "dry_run_keep_exact_reason_combinations": {
+        "ignored_only": 611,
+        "ignored_and_head_unreachable": 335,
+        "head_unreachable_only": 96,
+        "tracked_only": 62,
+        "ignored_and_untracked": 46,
+        "ignored_and_tracked": 44,
+        "untracked_only": 40,
+        "ignored_tracked_untracked": 20,
+        "ignored_head_unreachable_untracked": 12,
+        "ignored_tracked_head_unreachable": 9,
+        "tracked_and_untracked": 9,
+        "tracked_and_head_unreachable": 6,
+        "ignored_tracked_head_unreachable_untracked": 4,
+        "head_unreachable_and_untracked": 2,
+        "main_checkout_and_current_directory": 1
+      },
+      "note": "Reason counts overlap and sum to more than 1297 keep worktrees; the exact combinations sum to 1297."
+    }
+  },
+  "branch_retirement": {
+    "source": "cleanup/removal-log.jsonl",
+    "branches_deleted": 178,
+    "unique_branches_deleted": 178,
+    "records_with_planned_delete_branch_true": 178,
+    "records_with_planned_delete_branch_false_detached": 5,
+    "branch_deleted_returncode_zero": 178,
+    "branch_deleted_outcome_deleted": 178,
+    "branch_merged_audit_true": 178,
+    "no_branch_outcome": 5,
+    "deleted_branches_overlapping_unpublished_branch_list_before": 0,
+    "unpublished_branches_preserved_before_and_after": 657,
+    "method_evidence_note": "The removal log records Orca worktree removal separately from branch deletion (Orca branchDeleted=false for all 183; separate branch_delete_returncode=0 and branch_outcome=deleted with branch_merged_audit=true for 178). The log does not contain literal command lines or a --force flag; 'without --force' and 'git branch -d' are the documented run method from the task/runbook, while the log independently proves separate branch deletion after Orca worktree removal with merged audit and zero return codes."
+  },
+  "recovery_archive": {
+    "location_category": "maintainer workstation private local storage outside the repository; never committed or pushed",
+    "retention": "retained locally after the retirement run; not deleted",
+    "usage": "private recovery reference for preserved worktrees, unpublished branches/refs and dirty diffs; per-item paths and names stay in the private archive/triage ledger and are intentionally excluded from this public record",
+    "bundle": {
+      "description": "git bundle of unpublished refs (local branches, refs/orca, tags, scratch, recovery, and detached worktree HEADs under refs/archive/*); excludes history reachable from origin/main",
+      "refs_bundled": 4221,
+      "bundle_sha256": "f7dab2ff06621420c9aeed36473e93c5d1c98aa22f0065afc78396ea5b38ea52"
+    },
+    "worktree_inventory": {
+      "worktrees_scanned": 1447,
+      "dirty_worktrees_archived": 234,
+      "untracked_files_copied": 712,
+      "errors": 0,
+      "per_dirty_worktree_contents": [
+        "staged.patch",
+        "unstaged.patch",
+        "untracked-list.txt",
+        "untracked/ (copied files)",
+        "ignored-list.txt (paths only)"
+      ],
+      "note": "ignored file contents were not copied; ignored paths are recorded for regeneration"
+    },
+    "manifest": "private manifest file with ref and worktree inventory; not published"
+  },
+  "archive_triage": {
+    "source": "triage/SUMMARY.md and triage/LEDGER-UPDATE.md",
+    "triaged_against_origin_main": "14c5440fc7df6bb4c2d53e52809e6e1fac3ef147",
+    "refs_accounted_for": 4221,
+    "dirty_worktrees_accounted_for": 234,
+    "unique_changes": 1443,
+    "candidate_groups": 16,
+    "final_classes": {
+      "CANDIDATE": {"unique_changes": 19, "refs": 51, "dirty_worktrees": 5},
+      "UNSURE": {"unique_changes": 8, "refs": 9, "dirty_worktrees": 3},
+      "OPEN_PR": {"unique_changes": 0, "refs": 0, "dirty_worktrees": 0},
+      "DRAFT_NEEDS_FOUNDATION": {"unique_changes": 25, "refs": 28, "dirty_worktrees": 4},
+      "NEEDS_RUNTIME": {"unique_changes": 46, "refs": 118, "dirty_worktrees": 7},
+      "SUPERSEDED": {"unique_changes": 907, "refs": 1422, "dirty_worktrees": 87},
+      "OBSOLETE_POLICY": {"unique_changes": 7, "refs": 12, "dirty_worktrees": 0},
+      "NOISE": {"unique_changes": 314, "refs": 2342, "dirty_worktrees": 114},
+      "ON_MAIN": {"unique_changes": 117, "refs": 239, "dirty_worktrees": 14},
+      "TOTAL": {"unique_changes": 1443, "refs": 4221, "dirty_worktrees": 234}
+    },
+    "noise_breakdown": {
+      "line_ending_only": 183,
+      "benchmark_or_model_comparison_scratch": 71,
+      "evidence_receipt_log_generated_or_private_path": 56,
+      "generated_dependabot_tag_bump": 4
+    },
+    "ledger_update": "23 rows total moved OPEN_PR -> ON_MAIN after those PRs merged: PR #1618 moved 21 rows / 115 refs / 0 worktrees, and PR #1706 moved 2 rows / 1 ref / 1 worktree (totals: 23 rows / 116 refs / 1 worktree); totals unchanged at 1443/4221/234 and no OPEN_PR rows remain."
+  },
+  "recovery_procedure": {
+    "documented_in": "docs/runbooks/LOCAL_DRIFT.md#recovery-and-restore-from-the-private-archive",
+    "summary_steps": [
+      "Keep the private archive outside the repository and never commit/push it; fetch origin first so bundle restore only adds unpublished refs.",
+      "Restore all bundled refs under a separate namespace: git fetch <private-bundle> 'refs/*:refs/restored/*'; inspect refs/restored/* or create a normal working branch from the desired restored tip.",
+      "To restore a dirty worktree, create a fresh worktree at the relevant base/commit, check and apply staged.patch and unstaged.patch with git apply --check / git apply (use --index for staged changes), copy untracked/ into matching relative paths, and use ignored-list.txt to regenerate ignored content.",
+      "To restore a retired merged branch, recover from origin/main history (tips were audited merged into origin/main) or from refs/restored/* in the private bundle; no force-push or main rewrite is needed.",
+      "Verify the restore with read-only python -m tools.maintenance.local_drift report --no-fetch and compare against the private manifest before retiring the archive or any recovery copy."
+    ]
+  },
+  "evidence_status": {
+    "independently_evidenced_in_this_record": [
+      "before 1475 (186 clean / 649 local / 640 stale; 1289 with local work; 657 unpublished branches, 656 stale) and after 1304 (4 clean / 660 local / 640 stale; 1300 with local work; 657 unpublished branches, 656 stale) parsed from local report files",
+      "183 unique worktrees retired, 183 in removal log, 183 clean in before, 183 removed paths absent from after, 12 new after worktrees, 1 local->clean transition",
+      "178 unique branches deleted with branch_delete_returncode 0 and merged audit true; 5 detached worktrees with no branch; 0 overlap with 657 unpublished branches",
+      "dry run 1481 total = 1297 keep + 184 would-remove; keep reason counts and combinations; 1 dry-run candidate retained (clean in after) with no recorded reason",
+      "private archive README/triage counts and final class totals; ledger update 23 rows moved OPEN_PR -> ON_MAIN with totals unchanged",
+      "merged PRs #1704 and #1709 merge commits and dates in local git history",
+      "tools/maintenance/local_drift.py, docs/runbooks/LOCAL_DRIFT.md and tests/unit/test_local_drift.py contents inspected in repository at a8531c17",
+      "read-only canonical checkout observation 2026-12-19T00:37Z: clean tracked tree at f3fa54cfa8e39f68a136870a3b2752478908b8c8, main, 107 behind origin/main"
+    ],
+    "reported_not_independently_proven_here": [
+      "Literal non-force removal flag: removal log stores Orca outcome fields (ok/removed/branchDeleted) but not the command line; non-force is the task/runbook method, and Orca branchDeleted=false is logged.",
+      "Literal git branch -d command line: log stores separate branch_delete_returncode=0, branch_outcome=deleted, branch_merged_audit=true; literal command line is not in the artifact.",
+      "Reason the 184th dry-run candidate was retained: not recorded in removal log; it stayed clean in after.",
+      "Local unit-test rerun for tests/unit/test_local_drift.py: NOT_RUN in this worker session because the DSH Windows sandbox denied pytest temporary-directory access (WinError 5 during setup for all 22 tests, not product failures); PR #1709 reports 22 passed on merged main.",
+      "Earlier closure-audit claim that 183/178 was only coordinator-reported with no saved receipt is superseded for these counts by cleanup/removal-log.jsonl read here; the private run's command transcript itself was not inspected.",
+      "Older pre-cleanup snapshot mentioned in the closure audit (1470 worktrees, 651 with local work, 640 stale) predates PR #1709's ignored-only labelling change and the newer cleanup/report-before.txt; this record uses cleanup/report-before.txt as authoritative.",
+      "Prior Dec 6 independent review findings and historical issue comments were not re-audited by this worker."
+    ]
+  },
+  "privacy_review": {
+    "raw_local_paths_included": false,
+    "usernames_included": false,
+    "tokens_or_credentials_included": false,
+    "sensitive_branch_names_included": false,
+    "worktree_contents_included": false,
+    "per_item_manifest_paths_included": false,
+    "note": "Only relative private-artifact names, SHA-256 hashes, line counts, aggregate counts, reason categories, commit SHAs, and public repository paths are recorded."
+  },
+  "limits_and_remaining_before_closure": [
+    "This is a draft PR evidence record (Refs #526); the integration owner decides closure and no Closes/Fixes/Resolves trailer is used.",
+    "Independent non-author review of this sanitized record and owner verification of the private per-item manifest/preserved list and archive are still required.",
+    "Canonical main should be re-observed clean at closure time; read-only observation here was clean but 107 commits behind origin/main.",
+    "Per-item preserved/blocked worktree and branch names remain private in the local archive/triage ledger, not in the public repository.",
+    "No canonical acceptance matrix row or MJ-REQ-292 numbered step is updated; this bookkeeping issue is outside those matrices."
+  ],
+  "validation": {
+    "git_diff_check": "clean (verified before commit)",
+    "commit_provenance": "python -m tools.verification.commit_provenance --commit HEAD: PASS (docs-only commit; provenance trailers present)",
+    "local_drift_unit_tests": "NOT_RUN in worker session: sandbox denied pytest temporary-directory access (WinError 5 during fixture setup); PR #1709 reports 22 passed for tests/unit/test_local_drift.py"
+  }
+}
