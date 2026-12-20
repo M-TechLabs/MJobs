@@ -31,11 +31,18 @@ from services.company_discovery.company_context import (
     _source_url,
     _within_domain,
 )
+from services.company_discovery.employer_statement import (
+    canonical_response_url,
+    extract_employer_statement,
+    is_valid_employer_statement_provenance,
+    response_origin,
+)
 from services.company_discovery.public_client import (
     MAX_RESPONSE_BYTES,
     PublicCompanyClient,
     PublicFetchError,
 )
+from services.normalization.jobs import normalize_company_name
 
 
 MAX_SOURCE_SNAPSHOT_BYTES = 32 * 1024
@@ -48,6 +55,7 @@ _SNAPSHOT_KEYS = frozenset({
     "content_type", "response_sha256", "fetched_at", "text_length",
     "text_excerpt",
 })
+_STATEMENT_SNAPSHOT_KEY = "employer_statement"
 
 
 def _canonical_bytes(value):
@@ -160,7 +168,7 @@ def _summary_result(raw):
     return result, content, hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
-def _snapshot_from_response(response, source_url):
+def _snapshot_evidence(response, source_url):
     status = getattr(response, "status_code", None)
     if type(status) is not int or not 200 <= status < 300:
         raise ValueError("COMPANY_CONTEXT_FETCH_INVALID")
@@ -192,13 +200,11 @@ def _snapshot_from_response(response, source_url):
     }
     if len(_canonical_bytes(snapshot)) > MAX_SOURCE_SNAPSHOT_BYTES:
         raise ValueError("COMPANY_CONTEXT_FETCH_INVALID")
-    return snapshot, _digest(snapshot)
+    return snapshot, _digest(snapshot), raw
 
 
-def fetch_first_party_snapshot(source_url, *, client=None, check=None,
-                               timeout_seconds=30):
-    """Fetch one already-verified first-party page into a bounded snapshot."""
-    source_url, _ = _source_url(source_url)
+def _first_party_response(source_url, *, client=None, check=None,
+                          timeout_seconds=30):
     if client is None:
         if (type(timeout_seconds) not in (int, float)
                 or not math.isfinite(timeout_seconds)
@@ -208,27 +214,97 @@ def fetch_first_party_snapshot(source_url, *, client=None, check=None,
             source_url, check=check, total_timeout=timeout_seconds,
         )
         try:
-            response = bounded.get(source_url)
+            return bounded.get(source_url)
         except PublicFetchError:
             raise ValueError("COMPANY_CONTEXT_FETCH_FAILED") from None
         except Exception:
             raise ValueError("COMPANY_CONTEXT_FETCH_FAILED") from None
         finally:
             bounded.close()
-    else:
-        if not callable(getattr(client, "get", None)):
-            raise ValueError("COMPANY_CONTEXT_FETCH_INVALID")
-        try:
-            response = client.get(source_url)
-        except Exception:
-            raise ValueError("COMPANY_CONTEXT_FETCH_FAILED") from None
-    return _snapshot_from_response(response, source_url)
+    if not callable(getattr(client, "get", None)):
+        raise ValueError("COMPANY_CONTEXT_FETCH_INVALID")
+    try:
+        return client.get(source_url)
+    except Exception:
+        raise ValueError("COMPANY_CONTEXT_FETCH_FAILED") from None
+
+
+def fetch_first_party_snapshot(source_url, *, client=None, check=None,
+                               timeout_seconds=30):
+    """Fetch one already-verified first-party page into a bounded snapshot."""
+    source_url, _ = _source_url(source_url)
+    response = _first_party_response(
+        source_url, client=client, check=check, timeout_seconds=timeout_seconds,
+    )
+    snapshot, snapshot_sha256, _ = _snapshot_evidence(response, source_url)
+    return snapshot, snapshot_sha256
+
+
+def _verified_aliases(connection, company_id, company_name):
+    """Return only verified aliases uniquely owned by this exact company."""
+    rows = [dict(row) for row in connection.execute(select(
+        m.company_aliases.c.company_id,
+        m.company_aliases.c.alias,
+        m.company_aliases.c.normalized_alias,
+    ).where(m.company_aliases.c.verified.is_(True))).mappings()]
+    owners = {}
+    for row in rows:
+        owners.setdefault(row["normalized_alias"], set()).add(row["company_id"])
+    company_identity = normalize_company_name(company_name)
+    aliases = {}
+    for row in rows:
+        if row["company_id"] != company_id:
+            continue
+        normalized = row["normalized_alias"]
+        if owners.get(normalized) != {company_id}:
+            continue
+        alias = row["alias"]
+        if (not isinstance(alias, str) or not alias or len(alias) > 500
+                or any(ord(char) < 32 and char not in "\t\n\r" for char in alias)):
+            continue
+        alias_identity = normalize_company_name(alias)
+        if (not alias_identity or len(alias_identity) > 200
+                or alias_identity == company_identity
+                or alias_identity in aliases):
+            continue
+        aliases[alias_identity] = alias
+    return tuple(aliases[key] for key in sorted(aliases))
+
+
+def _extract_statement(response_bytes, snapshot, company_name, verified_aliases):
+    try:
+        statement = extract_employer_statement(
+            response_bytes,
+            response_url=snapshot["final_url"],
+            approved_response_origin=response_origin(snapshot["final_url"]),
+            company_name=company_name,
+            verified_aliases=verified_aliases,
+        )
+    except ValueError:
+        raise ValueError("COMPANY_CONTEXT_STATEMENT_INVALID") from None
+    if statement is None:
+        return None
+    if (not is_valid_employer_statement_provenance(
+                statement, response_url=snapshot["final_url"],
+                response_sha256=snapshot["response_sha256"])
+            or statement["response_sha256"] != snapshot["response_sha256"]
+            or statement["canonical_url"]
+            != canonical_response_url(snapshot["final_url"])):
+        raise ValueError("COMPANY_CONTEXT_STATEMENT_INVALID")
+    return statement
 
 
 def _snapshot_integrity(row):
     snapshot = row.get("source_snapshot")
-    if (not isinstance(snapshot, dict) or set(snapshot) != _SNAPSHOT_KEYS
-            or snapshot.get("schema_version") != 1
+    if not isinstance(snapshot, dict):
+        return False
+    keys = set(snapshot)
+    if keys not in {
+        _SNAPSHOT_KEYS,
+        _SNAPSHOT_KEYS | {_STATEMENT_SNAPSHOT_KEY},
+    }:
+        return False
+    if (snapshot.get("schema_version") != 1
             or snapshot.get("source_url") != row.get("source_url")
             or not isinstance(snapshot.get("final_url"), str)
             or type(snapshot.get("status_code")) is not int
@@ -240,6 +316,19 @@ def _snapshot_integrity(row):
             or not isinstance(snapshot.get("text_excerpt"), str)
             or len(snapshot.get("text_excerpt")) > MAX_SOURCE_EXCERPT_CHARS):
         return False
+    if _STATEMENT_SNAPSHOT_KEY in snapshot:
+        statement = snapshot.get(_STATEMENT_SNAPSHOT_KEY)
+        if (not is_valid_employer_statement_provenance(
+                statement, response_url=snapshot["final_url"],
+                response_sha256=snapshot.get("response_sha256"))
+                or statement["response_sha256"] != snapshot.get("response_sha256")):
+            return False
+        try:
+            _, statement_host = _source_url(statement["canonical_url"])
+        except (TypeError, ValueError):
+            return False
+        if not _within_domain(statement_host, row.get("verified_domain") or ""):
+            return False
     try:
         encoded = _canonical_bytes(snapshot)
     except (TypeError, ValueError):
@@ -364,18 +453,32 @@ def refresh_company_context(store, company_source_id, *, profile_id,
             raise ValueError("COMPANY_CONTEXT_REVISION_STALE")
         company = connection.execute(select(m.companies.c.name).where(
             m.companies.c.id == source["company_id"])).scalar_one_or_none()
+        verified_aliases = _verified_aliases(
+            connection, source["company_id"], str(company or ""),
+        )
     facts, facts_sha256 = _profile_and_facts(
         store, profile_id, expected_profile_version,
     )
 
-    snapshot, snapshot_sha256 = fetch_first_party_snapshot(
+    response = _first_party_response(
         source_url, client=client, check=check, timeout_seconds=timeout_seconds,
+    )
+    snapshot, snapshot_sha256, response_bytes = _snapshot_evidence(
+        response, source_url,
     )
     _, final_host = _source_url(snapshot["final_url"])
     if not _within_domain(final_host, proof["verified_domain"]):
         raise ValueError("COMPANY_CONTEXT_SOURCE_UNVERIFIED")
     if snapshot["source_url"] != source_url:
         raise ValueError("COMPANY_CONTEXT_FETCH_INVALID")
+    statement = _extract_statement(
+        response_bytes, snapshot, str(company or ""), verified_aliases,
+    )
+    if statement is not None:
+        snapshot = {**snapshot, _STATEMENT_SNAPSHOT_KEY: statement}
+        if len(_canonical_bytes(snapshot)) > MAX_SOURCE_SNAPSHOT_BYTES:
+            raise ValueError("COMPANY_CONTEXT_FETCH_INVALID")
+        snapshot_sha256 = _digest(snapshot)
 
     summary_input = {
         "schema_version": 1,
@@ -559,19 +662,22 @@ def approved_generated_company_context(store, company_source_id, profile_id):
         ).order_by(
             m.company_intelligence_revisions.c.revision.desc(),
         )).mappings()
-        for row in rows:
-            item = _display(connection, row)
-            if not item["user_approved"]:
-                continue
-            try:
-                facts, facts_sha256 = _profile_and_facts(
-                    store, profile_id, row["profile_version"],
-                )
-            except ValueError:
-                continue
-            if (facts_sha256 != row["approved_facts_sha256"]
-                    or [fact["fact_id"] for fact in facts]
-                    != list(row["approved_fact_ids"])):
-                continue
-            return item
+        try:
+            for row in rows:
+                item = _display(connection, row)
+                if not item["user_approved"]:
+                    continue
+                try:
+                    facts, facts_sha256 = _profile_and_facts(
+                        store, profile_id, row["profile_version"],
+                    )
+                except ValueError:
+                    continue
+                if (facts_sha256 != row["approved_facts_sha256"]
+                        or [fact["fact_id"] for fact in facts]
+                        != list(row["approved_fact_ids"])):
+                    continue
+                return item
+        finally:
+            rows.close()
     return None

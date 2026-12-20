@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from services.company_discovery import company_context_refresh as refresh
+from services.company_discovery.aliases import record_company_alias
 from services.company_discovery.company_context import (
     list_company_contexts,
     review_company_context,
@@ -46,6 +47,29 @@ SNAPSHOT_KEYS = {
     "content_type", "response_sha256", "fetched_at", "text_length",
     "text_excerpt",
 }
+STATEMENT_KEYS = {
+    "statement_kind", "statement", "organization_name", "attribution",
+    "canonical_url", "response_sha256", "statement_sha256",
+}
+
+
+def _jsonld_page(description, *, name="Acme",
+                 url="https://careers.acme.example/about"):
+    organization = {
+        "@type": "https://schema.org/Organization",
+        "name": name,
+        "url": url,
+        "description": description,
+    }
+    payload = json.dumps(
+        {"@context": "https://schema.org", "@graph": [organization]},
+        ensure_ascii=False, separators=(",", ":"),
+    )
+    return (
+        "<!doctype html><html><head>"
+        '<script type="application/ld+json">' + payload + "</script>"
+        "</head><body>Acme page</body></html>"
+    )
 
 
 def _digest(value):
@@ -110,7 +134,8 @@ class CompanyContextRefreshTests(unittest.TestCase):
         return Client()
 
     def _summarize(self, *, summary="Acme builds regional infrastructure.",
-                   signals=None, called=None):
+                   signals=None, called=None, expect_statement=False,
+                   excerpt_text="Acme builds regional infrastructure"):
         def summarize(payload):
             self.assertEqual(payload["schema_version"], 1)
             self.assertEqual(
@@ -126,14 +151,25 @@ class CompanyContextRefreshTests(unittest.TestCase):
             self.assertNotIn("email", json.dumps(payload))
             self.assertNotIn("Pending private fact", json.dumps(payload))
             snapshot = payload["source"]["source_snapshot"]
-            self.assertEqual(set(snapshot), SNAPSHOT_KEYS)
+            self.assertEqual(
+                set(snapshot),
+                SNAPSHOT_KEYS | ({"employer_statement"} if expect_statement else set()),
+            )
             self.assertEqual(
                 payload["source"]["source_snapshot_sha256"], _digest(snapshot),
             )
-            self.assertIn(
-                "Acme builds regional infrastructure",
-                snapshot["text_excerpt"],
-            )
+            if expect_statement:
+                self.assertIn("Acme", snapshot["text_excerpt"])
+            else:
+                self.assertIn(
+                    excerpt_text,
+                    snapshot["text_excerpt"],
+                )
+            if expect_statement:
+                statement = snapshot["employer_statement"]
+                self.assertEqual(set(statement), STATEMENT_KEYS)
+                self.assertNotIn("verified", statement)
+                self.assertNotIn("user_approved", statement)
             if called is not None:
                 called.append(payload)
             return json.dumps({
@@ -602,6 +638,330 @@ class CompanyContextRefreshTests(unittest.TestCase):
             )["id"],
             pending["id"],
         )
+
+    def test_employer_statement_provenance_is_stored_grounded_and_preserved(self):
+        page = _jsonld_page("Acme builds regional infrastructure.")
+        called = []
+        first = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="statement-refresh-one",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(called=called, expect_statement=True),
+            client=self._client(page),
+        )
+        statement = first["source_snapshot"]["employer_statement"]
+        self.assertEqual(set(statement), STATEMENT_KEYS)
+        self.assertEqual(statement, {
+            "statement_kind": "ORGANIZATION_DESCRIPTION",
+            "statement": "Acme builds regional infrastructure.",
+            "organization_name": "Acme",
+            "attribution": "EMPLOYER_STRUCTURED_PAGE_STATEMENT",
+            "canonical_url": "https://careers.acme.example/about",
+            "response_sha256": hashlib.sha256(page.encode("utf-8")).hexdigest(),
+            "statement_sha256": hashlib.sha256(
+                b"Acme builds regional infrastructure.").hexdigest(),
+        })
+        self.assertEqual(
+            called[0]["source"]["source_snapshot"]["employer_statement"],
+            statement,
+        )
+        self.assertEqual(
+            called[0]["source"]["source_snapshot_sha256"],
+            first["source_snapshot_sha256"],
+        )
+        self.assertEqual(
+            first["source_snapshot_sha256"], _digest(first["source_snapshot"]),
+        )
+        base_snapshot = {
+            key: value for key, value in first["source_snapshot"].items()
+            if key != "employer_statement"
+        }
+        self.assertNotEqual(first["source_snapshot_sha256"], _digest(base_snapshot))
+        self.assertEqual(first["source_snapshot_integrity"], "VALID")
+        self.assertEqual(first["review_state"], "PENDING")
+        self.assertFalse(first["user_approved"])
+
+        accepted = refresh.review_generated_company_context(
+            self.store, first["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=first["content_sha256"],
+        )
+        self.assertTrue(accepted["user_approved"])
+        self.assertEqual(
+            accepted["source_snapshot"]["employer_statement"], statement,
+        )
+        accepted_row = self._revision_row(first["id"])
+        second_page = _jsonld_page("Acme expands regional infrastructure.")
+        second = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=1,
+            request_id="statement-refresh-two",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(
+                summary="Acme expands regional infrastructure.",
+                expect_statement=True,
+            ),
+            client=self._client(second_page),
+        )
+        self.assertEqual(second["revision"], 2)
+        self.assertEqual(second["review_state"], "PENDING")
+        self.assertEqual(
+            second["source_snapshot"]["employer_statement"]["statement"],
+            "Acme expands regional infrastructure.",
+        )
+        self.assertEqual(self._revision_row(first["id"]), accepted_row)
+        history = refresh.list_generated_company_contexts(
+            self.store, self.source["id"], profile_id="fixture",
+        )
+        self.assertEqual([row["revision"] for row in history], [2, 1])
+        self.assertEqual(
+            history[0]["source_snapshot"]["employer_statement"]["statement"],
+            "Acme expands regional infrastructure.",
+        )
+        self.assertEqual(
+            history[1]["source_snapshot"]["employer_statement"], statement,
+        )
+        approved = refresh.approved_generated_company_context(
+            self.store, self.source["id"], "fixture",
+        )
+        self.assertEqual(approved["id"], first["id"])
+        self.assertEqual(approved["source_snapshot"]["employer_statement"], statement)
+        self.assertEqual(
+            [row["id"] for row in list_company_contexts(self.store, self.source["id"])],
+            [self.user_context["id"]],
+        )
+
+    def test_failed_statement_extraction_preserves_approved_revision_and_rows(self):
+        page = _jsonld_page("Acme builds regional infrastructure.")
+        first = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="statement-accepted",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(expect_statement=True),
+            client=self._client(page),
+        )
+        accepted = refresh.review_generated_company_context(
+            self.store, first["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=first["content_sha256"],
+        )
+        self.assertTrue(accepted["user_approved"])
+        baseline = self._rows()
+
+        def must_not_summarize(payload):
+            raise AssertionError("invalid structured evidence must not be summarized")
+
+        for index, bad_page in enumerate((
+            '<html><script type="application/ld+json">{broken</script></html>',
+            _jsonld_page(
+                "Acme builds regional infrastructure.",
+                url="https://attacker.example.test/about",
+            ),
+        )):
+            with self.subTest(index=index):
+                with self.assertRaisesRegex(
+                    ValueError, "COMPANY_CONTEXT_STATEMENT_INVALID",
+                ):
+                    refresh.refresh_company_context(
+                        self.store, self.source["id"], profile_id="fixture",
+                        expected_profile_version=self.profile_version,
+                        expected_revision=1,
+                        request_id=f"statement-invalid-{index}",
+                        source_url="https://careers.acme.example/about",
+                        summarize=must_not_summarize,
+                        client=self._client(bad_page),
+                    )
+                self.assertEqual(self._rows(), baseline)
+                self.assertEqual(
+                    refresh.approved_generated_company_context(
+                        self.store, self.source["id"], "fixture",
+                    )["id"],
+                    first["id"],
+                )
+                self.assertEqual(
+                    self._revision_row(first["id"])["source_snapshot"],
+                    baseline["company_intelligence_revisions"][0]["source_snapshot"],
+                )
+
+        with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            refresh.refresh_company_context(
+                self.store, self.source["id"], profile_id="fixture",
+                expected_profile_version=self.profile_version, expected_revision=1,
+                request_id="statement-invalid-summary",
+                source_url="https://careers.acme.example/about",
+                summarize=lambda payload: {"company_name": "Acme"},
+                client=self._client(page),
+            )
+        self.assertEqual(self._rows(), baseline)
+        self.assertEqual(
+            [row["revision"] for row in refresh.list_generated_company_contexts(
+                self.store, self.source["id"], profile_id="fixture",
+            )],
+            [1],
+        )
+        self.assertEqual(
+            [row["id"] for row in list_company_contexts(self.store, self.source["id"])],
+            [self.user_context["id"]],
+        )
+
+    def test_absent_statement_is_omitted_without_blocking_refresh(self):
+        page = _jsonld_page(
+            "Other Employer builds regional infrastructure.", name="Other Employer",
+        )
+        called = []
+        revision = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="statement-absent",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(
+                called=called, excerpt_text="Other Employer",
+            ),
+            client=self._client(page),
+        )
+        self.assertEqual(set(revision["source_snapshot"]), SNAPSHOT_KEYS)
+        self.assertNotIn("employer_statement", revision["source_snapshot"])
+        self.assertEqual(
+            revision["source_snapshot_sha256"], _digest(revision["source_snapshot"]),
+        )
+        self.assertEqual(revision["source_snapshot_integrity"], "VALID")
+        self.assertNotIn("employer_statement", called[0]["source"]["source_snapshot"])
+        approved = refresh.review_generated_company_context(
+            self.store, revision["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=revision["content_sha256"],
+        )
+        self.assertTrue(approved["user_approved"])
+
+    def test_statement_provenance_tampering_blocks_integrity_and_approval(self):
+        page = _jsonld_page("Acme builds regional infrastructure.")
+        first = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="statement-tamper",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(expect_statement=True),
+            client=self._client(page),
+        )
+        accepted = refresh.review_generated_company_context(
+            self.store, first["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=first["content_sha256"],
+        )
+        self.assertTrue(accepted["user_approved"])
+
+        def tamper(snapshot):
+            with self.store.engine.begin() as connection:
+                connection.execute(m.company_intelligence_revisions.update().where(
+                    m.company_intelligence_revisions.c.id == first["id"],
+                ).values(
+                    source_snapshot=snapshot,
+                    source_snapshot_sha256=_digest(snapshot),
+                ))
+
+        def assert_blocked():
+            history = refresh.list_generated_company_contexts(
+                self.store, self.source["id"], profile_id="fixture",
+            )
+            self.assertEqual(history[0]["source_snapshot_integrity"], "MISMATCH")
+            self.assertFalse(history[0]["user_approved"])
+            self.assertIsNone(refresh.approved_generated_company_context(
+                self.store, self.source["id"], "fixture",
+            ))
+            with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_CONTENT_CHANGED",
+            ):
+                refresh.review_generated_company_context(
+                    self.store, first["id"], profile_id="fixture",
+                    company_source_id=self.source["id"], approved=True,
+                    content_sha256=first["content_sha256"],
+                )
+
+        tampered_statement = json.loads(json.dumps(first["source_snapshot"]))
+        tampered_statement["employer_statement"]["statement"] = "Forged claim."
+        tamper(tampered_statement)
+        assert_blocked()
+
+        mismatched_source = json.loads(json.dumps(first["source_snapshot"]))
+        mismatched_source["employer_statement"]["response_sha256"] = "f" * 64
+        tamper(mismatched_source)
+        assert_blocked()
+
+        mismatched_origin = json.loads(json.dumps(first["source_snapshot"]))
+        mismatched_origin["employer_statement"]["canonical_url"] = (
+            "https://attacker.example.test/about"
+        )
+        tamper(mismatched_origin)
+        assert_blocked()
+
+        self.assertEqual(
+            [row["id"] for row in list_company_contexts(self.store, self.source["id"])],
+            [self.user_context["id"]],
+        )
+
+    def test_only_unique_verified_aliases_are_used_for_statement_attribution(self):
+        record_company_alias(
+            self.store, "acme", "Acme Holdings", verified=True,
+            source="synthetic verified alias",
+        )
+        page = _jsonld_page(
+            "Acme Holdings builds regional infrastructure.", name="Acme Holdings",
+        )
+        unique = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="statement-alias-unique",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(expect_statement=True),
+            client=self._client(page),
+        )
+        self.assertEqual(
+            unique["source_snapshot"]["employer_statement"]["organization_name"],
+            "Acme Holdings",
+        )
+
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "other", "name": "Other", "domain": "other.example",
+            })
+        record_company_alias(
+            self.store, "other", "Acme Holdings", verified=True,
+            source="synthetic conflicting alias",
+        )
+        shared = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=1,
+            request_id="statement-alias-shared",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(
+                expect_statement=False, excerpt_text="Acme Holdings",
+            ),
+            client=self._client(page),
+        )
+        self.assertEqual(set(shared["source_snapshot"]), SNAPSHOT_KEYS)
+        self.assertNotIn("employer_statement", shared["source_snapshot"])
+
+        record_company_alias(
+            self.store, "acme", "Acme Labs", verified=False,
+            source="synthetic unverified alias",
+        )
+        unverified_page = _jsonld_page(
+            "Acme Labs builds regional infrastructure.", name="Acme Labs",
+        )
+        unverified = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=2,
+            request_id="statement-alias-unverified",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(
+                expect_statement=False, excerpt_text="Acme Labs",
+            ),
+            client=self._client(unverified_page),
+        )
+        self.assertEqual(set(unverified["source_snapshot"]), SNAPSHOT_KEYS)
+        self.assertNotIn("employer_statement", unverified["source_snapshot"])
 
 
 class CompanyContextRefreshMigrationTests(unittest.TestCase):
