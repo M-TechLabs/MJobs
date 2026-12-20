@@ -228,6 +228,35 @@ describe('ProfileLedger (Career Ledger #1851)', () => {
     expect(statusHtml).toContain('Approved');
   });
 
+  it('disables profile fields and remove controls while the selected profile is loading', () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      act(() => {
+        root.render(
+          <ProfileLedger {...makeProps({ editor: makeProfile({ id: 'other-profile' }) })} />,
+        );
+      });
+      const fieldset = host.querySelector<HTMLFieldSetElement>('.profile-editor-gate');
+      expect(fieldset?.disabled).toBe(true);
+
+      const textInput = fieldset?.querySelector('input');
+      const checkbox = fieldset?.querySelector('input[type="checkbox"]');
+      const select = fieldset?.querySelector('select');
+      const removeButton = Array.from(fieldset?.querySelectorAll('button') || [])
+        .find(button => button.textContent?.trim() === 'Remove');
+      expect(textInput?.matches(':disabled')).toBe(true);
+      expect(checkbox?.matches(':disabled')).toBe(true);
+      expect(select?.matches(':disabled')).toBe(true);
+      expect(removeButton?.matches(':disabled')).toBe(true);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
   it('renders empty states cleanly without duplicating Add fact or Add answer buttons', () => {
     const emptyEditor = makeProfile({ facts: [], answers: [] });
     const html = renderToStaticMarkup(<ProfileLedger {...makeProps({ editor: emptyEditor })} />);

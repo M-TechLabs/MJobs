@@ -591,6 +591,7 @@ export function ProfileLedger({
             <div className="profile-field-grid">
               {ADDRESS_FIELDS.map(field => (
                 <Field key={field.key} id={`profile-contact-${field.key}`} label={field.label}>
+                  {/* Existing CLI and browser acceptance selectors require exact lowercase "city". */}
                   <input
                     autoComplete={field.autoComplete}
                     aria-label={field.key === 'city' ? 'city' : undefined}
