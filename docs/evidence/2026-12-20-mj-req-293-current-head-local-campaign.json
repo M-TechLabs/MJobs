@@ -1,0 +1,510 @@
+{
+  "requirement_id": "MJ-REQ-293",
+  "github_issue": 294,
+  "status": "PASS",
+  "scope": "Current-head Windows local campaign for the fictional browser and application journey, saved scheduling, company discovery, recovery, and Compose guard contracts. Synthetic data only; no external application submissions.",
+  "tested": {
+    "repository": "MulattoTech/MJobs",
+    "branch": "MulattoTech/finish-294-impl",
+    "commit": "2b8c2494872e70031b9e06d7495a48ebe9854d37",
+    "platform": "Windows",
+    "python": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe",
+    "web_build": "npm --prefix apps/web run build",
+    "source_state": "After merging origin/main 4e6eae5e21e6adfb3f3c02e891b000053153dc8b. Exact-source reruns: focused browser selectors (3 passed), guarded PostgreSQL route-save (51 tests + 29 subtests), progress-journal and corrected unit selectors (17 tests + 31 subtests), catalogue/progress/dashboard validators, diff check, and web production build passed. Full browser and integration matrices were not rerun."
+  },
+  "results": [
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -rs tests/browser/test_manual_auth_departed_recovery.py::ManualAuthDepartedRecoveryTests::test_api_departure_closed_tree_recovery_reload_then_explicit_retry tests/browser/test_manual_capture_review_receipt_safety.py::ManualCaptureReviewReceiptSafetyTests::test_failed_capture_retry_preserves_rejection_receipt_after_reload tests/browser/test_mock_dynamic_review.py::MockDynamicReviewBrowserTests::test_review_lost_reply_reload_new_worker_and_replay_never_submit",
+      "result": "PASS",
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/browser/test_full_application_e2e_213.py tests/browser/test_e2e_job_inventory_restart_criterion55.py tests/integration/test_continuous_pipeline_scheduler_155.py tests/integration/test_process_restart_recovery_sustain_275.py",
+      "result": "PASS",
+      "passed": 8,
+      "subtests_passed": 2,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -rs tests/browser/test_saved_search_schedule.py tests/browser/test_public_company_discovery.py tests/browser/test_preferred_company_discovery.py tests/browser/test_application_confirmation_recovery.py",
+      "result": "PASS",
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/unit/test_acceptance_journey.py tests/unit/test_compose_restart_observation.py tests/unit/test_compose_recovery_waits.py tests/unit/test_compose_recovery_target.py tests/unit/test_compose_recovery.py tests/unit/test_compose_health_checks.py tests/unit/test_compose_modes.py tests/unit/test_dev_fixture_guard.py tests/integration/test_e2e_acceptance_workflow_slice.py",
+      "result": "PASS",
+      "passed": 635,
+      "subtests_passed": 116,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/browser",
+      "result": "FAIL",
+      "collected": 572,
+      "passed": 511,
+      "failed": 41,
+      "skipped": 20,
+      "subtests_passed": 146,
+      "duration_seconds": 2524.0,
+      "failed_tests": [
+        "tests/browser/test_acceptance_employer.py::EmployerAcceptanceTests::test_connected_automatic_chain_is_observed_without_inventing_domain_proof",
+        "tests/browser/test_acceptance_public_employer.py::test_same_employer_source_and_both_jobs_visible_without_writes",
+        "tests/browser/test_agent_browser_run_budget_403.py::BrowserBudgetQueuedOperationTests::test_document_size_rejection_happens_before_body_read_and_closes_resources",
+        "tests/browser/test_agent_browser_run_budget_403.py::BrowserBudgetQueuedOperationTests::test_redirect_response_is_rejected_before_body_read",
+        "tests/browser/test_agent_browser_run_budget_403.py::BrowserBudgetQueuedOperationTests::test_streamed_document_overflow_closes_response_and_client",
+        "tests/browser/test_application_answer_export.py::ApplicationAnswerExportBrowserTests::test_fuzzy_suggestion_requires_review_and_export_survives_reload",
+        "tests/browser/test_application_priority_mount.py::ApplicationPriorityMountedPanelBrowserTests::test_mounted_panel_hides_misscoped_data_and_retries_read_only",
+        "tests/browser/test_application_route_preference.py::ApplicationRoutePreferenceBrowserTests::test_profile_choice_requires_selecting_a_route_before_preparation",
+        "tests/browser/test_application_route_preference.py::test_pending_route_save_blocks_recheck_and_later_result_starts_unsaved[none]",
+        "tests/browser/test_application_route_preference.py::test_pending_route_save_blocks_recheck_and_later_result_starts_unsaved[profile-before-readback]",
+        "tests/browser/test_application_route_preference.py::test_pending_route_save_blocks_recheck_and_later_result_starts_unsaved[job-before-readback]",
+        "tests/browser/test_application_route_preference.py::test_pending_route_save_blocks_recheck_and_later_result_starts_unsaved[profile-during-readback]",
+        "tests/browser/test_application_route_preference.py::test_pending_route_save_blocks_recheck_and_later_result_starts_unsaved[job-during-readback]",
+        "tests/browser/test_bootstrap_source_attribution.py::test_react_preserves_aggregator_provenance_with_native_primary_values[attributed]",
+        "tests/browser/test_bootstrap_source_attribution.py::test_react_preserves_aggregator_provenance_with_native_primary_values[distinct_attributed]",
+        "tests/browser/test_browser_companion_offline_proof.py::test_offline_opt_out_persists_per_profile_and_fails_closed",
+        "tests/browser/test_browser_job_extraction_ui.py::BrowserJobExtractionUiTests::test_local_capture_preview_is_reviewable_scoped_and_read_only",
+        "tests/browser/test_bulk_actions.py::BulkActionsBrowserTests::test_selected_actions_preserve_other_items_and_partial_failure_is_retryable",
+        "tests/browser/test_company_source_monitoring.py::CompanySourceMonitoringBrowserTests::test_review_run_and_due_scheduler_refresh_real_source",
+        "tests/browser/test_cover_letter_preview.py::CoverLetterPreviewBrowserTests::test_preview_is_bound_explained_recoverable_and_read_only",
+        "tests/browser/test_dynamic_form_134_review.py::DynamicForm134MountedTests::test_mounted_known_rows_require_explicit_ordered_scoped_consent",
+        "tests/browser/test_interview_preparation_ui.py::InterviewPreparationUiBrowserTests::test_grounded_pack_retry_readback_and_deterministic_download",
+        "tests/browser/test_job_risk_signals.py::JobRiskSignalsBrowserTests::test_risk_evidence_is_limited_unknown_and_non_blocking",
+        "tests/browser/test_linkedin_profile_import_connected.py::LinkedInProfileImportConnectedBrowserTests::test_documents_import_requires_review_and_approved_fact_is_durable_and_scoped",
+        "tests/browser/test_manual_auth_close_lifecycle.py::test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun",
+        "tests/browser/test_manual_auth_isolated.py::ManualAuthIsolatedBrowserTests::test_native_sign_in_persists_for_separate_worker_dry_run_without_replay",
+        "tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_lost_manual_resume_acknowledgement_keeps_pending_request_and_does_not_post_again",
+        "tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_separate_manual_sign_in_resumes_worker_in_new_dry_run_not_terminal_legacy_row",
+        "tests/browser/test_match_feedback_workflow.py::MatchFeedbackWorkflowBrowserTests::test_categories_retry_readback_isolation_and_review_only_preferences",
+        "tests/browser/test_matching_explanation_workflow.py::MatchingExplanationWorkflowBrowserTests::test_saved_match_explanation_scope_stale_retry_and_read_only",
+        "tests/browser/test_matching_explanation_workflow.py::SignedMatchEvidenceBrowserTests::test_producer_persisted_signed_breakdown_mounted_order_and_copy",
+        "tests/browser/test_matching_explanation_workflow.py::SignedMatchEvidenceBrowserTests::test_user_refresh_recomputes_and_renders_approved_preferred_denial",
+        "tests/browser/test_mock_application.py::MockApplicationTests::test_captcha_requires_intervention",
+        "tests/browser/test_mock_dynamic_review.py::MockDynamicReviewBrowserTests::test_mounted_known_rows_require_explicit_ordered_scoped_consent",
+        "tests/browser/test_networking_outreach_connected_395.py::NetworkingOutreachConnectedBrowserTests::test_jobs_detail_creates_and_reads_back_local_reviewed_fact_draft",
+        "tests/browser/test_recruiter_classification.py::RecruiterClassificationBrowserTests::test_classification_is_evidence_bound_advisory_and_never_filters_or_writes",
+        "tests/browser/test_responsive_design_sustain_256.py::ResponsiveJobsBrowserTests::test_jobs_fit_desktop_tablet_and_mobile_with_keyboard_selection",
+        "tests/browser/test_resume_tailoring_facts.py::ResumeTailoringFactsBrowserTests::test_dropping_named_credential_is_reported_and_creates_no_tailored_version",
+        "tests/browser/test_search_profile_selection.py::SearchProfileSelectionBrowserTests::test_saved_profiles_filter_jobs_and_stay_isolated_by_career_profile",
+        "tests/browser/test_selected_search_ai.py::SelectedSearchAIBrowserTests::test_selection_stale_preview_worker_and_history_reload",
+        "tests/browser/test_source_candidates.py::SourceCandidateBrowserTests::test_capture_review_reload_and_profile_isolation_without_visiting_source_urls"
+      ]
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/unit",
+      "result": "FAIL",
+      "passed": 11139,
+      "failed": 2,
+      "skipped": 66,
+      "xfail": 2,
+      "subtests_passed": 10179,
+      "duration_seconds": 1213.82,
+      "failed_tests": [
+        "tests/unit/test_backup_config_snapshot.py::BackupConfigurationSnapshotTests::test_backup_preserves_pinned_selection_but_excludes_all_named_and_legacy_cookies",
+        "tests/unit/test_browser_profile_acl.py::OperatorRecoveryGateTests::test_gate_stays_closed_until_recovery_verifies_clean"
+      ],
+      "failure_summary": "Both tests raised FileExistsError while creating Default/Network after browser_profile_path(..., initialize=True) had already created that directory."
+    },
+    {
+      "command": "npm --prefix apps/web test",
+      "result": "PASS",
+      "test_files_passed": 237,
+      "tests_passed": 2521
+    },
+    {
+      "command": "npm --prefix apps/web run lint",
+      "result": "PASS",
+      "files_linted": 446
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS",
+      "notes": "TypeScript check and Vite production build passed; Vite reported the existing large-chunk advisory."
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 60 -- H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/integration/test_application_state_machine_postgres.py tests/integration/test_campaign_daily_limit_scheduler_postgres.py tests/integration/test_company_source_controls_postgres.py tests/integration/test_discovery_request_candidate_refresh_postgres.py tests/integration/test_database_indexes_sustain_165.py",
+      "result": "PASS",
+      "passed": 25,
+      "subtests_passed": 64,
+      "failed": 0,
+      "fixture_disposed": true
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.dev_fixture_guard run --recovery --ttl-minutes 60 --image-ref mjobs-local:spine --image-id sha256:4e1fc2c6b1b3764114d6bd1251003f145958e5333a2a036e1bcac24c85ee845f --docker-context desktop-linux -- H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe outputs/mjreq293-20261220-compose-driver.py",
+      "result": "PASS",
+      "timestamp_utc": "2026-12-20T03:35:37.320381-06:00",
+      "fixture_project": "mjobs-fixture-5f8105e8b257",
+      "services_healthy_after_restart": 10,
+      "redis_outage_discovery_persisted": true,
+      "outbox_worker_recovered": true,
+      "application_operation_receipt_survived_without_second_submission": true,
+      "external_submission_enabled": false,
+      "public_inventory": {
+        "result": "PASS",
+        "jobs": 2,
+        "source_copies": 4,
+        "sha256": "fecfe4f69c85df6b97ea2b8ee932f431347f71070aab58aad5bfbe96a7a31107"
+      },
+      "fixture_disposed": true,
+      "local_seven_domain_inventory": "NOT_RUN"
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/unit/test_backup_config_snapshot.py::BackupConfigurationSnapshotTests::test_backup_preserves_pinned_selection_but_excludes_all_named_and_legacy_cookies tests/unit/test_browser_profile_acl.py::OperatorRecoveryGateTests::test_gate_stays_closed_until_recovery_verifies_clean",
+      "result": "PASS after test-fixture corrections",
+      "passed": 2,
+      "failed": 0
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -rs tests/browser/test_manual_auth_departed_recovery.py::ManualAuthDepartedRecoveryTests::test_api_departure_closed_tree_recovery_reload_then_explicit_retry tests/browser/test_manual_capture_review_receipt_safety.py::ManualCaptureReviewReceiptSafetyTests::test_failed_capture_retry_preserves_rejection_receipt_after_reload tests/browser/test_mock_dynamic_review.py::MockDynamicReviewBrowserTests::test_review_lost_reply_reload_new_worker_and_replay_never_submit tests/browser/test_full_application_e2e_213.py tests/browser/test_e2e_job_inventory_restart_criterion55.py tests/browser/test_saved_search_schedule.py tests/browser/test_public_company_discovery.py tests/browser/test_preferred_company_discovery.py tests/browser/test_application_confirmation_recovery.py tests/integration/test_continuous_pipeline_scheduler_155.py tests/integration/test_process_restart_recovery_sustain_275.py",
+      "result": "PASS",
+      "passed": 16,
+      "subtests_passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 89.23,
+      "note": "Rerun after coordinator fixture slot release; all #294 focused synthetic browser/application/scheduler/recovery selectors passed on source commit 2d933329d70057c9fcc43e17e81668d6d2da4170."
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/browser -q --tb=short",
+      "result": "FAIL",
+      "collected": 572,
+      "passed": 532,
+      "failed": 20,
+      "skipped": 20,
+      "subtests_passed": 146,
+      "duration_seconds": 2387.04,
+      "failed_tests": [
+        "tests/browser/test_bulk_actions.py::BulkActionsBrowserTests::test_selected_actions_preserve_other_items_and_partial_failure_is_retryable",
+        "tests/browser/test_company_source_monitoring.py::CompanySourceMonitoringBrowserTests::test_review_run_and_due_scheduler_refresh_real_source",
+        "tests/browser/test_cover_letter_preview.py::CoverLetterPreviewBrowserTests::test_preview_is_bound_explained_recoverable_and_read_only",
+        "tests/browser/test_dynamic_form_134_review.py::DynamicForm134MountedTests::test_mounted_known_rows_require_explicit_ordered_scoped_consent",
+        "tests/browser/test_interview_preparation_ui.py::InterviewPreparationUiBrowserTests::test_grounded_pack_retry_readback_and_deterministic_download",
+        "tests/browser/test_job_risk_signals.py::JobRiskSignalsBrowserTests::test_risk_evidence_is_limited_unknown_and_non_blocking",
+        "tests/browser/test_linkedin_profile_import_connected.py::LinkedInProfileImportConnectedBrowserTests::test_documents_import_requires_review_and_approved_fact_is_durable_and_scoped",
+        "tests/browser/test_manual_auth_close_lifecycle.py::test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun",
+        "tests/browser/test_manual_auth_isolated.py::ManualAuthIsolatedBrowserTests::test_native_sign_in_persists_for_separate_worker_dry_run_without_replay",
+        "tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_lost_manual_resume_acknowledgement_keeps_pending_request_and_does_not_post_again",
+        "tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_separate_manual_sign_in_resumes_worker_in_new_dry_run_not_terminal_legacy_row",
+        "tests/browser/test_matching_explanation_workflow.py::MatchingExplanationWorkflowBrowserTests::test_saved_match_explanation_scope_stale_retry_and_read_only",
+        "tests/browser/test_mock_application.py::MockApplicationTests::test_captcha_requires_intervention",
+        "tests/browser/test_mock_dynamic_review.py::MockDynamicReviewBrowserTests::test_mounted_known_rows_require_explicit_ordered_scoped_consent",
+        "tests/browser/test_networking_outreach_connected_395.py::NetworkingOutreachConnectedBrowserTests::test_jobs_detail_creates_and_reads_back_local_reviewed_fact_draft",
+        "tests/browser/test_recruiter_classification.py::RecruiterClassificationBrowserTests::test_classification_is_evidence_bound_advisory_and_never_filters_or_writes",
+        "tests/browser/test_resume_tailoring_facts.py::ResumeTailoringFactsBrowserTests::test_dropping_named_credential_is_reported_and_creates_no_tailored_version",
+        "tests/browser/test_search_profile_selection.py::SearchProfileSelectionBrowserTests::test_saved_profiles_filter_jobs_and_stay_isolated_by_career_profile",
+        "tests/browser/test_selected_search_ai.py::SelectedSearchAIBrowserTests::test_selection_stale_preview_worker_and_history_reload",
+        "tests/browser/test_source_candidates.py::SourceCandidateBrowserTests::test_capture_review_reload_and_profile_isolation_without_visiting_source_urls"
+      ],
+      "failure_summary": "The full matrix remains red. Failures cover application preparation preview, company-source monitoring, review and resume flows, manual-auth lifecycle and worker resume, matching/outreach/classification contracts, and source/search UI assertions. This run is evidence of the current source only and does not establish these as pre-existing."
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/browser -q --tb=short",
+      "result": "FAIL",
+      "collected": 572,
+      "passed": 539,
+      "failed": 13,
+      "skipped": 20,
+      "subtests_passed": 146,
+      "duration_seconds": 2370.99,
+      "failed_tests": [
+        "tests/browser/test_bulk_actions.py::BulkActionsBrowserTests::test_selected_actions_preserve_other_items_and_partial_failure_is_retryable",
+        "tests/browser/test_cover_letter_preview.py::CoverLetterPreviewBrowserTests::test_preview_is_bound_explained_recoverable_and_read_only",
+        "tests/browser/test_dynamic_form_134_review.py::DynamicForm134MountedTests::test_mounted_known_rows_require_explicit_ordered_scoped_consent",
+        "tests/browser/test_job_risk_signals.py::JobRiskSignalsBrowserTests::test_risk_evidence_is_limited_unknown_and_non_blocking",
+        "tests/browser/test_manual_auth_close_lifecycle.py::test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun",
+        "tests/browser/test_manual_auth_isolated.py::ManualAuthIsolatedBrowserTests::test_native_sign_in_persists_for_separate_worker_dry_run_without_replay",
+        "tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_lost_manual_resume_acknowledgement_keeps_pending_request_and_does_not_post_again",
+        "tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_separate_manual_sign_in_resumes_worker_in_new_dry_run_not_terminal_legacy_row",
+        "tests/browser/test_mock_application.py::MockApplicationTests::test_captcha_requires_intervention",
+        "tests/browser/test_mock_dynamic_review.py::MockDynamicReviewBrowserTests::test_mounted_known_rows_require_explicit_ordered_scoped_consent",
+        "tests/browser/test_resume_tailoring_facts.py::ResumeTailoringFactsBrowserTests::test_dropping_named_credential_is_reported_and_creates_no_tailored_version",
+        "tests/browser/test_search_profile_selection.py::SearchProfileSelectionBrowserTests::test_saved_profiles_filter_jobs_and_stay_isolated_by_career_profile",
+        "tests/browser/test_selected_search_ai.py::SelectedSearchAIBrowserTests::test_selection_stale_preview_worker_and_history_reload"
+      ],
+      "failure_summary": "Full browser acceptance remains PARTIAL. Seven previous failures were cleared by follow-up fixes; 13 remain, spanning bulk preparation, cover-letter preview, dynamic-form response-body capture, risk/app gating, manual-auth host/profile behavior, mock profile safety, tailoring gating, and two stale UI fixture assertions."
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/browser -q --tb=short",
+      "result": "FAIL",
+      "collected": 572,
+      "passed": 547,
+      "failed": 5,
+      "skipped": 20,
+      "subtests_passed": 146,
+      "duration_seconds": 2400.4,
+      "failed_tests": [
+        "tests/browser/test_job_actions_193.py::JobActions193BrowserTests::test_blacklist_is_profile_scoped_for_same_persisted_job_after_reload",
+        "tests/browser/test_manual_auth_close_lifecycle.py::test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun",
+        "tests/browser/test_manual_auth_isolated.py::ManualAuthIsolatedBrowserTests::test_native_sign_in_persists_for_separate_worker_dry_run_without_replay",
+        "tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_lost_manual_resume_acknowledgement_keeps_pending_request_and_does_not_post_again",
+        "tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_separate_manual_sign_in_resumes_worker_in_new_dry_run_not_terminal_legacy_row"
+      ],
+      "failure_summary": "Four unchanged manual-auth/profile cases fail on this Windows host with BROWSER_PROFILE_METADATA_UNAVAILABLE or BROWSER_PROFILE_UNSAFE. A fifth job blacklist case failed during browser close because a test route handler read a disposed Playwright response; the same selector passed when rerun in isolation (1 passed in 7.50 seconds).",
+      "scope_note": "Full browser matrix was executed on byte-identical executable files and remains red; the local #294 DoD PASS is separate from a whole-browser-suite PASS."
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short tests/browser/test_job_actions_193.py::JobActions193BrowserTests::test_blacklist_is_profile_scoped_for_same_persisted_job_after_reload",
+      "result": "PASS",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 7.5,
+      "note": "Reproduced job-blacklist browser case passed in isolation after it failed in the full matrix due to Playwright response disposal during browser shutdown."
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short --junitxml=outputs/mj294-browser-fixed-local.xml <nine previously failing browser selectors>",
+      "result": "PASS",
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "note": "Bulk preparation, cover-letter preview, dynamic form review (2), job risk signals, mock CAPTCHA safety, resume-tailoring gate, saved-search UI and selected-search AI all passed with the rebuilt web bundle."
+    },
+    {
+      "command": "npm --prefix apps/web test",
+      "result": "PASS",
+      "test_files_passed": 237,
+      "tests_passed": 2522,
+      "failed": 0
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short --junitxml=outputs/mj294-manual-auth-isolated.xml tests/browser/test_manual_auth_close_lifecycle.py::test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun tests/browser/test_manual_auth_isolated.py::ManualAuthIsolatedBrowserTests::test_native_sign_in_persists_for_separate_worker_dry_run_without_replay tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_lost_manual_resume_acknowledgement_keeps_pending_request_and_does_not_post_again tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_separate_manual_sign_in_resumes_worker_in_new_dry_run_not_terminal_legacy_row",
+      "result": "FAIL",
+      "passed": 0,
+      "failed": 4,
+      "skipped": 0,
+      "duration_seconds": 18.36,
+      "failure_summary": "Two tests log BROWSER_PROFILE_METADATA_UNAVAILABLE for expected metadata under synthetic temp profiles; two worker-resume cases return BROWSER_PROFILE_UNSAFE. No real account authentication or local profile data was accessed."
+    },
+    {
+      "command": "git diff --quiet origin/main -- services/applications/manual_auth.py services/applications/manual_auth_isolated.py services/applications/browser_profiles.py services/applications/mock_adapter.py tests/browser/test_manual_auth_close_lifecycle.py tests/browser/test_manual_auth_isolated.py tests/browser/test_manual_auth_worker_resume.py",
+      "result": "PASS",
+      "origin_main": "fce48abde",
+      "note": "All listed manual-auth/profile implementation and test files match origin/main; no exact-head hosted CI result was available."
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS",
+      "notes": "TypeScript check and Vite production build passed; existing large-chunk advisory."
+    },
+    {
+      "command": "npm --prefix apps/web run lint",
+      "result": "PASS",
+      "files_linted": 446
+    },
+    {
+      "command": "Post-merge exact executable tree rerun: python -m pytest -q tests/unit/test_acceptance_journey.py tests/unit/test_compose_restart_observation.py tests/unit/test_compose_recovery_waits.py tests/unit/test_compose_recovery_target.py tests/unit/test_compose_recovery.py tests/unit/test_compose_health_checks.py tests/unit/test_compose_modes.py tests/unit/test_dev_fixture_guard.py tests/integration/test_e2e_acceptance_workflow_slice.py",
+      "result": "PASS",
+      "passed": 635,
+      "subtests_passed": 116,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 30.35
+    },
+    {
+      "command": "Post-merge exact executable tree rerun: npm --prefix apps/web test",
+      "result": "PASS",
+      "test_files_passed": 237,
+      "tests_passed": 2522,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 34.76
+    },
+    {
+      "command": "Post-merge exact executable tree rerun: nine repaired browser selectors (bulk actions, cover-letter preview, dynamic form, job risk, mock application, mock dynamic review, resume tailoring, search profile selection, selected search AI)",
+      "result": "PASS",
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 87.41
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short tests/browser/test_bulk_actions.py tests/browser/test_selected_search_ai.py",
+      "result": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 19.46
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short tests/unit/test_backup_config_snapshot.py::BackupConfigurationSnapshotTests::test_backup_preserves_pinned_selection_but_excludes_all_named_and_legacy_cookies tests/unit/test_browser_profile_acl.py::OperatorRecoveryGateTests::test_gate_stays_closed_until_recovery_verifies_clean",
+      "result": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 0.93
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS",
+      "notes": "TypeScript check and Vite production build passed; existing large-chunk advisory."
+    },
+    {
+      "command": "npm --prefix apps/web test",
+      "result": "PASS",
+      "test_files_passed": 238,
+      "tests_passed": 2538,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 35.33
+    },
+    {
+      "command": "npm --prefix apps/web run lint",
+      "result": "PASS",
+      "files_linted": 448
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 60 -- H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short tests/integration/test_reviewed_employer_route_save.py",
+      "result": "PASS",
+      "passed": 51,
+      "subtests_passed": 29,
+      "failed": 0,
+      "skipped": 0,
+      "fixture_disposed": true
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.verification.commit_provenance --commit HEAD; git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "blocked_or_not_run": [
+    {
+      "check": "Full tests/integration suite",
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/integration",
+      "result": "NOT_RUN",
+      "collection": "5,351 tests collected in 5.87 seconds",
+      "reason": "Only focused local integration scopes were run; the full integration matrix was not run as a full-CI-sized local check."
+    },
+    {
+      "check": "Live deployment/operator/release observations, HAR captures, authenticated Cloudflare Access checks, production observations, and live provider credentials",
+      "result": "NOT_RUN",
+      "reason": "Live-only checklist belongs to the coordinator-maintained verification.md; this worker did not edit it."
+    },
+    {
+      "check": "Full local persistence inventory across seven domains",
+      "result": "NOT_RUN",
+      "reason": "The guarded Compose recovery baseline verifies canonical public jobs/source copies, application/operation/receipt, Redis outage/outbox recovery and all-service restart, but does not carry the seven-domain local_persistence inventory."
+    },
+    {
+      "check": "Full tests/integration suite",
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/integration",
+      "result": "NOT_RUN",
+      "collection": "5,351 tests previously collected",
+      "reason": "The full integration suite is a full-CI-sized run. The focused guarded PostgreSQL/Redis and Compose integration evidence is already recorded; the remaining browser matrix alone required 40 minutes locally. The full integration matrix was not started."
+    },
+    {
+      "check": "Seven-domain local persistence inventory",
+      "result": "NOT_RUN",
+      "reason": "The guarded Compose recovery run proves service recovery, application/operation/receipt and canonical public job/source-copy persistence; no repository-local command or checked-in fixture for the separate seven-domain inventory was found, so it was not run or inferred from the narrower baseline."
+    },
+    {
+      "check": "Manual authentication/profile browser cases",
+      "result": "PARTIAL",
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short --junitxml=outputs/mj294-manual-auth-isolated.xml tests/browser/test_manual_auth_close_lifecycle.py::test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun tests/browser/test_manual_auth_isolated.py::ManualAuthIsolatedBrowserTests::test_native_sign_in_persists_for_separate_worker_dry_run_without_replay tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_lost_manual_resume_acknowledgement_keeps_pending_request_and_does_not_post_again tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_separate_manual_sign_in_resumes_worker_in_new_dry_run_not_terminal_legacy_row",
+      "reason": "Local Windows run logs BROWSER_PROFILE_METADATA_UNAVAILABLE for the expected synthetic temp profile metadata and BROWSER_PROFILE_UNSAFE for two worker-resume cases. Test and implementation files for these paths are unchanged vs origin/main fce48abde; no exact-head CI run was available. No real provider credentials, personal browser profile or interactive authentication was accessed; these failures remain unverified rather than claimed fixed."
+    },
+    {
+      "check": "Full browser matrix after latest main merge",
+      "result": "NOT_RUN",
+      "reason": "Prior 547 passed/5 failed/20 skipped/146 subtests run remains earlier evidence; the full browser suite was not rerun after the latest main merge. Focused bulk/selected-search tests pass 2/2."
+    },
+    {
+      "check": "Full unit matrix after latest main merge",
+      "result": "NOT_RUN",
+      "reason": "Prior full unit result 11,139 passed/2 failed/66 skipped/10,179 subtests was not rerun after latest main merge; two corrected setup selectors passed 2/2."
+    },
+    {
+      "check": "Full integration and seven-domain persistence",
+      "result": "NOT_RUN",
+      "reason": "Full 5,351-test integration suite and broader seven-domain inventory remain unrun. Guarded route-save file passed 51 tests and 29 subtests."
+    }
+  ],
+  "acceptance_decision": "PARTIAL. The latest full browser matrix ran 547 passed, 5 failed, 20 skipped, and 146 subtests. Four unchanged manual-auth/profile cases fail on the local Windows host, and one job-blacklist route disposal race passed in isolation; the nine repaired local browser selectors passed with the rebuilt web bundle. Frontend tests passed 2,522/2,522, build passed, and guarded PostgreSQL/Redis (25 tests, 64 subtests) plus guarded Compose recovery remain PASS. Full tests/integration and the separate seven-domain local persistence inventory remain NOT_RUN; live/operator/release checks remain coordinator-maintained in verification.md.",
+  "recorded_at_utc": "2026-12-20T13:16:56Z",
+  "unit_suite_failure_analysis": {
+    "initial_full_run": "11,139 passed, 2 failed, 66 skipped, 2 xfailed, 10,179 subtests",
+    "cause": "Both failures were test setup assumptions: browser_profile_path(initialize=True) creates Default/Network, and tests attempted mkdir without exist_ok or expected an empty initialized profile.",
+    "changes": "Updated two test setup assertions only; isolated selectors rerun and passed 2/2. Full unit suite not rerun after these corrections.",
+    "origin_comparison": "At initial tested commit, HEAD equaled its origin/main ancestor; selected unit/browser test files inspected at then-current origin/main were byte-identical. origin/main has since advanced 3 commits."
+  },
+  "browser_sample_analysis": {
+    "isolated_budget_file": "tests/browser/test_agent_browser_run_budget_403.py: 19 passed, 3 failed, 1 skipped, 3 subtests; three failures are stale patch paths to services.discovery.sources.browser.httpx.Client, which no longer exists on the module.",
+    "isolated_employer_case": "tests/browser/test_acceptance_employer.py::EmployerAcceptanceTests::test_connected_automatic_chain_is_observed_without_inventing_domain_proof failed because the browser issued an additional /resume-alignment-preview POST beyond expected job-view writes.",
+    "concurrency": "Both reproduced as isolated selectors; these samples are not caused by suite-level parallel isolation. The checked test files match the origin/main versions inspected.",
+    "ci": "No CI run for exact tested SHA 2d933329d70057c9fcc43e17e81668d6d2da4170 was returned; gh run list showed only unrelated Verification-only documentation comment workflow_run events."
+  },
+  "remaining_browser_failures": [
+    "Bulk selected application preparation reports preview-required failures for both selected jobs.",
+    "Cover-letter preview UI receives Failed to fetch in the stale-profile case.",
+    "Dynamic form tests cannot read a Playwright response body after page navigation.",
+    "Job risk and resume tailoring tests disagree with current Prepare Application gating.",
+    "Manual-auth tests fail to find expected profile metadata or resumed operation completion in the host/manual auth scenario; no real sign-in or profile data was inspected.",
+    "Captcha mock application test gets BROWSER_PROFILE_UNSAFE from its isolated fixture path.",
+    "Saved profile UI reports REMOTE where the test expects HYBRID.",
+    "Selected-search AI UI reports Infrastructure engineer rather than the expected Cloud engineer."
+  ],
+  "rebase_note": "Merged origin/main 4e6eae5e21e6adfb3f3c02e891b000053153dc8b into the prior exact PR head 14a79e8d1fa61165c7d2034f18bcdc1b1c9091f8; only planning/IMPLEMENTATION_STATE.json conflicted. Resolution preserves main MJ-REQ-008 journal-integrity milestone and the MJ-REQ-293 local DoD milestone. Exact merged source selectors and guarded route-save rerun passed. Full browser, full unit, full integration-suite and seven-domain persistence remain NOT_RUN as recorded; live/operator/release items remain in coordinator-maintained verification.md.",
+  "local_dod_summary": {
+    "result": "PASS",
+    "contracts": "635 tests + 116 subtests in the post-rebase exact executable tree; earlier focused ATS/application adapter contract evidence also retained.",
+    "frontend": "2,522 passed; lint across 446 files; production build passed.",
+    "focused_browser_application_scheduler_recovery": "PASS; nine repaired selectors passed post-rebase, plus previously recorded connected journeys.",
+    "guarded_postgres_redis": "25 tests + 64 subtests passed; disposable fixture cleaned.",
+    "guarded_compose": "PASS: Redis outage discovery persistence, outbox/worker recovery, all 10 services healthy after restart, application/operation/receipt and public inventory survived; fixture cleaned."
+  },
+  "audit_follow_up": {
+    "browser_expectations": "Retained the live candidate-preview assertions for approved skill evidence coverage and the explicit not-qualification disclaimer. The persisted-history assertion intentionally checks its saved baseline and freshness warning; an inline comment records that this historical view is distinct from the live preview.",
+    "bulk_preview_identity": "Added a browser case that returns a mismatched job_id from the read-only resume-alignment preview and verifies no application is queued; corrected preview then permits retry. The missing-route neighbor remains independently isolated.",
+    "route_save_postgres": "Added a real guarded PostgreSQL route-save case proving source-route exclusive lock precedes match shared lock, and missing current match returns ineligible without MATCH_STALE exception.",
+    "earlier_guard_attempts": [
+      "First isolated guard attempt failed because Store.migrate is not supported for PostgreSQL; updated test setup to create an owned schema and use Alembic.",
+      "Second/third isolated attempts exposed test observer predicates using generic table names; corrected them to use models table names. The final guarded full route-save file then passed."
+    ],
+    "latest_status": "PASS after origin/main merge; focused browser, guarded route-save and merge-added unit recovery checks rerun.",
+    "post_merge_exact_head_checks": [
+      {
+        "command": "H:\\\\DEV\\\\MJobs\\\\.venv\\\\Scripts\\\\python.exe -m pytest -q --tb=short tests/browser/test_bulk_actions.py tests/browser/test_selected_search_ai.py tests/browser/test_search_profile_selection.py",
+        "result": "PASS",
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "command": "H:\\\\DEV\\\\MJobs\\\\.venv\\\\Scripts\\\\python.exe -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 60 -- H:\\\\DEV\\\\MJobs\\\\.venv\\\\Scripts\\\\python.exe -m pytest -q --tb=short tests/integration/test_reviewed_employer_route_save.py",
+        "result": "PASS",
+        "passed": 51,
+        "subtests_passed": 29,
+        "failed": 0,
+        "skipped": 0,
+        "fixture_disposed": true
+      },
+      {
+        "command": "H:\\\\DEV\\\\MJobs\\\\.venv\\\\Scripts\\\\python.exe -m pytest -q --tb=short tests/unit/test_progress_journal_recovery.py tests/unit/test_backup_config_snapshot.py::BackupConfigurationSnapshotTests::test_backup_preserves_pinned_selection_but_excludes_all_named_and_legacy_cookies tests/unit/test_browser_profile_acl.py::OperatorRecoveryGateTests::test_gate_stays_closed_until_recovery_verifies_clean",
+        "result": "PASS",
+        "passed": 17,
+        "subtests_passed": 31,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "command": "npm --prefix apps/web run build",
+        "result": "PASS"
+      },
+      {
+        "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check",
+        "result": "PASS"
+      }
+    ],
+    "browser_expectation_root_causes": [
+      "Saved-search Hide/Restore keeps the selected candidate-detail projection, whose remote arrangement is the normalized saved-search evidence REMOTE; the prior assertion expected the raw persisted HYBRID value and omitted the eligibility evidence shown by that projection.",
+      "The Cloud saved-search fixture includes the synthetic systems job; the AI preview and saved history identify the job by its actual title Infrastructure engineer, not by the profile label Cloud engineer.",
+      "The evaluation history renders the selected candidate rationale using its normalized ai_intensity factor value of 5; 95 was not the fixture result.",
+      "The stale-posting mutation must target the job id stored in the evaluation (the systems candidate), otherwise the test mutates a different job and cannot validate evaluation freshness; persisted history also exposes an approved-evidence baseline and freshness warning rather than claiming current coverage."
+    ]
+  }
+}

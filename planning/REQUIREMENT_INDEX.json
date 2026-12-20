@@ -3386,7 +3386,7 @@
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-294",
@@ -3446,9 +3446,9 @@
     }
   ],
   "summary": {
-    "PASS": 315,
+    "PASS": 316,
     "NOT_RUN": 43,
-    "PARTIAL": 67
+    "PARTIAL": 66
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

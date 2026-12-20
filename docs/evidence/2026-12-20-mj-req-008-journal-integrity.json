@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-20T08:20:00Z",
+  "requirement_id": "MJ-REQ-008",
+  "issue": 9,
+  "result": "LOCAL_ACCEPTANCE_PASS",
+  "tested_source_commit": "7318ab9daa0c020ccaebbd38e92fdef3bb51fd2a",
+  "published_candidate": {
+    "pr_number": 1836,
+    "url": "https://github.com/M-TechLabs/MJobs/pull/1836",
+    "status": "OPEN_READY",
+    "issue_reference": "Closes #9"
+  },
+  "local_environment_recovery": {
+    "observation": "Before this task's initial validation, an ignored local outputs/job-platform-implementation-state.json referenced a missing evidence file. The tracked canonical journal remained valid.",
+    "action": "Regenerated the ignored local outputs file from canonical state with progress sync. The generated output is not tracked or claimed as a PR change."
+  },
+  "regression_covered_by_pr": {
+    "test": "tests/unit/test_progress_journal_recovery.py::ProgressJournalRecoveryTests::test_sync_repairs_missing_derived_evidence_without_rewriting_canonical",
+    "assertions": [
+      "Journal validation reports the missing derived evidence path before sync.",
+      "Sync repairs the derived output and leaves canonical state bytes unchanged.",
+      "The repaired output excludes the missing evidence path and repeated sync is byte-stable."
+    ]
+  },
+  "executed_checks": [
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -ra --tb=short -o faulthandler_timeout=55 tests/unit/test_progress_journal.py tests/unit/test_progress_journal_concurrency.py tests/unit/test_progress_journal_durability.py tests/unit/test_progress_journal_readers.py tests/unit/test_progress_journal_recovery.py tests/browser/test_journal_browser_crash_008.py tests/integration/test_worker_lifecycle.py",
+      "environment_override": "MJOBS_BROWSER_CRASH_008_LIVE=1; Windows local Chromium and synthetic loopback/SQLite fixtures",
+      "result": "69 passed, 9 skipped, 47 subtests passed",
+      "environment": "Pinned project Python 3.12.10 venv, Windows",
+      "skip_scope": "Seven POSIX durability/symlink cases are platform-specific on Windows. Two PostgreSQL worker cases were skipped because the guarded fixture runner reported its one-fixture budget already occupied; the SQLite worker crash case passed."
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.verification.progress validate",
+      "result": "PASS after sync and checkpoint publication"
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.verification.catalogue",
+      "result": "PASS"
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "guarded_container_restart": {
+    "result": "PASS",
+    "environment": "Docker Desktop Linux, locally cached image sha256:5da2bcea50afb54339b39891c534814cf295daf97563abf169936f77861ffb82",
+    "controls": "Task-labelled unique container; network disabled; checkout mounted read-only; only the ignored progress coordination lock file was mounted writable; 512 MiB, 1 CPU, 128 PIDs; 120-second process TTL.",
+    "procedure": "Read the same canonical resume checkpoint, SIGKILLed the exact task-owned container, restarted that container, and read it again.",
+    "verified": "current_phase, current_milestone, and last_safe_checkpoint matched; exact container removal was verified."
+  },
+  "recovery_evidence": [
+    "docs/evidence/2026-10-06-progress-container-crash-recovery.json",
+    "docs/evidence/2026-10-07-product-worker-crash-recovery.json",
+    "docs/evidence/2026-10-07-browser-crash-recovery.json",
+    "docs/evidence/2026-10-07-browser-process-crash-recovery.json",
+    "docs/evidence/2026-12-14-mj-req-008-journal-browser-recovery.json",
+    "docs/evidence/2026-12-14-mj-req-008-codex-turn-recovery.json"
+  ],
+  "live_only_items": [
+    "Physical host restart: NOT_RUN; excluded from Finish Line 1.0 local acceptance.",
+    "Power-loss durability: NOT_RUN; excluded from Finish Line 1.0 local acceptance."
+  ],
+  "local_gaps": [],
+  "non_blocking_environment_skip": "Two optional PostgreSQL worker cases were not run because the fixture guard refused a second concurrent fixture. The issue's local worker-crash criterion passed with SQLite; no existing fixture was inspected or modified.",
+  "hosted_ci_and_review": "Pending after publication of the final exact head; a fresh audit re-review is requested. Local test results are not a substitute."
+}

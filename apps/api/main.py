@@ -363,6 +363,12 @@ class AIEvaluationRequest(BaseModel):
     preview_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
+class PipelineEvaluationRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    request_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    preview_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class DiscoveryBaseInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     profile_id: str = Field(min_length=1, max_length=128)
@@ -1577,6 +1583,32 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             raise HTTPException(422, {"code": str(error)}) from None
         saved = store.save_ai_cost_policy(profile_id, asdict(policy))
         return {"profile_id": profile_id, "policy": saved}
+
+    @app.get("/profiles/{profile_id}/pipeline/{operation_id}/review")
+    def pipeline_review(profile_id: str, operation_id: str):
+        from services.discovery.pipeline_review import preview_pipeline
+        from services.ai.durable_evaluation import DurableEvaluationError
+        try:
+            return preview_pipeline(store, profile_id, operation_id)
+        except DurableEvaluationError as error:
+            raise HTTPException(404 if error.code.endswith("NOT_FOUND") else 409,
+                                {"code": error.code}) from None
+        except ValueError:
+            raise HTTPException(422, {"code": "PIPELINE_REVIEW_INPUT_INVALID"}) from None
+
+    @app.post("/profiles/{profile_id}/pipeline/{operation_id}/evaluate", status_code=202)
+    def pipeline_evaluate(profile_id: str, operation_id: str, value: PipelineEvaluationRequest):
+        from services.discovery.pipeline_review import queue_pipeline_evaluation
+        from services.ai.durable_evaluation import DurableEvaluationError
+        require_profile_automation_switch(store.profile(profile_id), "ai_processing_enabled")
+        try:
+            return queue_pipeline_evaluation(store, profile_id, operation_id,
+                                             value.request_id, value.preview_fingerprint)
+        except DurableEvaluationError as error:
+            raise HTTPException(404 if error.code.endswith("NOT_FOUND") else 409,
+                                {"code": error.code}) from None
+        except ValueError:
+            raise HTTPException(422, {"code": "PIPELINE_REVIEW_INPUT_INVALID"}) from None
 
     @app.get("/profiles/{profile_id}/ai-cost-plan")
     def ai_cost_plan(profile_id: str, search_profile_id: str | None = Query(default=None, min_length=1, max_length=128)):

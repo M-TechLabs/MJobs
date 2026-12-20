@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import {Icon} from './icons';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 const THEME_KEY = 'mjobs-theme';
@@ -33,7 +34,7 @@ export function initializeTheme() {
   applyTheme(browserPreference(), window.matchMedia('(prefers-color-scheme: dark)').matches);
 }
 
-export function ThemeControl() {
+export function ThemeControl({id='workspace-theme'}:{id?:string}={}) {
   const [preference, setPreference] = useState<ThemePreference>(browserPreference);
   const [saved, setSaved] = useState(true);
   useEffect(() => {
@@ -54,8 +55,8 @@ export function ThemeControl() {
     };
   }, [preference]);
   return <div className="theme-control">
-    <label htmlFor="workspace-theme">Appearance</label>
-    <select id="workspace-theme" value={preference} onChange={event => {
+    <label htmlFor={id}>Appearance</label>
+    <select id={id} value={preference} onChange={event => {
       const next = event.target.value as ThemePreference;
       setPreference(next);
       try {setSaved(saveThemePreference(window.localStorage, next));} catch {setSaved(false);}
@@ -66,4 +67,19 @@ export function ThemeControl() {
     </select>
     {!saved && <small role="status">Appearance applies for this visit. Browser storage is unavailable.</small>}
   </div>;
+}
+
+export function ResponsiveThemeControl({servicesStatus='checking'}:{servicesStatus?:string}) {
+  const ready=servicesStatus==='ready';
+  const serviceLabel=ready?'Local services ready':servicesStatus==='degraded'?'Local services degraded':servicesStatus==='unavailable'?'Local services unavailable':'Local services checking';
+  return <>
+    <div className="desktop-appearance"><ThemeControl/></div>
+    <details className="mobile-utilities">
+    <summary aria-label="Appearance and service status"><Icon name="more"/></summary>
+    <div className="mobile-utilities-menu">
+      <ThemeControl id="workspace-theme-mobile"/>
+      <span className={`status mobile-service-state ${ready?'good':'warn'}`} role="status">{serviceLabel}</span>
+    </div>
+  </details>
+  </>;
 }
