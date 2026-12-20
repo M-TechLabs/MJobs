@@ -7,6 +7,10 @@ import copy
 import json
 from pathlib import Path
 
+import pytest
+
+from services.company_discovery.aggregator_assessment import validate_provider_assessment
+
 
 ROOT = Path(__file__).resolve().parents[2]
 AUDIT_PATH = ROOT / "docs/evidence/2026-12-06-aggregator-source-breadth.json"
@@ -90,3 +94,26 @@ def test_synthetic_glassdoor_enablement_without_approval_is_rejected():
         "adapter.health_state",
         "capabilities",
     ]
+
+
+@pytest.mark.parametrize("provider_id", ["google_jobs", "indeed", "linkedin", "ziprecruiter", "glassdoor"])
+def test_assessment_contract_exposes_only_disabled_capabilities(provider_id):
+    record = validate_provider_assessment(_load_provider(provider_id))
+
+    assert record["provider_id"] == provider_id
+    assert record["stable_mjobs_collection_path"] is False
+    assert all(value is False for value in record["capabilities"].values())
+    assert record["adapter"]["collection_strategy"] == "DISABLED"
+
+
+@pytest.mark.parametrize("mutation,expected", [
+    (lambda row: row.update(stable_mjobs_collection_path=True), "AGGREGATOR_COLLECTION_PATH_UNAPPROVED"),
+    (lambda row: row["capabilities"].update(DISCOVERY=True), "AGGREGATOR_CAPABILITIES_UNSUPPORTED"),
+    (lambda row: row["evidence"].__setitem__(0, {"url": "http://example.invalid"}), "AGGREGATOR_EVIDENCE_INVALID"),
+])
+def test_synthetic_unsupported_path_and_capability_mutations_fail_closed(mutation, expected):
+    record = copy.deepcopy(_load_provider("google_jobs"))
+    mutation(record)
+
+    with pytest.raises(ValueError, match=expected):
+        validate_provider_assessment(record)
