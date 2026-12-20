@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261220-mj-req-008-stale-output-recovery-test",
+  "current_milestone": "20261220-mj-req-008-draft-pr-1836",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3765,11 +3765,50 @@
         "git_commit": "2d933329d70057c9fcc43e17e81668d6d2da4170",
         "evidence_path": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
       }
+    },
+    {
+      "milestone_id": "20261220-mj-req-008-draft-pr-1836",
+      "timestamp": "2026-12-20T07:32:00Z",
+      "current_phase": "MJ-REQ-008 scoped recovery regression published for review",
+      "completed_steps": [
+        "Published draft PR #1836 for the focused stale derived-journal recovery test.",
+        "Verified the exact PR source commit 2c6f32d8f3dc361dc1438d5db06a16b284829c8a with the pinned focused test suite and repository validators.",
+        "Updated the governance-safety PR queue entry with exact candidate and remaining acceptance limits."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
+      ],
+      "files_modified": [
+        "tests/unit/test_progress_journal_recovery.py",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json"
+      ],
+      "tests_completed": [
+        "Exact source 2c6f32d8f3dc361dc1438d5db06a16b284829c8a: focused journal suite 44 passed, 9 skipped, 47 subtests passed.",
+        "progress validate: PASS.",
+        "catalogue: PASS.",
+        "commit provenance: PASS.",
+        "git diff --check: PASS."
+      ],
+      "tests_remaining": [
+        "Physical host restart and power-loss recovery: NOT_RUN.",
+        "Protected CI and independent review for PR #1836: pending."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "MJ-REQ-008 and issue #9 remain PARTIAL; this draft does not close the issue."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "2c6f32d8f3dc361dc1438d5db06a16b284829c8a",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
+      }
     }
   ],
-  "current_phase": "MJ-REQ-008 derived journal recovery regression verified",
+  "current_phase": "MJ-REQ-008 scoped recovery regression published for review",
   "last_safe_checkpoint": {
-    "git_commit": "2d933329d70057c9fcc43e17e81668d6d2da4170",
+    "git_commit": "2c6f32d8f3dc361dc1438d5db06a16b284829c8a",
     "evidence_path": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
   },
   "live_integrations_tested": [

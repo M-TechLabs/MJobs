@@ -5,6 +5,13 @@
   "issue": 9,
   "result": "PARTIAL",
   "tested_base_revision": "2d933329d70057c9fcc43e17e81668d6d2da4170",
+  "published_candidate": {
+    "pr_number": 1836,
+    "url": "https://github.com/MulattoTech/MJobs/pull/1836",
+    "head_revision": "2c6f32d8f3dc361dc1438d5db06a16b284829c8a",
+    "state": "OPEN_DRAFT",
+    "issue_reference": "Refs #9"
+  },
   "finding": {
     "before_repair": "The local derived outputs journal referenced evidence from closed PR #1825 that was not present in this worktree; repository journal validation failed.",
     "repair": "Regenerated the derived outputs journal from the valid canonical implementation state using the documented progress sync command.",
