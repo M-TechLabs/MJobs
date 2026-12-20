@@ -19,6 +19,22 @@ _FORBIDDEN_SCHEMA_KEYS = {
     "store", "connection", "database", "filesystem", "browser", "network",
     "socket", "process", "command", "shell", "credential", "cookie",
 }
+# Agent tools run with application-process privileges. These workstation-wide
+# capabilities are outside the agent runtime's authority and cannot be made
+# safe by an ordinary proposal/review cycle.
+_PROHIBITED_TOOL_NAMES = frozenset({
+    "reboot_host",
+    "change_host_firmware",
+    "modify_host_driver",
+    "reconfigure_host_network",
+    "terminate_unrelated_processes",
+    "destroy_unrelated_user_data",
+    "solve_captcha",
+    "bypass_mfa",
+    "bypass_access_control",
+    "evade_anti_bot_controls",
+    "submit_random_external_application",
+})
 
 
 class ToolClass(str, Enum):
@@ -146,6 +162,8 @@ class ToolRegistry:
             raise ValueError("Invalid tool definition")
         if tool.name in self._tools:
             raise ValueError("Duplicate tool name")
+        if tool.name in _PROHIBITED_TOOL_NAMES:
+            raise ValueError("Tool requests a prohibited autonomous capability")
         if len(self._tools) >= MAX_REGISTERED_TOOLS:
             raise ValueError("Tool registry is full")
         for model in (tool.input_model, tool.output_model, tool.execution_model):
