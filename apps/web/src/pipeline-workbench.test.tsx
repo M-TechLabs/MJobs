@@ -104,6 +104,8 @@ describe('PipelineWorkbenchView',()=>{
     expect(html).toContain('Showing 1 of 201 jobs; readiness counts cover only displayed jobs');
     expect(html).toContain('Ready to prepare: 1');
     expect(html).not.toContain('Newly discovered:');
+    expect(html).not.toContain('aria-label="Filter pipeline readiness stage"');
+    expect(html).toContain('Group by readiness');
     expect(()=>parsePipelineWorkbench({...capped,counts:{total:0,by_stage:{READY_TO_PREPARE:1}}},'profile-a'))
       .toThrow('PIPELINE_RESPONSE_INVALID');
     expect(()=>parsePipelineWorkbench({...capped,counts:{total:201,by_stage:{READY_TO_PREPARE:2}}},'profile-a'))
@@ -176,6 +178,26 @@ describe('PipelineWorkbenchView',()=>{
     expect(html).not.toContain('91%');
     expect(html).toContain('class="fact pipeline-record-row"');
     expect(html).not.toContain('<h1');
+  });
+
+  it('derives grade labels from the same rounded score shown to the user',()=>{
+    const cases=[
+      {score:49.4,shown:49,label:'Weak match',level:1},
+      {score:49.5,shown:50,label:'Fair match',level:2},
+      {score:49.6,shown:50,label:'Fair match',level:2},
+      {score:74.4,shown:74,label:'Fair match',level:2},
+      {score:74.5,shown:75,label:'Strong match',level:3},
+      {score:74.6,shown:75,label:'Strong match',level:3},
+    ] as const;
+    for(const testCase of cases) {
+      const html=renderToStaticMarkup(<PipelineWorkbenchView profileId="profile-a"
+        workbench={{...workbench,items:[item({score:testCase.score})]}}
+        loading={false} error={false} onRetry={vi.fn()} onPrepare={vi.fn()}/>);
+      expect(html).toContain(testCase.label);
+      expect(html).toContain(`aria-label="Grade level ${testCase.level} of 3"`);
+      expect(html).toContain(`aria-label="Match score ${testCase.shown}"`);
+      expect(html).toContain(`Score ${testCase.shown}`);
+    }
   });
 
   it('requires profile version, readiness fingerprint, and an explicit prepare-ready item',async()=>{

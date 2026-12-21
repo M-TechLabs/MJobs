@@ -56,7 +56,9 @@ describe('bounded application history',()=>{
     expect(getByRole(container,'region',{name:'Application history'}).textContent)
       .toContain('Page 2 · showing 1 of 3 applications');
     expect(queryByRole(container,'region',{name:'Ready on this page'})).toBeNull();
-    await act(async()=>fireEvent.click(getByRole(container,'button',{name:'Open Employer app-3 — Role app-3'})));
+    const openButton=getByRole(container,'button',{name:'Open application: Employer app-3 — Role app-3'});
+    expect(openButton.textContent).toBe('Open application');
+    await act(async()=>fireEvent.click(openButton));
     expect(onOpen).toHaveBeenCalledWith('app-3',row('app-3','profile-a','APPLIED'));
     await act(async()=>fireEvent.click(getByRole(container,'button',{name:'Previous applications'})));
     expect(client.load).toHaveBeenLastCalledWith('profile-a',40,null);
@@ -105,6 +107,13 @@ describe('bounded application history',()=>{
       loading={false} error="Temporary read failure" onRefresh={vi.fn()} onNext={vi.fn()} onPrevious={vi.fn()} onRetry={vi.fn()} onOpenApplication={vi.fn()}/>));
     expect(getByRole(container,'alert').textContent).toContain('Temporary read failure');
     expect(getByRole(container,'button',{name:'Retry history'})).not.toBeNull();
+
+    const onRefresh=vi.fn();
+    await act(async()=>root.render(<ApplicationHistoryView profileId="profile-a" page={page('profile-a',[row('app-refresh')])} pageNumber={1}
+      loading={false} error="Temporary refresh failure" onRefresh={onRefresh} onNext={vi.fn()} onPrevious={vi.fn()} onOpenApplication={vi.fn()}/>));
+    expect(container.textContent).toContain('Use Refresh history to load the latest logged applications.');
+    await act(async()=>fireEvent.click(getByRole(container,'button',{name:'Refresh history'})));
+    expect(onRefresh).toHaveBeenCalledOnce();
 
     await act(async()=>root.render(<ApplicationHistoryView profileId="profile-a" page={page('profile-a',[])} pageNumber={1}
       loading={false} error={null} onRefresh={vi.fn()} onNext={vi.fn()} onPrevious={vi.fn()} onOpenApplication={vi.fn()}/>));

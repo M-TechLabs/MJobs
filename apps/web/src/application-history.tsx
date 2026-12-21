@@ -148,7 +148,7 @@ export function ApplicationHistoryView({profileId,page,pageNumber,loading,error,
       </div>
     </div>
     {error&&<ErrorState title="Could not refresh history" problem={error}
-      recovery="Retry to load the latest logged applications."/>}
+      recovery="Use Refresh history to load the latest logged applications."/>}
     {loading&&<p className="pipeline-status-line" role="status" aria-live="polite">Loading application page…</p>}
     {page&&rows.length===0
       ?<EmptyState title="No logged applications yet" reason="No logged applications for this profile."/>
@@ -176,7 +176,7 @@ export function ApplicationHistoryView({profileId,page,pageNumber,loading,error,
             </RecordCell>
             <RecordCell className="pipeline-history-cell-action">
               <Button variant="secondary" size="small" type="button"
-                aria-label={`Open ${application.company} — ${application.title}`}
+                aria-label={`Open application: ${application.company} — ${application.title}`}
                 onClick={()=>onOpenApplication(application.id,application)}>
                 Open application
               </Button>

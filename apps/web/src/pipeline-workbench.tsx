@@ -313,7 +313,7 @@ export function PipelineWorkbenchView({profileId,workbench,loading,error,notice,
     <div className="pipeline-filter-bar">
       <div className="pipeline-filter-select">
         <Field id="pipeline-readiness-filter" label="Group by readiness">
-          <select aria-label="Filter pipeline readiness stage" value={stageFilter} onChange={event=>onStageFilter?.(event.target.value as StageFilter)}>
+          <select value={stageFilter} onChange={event=>onStageFilter?.(event.target.value as StageFilter)}>
             <option value="ALL">All readiness groups</option>
             {PIPELINE_STAGES.map(stage=><option key={stage} value={stage}>{STAGE_LABELS[stage]}</option>)}
           </select>
@@ -353,8 +353,8 @@ export function PipelineWorkbenchView({profileId,workbench,loading,error,notice,
           </div>
           <ul className="pipeline-workbench-items">{rows.map(item=>{
             const busy=busyJobId===item.job_id;
-            const grade=item.score===null?null:matchGrade(item.score);
             const roundedScore=item.score===null?null:Math.round(item.score);
+            const grade=roundedScore===null?null:matchGrade(roundedScore);
             return <li key={item.job_id} className="fact pipeline-record-row">
               <div className="pipeline-cell-role">
                 <h3>{item.title}</h3>
