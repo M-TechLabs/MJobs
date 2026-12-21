@@ -180,6 +180,11 @@ sheets_tracker_targets = table(
                         name="ck_sheets_tracker_target_sheet_name"),
     ),
 )
+sheets_tracker_sync_locks = table(
+    "sheets_tracker_sync_locks",
+    Column("resource_key", String(64), nullable=False),
+    constraints=(UniqueConstraint("resource_key", name="uq_sheets_tracker_sync_lock_key"),),
+)
 ai_evaluation_runs = table(
     "ai_evaluation_runs",
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),

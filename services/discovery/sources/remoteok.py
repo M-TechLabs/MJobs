@@ -127,6 +127,17 @@ def _positive_salary_amount(value):
     return amount if math.isfinite(amount) and amount > 0 else None
 
 
+def _native_job_id(raw_id):
+    """Share the canonical posting identity between inventory and normalization."""
+    if isinstance(raw_id, int):
+        return raw_id
+    if isinstance(raw_id, str) and raw_id.strip().isdigit():
+        return int(raw_id.strip())
+    if isinstance(raw_id, str) and raw_id.strip():
+        return raw_id.strip()
+    raise SourceError("SOURCE_INVALID_JOB")
+
+
 class RemoteOK:
     def __init__(self, tenant="default", transport=None, check=None, request_timeout=10, rate_limit=60, concurrency=1):
         self.tenant = str(tenant or "default").strip().casefold()
@@ -240,7 +251,9 @@ class RemoteOK:
 
         payload = self._request(params=params or None)
         items = []
+        seen = {}
         for raw in payload:
+            self.check()
             if not isinstance(raw, dict):
                 continue
             # Legal notice or metadata dict (e.g. index 0) does not contain a job id
@@ -248,6 +261,25 @@ class RemoteOK:
                 continue
             if not (raw.get("position") or raw.get("title")):
                 continue
+
+            # Validate the whole returned inventory before local limit selection.
+            # Never choose a winner when one canonical posting has different raw
+            # evidence, including numeric/zero-padded aliases of the same ID.
+            try:
+                identity = str(_native_job_id(raw["id"]))
+            except (SourceError, ValueError):
+                with self._status_lock:
+                    self.status = "SOURCE_INVALID_JOB"
+                    self._request_failed = True
+                raise SourceError("SOURCE_INVALID_JOB") from None
+            if identity in seen:
+                if raw != seen[identity]:
+                    with self._status_lock:
+                        self.status = "SOURCE_DUPLICATE_JOB_ID"
+                        self._request_failed = True
+                    raise SourceError("SOURCE_DUPLICATE_JOB_ID")
+                continue
+            seen[identity] = raw
 
             company_name = plain_text(raw.get("company") or "Unknown Company")
             slug = company_slug(company_name)
@@ -292,15 +324,7 @@ class RemoteOK:
     def normalize(self, raw):
         if not isinstance(raw, dict) or not raw.get("id"):
             raise SourceError("SOURCE_INVALID_JOB")
-        raw_id = raw["id"]
-        if isinstance(raw_id, int):
-            native_id = raw_id
-        elif isinstance(raw_id, str) and raw_id.strip().isdigit():
-            native_id = int(raw_id.strip())
-        elif isinstance(raw_id, str) and raw_id.strip():
-            native_id = raw_id.strip()
-        else:
-            raise SourceError("SOURCE_INVALID_JOB")
+        native_id = _native_job_id(raw["id"])
 
         title_raw = raw.get("position") or raw.get("title")
         if not isinstance(title_raw, str) or not title_raw.strip():

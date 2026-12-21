@@ -9,6 +9,8 @@ import {
   type ProfileSectionRecommendationsClient,
   type ProfileSectionRecommendationsSnapshot,
 } from './profile-section-recommendations-client';
+import { Button, ErrorState, Field, LedgerSection, SkeletonRows, StatusChip } from './ui/components';
+import './career-stories.css';
 
 const LABELS:Record<ProfileSectionKey,string>={headline:'Headline',about:'About',experience:'Experience',skills:'Skills'};
 const EMPTY_SECTIONS:Record<ProfileSectionKey,string>={headline:'',about:'',experience:'',skills:''};
@@ -67,6 +69,13 @@ function validSnapshot(value:ProfileSectionRecommendationsSnapshot,profileId:str
 function newRequestId():string {
   if(typeof crypto!=='undefined'&&typeof crypto.randomUUID==='function')return crypto.randomUUID();
   return `profile-section-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function decisionChipVariant(decision:string):'current'|'stale'|'degraded'|'attribute' {
+  if(decision==='ACCEPTED')return 'current';
+  if(decision==='REJECTED')return 'degraded';
+  if(decision==='EDITED')return 'attribute';
+  return 'stale';
 }
 
 export function ProfileSectionRecommendationsConnected({profileId,api,client:providedClient}: {
@@ -238,59 +247,182 @@ function ProfileSectionRecommendationsForProfile({profileId,api,client:providedC
     } finally {if(actionIsCurrent(action))setSaving(false);}
   },[actionIsCurrent,actionIsLive,client,load,profileId,saving,scopeMatches,versions]);
 
-  return <section className="panel" aria-label="Profile section recommendations">
-    <h2>Profile section recommendations</h2>
-    <p>Review your headline, about, experience, and skills sections against selected career goals. Suggestions quote only sourced, verified, approved profile facts. Accepting or editing a suggestion records your decision here; it never changes LinkedIn or any other external profile.</p>
-    {loading&&<p role="status">Loading saved profile facts and recommendation history…</p>}
-    {error&&<div role="alert"><p>{error}</p><button type="button" disabled={loading||saving} onClick={()=>void load().catch(()=>undefined)}>Reload recommendations</button></div>}
-    {!loading&&!error&&profile&&<>
-      <fieldset disabled={saving}>
-        <legend>Select career goals to guide this review</legend>
-        {goals.length?goals.map(goal=><label className="consent" key={goal}>
-          <input type="checkbox" checked={selectedGoals.includes(goal)} onChange={event=>setSelectedGoals(current=>
-            event.target.checked?[...current,goal]:current.filter(item=>item!==goal))}/>{goal}
-        </label>):<p>Save a desired role or career goal in Profile first.</p>}
-      </fieldset>
-      <h3>Current profile sections</h3>
-      {PROFILE_SECTION_KEYS.map(section=><label key={section}>{LABELS[section]} · current text
-        <textarea aria-label={`Current ${LABELS[section]} text`} maxLength={20_000} value={before[section]} onChange={event=>setBefore(current=>({...current,[section]:event.target.value}))}/>
-      </label>)}
-      <button type="button" disabled={saving||selectedGoals.length===0} onClick={()=>void generate()}>
-        {versions.length?'Create recommendation revision':'Review profile sections'}
-      </button>
-      {versions.at(-1)&&<>
-        <h3>Recommendation revision {versions.at(-1)!.version}</h3>
-        {revisionIsStale&&<p role="status">The saved recommendations use an older profile revision. Create a fresh recommendation revision before recording more decisions.</p>}
-        <p>Selected goals: {versions.at(-1)!.goal_snapshot.join('; ')}</p>
-        {versions.at(-1)!.recommendations.map(recommendation=>{
-          const decision=versions.at(-1)!.decisions[recommendation.recommendation_id];
-          return <section key={recommendation.recommendation_id} aria-label={`${LABELS[recommendation.section]} recommendation`}>
-            <h4>{LABELS[recommendation.section]}</h4>
-            <p>Decision: {decision?.decision||'PENDING'}</p>
-            <div className="two-col">
-              <section><h5>Before</h5><pre>{recommendation.before_text||'No current section text supplied.'}</pre></section>
-              <section><h5>Evidence-based suggestion</h5>
-                {recommendation.after_text?<pre>{recommendation.after_text}</pre>:<p>No section-level suggestion is available yet.</p>}
-                {recommendation.fact_ids.length?<><p>Supporting verified fact identifiers: {recommendation.fact_ids.join(', ')}</p><ul aria-label={`${LABELS[recommendation.section]} supporting facts`}>{recommendation.supporting_facts.map(fact=><li key={fact.fact_id}><code>{fact.fact_id}</code>: {fact.text}</li>)}</ul></>:<p role="status">No approved facts support this section. Add and verify evidence before using a claim.</p>}
-                {recommendation.missing_evidence.length>0&&<p role="status">Missing evidence: {recommendation.missing_evidence.join('; ')}</p>}
-              </section>
-            </div>
-            <label>Your edited wording (saved as unvalidated user text)<textarea aria-label={`Your edited ${LABELS[recommendation.section]} wording`} maxLength={20_000} value={editedDrafts[recommendation.recommendation_id]||''} onChange={event=>setEditedDrafts(current=>({...current,[recommendation.recommendation_id]:event.target.value}))}/></label>
-            <div className="toolbar">
-              <button type="button" disabled={saving||revisionIsStale||!recommendation.fact_ids.length} onClick={()=>void decide(recommendation,'ACCEPTED',null)}>Accept suggestion</button>
-              <button type="button" disabled={saving||revisionIsStale} onClick={()=>void decide(recommendation,'REJECTED',null)}>Reject suggestion</button>
-              <button type="button" disabled={saving||revisionIsStale} onClick={()=>{
-                const text=editedDrafts[recommendation.recommendation_id]||'';
-                if(text.trim())void decide(recommendation,'EDITED',text);
-              }}>Save edited wording</button>
-            </div>
-          </section>;
-        })}
-      </>}
-      {versions.length>0&&<section aria-label="Immutable recommendation revision history"><h3>Saved revisions</h3><ol>
-        {versions.map(version=><li key={version.id}>Revision {version.version} · profile snapshot {version.profile_version} · {version.created_at} · {Object.values(version.decisions).filter(item=>item.decision!=='PENDING').length} decisions recorded</li>)}
-      </ol></section>}
-      <p className="muted">Provider-free, deterministic suggestions are available locally. Edited wording is retained as user-authored and unvalidated; no text is published or applied to your profile.</p>
-    </>}
-  </section>;
+  return (
+    <div className="profile-recs-screen">
+      <LedgerSection
+        title="Profile section recommendations"
+        description="Review your headline, about, experience, and skills sections against selected career goals. Suggestions quote only sourced, verified, approved profile facts. Accepting or editing a suggestion records your decision here; it never changes LinkedIn or any other external profile."
+      >
+        <div className="profile-recs-body">
+          {loading && (
+            <>
+              <span className="career-story-sr-only">Loading saved profile facts and recommendation history…</span>
+              <SkeletonRows count={3} />
+            </>
+          )}
+          {error && (
+            <ErrorState
+              title="Recommendation error"
+              problem={error}
+              recovery="Reload recommendations before editing or recording decisions."
+              action={
+                <Button type="button" variant="secondary" disabled={loading||saving} onClick={()=>void load().catch(()=>undefined)}>
+                  Reload recommendations
+                </Button>
+              }
+            />
+          )}
+          {!loading && !error && profile && (
+            <>
+              <fieldset className="career-story-fieldset" disabled={saving}>
+                <legend>Select career goals to guide this review</legend>
+                {goals.length ? (
+                  <div className="career-story-check-grid">
+                    {goals.map(goal => (
+                      <label className="career-story-check-item" key={goal}>
+                        <input
+                          type="checkbox"
+                          checked={selectedGoals.includes(goal)}
+                          onChange={event => setSelectedGoals(current =>
+                            event.target.checked ? [...current, goal] : current.filter(item => item !== goal))}
+                        />
+                        <span>{goal}</span>
+                      </label>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="profile-recs-goal-empty">Save a desired role or career goal in Profile first.</p>
+                )}
+              </fieldset>
+
+              <div>
+                <h3 className="profile-recs-subheading">Current profile sections</h3>
+              </div>
+              <div className="profile-recs-sections-grid">
+                {PROFILE_SECTION_KEYS.map(section => (
+                  <Field key={section} id={`profile-rec-current-${section}`} label={`${LABELS[section]} · current text`}>
+                    <textarea
+                      aria-label={`Current ${LABELS[section]} text`}
+                      maxLength={20_000}
+                      value={before[section]}
+                      onChange={event => setBefore(current => ({ ...current, [section]: event.target.value }))}
+                    />
+                  </Field>
+                ))}
+              </div>
+
+              <div className="profile-recs-action-bar">
+                <p className="profile-recs-note">
+                  Provider-free, deterministic suggestions are available locally. Edited wording is retained as user-authored and unvalidated; no text is published or applied to your profile.
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  loading={saving}
+                  disabled={saving || selectedGoals.length === 0}
+                  onClick={() => void generate()}
+                >
+                  {versions.length ? 'Create recommendation revision' : 'Review profile sections'}
+                </Button>
+              </div>
+
+              {currentRevision && (
+                <div className="profile-recs-items">
+                  <h3 className="profile-recs-subheading">Recommendation revision {currentRevision.version}</h3>
+                  {revisionIsStale && (
+                    <p className="profile-recs-status-banner" role="status">
+                      The saved recommendations use an older profile revision. Create a fresh recommendation revision before recording more decisions.
+                    </p>
+                  )}
+                  <p className="profile-recs-note">Selected goals: {currentRevision.goal_snapshot.join('; ')}</p>
+                  {currentRevision.recommendations.map(recommendation => {
+                    const decision = currentRevision.decisions[recommendation.recommendation_id];
+                    const decisionState = decision?.decision || 'PENDING';
+                    return (
+                      <section key={recommendation.recommendation_id} className="profile-recs-item" aria-label={`${LABELS[recommendation.section]} recommendation`}>
+                        <div className="profile-recs-item-head">
+                          <h4>{LABELS[recommendation.section]}</h4>
+                          <StatusChip variant={decisionChipVariant(decisionState)}>
+                            Decision: {decisionState}
+                          </StatusChip>
+                        </div>
+                        <div className="profile-recs-compare">
+                          <section className="profile-recs-compare-col">
+                            <h5>Before</h5>
+                            <pre>{recommendation.before_text || 'No current section text supplied.'}</pre>
+                          </section>
+                          <section className="profile-recs-compare-col">
+                            <h5>Evidence-based suggestion</h5>
+                            {recommendation.after_text ? <pre>{recommendation.after_text}</pre> : <p className="profile-recs-note">No section-level suggestion is available yet.</p>}
+                            {recommendation.fact_ids.length ? (
+                              <>
+                                <p className="profile-recs-note">Supporting verified fact identifiers: {recommendation.fact_ids.join(', ')}</p>
+                                <ul className="profile-recs-supporting-list" aria-label={`${LABELS[recommendation.section]} supporting facts`}>
+                                  {recommendation.supporting_facts.map(fact => (
+                                    <li key={fact.fact_id}><code>{fact.fact_id}</code>: {fact.text}</li>
+                                  ))}
+                                </ul>
+                              </>
+                            ) : (
+                              <p className="profile-recs-note" role="status">No approved facts support this section. Add and verify evidence before using a claim.</p>
+                            )}
+                            {recommendation.missing_evidence.length > 0 && (
+                              <p className="profile-recs-note" role="status">Missing evidence: {recommendation.missing_evidence.join('; ')}</p>
+                            )}
+                          </section>
+                        </div>
+                        <Field
+                          id={`profile-rec-edit-${recommendation.recommendation_id}`}
+                          label="Your edited wording (saved as unvalidated user text)"
+                        >
+                          <textarea
+                            aria-label={`Your edited ${LABELS[recommendation.section]} wording`}
+                            maxLength={20_000}
+                            value={editedDrafts[recommendation.recommendation_id] || ''}
+                            onChange={event => setEditedDrafts(current => ({ ...current, [recommendation.recommendation_id]: event.target.value }))}
+                          />
+                        </Field>
+                        <div className="profile-recs-actions">
+                          <Button type="button" variant="secondary" disabled={saving || revisionIsStale || !recommendation.fact_ids.length} onClick={() => void decide(recommendation, 'ACCEPTED', null)}>
+                            Accept suggestion
+                          </Button>
+                          <Button type="button" variant="secondary" disabled={saving || revisionIsStale} onClick={() => void decide(recommendation, 'REJECTED', null)}>
+                            Reject suggestion
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={saving || revisionIsStale}
+                            onClick={() => {
+                              const text = editedDrafts[recommendation.recommendation_id] || '';
+                              if (text.trim()) void decide(recommendation, 'EDITED', text);
+                            }}
+                          >
+                            Save edited wording
+                          </Button>
+                        </div>
+                      </section>
+                    );
+                  })}
+                </div>
+              )}
+
+              {versions.length > 0 && (
+                <section aria-label="Immutable recommendation revision history">
+                  <h3 className="profile-recs-subheading">Saved revisions</h3>
+                  <ol className="profile-recs-history-list">
+                    {versions.map(version => (
+                      <li key={version.id}>
+                        Revision {version.version} · profile snapshot {version.profile_version} · {version.created_at} · {Object.values(version.decisions).filter(item => item.decision !== 'PENDING').length} decisions recorded
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              )}
+            </>
+          )}
+        </div>
+      </LedgerSection>
+    </div>
+  );
 }

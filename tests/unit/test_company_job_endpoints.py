@@ -8,6 +8,19 @@ from services.company_discovery.endpoints import (
 
 
 class CompanyJobEndpointTests(unittest.TestCase):
+    def test_provenance_distinguishes_format_declaration_from_endpoint_documentation(self):
+        for media_type, basis in (("application/json", "GENERIC_JSON"),
+                                  ("application/rss+xml", "RSS_ATOM"),
+                                  ("application/feed+json", "EXPLICIT_JSON_FEED")):
+            with self.subTest(media_type=media_type):
+                result = machine_readable_job_endpoints("https://employer.example/careers",
+                    f'<link rel="alternate" type="{media_type}" title="Documented Jobs" href="/jobs">',
+                    include_provenance=True)
+                self.assertEqual(result[0]["declaration"], {
+                    "page_url": "https://employer.example/careers", "media_type": media_type,
+                    "basis": basis, "endpoint_documentation_verified": False,
+                })
+
     def test_same_endpoint_uses_stronger_json_declaration_regardless_of_dom_order(self):
         declarations = (
             '<link rel="alternate" type="application/rss+xml" href="/careers/jobs">',
@@ -80,19 +93,24 @@ class CompanyJobEndpointTests(unittest.TestCase):
                     "https://careers.employer.example/careers", "".join(ordered)
                 ), expected)
 
-    def test_explicitly_job_titled_generic_json_precedes_rss_but_not_json_feed(self):
-        html = """
-        <link rel="alternate" type="application/rss+xml" href="/jobs.xml">
-        <link rel="alternate" type="application/json" title="Employer Jobs Feed" href="/jobs.json">
-        <link rel="alternate" type="application/feed+json" href="/explicit.json">
-        """
-        self.assertEqual(machine_readable_job_endpoints(
-            "https://careers.employer.example/careers", html
-        ), [
+    def test_job_title_does_not_promote_generic_json_above_rss_or_atom(self):
+        declarations = (
+            '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">',
+            '<link rel="alternate" type="application/atom+xml" href="/jobs.atom">',
+            '<link rel="alternate" type="application/json" title="Employer Jobs Feed" href="/jobs.json">',
+            '<link rel="alternate" type="application/feed+json" href="/explicit.json">',
+        )
+        expected = [
             {"url": "https://careers.employer.example/explicit.json", "strategy": "PUBLIC_JSON"},
-            {"url": "https://careers.employer.example/jobs.json", "strategy": "PUBLIC_JSON"},
+            {"url": "https://careers.employer.example/jobs.atom", "strategy": "RSS"},
             {"url": "https://careers.employer.example/jobs.xml", "strategy": "RSS"},
-        ])
+            {"url": "https://careers.employer.example/jobs.json", "strategy": "PUBLIC_JSON"},
+        ]
+        for ordered in (declarations, tuple(reversed(declarations))):
+            with self.subTest(ordered=ordered):
+                self.assertEqual(machine_readable_job_endpoints(
+                    "https://careers.employer.example/careers", "".join(ordered)
+                ), expected)
 
     def test_non_job_generic_json_title_does_not_outrank_rss(self):
         html = """

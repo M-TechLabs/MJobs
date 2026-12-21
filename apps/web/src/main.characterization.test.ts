@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { MAIN_TABS, tabTitle } from './navigation';
 
 const mainSource = readFileSync(new URL('./main.tsx', import.meta.url), 'utf8');
+const savedSearchesPanelSource = readFileSync(new URL('./saved-searches-panel.tsx', import.meta.url), 'utf8');
 const navigationSource = readFileSync(new URL('./navigation.tsx', import.meta.url), 'utf8');
 const indexSource = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
@@ -84,8 +85,9 @@ describe('web entrypoint characterization', () => {
 
   it('keeps Jobs-filter snapshots view-only for collection and resume controls', () => {
     expect(mainSource).toContain('return search?.criteria.job_filters!=null;');
-    expect(mainSource).toContain('viewOnly?<p className="muted">Shows jobs already in this workspace.</p>:<>');
-    expect(mainSource).toContain('{!viewOnly&&<>');
+    expect(savedSearchesPanelSource).toContain('return !!search.criteria.job_filters;');
+    expect(savedSearchesPanelSource).toContain('Shows jobs already in this workspace.');
+    expect(savedSearchesPanelSource).toContain('{!viewOnly && (');
   });
 
   it('keeps the document root and startup initialization order', () => {

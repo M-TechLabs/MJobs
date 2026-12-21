@@ -77,18 +77,18 @@ describe('company source monitoring', () => {
     const render = (row: CompanySourceView, busy = false) => renderToStaticMarkup(<CompanySources
       rows={[row]} busy={busy} profileSelected={false} onSet={vi.fn()} onMonitor={vi.fn()} onRun={vi.fn()}/>);
     const eligible = render(sourceRow);
-    expect(eligible).toMatch(/<button type="button">Edit<\/button>/);
+    expect(eligible).toMatch(/<button type="button"[^>]*>Edit<\/button>/);
     expect(eligible).toContain('company-source-monitoring-interval-source-1');
 
     const queued = render({...sourceRow, monitoring:{...healthy, status:'QUEUED'}});
-    expect(queued).not.toMatch(/<button type="button">Edit<\/button>/);
+    expect(queued).not.toMatch(/<button type="button"[^>]*>Edit<\/button>/);
     expect(queued).toContain('Not implemented for this company-source view');
     const disabled = render({...sourceRow, enabled:false});
-    expect(disabled).not.toMatch(/<button type="button">Edit<\/button>/);
+    expect(disabled).not.toMatch(/<button type="button"[^>]*>Edit<\/button>/);
     const unavailable = render({...sourceRow, monitoring_supported:false});
-    expect(unavailable).not.toMatch(/<button type="button">Edit<\/button>/);
+    expect(unavailable).not.toMatch(/<button type="button"[^>]*>Edit<\/button>/);
     const busy = render(sourceRow, true);
-    expect(busy).not.toMatch(/<button type="button">Edit<\/button>/);
+    expect(busy).not.toMatch(/<button type="button"[^>]*>Edit<\/button>/);
   });
 
   it('offers initial review monitoring and preserves HTTPS-independent interval bounds', () => {
@@ -175,5 +175,22 @@ describe('company source monitoring', () => {
     expect(html).toContain('estimated interval is 30 minutes before jitter');
     expect(html).toContain('Your configured interval is 1 hour');
     expect(html).toContain('3 strong matches');
+  });
+
+  it('opens a collapsed monitoring disclosure when Edit is clicked', async () => {
+    const view = await mount(<CompanySources
+      rows={[{...sourceRow, monitoring:{...healthy, failure_count:0}}]}
+      busy={false} profileSelected={false} onSet={vi.fn()} onMonitor={vi.fn()} onRun={vi.fn()}/>);
+    try {
+      const input = view.document.getElementById('company-source-monitoring-interval-source-1') as HTMLInputElement;
+      const details = input.closest('details') as HTMLDetailsElement;
+      expect(details.open).toBe(false);
+      const edit = Array.from(view.document.querySelectorAll('button')).find(btn => btn.textContent === 'Edit')!;
+      await act(async () => { fireEvent.click(edit); });
+      expect(details.open).toBe(true);
+      expect(view.document.activeElement).toBe(input);
+    } finally {
+      await view.cleanup();
+    }
   });
 });
