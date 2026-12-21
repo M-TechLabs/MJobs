@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 SCHEMA = 1
 WORKFLOWS = tuple('.github/workflows/' + name for name in (
@@ -22,6 +25,28 @@ OPERATOR_FILES = (
     'controller/controller-policy.json', 'controller/zoomies-mjobs-main-integration.patch',
 )
 PINS = ('controller_image_sha256', 'runner_image_sha256', 'proxy_image_sha256')
+
+
+@dataclass(frozen=True)
+class QualificationApproval:
+    """Owner-held approval loaded independently of the candidate receipt.
+
+    The owner records these fields after verifying protected-main identity and
+    qualification evidence. Never derive this object from an untrusted receipt
+    during preflight. Storage authentication/access control belongs to the owner.
+    """
+
+    qualified_main_sha: str
+    receipt_sha256: str
+
+
+def receipt_digest(receipt: dict) -> str:
+    """Canonical whole-receipt digest for the independent approval record."""
+    try:
+        return _digest(json.dumps(receipt, sort_keys=True, separators=(',', ':'),
+                                  ensure_ascii=True, allow_nan=False).encode('ascii'))
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ValueError('malformed qualification receipt') from exc
 
 
 def _digest(value: bytes) -> str:
@@ -42,10 +67,43 @@ def _sha(value: object) -> bool:
 
 
 def _git(root: Path, *args: str) -> bytes:
+    """Read local objects in an isolated bare view, never repository config/refs.
+
+    Manually resolve ordinary/linked-worktree metadata. This avoids invoking Git
+    in a repository with attacker-influenced configuration. Missing objects fail;
+    there are no remotes, credentials, replacement refs, grafts or lazy fetches.
+    """
     try:
-        return subprocess.run(['git', '-C', str(root), *args], check=True,
-                              stdin=subprocess.DEVNULL,
-                              capture_output=True, timeout=60).stdout
+        metadata = root.resolve(strict=True) / '.git'
+        if metadata.is_file():
+            value = metadata.read_text(encoding='utf-8').strip()
+            if not value.startswith('gitdir: '):
+                raise ValueError('invalid worktree Git metadata')
+            metadata = (metadata.parent / value[8:]).resolve(strict=True)
+        common = metadata / 'commondir'
+        if common.is_file():
+            metadata = (metadata / common.read_text(encoding='utf-8').strip()).resolve(strict=True)
+        objects = (metadata / 'objects').resolve(strict=True)
+        for name in ('alternates', 'http-alternates'):
+            if (objects / 'info' / name).exists():
+                raise ValueError('alternate object stores are not supported')
+        env = {key: value for key, value in os.environ.items()
+               if not key.upper().startswith('GIT_')}
+        env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_SYSTEM=os.devnull,
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_NO_REPLACE_OBJECTS='1',
+                   GIT_NO_LAZY_FETCH='1', GIT_TERMINAL_PROMPT='0',
+                   GIT_ALLOW_PROTOCOL='', GIT_OPTIONAL_LOCKS='0',
+                   GIT_OBJECT_DIRECTORY=str(objects))
+        with tempfile.TemporaryDirectory(prefix='mjobs-qualification-') as directory:
+            view = Path(directory)
+            (view / 'objects').mkdir()
+            (view / 'refs').mkdir()
+            (view / 'HEAD').write_text('ref: refs/heads/unused\n', encoding='ascii')
+            return subprocess.run(
+                ['git', '--no-replace-objects', '--git-dir=' + str(view),
+                 '-c', 'core.bare=true', '-c', 'protocol.allow=never', *args],
+                cwd=view, env=env, check=True, stdin=subprocess.DEVNULL,
+                capture_output=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError('Git qualification input read failed') from exc
 
@@ -107,7 +165,8 @@ def snapshot(root: Path, main_sha: str, operator_root: Path) -> dict:
 
 
 def compare_qualification(receipt: object, root: Path, current_main_sha: str,
-                          operator_root: Path) -> dict:
+                          operator_root: Path, *,
+                          approval: QualificationApproval | None = None) -> dict:
     """Return INPUTS_MATCH only; never grants activation or manufactures PASS.
 
     Receipt is the trusted last PASS record augmented with snapshot() fields.
@@ -120,6 +179,18 @@ def compare_qualification(receipt: object, root: Path, current_main_sha: str,
         raise ValueError('unsupported qualification input schema')
     if not _sha(receipt.get('qualified_main_sha')):
         raise ValueError('qualified main SHA missing')
+    if (not isinstance(approval, QualificationApproval)
+            or not _sha(approval.qualified_main_sha)
+            or not isinstance(approval.receipt_sha256, str)
+            or re.fullmatch('[0-9a-f]{64}', approval.receipt_sha256) is None):
+        raise ValueError('independent qualification approval required')
+    if (receipt['qualified_main_sha'] != approval.qualified_main_sha
+            or receipt_digest(receipt) != approval.receipt_sha256):
+        raise ValueError('receipt does not match approved qualification identity')
+    qualified = snapshot(root, approval.qualified_main_sha, operator_root)
+    if (receipt.get('components') != qualified['components']
+            or receipt.get('qualified_input_tree_hash') != qualified['qualified_input_tree_hash']):
+        raise ValueError('receipt does not bind qualified source inputs; requalify')
     current = snapshot(root, current_main_sha, operator_root)
     components = receipt.get('components')
     if (not isinstance(components, dict)
