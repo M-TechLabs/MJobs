@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { SkillGapHeatmap, type SkillGapHeatmapData } from './skill-gap-heatmap';
+import { LearningNoProfileState, SkillGapHeatmap, type SkillGapHeatmapData } from './skill-gap-heatmap';
 
 const sample: SkillGapHeatmapData = {
   profile_version: 'a'.repeat(64),
@@ -161,5 +162,75 @@ describe('skill gap heatmap', () => {
     expect(html).toContain('Python');
     expect(html).toContain('Learning plan unavailable.');
     expect(html).toContain('The skill-gap heatmap remains available.');
+  });
+
+  it('uses Career Ledger layout primitives, collapsible guide, and status chips', () => {
+    const html = renderToStaticMarkup(<SkillGapHeatmap
+      status="ready"
+      data={{
+        ...sample,
+        skills: [
+          sample.skills[0],
+          {
+            ...sample.skills[0],
+            skill_id: 'sql',
+            skill: 'SQL',
+            no_approved_evidence_job_count: 0,
+            approved_evidence_job_count: 3,
+          },
+        ],
+      }}
+      onGenerateLearningPlan={() => {}}
+    />);
+
+    expect(html).toContain('class="learning-ledger"');
+    expect(html).toContain('class="learning-scope-strip"');
+    expect(html).toContain('class="ledger-section"');
+    expect(html).toContain('<details class="learning-guide" aria-label="How to read this heatmap">');
+    expect(html).toContain('aria-label="AI learning plan"');
+    expect(html).toContain('2 gaps');
+    expect(html).toContain('Evidence on file');
+    expect(html).toContain('Works without AI');
+  });
+
+  it('renders disabled and empty learning plan fallbacks without hiding the heatmap', () => {
+    const disabled = renderToStaticMarkup(<SkillGapHeatmap
+      status="ready"
+      data={sample}
+      learningPlanStatus="DISABLED"
+      onGenerateLearningPlan={() => {}}
+    />);
+    const empty = renderToStaticMarkup(<SkillGapHeatmap
+      status="ready"
+      data={sample}
+      learningPlanStatus="EMPTY"
+      onGenerateLearningPlan={() => {}}
+    />);
+
+    expect(disabled).toContain('AI learning plan is disabled.');
+    expect(disabled).toContain('Python');
+    expect(empty).toContain('No learning plan items are available from this heatmap.');
+    expect(empty).toContain('Python');
+  });
+
+  it('renders the no-profile state with EmptyState', () => {
+    const html = renderToStaticMarkup(<LearningNoProfileState />);
+
+    expect(html).toContain('class="learning-ledger"');
+    expect(html).toContain('class="empty-state"');
+    expect(html).toContain('Learning and match insights');
+    expect(html).toContain('Select a profile to view profile-scoped match evidence and recurring skill gaps.');
+  });
+
+  it('keeps learning-screen.css token-only with no raw hex colors or negated CSS functions', () => {
+    const css = readFileSync(new URL('./learning-screen.css', import.meta.url), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(css).not.toMatch(/\brgba?\(/i);
+    expect(css).not.toMatch(/\bhsla?\(/i);
+    expect(css).not.toMatch(/[\s:]-(?:clamp|min|max|var)\(/);
+    expect(css).toContain('var(--color-primary)');
+    expect(css).toContain('var(--color-border)');
   });
 });

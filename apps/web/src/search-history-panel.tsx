@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Icon } from './icons';
+import { Button, EmptyState, SkeletonRows, StatusChip } from './ui/components';
 
 export type SearchHistoryRecord = {
   id: string;
@@ -113,40 +115,56 @@ export function SearchHistoryPanelView({
   searchProfiles = [], onReviewJobs,
 }: SearchHistoryPanelViewProps) {
   if (!profileId) {
-    return <section aria-labelledby="search-history-heading">
-      <h3 id="search-history-heading">Search history</h3>
-      <p className="muted">Choose a profile to view its search history.</p>
+    return <section className="activity-section" aria-labelledby="search-history-heading">
+      <div className="activity-section-head"><div><h3 id="search-history-heading">Search history</h3></div></div>
+      <EmptyState title="No profile selected" reason="Choose a profile to view its search history." />
     </section>;
   }
 
   if (state.status === 'ready' && state.response.profile_id !== profileId) {
-    return <section aria-labelledby="search-history-heading">
-      <h3 id="search-history-heading">Search history</h3>
-      <p role="alert">Could not load search history for this profile. Try again.</p>
-      <button type="button" aria-label="Retry loading search history" onClick={onRetry}>
-        Retry loading history
-      </button>
+    return <section className="activity-section" aria-labelledby="search-history-heading">
+      <div className="activity-section-head"><div><h3 id="search-history-heading">Search history</h3></div></div>
+      <section className="error-state" role="alert">
+        <Icon name="warning" size={20} />
+        <div>
+          <h2>Search history mismatch</h2>
+          <p>Could not load search history for this profile. Try again.</p>
+          <p className="error-state-recovery">Request history for the selected profile.</p>
+          <div className="error-state-actions">
+            <button type="button" className="ui-button ui-button-quiet ui-button-small" aria-label="Retry loading search history" onClick={onRetry}>Retry loading history</button>
+          </div>
+        </div>
+      </section>
     </section>;
   }
 
-  return <section aria-labelledby="search-history-heading" aria-busy={state.status === 'loading'}>
-    <h3 id="search-history-heading">Search history</h3>
-    <p className="muted">Profile: <code>{profileId}</code></p>
-    <p className="muted"><strong>Read-only search history.</strong> This view does not rerun searches, change criteria, or interact with employers.</p>
+  return <section className="activity-section" aria-labelledby="search-history-heading" aria-busy={state.status === 'loading'}>
+    <div className="activity-section-head">
+      <div>
+        <h3 id="search-history-heading">Search history</h3>
+        <p><strong>Read-only search history.</strong> This view does not rerun searches, change criteria, or interact with employers.</p>
+      </div>
+      <p className="activity-inline-meta">Profile: <code>{profileId}</code></p>
+    </div>
 
     {state.status === 'loading'
-      ? <p className="muted" role="status" aria-live="polite">Loading search history…</p>
+      ? <div role="status" aria-live="polite"><SkeletonRows count={2} /><p className="activity-section-note">Loading search history…</p></div>
       : state.status === 'error'
-        ? <div role="alert">
-          <p>Could not load search history. Try again.</p>
-          <button type="button" aria-label="Retry loading search history" onClick={onRetry}>
-            Retry loading history
-          </button>
-        </div>
+        ? <section className="error-state" role="alert">
+          <Icon name="warning" size={20} />
+          <div>
+            <h2>Search history unavailable</h2>
+            <p>Could not load search history. Try again.</p>
+            <p className="error-state-recovery">Reload saved search runs when local services respond.</p>
+            <div className="error-state-actions">
+              <button type="button" className="ui-button ui-button-quiet ui-button-small" aria-label="Retry loading search history" onClick={onRetry}>Retry loading history</button>
+            </div>
+          </div>
+        </section>
         : state.response.items.length === 0
-          ? <p className="muted">No search history for this profile yet.</p>
+          ? <EmptyState title="No search runs recorded" reason="No search history for this profile yet." />
           : <>
-          <div className="table-scroll" role="region" aria-label="Scrollable search history" tabIndex={0}>
+          <div className="table-scroll activity-table-wrap" role="region" aria-label="Scrollable search history" tabIndex={0}>
             <table>
               <caption>Saved search runs for profile {profileId}</caption>
               <thead>
@@ -173,15 +191,16 @@ export function SearchHistoryPanelView({
                   const savedSearch = item.profile_id === profileId && item.search_profile_id
                     ? searchProfiles.find(search => search.id === item.search_profile_id && search.profile_id === profileId)
                     : undefined;
+                  const statusVariant = item.status === 'COMPLETED' ? 'current' : item.status === 'FAILED' ? 'degraded' : 'stale';
                   return <tr key={item.id}>
                     <td>{item.source || 'Unknown source'}</td>
                     <td>{savedSearch
-                      ? <>{savedSearch.name}{onReviewJobs&&<><br/><button type="button" onClick={()=>onReviewJobs(profileId, savedSearch.id)}>Review jobs</button></>}</>
+                      ? <>{savedSearch.name}{onReviewJobs&&<><br/><button type="button" className="ui-button ui-button-quiet ui-button-small" onClick={()=>onReviewJobs(profileId, savedSearch.id)}>Review jobs</button></>}</>
                       : item.search_profile_id?'Saved search unavailable':'—'}</td>
                     <td>{item.query || 'No query recorded'}</td>
                     <td>{started.dateTime ? <time dateTime={started.dateTime}>{started.label}</time> : started.label}</td>
                     <td>{finished.dateTime ? <time dateTime={finished.dateTime}>{finished.label}</time> : finished.label}</td>
-                    <td>{item.status}</td>
+                    <td><StatusChip variant={statusVariant} icon={item.status === 'COMPLETED' ? 'check' : item.status === 'FAILED' ? 'warning' : undefined}>{item.status}</StatusChip></td>
                     <td>{count(item.results)}</td>
                     <td>{count(item.new_jobs)}</td>
                     <td>{count(item.duplicates)}</td>
@@ -201,11 +220,11 @@ export function SearchHistoryPanelView({
               </tbody>
             </table>
           </div>
-          {state.response.next_cursor && <div>
-            {loadMoreError && <p role="alert">Could not load older search history. Try again.</p>}
-            <button type="button" disabled={loadingMore} onClick={onLoadMore}>
+          {state.response.next_cursor && <div className="activity-load-more">
+            {loadMoreError && <p role="alert" className="error-text">Could not load older search history. Try again.</p>}
+            <Button type="button" variant="secondary" size="small" disabled={loadingMore} onClick={onLoadMore}>
               {loadingMore ? 'Loading older history…' : 'Load older history'}
-            </button>
+            </Button>
           </div>}
           </>}
   </section>;
