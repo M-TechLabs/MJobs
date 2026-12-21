@@ -3853,7 +3853,8 @@
       "requirement_id": "MJ-REQ-290",
       "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-20-mj-req-290-implementation-phases.json"
+        "docs/evidence/2026-12-20-mj-req-290-implementation-phases.json",
+        "docs/evidence/2026-12-21-mj-req-290-merge-refresh.json"
       ],
       "note": "Tracking checklist accepted on the 2026-12-20 1.0 Definition of Done (locally buildable and testable work only). Exact tested revision 09e7f89e8468a90fb7c53dc1503ae345477e0e7f: the guarded disposable Compose mock end-to-end (python -m tools.dev.compose_smoke --yes) PASSED after the failed-start fixture cleanup fix (Docker build, 11 healthy services, migrations, discovery through verified fictional confirmation, no external submission), the web build passed, a bounded final source audit found no TODO/FIXME/NotImplementedError/bare except/debug/hard-coded secrets (26 swallowed-exception sites recorded), and 2892 unit tests passed before an unrelated pre-existing Windows temp-path failure. Live-only items (several-source live discovery, installed deployment, continuous operation, hosted CI on the merge commit) are excluded by the Definition of Done and tracked in the campaign verification checklist.",
       "priority": "P0",
