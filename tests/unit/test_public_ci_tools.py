@@ -226,13 +226,41 @@ class PublicCITests(unittest.TestCase):
             Loader=yaml.BaseLoader,
         )
         self.assertEqual(set(workflow['on']), {'workflow_dispatch'})
-        mode = workflow['on']['workflow_dispatch']['inputs']['shard_mode']
+        workflow_inputs = workflow['on']['workflow_dispatch']['inputs']
+        route = workflow_inputs['runner_label']
+        self.assertEqual(route['required'], 'true')
+        self.assertEqual(route['type'], 'string')
+        self.assertEqual(workflow_inputs['expected_runners']['required'], 'true')
+        mode = workflow_inputs['shard_mode']
         self.assertEqual(mode['default'], 'single')
         self.assertEqual(mode['options'], ['single', 'pair'])
-        strategy = workflow['jobs']['integration-shard']['strategy']
+        job = workflow['jobs']['integration-shard']
+        self.assertIn("startsWith(inputs.runner_label, 'mjobs-shard-route-')", job['if'])
+        self.assertEqual(job['runs-on'], ['self-hosted', 'linux', 'x64', 'mjobs-shard-benchmark',
+                                          '${{ inputs.runner_label }}'])
+        strategy = job['strategy']
         self.assertEqual(strategy['max-parallel'], '2')
         self.assertEqual(strategy['matrix']['index'],
                          "${{ fromJSON(inputs.shard_mode == 'pair' && '[1,2]' || '[1]') }}")
+
+    def test_benchmark_dispatch_inputs_match_registered_routing_label(self):
+        from tools.ci.benchmark_route import BENCHMARK_LABEL, ROUTE_PREFIX, dispatch_inputs, routing_labels
+
+        fresh = ROUTE_PREFIX + '1' * 32
+        inputs = dispatch_inputs(fresh, 'single', ['owned-runner-1'])
+        self.assertIn(BENCHMARK_LABEL, routing_labels(fresh))
+        self.assertIn(inputs['runner_label'], routing_labels(fresh))
+        self.assertEqual(inputs['expected_runners'], 'owned-runner-1')
+        pair = dispatch_inputs(fresh, 'pair', ['owned-runner-1', 'owned-runner-2'])
+        self.assertEqual(pair['expected_runners'], 'owned-runner-1,owned-runner-2')
+        for route, mode, names in (
+            (ROUTE_PREFIX, 'single', ['owned-runner-1']),
+            (fresh, 'single', ['*']),
+            (fresh, 'pair', ['owned-runner-1', 'owned-runner-1']),
+            (fresh, 'pair', ['owned-runner-1']),
+        ):
+            with self.subTest(route=route, mode=mode, names=names), self.assertRaises(ValueError):
+                dispatch_inputs(route, mode, names)
 
     def test_group_only_runner_in_yaml_is_rejected(self):
         folder = self.root / '.github/workflows'
