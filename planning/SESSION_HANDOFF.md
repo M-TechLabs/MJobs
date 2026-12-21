@@ -1,3 +1,21 @@
+## 2026-12-21 Item 68 image-input qualification rule
+
+Worker task `task_5efd664bd443`, branch `MulattoTech/image-input-qual-rule`, base
+`06d85745231007e36db9ad919a894a7090ffc37e`. Added the canonical read-only
+`tools.local_runner.qualification_inputs` comparison, 31 passing focused tests,
+and `docs/runbooks/LOCAL_RUNNER_INPUT_QUALIFICATION.md`. Repository policy (module
+invocation), catalogue, progress validation and dashboard checks passed. Direct
+script invocation of check_repository failed its tools import; module invocation
+passed. Prepush with guarded PostgreSQL/Redis is running at this checkpoint;
+final exact-head results and PR identity belong in the PR evidence/coordinator handoff.
+
+This exports the shared window/B1 comparison, not live admission wiring. Existing
+baked-source workflow requires exact current-main checkout and SPA; old-source
+images remain blocked. Source delivery needs separate reviewed integration. Host
+operator files were read only, no runtime settings changed, no canonical acceptance
+promoted. Independent exact-head DeepSeek review and hosted CI remain pending;
+auto-merge stays OFF for the coordinator. No temporary claims beyond this task.
+
 ## 2026-12-15 protected reconciliation checkpoint
 
 Protected product main before this checkpoint was `cc83c9351645f9922af762ec1b679bb1fb896b89`. The integration checkout and GitHub main matched after the last verified product merge. Orca item 11 tracks the retained work and remaining owners.
