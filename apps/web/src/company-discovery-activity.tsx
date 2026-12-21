@@ -1,5 +1,7 @@
 import React from 'react';
 import type { DiscoveryActivity } from './company-activity';
+import { Icon } from './icons';
+import { EmptyState, SkeletonRows } from './ui/components';
 
 type Props = {
   rows: DiscoveryActivity[];
@@ -20,18 +22,25 @@ function activityDate(value: string | null): {dateTime: string; label: string} |
 
 /** Presents source activity already normalized by the caller; it never fetches or interprets event payloads. */
 export function CompanyDiscoveryActivity({rows, loading, error, onRetry}: Props) {
-  return <section className="panel" aria-labelledby="company-discovery-activity-heading" aria-busy={loading}>
-    <div className="toolbar"><div>
+  return <section className="activity-section" aria-labelledby="company-discovery-activity-heading" aria-busy={loading}>
+    <div className="activity-section-head"><div>
       <h2 id="company-discovery-activity-heading">Company discovery activity</h2>
       <p>Recent recorded changes to discovered companies and their job sources.</p>
     </div></div>
-    {loading && <p role="status">Loading company discovery activity…</p>}
-    {!loading && error && <div role="alert">
-      <p>Company discovery activity could not be loaded. Try again.</p>
-      {onRetry && <button type="button" className="quiet" onClick={onRetry}>Retry activity</button>}
-    </div>}
-    {!loading && !error && rows.length === 0 && <p className="empty">No company discovery activity has been recorded yet.</p>}
-    {!loading && rows.length > 0 && <ol aria-label="Company discovery activity">
+    {loading && <div role="status"><SkeletonRows count={2} /><p className="activity-section-note">Loading company discovery activity…</p></div>}
+    {!loading && error && <section className="error-state" role="alert">
+      <Icon name="warning" size={20} />
+      <div>
+        <h2>Discovery activity unavailable</h2>
+        <p>Company discovery activity could not be loaded. Try again.</p>
+        <p className="error-state-recovery">Retry once local services are available.</p>
+        {onRetry && <div className="error-state-actions">
+          <button type="button" className="ui-button ui-button-quiet ui-button-small" onClick={onRetry}>Retry activity</button>
+        </div>}
+      </div>
+    </section>}
+    {!loading && !error && rows.length === 0 && <EmptyState title="No discovery activity yet" reason="No company discovery activity has been recorded yet." />}
+    {!loading && rows.length > 0 && <ol className="activity-discovery-list" aria-label="Company discovery activity">
       {rows.map(row => {
         const date = activityDate(row.timestamp);
         return <li key={row.id}>

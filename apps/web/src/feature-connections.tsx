@@ -112,9 +112,10 @@ export function RetentionConnected({request=defaultRetentionRequest, minimumPoli
   return <TransientRetention status={state.status} snapshot={state.snapshot} onRefresh={refresh}/>;
 }
 
-export function RetentionActivity({ request, policyFetcher }: {
+export function RetentionActivity({ request, policyFetcher, refreshSignal = 0 }: {
   request?: RetentionRequest;
   policyFetcher?: typeof globalThis.fetch;
+  refreshSignal?: number;
 } = {}) {
   const [save, setSave] = useState<{pending: boolean; generation: number; minimumRevision?: number}>({
     pending: false, generation: 0,
@@ -129,8 +130,8 @@ export function RetentionActivity({ request, policyFetcher }: {
 
   return <>
     {save.pending ? <TransientRetention status="loading" /> : (
-      <RetentionConnected key={save.generation} request={request} minimumPolicyRevision={save.minimumRevision} />
+      <RetentionConnected key={`${save.generation}:${refreshSignal}`} request={request} minimumPolicyRevision={save.minimumRevision} />
     )}
-    <RetentionPolicyControls fetcher={policyFetcher} onSaveStateChange={handleSaveStateChange} />
+    <RetentionPolicyControls key={`policy:${refreshSignal}`} fetcher={policyFetcher} onSaveStateChange={handleSaveStateChange} />
   </>;
 }
