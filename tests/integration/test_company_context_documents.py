@@ -427,8 +427,8 @@ class CompanyContextDocumentTests(unittest.TestCase):
                     source_url="https://careers.acme.example/about",
                     summarize=lambda _evidence: {
                         "company_name": "Acme", "industry": "Regional infrastructure",
-                        "summary": "Acme expands regional infrastructure.",
-                        "key_signals": ["Regional expansion"],
+                        "summary": "Acme builds regional infrastructure.",
+                        "key_signals": ["Regional infrastructure"],
                     },
                     client=SyntheticClient(),
                 )

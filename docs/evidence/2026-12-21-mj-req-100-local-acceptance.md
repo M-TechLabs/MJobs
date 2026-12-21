@@ -21,11 +21,11 @@
 
 ## Remaining full-acceptance gap
 
-The issue's **"Do not hallucinate company details"** criterion is not fully demonstrated for generated employer summaries. `services/company_discovery/company_context_refresh.py` validates the generated result's structure and size in `_summary_result`, then persists it after explicit review; it does not check whether the returned industry, summary or key signals are entailed by the captured source snapshot. The separately extracted employer statement has exact source provenance, but the generated summary can contain additional unsupported claims.
+The issue's **"Do not hallucinate company details"** criterion now has a local fail-closed guard for generated employer summaries. Before persistence, each generated industry, summary and key signal must occur as a normalized contiguous quote in the captured source excerpt or the already provenance-checked employer statement. This deliberately proves extractive support, not semantic entailment, and can reject a true paraphrase that is not quoted by the source.
 
-A local, synthetic diagnostic called `_summary_result` with `Acme is the global leader in Antarctic fusion batteries.` and `Antarctic fusion batteries` as a key signal; the structural validator accepted both. This probe used no provider or network and is not a production-flow test. Existing tests prove source identity, source snapshot integrity, approval gating and immutable readback, but do not prove claim-level support for generated summary content.
+A local synthetic regression now rejects an unsupported Antarctic fusion sentence and signal before any revision is written, rejects missing source evidence, rejects mixed supported/unsupported output, and accepts supported source quotes. The API prompt now asks the provider for contiguous source quotes; deterministic validation remains authoritative. Existing source identity, source snapshot integrity, approval gating and immutable readback checks remain in place. No provider or live external source was called.
 
-Therefore this PR remains a focused test/evidence slice and MJ-REQ-100 remains PARTIAL. Full acceptance needs claim-level source evidence with rejection of unsupported claims, or an explicit product constraint that only exact captured employer statements can enter a cover letter, plus negative-path tests. Do not infer factual validation from source identity or user approval alone.
+This closes the recorded local grounding defect using exact quote support, but it does not promote canonical acceptance: this PR remains draft and MJ-REQ-100 remains PARTIAL. Semantic entailment, deployment/provider execution, live employer validation, hosted checks and integration-owner acceptance remain unproven. Do not infer factual validation beyond the exact source support actually checked, source identity or user approval.
 
 ## Executed validation
 
@@ -51,6 +51,10 @@ Results: Python focused suite **109 passed, 1 skipped, 67 subtests passed**; fro
 - PostgreSQL/Redis or the full repository test suite.
 - Live company pages, real provider credentials, installed deployment, hosted CI or independent review.
 - Real employer submissions; external submission remains OFF. Synthetic fixtures and local review-only flows were used.
+
+## Grounding guard follow-up — local working tree based on `11ef668706e015347ea8db47e6a1a4912350e3f2`
+
+The exact-source follow-up run covered the refresh, mounted API, document flow, company-context integration, and cover-letter unit tests: **38 passed, 11 subtests passed**. Catalogue validation, progress validation, dashboard freshness, both planning JSON parses, and `git diff --check` passed. The code path is deterministic and no live provider or source was called. This work is local and unpushed under the current publication hold.
 
 ## Planning and integration
 
