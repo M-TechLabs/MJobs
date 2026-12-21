@@ -68,7 +68,8 @@ def _comment_only_review_errors(file_name: str, job_name: str, job: dict, writes
 
 def check_workflows(root: Path) -> list[str]:
     errors = []
-    for path in sorted((root / '.github/workflows').glob('*.yml')):
+    workflow_dir = root / '.github/workflows'
+    for path in sorted((*workflow_dir.glob('*.yml'), *workflow_dir.glob('*.yaml'))):
         source = path.read_text('utf-8')
         pilot = path.name == LOCAL_RUNNER_PILOT_FILE
         exact_pilot = pilot and hashlib.sha256(source.encode('utf-8')).hexdigest() == LOCAL_RUNNER_PILOT_SHA256
@@ -97,7 +98,9 @@ def check_workflows(root: Path) -> list[str]:
         for name, job in doc.get('jobs', {}).items():
             if 'uses' in job:
                 continue
-            if 'self-hosted' in str(job.get('runs-on', '')) and not exact_pilot:
+            runner = job.get('runs-on', '')
+            uses_runner_group = isinstance(runner, dict) and 'group' in runner
+            if (uses_runner_group or 'self-hosted' in str(runner)) and not exact_pilot:
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
             if not str(job.get('timeout-minutes', '')).isdigit():
                 errors.append(f'{path.name}/{name}: explicit timeout required')

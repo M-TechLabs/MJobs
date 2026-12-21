@@ -209,6 +209,17 @@ class PublicCITests(unittest.TestCase):
         self.assertIn(f'{filename}: local runner pilot differs from the reviewed workflow', errors)
         self.assertIn(f'{filename}/shell-smoke: public CI must not use a personal runner', errors)
 
+    def test_group_only_runner_in_yaml_is_rejected(self):
+        folder = self.root / '.github/workflows'
+        folder.mkdir(parents=True)
+        (folder / 'group-only.yaml').write_text(
+            'on: workflow_dispatch\npermissions: {contents: read}\njobs:\n'
+            '  smoke:\n    runs-on: {group: dedicated}\n    timeout-minutes: 5\n'
+            '    steps:\n      - run: true\n', encoding='utf-8',
+        )
+        self.assertIn('group-only.yaml/smoke: public CI must not use a personal runner',
+                      check_workflows(self.root))
+
     def test_workflow_run_cannot_load_pull_request_code_or_artifacts(self):
         folder = self.root / '.github/workflows'
         folder.mkdir(parents=True)
