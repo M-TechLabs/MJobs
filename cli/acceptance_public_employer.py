@@ -676,7 +676,7 @@ def observe_browser(page, read, result, evidence):
         expect(job_card).to_have_count(1)
         expect(job_card).to_be_visible()
         expect(job_card.locator('.job-card-title')).to_have_text(expected['title'])
-        expect(job_card.locator('.eyebrow')).to_have_text(expected['company'])
+        expect(job_card.locator('.job-card-company')).to_have_text(expected['company'])
         def response_matches(response):
             url = urlsplit(response.url)
             return (response.request.method == 'GET' and url.netloc == origin and url.path == path
@@ -688,7 +688,7 @@ def observe_browser(page, read, result, evidence):
             'EMPLOYER_SELECTED_JOB_CHANGED')
         detail = page.locator('section.job-detail')
         expect(detail.locator('h2').first).to_have_text(expected['title'])
-        expect(detail.locator('.eyebrow').first).to_have_text(expected['company'])
+        expect(detail.locator('.job-detail-company').first).to_have_text(expected['company'])
         for posting in expected['postings']:
             provenance = detail.locator('.provenance').filter(has_text=posting['source'])
             expect(provenance.first).to_be_visible()
