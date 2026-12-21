@@ -7,6 +7,7 @@ import {
   type InterviewTranscriptSegment,
 } from './interview-feedback';
 import type {MockInterviewSession} from './mock-interview-history';
+import {parseLocalInterviewWebVtt, type LocalInterviewTranscriptEvidence} from './interview-transcript';
 
 /** Fixed local rubric identity recorded with every feedback observation. */
 export const LOCAL_INTERVIEW_RUBRIC_ID = 'mj-local-practice';
@@ -160,6 +161,42 @@ export function buildInterviewFeedbackInputForSession(session: MockInterviewSess
   };
 }
 
-export function evaluateSessionInterviewFeedback(session: MockInterviewSession): InterviewFeedbackResult {
-  return evaluateInterviewFeedback(buildInterviewFeedbackInputForSession(session));
+export function evaluateSessionInterviewFeedback(
+  session: MockInterviewSession, evidence?: LocalInterviewTranscriptEvidence,
+): InterviewFeedbackResult {
+  const input = buildInterviewFeedbackInputForSession(session);
+  if (!evidence) return evaluateInterviewFeedback(input);
+
+  const transcriptSegments = parseLocalInterviewWebVtt(evidence.webVtt);
+  if (evidence.quality === 'HIGH') {
+    if (transcriptSegments.length !== input.segments.length) {
+      throw new Error('High-quality WebVTT must contain exactly one cue for each saved response.');
+    }
+    if (new Set(input.segments.map(segment => segment.text)).size !== input.segments.length
+        || new Set(transcriptSegments.map(segment => segment.text)).size !== transcriptSegments.length) {
+      throw new Error('High-quality WebVTT cannot bind repeated response text to distinct saved responses.');
+    }
+    const remaining = [...transcriptSegments];
+    const timedSegments = input.segments.map(segment => {
+      const index = remaining.findIndex(cue => cue.text === segment.text);
+      if (index < 0) throw new Error('High-quality WebVTT cue text must exactly match each saved response once.');
+      return {...segment, startMs: remaining[index].startMs, endMs: remaining[index].endMs};
+    });
+    return evaluateInterviewFeedback({...input, segments: timedSegments});
+  }
+
+  const delivery = evaluateInterviewFeedback({
+    sessionId: input.sessionId,
+    sessionVersion: input.sessionVersion,
+    transcriptQuality: evidence.quality,
+    segments: transcriptSegments,
+  });
+  return {
+    sessionId: input.sessionId,
+    sessionVersion: input.sessionVersion,
+    observations: [
+      ...evaluateInterviewFeedback(input).observations.filter(row => row.kind === 'RUBRIC_LEXICAL_EVIDENCE'),
+      ...delivery.observations.filter(row => row.kind === 'PACE' || row.kind === 'FILLER'),
+    ],
+  };
 }

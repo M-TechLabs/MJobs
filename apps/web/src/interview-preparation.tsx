@@ -7,6 +7,8 @@ import {
   evaluateSessionInterviewFeedback, LOCAL_INTERVIEW_RUBRIC_ID, LOCAL_INTERVIEW_RUBRIC_VERSION,
   sessionFeedbackSegments, sessionFeedbackVersion,
 } from './interview-feedback-session';
+import type {InterviewTranscriptQuality} from './interview-feedback';
+import type {LocalInterviewTranscriptEvidence} from './interview-transcript';
 import {
   deleteMockInterviewSession, loadMockInterviewSessions, mockInterviewExportFilename,
   saveMockInterviewSession, type MockInterviewSession, type SessionStorage,
@@ -263,15 +265,30 @@ function shortDate(value: string) {
 function SessionFeedback({session, entry, onEvaluate, onDelete}: {
   session: MockInterviewSession;
   entry: InterviewFeedbackHistoryEntry | undefined;
-  onEvaluate: (session: MockInterviewSession) => void;
+  onEvaluate: (session: MockInterviewSession, evidence?: LocalInterviewTranscriptEvidence) => void;
   onDelete: (session: MockInterviewSession) => void;
 }) {
+  const [transcript, setTranscript] = useState('');
+  const [transcriptQuality, setTranscriptQuality] = useState<InterviewTranscriptQuality>('HIGH');
   const current = entry && entry.sessionVersion === sessionFeedbackVersion(session) ? entry : null;
   const segments = sessionFeedbackSegments(session);
   return <section aria-label={`Local delivery and content feedback ${session.startedAt}`}>
     <h6>Local delivery and content feedback</h6>
-    <p>Evaluated in this browser from the saved response text and a fixed local rubric. Typed responses carry no reliable timing, so pace and filler-word measurements are reported unavailable. No audio is transcribed, uploaded, or analysed; no personality or hiring inference is made. Feedback history shares this session's profile and job retention and is deleted with the session.</p>
-    <button type="button" disabled={!segments.length} onClick={() => onEvaluate(session)}>Evaluate local feedback</button>
+    <p>Feedback is evaluated in this browser using saved responses and a fixed local rubric. Pace and filler-word evidence is available only when you provide a high-quality WebVTT transcript with one timed cue that exactly matches each saved response. Transcript text is not stored in browser storage; clear it here when you finish. History stores response links, timings, rubric metadata, and observations. Audio is never transcribed, uploaded, or analysed. No personality or hiring inference is made. Feedback history shares this session's profile and job retention and is deleted with the session.</p>
+    <label>Optional timed transcript (WebVTT)
+      <textarea value={transcript} onChange={event => setTranscript(event.target.value)} rows={5}
+        placeholder={'WEBVTT\n\n00:00:00.000 --> 00:00:12.000\nExact saved response text'} />
+    </label>
+    {transcript && <button type="button" onClick={() => setTranscript('')}>Clear transcript text</button>}
+    {transcript.trim() && <label>Transcript quality
+      <select value={transcriptQuality} onChange={event => setTranscriptQuality(event.target.value as InterviewTranscriptQuality)}>
+        <option value="HIGH">High</option><option value="UNCERTAIN">Uncertain</option><option value="LOW">Low</option>
+      </select>
+    </label>}
+    <button type="button" disabled={!segments.length}
+      onClick={() => onEvaluate(session, transcript.trim() ? {quality: transcriptQuality, webVtt: transcript} : undefined)}>
+      Evaluate local feedback
+    </button>
     {!segments.length && <p>Add at least one text response before evaluating local feedback.</p>}
     {current && <div>
       <p>Recorded {shortDate(current.recordedAt)} · rubric {current.rubricId} version {current.rubricVersion} · session version {current.sessionVersion}</p>
@@ -691,9 +708,9 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     }
   }
 
-  function evaluateLocalFeedback(session: MockInterviewSession) {
+  function evaluateLocalFeedback(session: MockInterviewSession, evidence?: LocalInterviewTranscriptEvidence) {
     try {
-      const result = evaluateSessionInterviewFeedback(session);
+      const result = evaluateSessionInterviewFeedback(session, evidence);
       if (result.sessionId !== session.id || !result.sessionVersion) {
         throw new Error('This session cannot be evaluated because its identifiers are invalid.');
       }
