@@ -209,13 +209,6 @@ def _career_page_is_corroborated(page, fixture, *, homepage_url=None, native_app
         return True
     if not company_name:
         return False
-
-
-def _public_ats_api_preferred(detected, native_apply_proof=None):
-    """Prefer only an authoritative tenant-bound ATS with a registered collector."""
-    return (native_apply_proof is not None
-            or (detected.status == "MATCH" and detected.authoritative_enrollment
-                and public_ats_provider_contract(detected.provider) is not None))
     context = " ".join(node.get_text(" ", strip=True) for node in
                        BeautifulSoup(str(html or "")[:2_000_000], "html.parser").find_all(["title", "h1"]))
     career_context = (_JOB_CONTEXT.search(urlsplit(str(page.url)).path.replace("_", " "))
@@ -226,6 +219,13 @@ def _public_ats_api_preferred(detected, native_apply_proof=None):
         return bool(parse_structured_html_jobs(html, str(page.url), company_name))
     except (TypeError, ValueError):
         return False
+
+
+def _public_ats_api_preferred(detected, native_apply_proof=None):
+    """Prefer only an authoritative tenant-bound ATS with a registered collector."""
+    return (native_apply_proof is not None
+            or (detected.status == "MATCH" and detected.authoritative_enrollment
+                and public_ats_provider_contract(detected.provider) is not None))
 
 
 def _company_name_appears(company_name, html):
