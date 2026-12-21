@@ -69,7 +69,7 @@ class LifecycleTests(unittest.TestCase):
         self.contract = core.Contract("sha256:" + "1" * 64, "2" * 40,
                                       "sha256:" + "3" * 64, "4" * 64, 500,
                                       writable_qualified=True, network_qualified=True,
-                                      network_scope="per-job")
+                                      network_scope="per-job", runtime_kind="ephemeral-jit-readonly")
         self.pool = core.Pool(self.backend, self.contract, stop_at=1000)
 
     def launch(self, key="5" * 32, now=100):
@@ -138,6 +138,7 @@ class LifecycleTests(unittest.TestCase):
     def test_contract_admission_denials_do_not_create_resources(self):
         for changes in ({"writable_qualified": False}, {"network_qualified": False},
                         {"network_scope": "shared-workload-pair"},
+                        {"runtime_kind": "integration-workload"},
                         {"expires_at": 99}, {"main_sha": "9" * 40},
                         {"image_id": "runner:latest"}):
             with self.subTest(changes=changes):
@@ -145,6 +146,14 @@ class LifecycleTests(unittest.TestCase):
                 with self.assertRaises(core.Held):
                     pool.launch("5" * 32, now=100, main_sha="2" * 40)
                 self.assertEqual(self.backend.calls, [])
+
+    def test_incompatible_image_rejected_despite_positive_qualification_flags(self):
+        contract = replace(self.contract, image_id=
+                           "sha256:20700fe77dabb072a0cb49c723e54b9a26c2057c20416843063a72995445aaf2")
+        pool = core.Pool(self.backend, contract, stop_at=1000)
+        with self.assertRaises(core.Held):
+            pool.launch("5" * 32, now=100, main_sha="2" * 40)
+        self.assertEqual(self.backend.calls, [])
 
     def test_resource_admission_denial_does_not_create_resources(self):
         self.backend.allowed = False

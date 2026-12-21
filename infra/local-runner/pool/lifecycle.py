@@ -32,8 +32,12 @@ class Contract:
     writable_qualified: bool = False
     network_qualified: bool = False
     network_scope: str = "unqualified"
+    runtime_kind: str = "unqualified"
 
     def validate(self, now: float, main_sha: str):
+        if (self.runtime_kind != "ephemeral-jit-readonly" or self.image_id ==
+                "sha256:20700fe77dabb072a0cb49c723e54b9a26c2057c20416843063a72995445aaf2"):
+            raise Held("qualified read-only ephemeral JIT runtime required")
         if not finite(now) or not finite(self.expires_at):
             raise Held("finite timestamps required")
         if not all(isinstance(value, str) and re.fullmatch(pattern, value)

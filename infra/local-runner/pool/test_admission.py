@@ -95,6 +95,16 @@ class AdmissionTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         admission.configuration(path)
 
+    def test_incompatible_workload_image_cannot_be_repinned(self):
+        baseline = admission.configuration(Path(__file__).with_name("candidate.json"))
+        baseline.update(runner_image_id=admission.INCOMPATIBLE_RUNNER_IMAGE,
+                        source_sha="e39331a111b43dd5dcf5d53ba44c9c5d1a62364e")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "candidate.json"
+            path.write_text(json.dumps(baseline), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "integration workload"):
+                admission.configuration(path)
+
 
 if __name__ == "__main__":
     unittest.main()

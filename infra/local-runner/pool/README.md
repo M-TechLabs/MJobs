@@ -21,8 +21,8 @@ After coordinator direction at 18:49 UTC, preflight uses `candidate.json`:
 two slots at 1 CPU / 2 GiB, maximum four slots, 512 PIDs and one-hour job TTL.
 This is a candidate resource shape awaiting image qualification, not permission
 to lower an existing qualified workload's limits. Image/proxy/contract digest
-fields bind independent qualification; the corrected runner digest and exact
-source are now pinned, while proxy/combined-contract fields remain null.
+fields bind independent qualification. Runner/source/proxy/combined-contract
+pins are null pending the dedicated image dependency and activation review.
 Tags and invalid bounds are refused; even pinned IDs remain unverified here.
 The tool always exits 2 for preflight: activation is blocked by environment or
 unimplemented qualification/lifecycle dependencies. `measure` exits 0 on success.
@@ -72,39 +72,42 @@ No B1 local job has run. Local timings and local-versus-hosted comparison are
 
 ## Blocking dependencies and ownership
 
-Coordinator correction at 19:00 UTC resolves the image dependency: the image
-**does consume stdin JIT** through fixtures-entrypoint -> mjobs-entrypoint ->
-normalize_jit -> runner/run.sh (ephemeral/disableUpdate). Earlier guidance that
-it was not a JIT image was incorrect and is superseded.
-
-`candidate.json` now pins local Docker image
+The coordinator's 19:28 UTC decision supersedes the earlier tentative image
+admission. Existing integration image
 `sha256:20700fe77dabb072a0cb49c723e54b9a26c2057c20416843063a72995445aaf2`,
-tag `mjobs-main-integration:e39331a`, qualified for exact source
-`e39331a111b43dd5dcf5d53ba44c9c5d1a62364e` only. Receipt commit
-`32adae2f264751e192fbc4d64faaa41948cc0518` contains
-`docs/evidence/2026-12-21-runner-image-admission/README.md` in the image owner's
-branch. Local image inspection confirmed uid/gid `1001:1001`, entrypoint
-`/usr/local/bin/fixtures-entrypoint.sh`, source workdir and no declared volumes
-or exposed ports. B1 does not build or mutate images. Main advancement requires
-owner requalification before live use; this pin never authorizes stale source.
+tag `mjobs-main-integration:e39331a`, **has working stdin JIT but is incompatible
+with B1's read-only-rootfs/tmpfs contract**. The supplied verification verdict
+was 44/44 checks PASS / `VERIFIED_WITH_GAPS`; it is not B1 runtime acceptance.
+Under read-only rootfs, run.sh emitted a copy error then exited 0 without
+starting Runner.Listener; tmpfs over its directory hid the baked binary and
+exited 127. Other reported gaps include fixtures starting before JIT input,
+unbounded listener/termination behavior and overly permissive normalization.
+These findings were supplied by the coordinator; B1 did not reproduce them or
+start test containers. This artifact may remain a writable integration/workload
+image, not this pool's read-only JIT runner. Both configuration admission and
+the lifecycle core explicitly reject its digest, even with positive flags.
 
-Read-only GitHub main lookup at 19:10 UTC returned
-`8751cf3178b45927c3a08ef8835ae8827922c4ef`; the `e39331a` runner pin is now
-historical for live admission and needs owner requalification before use.
-No automatic repin, build or settings change was attempted.
+`candidate.json` now clears runner/source pins. The replacement dependency is
+[PR #1899](https://github.com/M-TechLabs/MJobs/pull/1899), dedicated ephemeral JIT
+runner: supplied local contract uses read-only rootfs and tmpfs
+`/var/lib/mjobs-jit` (1024m), `/tmp` (64m), `/run` (16m), stdin-only JIT and one
+Runner.Listener. At 19:28 UTC the PR was OPEN/BLOCKED at
+`4d73edd0f3d533db2ea7520b8499c0c952ffa3c5`; audit HOLD fixes, approval and merge
+remain prerequisites. No candidate digest is inferred from that preliminary
+head. B1 must consume the final reviewed receipt/digest and source binding after
+the gate; it may not build images or treat configuration flags as approval.
 
-The image has no Docker/nested builder and intentionally no npm. Existing heavy
-workflows cannot simply change runs-on and retain npm install/build or Docker
-steps; they need separately reviewed use of the baked exact-source assets.
+The old workload image intentionally omits npm and has a Docker CLI without a
+socket/daemon. It cannot supply nested builds. Existing heavy workflows cannot
+simply change runs-on and retain npm install/build or Docker steps; their runtime
+dependencies need separate review. Connected/release Docker work stays hosted.
 
 Needed before implementing/activating the complete pool:
 
-1. Qualified bounded writable runtime contract for the pinned image. Existing
-   qualification used writable containers; read-only-rootfs support is
-   **NOT_ESTABLISHED**. Do not hide baked `/var/lib/mjobs-runner` binaries with
-   tmpfs. The owner must specify startup preparation, runner work/diagnostics,
-   source `outputs/ci`, fixture storage, bounded tmpfs/disk and supported
-   CPU/RAM limits. JIT stays stdin-only; no host mounts/socket are permitted.
+1. Approved/merged dedicated image PR #1899, its final exact digest and qualified
+   writable/runtime contract. Do not adapt the old integration image by mounting
+   tmpfs over baked runner binaries. JIT stays stdin-only; no host mounts/socket
+   are permitted. Runtime-kind and image checks fail closed pending this handoff.
 2. Coordinator-approved network ownership/attribution model for the pool. The
    qualified proxy contract below is **shared-workload-pair only**; it does not
    establish per-job network isolation or authorize this lifecycle to create
@@ -193,7 +196,7 @@ replace or approve its activation. No dependency files were installed.
 
 B1 continuation task `task_6771f4cc7ae8` owns this pool directory. Full delivery
 remains **PARTIAL/BLOCKED_ENVIRONMENT**. The next action is to consume the
-writable-runtime contract and approved shared-network ownership model, implement live adapters,
+approved PR #1899 runtime contract and shared-network ownership model, implement live adapters,
 and route only qualified workloads after local B2 validation and independent
 exact-head review. B2 PR #1898 remains held; no push/PR is authorized yet. Rollback
 of this slice is ordinary removal of this directory; no runtime exists to
@@ -242,3 +245,9 @@ At 19:13:39 UTC, `admission.py preflight` returned `BLOCKED_ENVIRONMENT`:
 Only this evidence documentation changed; executable/configuration bytes and
 the prior 31-test result are unchanged. This live preflight supersedes the older
 VM capacity observation, not any unexecuted qualification gate.
+
+Continuation at 19:29 UTC: 33 fixture tests passed, including explicit rejection
+of the incompatible image in both config and lifecycle admission. Runtime kind
+must be `ephemeral-jit-readonly`; a successful container exit is not evidence of
+a started listener or completed GitHub job. Publication, real adapters and live
+resources remain held pending PRs #1899/#1898 and the coordinator's other gates.

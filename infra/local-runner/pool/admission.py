@@ -15,6 +15,9 @@ import subprocess
 GIB = 1024 ** 3
 LABELS = ["self-hosted", "linux", "x64", "mjobs-local-pr", "mjobs-local-pool"]
 HOSTED_ONLY = ["connected-acceptance.yml", "release.yml"]
+# Existing integration/workload image is explicitly incompatible with this pool's
+# read-only-rootfs contract; runtime exit 0 did not prove Runner.Listener started.
+INCOMPATIBLE_RUNNER_IMAGE = "sha256:20700fe77dabb072a0cb49c723e54b9a26c2057c20416843063a72995445aaf2"
 
 
 def capacity(info: dict, containers: list[dict], *, slots: int = 2,
@@ -72,8 +75,14 @@ def configuration(path: Path) -> dict:
                 "job_ttl_seconds", "runner_image_id", "proxy_image_id", "contract_sha256", "source_sha"}
     if not isinstance(config, dict) or set(config) != expected or config["version"] != 1:
         raise ValueError("unexpected pool configuration schema")
-    if not isinstance(config["source_sha"], str) or not re.fullmatch(r"[0-9a-f]{40}", config["source_sha"]):
+    if (config["source_sha"] is not None
+            and (not isinstance(config["source_sha"], str)
+                 or not re.fullmatch(r"[0-9a-f]{40}", config["source_sha"]))):
         raise ValueError("exact qualified source SHA required")
+    if config["runner_image_id"] is not None and config["source_sha"] is None:
+        raise ValueError("runner pin requires a reviewed source binding")
+    if config["runner_image_id"] == INCOMPATIBLE_RUNNER_IMAGE:
+        raise ValueError("integration workload image is not a read-only ephemeral JIT runner")
     if (type(config["max_slots"]) is not int or not 2 <= config["max_slots"] <= 4
             or type(config["slots"]) is not int or not 2 <= config["slots"] <= config["max_slots"]):
         raise ValueError("invalid configured slot bounds")
@@ -171,10 +180,11 @@ def main() -> int:
                                   for key in ("runner_image_id", "proxy_image_id", "contract_sha256")}
         report.update({"activation": "OFF", "labels_required": LABELS,
                        "hosted_only_workflows": HOSTED_ONLY,
-                       "qualified_source_sha": config["source_sha"],
-                       "remaining_gates": ["exact current-main image readback before live use",
+                       "candidate_source_sha": config["source_sha"],
+                       "remaining_gates": ["approved/merged PR 1899 dedicated JIT runner contract and digest",
+                                           "reviewed source binding and image readback before live use",
                                            "qualified bounded writable runtime contract",
-                                           "qualified per-job isolated egress",
+                                           "approved shared-network ownership and job attribution",
                                            "operator-approved registration and lifecycle",
                                            "fresh independent exact-head review"]})
     else:
