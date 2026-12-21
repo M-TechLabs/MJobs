@@ -16,6 +16,7 @@ from packages.persistence.store import Store, upsert
 from services.company_discovery import sources
 from services.company_discovery.company_context import save_company_context
 from services.company_discovery.domains import record_company_domain
+from services.company_discovery.quality import record_observation
 from services.matching.engine import CATEGORY_THRESHOLDS
 from tests.integration.test_spine import PROFILE
 
@@ -256,6 +257,15 @@ class CompanySourceViewPaginationTests(unittest.TestCase):
                         "timestamp": f"2026-12-{index + 1:02d}T00:00:00+00:00",
                         "payload": {"company_source_id": source["id"]},
                     })
+                for index, available in enumerate((False, True, False)):
+                    record_observation(
+                        connection,
+                        company_source_id=source["id"],
+                        observed_at=f"2026-12-01T00:00:0{index}+00:00",
+                        succeeded=True,
+                        available=available,
+                        source_endpoint=source["endpoint"],
+                    )
 
         bounded_queries = {"audit": [], "availability": []}
 
@@ -280,6 +290,8 @@ class CompanySourceViewPaginationTests(unittest.TestCase):
         rows = response.json()["company_sources"]
         self.assertEqual(len(rows), 2)
         self.assertEqual([len(row["provenance"]["events"]) for row in rows], [20, 20])
+        self.assertTrue(all(row["status"] == "COMPANY_SOURCE_REVIEW_REQUIRED" for row in rows))
+        self.assertEqual(len({row["id"] for row in rows}), 2)
         self.assertEqual(rows[0]["provenance"]["events"][0]["details"]["company_source_id"], rows[0]["id"])
         self.assertEqual(len(bounded_queries["audit"]), 1)
         self.assertEqual(len(bounded_queries["availability"]), 1)
