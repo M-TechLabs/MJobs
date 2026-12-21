@@ -618,6 +618,12 @@ def validate_verified_route_save_scope(
     ), connection, lock)).scalar_one_or_none()
     if company_id is None:
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_JOB_INVALID")
+    source = connection.execute(_lock_query(select(m.routes).where(
+        m.routes.c.id == source_route_id, m.routes.c.job_id == job_id,
+    ), connection, lock, exclusive=True)).mappings().one_or_none()
+    if (source is None or source["company_id"] != company_id
+            or route_authority(dict(source)) != "AGGREGATOR"):
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_ROUTE_BINDING_CHANGED")
     match = connection.execute(_lock_query(select(
         m.matches.c.id, m.matches.c.score,
     ).where(
@@ -625,14 +631,6 @@ def validate_verified_route_save_scope(
         m.matches.c.profile_id == profile_id,
         m.matches.c.profile_version == profile_version,
     ).limit(1), connection, lock)).mappings().one_or_none()
-    if match is None:
-        raise ValueError("VERIFIED_ROUTE_DISCOVERY_MATCH_STALE")
-    source = connection.execute(_lock_query(select(m.routes).where(
-        m.routes.c.id == source_route_id, m.routes.c.job_id == job_id,
-    ), connection, lock, exclusive=True)).mappings().one_or_none()
-    if (source is None or source["company_id"] != company_id
-            or route_authority(dict(source)) != "AGGREGATOR"):
-        raise ValueError("VERIFIED_ROUTE_DISCOVERY_ROUTE_BINDING_CHANGED")
     policy = ((profile.get("preferences") or {}).get("company_discovery") or {})
     operation_mode = connection.execute(select(
         m.workspace_identity.c.operation_mode,
@@ -640,6 +638,7 @@ def validate_verified_route_save_scope(
     return bool(
         operation_mode == "PERSONAL"
         and policy.get("company_discovery_enabled", True) is True
+        and match is not None
         and match["score"] is not None
         and float(match["score"]) >= int(policy.get("minimum_match_for_discovery", 60))
     )

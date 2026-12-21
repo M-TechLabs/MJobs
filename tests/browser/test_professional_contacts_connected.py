@@ -159,6 +159,9 @@ class ProfessionalContactsConnectedBrowserTests(unittest.TestCase):
                     contacts = page.get_by_role("region", name="Professional contacts", exact=True)
                     expect(contacts).to_be_visible()
 
+                    contacts.locator(".contacts-header-actions").get_by_role(
+                        "button", name="Add contact", exact=True,
+                    ).click()
                     contacts.get_by_label("Name", exact=True).fill("Taylor Fixture")
                     contacts.get_by_label("Role", exact=True).fill("Synthetic recruiter")
                     contacts.get_by_label("Organization", exact=True).fill("Example Works")

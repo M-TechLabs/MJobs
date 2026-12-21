@@ -35,18 +35,18 @@ export function TechnologySkillSeed({
   onChange: (values: string[]) => void;
 }) {
   const selected = new Set(values);
-  return <section className="panel" aria-label="Optional technology preferences">
+  return <section className="saved-search-tech-seed" aria-label="Optional technology preferences">
     <h3>Optional technology preferences</h3>
     <p>These are opt-in search preferences, not verified career facts. Optional skill matches are advisory and do not hide jobs without these skills.</p>
-    <div className="toolbar">
-      <button type="button" disabled={disabled} onClick={() => onChange(
+    <div className="saved-search-tech-toolbar">
+      <button type="button" className="ui-button ui-button-secondary ui-button-small" disabled={disabled} onClick={() => onChange(
         DEFAULT_TECHNOLOGY_SKILLS.map(skill => skill.label))}>
         Use default technology seed
       </button>
-      <button type="button" className="quiet" disabled={disabled || values.length === 0}
+      <button type="button" className="ui-button ui-button-quiet ui-button-small" disabled={disabled || values.length === 0}
         onClick={() => onChange([])}>Clear technology preferences</button>
     </div>
-    <div className="two-col">
+    <div className="saved-search-tech-grid">
       {DEFAULT_TECHNOLOGY_SKILLS.map(skill => <label key={skill.id}>
         <input type="checkbox" aria-label={skill.label} disabled={disabled}
           checked={selected.has(skill.label)} onChange={event => {

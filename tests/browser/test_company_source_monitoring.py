@@ -103,6 +103,7 @@ class CompanySourceMonitoringBrowserTests(unittest.TestCase):
                         page.get_by_role("button", name="Sources", exact=True).click()
                         card = page.locator(f'.company-source-card[data-source-id="{source["id"]}"]')
                         expect(card).to_contain_text("Idle")
+                        card.get_by_text("Monitoring and automatic collection", exact=True).click()
                         interval = card.get_by_role("spinbutton", name="Check interval (minutes)")
                         expect(interval).to_have_value("60")
                         card.get_by_role("button", name="Edit", exact=True).click()
@@ -148,6 +149,7 @@ class CompanySourceMonitoringBrowserTests(unittest.TestCase):
                         self.assertEqual(persisted_view["monitoring"]["revision"], initial_monitoring["revision"] + 1)
                         page.get_by_role("button", name="Sources", exact=True).click()
                         card = page.locator(f'.company-source-card[data-source-id="{source["id"]}"]')
+                        card.get_by_text("Monitoring and automatic collection", exact=True).click()
                         expect(card.get_by_role("spinbutton", name="Check interval (minutes)")).to_have_value("90")
                         self.assertEqual(errors, [])
                         self.assertEqual(external, [], "Cadence editing must not contact a provider")
@@ -416,6 +418,7 @@ class CompanySourceMonitoringBrowserTests(unittest.TestCase):
                         page.locator("#active-profile").select_option("fixture")
                         page.get_by_role("button", name="Sources", exact=True).click()
                         source_card = page.locator(".company-source-card").first
+                        source_card.get_by_text("Monitoring and automatic collection", exact=True).click()
                         expect(source_card).to_contain_text("Monitor this reviewed source")
                         with page.expect_response(lambda response: response.request.method == "PUT" and response.url.endswith("/monitoring")):
                             source_card.get_by_role("button", name="Monitor this reviewed source", exact=True).click()
@@ -470,7 +473,10 @@ class CompanySourceMonitoringBrowserTests(unittest.TestCase):
                         persisted_scores = dict(score_rows)
                         self.assertEqual(set(persisted_scores), {"Python Engineer", "Customer Success Manager"})
                         self.assertGreaterEqual(persisted_scores["Python Engineer"], possible_floor)
-                        self.assertLess(persisted_scores["Customer Success Manager"], possible_floor)
+                        # Missing approved skill evidence is represented as UNKNOWN
+                        # rather than fabricated as a zero-score match.
+                        self.assertTrue(persisted_scores["Customer Success Manager"] is None
+                                        or persisted_scores["Customer Success Manager"] < possible_floor)
                         page.reload(wait_until="domcontentloaded")
                         with page.expect_response(lambda response:
                                 response.request.method == "GET"

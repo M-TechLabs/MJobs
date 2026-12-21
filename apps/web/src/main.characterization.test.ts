@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { MAIN_TABS, tabTitle } from './navigation';
 
 const mainSource = readFileSync(new URL('./main.tsx', import.meta.url), 'utf8');
+const savedSearchesPanelSource = readFileSync(new URL('./saved-searches-panel.tsx', import.meta.url), 'utf8');
 const navigationSource = readFileSync(new URL('./navigation.tsx', import.meta.url), 'utf8');
 const indexSource = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
@@ -63,9 +64,9 @@ describe('web entrypoint characterization', () => {
     expect(mainSource).toContain('tailor_resume:tailorResume');
     expect(mainSource).toContain('setTailorResume(e.target.checked);setResumeSelection(null);setResumeAlignmentPreview(null);');
     expect(mainSource).toContain('resumeAlignmentPreview.profileVersion!==editor.version');
-    expect(mainSource).toContain("...(tailorResume&&resumeAlignmentPreview?{expected_profile_version:resumeSelection?.version||resumeAlignmentPreview.profileVersion,expected_job_fingerprint:resumeAlignmentPreview.jobFingerprint}:{})");
-    expect(mainSource).toContain('...(tailorResume&&resumeSelection?{tailor_fact_ids:resumeSelection.ids}:{}),');
-    expect(mainSource).toContain("if(tailorResume&&resumeSelection?.rewrites.some(item=>!item.reviewed))throw new Error('Review each rewritten resume fact before preparing documents.')");
+    expect(mainSource).toContain("...(tailorResume&&activeAlignmentPreview?{expected_profile_version:activeResumeSelection?.version||activeAlignmentPreview.profileVersion,expected_job_fingerprint:activeAlignmentPreview.jobFingerprint}:{})");
+    expect(mainSource).toContain('...(tailorResume&&activeResumeSelection?{tailor_fact_ids:activeResumeSelection.ids}:{}),');
+    expect(mainSource).toContain("if(tailorResume&&activeResumeSelection?.rewrites.some(item=>!item.reviewed))throw new Error('Review each rewritten resume fact before preparing documents.')");
   });
 
   it('passes the accepted Jobs view and falls back to current visibility only for legacy responses', () => {
@@ -84,8 +85,9 @@ describe('web entrypoint characterization', () => {
 
   it('keeps Jobs-filter snapshots view-only for collection and resume controls', () => {
     expect(mainSource).toContain('return search?.criteria.job_filters!=null;');
-    expect(mainSource).toContain('viewOnly?<p className="muted">Shows jobs already in this workspace.</p>:<>');
-    expect(mainSource).toContain('{!viewOnly&&<>');
+    expect(savedSearchesPanelSource).toContain('return !!search.criteria.job_filters;');
+    expect(savedSearchesPanelSource).toContain('Shows jobs already in this workspace.');
+    expect(savedSearchesPanelSource).toContain('{!viewOnly && (');
   });
 
   it('keeps the document root and startup initialization order', () => {

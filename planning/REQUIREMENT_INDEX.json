@@ -519,7 +519,7 @@
       "priority": "P0",
       "area": "governance_safety",
       "category": "bookkeeping",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-001",
@@ -1687,7 +1687,7 @@
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-108.A01",
@@ -3359,7 +3359,7 @@
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-291",
@@ -3383,7 +3383,7 @@
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-294",
@@ -3439,13 +3439,13 @@
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping",
-      "status": "PARTIAL"
+      "status": "PASS"
     }
   ],
   "summary": {
-    "PASS": 314,
-    "NOT_RUN": 44,
-    "PARTIAL": 67
+    "PASS": 319,
+    "NOT_RUN": 43,
+    "PARTIAL": 63
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

@@ -320,6 +320,40 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
         self.assertIn("Docker command failed (2)", stderr)
         self.assertTrue(watchdog.terminated)
 
+    def test_up_failure_cleans_only_failed_start_leftovers_via_guard(self):
+        fake = FakeSubprocess(up_returncode=1)
+        watchdog = FakeWatchdog()
+        argv = ["--yes", "--project-name", self.PROJECT, "--port",
+                str(smoke.choose_free_port())]
+        with patch.object(guard, "cleanup") as cleanup:
+            code, stdout, stderr, spawn, _ = self.invoke(argv, fake, watchdog)
+        self.assertEqual(code, smoke.EXIT_FAILED)
+        self.assertIsInstance(cleanup.call_args.kwargs["failed_start_since"], float)
+        self.assertNotIn("MANUAL_REVIEW_REQUIRED", stderr)
+        self.assertTrue(watchdog.terminated)
+
+    def test_successful_up_never_uses_failed_start_cleanup(self):
+        fake = FakeSubprocess()
+        argv = ["--yes", "--project-name", self.PROJECT, "--port",
+                str(smoke.choose_free_port()),
+                "--evidence", str(smoke.ROOT / "outputs" / "test-tmp" /
+                                  f"compose-smoke-ok-{secrets.token_hex(4)}.json")]
+        with patch.object(guard, "cleanup") as cleanup:
+            self.invoke(argv, fake, FakeWatchdog())
+        self.assertIsNone(cleanup.call_args.kwargs["failed_start_since"])
+
+    def test_failed_start_leftovers_that_cannot_be_proven_stay_manual_review(self):
+        fake = FakeSubprocess(up_returncode=1)
+        watchdog = FakeWatchdog()
+        argv = ["--yes", "--project-name", self.PROJECT, "--port",
+                str(smoke.choose_free_port())]
+        with patch.object(guard, "cleanup", side_effect=RuntimeError(
+                "Refusing failed-start cleanup: resource ownership mismatch")):
+            code, stdout, stderr, spawn, _ = self.invoke(argv, fake, watchdog)
+        self.assertEqual(code, smoke.EXIT_MANUAL_REVIEW)
+        self.assertIn("MANUAL_REVIEW_REQUIRED", stderr)
+        self.assertFalse(watchdog.terminated)
+
     def test_cleanup_ownership_mismatch_fails_closed_without_down(self):
         fake = FakeSubprocess(cleanup_token="f" * 32)
         watchdog = FakeWatchdog()

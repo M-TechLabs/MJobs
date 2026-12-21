@@ -121,6 +121,34 @@ describe('user-reviewed cover letter preview',()=>{
     expect(html).not.toContain('Submit application');
   });
 
+  it('accepts and labels reviewed source-grounded generated company context',()=>{
+    const generated=preview({company_context:{
+      content_origin:'GENERATED',content_status:'SOURCE_GROUNDED',
+      content:'{"company_name":"Northwind Systems","summary":"Northwind supports regional infrastructure."}',
+      rendered_content:'Northwind supports regional infrastructure. Industry: Logistics',
+      source_url:'https://careers.northwind.example/about',
+    }});
+    expect(validateCoverLetterPreview(generated,selection).company_context).toEqual(generated.company_context);
+    const html=renderToStaticMarkup(<CoverLetterReviewPreviewCard
+      profileId={selection.profileId} jobId={selection.jobId} jobTitle={selection.jobTitle}
+      company={selection.company} approvedFacts={facts} preview={generated}/>);
+
+    expect(html).toContain('AI-GENERATED / SOURCE-GROUNDED');
+    expect(html).toContain('Northwind supports regional infrastructure. Industry: Logistics');
+    expect(html).not.toContain('USER_PROVIDED / CONTENT UNVERIFIED');
+  });
+
+  it('rejects company context with a mismatched or unverified origin/status pair',()=>{
+    expect(()=>validateCoverLetterPreview(preview({company_context:{
+      content_origin:'GENERATED',content_status:'UNVERIFIED',
+      content:'Northwind supports regional infrastructure.',source_url:'https://careers.northwind.example/about',
+    }}),selection)).toThrow(CoverLetterPreviewError);
+    expect(()=>validateCoverLetterPreview(preview({company_context:{
+      content_origin:'USER_PROVIDED',content_status:'SOURCE_GROUNDED',
+      content:'Northwind supports regional infrastructure.',source_url:'https://careers.northwind.example/about',
+    }}),selection)).toThrow(CoverLetterPreviewError);
+  });
+
   it('labels absent company context without inventing content',()=>{
     const html=renderToStaticMarkup(<CoverLetterReviewPreviewCard
       profileId={selection.profileId} jobId={selection.jobId} jobTitle={selection.jobTitle}

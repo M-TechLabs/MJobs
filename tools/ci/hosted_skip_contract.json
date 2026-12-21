@@ -6,6 +6,14 @@
   "suites": {
     "unit": [
       {
+        "reason": "native Windows Job accounting receipt",
+        "nodeids": [
+          "tests/unit/test_browser_driver_bounds_004.py::test_stalled_driver_initialization_reaps_owned_descendant[False]",
+          "tests/unit/test_browser_driver_bounds_004.py::test_stalled_driver_initialization_reaps_owned_descendant[True]",
+          "tests/unit/test_browser_driver_bounds_004.py::test_wedged_shutdown_kills_driver_and_browser_then_fresh_runtime_recovers"
+        ]
+      },
+      {
         "reason": "runs Set-MJobsUserStartup.ps1, whose handle operations are kernel32 P/Invoke (no kernel32 on non-Windows)",
         "nodeids": [
           "tests/unit/test_mjobs_user_startup_397.py::test_copied_marker_without_record_is_neither_adopted_nor_removed",
@@ -262,19 +270,24 @@
         "nodeids": [
           "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_initializer_refuses_existing_broad_chromium_child_without_repair",
           "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_existing_broad_profile_is_refused_without_mutation_or_selection",
-          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_new_profile_and_named_leaf_are_private_under_broad_parent"
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_new_profile_and_named_leaf_are_private_under_broad_parent",
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_existing_chromium_subprofiles_are_admitted_when_private",
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_broad_chromium_subprofile_directories_are_refused_without_repair"
         ]
       },
       {
         "reason": "Windows cookie-file ACL admission",
         "nodeids": [
           "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_inherited_cookie_file_and_supported_legacy_locations_are_admitted",
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_broad_chromium_subprofile_cookie_files_are_refused_without_repair",
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_broad_credential_and_autofill_databases_are_refused_without_repair",
           "tests/unit/test_manual_auth_path_security.py::ManualAuthPathSecurityTests::test_broad_cookie_file_is_refused_before_manual_browser_launch"
         ]
       },
       {
         "reason": "Windows cookie-path reparse admission",
         "nodeids": [
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_chromium_subprofile_junction_is_refused",
           "tests/unit/test_manual_auth_path_security.py::ManualAuthPathSecurityTests::test_redirected_cookie_parent_is_refused_before_manual_browser_launch"
         ]
       },

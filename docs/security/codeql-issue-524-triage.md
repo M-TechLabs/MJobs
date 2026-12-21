@@ -10,6 +10,21 @@ Disposition totals: **4 hardened in this PR; 1 confirmed disclosure tracked by P
 
 Every alert ID returned by `GET /repos/MulattoTech/MJobs/code-scanning/alerts?state=open` is listed below. Findings are scanner classifications; the dispositions below follow the actual source-to-sink flow and trust boundary. Four test-boundary hardenings are in this branch. Alert #64's confirmed disclosure is owned by open PR #964 and is not duplicated here. A "false positive" is a documented accepted scanner finding, not an alert silently dismissed in GitHub. The accepted findings should be dismissed as false positives only after independent review. Fixed findings remain on the default branch until the reviewed change is integrated and CodeQL reanalyzes it.
 
+## Live reconciliation 2026-12-20 (supersedes the open-alert counts below)
+
+Live `GET /repos/M-TechLabs/MJobs/code-scanning/alerts` at `main` `a498343fc3e06873d8659590a6db9ac0025d4aa2` returns **2 open alerts**, both `py/path-injection` (high) in `services/documents/reviewed_cover_letter.py`, from the local CodeQL 2.27.6 analysis `2391922121` of `32933a641654d49d9aefae9ffd5a1740a77b40ec`. Every other alert in the table below is now `fixed` (code changed or removed) or `dismissed` with a recorded review comment (#45, #46, #47, #95, #96, #122 false positive; #137 used in tests). The per-alert table below is the historical 2026-12-06 snapshot and is kept for its evidence.
+
+| Alert | Reported sink | Source-to-sink flow (SARIF code flow) | Disposition |
+|---:|---|---|---|
+| #145 | `_is_reparse` -> `path.is_symlink()` (line 59 at the analyzed commit) | `application_id` URL path parameter of `POST /profiles/{profile_id}/applications/{application_id}/cover-letter-reviews` -> `materialize_reviewed_preview` -> `_validate_saved_artifacts` -> `configured_application_root` -> `_has_reparse_component` / `_saved_artifact_path` | **Hardened (this change).** Not exploitable through the supported flow, but a real latent gap: `_validate_saved_artifacts` applied the 64-hex identity grammar only inside its Windows branch, so on POSIX the function relied on its two callers. |
+| #148 | `open_directory` -> `os.open(name, ..., dir_fd=...)` in `_read_confined_artifact_posix` (line 248) | Same source, via `application_root` into the POSIX descriptor walk | **Hardened (this change)**, same root cause. |
+
+Trust-boundary evidence: the route first calls `store.application(application_id)` (unknown IDs return 404), and `materialize_reviewed_preview` rejects anything that is not exactly 64 lowercase hexadecimal characters before any lookup or path construction (existing test `test_approval_refuses_noncanonical_application_path_ids_before_lookup`). The other caller, `resolve_reviewed_cover_letter`, passes the `id` of a database row. The artifact-relative names come from server-generated database rows and are separately rejected for absolute, `..`, empty, backslash and alias components by `_saved_artifact_path` and by both confined readers. No request-controlled value therefore reached the filesystem in a supported flow, and no exploit was reproduced with synthetic data.
+
+Change: `_validate_saved_artifacts` now enforces the identity grammar on every platform before any path inspection and builds the path from the reconstructed canonical component (`f"{int(application_id, 16):064x}"`), the same pattern already used by `materialize_reviewed_preview`. Regression test: `test_saved_artifact_validation_refuses_noncanonical_application_ids_on_every_platform` (13 hostile identifiers x both platform modes, asserting no path inspection and no reader call); it fails against the previous code in POSIX mode. This change does not alter alert states. The two alerts close only when a CodeQL analysis of the merged revision no longer reports them; a hosted/local rescan was NOT_RUN for this change (no CodeQL CLI on this host).
+
+Residual limits (unchanged): protection against a local actor that can concurrently replace filesystem objects beneath the configured private output tree is outside these controls, as recorded in the earlier comments on #524.
+
 ## Per-alert dispositions
 
 | Alert | Rule | Location | Disposition | Evidence |

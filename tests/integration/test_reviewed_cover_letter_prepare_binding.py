@@ -17,6 +17,7 @@ from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
+import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import event, select, update
 from sqlalchemy.engine import Connection
@@ -28,6 +29,10 @@ from packages.persistence.store import Store, identity
 from services.applications.upload_integrity import snapshot_prepared
 from services.discovery.pipeline import discover
 from services.company_discovery.company_context import review_company_context, save_company_context
+from services.company_discovery.company_context_refresh import (
+    refresh_company_context,
+    review_generated_company_context,
+)
 from services.company_discovery.domains import record_company_domain
 from services.company_discovery.sources import upsert_company_job_source
 from services.documents import reviewed_cover_letter
@@ -65,7 +70,9 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
 
     def _approve(self, *, request_id="reviewed-cover-letter-1", style="warm"):
         profile = self.store.profile("fixture")
-        job_response = self.client.get(f"/jobs/{self.job['id']}")
+        job_response = self.client.get(
+            f"/jobs/{self.job['id']}", params={"profile_id": "fixture"},
+        )
         self.assertEqual(job_response.status_code, 200, job_response.text)
         fingerprint = job_response.json()["cover_letter_preview_fingerprint"]
         preview = self.client.post(
@@ -137,6 +144,57 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
                 attributes=cached_attributes,
             ))
         return source, context
+
+    def _attach_generated_reviewed_context(self):
+        domain = "fixture-company.example"
+        career_url = f"https://careers.{domain}/jobs"
+        feed_url = f"https://careers.{domain}/jobs.xml"
+        source = upsert_company_job_source(
+            self.store, company_id=self.job["company_id"], provider="rss",
+            tenant_identifier="reviewed-generated-preview-fixture", career_url=career_url,
+            feed_url=feed_url, collection_strategy="RSS", confidence=0.90,
+        )
+        record_company_domain(
+            self.store, self.job["company_id"], domain,
+            "VERIFIED_EXISTING_DOMAIN", ["synthetic local reviewed-generated fixture"],
+        )
+        with self.store.engine.begin() as connection:
+            posting = connection.execute(select(m.postings).where(
+                m.postings.c.job_id == self.job["id"]
+            )).mappings().one()
+            connection.execute(update(m.postings).where(
+                m.postings.c.id == posting["id"]
+            ).values(source="company-feed:" + source["id"], source_url=feed_url))
+
+        class SyntheticClient:
+            def get(self, url):
+                request = httpx.Request("GET", url)
+                return httpx.Response(
+                    200, content=b"Example Systems builds regional infrastructure.",
+                    headers={"content-type": "text/plain"}, request=request,
+                )
+
+        profile_version = self.store.profile("fixture")["version"]
+        revision = refresh_company_context(
+            self.store, source["id"], profile_id="fixture",
+            expected_profile_version=profile_version, expected_revision=0,
+            request_id="reviewed-generated-context-v1",
+            source_url=f"https://careers.{domain}/about",
+            summarize=lambda _evidence: {
+                "company_name": self.job["company"],
+                "industry": "Regional infrastructure",
+                "summary": "Example Systems builds regional infrastructure.",
+                "key_signals": ["Regional infrastructure"],
+            },
+            client=SyntheticClient(),
+        )
+        approved = review_generated_company_context(
+            self.store, revision["id"], profile_id="fixture",
+            company_source_id=source["id"], approved=True,
+            content_sha256=revision["content_sha256"],
+        )
+        self.assertTrue(approved["user_approved"])
+        return source, approved
 
     def _reprepare(self, reviewed, base, profile):
         return self.client.post(
@@ -357,6 +415,37 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
                 )
         self.assertEqual(caught.exception.code, "COVER_LETTER_REVIEW_PATH_INVALID")
         read.assert_not_called()
+
+    def test_saved_artifact_validation_refuses_noncanonical_application_ids_on_every_platform(self):
+        record = self._synthetic_reviewed_files()
+        invalid_ids = (
+            None, 1, "", "a" * 63, "a" * 65, "g" * 64, "AB" * 32,
+            "../" + self.application_id, self.application_id + "/suffix",
+            "..\\" + self.application_id, "C:\\documents\\" + self.application_id,
+            "/" + self.application_id[1:], self.application_id + "\n",
+        )
+        for windows_reader in (False, True):
+            with (patch.object(reviewed_cover_letter, "_uses_windows_confined_reader",
+                               return_value=windows_reader),
+                  patch.object(reviewed_cover_letter, "_has_reparse_component",
+                               side_effect=AssertionError("path inspected")) as inspect,
+                  patch.object(reviewed_cover_letter, "_read_confined_artifact_posix",
+                               side_effect=AssertionError("POSIX reader called")) as posix,
+                  patch.object(reviewed_cover_letter, "_read_confined_artifact_windows",
+                               side_effect=AssertionError("Windows reader called")) as windows):
+                for invalid_id in invalid_ids:
+                    with self.subTest(windows_reader=windows_reader,
+                                      application_id=invalid_id):
+                        with self.assertRaises(
+                                reviewed_cover_letter.ReviewedCoverLetterError) as caught:
+                            reviewed_cover_letter._validate_saved_artifacts(
+                                self.output, invalid_id, record,
+                            )
+                        self.assertEqual(caught.exception.code,
+                                         "COVER_LETTER_REVIEW_PATH_INVALID")
+                inspect.assert_not_called()
+                posix.assert_not_called()
+                windows.assert_not_called()
 
     @unittest.skipUnless(os.name == "nt", "Windows handle cleanup check")
     def test_windows_reader_closes_handle_when_metadata_is_indeterminate(self):
@@ -714,6 +803,58 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
                              {row["id"] for row in current})
         finally:
             reopened.engine.dispose()
+
+    def test_reviewed_generated_context_approval_then_reprepare_does_not_go_stale(self):
+        source, context = self._attach_generated_reviewed_context()
+        approved, base, profile = self._approve()
+
+        self.assertEqual(approved.status_code, 201, approved.text)
+        reviewed = approved.json()
+        with self.store.engine.connect() as connection:
+            rows = list(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.version == base["document_version"] + 1,
+                m.documents.c.kind == "cover-letter",
+            )).mappings())
+        self.assertEqual(len(rows), 1)
+        stored = rows[0]["generation_context"]
+        saved_context = stored["company_context"]
+        self.assertEqual(saved_context["company_source_id"], source["id"])
+        self.assertEqual(saved_context["id"], context["id"])
+        self.assertEqual(saved_context["content_origin"], "GENERATED")
+        self.assertEqual(saved_context["content_status"], "SOURCE_GROUNDED")
+        self.assertEqual(saved_context["revision"], 1)
+        self.assertEqual(saved_context["source_snapshot_sha256"],
+                         context["source_snapshot_sha256"])
+        self.assertNotIn("rendered_content", saved_context)
+        self.assertEqual(
+            stored["job_snapshot"]["attributes"]["approved_company_context"],
+            saved_context,
+        )
+        saved_text = (self.output / self.application_id / rows[0]["files"]["txt"])
+        letter_text = saved_text.read_text(encoding="utf-8")
+        self.assertIn("AI-GENERATED; SOURCE-GROUNDED", letter_text)
+        self.assertIn("Example Systems builds regional infrastructure.", letter_text)
+        self.assertIn("https://careers.fixture-company.example/about", letter_text)
+
+        response = self._reprepare(reviewed, base, profile)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["document_version"], reviewed["version"])
+        with self.store.engine.connect() as connection:
+            promoted = list(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.version == reviewed["version"],
+            )).mappings())
+        self.assertEqual({row["kind"] for row in promoted}, {"resume", "cover-letter"})
+        letter = next(row for row in promoted if row["kind"] == "cover-letter")
+        self.assertEqual(letter["id"], reviewed["document_id"])
+        self.assertEqual(letter["generation_context"]["company_context"]["id"],
+                         context["id"])
+        self.assertNotIn(
+            "rendered_content",
+            letter["generation_context"]["company_context"],
+        )
 
     def test_approval_replay_is_idempotent_but_competing_request_conflicts(self):
         approved, base, _profile = self._approve()

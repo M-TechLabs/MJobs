@@ -1,5 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { api } from './api';
+import { Icon } from './icons';
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  LedgerSection,
+  SkeletonRows,
+  StatusChip,
+} from './ui/components';
 
 export type AutomationSwitchValues = {
   discovery_enabled: boolean;
@@ -37,13 +46,37 @@ const DEFAULT_SWITCHES: AutomationSwitchValues = {
   application_prep_enabled: true,
   auto_submit_enabled: false,
 };
-const SWITCHES: Array<{key: SwitchName; label: string}> = [
-  {key: 'discovery_enabled', label: 'Discovery'},
-  {key: 'company_discovery_enabled', label: 'Company Discovery'},
-  {key: 'ai_processing_enabled', label: 'AI Processing'},
-  {key: 'document_generation_enabled', label: 'Document Generation'},
-  {key: 'application_prep_enabled', label: 'Application Prep'},
-  {key: 'auto_submit_enabled', label: 'Auto Submit'},
+const SWITCHES: Array<{key: SwitchName; label: string; description: string}> = [
+  {
+    key: 'discovery_enabled',
+    label: 'Discovery',
+    description: 'Queues bounded local discovery runs for enabled job sources.',
+  },
+  {
+    key: 'company_discovery_enabled',
+    label: 'Company Discovery',
+    description: 'Checks authorized company sources on their configured cadence.',
+  },
+  {
+    key: 'ai_processing_enabled',
+    label: 'AI Processing',
+    description: 'Allows optional AI-assisted analysis for this profile.',
+  },
+  {
+    key: 'document_generation_enabled',
+    label: 'Document Generation',
+    description: 'Prepares tailored resume and cover letter drafts from approved facts.',
+  },
+  {
+    key: 'application_prep_enabled',
+    label: 'Application Prep',
+    description: 'Builds reviewable application packages without submitting externally.',
+  },
+  {
+    key: 'auto_submit_enabled',
+    label: 'Auto Submit',
+    description: 'Blocked by the safety gate; external submission always stays OFF.',
+  },
 ];
 
 function profileSegment(value: string): string {
@@ -83,16 +116,20 @@ function sameSwitches(left: AutomationSwitchValues, right: AutomationSwitchValue
 
 export type AutomationGlobalSwitchesProps = {
   profileId: string;
+  /** Human-readable profile name displayed instead of the raw internal profile ID. */
+  profileName?: string;
   disabled?: boolean;
   /** Optional request seam for deterministic UI tests; production uses the shared API client. */
   request?: Request;
 };
 
 export function AutomationGlobalSwitches({
-  profileId, disabled = false, request = api,
+  profileId, profileName, disabled = false, request = api,
 }: AutomationGlobalSwitchesProps) {
+  const instanceId = useId();
   const profile = profileId ? profileSegment(profileId) : '';
   const scope = profile ? JSON.stringify([profileId]) : '';
+  const displayProfile = profileName?.trim() || 'Selected profile';
   const generation = useRef(0);
   const controllers = useRef(new Map<string, Set<AbortController>>());
   const [refreshValue, setRefreshCounter] = useState(0);
@@ -210,61 +247,142 @@ export function AutomationGlobalSwitches({
   const shown = visible;
   const draft = shown?.draft;
   if (!profileId) {
-    return <section aria-label="Automation global switches">
-      <h3>Automation global switches</h3>
-      <p>Select a profile to manage its automation switches.</p>
-    </section>;
+    return <LedgerSection
+      title="Automation global switches"
+      description="Changes apply only after you save."
+    >
+      <div className="automation-empty">
+        <EmptyState
+          title="No profile selected"
+          reason="Select a profile to manage its automation switches."
+        />
+      </div>
+    </LedgerSection>;
   }
   if (!shown || !shown.saved || !draft) {
-    return <section aria-label="Automation global switches">
-      <h3>Automation global switches</h3>
+    return <LedgerSection
+      title="Automation global switches"
+      description={`${displayProfile} — changes apply only after you save.`}
+    >
       {shown?.error
-        ? <><p role="alert">{shown.error}</p>
-          <button type="button" disabled={disabled} onClick={refresh}>Reload saved switches</button></>
-        : <p role="status">Loading profile automation switches.</p>}
-    </section>;
+        ? <ErrorState
+            title="Could not load automation switches"
+            problem={shown.error}
+            recovery="Check local API connectivity and reload saved switches."
+            action={
+              <Button variant="secondary" size="small" disabled={disabled} onClick={refresh}>
+                Reload saved switches
+              </Button>
+            }
+          />
+        : <div className="automation-loading-box">
+            <SkeletonRows count={6} />
+            <p className="automation-loading-copy" role="status">
+              Loading profile automation switches.
+            </p>
+          </div>}
+    </LedgerSection>;
   }
 
-  return <section aria-label="Automation global switches">
-    <h3>Automation global switches</h3>
-    <p>Profile {profileId} · changes apply only after you save.</p>
-    <div className="ai-task-settings">
-      {SWITCHES.map(({key, label}) => <fieldset className="fact" key={key}>
-        <legend>{label}</legend>
-        <label>
-          <input
-            type="checkbox"
-            aria-label={`${label} switch`}
-            checked={draft[key]}
-            disabled={disabled || shown.loading || shown.saving}
-            onChange={event => {
-              const checked = event.currentTarget.checked;
-              setState(current =>
-                current.scope === scope && current.generation === generation.current &&
-                current.draft
-                  ? {
-                    ...current,
-                    draft: {...current.draft, [key]: checked},
-                    error: null, notice: null,
-                  }
-                  : current);
-            }}
-          />
-          {label}: {draft[key] ? 'ON' : 'OFF'}
-        </label>
-      </fieldset>)}
+  return <LedgerSection
+    title="Automation global switches"
+    description={`${displayProfile} — changes apply only after you save.`}
+  >
+    <div className="automation-switch-list" role="list" aria-label="Profile automation switch controls">
+      {SWITCHES.map(({key, label, description}) => {
+        const isOn = draft[key];
+        const isAutoSubmit = key === 'auto_submit_enabled';
+        const inputId = `${instanceId}-${key}`;
+        return <div
+          className={`automation-switch-row${isAutoSubmit ? ' is-safety-gated' : ''}`}
+          role="listitem"
+          key={key}
+        >
+          <div className="automation-switch-meta">
+            <label className="automation-switch-title" htmlFor={inputId}>
+              {label}
+            </label>
+            <p className="automation-switch-desc">{description}</p>
+          </div>
+          <div className="automation-switch-status">
+            <StatusChip
+              variant={isOn ? (isAutoSubmit ? 'stale' : 'current') : 'attribute'}
+              icon={isOn ? (isAutoSubmit ? 'warning' : 'check') : undefined}
+            >
+              {`${label}: ${isOn ? 'ON' : 'OFF'}`}
+            </StatusChip>
+          </div>
+          <label className="automation-switch-toggle">
+            <input
+              id={inputId}
+              type="checkbox"
+              aria-label={`${label} switch`}
+              checked={isOn}
+              disabled={disabled || shown.loading || shown.saving}
+              onChange={event => {
+                const checked = event.currentTarget.checked;
+                setState(current =>
+                  current.scope === scope && current.generation === generation.current &&
+                  current.draft
+                    ? {
+                      ...current,
+                      draft: {...current.draft, [key]: checked},
+                      error: null, notice: null,
+                    }
+                    : current);
+              }}
+            />
+          </label>
+        </div>;
+      })}
     </div>
-    {changed && <p role="status">Unsaved switch changes.</p>}
-    {shown.error && <p role="alert">{shown.error}</p>}
-    {shown.notice && <p role="status">{shown.notice}</p>}
-    <p className="muted">Auto Submit cannot enable external submission; external submission remains OFF under the existing safety gate.</p>
-    <button type="button" className="primary" disabled={
-      disabled || shown.saving || !changed
-    } onClick={() => void save()}>
-      {shown.saving ? 'Saving automation switches…' : 'Save automation switches'}
-    </button>{' '}
-    <button type="button" disabled={disabled || shown.saving} onClick={refresh}>
-      Reload saved switches
-    </button>
-  </section>;
+
+    <div className="automation-switch-footer">
+      {(changed || shown.notice || shown.error) && (
+        <div className="automation-switch-feedback">
+          {changed && (
+            <p className="automation-switch-status-note is-dirty" role="status">
+              <Icon name="warning" size={14} />
+              <span>Unsaved switch changes.</span>
+            </p>
+          )}
+          {shown.notice && (
+            <p className="automation-switch-status-note is-saved" role="status">
+              <Icon name="check" size={14} />
+              <span>{shown.notice}</span>
+            </p>
+          )}
+          {shown.error && (
+            <ErrorState
+              title="Switch update not confirmed"
+              problem={shown.error}
+              recovery="Reload saved switches before retrying your change."
+            />
+          )}
+        </div>
+      )}
+
+      <p className="automation-switch-safety-note">
+        Auto Submit cannot enable external submission; external submission remains OFF under the existing safety gate.
+      </p>
+
+      <div className="automation-switch-actions">
+        <Button
+          variant="primary"
+          loading={shown.saving}
+          disabled={disabled || shown.saving || !changed}
+          onClick={() => void save()}
+        >
+          {shown.saving ? 'Saving automation switches…' : 'Save automation switches'}
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={disabled || shown.saving}
+          onClick={refresh}
+        >
+          Reload saved switches
+        </Button>
+      </div>
+    </div>
+  </LedgerSection>;
 }

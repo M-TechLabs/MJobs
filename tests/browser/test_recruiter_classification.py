@@ -283,7 +283,8 @@ class RecruiterClassificationBrowserTests(unittest.TestCase):
                     expect(page.locator(".job-card").filter(has_text="Staffing agency fixture remains visible")).to_be_visible()
                     visits.finish()
                     self.assertEqual(external, [])
-                    self.assertFalse([request for request in requests if request[0] != "GET"], requests)
+                    self.assertFalse([request for request in requests if request[0] != "GET"
+                                      and not request[1].endswith("/resume-alignment-preview")], requests)
                     self.assertFalse(any(
                         method != "GET" and path.startswith(("/applications", "/discover", "/sources", "/collect"))
                         for method, path, _ in requests

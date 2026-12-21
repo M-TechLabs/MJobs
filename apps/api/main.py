@@ -363,6 +363,12 @@ class AIEvaluationRequest(BaseModel):
     preview_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
+class PipelineEvaluationRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    request_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    preview_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class DiscoveryBaseInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     profile_id: str = Field(min_length=1, max_length=128)
@@ -1074,7 +1080,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                source_registry: SourceAdapterRegistry = DEFAULT_SOURCE_ADAPTER_REGISTRY,
                application_registry: ApplicationAdapterRegistry = DEFAULT_APPLICATION_ADAPTER_REGISTRY,
                company_context_client_factory=None,
-               company_context_router_factory=None):
+               company_context_router_factory=None,
+               agent_registry_factory=None):
     from services.applications.configuration import configured_submission_policy
     submission_policy = configured_submission_policy()
     from services.applications.browser_profiles import configured_browser_profile
@@ -1259,6 +1266,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_transient_retention_router(store=store))
     from apps.api.operation_progress import create_operation_progress_router
     app.include_router(create_operation_progress_router(store))
+    from apps.api.agent_diagnostics import create_agent_diagnostics_router
+    app.include_router(create_agent_diagnostics_router(
+        store, registry_factory=agent_registry_factory,
+    ))
     from apps.api.dice_preview import create_dice_preview_router
     app.include_router(create_dice_preview_router(store, operation_mode))
     hosts = ["127.0.0.1", "localhost", "api", "testserver"]
@@ -1577,6 +1588,32 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             raise HTTPException(422, {"code": str(error)}) from None
         saved = store.save_ai_cost_policy(profile_id, asdict(policy))
         return {"profile_id": profile_id, "policy": saved}
+
+    @app.get("/profiles/{profile_id}/pipeline/{operation_id}/review")
+    def pipeline_review(profile_id: str, operation_id: str):
+        from services.discovery.pipeline_review import preview_pipeline
+        from services.ai.durable_evaluation import DurableEvaluationError
+        try:
+            return preview_pipeline(store, profile_id, operation_id)
+        except DurableEvaluationError as error:
+            raise HTTPException(404 if error.code.endswith("NOT_FOUND") else 409,
+                                {"code": error.code}) from None
+        except ValueError:
+            raise HTTPException(422, {"code": "PIPELINE_REVIEW_INPUT_INVALID"}) from None
+
+    @app.post("/profiles/{profile_id}/pipeline/{operation_id}/evaluate", status_code=202)
+    def pipeline_evaluate(profile_id: str, operation_id: str, value: PipelineEvaluationRequest):
+        from services.discovery.pipeline_review import queue_pipeline_evaluation
+        from services.ai.durable_evaluation import DurableEvaluationError
+        require_profile_automation_switch(store.profile(profile_id), "ai_processing_enabled")
+        try:
+            return queue_pipeline_evaluation(store, profile_id, operation_id,
+                                             value.request_id, value.preview_fingerprint)
+        except DurableEvaluationError as error:
+            raise HTTPException(404 if error.code.endswith("NOT_FOUND") else 409,
+                                {"code": error.code}) from None
+        except ValueError:
+            raise HTTPException(422, {"code": "PIPELINE_REVIEW_INPUT_INVALID"}) from None
 
     @app.get("/profiles/{profile_id}/ai-cost-plan")
     def ai_cost_plan(profile_id: str, search_profile_id: str | None = Query(default=None, min_length=1, max_length=128)):
@@ -2712,7 +2749,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.documents.errors import PreparationError
         try:
             result["cover_letter_preview_fingerprint"] = (
-                cover_letter_preview_fingerprint_for_store(store, result)
+                cover_letter_preview_fingerprint_for_store(store, result, profile_id)
             )
         except PreparationError as error:
             raise HTTPException(422, {"code": error.code}) from None

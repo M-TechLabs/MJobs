@@ -71,7 +71,8 @@ class EmployerAcceptanceTests(unittest.TestCase):
         self.page.get_by_label('Active profile', exact=True).select_option('fixture')
         self.writes = []
         self.page.on('request', lambda request: self.writes.append(request.url)
-            if request.method not in {'GET', 'HEAD'} else None)
+            if request.method not in {'GET', 'HEAD'}
+            and not urlsplit(request.url).path.endswith('/resume-alignment-preview') else None)
 
     def stop_server(self):
         self.server.should_exit = True

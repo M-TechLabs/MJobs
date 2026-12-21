@@ -40,7 +40,7 @@ def test_same_employer_source_and_both_jobs_visible_without_writes(employer):
     methods = []
     async def observed_app(scope, receive, send):
         if scope['type'] == 'http':
-            methods.append(scope['method'])
+            methods.append((scope['method'], scope['path']))
         await app(scope, receive, send)
     sock = bound_browser_socket()
     origin = 'http://127.0.0.1:' + str(sock.getsockname()[1])
@@ -66,7 +66,8 @@ def test_same_employer_source_and_both_jobs_visible_without_writes(employer):
     assert browser_result['employer_observation'] == browser_projection(result)
     assert all(browser_result['employer_observation']['checks'].values())
     assert result['public_acceptance'] == 'NOT_RUN'
-    assert set(methods) <= {'GET', 'HEAD'} and browser_result['browser']['external_requests'] == 0
+    assert all(method in {'GET', 'HEAD'} or (method == 'POST' and path.endswith('/resume-alignment-preview')) for method, path in methods)
+    assert browser_result['browser']['external_requests'] == 0
     assert browser_result['browser']['blocked_write_attempts'] == 3
     assert all(row['path'].endswith('/view') for row in browser_result['browser']['blocked_write_paths'])
     assert browser_result['acceptance_observations'][0]['status'] == 'NOT_RUN'

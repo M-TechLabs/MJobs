@@ -1,4 +1,5 @@
 import React from 'react';
+import { Button, EmptyState, ErrorState, SkeletonRows, StatusChip } from './ui/components';
 
 export type CompanyDiscoveryQueueState = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'NEEDS_REVIEW' | 'CANCELLED' | 'UNKNOWN';
 
@@ -49,6 +50,15 @@ const countLabels: Array<[keyof CompanyDiscoveryQueueCounts, string]> = [
   ['unknown', 'Unknown'],
 ];
 
+const stateChips: Record<CompanyDiscoveryQueueState, 'current' | 'stale' | 'degraded' | 'attribute'> = {
+  QUEUED: 'attribute',
+  RUNNING: 'attribute',
+  SUCCEEDED: 'current',
+  NEEDS_REVIEW: 'degraded',
+  CANCELLED: 'stale',
+  UNKNOWN: 'stale',
+};
+
 function displayTime(value: string | null): string {
   if (!value) return 'Not recorded';
   const parsed = new Date(value);
@@ -63,38 +73,45 @@ export function CompanyDiscoveryQueue({
   error,
   onRefresh,
 }: CompanyDiscoveryQueueProps) {
-  if (!profileId) return <section className="panel company-discovery-queue" aria-label="Company discovery queue">
-    <h3>Company discovery</h3>
-    <p>Select a profile to view company discovery activity.</p>
+  if (!profileId) return <section className="activity-section company-discovery-queue" aria-label="Company discovery queue">
+    <div className="activity-section-head"><div><h3>Company discovery</h3></div></div>
+    <EmptyState title="No profile selected" reason="Select a profile to view company discovery activity." />
   </section>;
 
-  return <section className="panel company-discovery-queue" aria-label="Company discovery queue" aria-busy={loading}>
-    <div className="toolbar">
+  return <section className="activity-section company-discovery-queue" aria-label="Company discovery queue" aria-busy={loading}>
+    <div className="activity-section-head">
       <div>
         <h3>Company discovery</h3>
-        <p className="muted">Company source discovery runs in a separate queue, so it does not hold up job imports.</p>
+        <p>Company source discovery runs in a separate queue, so it does not hold up job imports.</p>
       </div>
-      {onRefresh && <button type="button" className="quiet" disabled={loading} onClick={() => void onRefresh()}>Refresh company discovery</button>}
+      {onRefresh && <div className="activity-section-action">
+        <Button type="button" variant="quiet" size="small" disabled={loading} onClick={() => void onRefresh()}>Refresh company discovery</Button>
+      </div>}
     </div>
 
-    <dl aria-label="Company discovery counts">
+    <dl className="activity-count-strip" aria-label="Company discovery counts">
       {countLabels.map(([key, label]) => <div key={key}>
         <dt>{label}</dt><dd>{counts[key]}</dd>
       </div>)}
     </dl>
 
-    {loading && <p role="status">Loading company discovery activity…</p>}
-    {error && <p role="alert">Company discovery activity could not be loaded. Refresh to try again.</p>}
-    {!loading && !error && items.length === 0 && counts.total === 0 && <p>No company discoveries are queued for this profile.</p>}
-    {!loading && !error && items.length === 0 && counts.total > 0 && <p>No recent company discovery requests are available for this profile.</p>}
+    {loading && <div role="status"><SkeletonRows count={2} /><p className="activity-section-note">Loading company discovery activity…</p></div>}
+    {error && <ErrorState
+      title="Discovery queue unavailable"
+      problem="Company discovery activity could not be loaded."
+      recovery="Refresh to try again."
+      action={onRefresh ? <Button type="button" variant="quiet" size="small" disabled={loading} onClick={() => void onRefresh()}>Retry</Button> : undefined}
+    />}
+    {!loading && !error && items.length === 0 && counts.total === 0 && <EmptyState title="Queue is clear" reason="No company discoveries are queued for this profile." />}
+    {!loading && !error && items.length === 0 && counts.total > 0 && <EmptyState title="No recent requests" reason="No recent company discovery requests are available for this profile." />}
 
-    {items.length > 0 && <ul aria-label="Company discovery requests">
+    {items.length > 0 && <ul className="activity-queue-list" aria-label="Company discovery requests">
       {items.map(item => <li key={item.request_id}>
         <div>
           <strong>{item.company}</strong>
-          <p><span className="tag">{stateLabels[item.state] || 'Status unavailable'}</span> · {item.priority === 'HIGH' ? 'High priority' : 'Standard priority'}</p>
-          <p className="muted">Updated: <time>{displayTime(item.updated_at)}</time> · {item.attempt_count} attempt{item.attempt_count === 1 ? '' : 's'}</p>
-          {item.state === 'NEEDS_REVIEW' && <p className="muted">This discovery needs review before continuing.</p>}
+          <p><StatusChip variant={stateChips[item.state] || 'stale'} icon={item.state === 'NEEDS_REVIEW' ? 'warning' : item.state === 'SUCCEEDED' ? 'check' : undefined}>{stateLabels[item.state] || 'Status unavailable'}</StatusChip> · {item.priority === 'HIGH' ? 'High priority' : 'Standard priority'}</p>
+          <p>Updated: <time>{displayTime(item.updated_at)}</time> · {item.attempt_count} attempt{item.attempt_count === 1 ? '' : 's'}</p>
+          {item.state === 'NEEDS_REVIEW' && <p>This discovery needs review before continuing.</p>}
         </div>
       </li>)}
     </ul>}

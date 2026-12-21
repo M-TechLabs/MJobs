@@ -20,11 +20,16 @@ from __future__ import annotations
 
 import json
 from subprocess import Popen
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 from services.applications.form_review_providers import analyze_application_form
+from services.applications.application_adapter import (
+    ContextBoundApplicationAdapter,
+    access_barrier_analysis,
+)
 from services.applications.owned_ats_execution import (
     _adapter as native_adapter,
     _forwarding,
@@ -34,6 +39,7 @@ from services.applications.owned_ats_fixture import (
     OwnedATSFixtureError,
     freeze_fixture,
 )
+from services.applications.owned_ats_execution import _observe
 from services.applications.provider_registry import (
     capabilities,
     get_provider,
@@ -65,6 +71,111 @@ PRIVATE_MARKERS = (
     "PRIVATE_SITEKEY",
     "Why do you want to work here?",
 )
+
+
+class _SelectorLocator:
+    def __init__(self, count):
+        self._count = count
+
+    def count(self):
+        return self._count
+
+
+class _SelectorPage:
+    def __init__(self, present):
+        self.present = present
+
+    def locator(self, selector):
+        return _SelectorLocator(int(selector == self.present))
+
+
+@pytest.mark.parametrize("selector", [
+    '[data-intervention]', '[data-auth-required]', '[data-sitekey]',
+    'iframe[src*="captcha" i]', 'iframe[src*="turnstile" i]',
+    'iframe[src*="challenges.cloudflare.com" i]',
+    '[class*="captcha" i]', '[id*="captcha" i]',
+    '[class*="challenge" i]', '[id*="challenge" i]', '[data-cf-chl]',
+])
+def test_context_bound_adapter_access_barriers_require_user_intervention(selector):
+    result = access_barrier_analysis(_SelectorPage(selector))
+    assert result == {
+        "status": "USER_INTERVENTION_REQUIRED",
+        "reason": "ACCESS_BARRIER_DETECTED",
+        "fields": [],
+    }
+
+
+def test_context_bound_adapter_without_access_barrier_can_continue_analysis():
+    assert access_barrier_analysis(_SelectorPage("ordinary-form")) is None
+
+
+@pytest.mark.parametrize("selector", [
+    '[data-intervention]', '[data-auth-required]', '[data-sitekey]',
+    'iframe[src*="captcha" i]', 'iframe[src*="turnstile" i]',
+    'iframe[src*="challenges.cloudflare.com" i]',
+    '[class*="captcha" i]', '[id*="captcha" i]',
+    '[class*="challenge" i]', '[id*="challenge" i]', '[data-cf-chl]',
+])
+def test_context_bound_adapter_returns_intervention_without_provider_analysis(selector):
+    calls = []
+
+    class _Implementation:
+        provider = "greenhouse"
+
+        def analyze_page(self, _page, *, check=None):
+            calls.append("provider-analysis")
+            return {"status": "PASS", "fields": [{"name": "email"}]}
+
+    context = SimpleNamespace(
+        route={"provider": "mock-ats", "url": "/ats/native/greenhouse/questions"},
+        browser_profile=SimpleNamespace(scope="OPERATION_EPHEMERAL_FIXTURE"),
+    )
+    bound = ContextBoundApplicationAdapter(_Implementation(), context, "greenhouse")
+    result = bound.analyze_page(_SelectorPage(selector))
+    assert result == {
+        "status": "USER_INTERVENTION_REQUIRED",
+        "reason": "ACCESS_BARRIER_DETECTED",
+        "fields": [],
+    }
+    assert calls == []
+
+
+def test_context_bound_adapter_calls_provider_analysis_when_no_access_barrier_exists():
+    calls = []
+
+    class _Implementation:
+        provider = "greenhouse"
+
+        def analyze_page(self, _page, *, check=None):
+            calls.append("provider-analysis")
+            return {"status": "PASS", "fields": [{"name": "email"}]}
+
+    context = SimpleNamespace(
+        route={"provider": "mock-ats", "url": "/ats/native/greenhouse/questions"},
+        browser_profile=SimpleNamespace(scope="OPERATION_EPHEMERAL_FIXTURE"),
+    )
+    bound = ContextBoundApplicationAdapter(_Implementation(), context, "greenhouse")
+    result = bound.analyze_page(_SelectorPage("ordinary-form"))
+    assert result["status"] == "PASS"
+    assert calls == ["provider-analysis"]
+
+
+def test_owned_execution_maps_adapter_barrier_to_intervention_stop():
+    class _InitialBarrierPage:
+        def locator(self, _selector):
+            return _SelectorLocator(0)
+
+    class _BarrierAdapter:
+        def analyze_page(self, _page, *, check=None):
+            return {
+                "status": "USER_INTERVENTION_REQUIRED",
+                "reason": "ACCESS_BARRIER_DETECTED",
+                "fields": [],
+            }
+
+    with pytest.raises(OwnedATSFixtureError, match="OWNED_ATS_INTERVENTION_REQUIRED"):
+        _observe(_InitialBarrierPage(), {"provider": "greenhouse"}, lambda: None,
+                 adapter=_BarrierAdapter())
 
 CONTROLLED_STATIC_FORMS = {
     "standard_contact": (

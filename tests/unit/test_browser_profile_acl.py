@@ -475,7 +475,8 @@ class OperatorRecoveryGateTests(unittest.TestCase):
         )
         profile = browser_profile_path(self.app, initialize=True)
         network = profile / "Default" / "Network"
-        network.mkdir(parents=True)
+        # On Windows the initializer already provisioned Default\Network.
+        network.mkdir(parents=True, exist_ok=True)
         store = FakeDaclStore({network: [allow(OWNER)]}, fail_on=[network])
         session = begin_session(profile, profile, store=store)
         self.assertFalse(session.end())
