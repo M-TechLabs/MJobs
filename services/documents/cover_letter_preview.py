@@ -6,7 +6,9 @@ import json
 import re
 
 from services.documents import tailor
-from services.documents.cover_letter import _approved_company_context, build_cover_letter
+from services.documents.cover_letter import (
+    _approved_company_context, build_cover_letter, company_context_text,
+)
 from services.documents.errors import PreparationError
 from services.company_discovery.company_context import approved_company_context_for_job
 
@@ -257,30 +259,57 @@ def build_cover_letter_preview(
         })
 
     attributes = preview_job.get("attributes") if isinstance(preview_job.get("attributes"), dict) else {}
-    approved_context = _approved_company_context(preview_job)
+    approved_context = _approved_company_context(preview_job, profile.get("id"))
     if approved_context:
+        origin = approved_context["content_origin"]
         safe_context_fields = (
-            "content_origin", "content_status", "content", "source_url", "source_host",
-            "verified_domain", "source_identity_method", "identity_status", "content_sha256",
-            "version", "reviewed_at", "user_reviewed", "user_approved",
+            "id", "company_id", "company_source_id", "content_origin", "content_status",
+            "content", "source_url", "source_host", "verified_domain",
+            "source_identity_method", "identity_status", "content_sha256",
+            "reviewed_at", "user_reviewed", "user_approved",
         )
+        if origin == "USER_PROVIDED":
+            caveat = (
+                "USER_PROVIDED / CONTENT UNVERIFIED; source identity is verified "
+                "and you reviewed and approved this context."
+            )
+            evidence_status = "USER_PROVIDED_CONTENT_UNVERIFIED"
+            version_fields = {"version": approved_context["version"]}
+        else:
+            caveat = (
+                "AI-GENERATED / SOURCE-GROUNDED; source identity is verified "
+                "and you reviewed and approved this context."
+            )
+            evidence_status = "GENERATED_CONTENT_SOURCE_GROUNDED"
+            version_fields = {
+                "revision": approved_context["revision"],
+                "profile_id": approved_context["profile_id"],
+                "source_snapshot_sha256": approved_context["source_snapshot_sha256"],
+            }
         company_context = {
             **{key: approved_context[key] for key in safe_context_fields},
+            **version_fields,
             "included": True,
-            "caveat": "USER_PROVIDED / CONTENT UNVERIFIED; source identity is verified and you reviewed and approved this context.",
+            "caveat": caveat,
         }
+        if origin == "GENERATED":
+            company_context["rendered_content"] = company_context_text(approved_context)
         company_context_evidence = {
             "included": True,
-            "status": "USER_PROVIDED_CONTENT_UNVERIFIED",
+            "status": evidence_status,
+            "content_origin": origin,
+            "content_status": approved_context["content_status"],
             "content_sha256": approved_context["content_sha256"],
-            "version": approved_context["version"],
+            **version_fields,
             "caveat": company_context["caveat"],
         }
         company_context_caveat = company_context["caveat"]
     else:
         company_context = None
         company_context_caveat = (
-            "USER_PROVIDED / CONTENT UNVERIFIED company context is omitted unless saved review and source evidence are valid."
+            "Reviewed company context (USER_PROVIDED / CONTENT UNVERIFIED or "
+            "AI-GENERATED / SOURCE-GROUNDED) is omitted unless saved review and "
+            "source evidence are valid."
         )
         company_context_evidence = {
             "included": False,

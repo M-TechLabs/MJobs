@@ -10,7 +10,8 @@ export type CoverLetterPreviewSelection={
 };
 export type CoverLetterPreviewApi=(path:string,init:RequestInit)=>Promise<unknown>;
 export type CoverLetterPreviewCompanyContext={
-  content_origin:'USER_PROVIDED';content_status:'UNVERIFIED';content:string;source_url:string;
+  content_origin:'USER_PROVIDED'|'GENERATED';content_status:'UNVERIFIED'|'SOURCE_GROUNDED';
+  content:string;rendered_content?:string;source_url:string;
   [key:string]:unknown;
 };
 export type CoverLetterPreviewResult={
@@ -79,10 +80,15 @@ export function validateCoverLetterPreview(value:unknown,selection:CoverLetterPr
   let companyContext:CoverLetterPreviewCompanyContext|null=null;
   if(value.company_context!==null){
     const context=value.company_context;
-    if(!isRecord(context)||context.content_origin!=='USER_PROVIDED'||context.content_status!=='UNVERIFIED'||
+    if(!isRecord(context)||!(
+      (context.content_origin==='USER_PROVIDED'&&context.content_status==='UNVERIFIED')||
+      (context.content_origin==='GENERATED'&&context.content_status==='SOURCE_GROUNDED')
+    )||
       typeof context.content!=='string'||!context.content.trim()||context.content.length>4000||
+      (context.rendered_content!==undefined&&
+        (typeof context.rendered_content!=='string'||!context.rendered_content.trim()||context.rendered_content.length>4000))||
       typeof context.source_url!=='string'||!/^https?:\/\//i.test(context.source_url)||context.source_url.length>2048){
-      throw new CoverLetterPreviewError('INVALID_RESPONSE','Company context is missing its user-provided, unverified attribution.');
+      throw new CoverLetterPreviewError('INVALID_RESPONSE','Company context is missing its reviewed source attribution.');
     }
     companyContext=context as CoverLetterPreviewCompanyContext;
   }
@@ -159,8 +165,9 @@ export function CoverLetterReviewPreviewCard({profileId,jobId,jobTitle,company,a
       </li>)}</ul>
     </section>
     <section aria-label="Company context attribution"><h4>Company information</h4><p>Company identity: {preview.company_identity}</p>
-      {preview.company_context?<><p><strong>USER_PROVIDED / CONTENT UNVERIFIED</strong></p>
-        <p>{preview.company_context.content}</p><p>Source: {preview.company_context.source_url}</p>
+      {preview.company_context?<><p><strong>{preview.company_context.content_origin==='GENERATED'?'AI-GENERATED / SOURCE-GROUNDED':'USER_PROVIDED / CONTENT UNVERIFIED'}</strong></p>
+        <p>{typeof preview.company_context.rendered_content==='string'?preview.company_context.rendered_content:preview.company_context.content}</p>
+        <p>Source: {preview.company_context.source_url}</p>
       </>:<p>No reviewed company context was included in this preview.</p>}
     </section>
     <p className="safety">External submission is not part of preview.</p>

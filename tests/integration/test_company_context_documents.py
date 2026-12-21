@@ -1,15 +1,22 @@
 """Company context in letters is optional, reviewed, and provenance-attributed."""
+import copy
 import hashlib
 from pathlib import Path
 import tempfile
+import time
 import unittest
 
 import httpx
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
-from services.company_discovery.company_context import review_company_context, save_company_context
+from services.company_discovery.company_context import (
+    approved_company_context_for_job,
+    review_company_context,
+    save_company_context,
+)
 from services.company_discovery.domains import record_company_domain
 from services.company_discovery.company_context_refresh import (
+    approved_generated_company_context,
     refresh_company_context,
     review_generated_company_context,
 )
@@ -248,6 +255,177 @@ class CompanyContextDocumentTests(unittest.TestCase):
                       letter["preview_text"])
         self.assertIn("Acme supports regional infrastructure and identity systems.", letter["preview_text"])
         self.assertIsNone(letter["preview_error"])
+
+    def test_generated_context_rejection_profile_scope_precedence_and_caller_isolation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = Store(f"sqlite:///{(root / 'documents.db').as_posix()}")
+            try:
+                store.migrate()
+                profile = copy.deepcopy(PROFILE)
+                profile_version = store.save_profile(profile)
+                other = copy.deepcopy(PROFILE)
+                other["id"] = "other"
+                other["name"] = "Other Fixture"
+                other["email"] = "other@example.test"
+                store.save_profile(other)
+                with store.engine.begin() as connection:
+                    upsert(connection, m.companies, {
+                        "id": "acme", "name": "Acme", "domain": "acme.example",
+                    })
+                    upsert(connection, m.jobs, {
+                        "id": "job-generated-scope", "company_id": "acme",
+                        "requisition": "REQ-SCOPE", "title": "Systems Administrator",
+                        "description": "Responsibilities:\nMaintain Python systems.",
+                        "skills": ["Python"], "location": "Remote", "remote_type": "REMOTE",
+                        "attributes": {"required_skills": ["Python"]},
+                    })
+                source = upsert_company_job_source(
+                    store, company_id="acme", provider="rss", tenant_identifier="acme",
+                    career_url="https://careers.acme.example/jobs",
+                    feed_url="https://careers.acme.example/jobs.xml",
+                    collection_strategy="RSS", confidence=0.90,
+                )
+                with store.engine.begin() as connection:
+                    upsert(connection, m.postings, {
+                        "id": "generated-scope-posting", "job_id": "job-generated-scope",
+                        "source": "company-feed:" + source["id"],
+                        "source_job_id": "REQ-SCOPE",
+                        "source_url": "https://careers.acme.example/jobs.xml",
+                        "application_url": "https://careers.acme.example/jobs/1",
+                        "raw": {"id": "REQ-SCOPE"},
+                        "fetched_at": "2026-12-20T00:00:00Z",
+                    })
+                record_company_domain(
+                    store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
+                    ["synthetic verified record"],
+                )
+
+                class SyntheticClient:
+                    def get(self, url):
+                        request = httpx.Request("GET", url)
+                        return httpx.Response(
+                            200, content=b"Acme builds regional infrastructure.",
+                            headers={"content-type": "text/plain"}, request=request,
+                        )
+
+                def summarize(_evidence):
+                    return {
+                        "company_name": "Acme", "industry": "Regional infrastructure",
+                        "summary": "Acme builds regional infrastructure.",
+                        "key_signals": ["Regional infrastructure"],
+                    }
+
+                rejected = refresh_company_context(
+                    store, source["id"], profile_id="fixture",
+                    expected_profile_version=profile_version, expected_revision=0,
+                    request_id="scope-generated-rejected",
+                    source_url="https://careers.acme.example/about",
+                    summarize=summarize, client=SyntheticClient(),
+                )
+                review_generated_company_context(
+                    store, rejected["id"], profile_id="fixture",
+                    company_source_id=source["id"], approved=False,
+                    content_sha256=rejected["content_sha256"],
+                )
+                self.assertIsNone(approved_generated_company_context(
+                    store, source["id"], "fixture",
+                ))
+                self.assertIsNone(approved_company_context_for_job(
+                    store, "job-generated-scope", "acme", "fixture",
+                ))
+
+                accepted = refresh_company_context(
+                    store, source["id"], profile_id="fixture",
+                    expected_profile_version=profile_version, expected_revision=1,
+                    request_id="scope-generated-accepted",
+                    source_url="https://careers.acme.example/about",
+                    summarize=summarize, client=SyntheticClient(),
+                )
+                review_generated_company_context(
+                    store, accepted["id"], profile_id="fixture",
+                    company_source_id=source["id"], approved=True,
+                    content_sha256=accepted["content_sha256"],
+                )
+                selected = approved_company_context_for_job(
+                    store, "job-generated-scope", "acme", "fixture",
+                )
+                self.assertEqual(selected["id"], accepted["id"])
+                self.assertEqual(selected["content_origin"], "GENERATED")
+                self.assertIsNone(approved_company_context_for_job(
+                    store, "job-generated-scope", "acme", "other",
+                ))
+
+                letter_job = {
+                    "title": "Systems Administrator", "company": "Acme",
+                    "skills": ["Python"],
+                    "description": "Responsibilities:\nMaintain Python systems.",
+                    "attributes": {
+                        "required_skills": ["Python"],
+                        "approved_company_context": copy.deepcopy(selected),
+                    },
+                }
+                before_job = copy.deepcopy(letter_job)
+                paragraphs, letter_context = build_cover_letter(
+                    profile, letter_job, profile["facts"],
+                )
+                self.assertEqual(letter_job, before_job)
+                self.assertNotIn(
+                    "rendered_content",
+                    letter_job["attributes"]["approved_company_context"],
+                )
+                self.assertEqual(letter_context["company_context"], selected)
+                self.assertNotIn("rendered_content", letter_context["company_context"])
+                self.assertEqual(
+                    letter_context["job_snapshot"]["company_context"], selected,
+                )
+                self.assertTrue(any(
+                    "AI-GENERATED; SOURCE-GROUNDED" in value for value in paragraphs
+                ))
+
+                time.sleep(0.01)
+                user_context = save_company_context(
+                    store, source["id"],
+                    text="Acme user-provided newer context.",
+                    source_url="https://careers.acme.example/user",
+                    request_id="scope-user-newer",
+                )
+                user_context = review_company_context(
+                    store, user_context["id"], approved=True,
+                    content_sha256=user_context["content_sha256"],
+                    company_source_id=source["id"],
+                )
+                selected = approved_company_context_for_job(
+                    store, "job-generated-scope", "acme", "fixture",
+                )
+                self.assertEqual(selected["id"], user_context["id"])
+                self.assertEqual(selected["content_origin"], "USER_PROVIDED")
+
+                time.sleep(0.01)
+                newer_generated = refresh_company_context(
+                    store, source["id"], profile_id="fixture",
+                    expected_profile_version=profile_version, expected_revision=2,
+                    request_id="scope-generated-newer",
+                    source_url="https://careers.acme.example/about",
+                    summarize=lambda _evidence: {
+                        "company_name": "Acme", "industry": "Regional infrastructure",
+                        "summary": "Acme expands regional infrastructure.",
+                        "key_signals": ["Regional expansion"],
+                    },
+                    client=SyntheticClient(),
+                )
+                review_generated_company_context(
+                    store, newer_generated["id"], profile_id="fixture",
+                    company_source_id=source["id"], approved=True,
+                    content_sha256=newer_generated["content_sha256"],
+                )
+                selected = approved_company_context_for_job(
+                    store, "job-generated-scope", "acme", "fixture",
+                )
+                self.assertEqual(selected["id"], newer_generated["id"])
+                self.assertEqual(selected["content_origin"], "GENERATED")
+            finally:
+                store.engine.dispose()
 
 
 if __name__ == "__main__":

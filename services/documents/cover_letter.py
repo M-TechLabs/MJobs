@@ -58,6 +58,9 @@ def _approved_company_context(job, profile_id=None):
     context = attributes.get("approved_company_context")
     if not isinstance(context, dict):
         return None
+    # Never mutate the caller's job attributes: callers persist and fingerprint
+    # this exact context alongside generated cover-letter documents.
+    context = dict(context)
     required = ("id", "company_id", "company_source_id", "content_origin",
                 "content_status", "source_host",
                 "content", "source_url", "verified_domain", "source_identity_method",
@@ -78,6 +81,10 @@ def _approved_company_context(job, profile_id=None):
             return None
     elif origin == "GENERATED":
         if (context.get("content_status") != "SOURCE_GROUNDED"
+                or context.get("review_state") != "APPROVED"
+                or type(context.get("revision")) is not int or context["revision"] < 1
+                or not isinstance(context.get("profile_id"), str)
+                or not context["profile_id"].strip()
                 or profile_id is None or context.get("profile_id") != profile_id):
             return None
         snapshot = context.get("source_snapshot")
@@ -98,15 +105,6 @@ def _approved_company_context(job, profile_id=None):
                 or not isinstance(generated.get("summary"), str)
                 or not generated["summary"].strip()):
             return None
-        context["rendered_content"] = generated["summary"].strip()
-        if isinstance(generated.get("industry"), str) and generated["industry"].strip():
-            context["rendered_content"] += " Industry: " + generated["industry"].strip()
-        signals = generated.get("key_signals")
-        if isinstance(signals, list) and signals:
-            context["rendered_content"] += " Key signals: " + "; ".join(
-                value.strip() for value in signals
-                if isinstance(value, str) and value.strip()
-            )
     else:
         return None
     if context.get("source_identity_method") not in {
@@ -130,7 +128,25 @@ def _approved_company_context(job, profile_id=None):
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     if not re.fullmatch(r"[0-9a-f]{64}", str(context["content_sha256"])) or digest != context["content_sha256"]:
         return None
-    return dict(context)
+    return context
+
+
+def company_context_text(context):
+    """Return bounded display text for an already validated company context."""
+    if context.get("content_origin") == "USER_PROVIDED":
+        return context["content"]
+    generated = json.loads(context["content"])
+    rendered = generated["summary"].strip()
+    industry = generated.get("industry")
+    if isinstance(industry, str) and industry.strip():
+        rendered += " Industry: " + industry.strip()
+    signals = generated.get("key_signals")
+    if isinstance(signals, list):
+        cleaned = [value.strip() for value in signals
+                   if isinstance(value, str) and value.strip()]
+        if cleaned:
+            rendered += " Key signals: " + "; ".join(cleaned)
+    return rendered
 
 
 def _normalized_choice(value, choices):
@@ -252,6 +268,7 @@ def build_cover_letter(profile, job, facts, style="professional", length="normal
             text,
         ))
     company_context = _approved_company_context(job, profile.get("id"))
+    company_context_body = company_context_text(company_context) if company_context else None
     if required:
         skill_paragraph = "The posting explicitly requires: " + "; ".join(required[:skill_limit]) + "."
     elif preferred:
@@ -272,7 +289,7 @@ def build_cover_letter(profile, job, facts, style="professional", length="normal
            else "AI-GENERATED; SOURCE-GROUNDED")
            + "; SOURCE IDENTITY VERIFIED; reviewed by you; source: "
            + company_context["source_url"] + "): "
-           + company_context.get("rendered_content", company_context["content"])]
+           + company_context_body]
           if company_context else []),
         _CLOSINGS[style],
     ]
