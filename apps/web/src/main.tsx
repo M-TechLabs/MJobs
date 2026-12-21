@@ -2513,7 +2513,7 @@ function App() {
           });
         }}
       />
-      {contentTab!=='Dashboard'&&contentTab!=='Pipeline'&&contentTab!=='Analytics'&&contentTab!=='AI Settings'&&contentTab!=='Automation'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
+      {contentTab!=='Dashboard'&&contentTab!=='Pipeline'&&contentTab!=='Analytics'&&contentTab!=='AI Settings'&&contentTab!=='Automation'&&contentTab!=='Review Queue'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
       {error&&<div role="alert" className="alert"><strong>Action needs attention</strong><p>{error}</p></div>}
       {notice&&<div role="status" className="notice">{notice}</div>}
       {profileId&&opsProfileId===profileId&&<OperationNotifications key={`activity:${profileId}`} profileId={profileId} enabled={notificationsEnabled} operations={ops} loadError={notificationReadError}/>}
