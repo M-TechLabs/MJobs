@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -64,6 +64,43 @@ def _discovery_readback(connection, payload):
             return {'request_id': request_id, 'status': _status(connection, request),
                     'reason': 'EMPLOYER_ORIGIN_UNVERIFIED' if request['state'] == 'NEEDS_ORIGIN_REVIEW' else None}
     return dict(discovery)
+
+
+def _representative_discovery_job(connection, company_id: str, profile: dict):
+    """Select one deterministic source-backed job for a company preference."""
+    rows = connection.execute(
+        select(m.jobs.c.id, m.jobs.c.attributes, m.matches.c.score)
+        .select_from(m.jobs.outerjoin(m.matches, and_(
+            m.matches.c.job_id == m.jobs.c.id,
+            m.matches.c.profile_id == profile["id"],
+            m.matches.c.profile_version == profile["version"],
+        )))
+        .where(m.jobs.c.company_id == company_id)
+        .order_by(
+            m.matches.c.score.is_(None),
+            m.matches.c.score.desc(),
+            m.jobs.c.id,
+        )
+        .limit(128)
+    ).mappings().all()
+    for row in rows:
+        attributes = row["attributes"] if isinstance(row["attributes"], dict) else {}
+        if attributes.get("fictional"):
+            continue
+        selected = (attributes.get("source_resolution") or {}).get("selected_candidate_id")
+        if not isinstance(selected, str) or not selected:
+            continue
+        candidate = connection.execute(
+            select(m.posting_value_candidates.c.id, m.company_sources.c.company_id)
+            .select_from(m.posting_value_candidates.join(
+                m.company_sources,
+                m.company_sources.c.id == m.posting_value_candidates.c.company_source_id,
+            ))
+            .where(m.posting_value_candidates.c.id == selected)
+        ).mappings().one_or_none()
+        if candidate is not None and candidate["company_id"] == company_id:
+            return row["id"]
+    return None
 
 
 def _latest_by_company(rows, connection=None) -> dict[str, dict]:
@@ -185,10 +222,17 @@ def set_company_preference(store, profile_id: str, company_id: str,
             # intent needs employer provenance, not automatic match eligibility.
             if job_company != company_id:
                 raise ValueError('Company preference job context is invalid')
-        if inserted and job_id is not None and status == 'PREFERRED':
+        if inserted and status == 'PREFERRED':
             from services.company_discovery.requests import record_discovery_request
-            discovery_id = record_discovery_request(connection, job_id, profile,
-                explicit_reason='USER_PREFERRED_COMPANY')
+            discovery_job_id = job_id
+            if discovery_job_id is None:
+                discovery_job_id = _representative_discovery_job(
+                    connection, company_id, profile)
+            discovery_id = None
+            if discovery_job_id is not None:
+                discovery_id = record_discovery_request(
+                    connection, discovery_job_id, profile,
+                    explicit_reason='USER_PREFERRED_COMPANY')
             stored['discovery'] = {'request_id': discovery_id, 'status': 'NOT_QUEUED',
                 'reason': 'POLICY_OR_SOURCE_NOT_ELIGIBLE' if discovery_id is None else None}
             connection.execute(m.audit.update().where(m.audit.c.id == event_id).values(payload=stored))
