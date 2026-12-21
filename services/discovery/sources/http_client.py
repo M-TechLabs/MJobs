@@ -280,7 +280,10 @@ class SourceHttpClient:
         _LOGGER.debug("source_http label=%s outcome=%s status=%s retry_seconds=%s",
                       self.log_label, outcome, status, retry_seconds)
 
-    def _wait_for_rate_limit(self, poll_interval=CANCELLATION_POLL_INTERVAL):
+    def _wait_for_rate_limit(self, poll_interval=CANCELLATION_POLL_INTERVAL, *, check=None):
+        # Admission belongs to the request budget too, including callers whose
+        # explicit deadline is shorter than the durable worker's budget.
+        check = self.check if check is None else check
         interval = 60.0 / self.rate_limit
         with self._rate_lock:
             now_mono = time.monotonic()
@@ -291,14 +294,14 @@ class SourceHttpClient:
             self._last_request = scheduled
         wait = scheduled - time.monotonic()
         while wait > 0:
-            self.check()
+            check()
             time.sleep(min(wait, poll_interval))
             wait = scheduled - time.monotonic()
         # A late wake must not leave an expired reservation that lets the next
         # caller dispatch back-to-back: rebase spacing on actual admission.
         with self._rate_lock:
             self._last_request = max(self._last_request, time.monotonic())
-        self.check()
+        check()
 
     def _budget_exhausted(self):
         factory = self.policy.budget_exhausted_error
@@ -361,13 +364,13 @@ class SourceHttpClient:
         transport = self.transport
         policy = self.policy
         admit = transport is None and self.admit_rate_limit
-        if admit and not policy.late_rate_admission:
-            self._wait_for_rate_limit(poll_interval)
-
         def request_check():
             self.check()
             if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
                 raise SourceError("SOURCE_TIME_LIMIT")
+
+        if admit and not policy.late_rate_admission:
+            self._wait_for_rate_limit(poll_interval, check=request_check)
 
         request_check()
 
@@ -432,7 +435,7 @@ class SourceHttpClient:
                             remaining = remaining_budget()
                             budget_deadline = time.monotonic() + remaining
                         if admit:
-                            self._wait_for_rate_limit(poll_interval)
+                            self._wait_for_rate_limit(poll_interval, check=request_check)
                         else:
                             request_check()
                         request_timeout = float(self.request_timeout)

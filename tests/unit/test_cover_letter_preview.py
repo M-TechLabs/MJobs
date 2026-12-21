@@ -1,8 +1,13 @@
 """Tests for read-only cover-letter preview and evidence provenance."""
 import copy
 import hashlib
+import json
 import unittest
 
+from services.documents.cover_letter import (
+    _approved_company_context,
+    build_cover_letter,
+)
 from services.documents.cover_letter_preview import (
     build_cover_letter_preview,
     cover_letter_preview_fingerprint,
@@ -207,6 +212,164 @@ class CoverLetterPreviewTests(unittest.TestCase):
         self.assertIsNone(result["company_context"])
         self.assertNotIn("FORGED PRIVATE CACHE TEXT", result["preview_text"])
         self.assertEqual(job, before)
+
+    def _generated_context(self, *, profile_id="profile-fixture", revision=2,
+                           company_name="Example Systems",
+                           key_signals=("Cloud reporting",)):
+        generated = {
+            "company_name": company_name,
+            "industry": "Cloud reporting",
+            "summary": "Example Systems maintains cloud reporting services.",
+            "key_signals": list(key_signals),
+        }
+        content = json.dumps(
+            generated, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        )
+        snapshot = {
+            "schema_version": 1,
+            "source_url": "https://example.test/about",
+            "final_url": "https://example.test/about",
+            "status_code": 200,
+            "content_type": "text/plain",
+            "response_sha256": "b" * 64,
+            "fetched_at": "2026-12-20T00:00:00+00:00",
+            "text_length": 55,
+            "text_excerpt": "Example Systems maintains cloud reporting services.",
+        }
+        snapshot_sha256 = hashlib.sha256(json.dumps(
+            snapshot, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        return {
+            "id": "generated-context-fixture",
+            "company_id": self.job["company_id"],
+            "company_source_id": "source-fixture",
+            "profile_id": profile_id,
+            "profile_version": self.profile_version,
+            "revision": revision,
+            "review_state": "APPROVED",
+            "content_origin": "GENERATED",
+            "content_status": "SOURCE_GROUNDED",
+            "content": content,
+            "source_url": "https://example.test/about",
+            "source_host": "example.test",
+            "verified_domain": "example.test",
+            "source_identity_method": "VERIFIED_EXISTING_DOMAIN",
+            "identity_status": "VERIFIED",
+            "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+            "source_snapshot": snapshot,
+            "source_snapshot_sha256": snapshot_sha256,
+            "user_reviewed": True,
+            "user_approved": True,
+            "reviewed_at": "2026-12-20T00:00:00+00:00",
+        }
+
+    def test_generated_company_context_preview_metadata_matches_rendered_text(self):
+        context = self._generated_context()
+        job = copy.deepcopy(self.job)
+        before_job, before_context = copy.deepcopy(job), copy.deepcopy(context)
+        fingerprint = cover_letter_preview_fingerprint(
+            job, approved_company_context=context,
+        )
+
+        result = self._build(
+            job=job, approved_company_context=context,
+            expected_job_fingerprint=fingerprint,
+        )
+
+        expected_body = (
+            "Example Systems maintains cloud reporting services. "
+            "Industry: Cloud reporting Key signals: Cloud reporting"
+        )
+        self.assertIn("AI-GENERATED; SOURCE-GROUNDED", result["preview_text"])
+        self.assertIn(expected_body, result["preview_text"])
+        self.assertNotIn("USER_PROVIDED; CONTENT UNVERIFIED", result["preview_text"])
+        company_context = result["company_context"]
+        self.assertEqual(company_context["content_origin"], "GENERATED")
+        self.assertEqual(company_context["content_status"], "SOURCE_GROUNDED")
+        self.assertEqual(company_context["revision"], 2)
+        self.assertEqual(company_context["profile_id"], "profile-fixture")
+        self.assertEqual(
+            company_context["source_snapshot_sha256"], context["source_snapshot_sha256"],
+        )
+        self.assertEqual(company_context["rendered_content"], expected_body)
+        self.assertEqual(
+            company_context["caveat"],
+            "AI-GENERATED / SOURCE-GROUNDED; source identity is verified and you reviewed and approved this context.",
+        )
+        self.assertNotIn("version", company_context)
+        evidence = result["company_context_evidence"]
+        self.assertTrue(evidence["included"])
+        self.assertEqual(evidence["status"], "GENERATED_CONTENT_SOURCE_GROUNDED")
+        self.assertEqual(evidence["content_origin"], "GENERATED")
+        self.assertEqual(evidence["content_status"], "SOURCE_GROUNDED")
+        self.assertEqual(evidence["revision"], 2)
+        self.assertEqual(evidence["profile_id"], "profile-fixture")
+        self.assertEqual(evidence["content_sha256"], context["content_sha256"])
+        self.assertEqual(
+            evidence["source_snapshot_sha256"], context["source_snapshot_sha256"],
+        )
+        self.assertEqual(result["company_context_caveat"], company_context["caveat"])
+        self.assertNotIn("version", evidence)
+        self.assertEqual(job, before_job)
+        self.assertEqual(context, before_context)
+        self.assertNotIn("rendered_content", context)
+
+    def test_generated_context_omits_empty_key_signals_suffix_and_does_not_mutate_job(self):
+        context = self._generated_context(key_signals=())
+        job = copy.deepcopy(self.job)
+        job["attributes"]["approved_company_context"] = context
+        before = copy.deepcopy(job)
+
+        paragraphs, letter_context = build_cover_letter(
+            self.profile, job, self.profile["facts"],
+        )
+
+        company_paragraph = next(
+            value for value in paragraphs if value.startswith("Company context ("))
+        self.assertIn("Example Systems maintains cloud reporting services.", company_paragraph)
+        self.assertNotIn("Key signals:", company_paragraph)
+        self.assertEqual(job, before)
+        self.assertNotIn("rendered_content", job["attributes"]["approved_company_context"])
+        self.assertEqual(letter_context["company_context"], context)
+        self.assertEqual(
+            letter_context["job_snapshot"]["company_context"], context,
+        )
+
+    def test_generated_context_rejects_profile_company_content_and_snapshot_mismatch(self):
+        context = self._generated_context()
+        base_job = {
+            "company_id": self.job["company_id"], "company": "Example Systems",
+            "attributes": {"approved_company_context": context},
+        }
+        self.assertIsNone(_approved_company_context(
+            base_job, "another-profile-fixture",
+        ))
+        self.assertIsNone(_approved_company_context({
+            **base_job, "company": "Different Employer",
+        }, "profile-fixture"))
+        tampered_content = dict(context, content=context["content"] + " ")
+        self.assertIsNone(_approved_company_context({
+            **base_job,
+            "attributes": {"approved_company_context": tampered_content},
+        }, "profile-fixture"))
+        tampered_snapshot = dict(
+            context,
+            source_snapshot={**context["source_snapshot"], "text_excerpt": "tampered"},
+        )
+        self.assertIsNone(_approved_company_context({
+            **base_job,
+            "attributes": {"approved_company_context": tampered_snapshot},
+        }, "profile-fixture"))
+        for field, value in (
+            ("user_approved", False), ("review_state", "REJECTED"),
+            ("identity_status", "UNVERIFIED"),
+        ):
+            with self.subTest(field=field):
+                self.assertIsNone(_approved_company_context({
+                    **base_job,
+                    "attributes": {"approved_company_context": {**context, field: value}},
+                }, "profile-fixture"))
 
 
 if __name__ == "__main__":

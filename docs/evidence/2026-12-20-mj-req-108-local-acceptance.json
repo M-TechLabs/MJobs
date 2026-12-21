@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-108-LOCAL-ACCEPTANCE-20261220",
+  "recorded_at_utc": "2026-12-20T23:09:32Z",
+  "requirement_id": "MJ-REQ-108",
+  "issue": 109,
+  "result": "PASS",
+  "scope": "The issue criterion is the provider-neutral abstraction and the listed possible implementations; production consumer wiring and live inference are not in the issue criterion.",
+  "acceptance_basis": {
+    "local_dod_artifact": "docs/evidence/2026-12-20-mj-req-000-local-acceptance.md",
+    "local_dod_source_revision": "1eafc1b81b5916df34588514ba0e329854e007fa",
+    "scope": "The 2026-12-20 Finish Line 1.0 DoD treats live provider credentials/inference and deployment observations as nonblocking local acceptance evidence; this record does not claim those observations."
+  },
+  "acceptance": {
+    "requirement_clauses": [
+      {
+        "clause": "Do not couple the application to one model; expose a provider-neutral AIProvider abstraction.",
+        "evidence": "The shared AIProvider contract and provider factory provide the common boundary; focused contract and factory tests exercise provider selection and capability declarations."
+      },
+      {
+        "clause": "Support OpenAI-compatible, OpenAI, Azure OpenAI, Ollama, local endpoint, and disabled implementations.",
+        "evidence": "All six modes are registered behind the shared contract and covered by synthetic provider tests; the local endpoint is loopback-restricted."
+      },
+      {
+        "clause": "Test behavior that is locally testable without claiming success from code presence alone.",
+        "evidence": "The focused suite ran successfully with synthetic/mock transport only; tests cover successful text and structured requests, bounded transport, sanitized errors, cancellation, loopback restrictions, malformed selections, and disabled no-network behavior."
+      }
+    ],
+    "consumer_scope": "Production task-consumer wiring is not an acceptance clause in issue #109 / MJ-REQ-108 and is not claimed.",
+    "live_only_not_run": [
+      "Live provider inference and credentials",
+      "Installed provider deployment or local model service",
+      "Hosted checks"
+    ],
+    "submission_policy": "Real external application submission remains OFF."
+  },
+  "tested": {
+    "revision": "c2b4f366f37537c94cca28451f0e9e474e5335a8",
+    "tree": "ad6f8bf8ac745c894730423363e3776e99a898f0",
+    "command": "python -m pytest -q tests/unit/test_ai_provider_child_contracts_340_342.py tests/unit/test_ai_provider_transport.py tests/unit/test_ai_providers.py tests/unit/test_disabled_ai_provider.py tests/unit/test_azure_openai_provider.py tests/unit/test_ollama_provider.py",
+    "tests": 49,
+    "subtests": 107,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "source_sha256": {
+      "services/ai/providers/__init__.py": "a35735953d65e8bbf910c8180b9008c7cd9f9c3d0b4ce220cf31dd25a7421da1",
+      "services/ai/providers/azure_openai.py": "1ea149e125c41c41807f096396bfffe0ef85dc04ca526f3deb58c9600d5b8e3e",
+      "services/ai/providers/local_endpoint.py": "0a9adab7481cd4bacac3e82b36bff5cd6bdc38e4e22c57e1b60e7a3ca2e5b127",
+      "services/ai/providers/ollama.py": "3af9761e3e5dc807a5987da0a0f7e13a7f9df8db277dac4b235a53e3c7cc0ce3",
+      "services/ai/providers/openai.py": "fb93ad3608e3b4fce7bed262807a979547bc08b49d206246ecdc92f73d7a6ea2",
+      "services/ai/providers/openai_compatible.py": "f115cf6bde6b3e53c07ab993ecc64bd90081ba4977bcad229c652d1d9440de57",
+      "services/ai/providers/transport.py": "592113f1820106b450727ffd2dff1555a9d35cb20c3e77960f7bd1b03b35c727",
+      "tests/unit/test_ai_provider_child_contracts_340_342.py": "67cfff469eb82ef6d3d9b826f88f5f4ceb94073661be08db9599a92e79a6db4d",
+      "tests/unit/test_ai_provider_transport.py": "205f264aae5a54f63d1d6021374f8ab2ee66f54891530d1753c53af177209054",
+      "tests/unit/test_ai_providers.py": "105a53342cf720f74a802cd2641388f814414175cadbf2a4e87ce3c840599447",
+      "tests/unit/test_disabled_ai_provider.py": "825784ed4263382d33a480a41adb902d4e8c8530adc45131268234e9a2813efa",
+      "tests/unit/test_azure_openai_provider.py": "8ce19c6f9d46fca06ee54c2e1c24a4f89bb818f2036f7919fb3a8ee2d200f43d",
+      "tests/unit/test_ollama_provider.py": "0c42e3fc70b077c14f294f9c4d6bd6416495b269d7294dea4ab06c5f09bdc67f"
+    }
+  }
+}

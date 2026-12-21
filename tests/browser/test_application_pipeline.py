@@ -197,11 +197,16 @@ class ApplicationPipelineBrowserTests(unittest.TestCase):
 
                     board = page.get_by_role("region", name="Application pipeline")
                     expect(board).to_be_visible()
-                    for label in ["Not tracked", "Saved", "Ready", "Applied — reported by you",
-                                  "Recruiter Contact", "Interview", "Technical Interview",
-                                  "Final Interview", "Offer", "Rejected", "Withdrawn"]:
-                        expect(board.get_by_role("region", name=label, exact=True)).to_be_visible()
-                    not_tracked = board.get_by_role("region", name="Not tracked")
+                    all_stage_labels = [
+                        "Not tracked", "Saved", "Ready", "Applied — reported by you",
+                        "Recruiter Contact", "Interview", "Technical Interview",
+                        "Final Interview", "Offer", "Rejected", "Withdrawn",
+                    ]
+                    expect(board.get_by_role("region", name="Not tracked", exact=True)).to_be_visible()
+                    for label in all_stage_labels:
+                        if label != "Not tracked":
+                            expect(board.get_by_role("region", name=label, exact=True)).to_have_count(0)
+                    not_tracked = board.get_by_role("region", name="Not tracked", exact=True)
                     card = not_tracked.get_by_role("button", name=job["title"], exact=False)
                     expect(card).to_be_visible()
                     card.click()
@@ -212,11 +217,29 @@ class ApplicationPipelineBrowserTests(unittest.TestCase):
                     expect(preflight).to_contain_text("answers: remote")
                     tracking = page.get_by_role("region", name="Application tracking")
                     expect(tracking).to_contain_text("Not tracked")
-                    page.get_by_label("Manual application status", exact=True).select_option("APPLIED")
+                    status_select = page.get_by_label("Manual application status", exact=True)
+                    self.assertEqual(
+                        status_select.locator("option").evaluate_all(
+                            "options => options.map(option => option.value)"
+                        ),
+                        ["", "SAVED", "READY", "APPLIED", "RECRUITER_CONTACT", "INTERVIEW",
+                         "TECHNICAL_INTERVIEW", "FINAL_INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN"],
+                    )
+                    status_select.select_option("APPLIED")
                     tracking.get_by_role("button", name="Update status", exact=True).click()
                     expect(tracking).to_contain_text("Applied — reported by you")
-                    expect(board.get_by_role("region", name="Applied").get_by_role(
+                    expect(board.get_by_role("region", name="Applied — reported by you", exact=True).get_by_role(
                         "button", name=job["title"], exact=False)).to_be_visible()
+                    expect(board.get_by_role("region", name="Not tracked", exact=True)).to_have_count(0)
+
+                    # Verify optional Board view shows populated stage columns only.
+                    page.get_by_role("button", name="Board view", exact=True).click()
+                    expect(board.get_by_role("region", name="Applied — reported by you", exact=True).get_by_role(
+                        "button", name=job["title"], exact=False)).to_be_visible()
+                    expect(board.get_by_role("region", name="Saved", exact=True)).to_have_count(0)
+                    expect(board).to_contain_text(
+                        "10 stages with no logged applications are hidden from the board.")
+                    page.get_by_role("button", name="List view", exact=True).click()
 
                     note_text = "Synthetic note: emailed recruiter; awaiting reply."
                     page.get_by_label("Application note", exact=True).fill(note_text)
@@ -268,8 +291,9 @@ class ApplicationPipelineBrowserTests(unittest.TestCase):
                     expect(clear_status).to_be_enabled()
                     clear_status.click()
                     expect(tracking).to_contain_text("Not tracked")
-                    expect(board.get_by_role("region", name="Not tracked").get_by_role(
+                    expect(board.get_by_role("region", name="Not tracked", exact=True).get_by_role(
                         "button", name=job["title"], exact=False)).to_be_visible()
+                    expect(board.get_by_role("region", name="Applied — reported by you", exact=True)).to_have_count(0)
 
                     page.reload(wait_until="domcontentloaded")
                     page.get_by_role("navigation", name="Main navigation").get_by_role(

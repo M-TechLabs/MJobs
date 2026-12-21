@@ -9,6 +9,16 @@ def navigate_to_tab(page, name):
         main_button.click()
         return
 
+    viewport = page.viewport_size
+    if isinstance(viewport, dict) and viewport.get("width", 0) <= 780:
+        mobile_more = page.locator("nav.mobile-bottom-nav button[aria-expanded]")
+        if mobile_more.count():
+            if mobile_more.get_attribute("aria-expanded") != "true":
+                mobile_more.click()
+            page.get_by_role("dialog", name="More pages").locator(
+                f'button.more-sheet-item[data-navigation-destination="{name}"]').click()
+            return
+
     workspace_tools = page.locator("details.workspace-tools")
     if not workspace_tools.evaluate("element => element.open"):
         workspace_tools.locator("summary").click()
