@@ -5,6 +5,8 @@
  */
 import React from 'react';
 import type { CompanySourceView } from './company-sources';
+import { Button, EmptyState, ErrorState, LedgerSection, SkeletonRows, StatusChip } from './ui/components';
+import { sourceHealthChipVariant } from './sources-overview';
 
 export type GlobalSourceHealth = {
   id: string;
@@ -211,16 +213,22 @@ const columns = [
 ] as const;
 
 function HealthTable({label, rows, empty}: {label: string; rows: HealthRow[]; empty: string}) {
-  return <section aria-label={label + ' health'}>
+  return <section className="sources-health-group" aria-label={label + ' health'}>
     <h3>{label}</h3>
-    {rows.length === 0 ? <p role="status">{empty}</p> :
-      <div style={{overflowX: 'auto'}}>
+    {rows.length === 0 ? <EmptyState title={label} reason={empty} /> :
+      <div className="sources-health-table-wrap table-scroll" tabIndex={0}>
         <table aria-label={label + ' health table'}>
           <thead><tr>{columns.map(([, title]) =>
             <th key={title} scope="col">{title}</th>)}</tr></thead>
           <tbody>{rows.map(row =>
-            <tr key={row.id}>{columns.map(([key]) =>
-              <td key={key}>{row[key]}</td>)}</tr>)}</tbody>
+            <tr key={row.id}>{columns.map(([key]) => {
+              if (key === 'health') {
+                const enabled = row.health !== 'Disabled';
+                const chip = sourceHealthChipVariant(enabled, row.health);
+                return <td key={key}><StatusChip variant={chip.variant} icon={chip.icon}>{row[key]}</StatusChip></td>;
+              }
+              return <td key={key}>{row[key]}</td>;
+            })}</tr>)}</tbody>
         </table>
       </div>}
   </section>;
@@ -228,10 +236,10 @@ function HealthTable({label, rows, empty}: {label: string; rows: HealthRow[]; em
 
 function CompanyHealthTable({sources, empty}: {sources: CompanySourceHealth[]; empty: string}) {
   const rows = companyHealthRows(sources);
-  return <section aria-label="Company health">
+  return <section className="sources-health-group" aria-label="Company health">
     <h3>Company health dashboard</h3>
-    {rows.length === 0 ? <p role="status">{empty}</p> :
-      <div style={{overflowX: 'auto'}}>
+    {rows.length === 0 ? <EmptyState title="Company health dashboard" reason={empty} /> :
+      <div className="sources-health-table-wrap table-scroll" tabIndex={0}>
         <table aria-label="Company health dashboard table">
           <thead><tr>{companyColumns.map(([, title]) =>
             <th key={title} scope="col">{title}</th>)}</tr></thead>
@@ -240,7 +248,7 @@ function CompanyHealthTable({sources, empty}: {sources: CompanySourceHealth[]; e
               <td key={key}>{row[key]}</td>)}</tr>)}</tbody>
         </table>
       </div>}
-    <p className="muted">Jobs are currently discovered postings. Relevant Jobs count distinct current-profile
+    <p className="muted sources-health-note">Jobs are currently discovered postings. Relevant Jobs count distinct current-profile
       matches rated Possible Match or stronger (score 60+); Last Validation records source validation, Last Collection records
       the last successful collection. Consecutive Failures reflect configured monitoring,
       not an estimate from unrelated operations.</p>
@@ -267,56 +275,68 @@ export function SourceHealthDashboard({globalSources, companySources, companyPag
   const emptyCompanyHealth = hasOtherPages && typeof totalCount === 'number'
     ? `No direct employer sources on this page (${totalCount} total enrolled).`
     : 'No direct employer sources enrolled.';
-  return <section className="panel" aria-label="Source health dashboard">
-    <h2>Source health dashboard</h2>
-    <p className="muted">Read-only snapshot from configured sources. Unmeasured fields are not zero.
-      For global sources, Next Run shows policy eligibility or current collection activity.
-      For company sources, it shows the recorded next check. Dispatch can occur on a later scheduler tick.</p>
-    <HealthTable label="Global Sources" rows={globalRows(globalSources)}
-      empty="No global sources configured."/>
-    {companyPagination && (
-      <p className="muted" role="status">
-        Company source tables show Page {pageNumber} ({companySources.length} of {typeof totalCount === 'number' ? totalCount : companySources.length} total enrolled).
-      </p>
-    )}
-    <HealthTable label="Company Sources" rows={companyRows(companySources)}
-      empty={emptyCompanySources}/>
-    <CompanyHealthTable sources={companySources} empty={emptyCompanyHealth}/>
-    {showPagination && companyPagination && (
-      <div className="toolbar" role="region" aria-label="Source health company pagination">
-        {pageError && (
-          <div role="alert" className="alert">
-            <strong>Could not load company sources page</strong>
-            <p>{pageError}</p>
-          </div>
-        )}
-        {loading && <p role="status" aria-live="polite">Loading company sources page…</p>}
-        {pageNumber > 1 && companyPagination.onPreviousPage && (
-          <button type="button" disabled={controlsDisabled} onClick={companyPagination.onPreviousPage}>Previous</button>
-        )}
-        <p role="status" aria-live="polite">
-          Page {pageNumber} · showing {companySources.length}{typeof totalCount === 'number' ? ` of ${totalCount}` : ''} sources
+  return <LedgerSection
+    title="Source health dashboard"
+    description="Read-only snapshot from configured sources. Unmeasured fields are not zero. For global sources, Next Run shows policy eligibility or current collection activity. For company sources, it shows the recorded next check. Dispatch can occur on a later scheduler tick."
+  >
+    <div className="sources-health-dashboard" aria-label="Source health dashboard">
+      <HealthTable label="Global Sources" rows={globalRows(globalSources)}
+        empty="No global sources configured."/>
+      {companyPagination && (
+        <p className="muted sources-health-note" role="status">
+          Company source tables show Page {pageNumber} ({companySources.length} of {typeof totalCount === 'number' ? totalCount : companySources.length} total enrolled).
         </p>
-        {companyPagination.canRetryPage && companyPagination.onRetryPage && (
-          <button type="button" disabled={controlsDisabled} onClick={companyPagination.onRetryPage}>
-            {companyPagination.retryPageLabel || 'Retry page'}
-          </button>
-        )}
-        {hasMore && companyPagination.onNextPage && (
-          <button type="button" disabled={controlsDisabled} onClick={companyPagination.onNextPage}>
-            {loading ? 'Loading…' : 'Next'}
-          </button>
-        )}
-      </div>
-    )}
-    <p className="muted">Global Jobs Seen is the configured collector counter; company Jobs Seen
-      shows currently discovered jobs only. For Global Sources, New Jobs, Duplicates, and Duration come from the
-      latest qualifying observed global batch: New Jobs means newly persisted source posting identities,
-      Duplicates means exact same-batch repeats, and Duration measures observed collection and ingestion time
-      through the snapshot. Partial batches include their rejected count; these are
-      not profile match totals or full-feed totals. For Company Sources, New Jobs, Duplicates, and Duration
-      cover the last successful monitored refresh and import in observed batch scope only; these are not
-      profile match totals or full-feed totals, and unpreserved parser repeats or missing history stay unknown.
-      Failed or unqualified runs preserve the prior evidence.</p>
-  </section>;
+      )}
+      <HealthTable label="Company Sources" rows={companyRows(companySources)}
+        empty={emptyCompanySources}/>
+      <CompanyHealthTable sources={companySources} empty={emptyCompanyHealth}/>
+      {showPagination && companyPagination && (
+        <div className="sources-pagination" role="region" aria-label="Source health company pagination">
+          {pageError && (
+            <ErrorState
+              title="Could not load company sources page"
+              problem={pageError}
+              recovery="Retry loading this page or switch pages."
+              action={companyPagination.canRetryPage && companyPagination.onRetryPage ? (
+                <Button type="button" size="small" disabled={controlsDisabled} onClick={companyPagination.onRetryPage}>
+                  {companyPagination.retryPageLabel || 'Retry page'}
+                </Button>
+              ) : undefined}
+            />
+          )}
+          {loading && <><SkeletonRows count={2} /><p className="muted" role="status" aria-live="polite">Loading company sources page…</p></>}
+          <div className="sources-pagination-bar">
+            {pageNumber > 1 && companyPagination.onPreviousPage && (
+              <Button type="button" size="small" disabled={controlsDisabled} onClick={companyPagination.onPreviousPage}>Previous</Button>
+            )}
+            <p className="num" role="status" aria-live="polite">
+              Page {pageNumber} · showing {companySources.length}{typeof totalCount === 'number' ? ` of ${totalCount}` : ''} sources
+            </p>
+            {!pageError && companyPagination.canRetryPage && companyPagination.onRetryPage && (
+              <Button type="button" size="small" disabled={controlsDisabled} onClick={companyPagination.onRetryPage}>
+                {companyPagination.retryPageLabel || 'Retry page'}
+              </Button>
+            )}
+            {hasMore && companyPagination.onNextPage && (
+              <Button type="button" size="small" disabled={controlsDisabled} onClick={companyPagination.onNextPage}>
+                {loading ? 'Loading…' : 'Next'}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+      <details className="sources-inline-details sources-health-methodology">
+        <summary>How health metrics are measured</summary>
+        <p className="muted">Global Jobs Seen is the configured collector counter; company Jobs Seen
+          shows currently discovered jobs only. For Global Sources, New Jobs, Duplicates, and Duration come from the
+          latest qualifying observed global batch: New Jobs means newly persisted source posting identities,
+          Duplicates means exact same-batch repeats, and Duration measures observed collection and ingestion time
+          through the snapshot. Partial batches include their rejected count; these are
+          not profile match totals or full-feed totals. For Company Sources, New Jobs, Duplicates, and Duration
+          cover the last successful monitored refresh and import in observed batch scope only; these are not
+          profile match totals or full-feed totals, and unpreserved parser repeats or missing history stay unknown.
+          Failed or unqualified runs preserve the prior evidence.</p>
+      </details>
+    </div>
+  </LedgerSection>;
 }

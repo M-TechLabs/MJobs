@@ -170,6 +170,7 @@ class CompanySourceBrowserTests(unittest.TestCase):
                     expect(card).to_be_visible()
                     self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'), 390)
                     graph = page.get_by_role('region', name='Source relationship graph')
+                    graph.locator('.source-relationship-graph > summary').click()
                     graph_map = graph.get_by_role('region', name='Relationship map')
                     self.assertGreater(graph_map.evaluate('(element) => element.scrollWidth'),
                                        graph_map.evaluate('(element) => element.clientWidth'))

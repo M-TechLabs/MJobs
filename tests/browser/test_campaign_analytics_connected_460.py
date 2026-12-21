@@ -193,7 +193,7 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                         page.get_by_role("button", name="Sources", exact=True).click()
                         expect(page.get_by_role("heading", name="Scheduled search profiles",
                                                 exact=True)).to_be_visible()
-                        mount = page.locator("section.panel").filter(
+                        mount = page.locator("section.ledger-section").filter(
                             has=page.get_by_role("heading", name="Scheduled search profiles", exact=True))
                         region = mount.get_by_role("region", name="Campaign analytics")
                         expect(region).to_be_visible()

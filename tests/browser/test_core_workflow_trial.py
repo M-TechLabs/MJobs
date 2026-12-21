@@ -192,6 +192,7 @@ class CoreWorkflowTrialBrowserTests(unittest.TestCase):
                     # Persist an explicit search filter in the UI without
                     # triggering external source collection.
                     navigate("Sources")
+                    page.get_by_text("Request limits and schedule jitter", exact=True).click()
                     expect(page.get_by_text(
                         "Source policies and provider cooldowns apply to every collection",
                         exact=False)).to_be_visible()
@@ -207,6 +208,7 @@ class CoreWorkflowTrialBrowserTests(unittest.TestCase):
                     # board is created, so reload through the normal UI readback.
                     page.reload(wait_until="domcontentloaded")
                     navigate("Sources")
+                    page.get_by_text("Cadence and capabilities", exact=True).click()
                     expect(page.get_by_text("concurrency 2", exact=False)).to_be_visible()
                     search_form = page.locator("form").filter(
                         has=page.get_by_label("Search name", exact=True))
