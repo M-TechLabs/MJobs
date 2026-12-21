@@ -23,6 +23,7 @@ LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
 
 # Only the complete reviewed manual smoke workflow may use the pilot runner.
 # A workflow edit needs a fresh review, including a replacement of this pin.
+PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
 LOCAL_RUNNER_PILOT_FILE = 'local-runner-pilot.yml'
 LOCAL_RUNNER_PILOT_SHA256 = '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd'
 
@@ -96,11 +97,8 @@ def check_workflows(root: Path) -> list[str]:
         if doc.get('permissions') != {'contents': 'read'} and not exact_pilot:
             errors.append(f'{path.name}: default token permissions must be contents: read')
         for name, job in doc.get('jobs', {}).items():
-            if 'uses' in job:
-                continue
-            runner = job.get('runs-on', '')
-            uses_runner_group = isinstance(runner, dict) and 'group' in runner
-            if (uses_runner_group or 'self-hosted' in str(runner).casefold()) and not exact_pilot:
+            runner = job.get('runs-on')
+            if not exact_pilot and (not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
             if not str(job.get('timeout-minutes', '')).isdigit():
                 errors.append(f'{path.name}/{name}: explicit timeout required')
