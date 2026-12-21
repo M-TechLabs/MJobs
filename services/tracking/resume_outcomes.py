@@ -32,7 +32,10 @@ def _utc(value: str) -> str:
         raise ValueError("Observation time must be an ISO UTC timestamp") from error
     if parsed.tzinfo is None or parsed.utcoffset() != timedelta(0):
         raise ValueError("Observation time must be UTC")
-    return parsed.isoformat()
+    # These timestamps are compared lexically by SQLite as ISO text. A fixed
+    # precision and UTC offset make equivalent UTC spellings sort identically
+    # and keep inclusive microsecond window bounds reliable.
+    return parsed.isoformat(timespec="microseconds")
 
 
 def _request(value: str) -> str:

@@ -165,6 +165,29 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
         summary = analyze_resume_outcomes(self.store, "fixture")
         self.assertEqual(summary["versions"][0]["counts"]["interview"], 1)
 
+    def test_utc_spellings_are_canonical_at_inclusive_microsecond_window_edges(self):
+        binding = report_submitted_resume_version(
+            self.store, "fixture", self.application_id, self.resume_document()["id"],
+            "2026-11-01T10:00:00Z", "binding-utc-z",
+        )
+        self.assertEqual(binding["reported_at"], "2026-11-01T10:00:00.000000+00:00")
+        event = record_observed_outcome(
+            self.store, "fixture", self.application_id, "RESPONSE",
+            "2026-11-02T10:00:00.000001Z", "response-utc-z",
+        )
+        self.assertEqual(event["observed_at"], "2026-11-02T10:00:00.000001+00:00")
+
+        exact = analyze_resume_outcomes(
+            self.store, "fixture", "2026-11-01T10:00:00Z",
+            "2026-11-02T10:00:00.000001Z",
+        )
+        self.assertEqual(exact["sample_size"], 1)
+        self.assertEqual(exact["totals"]["counts"]["response"], 1)
+        before = analyze_resume_outcomes(
+            self.store, "fixture", until="2026-11-02T10:00:00Z",
+        )
+        self.assertEqual(before["totals"]["counts"]["response"], 0)
+
     def test_foreign_profile_and_nonresume_document_cannot_be_bound_or_read(self):
         with self.store.engine.connect() as connection:
             cover_letter = connection.execute(select(m.documents).where(
