@@ -1,26 +1,26 @@
 {
   "schema_version": 1,
-  "recorded_at_utc": "2026-12-20T16:49:27Z",
+  "recorded_at_utc": "2026-12-21T20:39:50.043706Z",
   "requirement_id": "MJ-REQ-299",
   "issue": 300,
   "result": "PASS",
   "source_pr": 1859,
   "tested": {
-    "revision": "97ef4773968389208bcc480fd485a04a343c515e",
-    "tree": "8c806688737ce70e898107be5e3377e50b5f70c0",
-    "merged_main": "074e923bc0614d5209026dfb816bc8b8e54b15e5",
+    "revision": "13fca0e1210561fb3e21f6d1124959323f643967",
+    "tree": "70951cde2ca09350fa71dc83f4d013f06e04e363",
+    "merged_main": "e39331a111b43dd5dcf5d53ba44c9c5d1a62364e",
     "runs": [
       {
-        "kind": "local synthetic product and employer-continuity integration",
+        "kind": "local synthetic product, monitoring, recovery, classification, and profile-policy suites",
         "result": "PASS",
-        "tests": 25,
-        "subtests": 9,
-        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/integration/test_product_outcome_sustain_300.py tests/integration/test_fixture_company_monitoring.py tests/integration/test_fixture_monitoring_worker_recovery.py tests/integration/test_scheduled_fixture_discover_156.py -q",
+        "tests": 260,
+        "subtests": 55,
+        "skipped": 3,
+        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/unit/test_acceptance_integrity.py tests/unit/test_reconcile_planning.py tests/unit/test_catalogue.py tests/integration/test_product_outcome_sustain_300.py tests/integration/test_fixture_company_monitoring.py tests/integration/test_fixture_monitoring_worker_recovery.py tests/integration/test_scheduled_fixture_discover_156.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_routes.py tests/unit/test_campaign_configuration.py tests/unit/test_sensitive_answer_policy.py -q",
         "observations": [
-          "Resume facts remain unverified until reviewed; approved facts and search profile persist.",
-          "Synthetic discovery enrolls the fixture employer, keeps employer-only openings, deduplicates postings, and produces explainable matches and truthful documents.",
-          "Application preparation and dry run are idempotent; external submission remains disabled.",
-          "After SQLite and API reopen, a scheduler tick queues the persisted employer watch and the local worker completes its mock refresh; monitoring returns HEALTHY with a future next_due."
+          "Synthetic discovery, employer enrollment, deduplication, matching, truthful documents, and review-only application preparation pass.",
+          "After SQLite/API reopen, the persisted employer watch is scheduled and locally refreshed; repeat scheduler tick does not enqueue a duplicate operation.",
+          "The scheduled operation is bound to the loopback fixture origin and FIXTURE fetch mode; external submission remains disabled."
         ]
       },
       {
@@ -30,33 +30,25 @@
         "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/browser/test_first_run_wizard.py -q -rs"
       },
       {
-        "kind": "web production build",
+        "kind": "web lint and production build",
         "result": "PASS",
-        "command": "npm --prefix apps/web run build",
-        "setup": "npm --prefix apps/web ci installed the locked local dependencies after an initial build attempt reported missing tsc.",
-        "note": "TypeScript and Vite build passed; Vite emitted its existing large-chunk advisory."
+        "command": "npm --prefix apps/web run lint; npm --prefix apps/web run build",
+        "note": "Shared preinstalled H:\\DEV\\MJobs\\apps\\web\\node_modules used through a local junction; no packages installed. Vite emitted its existing large-chunk advisory."
       },
       {
         "kind": "guarded disposable Docker Compose mock E2E",
         "result": "PASS",
-        "timestamp_utc": "2026-12-20T16:47:15Z",
-        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.dev_fixture_guard run --build --ttl-minutes 60 --port 18741 -- H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m cli.mock_e2e --api http://127.0.0.1:18741 --evidence outputs/mock-ephemeral-mjreq299.json",
+        "timestamp_utc": "2026-12-21T20:38:08.138742Z",
+        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.dev_fixture_guard run --build --ttl-minutes 60 --port 18741 -- H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m cli.mock_e2e --api http://127.0.0.1:18741 --evidence outputs/mock-ephemeral-mjreq299-refresh-20261221.json",
         "observations": [
-          "Disposable PostgreSQL, Redis, RQ worker, API and mock ATS reached synthetic confirmation.",
-          "External submission flag was false; the single confirmation was against the local mock ATS.",
-          "The fixture guard verified project-scoped cleanup."
+          "PostgreSQL, Redis, RQ worker, API, and mock ATS reached synthetic confirmation.",
+          "external_submission_enabled was false; the guarded fixture was disposed and cleanup verified."
         ]
-      },
-      {
-        "kind": "merged-main owned-adapter regression unit tests",
-        "result": "PASS",
-        "tests": 46,
-        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/unit/test_application_adapter_contract_matrix_225.py -q"
       }
     ],
     "source_sha256": {
-      "tests/integration/test_product_outcome_sustain_300.py": "262905370C7DF604596DB3219C4F8143F73AB37D4F141F167A21897FAFF03B6A",
-      "tests/browser/test_first_run_wizard.py": "7CFFD085FBD645434F3A61789071D2033C6CD992C0F59FD20E16332D1BA3AD47"
+      "tests/integration/test_product_outcome_sustain_300.py": "19EDE5BA40672B2B213048B8ED3756CF934A7FAAE69AF829473C0015CD2EB079",
+      "tests/browser/test_first_run_wizard.py": "D8D331C230DFDECEF0D1C94B83C506366FCD652C9A30D7E881FB7AA958509661"
     }
   },
   "criteria": {
@@ -69,5 +61,6 @@
     ],
     "submission_safety": "No real application was submitted; the local mock confirmation is synthetic and the external submission flag remained false."
   },
-  "scope": "Local synthetic acceptance only. Hosted CI and independent review are not included. Live-only verification remains in H:\\DEV\\MJobs-campaign\\verification.md, maintained by the coordinator, and is not a 1.0 blocker under the current Definition of Done."
+  "scope": "Local synthetic acceptance only under docs/spec/areas/delivery_control.md#293. Hosted CI and independent review are separate exact-head gates. Live production deployment, continuous operation, official-domain, HAR, authenticated Cloudflare Access, production observations, and live-provider checks remain coordinator-owned NOT_RUN items.",
+  "acceptance_basis": "docs/spec/areas/delivery_control.md#293 defines the controlled end-to-end Definition of Done. This record establishes the locally testable synthetic scope only; it does not claim installed production, real-provider, HAR, or authenticated Access acceptance."
 }

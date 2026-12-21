@@ -3983,7 +3983,7 @@
       "evidence": [
         "docs/evidence/2026-12-20-mj-req-299-local-acceptance.json"
       ],
-      "note": "Local 1.0 acceptance passes under the 2026-12-20 DoD with synthetic fixtures. Installed deployment, continuous-operation, official-domain, HAR, Cloudflare Access, production, and live-provider observations remain coordinator-tracked verification items, not local blockers.",
+      "note": "Local synthetic acceptance passes the controlled end-to-end Finish Line 1.0 DoD in docs/spec/areas/delivery_control.md section 293. Installed production deployment, continuous-operation observation, official-domain, HAR, Cloudflare Access, production, and live-provider checks remain coordinator-tracked and are not claimed by this local PASS.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
