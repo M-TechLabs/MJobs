@@ -220,6 +220,17 @@ class PublicCITests(unittest.TestCase):
         self.assertIn('group-only.yaml/smoke: public CI must not use a personal runner',
                       check_workflows(self.root))
 
+    def test_self_hosted_runner_labels_are_case_insensitive(self):
+        folder = self.root / '.github/workflows'
+        folder.mkdir(parents=True)
+        (folder / 'runner-label.yml').write_text(
+            'on: workflow_dispatch\npermissions: {contents: read}\njobs:\n'
+            '  smoke:\n    runs-on: [Self-Hosted, linux, x64]\n    timeout-minutes: 5\n'
+            '    steps:\n      - run: true\n', encoding='utf-8',
+        )
+        self.assertIn('runner-label.yml/smoke: public CI must not use a personal runner',
+                      check_workflows(self.root))
+
     def test_workflow_run_cannot_load_pull_request_code_or_artifacts(self):
         folder = self.root / '.github/workflows'
         folder.mkdir(parents=True)

@@ -100,7 +100,7 @@ def check_workflows(root: Path) -> list[str]:
                 continue
             runner = job.get('runs-on', '')
             uses_runner_group = isinstance(runner, dict) and 'group' in runner
-            if (uses_runner_group or 'self-hosted' in str(runner)) and not exact_pilot:
+            if (uses_runner_group or 'self-hosted' in str(runner).casefold()) and not exact_pilot:
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
             if not str(job.get('timeout-minutes', '')).isdigit():
                 errors.append(f'{path.name}/{name}: explicit timeout required')
