@@ -1414,7 +1414,8 @@ def refresh_company_source(store, operation, check=None):
         imported = True
         try:  # Advisory ranking must never fail a completed collection.
             from services.company_discovery.source_priority import recompute_source_priorities
-            recompute_source_priorities(store, profiles[0], source_ids=[source_id])
+            for profile_id in profiles:
+                recompute_source_priorities(store, profile_id, source_ids=[source_id])
         except Exception:
             pass
     except Exception as failure:

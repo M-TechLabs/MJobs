@@ -29,10 +29,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import math
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity, upsert
 from services.matching.engine import CATEGORY_THRESHOLDS
 
 AUTO_CLASSES = ("HIGH", "NORMAL", "LOW", "DORMANT")
@@ -197,7 +197,7 @@ def gather_source_signals(connection, tracking, profile_id, profile_version, sou
 
 
 def recompute_source_priorities(store: Store, profile_id: str, *, source_ids=None, at=None) -> list[dict]:
-    """Re-evaluate eligible sources for one profile and persist changed classes.
+    """Re-evaluate eligible sources for one profile and persist its classes.
 
     Returns one record per evaluated source. ``USER_PINNED`` and user-watched
     sources are skipped; pre-existing source controls are otherwise untouched.
@@ -218,20 +218,36 @@ def recompute_source_priorities(store: Store, profile_id: str, *, source_ids=Non
         if source_ids is not None:
             query = query.where(m.company_sources.c.id.in_(list(source_ids)))
         rows = [dict(row) for row in connection.execute(query).mappings()]
+        previous_priorities = {row["company_source_id"]: row["priority"] for row in connection.execute(
+            select(m.company_source_profile_priorities.c.company_source_id,
+                   m.company_source_profile_priorities.c.priority).where(
+                m.company_source_profile_priorities.c.profile_id == profile_id,
+                m.company_source_profile_priorities.c.company_source_id.in_([row["id"] for row in rows]),
+            )).mappings()} if rows else {}
         signals = gather_source_signals(
             connection, lambda ids: list_application_tracking(store, profile_id, ids),
             profile_id, profile["version"], rows, at=at)
         for row in rows:
             verdict = evaluate_source_priority(signals[row["id"]], at=at)
-            previous = row["priority"]
+            previous = previous_priorities.get(row["id"], "NORMAL")
             changed = verdict["priority"] != previous
-            if changed:
-                # Re-check under the write lock so a concurrent pin always wins.
-                updated = connection.execute(update(m.company_sources).where(
-                    m.company_sources.c.id == row["id"], m.company_sources.c.priority == previous,
-                    m.company_sources.c.priority != "USER_PINNED",
-                ).values(priority=verdict["priority"]))
-                changed = updated.rowcount != 0
+            # The global control can change while signals are being gathered.
+            # Recheck it before writing profile-derived state so a new pin or
+            # watch always wins.
+            live = connection.execute(select(m.company_sources.c.priority, m.company_sources.c.origin).where(
+                m.company_sources.c.id == row["id"])).one_or_none()
+            if live is None or live.priority == "USER_PINNED" or live.origin != "AUTO_DISCOVERED":
+                continue
+            upsert(connection, m.company_source_profile_priorities, {
+                "id": identity("company-source-profile-priority", profile_id, row["id"]),
+                "profile_id": profile_id,
+                "company_source_id": row["id"],
+                "priority": verdict["priority"],
+                "score": verdict["score"],
+                "reason": verdict["reason"],
+                "evidence": verdict["evidence"],
+                "evaluated_at": at.isoformat(),
+            }, replace=True)
             if changed:
                 store._audit(connection, row["id"], "COMPANY_SOURCE_PRIORITY_EVALUATED", {
                     "company_source_id": row["id"], "profile_id": profile_id, "previous": previous,
@@ -239,6 +255,19 @@ def recompute_source_priorities(store: Store, profile_id: str, *, source_ids=Non
                     "score": verdict["score"], "evidence": verdict["evidence"],
                     "evaluated_at": at.isoformat()})
             results.append({"source_id": row["id"], "previous": previous,
-                            "priority": verdict["priority"] if changed else previous,
+                            "priority": verdict["priority"],
                             "changed": changed, "reason": verdict["reason"], "score": verdict["score"]})
     return results
+
+
+def recompute_company_source_priorities(store: Store, profile_id: str, company_id: str, *, at=None) -> list[dict]:
+    """Recompute the automatic source rows for one profile and company."""
+    with store.engine.connect() as connection:
+        source_ids = list(connection.execute(select(m.company_sources.c.id).where(
+            m.company_sources.c.company_id == company_id,
+            m.company_sources.c.origin == "AUTO_DISCOVERED",
+            m.company_sources.c.discovered_automatically.is_(True),
+        ).order_by(m.company_sources.c.id)).scalars())
+    if not source_ids:
+        return []
+    return recompute_source_priorities(store, profile_id, source_ids=source_ids, at=at)

@@ -249,6 +249,18 @@ def set_application_pipeline_status(store, profile_id: str, application_id: str,
     _append_event(store, profile_id, application_id, request_id,
                   "APPLICATION_PIPELINE_STATUS",
                   {"status": status, "attribution": ATTRIBUTION})
+    try:
+        with store.engine.connect() as connection:
+            company_id = connection.execute(select(m.jobs.c.company_id).select_from(
+                m.applications.join(m.jobs, m.jobs.c.id == m.applications.c.job_id)
+            ).where(m.applications.c.id == application_id,
+                    m.applications.c.profile_id == profile_id)).scalar_one_or_none()
+        if company_id is not None:
+            from services.company_discovery.source_priority import recompute_company_source_priorities
+            recompute_company_source_priorities(store, profile_id, company_id)
+    except Exception:
+        # Source priority is derived state and cannot invalidate tracker writes.
+        pass
     return read_application_tracking(store, profile_id, application_id)
 
 

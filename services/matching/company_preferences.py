@@ -193,6 +193,13 @@ def set_company_preference(store, profile_id: str, company_id: str,
                 'reason': 'POLICY_OR_SOURCE_NOT_ELIGIBLE' if discovery_id is None else None}
             connection.execute(m.audit.update().where(m.audit.c.id == event_id).values(payload=stored))
         discovery = _discovery_readback(connection, stored)
+    # Ranking is advisory: a committed preference must remain successful even
+    # if the derived source-priority refresh is temporarily unavailable.
+    try:
+        from services.company_discovery.source_priority import recompute_company_source_priorities
+        recompute_company_source_priorities(store, profile_id, company_id)
+    except Exception:
+        pass
     return {
         "profile_id": profile_id,
         "company_id": company_id,

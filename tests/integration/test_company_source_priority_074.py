@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store, upsert
+from packages.persistence.store import Store, identity, upsert
 from services.company_discovery import sources
 from services.company_discovery.source_priority import recompute_source_priorities, RELEVANT_MATCH_MINIMUM
 from services.matching.company_preferences import set_company_preference
@@ -58,7 +58,8 @@ class SourcePriorityRecomputeTests(unittest.TestCase):
                     'profile_version': self.version, 'score': score, 'missing': [], 'components': {}})
 
     def priority(self, source):
-        return {row['id']: row['priority'] for row in sources.list_company_job_sources(self.store)}[source['id']]
+        return {row['id']: row['priority'] for row in sources.list_company_source_view(
+            self.store, 'fixture')}[source['id']]
 
     def run_priority(self, **kw):
         return recompute_source_priorities(self.store, 'fixture', at=AT, **kw)
@@ -70,6 +71,7 @@ class SourcePriorityRecomputeTests(unittest.TestCase):
         result = self.run_priority()
         self.assertEqual((result[0]['previous'], result[0]['priority'], result[0]['changed']), ('NORMAL', 'HIGH', True))
         self.assertEqual(self.priority(src), 'HIGH')
+        self.assertEqual({row['id']: row['priority'] for row in sources.list_company_job_sources(self.store)}[src['id']], 'NORMAL')
         with self.store.engine.connect() as c:
             event = c.execute(select(m.audit.c.payload).where(
                 m.audit.c.entity_id == src['id'],
@@ -88,8 +90,11 @@ class SourcePriorityRecomputeTests(unittest.TestCase):
         for index in range(5):
             self.job(src, f'new{index}', seen='2026-12-17T00:00:00Z')
         with self.store.engine.begin() as c:
-            c.execute(update(m.company_sources).where(
-                m.company_sources.c.id == src['id']).values(priority='LOW'))
+            upsert(c, m.company_source_profile_priorities, {
+                'id': identity('company-source-profile-priority', 'fixture', src['id']),
+                'profile_id': 'fixture', 'company_source_id': src['id'], 'priority': 'LOW',
+                'score': 1, 'reason': 'SCORE_LOW', 'evidence': {}, 'evaluated_at': AT.isoformat(),
+            })
             self.store._audit(c, src['id'], 'COMPANY_SOURCE_REFRESHED', {
                 'company_source_id': src['id'], 'new_postings': 5,
             })
@@ -143,9 +148,9 @@ class SourcePriorityRecomputeTests(unittest.TestCase):
         src = self.source()
         self.job(src, 'one')
         set_company_preference(self.store, 'fixture', 'acme', 'PREFERRED', 'r1')
-        self.assertEqual(self.run_priority()[0]['priority'], 'HIGH')
+        self.assertEqual(self.priority(src), 'HIGH')
         set_company_preference(self.store, 'fixture', 'acme', 'BLACKLISTED', 'r2')
-        self.assertEqual(self.run_priority()[0]['priority'], 'DORMANT')
+        self.assertEqual(self.priority(src), 'DORMANT')
         set_company_preference(self.store, 'fixture', 'acme', 'NEUTRAL', 'r3')
         with self.store.engine.begin() as c:
             upsert(c, m.routes, {'id': 'rt', 'job_id': 'one', 'company_id': 'acme', 'provider': 'rss',
@@ -157,9 +162,11 @@ class SourcePriorityRecomputeTests(unittest.TestCase):
         before = self.run_priority()[0]
         self.assertEqual(before['priority'], 'LOW')
         set_application_pipeline_status(self.store, 'fixture', 'app', 'OFFER', 'o1')
+        self.assertEqual(self.priority(src), 'NORMAL')
         after = self.run_priority()[0]
         self.assertGreater(after['score'], before['score'])
         self.assertEqual(after['priority'], 'NORMAL')
+        self.assertEqual(self.priority(src), 'NORMAL')
 
     def test_recompute_endpoint_and_view_contract_preserved(self):
         src = self.source()
@@ -174,6 +181,17 @@ class SourcePriorityRecomputeTests(unittest.TestCase):
                                          json={'profile_id': 'missing'}).status_code, 404)
             row = client.get('/company-sources/view?profile_id=fixture').json()['company_sources'][0]
             self.assertEqual(row['priority'], 'HIGH')
+            response = client.put('/profiles/fixture/company-preferences/acme',
+                                  json={'status': 'BLACKLISTED', 'request_id': 'api-blacklist'})
+            self.assertEqual(response.status_code, 200, response.text)
+            row = client.get('/company-sources/view?profile_id=fixture').json()['company_sources'][0]
+            self.assertEqual(row['priority'], 'DORMANT')
+        reopened = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
+        try:
+            row = {r['id']: r for r in sources.list_company_source_view(reopened, 'fixture')}[src['id']]
+            self.assertEqual(row['priority'], 'DORMANT')
+        finally:
+            reopened.engine.dispose()
 
     def test_relevance_threshold_boundary(self):
         src = self.source()

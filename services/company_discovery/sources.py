@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import datetime
 import math
 import re
 from urllib.parse import urlsplit, urlunsplit
@@ -879,6 +879,15 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
         if not rows:
             return {"company_sources": [], "total_count": 0 if total_count is None else total_count}
         ids = [row["id"] for row in rows]
+        profile_priorities = {}
+        if profile_id is not None:
+            profile_priorities = dict(c.execute(select(
+                m.company_source_profile_priorities.c.company_source_id,
+                m.company_source_profile_priorities.c.priority,
+            ).where(
+                m.company_source_profile_priorities.c.profile_id == profile_id,
+                m.company_source_profile_priorities.c.company_source_id.in_(ids),
+            )).all())
         rows_by_id = {row["id"]: row for row in rows}
         company_ids = {row["company_id"] for row in rows}
         profile_company_ids = None
@@ -1066,7 +1075,11 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
             "collection_strategy": row["collection_strategy"], "confidence": confidence if valid_confidence else None,
             "capabilities": company_source_capabilities(
                 row, collector_sources.get(row['collector_source_id'])).as_dict(),
-            "priority": row["priority"], "enabled": row["enabled"], "origin": row["origin"],
+            "priority": (
+                profile_priorities.get(row["id"], "NORMAL")
+                if profile_id is not None and row["origin"] == "AUTO_DISCOVERED"
+                and row["priority"] != "USER_PINNED" else row["priority"]
+            ), "enabled": row["enabled"], "origin": row["origin"],
             "discovered_automatically": row["discovered_automatically"],
             "status": "COMPANY_SOURCE_REVIEW_REQUIRED" if review else ("ENABLED" if row["enabled"] else "DISABLED"),
             "jobs_found": found.get(row["id"], 0), "relevant_jobs": relevant.get(row["id"], 0),
