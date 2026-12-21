@@ -238,8 +238,11 @@ def _connection(store_or_connection):
     return nullcontext(store_or_connection)
 
 
-def approved_company_context_for_job(store_or_connection, job_id, company_id):
-    """Return the newest approved context for the one exact job-feed source."""
+def approved_company_context_for_job(store_or_connection, job_id, company_id,
+                                    profile_id=None, *, store=None):
+    """Return reviewed context for the exact job-feed source and profile."""
+    if isinstance(store_or_connection, Store):
+        store = store_or_connection
     with _connection(store_or_connection) as connection:
         posting_sources = set(connection.execute(select(m.postings.c.source).where(
             m.postings.c.job_id == job_id,
@@ -254,18 +257,32 @@ def approved_company_context_for_job(store_or_connection, job_id, company_id):
             m.company_sources.c.company_id == company_id)).mappings().one_or_none()
         if source is None:
             return None
+        generated = None
+        if profile_id and store is not None:
+            from services.company_discovery.company_context_refresh import (
+                approved_generated_company_context,
+            )
+            generated = approved_generated_company_context(
+                store, source_id, profile_id, connection=connection,
+            )
         row = connection.execute(select(m.company_contexts).where(
             m.company_contexts.c.company_source_id == source_id).order_by(
                 m.company_contexts.c.version.desc()).limit(1)).mappings().one_or_none()
-        if (row is None or not row["user_reviewed"] or not row["user_approved"]
+        user_context = None
+        if (row is not None and (not row["user_reviewed"] or not row["user_approved"]
                 or row["identity_status"] != "VERIFIED" or row["content_origin"] != "USER_PROVIDED"
                 or row["content_status"] != "UNVERIFIED"
-                or hashlib.sha256(row["content"].encode("utf-8")).hexdigest() != row["content_sha256"]):
-            return None
-        proof = _identity_for_source_url(connection, source_id, row["source_url"], company_id)
-        if (proof is None or row["company_id"] != company_id
-                or row["verified_domain"] != proof["verified_domain"]
-                or row["source_identity_method"] != proof["source_identity_method"]
-                or row["source_host"] != proof["source_host"]):
-            return None
-        return _public(row)
+                or hashlib.sha256(row["content"].encode("utf-8")).hexdigest() != row["content_sha256"])):
+            row = None
+        if row is not None:
+            proof = _identity_for_source_url(connection, source_id, row["source_url"], company_id)
+            if (proof is not None and row["company_id"] == company_id
+                    and row["verified_domain"] == proof["verified_domain"]
+                    and row["source_identity_method"] == proof["source_identity_method"]
+                    and row["source_host"] == proof["source_host"]):
+                user_context = _public(row)
+        if generated is not None and user_context is not None:
+            generated_at = generated.get("reviewed_at") or ""
+            user_at = user_context.get("reviewed_at") or ""
+            return user_context if user_at >= generated_at else generated
+        return generated if generated is not None else user_context

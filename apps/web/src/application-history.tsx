@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { APPLICATION_PIPELINE_STATUSES } from './application-pipeline-status-filter';
+import { Button, EmptyState, ErrorState, PageHeader, RecordCell, RecordHeader, RecordRow, RecordTable, SkeletonRows, StatusChip } from './ui/components';
 
 export type ApplicationHistoryRow = {
   id:string;
@@ -104,14 +105,28 @@ type ViewProps={
   onOpenApplication:(id:string,row:ApplicationHistoryRow)=>void;
 };
 
+function stageChipVariant(key:string):'current'|'attribute' {
+  if(key==='INTERVIEW'||key==='OFFER')return 'current';
+  return 'attribute';
+}
+
 export function ApplicationHistoryView({profileId,page,pageNumber,loading,error,onRefresh,onNext,onPrevious,onRetry,
   onOpenApplication}:ViewProps) {
-  if(!profileId)return <section className="panel" aria-label="Application history">
-    <h2>Application history</h2><p>Select a profile to browse its logged applications.</p></section>;
-  if(loading&&!page)return <section className="panel" aria-label="Application history" aria-busy="true">
-    <h2>Application history</h2><p role="status">Loading application history…</p></section>;
-  if(error&&!page)return <section className="panel" aria-label="Application history">
-    <h2>Application history</h2><p role="alert">{error}</p>{onRetry&&<button type="button" onClick={onRetry}>Retry history</button>}</section>;
+  if(!profileId)return <section className="application-history" aria-label="Application history">
+    <PageHeader headingLevel={2} title="Application history" description="Logged applications scoped to the active profile."/>
+    <EmptyState title="Select a profile to browse history" reason="Select a profile to browse its logged applications."/>
+  </section>;
+  if(loading&&!page)return <section className="application-history" aria-label="Application history" aria-busy="true">
+    <PageHeader headingLevel={2} title="Application history" description="Loading logged applications for this profile."/>
+    <p className="pipeline-sr-only" role="status">Loading application history…</p>
+    <SkeletonRows count={3}/>
+  </section>;
+  if(error&&!page)return <section className="application-history" aria-label="Application history">
+    <PageHeader headingLevel={2} title="Application history"/>
+    <ErrorState title="Application history unavailable" problem={error}
+      recovery="Retry loading history for this profile."
+      action={onRetry?<Button variant="secondary" type="button" onClick={onRetry}>Retry history</Button>:undefined}/>
+  </section>;
   const rows=page?.applications||[];
   const untracked=rows.filter(application=>!application.pipeline_status);
   const groups=[
@@ -119,29 +134,62 @@ export function ApplicationHistoryView({profileId,page,pageNumber,loading,error,
     ...APPLICATION_PIPELINE_STATUSES.map(status=>({key:status,label:statusLabel(status),
       rows:rows.filter(application=>application.pipeline_status===status)})),
   ];
-  return <section className="panel application-history" aria-label="Application history" aria-busy={loading}>
-    <div className="toolbar"><div><h2>Application history</h2>
-      <p>{page?.total_count||0} logged applications for this profile. Stages below show only this page; “Applied” is your report and does not verify employer receipt.</p>
-      {page&&<p role="status" aria-live="polite">Page {pageNumber} · showing {rows.length} of {page.total_count} applications</p>}
-    </div><button type="button" disabled={loading} onClick={onRefresh}>Refresh history</button></div>
-    {error&&<p role="alert">{error}</p>}
-    {loading&&<p role="status" aria-live="polite">Loading application page…</p>}
-    {page&&rows.length===0?<p className="empty">No logged applications for this profile.</p>:page&&<div className="pipeline-columns">
-      {groups.filter(group=>group.rows.length>0).map(group=><section className="pipeline-column" key={group.key} aria-label={`${group.label} on this page`}>
-        <h3>{group.label} <span className="tag">{group.rows.length} on this page</span></h3>
-        {group.rows.map(application=><article className="job-card" key={application.id}>
-          <strong>{application.company}</strong><p>{application.title}</p>
-          <p className="muted">{application.state} · documents v{application.document_version}</p>
-          <button type="button" onClick={()=>onOpenApplication(application.id,application)}>
-            Open {application.company} — {application.title}
-          </button>
-        </article>)}
-      </section>)}
-    </div>}
-    <div className="toolbar" role="region" aria-label="Application history pagination">
-      <button type="button" disabled={loading||pageNumber<=1} onClick={onPrevious}>Previous applications</button>
-      <button type="button" disabled={loading||!page?.has_more||!page.next_cursor} onClick={onNext}>Next applications</button>
-      {page?.has_more&&<span className="muted">More applications are available.</span>}
+  const visibleGroups=groups.filter(group=>group.rows.length>0);
+  const totalCount=page?.total_count||0;
+  return <section className="ledger-section application-history" aria-label="Application history" aria-busy={loading}>
+    <div className="ledger-section-heading">
+      <div>
+        <h2>Application history</h2>
+        <p>{totalCount} logged applications for this profile. Stages below show only this page; “Applied” is your report and does not verify employer receipt.</p>
+        {page&&<p className="pipeline-history-meta num" role="status" aria-live="polite">Page {pageNumber} · showing {rows.length} of {page.total_count} applications</p>}
+      </div>
+      <div className="ledger-section-action">
+        <Button variant="secondary" size="small" type="button" disabled={loading} onClick={onRefresh}>Refresh history</Button>
+      </div>
+    </div>
+    {error&&<ErrorState title="Could not refresh history" problem={error}
+      recovery="Use Refresh history to load the latest logged applications."/>}
+    {loading&&<p className="pipeline-status-line" role="status" aria-live="polite">Loading application page…</p>}
+    {page&&rows.length===0
+      ?<EmptyState title="No logged applications yet" reason="No logged applications for this profile."/>
+      :page&&<div className="pipeline-history-groups">{visibleGroups.map(group=><section className="pipeline-history-group" key={group.key} aria-label={`${group.label} on this page`}>
+        <div className="pipeline-history-group-head">
+          <h3>{group.label}</h3>
+          <span className="pipeline-stage-count num">{group.rows.length} on this page</span>
+        </div>
+        <RecordTable label={`${group.label} applications`}>
+          <RecordHeader columns={['Company & role','Stage','Record state','Action']}/>
+          {group.rows.map(application=><RecordRow key={application.id} className="pipeline-history-row">
+            <RecordCell className="pipeline-history-cell-primary">
+              <div className="pipeline-history-identity">
+                <strong>{application.company}</strong>
+                <span>{application.title}</span>
+              </div>
+            </RecordCell>
+            <RecordCell className="pipeline-history-cell-stage">
+              <StatusChip variant={stageChipVariant(group.key)} icon={group.key==='INTERVIEW'||group.key==='OFFER'?'check':undefined}>
+                {group.label}
+              </StatusChip>
+            </RecordCell>
+            <RecordCell className="pipeline-history-cell-state">
+              <span className="pipeline-history-state num">{application.state} / documents v{application.document_version}</span>
+            </RecordCell>
+            <RecordCell className="pipeline-history-cell-action">
+              <Button variant="secondary" size="small" type="button"
+                aria-label={`Open application: ${application.company} — ${application.title}`}
+                onClick={()=>onOpenApplication(application.id,application)}>
+                Open application
+              </Button>
+            </RecordCell>
+          </RecordRow>)}
+        </RecordTable>
+      </section>)}</div>}
+    <div className="pipeline-pagination" role="region" aria-label="Application history pagination">
+      <div className="pipeline-pagination-buttons">
+        <Button variant="secondary" size="small" type="button" disabled={loading||pageNumber<=1} onClick={onPrevious}>Previous applications</Button>
+        <Button variant="secondary" size="small" type="button" disabled={loading||!page?.has_more||!page.next_cursor} onClick={onNext}>Next applications</Button>
+      </div>
+      {page?.has_more&&<span className="pipeline-history-more">More applications are available.</span>}
     </div>
   </section>;
 }

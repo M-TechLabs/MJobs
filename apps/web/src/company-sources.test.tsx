@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -123,5 +125,39 @@ describe('Companies/Sources view', () => {
     expect(html).toContain('Context text from the source');
     expect(html).toContain('Source URL');
     expect(html).toContain('Save user-provided context');
+  });
+
+  it('uses shared Career Ledger primitives for states, safety, and progressive disclosure', async () => {
+    const { CompanySources } = await modules['./company-sources.tsx']();
+    const emptyHtml = renderToStaticMarkup(<CompanySources rows={[]} busy={false} profileSelected={true} onSet={async()=>{}} />);
+    expect(emptyHtml).toContain('class="safety-callout"');
+    expect(emptyHtml).toContain('class="empty-state"');
+    expect(emptyHtml).toContain('Enrolled company sources');
+
+    const loadingHtml = renderToStaticMarkup(<CompanySources rows={[]} busy={false} loading={true} profileSelected={true} onSet={async()=>{}} />);
+    expect(loadingHtml).toContain('role="status"');
+    expect(loadingHtml).toContain('Loading records');
+
+    const errorHtml = renderToStaticMarkup(<CompanySources rows={[source]} busy={false} profileSelected={true} pageError="Gateway timeout" onSet={async()=>{}} />);
+    expect(errorHtml).toContain('class="error-state"');
+    expect(errorHtml).toContain('Could not load company sources page');
+    expect(errorHtml).toContain('Gateway timeout');
+
+    const populatedHtml = await render([source]);
+    expect(populatedHtml).toContain('class="status-chip status-chip-stale"');
+    expect(populatedHtml).toContain('Review required');
+    expect(populatedHtml).toContain('class="company-disclosure"');
+    expect(populatedHtml).toContain('aria-pressed="true"');
+  });
+
+  it('keeps company-sources.css strictly token-based with no raw hex colours or negated CSS functions', () => {
+    const css = readFileSync(fileURLToPath(new URL('./company-sources.css', import.meta.url)), 'utf8');
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(css).not.toContain('!important');
+    expect(css).not.toMatch(/[\s:]-(?:clamp|min|max|var)\(/);
+    expect(css).not.toMatch(/border-left\s*:/);
+    expect(css).toContain('var(--color-border)');
+    expect(css).toContain('var(--color-focus)');
+    expect(css).toContain('var(--color-link)');
   });
 });

@@ -6,6 +6,14 @@
   "suites": {
     "unit": [
       {
+        "reason": "native Windows Job accounting receipt",
+        "nodeids": [
+          "tests/unit/test_browser_driver_bounds_004.py::test_stalled_driver_initialization_reaps_owned_descendant[False]",
+          "tests/unit/test_browser_driver_bounds_004.py::test_stalled_driver_initialization_reaps_owned_descendant[True]",
+          "tests/unit/test_browser_driver_bounds_004.py::test_wedged_shutdown_kills_driver_and_browser_then_fresh_runtime_recovers"
+        ]
+      },
+      {
         "reason": "runs Set-MJobsUserStartup.ps1, whose handle operations are kernel32 P/Invoke (no kernel32 on non-Windows)",
         "nodeids": [
           "tests/unit/test_mjobs_user_startup_397.py::test_copied_marker_without_record_is_neither_adopted_nor_removed",

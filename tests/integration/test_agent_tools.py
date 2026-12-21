@@ -565,6 +565,67 @@ class AgentToolBoundaryTests(unittest.TestCase):
         self.assertEqual(trace["terminal"]["collection_result"]["tail_matches"], True)
         self.assertNotIn("job-2", json.dumps(trace))
 
+    def test_collection_validation_deadline_controls_durable_acceptance(self):
+        from services.agents import runtime as runtime_module
+        from services.agents.acceptance import CollectionContract, validate_collection_output
+
+        class Request(BaseModel):
+            model_config = ConfigDict(strict=True, extra="forbid")
+
+        class Response(BaseModel):
+            model_config = ConfigDict(strict=True, extra="forbid")
+            items: list[dict]
+            count: int
+
+        registry = ToolRegistry()
+        registry.register(AgentTool(
+            "collect_jobs", "Collect jobs", ToolClass.READ, Request, Response,
+            lambda args, context: {"items": [{"id": "private-fixture-tail"}], "count": 1}))
+        runtime = AgentRuntime(self.store, registry, profile_id="fixture", task="job_match")
+        for elapsed in (0.499, 0.5, 0.6):
+            for expected_count in (1, 2):
+                with self.subTest(elapsed=elapsed, expected_count=expected_count):
+                    clock = [10.0]
+
+                    def validate_then_advance(output, contract):
+                        validation = validate_collection_output(output, contract)
+                        clock[0] += elapsed
+                        return validation
+
+                    with patch.object(runtime_module.time, "monotonic", lambda: clock[0]), \
+                            patch.object(runtime_module, "validate_collection_output",
+                                         side_effect=validate_then_advance):
+                        result = runtime.run(
+                            [{"name": "collect_jobs", "arguments": {}}], max_duration_ms=500,
+                            collection_contract=CollectionContract(
+                                items_key="items", count_key="count", expected_count=expected_count,
+                                tail_key="id", expected_tail="private-fixture-tail"))
+
+                    expired = elapsed >= 0.5
+                    expected_state = ("LIMIT_REACHED" if expired else
+                                      "COMPLETED" if expected_count == 1 else "OUTPUT_UNVERIFIED")
+                    expected_reason = ("TIME_BUDGET_EXHAUSTED" if expired else
+                                       "SUCCESS_ARTIFACT_VERIFIED" if expected_count == 1 else
+                                       "COUNT_MISMATCH")
+                    self.assertEqual(result["state"], expected_state)
+                    self.assertEqual(result["stop_reason"], expected_reason)
+                    reopened = Store(self.url)
+                    try:
+                        trace = read_agent_trace(reopened, result["run_id"])
+                    finally:
+                        reopened.engine.dispose()
+                    terminal = trace["terminal"]
+                    self.assertEqual(terminal["state"], expected_state)
+                    self.assertEqual(terminal["stop_reason"], expected_reason)
+                    self.assertEqual(terminal["budget_consumed_ms"], round(elapsed * 1000))
+                    self.assertEqual(terminal["collection_result"], result["collection_result"])
+                    if expired:
+                        self.assertIsNone(result["collection_result"])
+                    else:
+                        self.assertEqual(result["collection_result"]["code"],
+                                         "OUTPUT_VALID" if expected_count == 1 else "COUNT_MISMATCH")
+                    self.assertNotIn("private-fixture-tail", json.dumps(trace))
+
     def test_invalid_cost_metadata_does_not_leave_an_unfinished_trace(self):
         before = self.store.count("audit_events")
         with self.assertRaisesRegex(ValueError, "cost metadata"):

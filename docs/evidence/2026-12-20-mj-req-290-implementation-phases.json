@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "issue": 291,
+  "requirement": "MJ-REQ-290",
+  "result": "PASS",
+  "recorded_at_utc": "2026-12-20T08:10:00Z",
+  "acceptance_basis": "Dylan's 2026-12-20 Definition of Done for the 1.0 finish line: everything locally buildable and testable (mocks, fixtures, contract tests, local Docker) is implemented and exercised on the exact tested revision; live-only observations are not a 1.0 blocker and are tracked outside this record. MJ-REQ-290 is a tracking checklist whose component capabilities are accepted by their own rows; this record accepts the phase checklist as a whole only on that basis.",
+  "tested_source_commit": "09e7f89e8468a90fb7c53dc1503ae345477e0e7f",
+  "tested_source_tree": "dd400027e8b92e694c33393ac99a38242bc36f1e",
+  "base_main_commit": "2d933329d70057c9fcc43e17e81668d6d2da4170",
+  "host_finding_fixed": {
+    "symptom": "python -m tools.dev.compose_smoke --yes exited 1 after compose up created the project's volumes, then ended MANUAL_REVIEW_REQUIRED (cleanup not proven: no labelled containers).",
+    "root_cause": "Docker daemon reported all predefined address pools fully subnetted (stale unused networks on the workstation), so Compose created volumes but failed creating networks before any container existed. The guard could only prove ownership through containers and so refused to remove the project's own volumes.",
+    "fix": "tools/dev_fixture_guard.cleanup_failed_start: allowed only for a freshly generated mjobs-fixture-<12 hex> project that has no containers; removes only strict-name, Compose-labelled volumes/networks of that exact project, created after this run began (5 s clock slack), not attached to any container, by exact name with no prune and no compose down. Any extra, foreign, older, unlabelled or attached resource refuses the whole cleanup. docker() adds the fixed label cause=docker-address-pools-exhausted without echoing stderr.",
+    "tests": "tests/unit/test_dev_fixture_guard.py::FailedStartCleanupTests (allow, deny, strict-name, foreign/unrelated resource, age, attachment, recovery-mode refusal, residual detection) and three tests in tests/unit/test_dev_compose_smoke.py; a mutation check removing the age and ownership checks made the new tests fail."
+  },
+  "workstation_remediation": "Under explicit coordinator authorization, only exact zero-container (including stopped) Compose networks of dead projects were removed by ID after verifying name, project label and zero attachments: 29 networks of mjobs-fixture-{5ada69fd9475,6a6deff88f6b,7a2d19b4c501,27b29ce84d1c,34cda779851e,44b019808142,0068d92da7c0,8670cab87a22,a71c293bb001,fd663cf129aa}; mjobs-migration-rehearsal-c707_{private,ui,source-egress}; mjobs-issue009-fixture-20261006_{private,ui,source-egress}. No volumes, containers or other networks were removed and nothing was pruned.",
+  "executed_checks": [
+    {"command": "python -m pytest -q tests/unit/test_dev_fixture_guard.py tests/unit/test_dev_compose_smoke.py tests/unit/test_dev_fixture_postgres_profile.py tests/unit/test_public_ci_tools.py tests/unit/test_fixture_startup_diagnostics_recovery.py", "result": "191 passed, 99 subtests passed"},
+    {"command": "python -m tools.dev.compose_smoke --yes (guarded disposable Compose project mjobs-fixture-dc1631ce81a1, port 13145, image built locally)", "result": "PASS in 54.3 s: 11-service stack built and healthy, migrations completed, python -m cli.mock_e2e completed mock-board discovery (the mock service served board, company and ATS pages), 2 canonical jobs, application preparation with document generation, mock ATS form fill/submit and verified confirmation MOCK-6d46a477a2d4947a with submission_count 1, idempotent retry, external_submission_enabled false; project disposed with no residual containers or volumes"},
+    {"command": "python -m tools.dev.compose_smoke --yes re-run on merge 9deab3e84 (origin/main f549d11ea merged; code files identical to 09e7f89e8)", "result": "PASS in 121.8 s on project mjobs-fixture-16f19cefc469: mock E2E confirmation MOCK-7b6bc44b391c51a4 submission_count 1; project disposed; 191 targeted unit tests passed again; catalogue, progress validate and dashboard check PASS"},
+    {"command": "python -m tools.dev_fixture_guard run --build -- <diagnostic>", "result": "second independent guarded run: mock_e2e rc 0, all 11 services Up/healthy, migrate Exited (0)"},
+    {"command": "npm --prefix apps/web ci && npm --prefix apps/web run build", "result": "build succeeded"},
+    {"command": "python -m pytest -q -x tests/unit (Windows host)", "result": "2892 passed, 6 skipped before stopping at tests/unit/test_backup_config_snapshot.py::BackupConfigurationSnapshotTests::test_backup_preserves_pinned_selection_but_excludes_all_named_and_legacy_cookies (FileExistsError creating a profile directory in a temp path; unrelated to this change, which touches only dev fixture tooling)"},
+    {"command": "bounded source audit over 843 tracked non-test Python/TypeScript files (phase W)", "result": "0 TODO/FIXME/XXX/HACK, 0 raise NotImplementedError, 0 bare except, 0 breakpoint/pdb/console.log/debugger, 0 hard-coded secret literals matching key/secret/password/token assignments; 26 'except Exception: pass' sites remain, concentrated in best-effort cleanup, diagnostics and fail-closed readiness probes (apps/api/runtime_routes.py, services/applications/debug_capture.py, services/discovery/sources/http_client.py and others) and were reviewed as not hiding a required result"},
+    {"command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.commit_provenance --commit HEAD", "result": "PASS"}
+  ],
+  "phase_coverage": {
+    "A": "safe baseline: repository, Git state, dependencies, Docker, tests and host resources inspected; the Docker address-pool exhaustion host finding was diagnosed and fixed safely; no external submission performed",
+    "B": "architecture: docs/spec/areas/delivery_control.md, docs/REPO_MAP.md and docs/decisions/0002-first-vertical-spine.md",
+    "C-S": "core platform, profile/import, job model, source and company discovery frameworks, dedupe, search UI, matching, AI, document generation, answer bank, application framework and ATS adapters, review/intervention, auto-apply rules, tracker and dashboard are implemented in the tree and accepted by their own requirement rows; the 2026-12-20 compose mock run and unit suite exercise them together on the tested revision",
+    "T": "mock end-to-end on the exact tested revision via the guarded Compose smoke above (mock aggregator and company/ATS pages, discovery, dedupe, application, confirmation); document generation is a traced step (GENERATE_DOCUMENTS) of the same chain, while deterministic scoring is covered by its own unit/integration tests rather than asserted by the mock script",
+    "V": "Docker image build, Compose startup, migrations (migrate Exited 0), health and worker checks (all workers healthy) and frontend build executed locally on the tested revision",
+    "W": "final audit above"
+  },
+  "live_only_not_blocking_under_definition_of_done": [
+    "Phase U: several-source live read-only public discovery sweep (the mock/fixture discovery path is exercised locally)",
+    "Installed-deployment, continuous-operation and production observations, hosted/Cloudflare Access checks, HAR captures and live provider credentials",
+    "Hosted CI result on the merge commit"
+  ],
+  "known_limitations": [
+    "The full tests/unit suite was not completed on this revision at record time; its first stop is a pre-existing Windows temp-path test unrelated to the changed files",
+    "The 26 swallowed-exception sites are recorded, not rewritten",
+    "Record authored by an AI worker; formal independent review is required before merge per the PR publication policy"
+  ],
+  "no_real_application_submitted": true
+}

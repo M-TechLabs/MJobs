@@ -2,6 +2,7 @@
 from urllib.parse import urljoin, urlsplit
 import os
 import threading
+import time
 from math import isfinite
 
 from bs4 import BeautifulSoup
@@ -32,6 +33,7 @@ from services.audit_history import record_job_discovered, record_match_scored
 
 MAX_MOCK_RESPONSE_BYTES = 2_000_000
 CANCELLATION_POLL_INTERVAL = 0.05
+MOCK_REQUEST_TIMEOUT = 10.0
 
 
 class MockClient:
@@ -49,18 +51,43 @@ class MockClient:
         self.origin = origin.rstrip("/")
         self.check = check or (lambda: None)
         self.allow_redirects = allow_redirects
+        self._request_state = threading.local()
         # Own connect/read sockets before a response exists so the worker check
         # also bounds DNS, pending connects, and response headers.
-        self.client = httpx.Client(transport=SourceTransport(self.check), timeout=10,
+        self.client = httpx.Client(transport=SourceTransport(self._transport_check), timeout=MOCK_REQUEST_TIMEOUT,
                                    follow_redirects=False, trust_env=False)
 
     def allowed(self, url):
         parsed = urlsplit(url)
         return (parsed.scheme, parsed.netloc) == (urlsplit(self.origin).scheme, urlsplit(self.origin).netloc) and not parsed.username and not parsed.password
 
+    def _transport_check(self):
+        check = getattr(self._request_state, "check", self.check)
+        check()
+
     def get(self, url):
+        # One budget covers DNS, headers, slow bodies and the whole redirect
+        # chain, including callers without a durable worker budget.
+        deadline = time.monotonic() + MOCK_REQUEST_TIMEOUT
+
+        def check():
+            self.check()  # Preserve an authoritative worker stop first.
+            if time.monotonic() >= deadline:
+                raise httpx.ReadTimeout("Fixture request deadline expired")
+
+        previous = getattr(self._request_state, "check", None)
+        self._request_state.check = check
+        try:
+            return self._get(url, check)
+        finally:
+            if previous is None:
+                del self._request_state.check
+            else:
+                self._request_state.check = previous
+
+    def _get(self, url, check):
         for _ in range(4):
-            self.check()
+            check()
             if not self.allowed(url):
                 raise ValueError("Untrusted external redirect blocked")
             stop_watcher = threading.Event()
@@ -68,20 +95,22 @@ class MockClient:
             active_response = []
 
             def interrupt_request():
+                # Wake owned sockets before response cleanup, which may be
+                # waiting for a read to finish.
+                try:
+                    self.client.close()
+                except Exception:
+                    pass
                 if active_response:
                     try:
                         active_response[0].close()
                     except Exception:
                         pass
-                try:
-                    self.client.close()
-                except Exception:
-                    pass
 
             def watch_cancellation():
                 while not stop_watcher.wait(CANCELLATION_POLL_INTERVAL):
                     try:
-                        self.check()
+                        check()
                     except BaseException as error:
                         cancellation_errors.append(error)
                         interrupt_request()
@@ -94,6 +123,7 @@ class MockClient:
             try:
                 with self.client.stream("GET", url) as response:
                     active_response.append(response)
+                    check()
                     if response.is_redirect:
                         if not self.allow_redirects:
                             raise ValueError("FIXTURE_DIRECT_ENDPOINT_REDIRECT_BLOCKED")
@@ -102,11 +132,11 @@ class MockClient:
                         response.raise_for_status()
                         content = bytearray()
                         for chunk in response.iter_bytes(chunk_size=65536):
-                            self.check()
+                            check()
                             content.extend(chunk)
                             if len(content) > MAX_MOCK_RESPONSE_BYTES:
                                 raise ValueError("Source response exceeds limit")
-                        self.check()
+                        check()
                         if cancellation_errors:
                             raise cancellation_errors[0]
                         result = httpx.Response(response.status_code, headers=response.headers,
@@ -121,7 +151,7 @@ class MockClient:
                     watcher.join(timeout=1)
             if cancellation_errors:
                 raise cancellation_errors[0]
-            self.check()
+            check()
             if redirect is not None:
                 url = redirect
                 continue

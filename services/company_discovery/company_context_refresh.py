@@ -651,10 +651,10 @@ def list_generated_company_contexts(store, company_source_id, *, profile_id):
         return [_display(connection, row) for row in rows]
 
 
-def approved_generated_company_context(store, company_source_id, profile_id):
+def approved_generated_company_context(store, company_source_id, profile_id, *, connection=None):
     """Return the newest approved generated revision that still passes fences."""
     source_id, profile_id = _require_scope(company_source_id, profile_id)
-    with store.engine.connect() as connection:
+    def select_approved(connection):
         rows = connection.execute(select(m.company_intelligence_revisions).where(
             m.company_intelligence_revisions.c.company_source_id == source_id,
             m.company_intelligence_revisions.c.profile_id == profile_id,
@@ -680,4 +680,7 @@ def approved_generated_company_context(store, company_source_id, profile_id):
                 return item
         finally:
             rows.close()
-    return None
+    if connection is not None:
+        return select_approved(connection)
+    with store.engine.connect() as owned_connection:
+        return select_approved(owned_connection)

@@ -103,6 +103,7 @@ class ThemeBrowserTests(unittest.TestCase):
                                         self.assert_readable_node(node)
                                 if tab == 'Sources':
                                     graph = page.get_by_role('region', name='Source relationship graph')
+                                    graph.locator('.source-relationship-graph > summary').click()
                                     expect(graph).to_contain_text('Synthetic Graph Employer')
                                     for node in graph.locator('svg text').all():
                                         self.assert_readable_node(node, foreground='fill')

@@ -1,5 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api } from './api';
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  Field,
+  LedgerSection,
+  RecordCell,
+  RecordHeader,
+  RecordRow,
+  RecordTable,
+  StatusChip,
+} from './ui/components';
 
 type AdvisorReportCompany = {
   company_id: string;
@@ -201,60 +213,136 @@ export function CompanyAdvisorReport({
     };
   }, [profileId]);
 
+  const startDateId = useId();
+  const endDateId = useId();
   const visibleReport = loadedProfile === profileId ? report : null;
   const visibleError = errorProfile === profileId ? error : '';
 
-  return <section className="company-advisor-report" aria-label="Company advisor report">
-    <h3>Company advisor report</h3>
-    <p className="muted">
-      Read-only summary of persisted applications and your reported pipeline milestones
-      for this active profile. Dates use inclusive UTC calendar days. Each application
-      appears at most once per status; counts are shown exactly as returned by the server.
-    </p>
-    <div className="toolbar">
-      <label>Start date (UTC, inclusive)
-        <input aria-label="Advisor report start date" type="date"
-          value={range.start} disabled={busy || loading}
-          onChange={event => setRange(current => ({
-            ...current, start: event.target.value,
-          }))}/>
-      </label>
-      <label>End date (UTC, inclusive)
-        <input aria-label="Advisor report end date" type="date"
-          value={range.end} disabled={busy || loading}
-          onChange={event => setRange(current => ({
-            ...current, end: event.target.value,
-          }))}/>
-      </label>
-      <button type="button" disabled={busy || loading}
-        onClick={() => beginLoad(profileId, range)}>
-        Load advisor report
-      </button>
-    </div>
-    {loading && <p role="status" aria-live="polite">Loading company advisor report…</p>}
-    {visibleError && <p role="alert">{visibleError}</p>}
-    {visibleReport && <>
-      <p className="muted">
-        Window: {visibleReport.window.start_date} to {visibleReport.window.end_date} (UTC, inclusive).
-        Evidence basis: applications created from {visibleReport.evidence_basis.applications_created};
-        milestones from {visibleReport.evidence_basis.milestones}.
-      </p>
-      {visibleReport.companies.length === 0
-        ? <p className="muted">No company applications or reported milestones in this UTC window.</p>
-        : <ol>{visibleReport.companies.map(company => {
-          const milestones = milestoneEntries(company.milestones);
-          return <li key={company.company_id} data-advisor-company-id={company.company_id}>
-            <h4>{company.company}</h4>
-            <p>Applications created: <strong>{company.applications_created}</strong></p>
-            <p>Applications with reported milestones: <strong>{company.milestone_application_count}</strong></p>
-            {milestones.length === 0
-              ? <p className="muted">No reported milestones in this window.</p>
-              : <ul aria-label={`Reported milestones for ${company.company}`}>
-                {milestones.map(([status, count]) =>
-                  <li key={status}><strong>{status}</strong>: {count}</li>)}
-              </ul>}
-          </li>;
-        })}</ol>}
-    </>}
-  </section>;
+  return <div className="company-advisor-report">
+    <LedgerSection
+      title="Company advisor report"
+      description="Read-only summary of persisted applications and your reported pipeline milestones for this active profile. Dates use inclusive UTC calendar days. Each application appears at most once per status; counts are shown exactly as returned by the server."
+    >
+      <div className="company-advisor-controls">
+        <Field id={startDateId} label="Start date (UTC, inclusive)">
+          <input
+            aria-label="Advisor report start date"
+            type="date"
+            value={range.start}
+            disabled={busy || loading}
+            onChange={event => setRange(current => ({
+              ...current, start: event.target.value,
+            }))}
+          />
+        </Field>
+        <Field id={endDateId} label="End date (UTC, inclusive)">
+          <input
+            aria-label="Advisor report end date"
+            type="date"
+            value={range.end}
+            disabled={busy || loading}
+            onChange={event => setRange(current => ({
+              ...current, end: event.target.value,
+            }))}
+          />
+        </Field>
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={busy || loading}
+          loading={loading}
+          onClick={() => beginLoad(profileId, range)}
+        >
+          Load advisor report
+        </Button>
+      </div>
+      {loading && (
+        <div className="company-advisor-loading" role="status" aria-live="polite">
+          <p>Loading company advisor report…</p>
+          <div className="skeleton-rows" aria-hidden="true">
+            <div className="skeleton-row"><i/><span><b/><b/></span><i/></div>
+            <div className="skeleton-row"><i/><span><b/><b/></span><i/></div>
+          </div>
+        </div>
+      )}
+      {visibleError && (
+        <ErrorState
+          title="Could not load advisor report"
+          problem={visibleError}
+          recovery="Check the UTC date range and try again."
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              disabled={busy || loading}
+              onClick={() => beginLoad(profileId, range)}
+            >
+              Retry report
+            </Button>
+          }
+        />
+      )}
+      {visibleReport && (
+        <div className="company-advisor-table">
+          <p className="company-advisor-window num">
+            Window: {visibleReport.window.start_date} to {visibleReport.window.end_date} (UTC, inclusive).
+            {' '}Applications created come from persisted application records; milestones reflect user-reported pipeline status.
+          </p>
+          {visibleReport.companies.length === 0 ? (
+            <EmptyState
+              title="No advisor activity in this window"
+              reason="No company applications or reported milestones in this UTC window."
+            />
+          ) : (
+            <RecordTable label="Company advisor report summary">
+              <RecordHeader columns={['Company', 'Applications', 'With milestones', 'Reported milestones']} />
+              {visibleReport.companies.map(company => {
+                const milestones = milestoneEntries(company.milestones);
+                return (
+                  <RecordRow key={company.company_id} data-advisor-company-id={company.company_id}>
+                    <RecordCell className="record-cell-company">
+                      {company.company}
+                    </RecordCell>
+                    <RecordCell className="record-cell-count num">
+                      <span className="company-advisor-cell-label">Applications created: </span>
+                      <strong>{company.applications_created}</strong>
+                    </RecordCell>
+                    <RecordCell className="record-cell-count num">
+                      <span className="company-advisor-cell-label">Applications with reported milestones: </span>
+                      <strong>{company.milestone_application_count}</strong>
+                    </RecordCell>
+                    <RecordCell className="record-cell-milestones">
+                      {milestones.length === 0 ? (
+                        <span className="muted">No reported milestones in this window.</span>
+                      ) : (
+                        <ul className="company-milestone-list" aria-label={`Reported milestones for ${company.company}`}>
+                          {milestones.map(([status, count]) => (
+                            <li key={status}>
+                              <StatusChip variant="attribute">
+                                <strong className="company-milestone-code">{status}</strong>: <span className="num">{count}</span>
+                              </StatusChip>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </RecordCell>
+                  </RecordRow>
+                );
+              })}
+            </RecordTable>
+          )}
+          <details className="company-disclosure company-advisor-basis">
+            <summary>Evidence basis details</summary>
+            <div className="company-disclosure-body">
+              <p className="muted">
+                Evidence basis: applications created from <code>{visibleReport.evidence_basis.applications_created}</code>;
+                {' '}milestones from <code>{visibleReport.evidence_basis.milestones}</code>.
+              </p>
+            </div>
+          </details>
+        </div>
+      )}
+    </LedgerSection>
+  </div>;
 }
