@@ -22,8 +22,11 @@ from services.discovery.sources.greenhouse import SourceError, tenant_identifier
 
 def greenhouse_tenant(career_url, html):
     """Use exact public board URLs in fetched markup, never names or script text."""
+    contract = public_ats_provider_contract('greenhouse')
+    if contract is None:
+        raise PublicFetchError('COMPANY_ATS_ENUMERATION_UNSUPPORTED')
     try:
-        tenants = greenhouse_board_tenants(career_url, html)
+        tenants = set(contract.tenant_candidates(career_url, html))
     except ValueError:
         raise PublicFetchError('COMPANY_ATS_TENANT_REVIEW_REQUIRED') from None
     if len(tenants) != 1:
@@ -465,7 +468,7 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
             tenant = greenhouse_tenant(career_url,html)
     elif provider=='lever':
         try:
-            tenants=lever_board_tenants(career_url,html)
+            tenants=set(contract.tenant_candidates(career_url,html))
         except ValueError:
             raise PublicFetchError('COMPANY_ATS_TENANT_REVIEW_REQUIRED') from None
         if len(tenants)!=1:

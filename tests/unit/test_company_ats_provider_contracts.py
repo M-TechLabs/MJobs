@@ -1,4 +1,5 @@
 """Offline fail-closed validation for public ATS provider contracts."""
+import httpx
 import pytest
 
 from services.company_discovery.ats_provider_contracts import (
@@ -9,7 +10,7 @@ from services.company_discovery.ats_provider_contracts import (
 )
 from services.company_discovery.ats_enrollment import _endpoint
 from services.company_discovery.public_client import PublicFetchError
-from services.discovery.sources.registry import DEFAULT_SOURCE_ADAPTER_REGISTRY
+from services.discovery.sources.registry import DEFAULT_SOURCE_ADAPTER_REGISTRY, source_adapter
 
 
 def contract(provider="synthetic"):
@@ -45,6 +46,51 @@ def test_contract_registry_is_immutable_and_unknown_vendors_are_not_enrolled():
     assert _endpoint("global:example", "lever") == "https://api.lever.co/v0/postings/example"
     with pytest.raises(PublicFetchError, match="COMPANY_ATS_ENUMERATION_UNSUPPORTED"):
         _endpoint("example", "synthetic")
+
+
+@pytest.mark.parametrize("provider,html,tenant,job_payload", [
+    (
+        "greenhouse",
+        '<a href="https://boards.greenhouse.io/acme">Jobs</a>',
+        "acme",
+        {"jobs": [{"id": 101, "title": "Engineer", "content": "Python role",
+                   "location": {"name": "Remote"},
+                   "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/101"}]},
+    ),
+    (
+        "lever",
+        '<a href="https://jobs.eu.lever.co/acme">Jobs</a>',
+        "eu:acme",
+        [{"id": "00000000-0000-0000-0000-000000000101", "text": "Engineer",
+          "description": "Python role", "categories": {"location": "Remote"},
+          "hostedUrl": "https://jobs.eu.lever.co/acme/00000000-0000-0000-0000-000000000101",
+          "applyUrl": "https://jobs.eu.lever.co/acme/00000000-0000-0000-0000-000000000101/apply"}],
+    ),
+])
+def test_contract_extracts_synthetic_tenant_and_collects_through_registered_adapter(
+        provider, html, tenant, job_payload):
+    contract = public_ats_provider_contract(provider)
+    assert contract is not None
+    tenants = contract.tenant_candidates("https://employer.example/careers", html)
+    assert tenants == (tenant,)
+    endpoint = contract.build_endpoint(tenant, DEFAULT_SOURCE_ADAPTER_REGISTRY)
+
+    def respond(request):
+        if provider == "greenhouse" and request.url.path == "/v1/boards/acme":
+            return httpx.Response(200, json={"name": "Acme"})
+        return httpx.Response(200, json=job_payload)
+
+    adapter = source_adapter(
+        {"provider": contract.collector_key, "tenant": tenant},
+        transport=httpx.MockTransport(respond),
+    )
+    batch = adapter.search()
+    assert batch.complete_inventory is True
+    assert batch.endpoint == endpoint
+    assert len(batch.items) == 1
+    job = adapter.normalize(batch.items[0].raw)
+    assert job["attributes"]["provider"] == provider
+    assert job["attributes"]["tenant"] == tenant
 
 
 @pytest.mark.parametrize("changes", [

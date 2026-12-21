@@ -3,6 +3,11 @@
 Detection signatures remain advisory. Only providers registered here can be
 enrolled as public ATS inventories, and each contract names the existing
 tenant evidence, endpoint builder, parser adapter, and collector key.
+
+The current local contract scope is Greenhouse board links and region-qualified
+Lever board links because both have explicit tenant parsers and bounded source
+adapters. This registry records code support only; it contains no observed
+employer tenant or live-provider qualification.
 """
 from __future__ import annotations
 
@@ -58,6 +63,15 @@ class PublicATSProviderContract:
         self._resolve(self.endpoint_builder)
         self._resolve(self.parser_adapter)
         return self
+
+    def tenant_candidates(self, career_url: str, html: str) -> tuple[str, ...]:
+        """Extract declared provider tenants from the supplied page evidence."""
+        self.validate()
+        values = self._resolve(self.tenant_evidence)(career_url, html)
+        if (not isinstance(values, (set, frozenset))
+                or any(not isinstance(value, str) or not value.strip() for value in values)):
+            raise ValueError("ATS_PROVIDER_TENANT_EVIDENCE_INVALID")
+        return tuple(sorted(value.strip() for value in values))
 
     def build_endpoint(self, tenant: str, collector_registry) -> str:
         self.validate_runtime(collector_registry)
