@@ -332,6 +332,24 @@ class _FixturePage:
             duplicate = _Route(url)
             self.context.route_handler(duplicate)
             self.context.routes.append((duplicate.request.url, duplicate.action))
+        if self.context.hostile_inline_requests:
+            # These are the request classes an inline script can initiate in
+            # the JavaScript-enabled page. Exercise the production route guard
+            # without allowing any fixture transport beyond the first page.
+            for path in ("/fetch-probe", "/xhr-probe"):
+                request = _Route(f"{ORIGIN}{path}", resource_type="xhr", navigation=False)
+                self.context.route_handler(request)
+                self.context.routes.append((request.request.url, request.action))
+            iframe = _Route(f"{ORIGIN}/iframe-probe", parent_frame=object())
+            self.context.route_handler(iframe)
+            self.context.routes.append((iframe.request.url, iframe.action))
+            navigation = _Route(f"{ORIGIN}/navigation-probe")
+            self.context.route_handler(navigation)
+            self.context.routes.append((navigation.request.url, navigation.action))
+            web_socket = SimpleNamespace(closed=None)
+            web_socket.close = lambda **kwargs: setattr(web_socket, "closed", kwargs)
+            self.context.web_socket_handler(web_socket)
+            self.context.web_socket = web_socket
         return _Response()
 
     def content(self):
@@ -371,6 +389,7 @@ class _FixtureContext:
         self.off_origin_extra_requests = 0
         self.subframe_document_request = False
         self.duplicate_main_frame_request = False
+        self.hostile_inline_requests = False
         self.stale_document_request = False
         self.after_json_ld_read = None
         self.close_count = 0
@@ -810,6 +829,29 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         self.assertEqual(self.fetched_documents, [f"{ORIGIN}/"])
         self.assertEqual(self.browser_context.routes[-1], (f"{ORIGIN}/embedded", "abort"))
 
+    def test_hostile_inline_route_events_are_blocked_before_source_io(self):
+        self.browser_context.hostile_inline_requests = True
+        operation_id = self._queued_operation()
+
+        result = self._execute(operation_id)
+
+        self.assertEqual(result["status"], "DEAD_LETTERED", result)
+        _operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+        self.assertEqual(jobs, [])
+        self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                         "SOURCE_BLOCKED")
+        self.assertEqual(self.fetched_documents, [f"{ORIGIN}/"])
+        self.assertEqual(self.browser_context.routes, [
+            (f"{ORIGIN}/", "fulfill"),
+            (f"{ORIGIN}/fetch-probe", "abort"),
+            (f"{ORIGIN}/xhr-probe", "abort"),
+            (f"{ORIGIN}/iframe-probe", "abort"),
+            (f"{ORIGIN}/navigation-probe", "abort"),
+        ])
+        self.assertEqual(self.browser_context.web_socket.closed, {
+            "code": 1008, "reason": "read-only collection",
+        })
+
     def test_denied_off_origin_request_flood_counts_every_request_and_keeps_first_failure(self):
         self.browser_context.off_origin_extra_requests = MAX_ROUTED_REQUESTS + 2
         operation_id = self._queued_operation()
@@ -1181,6 +1223,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
                              "SUCCESS_ARTIFACT_VERIFIED")
             self.assertEqual(primary["requests"], {"/": 1})
+
         finally:
             cleanup.close()
 
