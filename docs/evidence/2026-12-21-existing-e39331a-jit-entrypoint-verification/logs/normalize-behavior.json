@@ -1,0 +1,57 @@
+{
+  "false_flags": {
+    "ok": true,
+    "ephemeral": true,
+    "disableupdate": true,
+    "outer_keys": [
+      ".credentials",
+      ".runner"
+    ],
+    "workfolder": "_work"
+  },
+  "missing_flags": {
+    "ok": true,
+    "ephemeral": true,
+    "disableupdate": true,
+    "outer_keys": [
+      ".credentials",
+      ".runner"
+    ],
+    "workfolder": null
+  },
+  "extra_key": {
+    "ok": true,
+    "ephemeral": true,
+    "disableupdate": true,
+    "outer_keys": [
+      "../escape",
+      ".credentials",
+      ".runner"
+    ],
+    "workfolder": null
+  },
+  "missing_credentials": {
+    "ok": true,
+    "ephemeral": true,
+    "disableupdate": true,
+    "outer_keys": [
+      ".runner"
+    ],
+    "workfolder": null
+  },
+  "missing_server_url": {
+    "ok": true,
+    "ephemeral": true,
+    "disableupdate": true,
+    "outer_keys": [
+      ".credentials",
+      ".runner"
+    ],
+    "workfolder": null
+  },
+  "oversized_90000_bytes": {
+    "ok": true,
+    "input_len": 160200,
+    "output_len": 160264
+  }
+}

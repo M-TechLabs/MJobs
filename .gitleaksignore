@@ -691,3 +691,6 @@ ebfbd7668bc5b268379ade16c4b6eaa8a530917e:docs/evidence/2026-12-13-mj-req-193-bul
 7b28e98c9590f413298882e2ffe945f1d234bb75:contracts/semantic_field_taxonomy.v1.json:linkedin-client-id:29
 # Synthetic dummy watchdog token fixture from earlier PR commit e86ca5ae6; head value is now "abc"; not a credential.
 e86ca5ae6186a5b7ddc65ff47630be75d8631dfc:tests/unit/test_dev_compose_smoke.py:generic-api-key:362
+# Public Docker base-image Python GPG_KEY build metadata in historical evidence commit cd83ade8; not a credential (head evidence redacts values).
+cd83ade8fbba43efaf510ae5525bc4de0b0212e3:docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/verification.json:generic-api-key:26
+cd83ade8fbba43efaf510ae5525bc4de0b0212e3:docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/verification.json:generic-api-key:167
