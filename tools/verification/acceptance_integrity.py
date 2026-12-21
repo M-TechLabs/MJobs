@@ -17,6 +17,7 @@ import re
 import subprocess
 import time
 
+from tools.mjobs_reconcile_planning import validate_reference_classification_overrides
 from tools.verification.repository_provenance import GITHUB_PROVENANCE_ROOTS
 
 REPOSITORY = "M-TechLabs/MJobs"
@@ -412,6 +413,9 @@ def build_census(root: Path, snapshot: dict | None = None) -> dict:
     if (len(reference["canonical_ids"]) != 59 or set(reference["canonical_ids"]) != expected_ref
             or set(reference["result_by_id"]) != expected_ref):
         raise ValueError("Supplemental census must cover exactly 59 distinct requirements")
+    valid_areas = {path.stem for path in (root / "docs/spec/areas").glob("*.md")}
+    overrides = validate_reference_classification_overrides(
+        reference, expected_ref, valid_areas=valid_areas)
     if set(original_map) != set(canonical) or set(reference_map) != expected_ref:
         raise ValueError("Issue map coverage mismatch")
     canonical.update(reference["result_by_id"])
@@ -427,11 +431,13 @@ def build_census(root: Path, snapshot: dict | None = None) -> dict:
     for rid, entry in sorted(canonical.items()):
         seed = seed_by_id.get(rid)
         feature = reference.get("commercial_features", {}).get(rid, {})
-        override = reference.get("classification_overrides", {}).get(rid, {})
+        override = overrides.get(rid, {})
         issue = issues.get(issue_map[rid])
         project = projects.get(issue_map[rid])
         priority = seed["priority"] if seed else override.get("priority", feature.get("priority", "P3"))
-        row = {"id": rid, "issue": issue_map[rid], "priority": priority,
+        area = seed["domain"] if seed else override.get(
+            "owner_area", feature.get("owner_area", "untriaged"))
+        row = {"id": rid, "issue": issue_map[rid], "priority": priority, "area": area,
                "status": entry["result"], "evidence": entry.get("evidence", []),
                "proposed_state": entry["result"], "fresh_acceptance": "NOT_RUN"}
         row["priority_basis"] = ("ISSUE_SEED" if seed else "CLASSIFICATION_OVERRIDE" if override
@@ -446,7 +452,7 @@ def build_census(root: Path, snapshot: dict | None = None) -> dict:
             flags.remove("PROJECT_PRIORITY_DRIFT")
             flags.append("INFERRED_PRIORITY_DIFFERS_FROM_PROJECT")
         indexed = index_by_id[rid]
-        if any(indexed.get(key) != row[key] for key in ("status", "priority", "issue")):
+        if any(indexed.get(key) != row[key] for key in ("status", "priority", "issue", "area")):
             flags.append("INDEX_DRIFT")
         contract = seed["body"] if seed else (issue or {}).get("body", "")
         row["contract"] = {"sha256": hashlib.sha256(contract.encode()).hexdigest() if contract else None,

@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import shutil
+import tempfile
 import unittest
 
 from tools.verification.catalogue import validate_catalogue, validate_provider_task_matrix
@@ -11,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class CatalogueTests(unittest.TestCase):
     def test_provider_matrix_verifier_fails_closed_for_missing_and_malformed_input(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             matrix = root / "tools/ci/provider_task_matrix.json"
@@ -21,7 +21,6 @@ class CatalogueTests(unittest.TestCase):
             self.assertIn("MATRIX_INPUT_INVALID", validate_provider_task_matrix(root)[0])
 
     def test_provider_matrix_verifier_reports_missing_pairs_on_alternate_root(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             matrix = root / "tools/ci/provider_task_matrix.json"
@@ -38,7 +37,6 @@ class CatalogueTests(unittest.TestCase):
             self.assertIn("azure/company_summarization", errors[0])
 
     def test_provider_matrix_verifier_reports_bounded_missing_task_ids(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             matrix = root / "tools/ci/provider_task_matrix.json"
@@ -52,7 +50,6 @@ class CatalogueTests(unittest.TestCase):
             self.assertEqual(error.split("; missing tasks: ", 1)[1], ", ".join(omitted[:8]))
 
     def test_provider_matrix_verifier_keeps_malformed_input_error_stable(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             matrix = root / "tools/ci/provider_task_matrix.json"
@@ -66,7 +63,6 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual(validate_catalogue(ROOT), [])
 
     def test_reference_classification_overrides_are_validated(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in ("ISSUE_SEED.jsonl", "PR_QUEUE.json", "CAPABILITY_MATRIX.json",
@@ -81,8 +77,42 @@ class CatalogueTests(unittest.TestCase):
             matrix_path.write_text(json.dumps(matrix), encoding="utf-8")
             self.assertIn("Invalid reference override area: MJ-REF-025", validate_catalogue(root))
 
+    def test_reference_override_priority_contract_matches_index_generator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("ISSUE_SEED.jsonl", "PR_QUEUE.json", "CAPABILITY_MATRIX.json",
+                         "REFERENCE_GAP_MATRIX.json", "REFERENCE_GAP_ISSUE_MAP.json"):
+                target = root / "planning" / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / "planning" / name, target)
+            shutil.copytree(ROOT / "docs/spec/areas", root / "docs/spec/areas")
+            matrix_path = root / "planning/REFERENCE_GAP_MATRIX.json"
+            matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
+            matrix["classification_overrides"]["MJ-REF-025"]["priority"] = "P0"
+            matrix_path.write_text(json.dumps(matrix), encoding="utf-8")
+            self.assertEqual(validate_catalogue(root), [])
+
+            for override, expected in (
+                ({"owner_area": "test_harness", "priority": "P7"},
+                 "Invalid reference classification override: MJ-REF-025"),
+                ({"owner_area": "test_harness"},
+                 "Invalid reference classification override: MJ-REF-025"),
+                ({"owner_area": "test_harness", "priority": "P3", "extra": True},
+                 "Invalid reference classification override: MJ-REF-025"),
+            ):
+                with self.subTest(override=override):
+                    changed = json.loads(matrix_path.read_text(encoding="utf-8"))
+                    changed["classification_overrides"]["MJ-REF-025"] = override
+                    matrix_path.write_text(json.dumps(changed), encoding="utf-8")
+                    self.assertIn(expected, validate_catalogue(root))
+
+            changed = json.loads(matrix_path.read_text(encoding="utf-8"))
+            changed["classification_overrides"]["MJ-REF-060"] = {
+                "owner_area": "test_harness", "priority": "P3"}
+            matrix_path.write_text(json.dumps(changed), encoding="utf-8")
+            self.assertIn("Unknown reference classification override", validate_catalogue(root))
+
     def test_validator_catches_missing_requirement_and_cycle(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "planning").mkdir()
@@ -99,7 +129,6 @@ class CatalogueTests(unittest.TestCase):
             self.assertIn("Dependency cycle: P1", errors)
 
     def test_validator_catches_incomplete_reference_statuses(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "planning").mkdir()
@@ -225,7 +254,6 @@ class CatalogueTests(unittest.TestCase):
         self.assertIn("Reference issue map must contain positive integer issues for all 59 canonical issues", errors)
 
     def _commercial_fixture(self):
-        import tempfile
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)

@@ -19,6 +19,7 @@ from packages.persistence.store import Store
 from services.applications.attempt_history import read_attempt_history
 from services.company_discovery.monitoring import source_version
 from services.discovery.scheduler import scheduler_tick
+from services.runtime_health import SCHEDULER_HEARTBEAT_KEY
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
@@ -310,13 +311,15 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
                 due = datetime.fromisoformat(saved_monitor["next_due"])
                 if due.tzinfo is None:
                     due = due.replace(tzinfo=timezone.utc)
-                redis = Mock()
+                redis = Mock(spec_set=["set"])
+                redis.set.return_value = True
                 with patch.dict(os.environ, {"MJOBS_MOCK_ORIGIN": origin}):
                     tick = scheduler_tick(reopened, redis, at=due + timedelta(seconds=1))
                 scheduled_watches = tick["fixture_company_sources"]["scheduled"]
                 refresh = next(row for row in scheduled_watches
                                if row["source_id"] == direct["id"])
                 redis.set.assert_called_once()
+                assert redis.set.call_args.args[0] == SCHEDULER_HEARTBEAT_KEY
                 resumed_monitor = _json(client.get(monitoring_path))
                 assert resumed_monitor["status"] == "SCHEDULED"
                 assert resumed_monitor["operation_id"] == refresh["operation_id"]
@@ -325,6 +328,22 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
                         m.operations.c.id == refresh["operation_id"])).mappings().one())
                 assert operation["state"] == "QUEUED"
                 assert operation["params"]["fixture_monitoring"] == "direct-company-source-v1"
+                assert operation["params"]["fixture_origin"] == origin
+                assert operation["params"]["fetch_mode"] == "FIXTURE"
+
+                with reopened.engine.connect() as connection:
+                    operation_ids_before_repeat = set(connection.execute(
+                        select(m.operations.c.id)).scalars())
+                with patch.dict(os.environ, {"MJOBS_MOCK_ORIGIN": origin}):
+                    repeated_tick = scheduler_tick(
+                        reopened, redis, at=due + timedelta(seconds=2))
+                repeated_sources = repeated_tick["fixture_company_sources"]["scheduled"]
+                assert all(row["source_id"] != direct["id"] for row in repeated_sources)
+                with reopened.engine.connect() as connection:
+                    operation_ids_after_repeat = set(connection.execute(
+                        select(m.operations.c.id)).scalars())
+                assert operation_ids_after_repeat == operation_ids_before_repeat
+                assert redis.set.call_count == 2
 
                 with patch.dict(os.environ, {
                     "MJOBS_DATABASE_URL": database_url,
