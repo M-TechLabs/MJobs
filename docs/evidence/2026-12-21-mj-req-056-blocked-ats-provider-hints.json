@@ -3,13 +3,13 @@
   "requirement": "MJ-REQ-056",
   "issue": 57,
   "title": "Company Discovery Triggers — blocked-redirect ATS hints and preferred-company context",
-  "recorded_at": "2026-12-21T21:46:00Z",
+  "recorded_at": "2026-12-21T22:08:00Z",
   "status": "PARTIAL",
   "base_revision": "290a762863717e2f4707d427ce052d8245cb7648",
-  "tested_revision": "d9d979f0d8a687d5539b2d25dd562760eb70eff9",
+  "tested_revision": "1b5e9d4208366f484df4fb8ac5caeb68eab73c72",
   "branch": "MulattoTech/finish-57-refill-dsh",
   "pull_request": "https://github.com/M-TechLabs/MJobs/pull/1900",
-  "evidence_snapshot_note": "Source revision d9d979f0d contains all code and tests described here; B2 PostgreSQL/Redis and focused validation passed on d9d979f0d, while CI-fast prepush was interrupted by the coordinator's B3 full-gate lock stop and must be completed in a new serialized slot before push. This evidence file update is a docs-only delta; source paths are identical to d9d979f0d.",
+  "evidence_snapshot_note": "Clean head 1b5e9d420 (source revision d9d979f0d) passed the complete B2 local gate: CI-fast prepush PASS 1188.8s, Docker PostgreSQL 37 passed/7 subtests, Docker Redis 1 passed. This final evidence update is a docs-only delta; source paths are identical to 1b5e9d420.",
   "implemented_slice": {
     "summary": "Review-only NEW_ATS_TENANT blocked-redirect hints generalized from Greenhouse to all structurally tenant-qualified providers; preferred-company decisions without a job context deterministically resolve a source-backed job or stay explicitly nonqueued; first-pass review hardening for path/selection edge cases.",
     "files": [
@@ -109,8 +109,8 @@
       "result": "1 passed in 2.07s; container removed and verified absent"
     },
     {
-      "command": "python tools/dev/prepush.py --base 290a762863717e2f4707d427ce052d8245cb7648 --budget-seconds 5400 (on d9d979f0d)",
-      "result": "NOT_COMPLETED: interrupted by coordinator B3 full-gate lock stop; no prepush/pytest/fixture_guard processes or fixtures remained at readback. Must complete in a new serialized slot before push."
+      "command": "python tools/dev/prepush.py --base 290a762863717e2f4707d427ce052d8245cb7648 --budget-seconds 3600 (on clean head 1b5e9d420; source d9d979f0d)",
+      "result": "PASS: diff-check 0.1s; repository-policy 0.8s; secret-scan 6.1s (4888 files, 1108 branch-diff lines); python-tests broad tests/unit PASS 1175.5s; web lint/typecheck + scoped Vitest PASS 6.2s; total 1188.8s. Run held the coordinator-granted #57 exclusive full-gate lock (removed after completion); an earlier prepush attempt was interrupted by the B3 lock and replaced by this full pass."
     },
     {
       "command": "python tools/dev/prepush.py --base 290a762863717e2f4707d427ce052d8245cb7648 --budget-seconds 5400 (on 8e1c832d2)",
@@ -174,6 +174,6 @@
     "Approval and collection for NEW_ATS_TENANT intents on Ashby, Workable, SmartRecruiters, Jobvite and Workday remain refused with VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED because only Greenhouse/Lever bounded collectors exist (PR #1810 residual).",
     "Configured first-party collector failures (job_sources/collect_source) update source health and backoff but do not queue KNOWN_SOURCE_BROKEN; only reviewed recurring company sources (company_source_monitoring) do.",
     "Manual/source-less job capture has no posting candidate lineage and preferred decisions without any eligible source-backed job context keep the documented nonqueued outcome; automatic triggers remain scoped to sourced jobs.",
-    "Bounded representative-job query optimization and AREA stale/unmatched-fallback wording are implemented in d9d979f0d; other non-blocking first-pass suggestions remain optional follow-up. Process gates pending: complete B2 CI-fast prepush for d9d979f0d in a new serialized slot, push one new head/update PR body and issue checklist under open live A1, exact-head hosted CI / required and PostgreSQL/Redis integration, fresh exact-head independent DeepSeek GO, and coordinator integration/issue closure."
+    "Bounded representative-job query optimization and AREA stale/unmatched-fallback wording are implemented in d9d979f0d; other non-blocking first-pass suggestions remain optional follow-up. Pending process gates: push final head and update PR body/issue checklist under open live A1, exact-head hosted CI / required and PostgreSQL/Redis integration, fresh exact-head independent DeepSeek GO, and coordinator integration/issue closure."
   ]
 }
