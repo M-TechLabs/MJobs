@@ -341,10 +341,13 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                                     page.get_by_label("Active profile", exact=True).select_option("other")
                                 if destination == "Activity":
                                     expect(panel).to_contain_text("Discovered Acme Systems")
+                                    expect(panel).not_to_contain_text(expected_failure)
                                 else:
-                                    expect(panel).to_contain_text(
+                                    healthy_ats_row = page.get_by_role("row", name="ATS detection failures")
+                                    expect(healthy_ats_row).to_contain_text(
                                         "The current API does not retain standalone ATS detection failures.")
-                                expect(panel).not_to_contain_text(expected_failure)
+                                    expect(healthy_ats_row).not_to_contain_text(expected_failure)
+                                    expect(panel).to_have_count(0)
 
                                 with page.expect_response(lambda response:
                                         response.request.method == "GET"
@@ -363,9 +366,15 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                                 page.evaluate("() => new Promise(resolve => requestAnimationFrame("
                                               "() => requestAnimationFrame(resolve)))")
                                 expect(page.get_by_label("Active profile", exact=True)).to_have_value("other")
-                                expect(panel).not_to_contain_text(expected_failure)
                                 if destination == "Activity":
+                                    expect(panel).not_to_contain_text(expected_failure)
                                     expect(panel).to_contain_text("Discovered Acme Systems")
+                                else:
+                                    healthy_ats_row = page.get_by_role("row", name="ATS detection failures")
+                                    expect(healthy_ats_row).not_to_contain_text(expected_failure)
+                                    expect(healthy_ats_row).to_contain_text(
+                                        "The current API does not retain standalone ATS detection failures.")
+                                    expect(panel).to_have_count(0)
                                 context.unroute(activity_url, hold_fixture_response)
 
                         # Exercise every primary destination through the mounted
