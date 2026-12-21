@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from tools.ci.check_repository import check_workflows
-from tools.local_runner.pr_fallback_watch import LABELS, Refused, pages, replace
+from tools.local_runner.pr_fallback_watch import LABELS, Refused, pages, replace, target
 
 REPO = "owner/repo"
 BASE = "/repos/" + REPO
@@ -236,26 +236,76 @@ def test_refuses_invalid_source(change):
     assert not writes(api)
 
 
-def test_merge_group_dispatches_exact_queue_branch():
-    api = Fake()
+@pytest.mark.parametrize("prs", [[], [{"number": 42}], [{"number": 43}]])
+@pytest.mark.parametrize("apply", [False, True])
+def test_merge_group_is_refused_before_any_api_lookup_or_mutation(prs, apply):
+    api = Mock(side_effect=AssertionError("merge groups must not reach the API"))
     run = dict(
         RUN,
         display_title="local-pr-source:" + SHA,
         event="merge_group",
         head_branch="gh-readonly-queue/main/pr-42-abc",
-        pull_requests=[],
+        pull_requests=prs,
     )
-    api.run = run
+    with pytest.raises(Refused):
+        replace(api, REPO, run, NOW, apply=apply, enabled=True)
+    with pytest.raises(Refused):
+        target(api, BASE, REPO, run)
+    api.assert_not_called()
 
-    def call(method, path, body=None):
-        if "/git/ref/heads/gh-readonly-queue%2Fmain%2F" in path:
-            api.calls.append((method, path, body))
-            return {"object": {"sha": SHA}}
-        return api(method, path, body)
 
-    result = replace(call, REPO, run, NOW, apply=True, enabled=True)
-    assert result["result"] == "DISPATCHED"
-    assert writes(api)[-1][2]["ref"] == run["head_branch"]
+@pytest.mark.parametrize("workflow", ["ci.yml", "integration.yml"])
+def test_every_job_requires_nonfork_pr_before_local_routing(workflow):
+    root = Path(__file__).resolve().parents[2]
+    doc = yaml.load(
+        (root / ".github/workflows" / workflow).read_text(), Loader=yaml.BaseLoader
+    )
+    assert "merge_group" in doc["on"]  # Queue checks still run, on hosted runners.
+    for job in doc["jobs"].values():
+        route = job["runs-on"]
+        predicate, runners = route.split(' && \'["self-hosted"', 1)
+        assert "merge_group" not in predicate
+        assert "||" not in predicate  # No alternative can bypass the PR/fork guards.
+        assert "github.event_name == 'pull_request'" in predicate
+        assert (
+            "github.event.pull_request.head.repo.full_name == github.repository"
+            in predicate
+        )
+        assert "github.event.pull_request.head.repo.fork == false" in predicate
+        assert "inputs.force_hosted != true" in predicate
+        assert "vars.MJOBS_LOCAL_PR_ENABLED == 'true'" in predicate
+        assert "vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true'" in predicate
+        assert "|| '[\"ubuntu-latest\"]'" in runners
+
+
+@pytest.mark.parametrize("workflow", ["ci.yml", "integration.yml"])
+@pytest.mark.parametrize("mutation", ["merge_group", "fork", "repository"])
+def test_policy_rejects_queue_or_fork_local_routing(tmp_path, workflow, mutation):
+    root = Path(__file__).resolve().parents[2]
+    source = (root / ".github/workflows" / workflow).read_text()
+    before, after = {
+        "merge_group": (
+            "github.event_name == 'pull_request'",
+            "(github.event_name == 'merge_group' || github.event_name == 'pull_request')",
+        ),
+        "fork": ("github.event.pull_request.head.repo.fork == false", "true"),
+        "repository": (
+            "github.event.pull_request.head.repo.full_name == github.repository",
+            "true",
+        ),
+    }[mutation]
+    assert before in source
+    source = "\n".join(
+        line.replace(before, after) if "runs-on:" in line else line
+        for line in source.splitlines()
+    )
+    directory = tmp_path / ".github/workflows"
+    directory.mkdir(parents=True)
+    (directory / workflow).write_text(source)
+    assert any(
+        "public CI must not use a personal runner" in error
+        for error in check_workflows(tmp_path)
+    )
 
 
 def test_pagination_is_bounded_and_never_uses_partial_inventory():

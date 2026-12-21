@@ -31,7 +31,7 @@ LOCAL_RUNNER_WORKFLOW_HASHES = {
 }
 
 # B3 routing is intentionally separate from B1's reviewed pool workflow pins.
-LOCAL_PR_ROUTE = "${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '[\"self-hosted\",\"linux\",\"x64\",\"mjobs-local-pr\"]' || '[\"ubuntu-latest\"]') }}"
+LOCAL_PR_ROUTE = "${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && '[\"self-hosted\",\"linux\",\"x64\",\"mjobs-local-pr\"]' || '[\"ubuntu-latest\"]') }}"
 LOCAL_PR_CHECKOUT = '${{ inputs.expected_source_sha || github.sha }}'
 LOCAL_PR_GUARD = '''if [ "$FORCE_HOSTED" = true ]; then
   [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1

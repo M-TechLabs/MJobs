@@ -11,7 +11,7 @@ B1 owns `infra/local-runner/pool/` and ephemeral runner qualification.
 | --- | --- |
 | Default, either enable variable absent/false | Hosted `ubuntu-latest` |
 | Same-repository non-fork PR, both enable variables true | `self-hosted,linux,x64,mjobs-local-pr` |
-| `merge_group`, both enable variables true | Same local pool |
+| `merge_group`, regardless of enable variables or PR origin | Hosted; controller refuses replacement |
 | Fork PR, main push, schedule, normal manual dispatch | Hosted |
 | `force_hosted=true` | Hosted; exact branch and source SHA inputs mandatory |
 | CI `ready_for_review` | Does not cancel an in-progress CI validation; integration retains its existing PR cancellation semantics |
@@ -27,6 +27,10 @@ without `--apply` is observe-only. An operator must qualify B1's single-job,
 ephemeral, isolated pool before enabling local routing. A runner label is not
 proof of ephemerality; workflow YAML cannot provision or prove ephemeral runners.
 Outside-contributor approval must stay ON. There is no `pull_request_target`.
+Merge groups can include maintainer-enqueued fork PRs, and their event payload
+does not establish the origin of every constituent PR. A same-repository queue
+branch is not a trust boundary: **all merge-group jobs stay hosted**, including
+same-repository-only groups. Their existing triggers and required checks remain.
 
 ## API contract and source identity
 
@@ -37,10 +41,11 @@ the controller token. Normal check jobs retain their existing read permissions.
 
 1. `GET /repos/{owner}/{repo}/actions/runs?status=queued` and
    `/actions/runs/{id}/jobs`; collections are paginated, capped at 1,000 rows,
-   and rejected rather than truncated at that cap. Only the first attempt of
-   the two allowlisted workflows, with wholly unstarted local jobs, qualifies.
-2. At least 180 seconds after run creation, resolve `/pulls/{number}` or the
-   main merge-queue branch. Resolve `/git/ref/heads/{encoded-branch}`. A PR must
+   and rejected rather than truncated at that cap. Only a `pull_request` first
+   attempt of the two allowlisted workflows, with wholly unstarted local jobs,
+   qualifies. Merge groups refuse before job lookup, cancellation or dispatch.
+2. At least 180 seconds after run creation, resolve `/pulls/{number}` using the
+   authoritative API, then `/git/ref/heads/{encoded-branch}`. A PR must
    be open, ready, same-repository, non-fork, and target main. Its merge commit
    `/git/commits/{merge-sha}` must have the original run's base/head parents.
    `run-name` captures the original `github.sha` as `local-pr-source:<sha>`;
@@ -55,7 +60,7 @@ the controller token. Normal check jobs retain their existing read permissions.
    acquired a runner or started and all jobs are cancelled. Recheck source.
 5. `POST /actions/workflows/{workflow}/dispatches` once, with the branch ref,
    `force_hosted=true`, `expected_sha` (branch head), and `expected_source_sha`
-   (original PR merge tree or merge-group SHA). A dispatch that races branch
+   (original PR merge tree). A dispatch that races branch
    movement fails its first guard before checkout. Checkout binds the original
    source; PRs continue testing the merge tree. Fallback runs all heavy checks
    conservatively and the CI aggregate still requires sibling gates.
@@ -77,8 +82,8 @@ accepts a branch or tag, not an atomic ref-plus-SHA compare-and-swap. Workflow
 files must be available for dispatch (normally merged into the default branch).
 The expected-head guard prevents shifted-head execution; it cannot make dispatch
 atomic or guarantee a green result on the old SHA after branch deletion/movement.
-Merge-queue synthetic branch dispatch must be live-qualified; rejection leaves
-the cancelled run requiring operator recovery. No ref creation is attempted.
+Merge-queue runs are deliberately ineligible for local routing or automatic
+fallback; no queue-branch dispatch or ref creation is attempted.
 
 The scheduled interval is five minutes, with a three-minute age threshold;
 GitHub scheduling delays mean this is **not a three-minute SLA**. Queued runs
@@ -87,12 +92,14 @@ trustworthy `started_at`, runner assignment, cancellation or merge-source data
 must not be inferred safe from a dashboard.
 
 Live measurements: **NOT_MEASURED**. After independent review and B1/B2
-qualification, use one same-repository synthetic PR and one merge-group run:
+qualification, use one same-repository synthetic PR:
 record source/ref/head, run/job IDs, queued timestamps, pickup timestamps, runner
-IDs and single-job teardown; withhold local pickup for a second pair, then record
+IDs and single-job teardown; withhold local pickup for a second PR run, then record
 cancel request/confirmation and hosted dispatch/start/completion. Confirm stable
 required contexts and no overlapping execution. Negative controls: fork stays
-hosted, moved/deleted branch refuses, missing labels refuse, started-job race
+hosted, all merge groups (including a maintainer-enqueued fork PR) stay hosted
+with no controller cancellation/dispatch, moved/deleted branch refuses, missing
+labels refuse, started-job race
 never dispatches, both disable switches send future work hosted. Inspect hosted
 versus self-hosted jobs separately for A1; local jobs do not consume its hosted
 counts. Do not fabricate timing or enable this feature before those gates.

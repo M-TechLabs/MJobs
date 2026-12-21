@@ -38,7 +38,7 @@ concurrency:
 jobs:
   changes:
     name: Scope / heavy jobs needed
-    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.scope.outputs.heavy }}
@@ -69,7 +69,7 @@ jobs:
     name: Integration / shard ${{ matrix.shard }}
     needs: changes
     if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
-    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -186,7 +186,7 @@ jobs:
     name: Integration / PostgreSQL and Redis
     needs: [changes, shard]
     if: always()
-    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     env:
       RESULT: ${{ needs.shard.result }}

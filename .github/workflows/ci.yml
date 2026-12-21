@@ -29,7 +29,7 @@ concurrency:
 jobs:
   changes:
     name: Scope / heavy jobs needed
-    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.scope.outputs.heavy }}
@@ -58,7 +58,7 @@ jobs:
     name: Python / unit and integrity
     needs: changes
     if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
-    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     steps:
       - name: Guard fallback identity before executing source
@@ -141,7 +141,7 @@ jobs:
     name: Web / Vitest and production build
     needs: changes
     if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
-    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     steps:
       - name: Guard fallback identity before executing source
@@ -193,7 +193,7 @@ jobs:
       - run: npm run build --prefix apps/web
   repository:
     name: Repository / policy and docs
-    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     steps:
       - name: Guard fallback identity before executing source
@@ -238,7 +238,7 @@ jobs:
     name: CI / required
     needs: [changes, python, web, repository]
     if: always()
-    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 75
     permissions:
       contents: read

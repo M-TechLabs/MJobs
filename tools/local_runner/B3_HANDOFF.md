@@ -1,4 +1,44 @@
-# B3 local PR checks - LOCAL GATE PASS; publication/review pending
+# B3 local PR checks - audit correction; fresh head review pending
+
+## Audit correction, 2026-12-21 22:40Z
+
+Independent review of published PR #1906 head
+`ff1ea18c33324062391f7a7967e3c0264df2b0c6` found a blocking trust-boundary gap:
+maintainers can enqueue fork PRs into merge groups, whose event payload does not
+establish constituent PR origin. The old queue-branch name check was not proof
+of same-repository/non-fork source. This section supersedes historical claims
+below that merge groups qualify for local routing or fallback.
+
+Correction: every job in CI and integration routes `merge_group` to hosted
+runners regardless of enable variables. The controller rejects non-PR events
+before job lookup or mutation, and its direct target resolver also rejects queue
+sources. Same-repository PR fallback still uses authoritative `/pulls/{number}`
+repository/fork validation; cancellation confirmation, duplicate/no-retry guards,
+required names, PR/ref concurrency and ready_for_review behavior are unchanged.
+No settings, variables, secrets, pool files or existing merge-queue tests changed.
+
+Regression-first proof: eight new cases failed on the old source (six controller
+cases, two workflow cases). After correction the four focused suites passed
+**137 tests and 76 subtests**; the final focused run took 2.48s. Added policy
+mutations cover queue/fork/repository bypasses
+in each workflow. Repository policy, catalogue, progress validation, dashboard,
+Ruff, secret scan and Actionlint (ShellCheck disabled) pass. Current correction validation is
+scoped: the full B2/PG/Redis receipt below belongs to source `760c5bdb`, not this
+new executable change. No additional full suite or Docker fixture was launched.
+
+Publication base readback is `bf2ed4f93ef5b040f08a577190c4454e486a2c62` versus
+the locally full-gated pinned base `4dd0cdd7baa26e828a8ba89057ab80b5f2df2235`.
+Independent review reports that merges #1896/#1895 touch 11 unrelated files with
+no B3 overlap; their added/changed unit tests were **not in the local full-gate
+receipt**. No rebase is required under the coordinator's instruction. Fresh
+exact-head hosted checks on the combined base are required before merge (or a
+coordinator-required rerun if hosted evidence is insufficient).
+
+Keep auto-merge off and variables unset; publish only after fresh A1 admission,
+then obtain a fresh exact-head independent DeepSeek review. All real runner,
+fallback and teardown measurements remain NOT_MEASURED. The corrected live plan
+in README verifies that every merge group, including enqueued fork PRs, stays
+hosted and receives no controller cancellation/dispatch.
 
 ## Final exclusive gate, 2026-12-21 21:24Z
 

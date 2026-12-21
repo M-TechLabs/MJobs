@@ -107,13 +107,10 @@ def target(api, base, repo, run):
             sha,
         ]:
             raise Refused("PR merge source no longer matches original base and head")
-    elif run.get("event") == "merge_group":
-        ref = run.get("head_branch", "")
-        if not ref.startswith("gh-readonly-queue/main/"):
-            raise Refused("Not a main merge-queue branch")
-        source_sha = sha
     else:
-        raise Refused("Unsupported source event")
+        # Queue refs can contain maintainer-enqueued fork PRs. A repository-owned
+        # queue branch does not establish trust in its constituent source.
+        raise Refused("Only pull_request sources qualify; merge groups stay hosted")
     if not ref or ref.startswith("refs/") or any(c in ref for c in ("?", "#", "\\")):
         raise Refused("Invalid dispatch branch")
     resolved = api("GET", f"{base}/git/ref/heads/{quote(ref, safe='')}")
@@ -142,10 +139,11 @@ def replace(api, repo, run, now, *, apply=False, enabled=False, sleep=time.sleep
     path = run.get("path")
     if (
         path not in WORKFLOWS
+        or run.get("event") != "pull_request"
         or run.get("status") != "queued"
         or run.get("run_attempt") != 1
     ):
-        raise Refused("Not an allowlisted initial queued run")
+        raise Refused("Not an allowlisted initial queued pull_request run")
     created = datetime.fromisoformat(run["created_at"])
     if (now - created).total_seconds() < 180:
         raise Refused("Local pickup grace period not elapsed")
