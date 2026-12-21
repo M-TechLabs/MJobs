@@ -6,6 +6,10 @@ on:
         description: Temporary routing label from the benchmark launcher
         type: string
         required: true
+      expected_runners:
+        description: Comma-separated JIT runner names verified by the launcher
+        type: string
+        required: true
       shard_mode:
         description: Run the one-shard pilot or the two-runner benchmark
         type: choice
@@ -35,8 +39,22 @@ jobs:
         shell: bash
         env:
           BENCHMARK_SHARD: ${{ matrix.index }}
+          BENCHMARK_MODE: ${{ inputs.shard_mode }}
+          BENCHMARK_ROUTE: ${{ inputs.runner_label }}
+          EXPECTED_BENCHMARK_RUNNERS: ${{ inputs.expected_runners }}
+          ACTUAL_BENCHMARK_RUNNER: ${{ runner.name }}
         run: |
           set -euo pipefail
+          [[ "$BENCHMARK_ROUTE" =~ ^mjobs-shard-route-[0-9a-f]{32}$ ]]
+          runner_name_pattern='[[:alnum:]][[:alnum:]_-]{0,63}'
+          [[ "$ACTUAL_BENCHMARK_RUNNER" =~ ^${runner_name_pattern}$ ]]
+          case "$BENCHMARK_MODE" in
+            single) [[ "$EXPECTED_BENCHMARK_RUNNERS" =~ ^${runner_name_pattern}$ ]] ;;
+            pair) [[ "$EXPECTED_BENCHMARK_RUNNERS" =~ ^${runner_name_pattern},${runner_name_pattern}$ ]]
+                  test "${EXPECTED_BENCHMARK_RUNNERS%,*}" != "${EXPECTED_BENCHMARK_RUNNERS#*,}" ;;
+            *) exit 1 ;;
+          esac
+          [[ ",$EXPECTED_BENCHMARK_RUNNERS," == *",$ACTUAL_BENCHMARK_RUNNER,"* ]]
           test "${GITHUB_REPOSITORY,,}" = 'm-techlabs/mjobs'
           test "$GITHUB_REF" = 'refs/heads/main'
           test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
