@@ -394,6 +394,134 @@ main:focus{outline:none}
   .setup-strip.is-expanded li>div+div button{min-height:var(--height-control-touch)}
 }
 
+/* Career Ledger Applications screen (#1841): ruled record list, sticky stage headers, clean review sheet. */
+.applications-screen{min-width:0}
+.applications-screen .page-header{margin-top:var(--space-2);margin-bottom:var(--space-4)}
+.applications-screen .page-header h2{margin:0;font-size:var(--type-detail-heading);line-height:var(--line-heading);letter-spacing:-.015em}
+.applications-screen .page-header-action{flex:0 0 auto}
+.app-scope-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--space-5);flex-wrap:wrap;margin:0 0 var(--space-5);padding:var(--space-3) 0;border-top:1px solid var(--color-border);border-bottom:1px solid var(--color-border)}
+.app-scope-strip{display:flex;flex-wrap:wrap;gap:var(--space-6);margin:0;min-width:0}
+.app-scope-strip>div{display:grid;gap:2px;min-width:0}
+.app-scope-strip dt{font-size:var(--type-xs);font-weight:var(--weight-label);color:var(--color-muted)}
+.app-scope-strip dd{margin:0;font-size:var(--type-sm);font-weight:var(--weight-title);color:var(--color-text)}
+.app-scope-strip dd.is-accent{color:var(--color-accent)}
+.app-view-toggle{display:inline-flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--color-border-control);border-radius:var(--radius-control);background:var(--color-surface);flex:0 0 auto}
+.app-view-btn{min-height:32px;padding:4px 12px;border:0;border-radius:var(--radius-row);background:transparent;color:var(--color-muted);font-size:var(--type-xs);font-weight:var(--weight-label);white-space:nowrap}
+.app-view-btn:hover:not(.is-active){background:var(--color-hover);color:var(--color-text)}
+.app-view-btn.is-active{background:var(--color-primary);color:var(--color-primary-text)}
+.app-view-btn:focus-visible{outline:3px solid var(--color-focus);outline-offset:1px}
+.app-bulk-wrap .bulk-actions{margin:0 0 var(--space-4);padding:var(--space-2) 0;border:0;border-bottom:1px solid var(--color-border);border-radius:0;background:transparent;gap:var(--space-3);align-items:center}
+.app-bulk-wrap:not(.has-selection) .bulk-actions p{display:none}
+.app-bulk-wrap:not(.has-selection) .bulk-action-buttons button,.app-bulk-wrap:not(.has-selection) .bulk-status-select select{min-height:34px;padding:4px 10px;font-size:var(--type-xs)}
+.app-bulk-wrap:not(.has-selection) .bulk-status-select{display:flex;align-items:center;gap:var(--space-2);min-width:0;font-size:var(--type-xs);color:var(--color-muted)}
+.app-bulk-wrap .bulk-actions strong{font-size:var(--type-xs);color:var(--color-muted);font-weight:var(--weight-label)}
+.app-bulk-wrap .bulk-actions p{margin:2px 0 0;font-size:var(--type-xs);color:var(--color-subtle)}
+.app-bulk-wrap.has-selection .bulk-actions{padding:var(--space-3) var(--space-4);border:1px solid var(--color-accent);border-radius:var(--radius-group);background:var(--color-selection)}
+.app-bulk-wrap.has-selection .bulk-actions strong{color:var(--color-selection-text)}
+.app-workspace-shell.is-board .split-view{grid-template-columns:minmax(0,1fr)}
+.app-workspace-shell.is-board .split-view-detail{position:static;max-height:none}
+.app-ledger-list{min-width:0}
+.app-list-head{margin:0 0 var(--space-3)}
+.app-list-head h2{margin:0;font-size:var(--type-section)}
+.app-list-head p{margin:2px 0 0;font-size:var(--type-xs);color:var(--color-muted)}
+.app-ledger-groups{display:grid;gap:var(--space-5)}
+.app-ledger-stage{min-width:0}
+.app-stage-header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:var(--space-2);margin:0;padding:var(--space-2) 0;background:var(--color-bg);border-bottom:1px solid var(--color-border);font-size:var(--type-sm);font-weight:var(--weight-title);color:var(--color-text)}
+.app-stage-header .count-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:var(--radius-pill);background:var(--color-surface);border:1px solid var(--color-border);color:var(--color-muted);font-size:var(--type-xs);font-weight:var(--weight-label)}
+.app-ledger-table{border:0;border-radius:0;background:transparent}
+.app-ledger-table .record-row.app-ledger-header{display:grid;grid-template-columns:76px minmax(0,1fr);gap:var(--space-3);min-height:34px;padding:var(--space-1) var(--space-2);border-bottom:1px solid var(--color-border);background:transparent}
+.app-ledger-row{display:grid;grid-template-columns:76px minmax(0,1fr);gap:var(--space-3);align-items:center;border-bottom:1px solid var(--color-border);background:var(--color-surface);transition:background-color .12s ease}
+.app-ledger-row:hover{background:var(--color-hover)}
+.app-ledger-row.is-selected{background:var(--color-selection);box-shadow:inset 0 0 0 1px var(--color-accent)}
+.app-ledger-check{padding-left:var(--space-2);min-width:0}
+.app-ledger-check .bulk-select{font-size:var(--type-xs);color:var(--color-muted);gap:6px;cursor:pointer}
+.app-ledger-main-cell{min-width:0}
+.applications-screen .app-ledger-row-btn.job-card{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4);width:100%;margin:0;padding:var(--space-3) var(--space-3) var(--space-3) 0;border:0;border-radius:0;background:transparent;box-shadow:none;text-align:left;color:var(--color-text)}
+.applications-screen .app-ledger-row-btn.job-card:hover{background:transparent;border-color:transparent}
+.applications-screen .app-ledger-row-btn.job-card:focus-visible{outline:3px solid var(--color-focus);outline-offset:-3px}
+.app-ledger-cell-role{display:grid;gap:2px;min-width:0;flex:1 1 auto}
+.app-ledger-title{font-size:var(--type-sm);font-weight:var(--weight-label);color:var(--color-text);overflow-wrap:anywhere}
+.app-ledger-company{font-size:var(--type-xs);color:var(--color-muted);overflow-wrap:anywhere}
+.app-ledger-cell-status{display:grid;justify-items:end;gap:3px;flex:0 0 auto;text-align:right}
+.app-ledger-origin{font-size:var(--type-xs);color:var(--color-muted)}
+.app-ledger-ref{font-size:var(--type-xs);color:var(--color-muted)}
+.app-ledger-row.is-selected .app-ledger-ref,.app-ledger-row.is-selected .app-ledger-origin,.app-ledger-row.is-selected .app-ledger-company{color:var(--color-selection-text)}
+.app-board-columns{grid-auto-columns:minmax(260px,1fr);padding:var(--space-1) 0 var(--space-3)}
+.app-board-column{min-width:0;padding:var(--space-3);background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-group)}
+.app-board-column .app-stage-header{background:var(--color-surface);margin-bottom:var(--space-3)}
+.app-board-card-wrap{grid-template-columns:minmax(0,1fr);gap:var(--space-1);margin-bottom:var(--space-3)}
+.app-board-card-wrap:last-child{margin-bottom:0}
+.app-board-card-wrap .bulk-select{font-size:var(--type-xs);color:var(--color-muted);gap:6px}
+.applications-screen .app-board-card.job-card{display:grid;gap:var(--space-2);width:100%;padding:var(--space-3);border:1px solid var(--color-border);border-radius:var(--radius-row);background:var(--color-bg);box-shadow:none;text-align:left}
+.applications-screen .app-board-card.job-card .card-top{flex-wrap:wrap;gap:var(--space-1) var(--space-2)}
+.applications-screen .app-board-card.job-card.selected{background:var(--color-selection);border-color:var(--color-accent)}
+.app-board-card-foot{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.app-empty-stages-note{margin:var(--space-2) 0 0;font-size:var(--type-xs)}
+.applications-screen .split-view-detail{border:0;padding:0;background:transparent}
+.applications-screen .app-detail-pane.job-detail{padding:var(--space-6);border:1px solid var(--color-border);border-radius:var(--radius-group);background:var(--color-surface);box-shadow:none;min-width:0;overflow-wrap:anywhere}
+.applications-screen .app-detail-pane.job-detail>.empty-state{border:0;background:transparent;padding:var(--space-8) var(--space-4)}
+.applications-screen .app-detail-pane pre{max-width:100%;overflow-x:auto}
+.applications-screen .app-detail-pane input,.applications-screen .app-detail-pane select,.applications-screen .app-detail-pane textarea{max-width:100%;min-width:0}
+.app-detail-fieldset{border:0;padding:0;margin:0;min-width:0}
+.app-detail-header{display:grid;gap:var(--space-2);padding-bottom:var(--space-4);border-bottom:1px solid var(--color-border)}
+.app-detail-header h2{margin:0;font-size:var(--type-detail-heading);line-height:var(--line-heading)}
+.app-detail-subtitle{margin:2px 0 0;font-size:var(--type-sm);color:var(--color-muted)}
+.app-detail-status{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.app-detail-state-code{font-size:var(--type-xs);color:var(--color-subtle)}
+.app-detail-meta{margin:0;font-size:var(--type-xs);color:var(--color-muted)}
+.applications-screen .app-detail-pane .panel,.applications-screen .app-detail-pane .app-review-section{margin:var(--space-6) 0 0;padding:var(--space-5) 0 0;border:0;border-top:1px solid var(--color-border);border-radius:0;background:transparent;box-shadow:none}
+.applications-screen .app-detail-pane .app-review-section{margin-top:var(--space-4);border-top:0;padding-top:0}
+.app-review-section h3{margin:0 0 var(--space-1);font-size:var(--type-section)}
+.app-review-intro{margin:0 0 var(--space-4);font-size:var(--type-xs);max-width:72ch}
+.app-review-dl{display:grid;grid-template-columns:148px minmax(0,1fr);margin:0;border-top:1px solid var(--color-border)}
+.app-review-dl>dt{margin:0;padding:var(--space-3) var(--space-3) var(--space-3) 0;border-bottom:1px solid var(--color-border);font-size:var(--type-xs);font-weight:var(--weight-label);color:var(--color-muted)}
+.app-review-dl>dd{margin:0;padding:var(--space-3) 0;border-bottom:1px solid var(--color-border);font-size:var(--type-sm);color:var(--color-text);min-width:0;overflow-wrap:anywhere}
+.app-review-meta-line{margin:0 0 var(--space-2);font-size:var(--type-sm)}
+.app-document-preview{margin:var(--space-2) 0 0;padding:var(--space-4) var(--space-5);border:1px solid var(--color-border);border-radius:var(--radius-group);background:var(--color-bg);color:var(--color-text);font-family:inherit;font-size:var(--type-sm);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;max-width:72ch}
+.app-review-issues{margin:0;padding-left:var(--space-4);display:grid;gap:var(--space-1)}
+.app-review-dl>dd>p{margin:0 0 var(--space-2)}
+.app-review-dl>dd>p:last-child{margin-bottom:0}
+.app-review-dl>dd>ul{margin:var(--space-1) 0 var(--space-2);padding-left:var(--space-4)}
+.app-status-row{display:flex;align-items:flex-end;gap:var(--space-3);flex-wrap:wrap;margin:var(--space-3) 0}
+.app-status-row>label{flex:1 1 220px;min-width:0;margin:0}
+.app-status-row>button{flex:0 0 auto}
+.applications-screen .application-tracking{margin:var(--space-6) 0 0}
+.applications-screen .application-tracking ol{padding-left:var(--space-4);margin:var(--space-2) 0 0}
+.applications-screen .application-tracking li{padding:var(--space-2) 0;border-bottom:1px solid var(--color-border);font-size:var(--type-sm)}
+.app-loading-state{display:grid;gap:var(--space-3)}
+.app-loading-state p{margin:0;font-size:var(--type-xs);color:var(--color-muted)}
+.app-confirmation-pre{max-width:100%;overflow-x:auto;padding:var(--space-3);border:1px solid var(--color-border);border-radius:var(--radius-group);background:var(--color-bg)}
+.app-external-section{margin-top:var(--space-8);padding-top:var(--space-6);border-top:1px solid var(--color-border)}
+.app-section-head{margin-bottom:var(--space-4)}
+.app-section-head h2{margin:0;font-size:var(--type-section)}
+.app-section-head p{margin:var(--space-1) 0 0;font-size:var(--type-sm);color:var(--color-muted);max-width:72ch}
+.app-external-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-4);align-items:start}
+.app-external-grid>label{margin:0;min-width:0}
+.app-external-span{grid-column:1 / -1}
+.app-external-actions{margin-top:var(--space-4);display:flex;justify-content:flex-start}
+.app-workbench-section{margin-top:var(--space-8);padding-top:var(--space-6);border-top:1px solid var(--color-border)}
+.applications-screen .app-workbench-section>.panel.pipeline-workbench{margin:0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+.applications-screen .app-workbench-section .pipeline-workbench-items>.fact{border:0;border-bottom:1px solid var(--color-border);border-radius:0;background:transparent;padding:var(--space-3) 0}
+.applications-screen .app-workbench-section .pipeline-stage-group h3{font-size:var(--type-detail);margin:0 0 var(--space-2)}
+@media(max-width:780px){
+  .applications-screen .page-header{flex-direction:column;gap:var(--space-3)}
+  .applications-screen .page-header-action,.applications-screen .page-header-action .ui-button{width:100%}
+  .app-scope-bar{flex-direction:column;align-items:stretch;gap:var(--space-3)}
+  .app-scope-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3)}
+  .app-view-toggle{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .app-view-btn{min-height:var(--height-control-touch)}
+  .app-ledger-table .record-row.app-ledger-header{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .app-ledger-row{grid-template-columns:minmax(0,1fr);gap:var(--space-1);padding:var(--space-3)}
+  .app-ledger-check{padding-left:0}
+  .applications-screen .app-ledger-row-btn.job-card{flex-direction:column;align-items:flex-start;gap:var(--space-2);padding:var(--space-1) 0 0}
+  .app-ledger-cell-status{justify-items:start;text-align:left}
+  .applications-screen .app-detail-pane.job-detail{padding:var(--space-4)}
+  .app-review-dl{grid-template-columns:minmax(0,1fr)}
+  .app-review-dl>dt{padding:var(--space-3) 0 var(--space-1);border-bottom:0}
+  .app-review-dl>dd{padding:0 0 var(--space-3)}
+  .app-external-grid{grid-template-columns:minmax(0,1fr)}
+  .app-external-actions button{width:100%}
+
 /* Career Ledger Documents screen (#1844): compact ruled upload strip, versioned record rows, archive filter and secondary tools. */
 .documents-screen{min-width:0}
 .documents-screen .page-header{margin-top:var(--space-2);margin-bottom:var(--space-5)}
