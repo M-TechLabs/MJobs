@@ -11,7 +11,16 @@ import type {
   ProfessionalContact,
   ProfessionalContactsClient,
 } from './professional-contacts-client';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { ProfessionalContactOutcomeUncertainError } from './professional-contacts-client';
+import { ContactProposals } from './contact-proposals';
+
+const readCss = () => readFileSync(resolve(__dirname, 'professional-contacts.css'), 'utf8');
+
+function openAddContact(ui: ReturnType<typeof within>) {
+  act(() => { fireEvent.click(ui.getAllByRole('button', {name: 'Add contact'})[0]); });
+}
 
 const contact = (profileId: string, overrides: Partial<ProfessionalContact> = {}): ProfessionalContact => ({
   id: 'contact-1', profile_id: profileId, name: 'Morgan Example', role: 'Recruiter',
@@ -133,6 +142,7 @@ describe('ProfessionalContacts', () => {
       .mockRejectedValueOnce(new Error('durable list unavailable'));
     vi.mocked(client.hasPendingCreateAction).mockReturnValue(true);
     const ui = await mount({profileId: 'profile-A', client});
+    openAddContact(ui);
     fireEvent.change(ui.getByLabelText('Name'), {target: {value: 'Taylor Sample'}});
     fireEvent.click(ui.getByRole('button', {name: 'Save contact'}));
     await flush();
@@ -148,6 +158,7 @@ describe('ProfessionalContacts', () => {
       'create', '', 'The earlier contact action is still unconfirmed.'));
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const ui = await mount({profileId: 'profile-A', client});
+    openAddContact(ui);
     fireEvent.change(ui.getByLabelText('Name'), {target: {value: 'Taylor Sample'}});
     fireEvent.click(ui.getByRole('button', {name: 'Save contact'}));
     await flush();
@@ -208,6 +219,7 @@ describe('ProfessionalContacts', () => {
     const client = memoryClient();
     const ui = await mount({profileId: 'profile-A', client});
     expect(ui.getByRole('heading', {name: 'Professional contacts'})).toBeTruthy();
+    openAddContact(ui);
     fireEvent.change(ui.getByLabelText('Name'), {target: {value: 'Taylor Sample'}});
     fireEvent.change(ui.getByLabelText('Identity source'), {target: {value: 'CITED_SOURCE'}});
     fireEvent.change(ui.getByLabelText('Source URL'), {target: {value: 'https://example.test/team'}});
@@ -265,6 +277,7 @@ describe('ProfessionalContacts', () => {
     const client = memoryClient();
     vi.mocked(client.list).mockResolvedValue({profile_id: 'profile-A', contacts: []});
     const ui = await mount({profileId: 'profile-A', client});
+    openAddContact(ui);
     fireEvent.change(ui.getByLabelText('Name'), {target: {value: 'Unconfirmed Person'}});
     fireEvent.click(ui.getByRole('button', {name: 'Save contact'}));
     await flush();
@@ -325,5 +338,249 @@ describe('ProfessionalContacts', () => {
     expect(onExport).toHaveBeenCalledTimes(1);
     expect(container!.textContent).not.toContain('Morgan Example');
     expect(client.list).toHaveBeenCalledWith('profile-B');
+  });
+
+  it('uses shared design tokens only in professional-contacts.css', () => {
+    const css = readCss().replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css).not.toMatch(/#[0-9A-Fa-f]{3,8}\b/);
+    expect(css).not.toMatch(/rgba?\(/);
+    expect(css).toContain('var(--color-border)');
+    expect(css).toContain('var(--color-text)');
+  });
+
+  it('supports keyboard navigation across contact rows and renders loading/empty states cleanly', async () => {
+    const first = contact('profile-A', {id: 'c-1', name: 'Riley Sample', role: 'Data team lead', organization: 'Northstar Metrics'});
+    const second = contact('profile-A', {id: 'c-2', name: 'Casey Demo', role: 'Engineering peer', organization: 'Cedar Labs', follow_up_state: 'PLANNED', follow_up_at: '2026-12-22T15:00:00.000Z'});
+    const client = memoryClient([first, second]);
+    const ui = await mount({profileId: 'profile-A', client});
+
+    const table = ui.getByRole('table', {name: 'Saved professional contacts'});
+    expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Contact', 'Follow-up', 'Source']);
+    expect(ui.getByRole('article', {name: 'Contact Riley Sample'})).toBeTruthy();
+
+    const rileyRowBtn = ui.getByRole('button', {name: /Riley Sample/});
+    const caseyRowBtn = ui.getByRole('button', {name: /Casey Demo/});
+    rileyRowBtn.focus();
+    act(() => { fireEvent.keyDown(rileyRowBtn, {key: 'ArrowDown'}); });
+    expect(document.activeElement).toBe(caseyRowBtn);
+    expect(ui.getByRole('article', {name: 'Contact Casey Demo'})).toBeTruthy();
+
+    act(() => { fireEvent.keyDown(caseyRowBtn, {key: 'Home'}); });
+    expect(document.activeElement).toBe(rileyRowBtn);
+    expect(ui.getByRole('article', {name: 'Contact Riley Sample'})).toBeTruthy();
+
+    act(() => { fireEvent.keyDown(rileyRowBtn, {key: 'End'}); });
+    expect(document.activeElement).toBe(caseyRowBtn);
+    expect(ui.getByRole('article', {name: 'Contact Casey Demo'})).toBeTruthy();
+
+    let resolveList!: (value: {profile_id: string; contacts: readonly ProfessionalContact[]}) => void;
+    const pendingClient = memoryClient();
+    vi.mocked(pendingClient.list).mockReturnValueOnce(new Promise(resolve => { resolveList = resolve; }));
+    const loadingContainer = document.createElement('div');
+    document.body.append(loadingContainer);
+    const loadingRoot = createRoot(loadingContainer);
+    await act(async () => { loadingRoot.render(<ProfessionalContacts profileId="profile-L" client={pendingClient}/>); });
+    expect(within(loadingContainer).getByRole('status', {name: 'Loading records'})).toBeTruthy();
+    await act(async () => { resolveList({profile_id: 'profile-L', contacts: []}); });
+    await flush();
+    expect(within(loadingContainer).getByText('No professional contacts are saved for this profile.')).toBeTruthy();
+    await act(async () => { loadingRoot.unmount(); });
+    loadingContainer.remove();
+  });
+
+  it('closes the Add contact dialog on cancel and opens empty-state ContactProposals cleanly', async () => {
+    const client = memoryClient();
+    const ui = await mount({profileId: 'profile-A', client});
+    openAddContact(ui);
+    const dialog = container!.querySelector('dialog.ui-dialog') as HTMLDialogElement;
+    expect(dialog.hasAttribute('open')).toBe(true);
+    act(() => { fireEvent.click(within(dialog).getByRole('button', {name: 'Cancel'})); });
+    expect(dialog.hasAttribute('open')).toBe(false);
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({profile_id: 'profile-A', proposals: []}), {
+      status: 200, headers: {'content-type': 'application/json'},
+    })));
+    const proposalHost = document.createElement('div');
+    document.body.append(proposalHost);
+    const proposalRoot = createRoot(proposalHost);
+    await act(async () => { proposalRoot.render(<ContactProposals profileId="profile-A"/>); });
+    await flush();
+    const proposalUi = within(proposalHost);
+    expect(proposalUi.getByRole('heading', {name: 'Evidence-bound contact proposals'})).toBeTruthy();
+    expect(proposalUi.getByRole('heading', {name: 'No evidence proposals yet'})).toBeTruthy();
+    act(() => { fireEvent.click(proposalUi.getAllByRole('button', {name: 'Add evidence proposal'})[0]); });
+    expect((proposalHost.querySelector('dialog.ui-dialog') as HTMLDialogElement).hasAttribute('open')).toBe(true);
+    await act(async () => { proposalRoot.unmount(); });
+    proposalHost.remove();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('ContactProposals', () => {
+  const sampleProposal = {
+    id: 'prop-1',
+    profile_id: 'profile-A',
+    request_id: 'req-1',
+    expires_at: '2026-12-30T00:00:00Z',
+    reviewed_at: null,
+    crm_contact_id: null,
+    disposition: 'AWAITING_USER_REVIEW',
+    review_reasons: ['Missing email'],
+    attributed_name: 'Jordan Example',
+    role_excerpt: 'Hiring manager on fictional posting.',
+    source_reference: 'https://example.invalid/jobs/1',
+    observed_at: '2026-12-19T18:00:00Z',
+    scope: {
+      profile_id: 'profile-A',
+      company_id: 'cmp-1',
+      company_purpose: 'Hiring team review',
+      job_id: 'job-1',
+      job_role: 'Staff Engineer',
+    },
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function mountProposals(profileId = 'profile-A') {
+    if (root) {
+      const previousRoot = root;
+      await act(async () => previousRoot.unmount());
+    }
+    container?.remove();
+    container = document.createElement('div');
+    document.body.append(container);
+    const nextRoot = createRoot(container);
+    root = nextRoot;
+    await act(async () => { nextRoot.render(<ContactProposals profileId={profileId}/>); });
+    await flush();
+    return within(container);
+  }
+
+  it('shows only the load error without EmptyState or an enabled Add CTA, and recovers on Retry', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({detail: 'Proposal service offline'}), {
+        status: 503, headers: {'content-type': 'application/json'},
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({profile_id: 'profile-A', proposals: []}), {
+        status: 200, headers: {'content-type': 'application/json'},
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    const alert = ui.getByRole('alert');
+    expect(within(alert).getByRole('heading', {name: 'Proposals could not be loaded'})).toBeTruthy();
+    expect(ui.queryByRole('heading', {name: 'No evidence proposals yet'})).toBeNull();
+    const headerAdd = ui.getByRole('button', {name: 'Add evidence proposal'}) as HTMLButtonElement;
+    expect(headerAdd.disabled).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(within(alert).getByRole('button', {name: 'Retry'}));
+    });
+    await flush();
+    expect(ui.queryByRole('alert')).toBeNull();
+    expect(ui.getByRole('heading', {name: 'No evidence proposals yet'})).toBeTruthy();
+    expect((ui.getAllByRole('button', {name: 'Add evidence proposal'})[0] as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('keeps save errors scoped to the dialog and clears them on Cancel without leaking a load error', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        return new Response(JSON.stringify({detail: 'Invalid evidence scope'}), {
+          status: 422, headers: {'content-type': 'application/json'},
+        });
+      }
+      return new Response(JSON.stringify({profile_id: 'profile-A', proposals: []}), {
+        status: 200, headers: {'content-type': 'application/json'},
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    act(() => { fireEvent.click(ui.getAllByRole('button', {name: 'Add evidence proposal'})[0]); });
+    const dialog = container!.querySelector('dialog.ui-dialog') as HTMLDialogElement;
+    const modal = within(dialog);
+    fireEvent.change(modal.getByLabelText('Company ID'), {target: {value: 'cmp-1'}});
+    fireEvent.change(modal.getByLabelText('Company purpose'), {target: {value: 'Hiring'}});
+    fireEvent.change(modal.getByLabelText('Job ID'), {target: {value: 'job-1'}});
+    fireEvent.change(modal.getByLabelText('Job role'), {target: {value: 'Engineer'}});
+    await act(async () => {
+      fireEvent.submit(dialog.querySelector('form')!);
+    });
+    await flush();
+
+    expect(modal.getByRole('heading', {name: 'Proposal could not be saved'})).toBeTruthy();
+    expect(modal.getByText(/Invalid evidence scope/)).toBeTruthy();
+
+    act(() => { fireEvent.click(modal.getByRole('button', {name: 'Cancel'})); });
+    expect(dialog.hasAttribute('open')).toBe(false);
+    expect(ui.queryByRole('alert')).toBeNull();
+    expect(ui.queryByRole('heading', {name: 'Proposals could not be loaded'})).toBeNull();
+    expect(ui.queryByText(/Invalid evidence scope/)).toBeNull();
+    expect(ui.getByRole('heading', {name: 'No evidence proposals yet'})).toBeTruthy();
+  });
+
+  it('labels review failures accurately, keeps proposals visible, and dismisses cleanly', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.endsWith('/review')) {
+        return new Response(JSON.stringify({detail: 'Review conflict detected'}), {
+          status: 409, headers: {'content-type': 'application/json'},
+        });
+      }
+      return new Response(JSON.stringify({profile_id: 'profile-A', proposals: [sampleProposal]}), {
+        status: 200, headers: {'content-type': 'application/json'},
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    expect(ui.getByText('Jordan Example')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(ui.getByRole('button', {name: 'Review and save CRM candidate'}));
+    });
+    await flush();
+
+    const alert = ui.getByRole('alert');
+    expect(within(alert).getByRole('heading', {name: 'Proposal could not be reviewed'})).toBeTruthy();
+    expect(within(alert).getByText(/Review conflict detected/)).toBeTruthy();
+    expect(ui.queryByRole('heading', {name: 'Proposals could not be loaded'})).toBeNull();
+    expect(ui.getByText('Jordan Example')).toBeTruthy();
+
+    act(() => { fireEvent.click(within(alert).getByRole('button', {name: 'Dismiss'})); });
+    expect(ui.queryByRole('alert')).toBeNull();
+  });
+
+  it('reports readback failure after a successful review as a load error instead of a review error', async () => {
+    let getCount = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.endsWith('/review')) {
+        return new Response(JSON.stringify({ok: true}), {
+          status: 200, headers: {'content-type': 'application/json'},
+        });
+      }
+      getCount += 1;
+      if (getCount === 1) {
+        return new Response(JSON.stringify({profile_id: 'profile-A', proposals: [sampleProposal]}), {
+          status: 200, headers: {'content-type': 'application/json'},
+        });
+      }
+      return new Response(JSON.stringify({detail: 'Readback failed'}), {
+        status: 503, headers: {'content-type': 'application/json'},
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    await act(async () => {
+      fireEvent.click(ui.getByRole('button', {name: 'Review and save CRM candidate'}));
+    });
+    await flush();
+
+    const alert = ui.getByRole('alert');
+    expect(within(alert).getByRole('heading', {name: 'Proposals could not be loaded'})).toBeTruthy();
+    expect(ui.queryByRole('heading', {name: 'Proposal could not be reviewed'})).toBeNull();
+    expect(ui.queryByRole('heading', {name: 'No evidence proposals yet'})).toBeNull();
+    expect((ui.getByRole('button', {name: 'Add evidence proposal'}) as HTMLButtonElement).disabled).toBe(true);
   });
 });
