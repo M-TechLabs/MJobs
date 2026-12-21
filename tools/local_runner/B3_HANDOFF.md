@@ -1,6 +1,48 @@
 # B3 local PR checks - VALIDATING
 
 
+## Baseline classification and main reconciliation, 2026-12-21 20:51Z
+
+The corrected full gate on clean `7e8babb817739ac696488038eeda3c73a48c5c51`
+completed with **1 failed, 11430 passed, 67 skipped, 2 xfailed, 11 warnings and
+10269 subtests passed** in 1339.00s; overall prepush 1355.0s. The only failure was
+`test_llm_shared_admission.py::SharedAdmissionTests::test_explicit_default_engines_share_file_database_concurrency_and_rate`
+at line 244: `the shared provider rate token must block dispatch`. Both earlier
+concurrency-contract failures were resolved. PG/Redis was NOT_RUN after the unit
+failure. B2's final receipt named moving `origin/main` as `4dd0cdd7baa2`, while the
+immutable tested B3 head still branched from `06d857452`; those facts are distinct.
+
+Coordinator message `msg_0dd3c7b9649f` authorized repeated focused diagnosis on B3
+and clean pinned main, then reconciliation and ONE complete gate. The exact test
+was run as ten fresh pinned-Python pytest processes per head, two heads in parallel:
+**B3 10/10 PASS**, **clean main 4dd0cdd7b 10/10 PASS**. Per-process durations were
+1.073–1.613s at 20:50:22–20:50:35Z. No tests, clocks, waits, rate settings or source
+were modified. The test itself clears the environment and sets a 30-second window.
+The baseline checkout is retained at
+`H:\DEV\MJobs-worktrees\b3-main-diagnosis-4dd0cdd7b` with detached exact main HEAD.
+Raw logs, UTC/elapsed records and non-secret environment metadata are local only.
+
+Shared-admission code and test blobs are identical on the two heads:
+
+- `services/ai/shared_admission_store.py`: `c0fc6ec859659359593b40e8328d32a308a5ac85`.
+- `services/ai/telemetry.py`: `67d393cff787f721f7aeee826b3efc8af22c250b`.
+- `tests/unit/test_llm_shared_admission.py`: `9efb01f85fc2c00f3424a952027d9c7611f9d764`.
+
+Classification: **not reproduced in focused runs; no deterministic B3 regression
+shown**. Fixed database-wall-clock windows use `floor(now / window_seconds)` and
+the test does not freeze that clock, so a boundary/timing failure is plausible;
+it is NOT a proven root cause or proof the complete suite passes. No baseline
+failure was observed in these twenty focused runs. Do not weaken or skip the test.
+
+Merged pinned protected main `4dd0cdd7baa26e828a8ba89057ab80b5f2df2235` into B3
+with merge commit `e518464c2b0b0356804acffbf728c145d838bd5f`, preserving prior B3
+commits. There were no conflicts or B1 policy overlaps. Focused CI/B3/merge-queue
+checks on the merged source: **124 passed, 76 subtests passed** in 3.07s.
+The next full gate pins `--base 4dd0cdd7baa26e828a8ba89057ab80b5f2df2235` to avoid
+moving shared-ref evidence, with `--integration --budget-seconds 3600
+--python-timeout-seconds 3600`. Publication still requires a complete green gate,
+A1 open, and fresh independent review; all live measurements remain NOT_MEASURED.
+
 ## Concurrency correction authorized 2026-12-21 20:24Z
 
 Coordinator messages `msg_dc9dfd7cb85d` and `msg_970f46358326` authorize fixing
