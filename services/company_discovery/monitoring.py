@@ -1051,12 +1051,13 @@ def _previous_verify_failure_count(connection, source_id, spec):
     """Read a failure streak only for the exact source configuration."""
     row = connection.execute(select(m.audit.c.payload).where(
         m.audit.c.entity_id == source_id,
-        m.audit.c.action == 'COMPANY_SOURCE_VERIFIED').order_by(
+        m.audit.c.action == 'COMPANY_SOURCE_VERIFIED',
+        m.audit.c.payload['source_version'].as_string() == spec['source_version'],
+        m.audit.c.payload['monitoring_revision'].as_integer() == spec['monitoring_revision'],
+        m.audit.c.payload['profile_id'].as_string() == spec['profile_id'],
+        m.audit.c.payload['result'].as_string().in_(_VERIFY_RESULTS)).order_by(
             m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
-    if (not isinstance(row, dict) or row.get('result') not in _VERIFY_RESULTS
-            or row.get('source_version') != spec['source_version']
-            or row.get('monitoring_revision') != spec['monitoring_revision']
-            or row.get('profile_id') != spec['profile_id']):
+    if not isinstance(row, dict) or row.get('result') not in _VERIFY_RESULTS:
         return 0
     if row['result'] == 'ENDPOINT_AVAILABLE':
         return 0

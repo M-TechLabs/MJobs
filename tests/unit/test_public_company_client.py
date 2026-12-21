@@ -92,6 +92,33 @@ class PublicCompanyClientTests(unittest.TestCase):
         finally:
             client.close()
 
+    def test_redirect_identity_normalizes_authority_and_default_port(self):
+        client = PublicCompanyClient("https://example.test/jobs")
+        try:
+            with patch.object(client, "_load_robots"), patch.object(client, "_wait"), patch.object(
+                    client, "_request_once", return_value=response(
+                        302, headers={"location": "https://EXAMPLE.test:443/jobs"})) as request:
+                with self.assertRaisesRegex(PublicFetchError, "REDIRECT_LOOP"):
+                    client.get("https://example.test/jobs")
+            request.assert_called_once()
+        finally:
+            client.close()
+
+    def test_two_hop_redirect_loop_is_rejected_before_third_request(self):
+        client = PublicCompanyClient("https://example.test/jobs")
+        replies = [
+            response(302, headers={"location": "/alternate"}),
+            response(302, headers={"location": "/jobs"}),
+        ]
+        try:
+            with patch.object(client, "_load_robots"), patch.object(client, "_wait"), patch.object(
+                    client, "_request_once", side_effect=replies) as request:
+                with self.assertRaisesRegex(PublicFetchError, "REDIRECT_LOOP"):
+                    client.get("https://example.test/jobs")
+            self.assertEqual(request.call_count, 2)
+        finally:
+            client.close()
+
     def test_redirect_target_is_checked_against_robots_before_egress(self):
         client = PublicCompanyClient("https://example.test/jobs")
         first = response(302, headers={"location": "https://example.test/private"})

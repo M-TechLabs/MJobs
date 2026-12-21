@@ -515,7 +515,6 @@ class PublicCompanyClient:
                 raise PublicFetchError("REDIRECT_BLOCKED")
             target_identity = str(httpx.URL(target).copy_with(fragment=None))
             if target_identity in seen:
-                self._record_blocked_redirect(current, location, target=target)
                 raise PublicFetchError("REDIRECT_LOOP")
             seen.add(target_identity)
             history.append(response)

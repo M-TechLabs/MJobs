@@ -298,6 +298,10 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
         self.assertTrue(receipt["ats_endpoint_redirected"])
         self.assertEqual(receipt["consecutive_verification_failures"], 0)
         self.assertEqual(receipt["ats_endpoint_observation"]["provider"], "workable")
+        status = read_verify_status(self.store, "fixture", self.source["id"],
+                                    "ats-observation-same-origin-feed-redirect")
+        self.assertEqual(status["verification_status"], "ENDPOINT_AVAILABLE")
+        self.assertIsNone(status["error_category"])
         serialized = json.dumps(receipt).casefold()
         self.assertNotIn("current-jobs.json", serialized)
         self.assertNotIn("jobs.json", serialized)
@@ -334,6 +338,14 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
             legacy_payload.pop("consecutive_verification_failures")
             connection.execute(update(m.audit).where(m.audit.c.id == row.id).values(
                 payload=legacy_payload))
+        with self.store.engine.connect() as connection:
+            self.assertEqual(_previous_verify_failure_count(connection, self.source["id"], current_spec), 1)
+            other_profile = dict(first, profile_id="other-profile", result="ENDPOINT_AVAILABLE",
+                                 error_code=None, consecutive_verification_failures=0)
+            connection.execute(m.audit.insert().values(
+                id=identity("test-interleaved-verify-profile", self.source["id"]),
+                entity_id=self.source["id"], action="COMPANY_SOURCE_VERIFIED",
+                payload=other_profile, timestamp=datetime.now(timezone.utc)))
         with self.store.engine.connect() as connection:
             self.assertEqual(_previous_verify_failure_count(connection, self.source["id"], current_spec), 1)
 
