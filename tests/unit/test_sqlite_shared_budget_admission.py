@@ -178,12 +178,12 @@ class SharedBudgetAdmissionTests(unittest.TestCase):
         self.assertIn(("owner-a", "refunded", None), self.holds())
 
     def test_expired_dispatched_attempt_keeps_budget_held_until_owner_finalizes(self):
-        # Dispatch includes a SQLite transaction. Keep it well outside the
-        # expiry window so runner scheduling/transaction latency cannot turn
-        # this into a pre-dispatch expiry test; expiration is exercised below.
-        lease = self.acquire("owner-a", budget=_budget(), lease_seconds=5.0)
+        # Dispatch includes a SQLite transaction. Keep it outside the original
+        # 50ms window so runner scheduling cannot turn this into a pre-dispatch
+        # expiry test, while keeping the expiry wait short for the unit suite.
+        lease = self.acquire("owner-a", budget=_budget(), lease_seconds=1.0)
         lease.mark_dispatched()
-        time.sleep(5.1)
+        time.sleep(1.1)
         with self.assertRaises(SharedBudgetRejected):
             self.acquire("owner-b", budget=_budget())
         self.assertEqual(self._single_workspace_held(), SIX_USD)

@@ -35,6 +35,10 @@ from services.discovery.sources.remotive import Remotive, SourceError
 from tests.unit.test_ai_tls_handshake import tls_contexts
 
 
+_CONNECT_DEADLINE_ASSERTION_SECONDS = 1.1
+_CONNECT_DEADLINE_OBSERVATION_SLACK_SECONDS = 0.4
+
+
 def peer_closed_within(connection, timeout):
     """Observe peer EOF/reset without charging a fixture thread's scheduling."""
     deadline = time.monotonic() + timeout
@@ -753,13 +757,15 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
                                                  f"Cancelled worker did not finish bounded cleanup during {mode}")
                             else:
                                 if mode == "connect-stall":
-                                    # The production deadline remains unchanged;
-                                    # leave bounded runner-scheduling slack for
-                                    # observing the transport's exit event.
-                                    self.assertTrue(connect_exited.wait(1.5),
+                                    # The worker records its exit timestamp before
+                                    # signaling; only the observer wait gets slack.
+                                    self.assertTrue(connect_exited.wait(
+                                        _CONNECT_DEADLINE_ASSERTION_SECONDS
+                                        + _CONNECT_DEADLINE_OBSERVATION_SLACK_SECONDS),
                                                     "TCP connect transport ignored the operation deadline")
                                     transport_elapsed = connect_exit["at"] - started
-                                    self.assertLess(transport_elapsed, 1.5,
+                                    self.assertLess(transport_elapsed,
+                                                    _CONNECT_DEADLINE_ASSERTION_SECONDS,
                                                     f"TCP connect transport exceeded the operation deadline: "
                                                     f"{transport_elapsed:.3f}s; exit={connect_exit}")
                                     self.assertEqual(connect_exit["fileno"], -1,
