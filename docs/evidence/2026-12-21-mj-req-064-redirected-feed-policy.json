@@ -8,8 +8,8 @@
     "branch": "MulattoTech/finish-65-luna",
     "base_sha": "8751cf3178b45927c3a08ef8835ae8827922c4ef",
     "implementation_commit": "f8bdf3476f515c9048a11191aeb4ef55d7898e1f",
-    "test_commit": "5695e5ab0899e327bc618c7836e86878d90cadb8",
-    "tested_head": "5695e5ab0899e327bc618c7836e86878d90cadb8"
+    "test_commit": "cd335c52b7363659340961ad9412e5738c817abb",
+    "tested_head": "cd335c52b7363659340961ad9412e5738c817abb"
   },
   "criteria": [
     {
@@ -47,20 +47,20 @@
     "ci_repository_policy": "PASS: python -m tools.ci.check_repository"
   },
   "not_run": [
-    "Guarded PostgreSQL/Redis integration: PASS on prior PR head 18e172bf; this final local commit still awaits its exact-head hosted integration result.",
-    "Hosted CI / required: PASS on prior PR head 18e172bf; latest commit awaits hosted exact-head checks.",
+    "Hosted CI / required, PostgreSQL/Redis integration, and synthetic acceptance: PASS on PR head 653b40c; latest source head awaits exact-head hosted results.",
     "Fresh exact-head independent audit: pending after update to PR #1902.",
+    "Full local unit inventory: last run at 5cde628, partial with 14 environment dependency failures; focused changed-area suite passed on current implementation commit.",
     "Live provider and installed-deployment evidence: NOT_RUN; no real external submission, provider request, or secret was used."
   ],
-  "recorded_at_utc": "2026-12-21T20:10:00Z",
+  "recorded_at_utc": "2026-12-21T20:14:00Z",
   "full_unit_validation": {
     "command": "python -m pytest -q -p no:cacheprovider tests/unit",
     "result": "PARTIAL: 11358 passed, 67 skipped, 2 xfailed, 14 failed, 10250 subtests passed; failures are unrelated environment mismatches: missing playwright._impl._transport/_connection (4 tests), installed RQ version is not 2.12 (10 tests).",
     "run_head": "5cde628e65a68a8bc81b1ee1ef318bcfee5cf3b1"
   },
-  "tested_source_scope": "Focused tests cover this exact implementation and test commit; later commits contain evidence-only documentation. No executable source changed after the tested head.",
+  "tested_source_scope": "Focused suite passed on this implementation/test commit; later commits contain evidence-only documentation. No executable source changed after the tested head.",
   "review_followup": {
     "status": "LOCAL_FIXES_COMPLETE; fresh exact-head audit pending",
-    "summary": "Streak lookup is filtered to exact source version, monitoring revision and profile before selecting the latest receipt; redirected feed and failure receipts are exercised through read_verify_status; failure reasons remain URL/content-free; feed loop, legacy streak, interleaved profile, fragment rejection, authority normalization and two-hop loop are covered."
+    "summary": "Failure streak is selected per source version, monitoring revision and profile and read/receipt write is serialized under the existing source lock; status/read contracts remain unchanged; reader-path, interleaved-profile, legacy receipt and third-failure cap tests pass; feed origin is checked explicitly; loop normalization and two-hop cases are covered. Failure receipt preserves the cause while coordinator-mandated streak-two status remains ENDPOINT_CHANGED / MONITOR_FEED_CHANGED."
   }
 }
