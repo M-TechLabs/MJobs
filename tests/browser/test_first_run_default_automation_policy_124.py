@@ -303,7 +303,8 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
                     card = page.locator(".job-grid .job-list .job-card").filter(
                         has_text="Synthetic Python Engineer")
                     expect(card).to_be_visible()
-                    expect(card).to_contain_text("Match Score")
+                    expected_score = f"{int(float(score) + 0.5)}%"
+                    expect(card.locator(".job-ledger-grade .score")).to_contain_text(expected_score)
                     self.assertNotIn("Unscored", card.inner_text())
                     card.click()
                     tailoring = page.get_by_label("Order approved skills for this job", exact=True)

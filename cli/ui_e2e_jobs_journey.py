@@ -160,21 +160,16 @@ def canonical_posting_count_matches(list_count, postings):
 
 
 def visible_posting_count_footer_matches(card, posting_count):
-    """Require one visible exact count item in the selected card's footer."""
+    """Require one visible exact count item in the selected card's source line."""
     if (not isinstance(posting_count, int) or isinstance(posting_count, bool)
             or posting_count < 1):
         return False
-    footer = card.locator(".card-foot")
-    if footer.count() != 1 or not footer.is_visible():
+    source_line = card.locator(".job-ledger-source-line")
+    if source_line.count() != 1 or not source_line.is_visible():
         return False
     expected = f"{posting_count} posting" + ("" if posting_count == 1 else "s")
-    items = footer.locator(":scope > span")
-    exact_visible_items = 0
-    for index in range(items.count()):
-        item = items.nth(index)
-        if item.is_visible() and item.inner_text().strip() == expected:
-            exact_visible_items += 1
-    return exact_visible_items == 1
+    items = [item.strip() for item in source_line.inner_text().split(" · ")]
+    return items.count(expected) == 1
 
 
 def open_job_detail_for_selected_card(page, card, title, expect):

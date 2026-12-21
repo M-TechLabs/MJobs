@@ -31,7 +31,6 @@ import { discoveryActivity, type DiscoveryActivity } from './company-activity';
 import { addSelectedExtraction, cleanLines } from './profile-import';
 import { type Resume, type Extraction } from './resume-library';
 import { SourceValueEvidence, type SourceValueResolution } from './source-value-evidence';
-import { SelectableCard } from './selectable-card';
 import { JobCard, matchGradeLevel, moveJobsListFocus } from './job-card';
 import { JobsFiltersBar } from './jobs-filters';
 import {
