@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "slots": 2,
+  "max_slots": 4,
+  "cpus": 1,
+  "memory_gib": 2,
+  "pids_limit": 512,
+  "job_ttl_seconds": 3600,
+  "runner_image_id": null,
+  "proxy_image_id": null,
+  "contract_sha256": null
+}
