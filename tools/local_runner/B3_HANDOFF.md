@@ -1,5 +1,36 @@
 # B3 local PR checks - audit correction; fresh head review pending
 
+## Complete correction gate PASS, 2026-12-21 23:01Z
+
+The coordinator subsequently required one complete B2 gate on the executable
+correction. It passed on clean source
+`ff84393fe91d22edcafad33f8f1ef0c0ef88ed14`, pinned base
+`4dd0cdd7baa26e828a8ba89057ab80b5f2df2235`, from 22:43:29Z to 23:01:20Z:
+
+```powershell
+H:\DEV\MJobs\.venv\Scripts\python.exe -u tools/dev/prepush.py --base 4dd0cdd7baa26e828a8ba89057ab80b5f2df2235 --integration --budget-seconds 3600 --python-timeout-seconds 3600
+```
+
+- **PASS** overall in **1070.4s**; diff 0.1s, repository policy 0.4s and secret
+  scan 6.2s (4,905 files, 1,327 branch-diff lines).
+- **PASS** full unit phase, 1054.4s: JUnit 21,782 entries including subtests,
+  zero failures/errors, 67 skipped and two expected failures; XML duration
+  1050.228s. Only a JUnit output option was added; no filtering or weakening.
+- **PASS** bounded PostgreSQL 17 / Redis 7 integration, four targets:
+  **16 passed and 18 subtests passed in 4.36s**; phase 9.4s.
+- **SKIP** web: no changed web files.
+- Fixture `mjobs-prepush-9b0b0d4cc820` disposed; exact ownership-label queries
+  confirmed zero containers/networks at 23:01:37Z. The B3 exclusive lock was then
+  released. All 22 process samples, 22:43:59Z-23:01:18Z, found no foreign heavy
+  suite; this is sampled evidence, not continuous host attestation.
+
+This subsequent receipt supersedes the initial correction's NOT_RUN full-gate
+state below. Its evidence-only follow-up commit changes this handoff alone;
+executable/test source remains exactly `ff84393fe`. The newer PR-base tests from
+#1896/#1895 remain outside this pinned-base local receipt, so fresh combined-base
+hosted checks and independent exact-head DeepSeek review remain required.
+Auto-merge stays off and live runner measurements remain NOT_MEASURED.
+
 ## Audit correction, 2026-12-21 22:40Z
 
 Independent review of published PR #1906 head
