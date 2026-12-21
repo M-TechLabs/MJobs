@@ -104,7 +104,7 @@ describe('PipelineWorkbenchView',()=>{
     expect(html).toContain('Showing 1 of 201 jobs; readiness counts cover only displayed jobs');
     expect(html).toContain('Ready to prepare: 1');
     expect(html).not.toContain('Newly discovered:');
-    expect(html).not.toContain('aria-label="Filter pipeline readiness stage"');
+    expect(html).toContain('aria-label="Group by readiness"');
     expect(html).toContain('Group by readiness');
     expect(()=>parsePipelineWorkbench({...capped,counts:{total:0,by_stage:{READY_TO_PREPARE:1}}},'profile-a'))
       .toThrow('PIPELINE_RESPONSE_INVALID');

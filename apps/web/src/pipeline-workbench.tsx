@@ -244,16 +244,10 @@ function selectedItems(items:PipelineWorkbenchItem[],filter:StageFilter):Pipelin
   return filter==='ALL'?items:items.filter(item=>item.stage===filter);
 }
 
-function matchGrade(score:number):{level:1|2|3;label:string} {
-  if(score>=75)return {level:3,label:'Strong match'};
-  if(score>=50)return {level:2,label:'Fair match'};
-  return {level:1,label:'Weak match'};
-}
-
-function scoreToneClass(score:number):string {
-  if(score>=75)return 'is-strong';
-  if(score>=50)return 'is-fair';
-  return 'is-weak';
+function matchGrade(score:number):{level:1|2|3;label:string;toneClass:string} {
+  if(score>=75)return {level:3,label:'Strong match',toneClass:'is-strong'};
+  if(score>=50)return {level:2,label:'Fair match',toneClass:'is-fair'};
+  return {level:1,label:'Weak match',toneClass:'is-weak'};
 }
 
 export function PipelineWorkbenchView({profileId,workbench,loading,error,notice,actionError,stageFilter='ALL',onStageFilter,
@@ -313,7 +307,7 @@ export function PipelineWorkbenchView({profileId,workbench,loading,error,notice,
     <div className="pipeline-filter-bar">
       <div className="pipeline-filter-select">
         <Field id="pipeline-readiness-filter" label="Group by readiness">
-          <select value={stageFilter} onChange={event=>onStageFilter?.(event.target.value as StageFilter)}>
+          <select aria-label="Group by readiness" value={stageFilter} onChange={event=>onStageFilter?.(event.target.value as StageFilter)}>
             <option value="ALL">All readiness groups</option>
             {PIPELINE_STAGES.map(stage=><option key={stage} value={stage}>{STAGE_LABELS[stage]}</option>)}
           </select>
@@ -362,7 +356,7 @@ export function PipelineWorkbenchView({profileId,workbench,loading,error,notice,
               </div>
               <div className="pipeline-cell-match">
                 {grade!==null&&roundedScore!==null
-                  ?<div className={`pipeline-grade ${scoreToneClass(roundedScore)}`}>
+                  ?<div className={`pipeline-grade ${grade.toneClass}`}>
                     <StatusChip variant="grade" gradeLevel={grade.level}>{grade.label}</StatusChip>
                     <span className="pipeline-score-num num" aria-label={`Match score ${roundedScore}`}>Score {roundedScore}</span>
                   </div>

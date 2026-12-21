@@ -173,6 +173,9 @@ class PipelineWorkbenchBrowserTests(unittest.TestCase):
                     navigate_to_tab(page, "Pipeline")
                     workbench = page.get_by_role("region", name="Pipeline workbench")
                     expect(workbench).to_be_visible()
+                    expect(workbench.get_by_role(
+                        "combobox", name="Group by readiness", exact=True,
+                    )).to_be_visible()
                     expect(workbench).to_contain_text("Synthetic Pipeline Engineer")
                     expect(workbench).to_contain_text("Synthetic Pipeline Employer")
                     expect(workbench).not_to_contain_text("Foreign Synthetic")
