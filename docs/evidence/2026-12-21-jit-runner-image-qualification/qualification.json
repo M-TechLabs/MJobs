@@ -1,0 +1,1003 @@
+{
+  "schema_version": 1,
+  "task": "MJobs Finish Line 1.0 worker item 68: separate GitHub Actions ephemeral JIT runner image",
+  "generated_at": "2026-12-21T19:14:53.827219Z",
+  "metadata": {
+    "generated_at": "2026-12-21T19:14:22.984570Z",
+    "image_tag": "mjobs-jit-runner:20261221-e39331a",
+    "image_id": "sha256:ee4be72bcb32975edffec0c25757b14be7fb5c284118263d984e2a063f04ae9a",
+    "image_created": "2026-12-21T19:12:35.73384084Z",
+    "image_size_bytes": 1802723277,
+    "image_architecture": "amd64",
+    "image_os": "linux",
+    "image_layers": 18,
+    "image_repo_digests": [
+      "mjobs-jit-runner@sha256:ee4be72bcb32975edffec0c25757b14be7fb5c284118263d984e2a063f04ae9a"
+    ],
+    "image_user": "1001:1001",
+    "image_entrypoint": [
+      "/usr/bin/python3.12",
+      "-I",
+      "-B",
+      "/opt/mjobs/jit/entrypoint.py"
+    ],
+    "image_env": [
+      "PATH=/opt/mjobs/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "TZ=UTC",
+      "LANG=C.UTF-8",
+      "LC_ALL=C.UTF-8",
+      "HOME=/var/lib/mjobs-jit/home",
+      "RUNNER_HOME=/var/lib/mjobs-jit/runner",
+      "PYTHONDONTWRITEBYTECODE=1",
+      "PIP_DISABLE_PIP_VERSION_CHECK=1",
+      "GIT_TERMINAL_PROMPT=0",
+      "XDG_CACHE_HOME=/var/lib/mjobs-jit/home/.cache",
+      "XDG_CONFIG_HOME=/var/lib/mjobs-jit/home/.config",
+      "TMPDIR=/var/lib/mjobs-jit/tmp",
+      "RUNNER_TOOL_CACHE=/var/lib/mjobs-jit/toolcache",
+      "DOTNET_EnableDiagnostics=0",
+      "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+      "DOTNET_NOLOGO=1"
+    ],
+    "image_volumes": null,
+    "image_exposed_ports": null,
+    "docker_server_version": "29.9.3",
+    "docker_cpus": 12,
+    "docker_memory_bytes": 42061246464,
+    "docker_os": "linux",
+    "docker_architecture": "x86_64",
+    "recipe_hashes": {
+      "Dockerfile": "f069bc53a16a819572585a5f622171e32b978b66be2d64589cffbfeb515837d0",
+      "jit_config.py": "301133790b8f1c1945eafeba7ff013d944f181c643f0baf75688260c0f59a023",
+      "entrypoint.py": "7a0c2cb32a1c60c3c597f12db3e2c696f1bec3bf611cc353d3f767c4c711b66b",
+      "qualify.py": "6489f666b4b087a44b70ffd4b80d3844accfe961e8f63bdfe5bbf9c05d5ff0c0"
+    },
+    "proxy_image_argument": "mjobs-main-integration-proxy@sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
+    "image_hashes": {
+      "entrypoint_sha256": "7a0c2cb32a1c60c3c597f12db3e2c696f1bec3bf611cc353d3f767c4c711b66b",
+      "jit_config_sha256": "301133790b8f1c1945eafeba7ff013d944f181c643f0baf75688260c0f59a023",
+      "runner_listener_sha256": "73b6a2795e74e051cd8e4956c742fd820012eff7d3253d4fa1a459f4d2653335"
+    },
+    "cleanup_leftover_containers": [],
+    "cleanup_leftover_networks": []
+  },
+  "summary": {
+    "total": 67,
+    "passed": 66,
+    "failed": 0,
+    "not_measured": 1,
+    "verdict": "PASS_LOCAL_CONTRACTS",
+    "live_jit_registration_and_job_execution": "NOT_MEASURED"
+  },
+  "resource_sizing": {
+    "required_mulattotechbox_baseline_vm": {
+      "cpus": 8,
+      "memory_bytes": 16772657152,
+      "memory_gib": 15.62
+    },
+    "observed_docker_vm_during_qualification": {
+      "cpus": 12,
+      "memory_bytes": 42061246464,
+      "memory_gib": 39.17,
+      "note": "Observed was 8 CPU / 15.62 GiB on earlier runs; the Desktop daemon restarted during qualification and later reported a different allocation. Sizing remains fixed to the required 8 CPU / 15.62 GiB baseline; B1 preflight must measure live docker info and existing containers."
+    },
+    "recommended_per_job": {
+      "cpus": 1,
+      "memory_gib": 2,
+      "memory_swap_gib": 2,
+      "pids_limit": 512,
+      "tmpfs_var_lib_mjobs_jit_mib": 1024,
+      "tmpfs_tmp_mib": 64,
+      "tmpfs_run_mib": 16
+    },
+    "start_slots": 2,
+    "max_slots_measured": 4,
+    "start_envelope": {
+      "cpus": 2,
+      "memory_gib": 4
+    },
+    "max_envelope": {
+      "cpus": 4,
+      "memory_gib": 8
+    },
+    "reserve_for_daemon_and_other_work": {
+      "cpus": 2,
+      "memory_gib": 4
+    },
+    "rejected_layout": {
+      "description": "four instances at 3 CPU / 4 GiB",
+      "cpus": 12,
+      "memory_gib": 16,
+      "reason": "exceeds the required Docker VM 8 CPU / 15.62 GiB allocation (and the 2 CPU / 4 GiB headroom reserve)"
+    },
+    "upper_per_job_if_measured_2cpu_3gib": {
+      "cpus": 2,
+      "memory_gib": 3,
+      "tmpfs_var_lib_mjobs_jit_mib": 1536,
+      "max_slots": 2,
+      "envelope_cpus": 4,
+      "envelope_memory_gib": 6,
+      "note": "only if measured and after B1 capacity preflight; never 4 slots at this size"
+    },
+    "external_startup_baseline": {
+      "MemUsage": "118.5MiB / 2GiB",
+      "MemPerc": "5.79%",
+      "CPUPerc": "0.10%",
+      "PIDs": "11"
+    },
+    "runtime_tmpfs_usage_kb": "83368\t/var/lib/mjobs-jit",
+    "live_job_peak": "NOT_MEASURED: no live job dispatched or hosted runner registered"
+  },
+  "proxy_coordination": {
+    "owner": "ctx_d30d2353ae0e",
+    "owner_worktree_reference": "H:/DEV/MJobs-worktrees/dsh-proxy-image-qual",
+    "proxy_image_argument": "mjobs-main-integration-proxy@sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
+    "proxy_subnet_argument": "10.254.90.0/28",
+    "proxy_qualification_owner": "ctx_d30d2353ae0e",
+    "runner_side_required_egress_domains_for_ci_fast": [
+      "github.com",
+      "api.github.com",
+      "codeload.github.com",
+      "githubusercontent.com subdomains",
+      "blob.core.windows.net",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "nodejs.org (actions/setup-node cold toolcache download; gap vs current proxy policy unless toolcache is pre-seeded or proxy allowlist is updated by its owner)"
+    ],
+    "internal_network_subnet": "10.254.90.0/28",
+    "internal_network_attempts": [
+      {
+        "subnet": "10.254.90.0/28",
+        "exit": 0,
+        "error": ""
+      }
+    ],
+    "direct_network_probe": {
+      "default_routes": [],
+      "direct_public_1_1_1_1_443": "OSError: [Errno 101] Network is unreachable",
+      "direct_public_8_8_8_8_443": "OSError: [Errno 101] Network is unreachable",
+      "subnet_gateway": "10.254.90.1",
+      "direct_gateway_80": "ConnectionRefusedError: [Errno 111] Connection refused",
+      "proxy_hostname": "mjobs-main-integration-egress-proxy",
+      "proxy_resolved": "ERROR: gaierror: [Errno -3] Temporary failure in name resolution",
+      "direct_host_docker_internal": "gaierror: [Errno -3] Temporary failure in name resolution"
+    },
+    "status": "PASS",
+    "proxy_image": "mjobs-main-integration-proxy@sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
+    "proxy_image_id": "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
+    "proxy_subnet": "10.254.90.0/28",
+    "egress_subnet": "10.254.90.16/28",
+    "owner_evidence_report": "H:/DEV/MJobs-worktrees/dsh-proxy-image-qual/docs/evidence/2026-12-21-mjobs-main-integration-proxy-image/QUALIFICATION_REPORT.md",
+    "probe": {
+      "direct_public_1_1_1_1_443": "OSError: [Errno 101] Network is unreachable",
+      "direct_proxy_3128": "CONNECTED",
+      "allowed_https_api_github_zen": {
+        "status": 200,
+        "body": "Practicality beats purity."
+      },
+      "denied_https_example_com": {
+        "error": "URLError: <urlopen error Tunnel connection failed: 403 Forbidden>"
+      }
+    },
+    "note": "proxy image qualification is owned by ctx_d30d2353ae0e; this probe only verifies runner-container network reachability to the qualified allowlist proxy and direct-egress denial",
+    "runner_env_inheritance": {
+      "ok": true,
+      "proxy_entries": [
+        "HTTPS_PROXY=http://mjobs-main-integration-egress-proxy:3128",
+        "HTTP_PROXY=http://mjobs-main-integration-egress-proxy:3128",
+        "NO_PROXY=localhost,127.0.0.1,::1",
+        "http_proxy=http://mjobs-main-integration-egress-proxy:3128",
+        "https_proxy=http://mjobs-main-integration-egress-proxy:3128",
+        "no_proxy=localhost,127.0.0.1,::1"
+      ],
+      "listener_env_key_count": 24
+    }
+  },
+  "checks": [
+    {
+      "id": "docker_build_local",
+      "category": "build",
+      "status": "PASS",
+      "detail": "local docker build with --pull=false",
+      "observed": {
+        "exit": 0
+      }
+    },
+    {
+      "id": "image_present",
+      "category": "image_metadata",
+      "status": "PASS",
+      "detail": "image has a sha256 content ID",
+      "observed": "sha256:ee4be72bcb32975edffec0c25757b14be7fb5c284118263d984e2a063f04ae9a"
+    },
+    {
+      "id": "image_user_nonroot",
+      "category": "image_metadata",
+      "status": "PASS",
+      "detail": "image config user is 1001:1001",
+      "observed": "1001:1001"
+    },
+    {
+      "id": "image_entrypoint",
+      "category": "image_metadata",
+      "status": "PASS",
+      "detail": "entrypoint is the isolated stdin-only wrapper",
+      "observed": [
+        "/usr/bin/python3.12",
+        "-I",
+        "-B",
+        "/opt/mjobs/jit/entrypoint.py"
+      ]
+    },
+    {
+      "id": "image_no_volumes",
+      "category": "image_metadata",
+      "status": "PASS",
+      "detail": "image declares no implicit volumes"
+    },
+    {
+      "id": "image_no_exposed_ports",
+      "category": "image_metadata",
+      "status": "PASS",
+      "detail": "image exposes no ports"
+    },
+    {
+      "id": "image_env_no_jit",
+      "category": "image_metadata",
+      "status": "PASS",
+      "detail": "image environment has no ACTIONS_RUNNER_INPUT_* entry",
+      "observed": [
+        "PATH=/opt/mjobs/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "TZ=UTC",
+        "LANG=C.UTF-8",
+        "LC_ALL=C.UTF-8",
+        "HOME=/var/lib/mjobs-jit/home",
+        "RUNNER_HOME=/var/lib/mjobs-jit/runner",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "PIP_DISABLE_PIP_VERSION_CHECK=1",
+        "GIT_TERMINAL_PROMPT=0",
+        "XDG_CACHE_HOME=/var/lib/mjobs-jit/home/.cache",
+        "XDG_CONFIG_HOME=/var/lib/mjobs-jit/home/.config",
+        "TMPDIR=/var/lib/mjobs-jit/tmp",
+        "RUNNER_TOOL_CACHE=/var/lib/mjobs-jit/toolcache",
+        "DOTNET_EnableDiagnostics=0",
+        "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+        "DOTNET_NOLOGO=1"
+      ]
+    },
+    {
+      "id": "recipe_base_pin",
+      "category": "recipe_static",
+      "status": "PASS",
+      "detail": "Dockerfile FROM is the pinned ci-runner digest"
+    },
+    {
+      "id": "recipe_no_volume_expose",
+      "category": "recipe_static",
+      "status": "PASS",
+      "detail": "Dockerfile declares no VOLUME or EXPOSE"
+    },
+    {
+      "id": "recipe_no_socket",
+      "category": "recipe_static",
+      "status": "PASS",
+      "detail": "Dockerfile does not reference the Docker socket"
+    },
+    {
+      "id": "recipe_nonroot",
+      "category": "recipe_static",
+      "status": "PASS",
+      "detail": "image drops from build root to user 1001:1001"
+    },
+    {
+      "id": "recipe_no_secret_env",
+      "category": "recipe_static",
+      "status": "PASS",
+      "detail": "image ENV lines contain no JIT/secret/proxy setting"
+    },
+    {
+      "id": "contents_nonroot_uid",
+      "category": "image_contents",
+      "status": "PASS",
+      "detail": "image default process is uid=1001 gid=1001",
+      "observed": 1001
+    },
+    {
+      "id": "contents_no_jit_env",
+      "category": "image_contents",
+      "status": "PASS",
+      "detail": "image environment has no ACTIONS_RUNNER_INPUT_* variable",
+      "observed": []
+    },
+    {
+      "id": "contents_no_docker_socket",
+      "category": "image_contents",
+      "status": "PASS",
+      "detail": "no Docker socket in image"
+    },
+    {
+      "id": "contents_root_unreadable",
+      "category": "image_contents",
+      "status": "PASS",
+      "detail": "/root is not readable by uid 1001"
+    },
+    {
+      "id": "contents_no_legacy_entrypoint",
+      "category": "image_contents",
+      "status": "PASS",
+      "detail": "legacy mjobs-entrypoint.sh and normalize_jit.py are absent"
+    },
+    {
+      "id": "contents_no_baked_runner_config",
+      "category": "image_contents",
+      "status": "PASS",
+      "detail": "no .runner/.credentials*/_work/_diag baked into the image",
+      "observed": {
+        "/var/lib/mjobs-runner/runner/.runner": false,
+        "/var/lib/mjobs-runner/runner/.credentials": false,
+        "/var/lib/mjobs-runner/runner/.credentials_rsaparams": false,
+        "/var/lib/mjobs-runner/runner/_work": false,
+        "/var/lib/mjobs-runner/runner/_diag": false
+      }
+    },
+    {
+      "id": "contents_jit_dir_empty",
+      "category": "image_contents",
+      "status": "PASS",
+      "detail": "/var/lib/mjobs-jit is empty in the image",
+      "observed": []
+    },
+    {
+      "id": "contents_no_secret_patterns",
+      "category": "image_contents",
+      "status": "PASS",
+      "detail": "no credential-like or synthetic-marker content in scanned image paths",
+      "observed": []
+    },
+    {
+      "id": "contents_no_sudo",
+      "category": "image_contents",
+      "status": "PASS",
+      "detail": "no sudo binary in the image"
+    },
+    {
+      "id": "contents_toolchain_versions",
+      "category": "image_contents",
+      "status": "PASS",
+      "detail": "pinned Node v24.24.0, npm 11.21.3, Python 3.12, actions-runner 2.339.1",
+      "observed": {
+        "node": "v24.24.0",
+        "npm": "11.21.3",
+        "python": "Python 3.12.3",
+        "venv_python": "Python 3.12.3"
+      }
+    },
+    {
+      "id": "inspect_readonly_rootfs",
+      "category": "isolation",
+      "status": "PASS",
+      "detail": "container ReadonlyRootfs is true",
+      "observed": {}
+    },
+    {
+      "id": "inspect_no_binds_volumes",
+      "category": "isolation",
+      "status": "PASS",
+      "detail": "only the three declared tmpfs mounts; no host bind, volume or mount",
+      "observed": {
+        "declared_tmpfs": [
+          "/run",
+          "/tmp",
+          "/var/lib/mjobs-jit"
+        ],
+        "mounts": [],
+        "binds": null,
+        "volumes_from": null
+      }
+    },
+    {
+      "id": "inspect_capabilities",
+      "category": "isolation",
+      "status": "PASS",
+      "detail": "cap-drop ALL, unprivileged, no-new-privileges",
+      "observed": {
+        "cap_drop": [
+          "ALL"
+        ],
+        "security_opt": [
+          "no-new-privileges:true"
+        ]
+      }
+    },
+    {
+      "id": "inspect_limits",
+      "category": "isolation",
+      "status": "PASS",
+      "detail": "1 CPU / 2 GiB / 512 PIDs / user 1001:1001 / network none",
+      "observed": {}
+    },
+    {
+      "id": "runtime_uid_gid_nonroot",
+      "category": "permissions",
+      "status": "PASS",
+      "detail": "runtime process is non-root uid=1001 gid=1001",
+      "observed": {
+        "uid": 1001,
+        "gid": 1001
+      }
+    },
+    {
+      "id": "rootfs_writes_denied",
+      "category": "permissions",
+      "status": "PASS",
+      "detail": "writes to /etc, /opt/mjobs/jit and /var/lib/mjobs-runner are denied",
+      "observed": {
+        "/etc/x": "OSError",
+        "/opt/mjobs/jit/x": "OSError",
+        "/var/lib/mjobs-runner/runner/x": "OSError"
+      }
+    },
+    {
+      "id": "mount_contract",
+      "category": "permissions",
+      "status": "PASS",
+      "detail": "rootfs is ro and /var/lib/mjobs-jit,/tmp,/run are tmpfs",
+      "observed": {
+        "/": {
+          "fstype": "overlay",
+          "options": "ro,relatime,lowerdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17872/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17800/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17799/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17798/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17138/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14599/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14598/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14597/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14596/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14595/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14594/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14575/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14574/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14573/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14572/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14571/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14570/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14569/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14568/fs,upperdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17873/fs,workdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17873/work"
+        },
+        "/run": {
+          "fstype": "tmpfs",
+          "options": "rw,nosuid,nodev,noexec,relatime,size=16384k,mode=700,uid=1001,gid=1001"
+        },
+        "/tmp": {
+          "fstype": "tmpfs",
+          "options": "rw,nosuid,nodev,noexec,relatime,size=65536k,mode=700,uid=1001,gid=1001"
+        },
+        "/var/lib/mjobs-jit": {
+          "fstype": "tmpfs",
+          "options": "rw,nosuid,nodev,relatime,size=1048576k,mode=700,uid=1001,gid=1001"
+        }
+      }
+    },
+    {
+      "id": "runtime_dirs_writable",
+      "category": "permissions",
+      "status": "PASS",
+      "detail": "all three tmpfs dirs are writable by uid 1001",
+      "observed": {
+        "/var/lib/mjobs-jit": true,
+        "/tmp": true,
+        "/run": true
+      }
+    },
+    {
+      "id": "recipe_file_permissions",
+      "category": "permissions",
+      "status": "PASS",
+      "detail": "entrypoint 0555, config module 0444, runtime dir 0700",
+      "observed": {
+        "/opt/mjobs/jit/entrypoint.py": "0o555",
+        "/opt/mjobs/jit/jit_config.py": "0o444",
+        "/var/lib/mjobs-jit": "0o700"
+      }
+    },
+    {
+      "id": "tmpfs_detection_and_cleanup",
+      "category": "permissions",
+      "status": "PASS",
+      "detail": "runtime tmpfs detection is true; rootfs is not tmpfs; cleanup empties runtime dir",
+      "observed": {
+        "tmpfs": {
+          "runtime": true,
+          "rootfs": false
+        },
+        "cleanup": {
+          "before": [],
+          "after": []
+        }
+      }
+    },
+    {
+      "id": "tty_fail_closed",
+      "category": "permissions",
+      "status": "PASS",
+      "detail": "TTY stdin is rejected fail-closed with exit 64",
+      "observed": {
+        "returncode": 64,
+        "stderr": "jit-runner: JIT config must be supplied only on stdin\n"
+      }
+    },
+    {
+      "id": "normalizer_forces_ephemeral_disableupdate_tmpfs_work",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "normalization forces Ephemeral/DisableUpdate true and WorkFolder _work",
+      "observed": {
+        "Ephemeral": true,
+        "DisableUpdate": true,
+        "WorkFolder": "_work"
+      }
+    },
+    {
+      "id": "empty_input",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 65, observed 65, no secret leaked",
+      "expected": 65,
+      "observed": {
+        "exit": 65,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: JIT config normalization failed\n"
+      }
+    },
+    {
+      "id": "whitespace_input",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 65, observed 65, no secret leaked",
+      "expected": 65,
+      "observed": {
+        "exit": 65,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: JIT config normalization failed\n"
+      }
+    },
+    {
+      "id": "malformed_base64",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 65, observed 65, no secret leaked",
+      "expected": 65,
+      "observed": {
+        "exit": 65,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: JIT config normalization failed\n"
+      }
+    },
+    {
+      "id": "base64_non_json",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 65, observed 65, no secret leaked",
+      "expected": 65,
+      "observed": {
+        "exit": 65,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: JIT config normalization failed\n"
+      }
+    },
+    {
+      "id": "base64_json_array",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 65, observed 65, no secret leaked",
+      "expected": 65,
+      "observed": {
+        "exit": 65,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: JIT config normalization failed\n"
+      }
+    },
+    {
+      "id": "missing_runner",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 65, observed 65, no secret leaked",
+      "expected": 65,
+      "observed": {
+        "exit": 65,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: JIT config normalization failed\n"
+      }
+    },
+    {
+      "id": "missing_credentials",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 65, observed 65, no secret leaked",
+      "expected": 65,
+      "observed": {
+        "exit": 65,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: JIT config normalization failed\n"
+      }
+    },
+    {
+      "id": "traversal_key",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 65, observed 65, no secret leaked",
+      "expected": 65,
+      "observed": {
+        "exit": 65,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: JIT config normalization failed\n"
+      }
+    },
+    {
+      "id": "absolute_key",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 65, observed 65, no secret leaked",
+      "expected": 65,
+      "observed": {
+        "exit": 65,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: JIT config normalization failed\n"
+      }
+    },
+    {
+      "id": "inner_bad_base64",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 65, observed 65, no secret leaked",
+      "expected": 65,
+      "observed": {
+        "exit": 65,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: JIT config normalization failed\n"
+      }
+    },
+    {
+      "id": "missing_server_url",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 65, observed 65, no secret leaked",
+      "expected": 65,
+      "observed": {
+        "exit": 65,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: JIT config normalization failed\n"
+      }
+    },
+    {
+      "id": "oversized_input",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 65, observed 65, no secret leaked",
+      "expected": 65,
+      "observed": {
+        "exit": 65,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: JIT config normalization failed\n"
+      }
+    },
+    {
+      "id": "argv_jit_rejected",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 64, observed 64, no secret leaked",
+      "expected": 64,
+      "observed": {
+        "exit": 64,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: JIT config must be supplied only on stdin\n"
+      }
+    },
+    {
+      "id": "env_jit_rejected",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 69, observed 69, no secret leaked",
+      "expected": 69,
+      "observed": {
+        "exit": 69,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: ACTIONS_RUNNER_INPUT_* environment input is not accepted\n"
+      }
+    },
+    {
+      "id": "invalid_timeout_rejected",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 64, observed 64, no secret leaked",
+      "expected": 64,
+      "observed": {
+        "exit": 64,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: invalid MJOBS_JIT_RUNNER_TIMEOUT_SECONDS\n"
+      }
+    },
+    {
+      "id": "root_user_rejected",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 68, observed 68, no secret leaked",
+      "expected": 68,
+      "observed": {
+        "exit": 68,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: refusing to run as root\n"
+      }
+    },
+    {
+      "id": "missing_tmpfs_rejected",
+      "category": "stdin_contract",
+      "status": "PASS",
+      "detail": "expected exit 67, observed 67, no secret leaked",
+      "expected": 67,
+      "observed": {
+        "exit": 67,
+        "leaked": false,
+        "stdout": "",
+        "stderr": "jit-runner: runtime tmpfs contract not satisfied\n"
+      }
+    },
+    {
+      "id": "lifecycle_bounded_single_listener",
+      "category": "lifecycle",
+      "status": "PASS",
+      "detail": "single Runner.Listener invocation exits via wrapper timeout 124 without retry daemon",
+      "expected": {
+        "exit": 124,
+        "max_elapsed_s": 30
+      },
+      "observed": {
+        "exit": 124,
+        "elapsed_s": 6.69,
+        "leaked": false,
+        "stderr": "2026-12-21 19:14:36Z: Runner connect error: Connection refused (127.0.0.1:9). Retrying until reconnected.\n"
+      }
+    },
+    {
+      "id": "lifecycle_runner_exit_code_propagated",
+      "category": "lifecycle",
+      "status": "PASS",
+      "detail": "standard runner failure exits non-zero once and propagates code 2",
+      "expected": {
+        "exit": 2
+      },
+      "observed": {
+        "exit": 2,
+        "elapsed_s": 1.08,
+        "leaked": false,
+        "stderr": "An error occurred: RSA key file /var/lib/mjobs-jit/runner/.credentials_rsaparams was not found\n"
+      }
+    },
+    {
+      "id": "lifecycle_exactly_one_listener",
+      "category": "lifecycle",
+      "status": "PASS",
+      "detail": "exactly one entrypoint and one standard Runner.Listener run; no retry shell daemon",
+      "observed": {
+        "listener": [
+          "/var/lib/mjobs-jit/runner/bin/Runner.Listener run"
+        ],
+        "entrypoint": [
+          "/usr/bin/python3.12 -I -B /opt/mjobs/jit/entrypoint.py"
+        ],
+        "shell_daemons": []
+      }
+    },
+    {
+      "id": "lifecycle_wrapper_env_clean",
+      "category": "lifecycle",
+      "status": "PASS",
+      "detail": "wrapper env/cmdline and listener cmdline contain no marker or JIT env var",
+      "observed": {
+        "wrapper_env_marker": false,
+        "wrapper_env_jit": false
+      }
+    },
+    {
+      "id": "lifecycle_runner_masked_and_cleared_env",
+      "category": "lifecycle",
+      "status": "PASS",
+      "detail": "runner log records env removal and masked jitconfig; no raw token or credential marker logged",
+      "observed": {
+        "removing_env_line": true,
+        "env_arg_masked": true,
+        "raw_in_diag": false,
+        "marker_in_diag": false
+      }
+    },
+    {
+      "id": "lifecycle_runtime_state_on_tmpfs",
+      "category": "lifecycle",
+      "status": "PASS",
+      "detail": "runner normalized settings persisted only in tmpfs with 0600 config files; rootfs write denied",
+      "observed": {
+        "runner": {
+          "AgentId": "1",
+          "AgentName": "synthetic-jit-runner",
+          "PoolId": "1",
+          "PoolName": null,
+          "ServerUrl": "https://127.0.0.1:9/",
+          "Ephemeral": true,
+          "DisableUpdate": true,
+          "WorkFolder": "_work"
+        },
+        "modes": {
+          ".runner": "0o600",
+          ".credentials": "0o600",
+          ".credentials_rsaparams": "0o600"
+        },
+        "runtime_mount_tmpfs": true
+      }
+    },
+    {
+      "id": "lifecycle_node_toolcache_preseeded",
+      "category": "lifecycle",
+      "status": "PASS",
+      "detail": "Node 24.24.0 toolcache entry is pre-seeded with .complete for setup-node cache hit (no nodejs.org egress)",
+      "observed": {
+        "entries": [
+          ".complete",
+          "bin",
+          "include",
+          "lib",
+          "share"
+        ],
+        "node": "v24.24.0",
+        "npm": "11.21.3"
+      }
+    },
+    {
+      "id": "lifecycle_container_hardening",
+      "category": "lifecycle",
+      "status": "PASS",
+      "detail": "container inspect confirms read-only, no socket/binds/volumes, caps dropped, limits set",
+      "observed": {
+        "readonly_rootfs": true,
+        "network_mode": "none",
+        "cap_drop": [
+          "ALL"
+        ],
+        "security_opt": [
+          "no-new-privileges:true"
+        ],
+        "pids_limit": 512,
+        "memory": 2147483648,
+        "nano_cpus": 1000000000,
+        "user": "1001:1001",
+        "mount_types": [],
+        "tmpfs_keys": [
+          "/run",
+          "/tmp",
+          "/var/lib/mjobs-jit"
+        ],
+        "bind_count": 0,
+        "volumes_from": 0
+      }
+    },
+    {
+      "id": "lifecycle_clean_stop_no_leak",
+      "category": "lifecycle",
+      "status": "PASS",
+      "detail": "stop completes promptly and container output contains no secret",
+      "observed": {
+        "client_exit": 143,
+        "elapsed_s": 0.26,
+        "leaked": false
+      }
+    },
+    {
+      "id": "resource_vm_envelope",
+      "category": "resource_sizing",
+      "status": "PASS",
+      "detail": "sizing fits required 8 CPU / 15.62 GiB VM: 2-slot start 2 CPU/4 GiB, max 4 slots 4 CPU/8 GiB with 2 CPU/4 GiB reserve",
+      "observed": {
+        "required_baseline": {
+          "cpus": 8,
+          "memory_bytes": 16772657152,
+          "memory_gib": 15.62
+        },
+        "observed_docker_vm": {
+          "cpus": 12,
+          "memory_bytes": 42061246464,
+          "memory_gib": 39.17,
+          "note": "Observed was 8 CPU / 15.62 GiB on earlier runs; the Desktop daemon restarted during qualification and later reported a different allocation. Sizing remains fixed to the required 8 CPU / 15.62 GiB baseline; B1 preflight must measure live docker info and existing containers."
+        }
+      }
+    },
+    {
+      "id": "resource_reject_oversubscription",
+      "category": "resource_sizing",
+      "status": "PASS",
+      "detail": "four 3 CPU/4 GiB instances (12 CPU/16 GiB) are rejected against the 8 CPU / 15.62 GiB baseline",
+      "observed": {
+        "description": "four instances at 3 CPU / 4 GiB",
+        "cpus": 12,
+        "memory_gib": 16,
+        "reason": "exceeds the required Docker VM 8 CPU / 15.62 GiB allocation (and the 2 CPU / 4 GiB headroom reserve)"
+      }
+    },
+    {
+      "id": "resource_live_peak_not_measured",
+      "category": "resource_sizing",
+      "status": "NOT_MEASURED",
+      "detail": "startup baseline measured; full job CPU/RSS peak NOT_MEASURED without live job",
+      "observed": {
+        "MemUsage": "118.5MiB / 2GiB",
+        "MemPerc": "5.79%",
+        "CPUPerc": "0.10%",
+        "PIDs": "11"
+      }
+    },
+    {
+      "id": "egress_internal_network_direct_denied",
+      "category": "egress_proxy",
+      "status": "PASS",
+      "detail": "runner container on internal-only network cannot reach public IPs directly",
+      "observed": {
+        "default_routes": [],
+        "direct_public_1_1_1_1_443": "OSError: [Errno 101] Network is unreachable",
+        "direct_public_8_8_8_8_443": "OSError: [Errno 101] Network is unreachable",
+        "subnet_gateway": "10.254.90.1",
+        "direct_gateway_80": "ConnectionRefusedError: [Errno 111] Connection refused",
+        "proxy_hostname": "mjobs-main-integration-egress-proxy",
+        "proxy_resolved": "ERROR: gaierror: [Errno -3] Temporary failure in name resolution",
+        "direct_host_docker_internal": "gaierror: [Errno -3] Temporary failure in name resolution"
+      }
+    },
+    {
+      "id": "egress_runner_no_public_dns_route",
+      "category": "egress_proxy",
+      "status": "PASS",
+      "detail": "internal-only network provides no direct public, gateway or host egress route",
+      "observed": {
+        "default_routes": [],
+        "gateway": "ConnectionRefusedError: [Errno 111] Connection refused",
+        "host": "gaierror: [Errno -3] Temporary failure in name resolution"
+      }
+    },
+    {
+      "id": "egress_allowlist_proxy_qualified",
+      "category": "egress_proxy",
+      "status": "PASS",
+      "detail": "runner container reaches allowlisted HTTPS only through the qualified isolation proxy; direct egress denied",
+      "observed": {
+        "direct_public_1_1_1_1_443": "OSError: [Errno 101] Network is unreachable",
+        "direct_proxy_3128": "CONNECTED",
+        "allowed_https_api_github_zen": {
+          "status": 200,
+          "body": "Practicality beats purity."
+        },
+        "denied_https_example_com": {
+          "error": "URLError: <urlopen error Tunnel connection failed: 403 Forbidden>"
+        }
+      }
+    },
+    {
+      "id": "egress_proxy_env_inherited_by_runner",
+      "category": "egress_proxy",
+      "status": "PASS",
+      "detail": "launcher proxy env reaches the standard Runner.Listener process",
+      "expected": [
+        "HTTPS_PROXY=http://mjobs-main-integration-egress-proxy:3128",
+        "HTTP_PROXY=http://mjobs-main-integration-egress-proxy:3128",
+        "NO_PROXY=localhost,127.0.0.1,::1",
+        "http_proxy=http://mjobs-main-integration-egress-proxy:3128",
+        "https_proxy=http://mjobs-main-integration-egress-proxy:3128",
+        "no_proxy=localhost,127.0.0.1,::1"
+      ],
+      "observed": [
+        "HTTPS_PROXY=http://mjobs-main-integration-egress-proxy:3128",
+        "HTTP_PROXY=http://mjobs-main-integration-egress-proxy:3128",
+        "NO_PROXY=localhost,127.0.0.1,::1",
+        "http_proxy=http://mjobs-main-integration-egress-proxy:3128",
+        "https_proxy=http://mjobs-main-integration-egress-proxy:3128",
+        "no_proxy=localhost,127.0.0.1,::1"
+      ]
+    }
+  ]
+}

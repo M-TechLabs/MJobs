@@ -1,0 +1,14 @@
+f069bc53a16a819572585a5f622171e32b978b66be2d64589cffbfeb515837d0  infra/local-runner/jit-runner/Dockerfile
+7a0c2cb32a1c60c3c597f12db3e2c696f1bec3bf611cc353d3f767c4c711b66b  infra/local-runner/jit-runner/entrypoint.py
+301133790b8f1c1945eafeba7ff013d944f181c643f0baf75688260c0f59a023  infra/local-runner/jit-runner/jit_config.py
+6489f666b4b087a44b70ffd4b80d3844accfe961e8f63bdfe5bbf9c05d5ff0c0  infra/local-runner/jit-runner/qualify.py
+37c4ae81771665dc3471429dd4f512aa222d810814a9800e64d3af7c07da4204  infra/local-runner/jit-runner/README.md
+3a1d426030c3930e4f22279ef2811e30efa208eb91b1427fd15c042e12dc1091  tests/unit/test_jit_runner_image.py
+e718044df19bcc70e471e48061d7e65cf782a064fd045801ef9bbc2ba2ba211a  docs/evidence/2026-12-21-jit-runner-image-qualification/README.md
+46d6b6b59a386f46d8c45f6648fd876c61a7c141101c89ffd76412e1a1f1595b  docs/evidence/2026-12-21-jit-runner-image-qualification/qualification.json
+2fa0f1fe15722a25521e149b7799346d0d0b74e850421d797c66e9b2a72a9cf8  docs/evidence/2026-12-21-jit-runner-image-qualification/logs/cleanup.log
+90cf396f4f5022d4a574f7528d81bf6388add6073db198f5a2353e65a84abd14  docs/evidence/2026-12-21-jit-runner-image-qualification/logs/docker-build.log
+364f6a4abac2cea4b50180838cc06696fecef2bc9b3abc3a630be278fdb85677  docs/evidence/2026-12-21-jit-runner-image-qualification/logs/image-contents.json
+8e38f7168d2a5bbe3c4aea8f7e4ecbd9acf131718b1194bb06f184fda3acfa50  docs/evidence/2026-12-21-jit-runner-image-qualification/logs/permissions.json
+6838b810419fe59ed1d8f899c0d4e694d4a6b8471f8c2468e1e8b18fb723a0ce  docs/evidence/2026-12-21-jit-runner-image-qualification/logs/qualification.log
+cc24b87c6ef9778e565bbe1bce893dfffc4b462c9bd0498106e9a634bdbc2e4c  docs/evidence/2026-12-21-jit-runner-image-qualification/logs/running-inspection.json
