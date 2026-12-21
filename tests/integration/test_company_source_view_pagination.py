@@ -243,3 +243,55 @@ class CompanySourceViewPaginationTests(unittest.TestCase):
             client.get("/company-sources/view", params={"profile_id": "fixture", "cursor": tampered}).status_code,
             422,
         )
+
+    def test_scaled_history_enrichment_has_sql_limit_and_per_source_cap(self):
+        sources = [self._add_source("acme-1", f"scale-{index}") for index in range(6)]
+        with self.store.engine.begin() as connection:
+            for source in sources:
+                for index in range(35):
+                    upsert(connection, m.audit, {
+                        "id": f"history-{source['id']}-{index}",
+                        "entity_id": source["company_id"],
+                        "action": "COMPANY_SOURCE_REFRESHED",
+                        "timestamp": f"2026-12-{index + 1:02d}T00:00:00+00:00",
+                        "payload": {"company_source_id": source["id"]},
+                    })
+
+        bounded_queries = {"audit": [], "availability": []}
+
+        def capture_event_query(_conn, _cursor, statement, parameters, _context, _executemany):
+            normalized = statement.lower()
+            if "row_number() over" not in normalized:
+                return
+            if "audit" in normalized:
+                bounded_queries["audit"].append((statement, parameters))
+            if "source_quality_observations" in normalized:
+                bounded_queries["availability"].append((statement, parameters))
+
+        event.listen(self.store.engine, "before_cursor_execute", capture_event_query)
+        try:
+            response = TestClient(self.app).get(
+                "/company-sources/view", params={"profile_id": "fixture", "limit": 2},
+            )
+        finally:
+            event.remove(self.store.engine, "before_cursor_execute", capture_event_query)
+
+        self.assertEqual(response.status_code, 200)
+        rows = response.json()["company_sources"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([len(row["provenance"]["events"]) for row in rows], [20, 20])
+        self.assertEqual(rows[0]["provenance"]["events"][0]["details"]["company_source_id"], rows[0]["id"])
+        self.assertEqual(len(bounded_queries["audit"]), 1)
+        self.assertEqual(len(bounded_queries["availability"]), 1)
+        audit_sql, audit_parameters = bounded_queries["audit"][0]
+        availability_sql, availability_parameters = bounded_queries["availability"][0]
+        self.assertIn("LIMIT", audit_sql.upper())
+        self.assertIn("LIMIT", availability_sql.upper())
+        audit_values = audit_parameters if isinstance(audit_parameters, (tuple, list)) else audit_parameters.values()
+        availability_values = (
+            availability_parameters
+            if isinstance(availability_parameters, (tuple, list))
+            else availability_parameters.values()
+        )
+        self.assertIn(40, audit_values)
+        self.assertIn(2, availability_values)

@@ -936,7 +936,7 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
         projected_event_rows = []
         origin_contexts = []
         for event in c.execute(select(ranked).where(ranked.c.rank <= 20).order_by(
-                ranked.c.source_id, ranked.c.rank)).mappings():
+                ranked.c.source_id, ranked.c.rank).limit(len(ids) * 20)).mappings():
             projected = _view_event(event)
             source_row = rows_by_id.get(event["source_id"])
             if source_row is not None:
@@ -982,7 +982,7 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
         latest_availability = dict(c.execute(select(
             availability_ranked.c.company_source_id,
             availability_ranked.c.available,
-        ).where(availability_ranked.c.rank == 1)).all())
+        ).where(availability_ranked.c.rank == 1).limit(len(ids))).all())
         from services.company_discovery.monitoring import _validate, _profiles, source_version, supported_source
         from services.company_discovery.public_client import PublicFetchError
         monitors = {row['source_id']: dict(row) for row in c.execute(select(m.company_source_monitoring).where(
