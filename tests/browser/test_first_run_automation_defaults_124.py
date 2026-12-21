@@ -147,7 +147,8 @@ class FirstRunAutomationDefaults124Tests(unittest.TestCase):
                     navigate_to_tab(page, "Jobs")
                     card = page.locator(".job-grid .job-list .job-card").first
                     expect(card).to_be_visible()
-                    expect(card).to_contain_text("Match Score")
+                    expected_score = f"{int(float(job['match']['score']) + 0.5)}%"
+                    expect(card.locator(".job-ledger-grade .score")).to_contain_text(expected_score)
                     self.assertNotIn("Unscored", card.inner_text())
                     card.click()
 

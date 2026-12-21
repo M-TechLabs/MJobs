@@ -1,5 +1,6 @@
 """Connected browser coverage for applying a saved profile to the Jobs view."""
 from pathlib import Path
+import re
 import tempfile
 import threading
 import time
@@ -114,14 +115,12 @@ class SearchProfileSelectionBrowserTests(unittest.TestCase):
                     python_card = page.locator(".job-card").filter(has_text="Python Developer")
                     detail = page.locator(".job-detail")
                     def expect_card_arrangement(arrangement):
-                        location = python_card.locator(".job-card-field").filter(
-                            has=page.locator(".job-card-field-label", has_text="Location"),
-                        ).locator(".job-card-field-value")
+                        location = python_card.locator(".job-ledger-location")
                         expect(location).to_have_text("Remote, United States")
                         expect(location).to_be_visible()
-                        remote = python_card.locator(".job-card-field").filter(
-                            has=page.get_by_text("Remote", exact=True),
-                        ).locator(".job-card-field-value")
+                        remote = python_card.locator(".job-ledger-chip").filter(
+                            has_text=re.compile(rf"^{re.escape(arrangement.title())}$"),
+                        )
                         expect(remote).to_have_text(arrangement.title())
                         expect(remote).to_be_visible()
 
@@ -132,9 +131,8 @@ class SearchProfileSelectionBrowserTests(unittest.TestCase):
                     expect(detail.get_by_role("heading", name="Python Developer", exact=True)).to_be_visible()
                     expect(detail.get_by_text("Remote, United States · REMOTE", exact=True)).to_be_visible()
                     expect(detail).to_contain_text("Remote, United States · REMOTE")
-                    expect(detail.get_by_label("Remote location eligibility")).to_contain_text(
-                        "Remote eligibility confirmed for OK",
-                    )
+                    expect(detail.locator(".job-detail-chips")).to_contain_text(
+                        "Remote eligibility confirmed for OK")
                     expect(detail).not_to_contain_text("Remote, United States · HYBRID")
                     expect(page.locator(".job-card").filter(has_text="Data Engineer")).to_have_count(0)
 
@@ -156,15 +154,13 @@ class SearchProfileSelectionBrowserTests(unittest.TestCase):
                     detail.get_by_role("button", name="Hide job", exact=True).click()
                     expect(python_card).to_have_count(0)
                     expect(detail).to_contain_text("Remote, United States · REMOTE")
-                    expect(detail.get_by_label("Remote location eligibility")).to_contain_text(
-                        "Remote eligibility confirmed for OK",
-                    )
+                    expect(detail.locator(".job-detail-chips")).to_contain_text(
+                        "Remote eligibility confirmed for OK")
                     detail.get_by_role("button", name="Restore hidden job", exact=True).click()
                     expect(python_card).to_contain_text("Remote eligibility confirmed for OK")
                     expect(detail).to_contain_text("Remote, United States · REMOTE")
-                    expect(detail.get_by_label("Remote location eligibility")).to_contain_text(
-                        "Remote eligibility confirmed for OK",
-                    )
+                    expect(detail.locator(".job-detail-chips")).to_contain_text(
+                        "Remote eligibility confirmed for OK")
 
                     held_detail_path = f"/jobs/{python_jobs[0]['id']}"
                     python_card.click()
@@ -184,7 +180,8 @@ class SearchProfileSelectionBrowserTests(unittest.TestCase):
                     recently_viewed = page.get_by_role("region", name="Recently viewed jobs")
                     recently_viewed.get_by_role("button", name="Python Developer", exact=False).click()
                     expect(detail).to_contain_text("Remote, United States · HYBRID")
-                    expect(detail.get_by_label("Remote location eligibility")).to_have_count(0)
+                    expect(detail.locator(".job-detail-chips")).not_to_contain_text(
+                        "Remote eligibility confirmed for OK")
 
                     with page.expect_response(lambda response:
                             response.url.startswith(origin + "/jobs?")
@@ -212,7 +209,8 @@ class SearchProfileSelectionBrowserTests(unittest.TestCase):
                     expect_card_arrangement("HYBRID")
                     python_card.click()
                     expect(detail).to_contain_text("Remote, United States · HYBRID")
-                    expect(detail.get_by_label("Remote location eligibility")).to_have_count(0)
+                    expect(detail.locator(".job-detail-chips")).not_to_contain_text(
+                        "Remote eligibility confirmed for OK")
                     page.get_by_label("Saved search name", exact=True).fill("Stored hybrid snapshot")
                     with page.expect_response(lambda response:
                             urlsplit(response.url).path == "/search-profiles"
@@ -230,7 +228,8 @@ class SearchProfileSelectionBrowserTests(unittest.TestCase):
                     expect_card_arrangement("HYBRID")
                     python_card.click()
                     expect(detail).to_contain_text("Remote, United States · HYBRID")
-                    expect(detail.get_by_label("Remote location eligibility")).to_have_count(0)
+                    expect(detail.locator(".job-detail-chips")).not_to_contain_text(
+                        "Remote eligibility confirmed for OK")
                     search.select_option("python-search")
                     work_location.select_option("REMOTE")
                     expect_card_arrangement("REMOTE")
@@ -251,9 +250,8 @@ class SearchProfileSelectionBrowserTests(unittest.TestCase):
                     expect_card_arrangement("REMOTE")
                     python_card.click()
                     expect(detail).to_contain_text("Remote, United States · REMOTE")
-                    expect(detail.get_by_label("Remote location eligibility")).to_contain_text(
-                        "Remote eligibility confirmed for OK",
-                    )
+                    expect(detail.locator(".job-detail-chips")).to_contain_text(
+                        "Remote eligibility confirmed for OK")
                     search.select_option("")
                     work_location.select_option("")
                     expect(page.locator(".job-card").filter(has_text="Data Engineer")).to_be_visible()
