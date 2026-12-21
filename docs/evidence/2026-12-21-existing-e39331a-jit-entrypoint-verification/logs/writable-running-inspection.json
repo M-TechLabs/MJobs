@@ -1,8 +1,8 @@
 {
   "cmdlines": {
     "1": "/bin/bash /var/lib/mjobs-runner/runner/run.sh",
-    "11": "/bin/bash /var/lib/mjobs-runner/runner/run-helper.sh",
-    "15": "/var/lib/mjobs-runner/runner/bin/Runner.Listener run"
+    "12": "/bin/bash /var/lib/mjobs-runner/runner/run-helper.sh",
+    "16": "/var/lib/mjobs-runner/runner/bin/Runner.Listener run"
   },
   "listener_cmdlines": [
     "/var/lib/mjobs-runner/runner/bin/Runner.Listener run"
@@ -14,8 +14,8 @@
   "listener_cmdline_has_marker": false,
   "envs_with_jit_var": [
     "1",
-    "11",
-    "15"
+    "12",
+    "16"
   ],
   "envs_with_marker": [],
   "runner_settings": {
@@ -39,8 +39,8 @@
   "credentials_has_marker": true,
   "diag_file_count": 1,
   "diag_first_lines": [
-    "[2026-12-21 19:32:28Z INFO CommandSettings] Removing env var: 'ACTIONS_RUNNER_INPUT_JITCONFIG'",
-    "[2026-12-21 19:32:28Z INFO CommandSettings] Env arg 'jitconfig': '***'"
+    "[2026-12-21 19:38:47Z INFO CommandSettings] Removing env var: 'ACTIONS_RUNNER_INPUT_JITCONFIG'",
+    "[2026-12-21 19:38:47Z INFO CommandSettings] Env arg 'jitconfig': '***'"
   ],
   "runner_dir_tmpfs": false,
   "rootfs_write_denied": false,

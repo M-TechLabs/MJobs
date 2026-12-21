@@ -247,11 +247,7 @@ class Verifier:
         ).stdout.decode('utf-8'))[0]
         config = info.get('Config', {})
         image_id = info.get('Id')
-        digest_ref = (
-            'mjobs-main-integration@' + image_id
-            if image_id and image_id.startswith('sha256:')
-            else self.image
-        )
+        repo_digests = info.get('RepoDigests', [])
         hashes_code = (
             'import hashlib,json,pathlib;'
             'files=["/usr/local/bin/mjobs-entrypoint.sh",'
@@ -276,13 +272,22 @@ class Verifier:
         self.metadata = {
             'generated_at': utc_now(),
             'image_tag': self.image,
-            'image_digest_ref': digest_ref,
-            'image_id': image_id,
+            'image_local_id': image_id,
+            'image_identity_note': (
+                'Local image ID/digest is sha256:20700fe7...; Docker inspect '
+                'reported image_repo_digests as listed (local Docker store, '
+                'never pushed/registered). Verification consumes the local '
+                'image tag mjobs-main-integration:e39331a and checks the local '
+                'Image ID; no registry reference is synthesized.'
+                if repo_digests else
+                'Local Docker image ID only; image_repo_digests is empty. '
+                'Do not synthesize a repository reference.'
+            ),
             'expected_image_id': EXPECTED_IMAGE_ID,
             'image_created': info.get('Created'),
             'image_size_bytes': info.get('Size'),
             'image_layers': len(info.get('RootFS', {}).get('Layers', [])),
-            'image_repo_digests': info.get('RepoDigests', []),
+            'image_repo_digests': repo_digests,
             'image_user': config.get('User'),
             'image_workdir': config.get('WorkingDir'),
             'image_entrypoint': config.get('Entrypoint'),
@@ -1126,13 +1131,39 @@ class Verifier:
             self.docker(['network', 'rm', inner_net], timeout=30)
 
     def finish(self) -> int:
+        cleanup_at = utc_now()
+        cleanup_containers = self.docker(
+            ['ps', '-aq', '--filter', f'label={LABEL}'], timeout=30
+        ).stdout.decode().split()
+        cleanup_networks = self.docker(
+            ['network', 'ls', '-q', '--filter', f'label={LABEL}'], timeout=30
+        ).stdout.decode().split()
+        cleanup_ok = not cleanup_containers and not cleanup_networks
+        self.add(
+            'cleanup_zero_leftovers', 'cleanup',
+            'PASS' if cleanup_ok else 'FAIL',
+            'verification left zero labeled containers and networks',
+            observed={'leftover_containers': cleanup_containers,
+                      'leftover_networks': cleanup_networks},
+        )
+        self.logs['cleanup.log'] = (
+            f'cleanup_at={cleanup_at}\n'
+            f'leftover_containers={cleanup_containers}\n'
+            f'leftover_networks={cleanup_networks}\n'
+        )
         failed = [c for c in self.checks if c['status'] == 'FAIL']
         not_measured = [c for c in self.checks if c['status'] == 'NOT_MEASURED']
         report = {
             'schema_version': 1,
-            'task': 'Orca item 68 redirect: read-only verification of existing mjobs-main-integration:e39331a stdin-only JIT entrypoint contract',
+            'task': 'Orca item 68: read-only verification of existing workload image mjobs-main-integration:e39331a stdin-only JIT entrypoint contract (existing image rejected for B1 read-only runtime; dedicated JIT runner image is B1 dependency)',
             'generated_at': utc_now(),
             'metadata': self.metadata,
+            'cleanup': {
+                'checked_at': cleanup_at,
+                'leftover_containers': cleanup_containers,
+                'leftover_networks': cleanup_networks,
+                'zero_leftovers': cleanup_ok,
+            },
             'summary': {
                 'total': len(self.checks),
                 'passed': sum(1 for c in self.checks if c['status'] == 'PASS'),
@@ -1154,17 +1185,6 @@ class Verifier:
             (self.logs_dir / name).write_text(
                 self.sanitize(content), encoding='utf-8', newline='\n'
             )
-        cleanup_containers = self.docker(
-            ['ps', '-aq', '--filter', f'label={LABEL}'], timeout=30
-        ).stdout.decode().split()
-        cleanup_networks = self.docker(
-            ['network', 'ls', '-q', '--filter', f'label={LABEL}'], timeout=30
-        ).stdout.decode().split()
-        (self.logs_dir / 'cleanup.log').write_text(
-            f'cleanup_at={utc_now()}\nleftover_containers={cleanup_containers}\n'
-            f'leftover_networks={cleanup_networks}\n',
-            encoding='utf-8', newline='\n',
-        )
         print(
             f"SUMMARY total={len(self.checks)} passed="
             f"{report['summary']['passed']} failed={len(failed)} "

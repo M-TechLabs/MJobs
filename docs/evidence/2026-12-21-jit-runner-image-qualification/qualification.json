@@ -1,18 +1,18 @@
 {
   "schema_version": 1,
   "task": "MJobs Finish Line 1.0 worker item 68: separate GitHub Actions ephemeral JIT runner image",
-  "generated_at": "2026-12-21T19:25:04.993868Z",
+  "generated_at": "2026-12-21T19:36:01.904238Z",
   "metadata": {
-    "generated_at": "2026-12-21T19:24:36.019833Z",
+    "generated_at": "2026-12-21T19:35:34.387545Z",
     "image_tag": "mjobs-jit-runner:20261221-e39331a",
-    "image_id": "sha256:ee4be72bcb32975edffec0c25757b14be7fb5c284118263d984e2a063f04ae9a",
+    "image_id": "sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd",
     "image_created": "2026-12-21T19:12:35.73384084Z",
     "image_size_bytes": 1802723277,
     "image_architecture": "amd64",
     "image_os": "linux",
     "image_layers": 18,
     "image_repo_digests": [
-      "mjobs-jit-runner@sha256:ee4be72bcb32975edffec0c25757b14be7fb5c284118263d984e2a063f04ae9a"
+      "mjobs-jit-runner@sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd"
     ],
     "image_user": "1001:1001",
     "image_entrypoint": [
@@ -62,8 +62,8 @@
     "cleanup_leftover_networks": []
   },
   "summary": {
-    "total": 67,
-    "passed": 66,
+    "total": 68,
+    "passed": 67,
     "failed": 0,
     "not_measured": 1,
     "verdict": "PASS_LOCAL_CONTRACTS",
@@ -120,9 +120,9 @@
       "note": "only if measured and after B1 capacity preflight; never 4 slots at this size"
     },
     "external_startup_baseline": {
-      "MemUsage": "119.6MiB / 2GiB",
-      "MemPerc": "5.84%",
-      "CPUPerc": "0.35%",
+      "MemUsage": "117.9MiB / 2GiB",
+      "MemPerc": "5.76%",
+      "CPUPerc": "0.13%",
       "PIDs": "11"
     },
     "runtime_tmpfs_usage_kb": "83368\t/var/lib/mjobs-jit",
@@ -196,11 +196,20 @@
   },
   "checks": [
     {
+      "id": "docker_build_local",
+      "category": "build",
+      "status": "PASS",
+      "detail": "local docker build with --pull=false",
+      "observed": {
+        "exit": 0
+      }
+    },
+    {
       "id": "image_present",
       "category": "image_metadata",
       "status": "PASS",
       "detail": "image has a sha256 content ID",
-      "observed": "sha256:ee4be72bcb32975edffec0c25757b14be7fb5c284118263d984e2a063f04ae9a"
+      "observed": "sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd"
     },
     {
       "id": "image_user_nonroot",
@@ -437,7 +446,7 @@
       "observed": {
         "/": {
           "fstype": "overlay",
-          "options": "ro,relatime,lowerdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/18101/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17800/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17799/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17798/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17138/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14599/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14598/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14597/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14596/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14595/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14594/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14575/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14574/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14573/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14572/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14571/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14570/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14569/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14568/fs,upperdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/18102/fs,workdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/18102/work"
+          "options": "ro,relatime,lowerdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/18203/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17800/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17799/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17798/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17138/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14599/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14598/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14597/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14596/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14595/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14594/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14575/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14574/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14573/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14572/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14571/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14570/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14569/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14568/fs,upperdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/18204/fs,workdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/18204/work"
         },
         "/run": {
           "fstype": "tmpfs",
@@ -744,9 +753,9 @@
       },
       "observed": {
         "exit": 124,
-        "elapsed_s": 6.58,
+        "elapsed_s": 6.55,
         "leaked": false,
-        "stderr": "2026-12-21 19:24:48Z: Runner connect error: Connection refused (127.0.0.1:9). Retrying until reconnected.\n"
+        "stderr": "2026-12-21 19:35:45Z: Runner connect error: Connection refused (127.0.0.1:9). Retrying until reconnected.\n"
       }
     },
     {
@@ -759,7 +768,7 @@
       },
       "observed": {
         "exit": 2,
-        "elapsed_s": 0.75,
+        "elapsed_s": 0.97,
         "leaked": false,
         "stderr": "An error occurred: RSA key file /var/lib/mjobs-jit/runner/.credentials_rsaparams was not found\n"
       }
@@ -918,9 +927,9 @@
       "status": "NOT_MEASURED",
       "detail": "startup baseline measured; full job CPU/RSS peak NOT_MEASURED without live job",
       "observed": {
-        "MemUsage": "119.6MiB / 2GiB",
-        "MemPerc": "5.84%",
-        "CPUPerc": "0.35%",
+        "MemUsage": "117.9MiB / 2GiB",
+        "MemPerc": "5.76%",
+        "CPUPerc": "0.13%",
         "PIDs": "11"
       }
     },

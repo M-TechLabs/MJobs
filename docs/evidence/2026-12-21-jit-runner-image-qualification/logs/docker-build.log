@@ -1,7 +1,7 @@
 #0 building with "desktop-linux" instance using docker driver
 
 #1 [internal] load build definition from Dockerfile
-#1 transferring dockerfile: 2.29kB done
+#1 transferring dockerfile: 2.29kB 0.0s done
 #1 DONE 0.0s
 
 #2 [internal] load metadata for docker.io/library/mjobs-ci-runner@sha256:df6d78b6dccd153c131219803ab8e9ef8db4fee46711d3ddc3f7a46e3ce85481
@@ -10,11 +10,14 @@
 #3 [auth] library/mjobs-ci-runner:pull token for registry-1.docker.io
 #3 DONE 0.0s
 
+#2 [internal] load metadata for docker.io/library/mjobs-ci-runner@sha256:df6d78b6dccd153c131219803ab8e9ef8db4fee46711d3ddc3f7a46e3ce85481
+#2 ...
+
 #4 [auth] library/mjobs-ci-runner:pull token for registry-1.docker.io
 #4 DONE 0.0s
 
 #2 [internal] load metadata for docker.io/library/mjobs-ci-runner@sha256:df6d78b6dccd153c131219803ab8e9ef8db4fee46711d3ddc3f7a46e3ce85481
-#2 DONE 0.7s
+#2 DONE 0.9s
 
 #5 [internal] load .dockerignore
 #5 transferring context: 2B done
@@ -34,20 +37,20 @@
 #9 DONE 0.0s
 
 #8 [1/5] FROM docker.io/library/mjobs-ci-runner@sha256:df6d78b6dccd153c131219803ab8e9ef8db4fee46711d3ddc3f7a46e3ce85481
-#8 resolve docker.io/library/mjobs-ci-runner@sha256:df6d78b6dccd153c131219803ab8e9ef8db4fee46711d3ddc3f7a46e3ce85481 0.4s done
+#8 resolve docker.io/library/mjobs-ci-runner@sha256:df6d78b6dccd153c131219803ab8e9ef8db4fee46711d3ddc3f7a46e3ce85481 0.5s done
 #8 DONE 0.5s
 
 #6 [internal] load build context
 #6 transferring context: 68B done
 #6 DONE 0.0s
 
-#10 [2/5] COPY jit_config.py /opt/mjobs/jit/jit_config.py
+#10 [4/5] RUN set -eu;     chown root:root /opt/mjobs/jit/jit_config.py /opt/mjobs/jit/entrypoint.py;     chmod 0444 /opt/mjobs/jit/jit_config.py;     chmod 0555 /opt/mjobs/jit/entrypoint.py;     install -d -o 1001 -g 1001 -m 0700 /var/lib/mjobs-jit;     rm -f /usr/local/bin/mjobs-entrypoint.sh /opt/mjobs/normalize_jit.py;     rm -rf /var/lib/mjobs-runner/runner/_work /var/lib/mjobs-runner/runner/_diag       /var/lib/mjobs-runner/runner/.runner /var/lib/mjobs-runner/runner/.credentials       /var/lib/mjobs-runner/runner/.credentials_rsaparams       /var/lib/mjobs-runner/home/.cache /var/lib/mjobs-runner/home/.config;     test -x /var/lib/mjobs-runner/runner/bin/Runner.Listener;     test -x /var/lib/mjobs-runner/runner/externals/node24/bin/node;     test -x /usr/bin/python3.12
 #10 CACHED
 
-#11 [3/5] COPY entrypoint.py /opt/mjobs/jit/entrypoint.py
+#11 [2/5] COPY jit_config.py /opt/mjobs/jit/jit_config.py
 #11 CACHED
 
-#12 [4/5] RUN set -eu;     chown root:root /opt/mjobs/jit/jit_config.py /opt/mjobs/jit/entrypoint.py;     chmod 0444 /opt/mjobs/jit/jit_config.py;     chmod 0555 /opt/mjobs/jit/entrypoint.py;     install -d -o 1001 -g 1001 -m 0700 /var/lib/mjobs-jit;     rm -f /usr/local/bin/mjobs-entrypoint.sh /opt/mjobs/normalize_jit.py;     rm -rf /var/lib/mjobs-runner/runner/_work /var/lib/mjobs-runner/runner/_diag       /var/lib/mjobs-runner/runner/.runner /var/lib/mjobs-runner/runner/.credentials       /var/lib/mjobs-runner/runner/.credentials_rsaparams       /var/lib/mjobs-runner/home/.cache /var/lib/mjobs-runner/home/.config;     test -x /var/lib/mjobs-runner/runner/bin/Runner.Listener;     test -x /var/lib/mjobs-runner/runner/externals/node24/bin/node;     test -x /usr/bin/python3.12
+#12 [3/5] COPY entrypoint.py /opt/mjobs/jit/entrypoint.py
 #12 CACHED
 
 #13 [5/5] WORKDIR /var/lib/mjobs-jit
@@ -57,10 +60,10 @@
 #14 exporting layers done
 #14 exporting manifest sha256:9935a2405b778fcd314fb20e0f0979e54cedb2bb622faf4b038bb1307d289fa3 done
 #14 exporting config sha256:a444b8f06bf02aa57ee87e78c1af6b271c6db263e7151d28f67d9c3a726360ff done
-#14 exporting attestation manifest sha256:e191230ea3e025470cfcb5aa51e74a5e64e4de0aa17f2b9df08803a5b50239d6 0.0s done
-#14 exporting manifest list sha256:ee4be72bcb32975edffec0c25757b14be7fb5c284118263d984e2a063f04ae9a 0.0s done
+#14 exporting attestation manifest sha256:6114d317b35e4cfd84914940c5cc0640a13439fddc04479c891e2c752f51feb1 0.0s done
+#14 exporting manifest list sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd 0.0s done
 #14 naming to docker.io/library/mjobs-jit-runner:20261221-e39331a done
 #14 unpacking to docker.io/library/mjobs-jit-runner:20261221-e39331a done
 #14 DONE 0.1s
 
-View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/xwjvkq1335w0lj3cocs3a30vl
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/9mw9pg9m64rn4girpad6a867s

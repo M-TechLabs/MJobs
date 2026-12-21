@@ -42,3 +42,4 @@
 [PASS] writable_lifecycle_no_secret_output: container stdout/stderr contain no JIT token or marker; stop completed
 [PASS] existing_image_egress_via_qualified_proxy: existing image on internal 10.254.90.0/28 has no direct public/gateway egress; allowlisted HTTPS works only through ctx_d30d2353ae0e proxy digest
 [PASS] existing_jit_listener_proxy_env: launcher proxy env reaches standard Runner.Listener process
+[PASS] cleanup_zero_leftovers: verification left zero labeled containers and networks

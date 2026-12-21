@@ -1,3 +1,4 @@
+[PASS] docker_build_local: local docker build with --pull=false
 [PASS] image_present: image has a sha256 content ID
 [PASS] image_user_nonroot: image config user is 1001:1001
 [PASS] image_entrypoint: entrypoint is the isolated stdin-only wrapper

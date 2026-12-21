@@ -5,13 +5,20 @@ JOB EXECUTION NOT_MEASURED**. This is a separate image from the exact-main
 workload container; it contains and runs the standard `actions/runner`
 listener for one ephemeral GitHub Actions job.
 
+Authoritative B1 decision (coordinator message `msg_1765b978ca98`,
+2026-12-21): the existing `mjobs-main-integration:e39331a` image is
+workload-only/writable and rejected for the B1 read-only runtime; **this
+dedicated read-only-rootfs/tmpfs JIT runner image is B1's dependency once
+audited and merged**. Existing-image read-only verification and gaps are in
+`docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/`.
+
 ## Exact artifact
 
 | Field | Value |
 | --- | --- |
 | Local tag | `mjobs-jit-runner:20261221-e39331a` |
-| Image ID / RepoDigest to pin | `sha256:ee4be72bcb32975edffec0c25757b14be7fb5c284118263d984e2a063f04ae9a` |
-| RepoDigest reference | `mjobs-jit-runner@sha256:ee4be72bcb32975edffec0c25757b14be7fb5c284118263d984e2a063f04ae9a` |
+| Image ID / RepoDigest to pin | `sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd` |
+| RepoDigest reference | `mjobs-jit-runner@sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd` |
 | Entrypoint | `["/usr/bin/python3.12", "-I", "-B", "/opt/mjobs/jit/entrypoint.py"]` |
 | User / group | `1001:1001` (`runner`) |
 | Size / layers / platform | 1,802,723,277 bytes / 18 / linux/amd64 |
@@ -44,7 +51,7 @@ docker run --rm -i --pull=never \
    -e https_proxy=http://mjobs-main-integration-egress-proxy:3128 \
    -e http_proxy=http://mjobs-main-integration-egress-proxy:3128 \
    -e NO_PROXY=localhost,127.0.0.1,::1 -e no_proxy=localhost,127.0.0.1,::1] \
-  mjobs-jit-runner@sha256:ee4be72bcb32975edffec0c25757b14be7fb5c284118263d984e2a063f04ae9a \
+  mjobs-jit-runner@sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd \
   < encoded_jit_config
 ```
 

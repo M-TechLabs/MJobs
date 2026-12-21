@@ -10,7 +10,7 @@ Date: 2026-12-21 (UTC). Authority: Finish Line 1.0 worker (Dylan Dec 21
 `MulattoTech/jit-runner-image-qual`, base `e39331a111b43dd5dcf5d53ba44c9c5d1a62364e`.
 All work was local Docker build/qualification only.
 
-**Verdict: PASS_LOCAL_CONTRACTS (66 PASS / 0 FAIL / 1 NOT_MEASURED).
+**Verdict: PASS_LOCAL_CONTRACTS (67 PASS / 0 FAIL / 1 NOT_MEASURED; 68 checks).
 Live GitHub JIT registration, live job servicing, single-job completion
 and full-job resource peak are NOT_MEASURED and remain fenced by the
 operator step below.**
@@ -20,8 +20,8 @@ operator step below.**
 | Field | Exact value |
 | --- | --- |
 | Tag | `mjobs-jit-runner:20261221-e39331a` |
-| Image ID / RepoDigest (pin for B1) | `sha256:ee4be72bcb32975edffec0c25757b14be7fb5c284118263d984e2a063f04ae9a` |
-| RepoDigest reference | `mjobs-jit-runner@sha256:ee4be72bcb32975edffec0c25757b14be7fb5c284118263d984e2a063f04ae9a` |
+| Image ID / RepoDigest (pin for B1) | `sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd` |
+| RepoDigest reference | `mjobs-jit-runner@sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd` |
 | Entrypoint | `["/usr/bin/python3.12", "-I", "-B", "/opt/mjobs/jit/entrypoint.py"]` |
 | User / group | `1001:1001` (`runner`) |
 | Size / layers / platform | 1,802,723,277 bytes / 18 / linux/amd64 |
@@ -47,22 +47,25 @@ python infra\local-runner\jit-runner\qualify.py --build `
 python -m pytest -q tests/unit/test_jit_runner_image.py
 ```
 
-`qualification.json` is the machine-readable record of all 67 checks;
+`qualification.json` is the machine-readable record of all 68 checks;
 `logs/` contains sanitized build, image-content, permissions, running
 inspection, qualification and cleanup logs. Synthetic JIT fixtures are
 generated fresh in memory with a test-only RSA key and are redacted from all
 saved logs; no real token or credential was used or written.
 
+Build evidence: the dedicated image was actually built locally in this head (`docker_build_local` PASS in `qualification.json`; `logs/docker-build.log` is the real build log; current local Image ID/RepoDigest `sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd`; no image push or registry publication).
+
 ### Check results by category (qualification.json)
 
 | Category | Checks | Result |
 | --- | --- | --- |
-| `build` | local `docker build --pull=false` | PASS |
+| `build` | local `docker build --pull=false` from pinned local base in this head (real `docker-build.log`; `docker_build_local` check PASS; no push/registry) | PASS |
 | `image_metadata` / `recipe_static` / `image_contents` | user/entrypoint/no volumes/no ports/no JIT env/pinned base/no legacy entrypoint/no baked runner config/no sudo/no credential patterns/pinned toolchain | PASS (all) |
 | `isolation` / `permissions` | read-only rootfs, only 3 tmpfs mounts, cap-drop ALL, no-new-privileges, 1 CPU/2 GiB/512 PIDs, non-root 1001:1001, root writes denied, tmpfs writable, file modes 0555/0444/0700, tmpfs detection/cleanup, TTY reject 64 | PASS (all) |
 | `stdin_contract` | force Ephemeral/DisableUpdate/WorkFolder `_work`; empty, whitespace, malformed base64, non-JSON, array, missing runner/credentials, traversal/absolute key, bad inner, missing ServerUrl, oversized (>65536), argv `--jitconfig`, env `ACTIONS_RUNNER_INPUT_*`, invalid timeout, root user, missing tmpfs; no secret leak | PASS (all 18) |
 | `lifecycle` | bounded single listener timeout 124 (~6 s), runner exit code 2 propagated once, exactly one entrypoint + one `Runner.Listener run` (no `run.sh` retry daemon), wrapper env/cmdline clean, log records `Removing env var: 'ACTIONS_RUNNER_INPUT_JITCONFIG'` and `Env arg 'jitconfig': '***'`, no raw JIT token/credential marker in log/output, `.runner` settings in tmpfs, config files 0600, Node toolcache pre-seeded, container hardening, clean stop (0.3 s) | PASS (all) |
 | `resource_sizing` | fits required 8 CPU / 15.62 GiB baseline; rejects four 3 CPU/4 GiB (12 CPU/16 GiB); live job peak NOT_MEASURED | 2 PASS, 1 NOT_MEASURED |
+| `cleanup` | `cleanup_zero_leftovers` PASS: zero labeled containers/networks remain | PASS |
 | `egress_proxy` | internal-only network direct public egress `Network is unreachable`, gateway port 80 refused, `host.docker.internal` unresolved, no default route; qualified proxy `6bb2d7bd…` allowed `https://api.github.com/zen` 200 and denied `https://example.com/` 403; launcher proxy env reaches standard `Runner.Listener` | PASS (all) |
 
 Cleanup log: zero leftover containers and zero leftover networks with label
@@ -164,7 +167,7 @@ limits each time.
 
 ## Evidence index and hashes
 
-- `qualification.json` — 67 checks, metadata, sizing, proxy coordination,
+- `qualification.json` — 68 checks, metadata, sizing, proxy coordination,
   cleanup leftovers.
 - `logs/docker-build.log`, `logs/qualification.log`, `logs/image-contents.json`,
   `logs/permissions.json`, `logs/running-inspection.json`, `logs/cleanup.log`
