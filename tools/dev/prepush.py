@@ -24,7 +24,7 @@ from typing import TextIO
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_BASE = "origin/main"
-DEFAULT_BUDGET_SECONDS = 240
+DEFAULT_BUDGET_SECONDS = 900
 OUTPUT_TAIL_CHARS = 4000
 MAX_FINDINGS_PRINTED = 20
 
@@ -1798,6 +1798,8 @@ def run_prepush(
     skip_web: bool = False,
     dry_run: bool = False,
     budget_seconds: int = DEFAULT_BUDGET_SECONDS,
+    python_timeout_seconds: int | None = None,
+    web_timeout_seconds: int | None = None,
     runner: Callable[[Sequence[str], Path, float], subprocess.CompletedProcess[str]] | None = None,
     out: TextIO | None = None,
     integration: bool = False,
@@ -1811,7 +1813,19 @@ def run_prepush(
     root = Path(root).resolve()
     out = out or sys.stdout
     runner = runner or default_runner
-    budget_label = f"{budget_seconds}s" + (
+    for flag, value in (
+        ("--python-timeout-seconds", python_timeout_seconds),
+        ("--web-timeout-seconds", web_timeout_seconds),
+    ):
+        if value is not None and value <= 0:
+            print(f"PREPUSH: FAIL - {flag} must be positive", file=out)
+            return 1
+    phase_overrides = [
+        value for value in (python_timeout_seconds, web_timeout_seconds)
+        if value is not None
+    ]
+    effective_budget = max([budget_seconds, *phase_overrides])
+    budget_label = f"{effective_budget}s" + (
         f" + integration {integration_timeout_seconds}s" if integration else ""
     )
     print(f"MJobs prepush - base {base} - runtime budget {budget_label}", file=out)
@@ -1857,12 +1871,21 @@ def run_prepush(
             print(f"[SKIP] {step.name} - {step.skip_reason}", file=out)
             step_results.append((step.name, "SKIP"))
             continue
-        remaining = budget_seconds - (time.monotonic() - started)
-        if remaining <= 0:
-            print(f"[FAIL] {step.name} - runtime budget exhausted", file=out)
-            failed = True
-            step_results.append((step.name, "FAIL"))
-            break
+        phase_timeout = {
+            "python-tests": python_timeout_seconds,
+            "web": web_timeout_seconds,
+        }.get(step.name)
+        if step.name != "docker-integration":
+            elapsed = time.monotonic() - started
+            if effective_budget - elapsed <= 0:
+                message = (
+                    f"[FAIL] {step.name} - runtime budget exhausted after {elapsed:.1f}s "
+                    f"(budget {effective_budget}s); raise --budget-seconds or a per-phase timeout"
+                )
+                print(message, file=out)
+                failed = True
+                step_results.append((step.name, "FAIL"))
+                break
         step_started = time.monotonic()
         ok = True
         detail = ""
@@ -1879,25 +1902,59 @@ def run_prepush(
                 failure_output = str(exc)
         else:
             for command in step.commands:
-                remaining = budget_seconds - (time.monotonic() - started)
+                elapsed_total = time.monotonic() - started
+                remaining = effective_budget - elapsed_total
                 if remaining <= 0:
                     ok = False
-                    failure_output = "runtime budget exhausted"
+                    failure_output = (
+                        f"command: {display_command(command)}\n"
+                        f"runtime budget exhausted after {elapsed_total:.1f}s "
+                        f"(budget {effective_budget}s); raise --budget-seconds or a phase timeout"
+                    )
                     break
+                timeout = remaining
+                if phase_timeout is not None:
+                    phase_remaining = phase_timeout - (time.monotonic() - step_started)
+                    if phase_remaining <= 0:
+                        ok = False
+                        flag_hint = (
+                            "--python-timeout-seconds"
+                            if step.name == "python-tests" else "--web-timeout-seconds"
+                        )
+                        failure_output = (
+                            f"command: {display_command(command)}\n"
+                            f"{step.name} phase timeout exhausted after {phase_timeout}s; "
+                            f"raise {flag_hint} or --budget-seconds"
+                        )
+                        break
+                    timeout = min(timeout, phase_remaining)
                 try:
-                    result = runner(command, root, remaining)
+                    result = runner(command, root, timeout)
                 except subprocess.TimeoutExpired:
                     ok = False
-                    failure_output = f"timed out after {remaining:.1f}s"
+                    flag_hint = {
+                        "python-tests": "--python-timeout-seconds",
+                        "web": "--web-timeout-seconds",
+                    }.get(step.name, "--budget-seconds")
+                    failure_output = (
+                        f"command: {display_command(command)}\n"
+                        f"{step.name} timed out after {timeout:.1f}s; "
+                        f"raise {flag_hint} or --budget-seconds"
+                    )
                     break
                 except OSError as exc:
                     ok = False
-                    failure_output = str(exc)
+                    failure_output = (
+                        f"command: {display_command(command)}\n{exc}"
+                    )
                     break
                 if result.returncode != 0:
                     ok = False
                     combined = (result.stdout or "") + "\n" + (result.stderr or "")
-                    failure_output = redact(combined.strip()[-OUTPUT_TAIL_CHARS:])
+                    failure_output = (
+                        f"command: {display_command(command)}\n"
+                        + redact(combined.strip()[-OUTPUT_TAIL_CHARS:])
+                    )
                     break
             if ok:
                 detail = step.description
@@ -1929,7 +1986,7 @@ def run_prepush(
             "Steps: " + " ".join(f"{name}={status}" for name, status in step_results),
             file=out,
         )
-    print(f"Runtime: {total:.1f}s / {budget_seconds}s budget", file=out)
+    print(f"Runtime: {total:.1f}s / {effective_budget}s budget", file=out)
     verdict = "PASS" if not failed else (
         "FAIL (manual review required)" if manual_review else "FAIL"
     )
@@ -1950,6 +2007,24 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         default=DEFAULT_BUDGET_SECONDS,
         help=f"total runtime budget in seconds (default: {DEFAULT_BUDGET_SECONDS})",
+    )
+    parser.add_argument(
+        "--python-timeout-seconds",
+        type=int,
+        default=None,
+        help=(
+            "optional timeout override for the python-tests phase in seconds; "
+            "extends the fast budget when larger"
+        ),
+    )
+    parser.add_argument(
+        "--web-timeout-seconds",
+        type=int,
+        default=None,
+        help=(
+            "optional timeout override for the web phase in seconds; "
+            "extends the fast budget when larger"
+        ),
     )
     parser.add_argument(
         "--integration",
@@ -2008,6 +2083,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.budget_seconds <= 0:
         parser.error("--budget-seconds must be positive")
+    if args.python_timeout_seconds is not None and args.python_timeout_seconds <= 0:
+        parser.error("--python-timeout-seconds must be positive")
+    if args.web_timeout_seconds is not None and args.web_timeout_seconds <= 0:
+        parser.error("--web-timeout-seconds must be positive")
     if args.integration_targets and not args.integration:
         parser.error("--integration-target requires --integration")
     if not 1 <= args.integration_timeout_seconds <= MAX_INTEGRATION_TIMEOUT_SECONDS:
@@ -2021,6 +2100,8 @@ def main(argv: list[str] | None = None) -> int:
         skip_web=args.skip_web,
         dry_run=args.dry_run,
         budget_seconds=args.budget_seconds,
+        python_timeout_seconds=args.python_timeout_seconds,
+        web_timeout_seconds=args.web_timeout_seconds,
         integration=args.integration,
         integration_targets=args.integration_targets or None,
         integration_timeout_seconds=args.integration_timeout_seconds,

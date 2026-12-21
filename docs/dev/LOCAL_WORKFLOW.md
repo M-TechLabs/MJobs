@@ -52,7 +52,9 @@ python tools/dev/prepush.py --integration
 ```
 
 `make prepush` invokes `$(PYTHON) tools/dev/prepush.py --integration`; pass
-`PYTHON=<interpreter>` when the project Python is not the default `python`.
+`PYTHON=<interpreter>` when the project Python is not the default `python`, and
+pass extra flags through `PREPUSH_ARGS` (for example
+`make prepush PYTHON=.venv/Scripts/python.exe PREPUSH_ARGS="--budget-seconds 1800 --python-timeout-seconds 1800"`).
 The fast-only subset for quick iteration is `make prepush-fast` or
 `python tools/dev/prepush.py`.
 
@@ -131,22 +133,34 @@ The `docker-integration` step is implemented in
 - Docker unavailable or permission denied makes the step **FAIL** with a clear
   message (it is `NOT_RUN`, never a pass). The integration subprocess has its
   own timeout via `--integration-timeout-seconds` (default 600 seconds) in
-  addition to the fast-step `--budget-seconds` (default 240 seconds).
+  addition to the fast-step `--budget-seconds` (default 900 seconds / 15
+  minutes). Heavy scoped suites can raise the total budget or the per-phase
+  timeout (`--python-timeout-seconds`, `--web-timeout-seconds`); a timeout or
+  exhausted budget reports the exact failing command, phase and flag to raise.
 
 Useful options:
 
 ```powershell
 python tools/dev/prepush.py --base origin/main
 python tools/dev/prepush.py --skip-web
-python tools/dev/prepush.py --dry-run --budget-seconds 240
+python tools/dev/prepush.py --dry-run --budget-seconds 900
 python tools/dev/prepush.py --integration --dry-run
 python tools/dev/prepush.py --integration --integration-timeout-seconds 600
+# Heavy scoped Python suite (for example workflow/checker regression tests):
+python tools/dev/prepush.py --integration --python-timeout-seconds 1800
+python tools/dev/prepush.py --integration --budget-seconds 1800 --python-timeout-seconds 1800
 ```
 
 - `--base <rev>` changes the comparison base (default `origin/main`).
 - `--skip-web` skips web lint/typecheck/Vitest.
 - `--dry-run` prints the planned steps without running any command or Docker.
-- `--budget-seconds` sets the fast-step runtime budget (default 240 seconds).
+- `--budget-seconds` sets the fast-step runtime budget (default 900 seconds /
+  15 minutes).
+- `--python-timeout-seconds` optionally overrides the `python-tests` phase
+  timeout; when larger than `--budget-seconds`, it extends the fast budget to
+  match (useful for large scoped Python suites).
+- `--web-timeout-seconds` optionally overrides the `web` phase timeout; when
+  larger than `--budget-seconds`, it extends the fast budget to match.
 - `--integration` enables the disposable PostgreSQL/Redis Docker integration
   step.
 - `--integration-target <PATH>` adds a validated extra integration target

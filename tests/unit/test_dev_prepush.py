@@ -9,6 +9,7 @@ import subprocess
 import sys
 import unittest
 import uuid
+from contextlib import redirect_stderr
 from pathlib import Path
 
 from tools.dev import prepush
@@ -166,6 +167,7 @@ class PrepushTests(unittest.TestCase):
             base="origin/main",
             runner=runner,
             out=output,
+            budget_seconds=240,
         )
         self.assertEqual(code, 0)
         text = output.getvalue()
@@ -179,6 +181,75 @@ class PrepushTests(unittest.TestCase):
         self.assertIn(["git", "diff", "--check", "origin/main...HEAD"], calls)
         self.assertIn([sys.executable, "-m", "tools.ci.check_repository"], calls)
         self.assertTrue(any("[SKIP] web" in line for line in text.splitlines()))
+
+    def test_default_budget_is_at_least_fifteen_minutes_and_phase_override_extends_it(self):
+        self.assertGreaterEqual(prepush.DEFAULT_BUDGET_SECONDS, 900)
+        write(self.root, "docs/note.md", "# note\n")
+        observed: list[tuple[list[str], float]] = []
+
+        def runner(argv, cwd, timeout):
+            observed.append((list(argv), timeout))
+            return subprocess.CompletedProcess(list(argv), 0, "ok", "")
+
+        output = io.StringIO()
+        code = prepush.run_prepush(
+            root=self.root,
+            base="origin/main",
+            runner=runner,
+            out=output,
+        )
+        self.assertEqual(code, 0)
+        self.assertIn(f"runtime budget {prepush.DEFAULT_BUDGET_SECONDS}s", output.getvalue())
+        write(self.root, "tools/dev/prepush.py", "# changed\n")
+        observed.clear()
+        output = io.StringIO()
+        code = prepush.run_prepush(
+            root=self.root,
+            base="origin/main",
+            runner=runner,
+            out=output,
+            python_timeout_seconds=1800,
+        )
+        self.assertEqual(code, 0)
+        text = output.getvalue()
+        self.assertIn("runtime budget 1800s", text)
+        pytest_timeout = next(
+            timeout
+            for argv, timeout in observed
+            if any("pytest" in str(part) for part in argv)
+        )
+        self.assertGreater(pytest_timeout, 1500)
+
+    def test_python_phase_timeout_reports_command_flag_and_override(self):
+        write(self.root, "tools/dev/prepush.py", "# changed\n")
+
+        def runner(argv, cwd, timeout):
+            if any("pytest" in str(part) for part in argv):
+                raise subprocess.TimeoutExpired(list(argv), timeout)
+            return subprocess.CompletedProcess(list(argv), 0, "ok", "")
+
+        output = io.StringIO()
+        code = prepush.run_prepush(
+            root=self.root,
+            base="origin/main",
+            runner=runner,
+            out=output,
+            budget_seconds=240,
+            python_timeout_seconds=300,
+        )
+        self.assertEqual(code, 1)
+        text = output.getvalue()
+        self.assertIn("[FAIL] python-tests", text)
+        self.assertIn("timed out", text)
+        self.assertIn("python -m pytest", text)
+        self.assertIn("--python-timeout-seconds", text)
+        self.assertIn("runtime budget 300s", text)
+        self.assertIn("PREPUSH: FAIL", text)
+
+    def test_cli_rejects_nonpositive_phase_timeout(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as captured:
+            prepush.main(["--python-timeout-seconds", "0", "--dry-run"])
+        self.assertEqual(captured.exception.code, 2)
 
     def test_run_prepush_failure_exit_code_and_redacts_output(self):
         secret = "ghp_" + "A" * 36
@@ -647,6 +718,7 @@ class PrepushTests(unittest.TestCase):
         joined = " ".join(recipe)
         self.assertIn("tools/dev/prepush.py", joined)
         self.assertIn("--integration", joined)
+        self.assertIn("PREPUSH_ARGS", joined)
 
 
 class FakeDocker:
