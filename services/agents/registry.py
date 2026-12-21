@@ -84,6 +84,29 @@ _PROHIBITED_CAPABILITIES = frozenset({
     ToolCapability.UNSCOPED_MANUAL_OPERATOR_ACTION,
 })
 
+# These are the only capabilities that may authorize registered side effects.
+# A read declaration cannot be used to smuggle an unreviewed write through the
+# registry, and adding a new enum member requires an explicit policy decision.
+_READ_CAPABILITIES = frozenset({ToolCapability.APPLICATION_READ})
+_SIDE_EFFECT_CAPABILITIES = frozenset({
+    ToolCapability.LOCAL_JOB_TRACKING_WRITE,
+    ToolCapability.MOCK_FIXTURE_ACTION,
+})
+_CAPABILITY_POLICY_PARTITION = frozenset().union(
+    _READ_CAPABILITIES, _SIDE_EFFECT_CAPABILITIES, _PROHIBITED_CAPABILITIES,
+)
+if (_CAPABILITY_POLICY_PARTITION != frozenset(ToolCapability)
+        or _READ_CAPABILITIES.intersection(_SIDE_EFFECT_CAPABILITIES)
+        or _READ_CAPABILITIES.intersection(_PROHIBITED_CAPABILITIES)
+        or _SIDE_EFFECT_CAPABILITIES.intersection(_PROHIBITED_CAPABILITIES)):
+    raise RuntimeError("Every tool capability must have exactly one explicit policy classification")
+
+_CAPABILITIES_BY_CLASS = {
+    ToolClass.READ: _READ_CAPABILITIES,
+    ToolClass.PROPOSE: frozenset(),
+    ToolClass.SIDE_EFFECT: _SIDE_EFFECT_CAPABILITIES,
+}
+
 
 class AgentToolError(ValueError):
     """Safe tool-boundary failure containing only a stable result code."""
@@ -217,6 +240,8 @@ class ToolRegistry:
             raise ValueError("Tool capabilities must be a frozen set of host declarations")
         if _PROHIBITED_CAPABILITIES.intersection(tool.capabilities):
             raise ValueError("Tool declares a prohibited autonomous capability")
+        if tool.capabilities.difference(_CAPABILITIES_BY_CLASS[tool.classification]):
+            raise ValueError("Tool capability is not allowed for its classification")
         if tool.classification == ToolClass.SIDE_EFFECT and not tool.capabilities:
             raise ValueError("Side-effect tools require an explicit allowed capability")
         if len(self._tools) >= MAX_REGISTERED_TOOLS:

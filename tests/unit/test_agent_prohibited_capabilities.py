@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict
 
 from services.agents.registry import (
     AgentTool, PolicyDecision, ToolCapability, ToolClass, ToolRegistry,
+    _CAPABILITY_POLICY_PARTITION, _PROHIBITED_CAPABILITIES,
+    _READ_CAPABILITIES, _SIDE_EFFECT_CAPABILITIES,
 )
 
 
@@ -25,6 +27,50 @@ def _allow(_args, _context):
 
 
 class ProhibitedAgentCapabilityTests(unittest.TestCase):
+    def test_every_capability_is_explicitly_classified_once(self):
+        self.assertEqual(_CAPABILITY_POLICY_PARTITION, frozenset(ToolCapability))
+        self.assertFalse(_READ_CAPABILITIES & _SIDE_EFFECT_CAPABILITIES)
+        self.assertFalse(_READ_CAPABILITIES & _PROHIBITED_CAPABILITIES)
+        self.assertFalse(_SIDE_EFFECT_CAPABILITIES & _PROHIBITED_CAPABILITIES)
+        self.assertEqual(_READ_CAPABILITIES, {ToolCapability.APPLICATION_READ})
+        self.assertEqual(_SIDE_EFFECT_CAPABILITIES, {
+            ToolCapability.LOCAL_JOB_TRACKING_WRITE,
+            ToolCapability.MOCK_FIXTURE_ACTION,
+        })
+
+    def test_only_explicit_side_effect_capabilities_register(self):
+        for capability in _SIDE_EFFECT_CAPABILITIES:
+            with self.subTest(capability=capability):
+                registry = ToolRegistry()
+                registry.register(AgentTool(
+                    name=f"allowed_{capability.value.lower()}",
+                    description="Explicitly allowed synthetic side effect.",
+                    classification=ToolClass.SIDE_EFFECT,
+                    input_model=_Input,
+                    output_model=_Output,
+                    handler=Mock(return_value={"ok": True}),
+                    policy=_allow,
+                    capabilities=frozenset({capability}),
+                ))
+                self.assertEqual(len(registry.model_schemas()), 1)
+
+    def test_side_effect_with_read_only_capability_is_rejected_before_schema_exposure(self):
+        registry = ToolRegistry()
+        handler = Mock(return_value={"ok": True})
+        with self.assertRaisesRegex(ValueError, "not allowed for its classification"):
+            registry.register(AgentTool(
+                name="read_declared_write",
+                description="A read-only scope cannot authorize this write.",
+                classification=ToolClass.SIDE_EFFECT,
+                input_model=_Input,
+                output_model=_Output,
+                handler=handler,
+                policy=_allow,
+                capabilities=frozenset({ToolCapability.APPLICATION_READ}),
+            ))
+        self.assertEqual(registry.model_schemas(), [])
+        handler.assert_not_called()
+
     def test_registry_rejects_prohibited_capability_even_with_review_policy(self):
         prohibited = (
             "reboot_host",
