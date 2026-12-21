@@ -209,6 +209,13 @@ def _career_page_is_corroborated(page, fixture, *, homepage_url=None, native_app
         return True
     if not company_name:
         return False
+
+
+def _public_ats_api_preferred(detected, native_apply_proof=None):
+    """Prefer only an authoritative tenant-bound ATS with a registered collector."""
+    return (native_apply_proof is not None
+            or (detected.status == "MATCH" and detected.authoritative_enrollment
+                and public_ats_provider_contract(detected.provider) is not None))
     context = " ".join(node.get_text(" ", strip=True) for node in
                        BeautifulSoup(str(html or "")[:2_000_000], "html.parser").find_all(["title", "h1"]))
     career_context = (_JOB_CONTEXT.search(urlsplit(str(page.url)).path.replace("_", " "))
@@ -598,9 +605,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         # Supported official APIs keep priority. An unsupported ATS does not
         # invalidate an independently advertised same-origin job feed, while
         # conflicting ATS identities still require explicit review.
-        supported_api = (native_apply_proof is not None
-                         or (detected.status == "MATCH" and detected.authoritative_enrollment
-                             and public_ats_provider_contract(detected.provider) is not None))
+        supported_api = _public_ats_api_preferred(detected, native_apply_proof)
         feeds = (_career_feed_candidates(careers, homepage.url,
                  require_explicit_job_feed=detected.status == "MATCH")
                  if not supported_api and detected.status != "AMBIGUOUS" else [])

@@ -9,8 +9,10 @@ from services.company_discovery.ats_provider_contracts import (
     public_ats_provider_contract,
 )
 from services.company_discovery.ats_enrollment import _endpoint
+from services.company_discovery.flywheel import _career_feed_candidates, _public_ats_api_preferred
 from services.company_discovery.public_client import PublicFetchError
 from services.discovery.sources.registry import DEFAULT_SOURCE_ADAPTER_REGISTRY, source_adapter
+from services.ats_detection.detector import detect_ats
 
 
 def contract(provider="synthetic"):
@@ -91,6 +93,26 @@ def test_contract_extracts_synthetic_tenant_and_collects_through_registered_adap
     job = adapter.normalize(batch.items[0].raw)
     assert job["attributes"]["provider"] == provider
     assert job["attributes"]["tenant"] == tenant
+
+
+@pytest.mark.parametrize("provider,board_url", [
+    ("greenhouse", "https://boards.greenhouse.io/acme"),
+    ("lever", "https://jobs.eu.lever.co/acme"),
+])
+def test_authoritative_registered_ats_api_precedes_an_advertised_job_feed(provider, board_url):
+    careers = "https://employer.example/careers"
+    html = (
+        '<link rel="alternate" type="application/feed+json" title="Jobs" href="/jobs.json">'
+        f'<a href="{board_url}">Apply</a>'
+    )
+    detected = detect_ats(careers, html)
+    assert detected.provider == provider
+    assert detected.authoritative_enrollment is True
+    assert _career_feed_candidates(
+        type("Page", (), {"url": careers, "text": html})(), careers,
+        require_explicit_job_feed=True,
+    )
+    assert _public_ats_api_preferred(detected) is True
 
 
 @pytest.mark.parametrize("changes", [
