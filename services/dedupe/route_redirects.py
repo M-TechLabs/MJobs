@@ -139,18 +139,116 @@ _MAX_HINT_LOCATION_LENGTH = 2000
 _GREENHOUSE_BOARD_PATH_RE = re.compile(
     r"/([A-Za-z0-9][A-Za-z0-9_-]{0,79})(?:/jobs/[0-9]+)?/?"
 )
+_LEVER_HOSTS = {"jobs.lever.co": "global", "jobs.eu.lever.co": "eu"}
+_LEVER_SITE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}")
+_LEVER_POSTING_RE = re.compile(
+    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I
+)
+_SHARED_TENANT_PATH_HOSTS = {
+    "jobs.ashbyhq.com": "ashby",
+    "apply.workable.com": "workable",
+    "jobs.smartrecruiters.com": "smartrecruiters",
+    "jobs.jobvite.com": "jobvite",
+}
+_SHARED_TENANT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+_WORKDAY_TENANT_HOST_RE = re.compile(
+    r"([a-z0-9][a-z0-9-]{0,79})(?:\.wd[0-9]+)?\.myworkdayjobs\.com"
+)
 
 
 def _has_control(value):
     return any(ord(char) < 32 or ord(char) == 127 for char in value)
 
 
-def _greenhouse_blocked_ats_hint(location, target):
-    """Extract an unverified structured Greenhouse tenant hint from a denied Location.
+def _safe_blocked_path(path):
+    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
+        return None
+    if "%" in path or "\\" in path:
+        return None
+    try:
+        parts = [unquote(part, errors="strict") for part in path.split("/")]
+    except UnicodeError:
+        return None
+    if any(part in {".", ".."}
+           or any(char in part for char in ("/", "\\", "%"))
+           or any(ord(char) < 32 or ord(char) == 127 for char in part)
+           for part in parts):
+        return None
+    return parts
+
+
+def _canonical_blocked_ats_hint(host, path):
+    """Return the canonical unverified hint for one exact host/path, or None."""
+    if _safe_blocked_path(path) is None:
+        return None
+    if host in ATS_HOSTS["greenhouse"]:
+        match = _GREENHOUSE_BOARD_PATH_RE.fullmatch(path)
+        if not match:
+            return None
+        tenant = match[1].casefold()
+        if tenant == "embed":
+            return None
+        provider = "greenhouse"
+        candidate = urlunsplit(("https", host, path, "", ""))
+    elif host in _LEVER_HOSTS:
+        parts = path.split("/")
+        if (len(parts) not in (3, 4) or parts[0] != ""
+                or not _LEVER_SITE_RE.fullmatch(parts[1])
+                or not _LEVER_POSTING_RE.fullmatch(parts[2])
+                or (len(parts) == 4 and parts[3] != "apply")):
+            return None
+        provider = "lever"
+        site = parts[1].casefold()
+        tenant = f"{_LEVER_HOSTS[host]}:{site}"
+        candidate = f"https://{host}/{site}/{parts[2].casefold()}"
+    elif host in _SHARED_TENANT_PATH_HOSTS:
+        parts = path.split("/")
+        if len(parts) < 2 or not _SHARED_TENANT_RE.fullmatch(parts[1]):
+            return None
+        provider = _SHARED_TENANT_PATH_HOSTS[host]
+        tenant = parts[1].casefold()
+        candidate = urlunsplit(("https", host, path, "", ""))
+    else:
+        match = _WORKDAY_TENANT_HOST_RE.fullmatch(host)
+        if match is None:
+            return None
+        provider = "workday"
+        tenant = match[1]
+        candidate = urlunsplit(("https", host, path, "", ""))
+    return {
+        "provider": provider,
+        "tenant": tenant,
+        "host": host,
+        "candidate_url": candidate,
+        "verified": False,
+    }
+
+
+def blocked_ats_hint_from_url(candidate_url):
+    """Strictly validate a persisted candidate URL as one canonical hint."""
+    if not isinstance(candidate_url, str) or not candidate_url:
+        return None
+    parsed = _parse_url(candidate_url)
+    if parsed is None:
+        return None
+    value, host, port = parsed
+    if value.scheme.casefold() != "https" or port != 443:
+        return None
+    if value.netloc != host or value.query or value.fragment:
+        return None
+    hint = _canonical_blocked_ats_hint(host, value.path)
+    if hint is None or hint["candidate_url"] != candidate_url:
+        return None
+    return hint
+
+
+def _blocked_ats_hint(location, target):
+    """Extract an unverified structured ATS tenant hint from a denied Location.
 
     Returns None for any malformed, oversized, non-HTTPS, non-443, credentialed,
-    fragmented, backslash/alias, or non-canonical URL. Incidental query strings
-    are stripped locally and never returned.
+    fragmented, backslash/alias, or non-canonical URL. Only public ATS hostnames
+    with a structurally tenant-qualified path are recognized. Incidental query
+    strings are stripped locally and never returned.
     """
     if not isinstance(location, str) or not isinstance(target, str):
         return None
@@ -183,31 +281,7 @@ def _greenhouse_blocked_ats_hint(location, target):
         return None
     if value.netloc.casefold() not in {host, f"{host}:443"}:
         return None
-    if host not in ATS_HOSTS["greenhouse"]:
-        return None
-    path = value.path
-    try:
-        path_parts = [unquote(part, errors="strict") for part in path.split("/")]
-    except UnicodeError:
-        return None
-    if (not path.startswith("/") or path.startswith("//")
-            or any(part in {".", ".."} or any(char in part for char in ("/", "\\", "%"))
-                   or any(ord(char) < 32 or ord(char) == 127 for char in part)
-                   for part in path_parts)):
-        return None
-    match = _GREENHOUSE_BOARD_PATH_RE.fullmatch(path)
-    if not match:
-        return None
-    tenant = match[1].casefold()
-    if tenant == "embed":
-        return None
-    return {
-        "provider": "greenhouse",
-        "tenant": tenant,
-        "host": host,
-        "candidate_url": urlunsplit(("https", host, path, "", "")),
-        "verified": False,
-    }
+    return _canonical_blocked_ats_hint(host, value.path)
 
 
 def qualified_ats_tenant(url, tenants):
@@ -244,7 +318,7 @@ class RouteRedirectProbeClient(PublicCompanyClient):
         self._blocked_ats_hint = None
         if duplicate_location:
             return
-        self._blocked_ats_hint = _greenhouse_blocked_ats_hint(location, target)
+        self._blocked_ats_hint = _blocked_ats_hint(location, target)
 
     def allowed(self, url):
         parsed = _parse_url(url)
@@ -304,8 +378,9 @@ def resolve_aggregator_redirect(url, *, verified_domains, ats_tenants, check=Non
     Remote bodies and query strings are never returned or persisted. Failures expose
     stable transport codes only; this function never submits or changes a route.
     When ``include_ats_hint`` is true and a redirect is blocked at a canonical
-    Greenhouse board URL, an unverified structured tenant hint is attached on
-    ``BLOCKED`` / ``REDIRECT_BLOCKED`` without fetching the denied destination.
+    structurally tenant-qualified ATS URL, an unverified structured tenant hint
+    is attached on ``BLOCKED`` / ``REDIRECT_BLOCKED`` without fetching the
+    denied destination.
     """
     try:
         client = RouteRedirectProbeClient(

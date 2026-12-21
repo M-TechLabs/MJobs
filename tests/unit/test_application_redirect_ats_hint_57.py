@@ -1,11 +1,15 @@
-"""Unit tests for opt-in blocked Greenhouse ATS hint derivation (#57)."""
+"""Unit tests for opt-in blocked ATS hint derivation (#57)."""
 import unittest
 from unittest.mock import patch
 
 import httpx
 
 from services.company_discovery.public_client import PublicCompanyClient, PublicFetchError
-from services.dedupe.route_redirects import RouteRedirectProbeClient, resolve_aggregator_redirect
+from services.dedupe.route_redirects import (
+    RouteRedirectProbeClient,
+    blocked_ats_hint_from_url,
+    resolve_aggregator_redirect,
+)
 
 
 VERIFIED_TENANTS = [{
@@ -198,7 +202,19 @@ class BlockedAtsHint57Tests(unittest.TestCase):
             "https://boards.greenhouse.io./other/jobs/42",
             "https://boards-api.greenhouse.io/other/jobs/42",
             "https://boards.greenhouse.io.evil.invalid/other/jobs/42",
-            "https://jobs.lever.co/other/00000000-0000-0000-0000-000000000001",
+            "https://jobs.lever.co/other/not-a-posting-uuid",
+            "https://jobs.lever.co/other/00000000-0000-0000-0000-000000000001/extra",
+            "https://jobs.lever.co/other/00000000-0000-0000-0000-000000000001/../apply",
+            "https://jobs.ashbyhq.com/",
+            "https://jobs.ashbyhq.com/acme/../other",
+            "https://jobs.ashbyhq.com.evil.invalid/acme",
+            "https://apply.workable.com/acme%2fother/j/1",
+            "https://jobs.smartrecruiters.com/acme#frag",
+            "https://jobs.jobvite.com/acme/job/1\r\n",
+            "https://acme.wd5.myworkdayjobs.com",
+            "https://acme.wd5.myworkdayjobs.com/en-US/External#frag",
+            "https://acme.wd5.myworkdayjobs.com.evil.invalid/careers",
+            "https://jobs.icims.com/acme/jobs/1",
             "https://boards.greenhouse.io/other/jobs/acme",
             "https://boards.greenhouse.io/other/jobs/42/apply",
             "https://boards.greenhouse.io/embed/job_board?for=other",
@@ -231,6 +247,111 @@ class BlockedAtsHint57Tests(unittest.TestCase):
 
                 self.assertEqual(result, {"status": "BLOCKED", "reason": "REDIRECT_BLOCKED"})
                 self.assertNotIn("ats_hint", result)
+
+    def test_opt_in_mode_exposes_sanitized_hints_for_structurally_qualified_providers(self):
+        source = "https://board.example/redirect/1"
+        cases = (
+            (
+                "https://jobs.lever.co/Acme/00000000-0000-0000-0000-0000000000AB?utm_source=agg",
+                "lever", "global:acme", "jobs.lever.co",
+                "https://jobs.lever.co/acme/00000000-0000-0000-0000-0000000000ab",
+            ),
+            (
+                "https://jobs.eu.lever.co/acme/00000000-0000-0000-0000-0000000000ab/apply",
+                "lever", "eu:acme", "jobs.eu.lever.co",
+                "https://jobs.eu.lever.co/acme/00000000-0000-0000-0000-0000000000ab",
+            ),
+            (
+                "https://jobs.ashbyhq.com/Acme/abc?utm_source=agg",
+                "ashby", "acme", "jobs.ashbyhq.com",
+                "https://jobs.ashbyhq.com/Acme/abc",
+            ),
+            (
+                "https://apply.workable.com/acme/j/123?utm_source=agg",
+                "workable", "acme", "apply.workable.com",
+                "https://apply.workable.com/acme/j/123",
+            ),
+            (
+                "https://jobs.smartrecruiters.com/Acme/123?utm_source=agg",
+                "smartrecruiters", "acme", "jobs.smartrecruiters.com",
+                "https://jobs.smartrecruiters.com/Acme/123",
+            ),
+            (
+                "https://jobs.jobvite.com/acme/job/123?utm_source=agg",
+                "jobvite", "acme", "jobs.jobvite.com",
+                "https://jobs.jobvite.com/acme/job/123",
+            ),
+            (
+                "https://acme.wd5.myworkdayjobs.com/en-US/External?utm_source=agg",
+                "workday", "acme", "acme.wd5.myworkdayjobs.com",
+                "https://acme.wd5.myworkdayjobs.com/en-US/External",
+            ),
+            (
+                "https://acme.myworkdayjobs.com/careers",
+                "workday", "acme", "acme.myworkdayjobs.com",
+                "https://acme.myworkdayjobs.com/careers",
+            ),
+        )
+        for target, provider, tenant, host, candidate_url in cases:
+            with self.subTest(target=target):
+                fetched = []
+                robots_checked = []
+
+                def request_once(client, url, deadline, _target=target):
+                    fetched.append(url)
+                    return httpx.Response(
+                        302,
+                        headers={"location": _target},
+                        content=b"raw-body-token",
+                        request=httpx.Request("GET", url),
+                    )
+
+                def robots_for(client, url, deadline):
+                    robots_checked.append(url)
+                    return None
+
+                with patch.object(RouteRedirectProbeClient, "_robots_for", robots_for), \
+                        patch.object(RouteRedirectProbeClient, "_resolve",
+                                     side_effect=AssertionError("DNS must not be called")), \
+                        patch.object(RouteRedirectProbeClient, "_request_once", request_once), \
+                        patch("services.company_discovery.public_client.MIN_REQUEST_INTERVAL", 0):
+                    result = resolve_aggregator_redirect(
+                        source,
+                        verified_domains=[],
+                        ats_tenants=VERIFIED_TENANTS,
+                        include_ats_hint=True,
+                    )
+
+                self.assertEqual(fetched, [source])
+                self.assertEqual(robots_checked, [source])
+                self.assertEqual(result, {
+                    "status": "BLOCKED",
+                    "reason": "REDIRECT_BLOCKED",
+                    "ats_hint": {
+                        "provider": provider,
+                        "tenant": tenant,
+                        "host": host,
+                        "candidate_url": candidate_url,
+                        "verified": False,
+                    },
+                })
+                serialized = repr(result)
+                self.assertNotIn("utm_", serialized)
+                self.assertNotIn("raw-body-token", serialized)
+                self.assertEqual(blocked_ats_hint_from_url(candidate_url), result["ats_hint"])
+
+    def test_canonical_hint_reader_rejects_non_canonical_persisted_urls(self):
+        for url in (
+            "https://boards.greenhouse.io/other/jobs/42?gh_src=secret",
+            "https://boards.greenhouse.io:443/other/jobs/42",
+            "https://BOARDS.greenhouse.io/other/jobs/42",
+            "https://jobs.ashbyhq.com/",
+            "https://jobs.icims.com/other/jobs/42",
+            "https://jobs.lever.co/other/00000000-0000-0000-0000-000000000001/apply",
+            "http://jobs.ashbyhq.com/other/1",
+        ):
+            with self.subTest(url=url):
+                self.assertIsNone(blocked_ats_hint_from_url(url))
 
     def test_duplicate_location_headers_are_blocked_without_hint(self):
         source = "https://board.example/redirect/1"
