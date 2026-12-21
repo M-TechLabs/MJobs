@@ -104,7 +104,7 @@ import { COLLECTION_SCOPE_ERROR, COLLECTION_STORAGE_ERROR, collectionDisabledBef
   removeCollectionIntent, sameCollectionRequest, sourceCollectionBackedOff, storeCollectionIntent,
   uniqueCollectionOperation, validCollectionId, waitForCollectionReadback,
   type CollectionIntent } from './saved-search-collection-intents';
-import { SkillGapHeatmap, useSkillGapLearningPlan, type SkillGapHeatmapData } from './skill-gap-heatmap';
+import { LearningNoProfileState, SkillGapHeatmap, useSkillGapLearningPlan, type SkillGapHeatmapData } from './skill-gap-heatmap';
 import { AnalyticsConnected } from './analytics';
 import { JobPrefilter, type JobPrefilterCriteria, type JobPrefilterResponse } from './job-prefilter';
 import {EmployerSearchRules, type EmployerSearchCriteria} from './employer-search-rules';
@@ -134,7 +134,8 @@ import { type CompanyDiscoveryPolicyValue } from './company-discovery-policy';
 import { type ApplicationRoutePreferenceValue } from './application-route-preference';
 import { JobApplicationActions, type JobApplicationRouteMode } from './job-application-actions';
 import { FirstRunWizard, type FirstRunWizardStep } from './first-run-wizard';
-import {AutomationScreen, MainNavigation, firstRunNavigationTarget, navigationSurface, tabTitle, type AutomationQueueDepth, type Tab} from './navigation';
+import {AutomationScreen} from './automation-screen';
+import {MainNavigation, firstRunNavigationTarget, navigationSurface, tabTitle, type AutomationQueueDepth, type Tab} from './navigation';
 import {SourceAttributionAnalytics} from './source-attribution-analytics';
 import {ResumeOutcomeAnalytics} from './resume-outcome-analytics';
 import {CampaignAnalytics} from './campaign-analytics';
@@ -2532,7 +2533,7 @@ function App() {
           });
         }}
       />
-      {contentTab!=='Dashboard'&&contentTab!=='AI Settings'&&contentTab!=='Review Queue'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
+      {contentTab!=='Dashboard'&&contentTab!=='AI Settings'&&contentTab!=='Automation'&&contentTab!=='Review Queue'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
       {error&&<div role="alert" className="alert"><strong>Action needs attention</strong><p>{error}</p></div>}
       {notice&&<div role="status" className="notice">{notice}</div>}
       {profileId&&opsProfileId===profileId&&<OperationNotifications key={`activity:${profileId}`} profileId={profileId} enabled={notificationsEnabled} operations={ops} loadError={notificationReadError}/>}
@@ -2557,7 +2558,7 @@ function App() {
       </>}
       {contentTab==='Pipeline'&&<><PipelineWorkbench profileId={profileId} onOpenApplication={id=>void showApp(id).catch(e=>setError(String(e)))}/><ApplicationHistory profileId={profileId} onOpenApplication={(id,row:ApplicationHistoryRow)=>void showApp(id,row).catch(e=>setError(String(e)))}/></>}
       {contentTab==='Learning'&&<>
-        {!profileId?<section className="panel"><h2>Learning and match insights</h2><p>Select a profile to view profile-scoped match evidence.</p></section>:<SkillGapHeatmap status={skillGapStatus} data={skillGapData} error={skillGapError} onRetry={()=>void loadSkillGapHeatmap(profileId)} learningPlanStatus={skillGapLearningPlan.status==='idle'?undefined:skillGapLearningPlan.status} learningPlan={skillGapLearningPlan.plan} onGenerateLearningPlan={learningPlanProfileVersion?()=>void skillGapLearningPlan.requestLearningPlan():undefined}/>}
+        {!profileId?<LearningNoProfileState/>:<SkillGapHeatmap status={skillGapStatus} data={skillGapData} error={skillGapError} onRetry={()=>void loadSkillGapHeatmap(profileId)} learningPlanStatus={skillGapLearningPlan.status==='idle'?undefined:skillGapLearningPlan.status} learningPlan={skillGapLearningPlan.plan} onGenerateLearningPlan={learningPlanProfileVersion?()=>void skillGapLearningPlan.requestLearningPlan():undefined}/>}
       </>}
       {contentTab==='Analytics'&&<div id="analytics"><AnalyticsConnected key={`analytics:${profileId}`} profileId={profileId}/><SourceAttributionAnalytics profileId={profileId}/><ResumeOutcomeAnalytics profileId={profileId}/></div>}
       {contentTab==='AI Settings'&&<AISettingsScreen
@@ -2940,6 +2941,7 @@ function App() {
       />}
       {contentTab==='Automation'&&<AutomationScreen
         profileId={profileId}
+        profileName={activeProfileName}
         busy={!!busy}
         schedulerReady={ready?.checks.scheduler??null}
         queueDepth={automationCounts?.profileId===profileId?automationCounts.queueDepth:null}
