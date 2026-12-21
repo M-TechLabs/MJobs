@@ -211,3 +211,34 @@ Continuation at 19:12 UTC: 31 tests passed, including shared-contract mutation,
 resource weakening, subnet overlap and shared/per-job lifecycle refusal cases.
 No proxy/network/container was created or changed; qualification receipts are
 read-only references and activation remains OFF.
+
+## Post-resize read-only check, 2026-12-21 19:13 UTC
+
+The separately authorized Docker/WSL restart completed before this check.
+Docker client/server 29.9.3 responded on `desktop-linux`; Docker Desktop reported
+12 CPUs and 42,061,246,464 bytes of usable VM RAM (about 39.2 GiB from the
+configured 40 GB), replacing the historical 8 CPU / 16 GB observations above.
+The first inventory showed 30 running/13 stopped containers; during recovery
+the preflight's stable before/after inventory contained 28 running containers.
+`docker ps` showed restarted services, with the services exposing healthchecks
+reporting healthy. This is Docker/container recovery evidence, not product
+acceptance. B1 did not restart or reconfigure the VM or any container.
+
+At 19:13:39 UTC, `admission.py preflight` returned `BLOCKED_ENVIRONMENT`:
+
+- Candidate remains two slots, maximum four, **1 CPU / 2 GiB per job**;
+  no upward adjustment is justified by the unqualified writable/runtime shape.
+- Existing running-container ceilings plus the two-CPU/four-GiB reserve totalled
+  27.45 CPUs and 33,789,313,024 memory bytes. The candidate adds two CPUs and
+  4,294,967,296 memory bytes. Memory now fits the reported VM allocation;
+  aggregate CPU ceilings still exceed it and some incumbents are unbounded.
+- These maxima are not observed CPU/RSS consumption and do not establish
+  current CPU saturation. Strict capacity admission remains closed pending a
+  coordinator-approved resource allocation; B1 must not resize or stop incumbents.
+- No transient Docker failure occurred during these checks. Remaining runtime,
+  shared-network ownership, current-main requalification, B2 and review gates
+  remain held. No containers, registrations, services or publications were started.
+
+Only this evidence documentation changed; executable/configuration bytes and
+the prior 31-test result are unchanged. This live preflight supersedes the older
+VM capacity observation, not any unexecuted qualification gate.
