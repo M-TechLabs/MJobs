@@ -104,7 +104,7 @@ import { COLLECTION_SCOPE_ERROR, COLLECTION_STORAGE_ERROR, collectionDisabledBef
   removeCollectionIntent, sameCollectionRequest, sourceCollectionBackedOff, storeCollectionIntent,
   uniqueCollectionOperation, validCollectionId, waitForCollectionReadback,
   type CollectionIntent } from './saved-search-collection-intents';
-import { SkillGapHeatmap, useSkillGapLearningPlan, type SkillGapHeatmapData } from './skill-gap-heatmap';
+import { LearningNoProfileState, SkillGapHeatmap, useSkillGapLearningPlan, type SkillGapHeatmapData } from './skill-gap-heatmap';
 import { AnalyticsConnected } from './analytics';
 import { JobPrefilter, type JobPrefilterCriteria, type JobPrefilterResponse } from './job-prefilter';
 import {EmployerSearchRules, type EmployerSearchCriteria} from './employer-search-rules';
@@ -2557,7 +2557,7 @@ function App() {
       </>}
       {contentTab==='Pipeline'&&<><PipelineWorkbench profileId={profileId} onOpenApplication={id=>void showApp(id).catch(e=>setError(String(e)))}/><ApplicationHistory profileId={profileId} onOpenApplication={(id,row:ApplicationHistoryRow)=>void showApp(id,row).catch(e=>setError(String(e)))}/></>}
       {contentTab==='Learning'&&<>
-        {!profileId?<section className="panel"><h2>Learning and match insights</h2><p>Select a profile to view profile-scoped match evidence.</p></section>:<SkillGapHeatmap status={skillGapStatus} data={skillGapData} error={skillGapError} onRetry={()=>void loadSkillGapHeatmap(profileId)} learningPlanStatus={skillGapLearningPlan.status==='idle'?undefined:skillGapLearningPlan.status} learningPlan={skillGapLearningPlan.plan} onGenerateLearningPlan={learningPlanProfileVersion?()=>void skillGapLearningPlan.requestLearningPlan():undefined}/>}
+        {!profileId?<LearningNoProfileState/>:<SkillGapHeatmap status={skillGapStatus} data={skillGapData} error={skillGapError} onRetry={()=>void loadSkillGapHeatmap(profileId)} learningPlanStatus={skillGapLearningPlan.status==='idle'?undefined:skillGapLearningPlan.status} learningPlan={skillGapLearningPlan.plan} onGenerateLearningPlan={learningPlanProfileVersion?()=>void skillGapLearningPlan.requestLearningPlan():undefined}/>}
       </>}
       {contentTab==='Analytics'&&<div id="analytics" className="analytics-page"><AnalyticsConnected key={`analytics:${profileId}`} profileId={profileId}/><SourceAttributionAnalytics profileId={profileId}/><ResumeOutcomeAnalytics profileId={profileId}/></div>}
       {contentTab==='AI Settings'&&<AISettingsScreen
