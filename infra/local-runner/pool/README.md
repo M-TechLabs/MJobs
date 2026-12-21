@@ -14,6 +14,7 @@ From the repository root, using the existing Python environment:
 H:\DEV\MJobs\.venv\Scripts\python.exe -m unittest discover -s infra/local-runner/pool -p 'test_*.py' -v
 H:\DEV\MJobs\.venv\Scripts\python.exe infra/local-runner/pool/admission.py preflight
 H:\DEV\MJobs\.venv\Scripts\python.exe infra/local-runner/pool/admission.py measure --run-id 50780495354
+H:\DEV\MJobs\.venv\Scripts\python.exe infra/local-runner/pool/proxy_contract.py
 ```
 
 After coordinator direction at 18:49 UTC, preflight uses `candidate.json`:
@@ -87,6 +88,11 @@ branch. Local image inspection confirmed uid/gid `1001:1001`, entrypoint
 or exposed ports. B1 does not build or mutate images. Main advancement requires
 owner requalification before live use; this pin never authorizes stale source.
 
+Read-only GitHub main lookup at 19:10 UTC returned
+`8751cf3178b45927c3a08ef8835ae8827922c4ef`; the `e39331a` runner pin is now
+historical for live admission and needs owner requalification before use.
+No automatic repin, build or settings change was attempted.
+
 The image has no Docker/nested builder and intentionally no npm. Existing heavy
 workflows cannot simply change runs-on and retain npm install/build or Docker
 steps; they need separately reviewed use of the baked exact-source assets.
@@ -99,11 +105,11 @@ Needed before implementing/activating the complete pool:
    tmpfs. The owner must specify startup preparation, runner work/diagnostics,
    source `outputs/ci`, fixture storage, bounded tmpfs/disk and supported
    CPU/RAM limits. JIT stays stdin-only; no host mounts/socket are permitted.
-2. Qualified per-job network isolation and egress proxy image/config. Each job
-   needs a fresh isolated network, no access to other jobs, other host containers,
-   Docker gateway, host/LAN/metadata addresses or arbitrary proxy destinations.
-   A shared ordinary Docker bridge or a proxy environment variable alone is
-   insufficient. Network negative tests and DNS/IP enforcement remain `NOT_RUN`.
+2. Coordinator-approved network ownership/attribution model for the pool. The
+   qualified proxy contract below is **shared-workload-pair only**; it does not
+   establish per-job network isolation or authorize this lifecycle to create
+   or delete shared resources. Do not invent a per-job variant. B1 live network
+   checks remain `NOT_RUN`; the proxy owner's isolated qualification is distinct.
 3. A capacity envelope that fits Docker's actual allocation and preserves
    other workloads. Changing Docker allocation or stopping existing workloads
    is not authorized to B1. Do not silently reduce the qualified limits.
@@ -121,6 +127,34 @@ Needed before implementing/activating the complete pool:
 All existing workflows, required check names, protections and runner policy
 pins are unchanged. Policy/checker routing changes would be premature without
 an executable compatible runner and fallback contract.
+
+## Qualified shared proxy reference — live apply held
+
+`proxy_contract.py` records and validates the exact shared contract from evidence
+commit `c0a37bd649dd8571de22f5fff9f694ec8f803d26`, path
+`docs/evidence/2026-12-21-mjobs-main-integration-proxy-image/QUALIFICATION_RECEIPT.json`.
+Proxy image `sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3`
+was inspected locally: uid/gid 1002:1002, `/mjobs-egress-proxy`, no Cmd, declared
+ports or volumes. This is an immutable reference, **not an applied pool pin**:
+candidate `proxy_image_id` and combined `contract_sha256` remain null.
+
+The reference includes exact shared names, owner label
+`io.mjobs.zoomies.pilot=pr1893-main-pair`, internal ingress `10.254.90.0/28`,
+egress `10.254.90.16/28`, internal-only runner attachment, exact four workload
+proxy environment keys, read-only non-root proxy limits (0.5 CPU, 256 MiB,
+256 PIDs), and the qualified allowlist. Validation rejects any proposal change,
+including mutable tags, host mounts, extra runner networks, changed CIDRs,
+policy widening, live-apply flags or fabricated per-job proxy identities. It
+also rejects overlapping supplied incumbent subnets without adopting them.
+It does not inspect the live network inventory or prove runtime policy itself.
+
+Attribution stays with the shared operator label plus the operator/GitHub/
+Zoomies runner-to-job receipts. No per-job proxy receipt interface exists.
+`Contract.network_scope` makes this explicit: the present per-job lifecycle
+rejects `shared-workload-pair` before invoking any resource adapter. An approved
+shared-resource lease model (or separately qualified per-job variant) is needed
+before those interfaces can be connected. The original no-other-job/container
+access requirement is not proven by proxy destination filtering alone.
 
 ## Lifecycle core and its verification boundary
 
@@ -159,7 +193,7 @@ replace or approve its activation. No dependency files were installed.
 
 B1 continuation task `task_6771f4cc7ae8` owns this pool directory. Full delivery
 remains **PARTIAL/BLOCKED_ENVIRONMENT**. The next action is to consume the
-writable-runtime and proxy qualification contracts, implement live adapters,
+writable-runtime contract and approved shared-network ownership model, implement live adapters,
 and route only qualified workloads after local B2 validation and independent
 exact-head review. B2 PR #1898 remains held; no push/PR is authorized yet. Rollback
 of this slice is ordinary removal of this directory; no runtime exists to
@@ -172,3 +206,8 @@ still reported `BLOCKED_ENVIRONMENT`, with 30 running containers and aggregate
 configured limits plus reserve exceeding Docker's allocation. PostgreSQL/Redis
 B2 integration, live adapters, network probes and independent review are
 `NOT_RUN`. No hosted job or registry operation was triggered by B1.
+
+Continuation at 19:12 UTC: 31 tests passed, including shared-contract mutation,
+resource weakening, subnet overlap and shared/per-job lifecycle refusal cases.
+No proxy/network/container was created or changed; qualification receipts are
+read-only references and activation remains OFF.

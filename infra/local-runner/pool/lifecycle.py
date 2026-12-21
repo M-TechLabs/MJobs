@@ -31,6 +31,7 @@ class Contract:
     expires_at: float
     writable_qualified: bool = False
     network_qualified: bool = False
+    network_scope: str = "unqualified"
 
     def validate(self, now: float, main_sha: str):
         if not finite(now) or not finite(self.expires_at):
@@ -45,6 +46,8 @@ class Contract:
             raise Held("stale source or admission receipt")
         if self.writable_qualified is not True or self.network_qualified is not True:
             raise Held("writable and network contracts are not qualified")
+        if self.network_scope != "per-job":
+            raise Held("per-job lifecycle cannot own or clean up shared proxy resources")
 
 
 @dataclass

@@ -68,7 +68,8 @@ class LifecycleTests(unittest.TestCase):
         self.backend = FixtureAdapter()
         self.contract = core.Contract("sha256:" + "1" * 64, "2" * 40,
                                       "sha256:" + "3" * 64, "4" * 64, 500,
-                                      writable_qualified=True, network_qualified=True)
+                                      writable_qualified=True, network_qualified=True,
+                                      network_scope="per-job")
         self.pool = core.Pool(self.backend, self.contract, stop_at=1000)
 
     def launch(self, key="5" * 32, now=100):
@@ -136,6 +137,7 @@ class LifecycleTests(unittest.TestCase):
 
     def test_contract_admission_denials_do_not_create_resources(self):
         for changes in ({"writable_qualified": False}, {"network_qualified": False},
+                        {"network_scope": "shared-workload-pair"},
                         {"expires_at": 99}, {"main_sha": "9" * 40},
                         {"image_id": "runner:latest"}):
             with self.subTest(changes=changes):
