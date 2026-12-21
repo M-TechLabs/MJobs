@@ -13,6 +13,7 @@ from packages.persistence.store import identity, now
 
 COMPANY_PREFERENCE_STATUSES = frozenset({"BLACKLISTED", "PREFERRED", "NEUTRAL"})
 _ACTION = "COMPANY_PREFERENCE"
+_REPRESENTATIVE_JOB_PAGE_SIZE = 64
 
 
 class CompanyPreferenceConflict(ValueError):
@@ -70,30 +71,13 @@ def _representative_discovery_job(connection, company_id: str, profile: dict):
     """Select one deterministic source-backed job for a company preference.
 
     Highest current-profile match score wins with job id as the stable
-    tie-break. Fictional fixtures are never selected. A selected candidate
-    must belong to this job's posting and to a source owned by this company.
+    tie-break; unmatched or stale-profile source-backed jobs remain eligible
+    as NULL-score fallbacks after matched jobs. Fictional fixtures are never
+    selected. A selected candidate must belong to this job's posting and to a
+    source owned by this company. Ordered rows are scanned in bounded pages
+    with one ownership lookup per page, without a pre-eligibility row cap.
     """
-    candidate_jobs = {
-        row["id"]: row["job_id"]
-        for row in connection.execute(
-            select(m.posting_value_candidates.c.id, m.postings.c.job_id)
-            .select_from(
-                m.posting_value_candidates
-                .join(
-                    m.company_sources,
-                    m.company_sources.c.id == m.posting_value_candidates.c.company_source_id,
-                )
-                .join(
-                    m.postings,
-                    m.postings.c.id == m.posting_value_candidates.c.posting_id,
-                )
-            )
-            .where(m.company_sources.c.company_id == company_id)
-        ).mappings()
-    }
-    if not candidate_jobs:
-        return None
-    rows = connection.execute(
+    ordered_jobs = (
         select(m.jobs.c.id, m.jobs.c.attributes, m.matches.c.score)
         .select_from(m.jobs.outerjoin(m.matches, and_(
             m.matches.c.job_id == m.jobs.c.id,
@@ -106,21 +90,56 @@ def _representative_discovery_job(connection, company_id: str, profile: dict):
             m.matches.c.score.desc(),
             m.jobs.c.id,
         )
-    ).mappings()
-    for row in rows:
-        attributes = row["attributes"] if isinstance(row["attributes"], dict) else {}
-        if attributes.get("fictional"):
-            continue
-        resolution = attributes.get("source_resolution")
-        if not isinstance(resolution, Mapping):
-            continue
-        selected = resolution.get("selected_candidate_id")
-        if not isinstance(selected, str) or not selected:
-            continue
-        if candidate_jobs.get(selected) != row["id"]:
-            continue
-        return row["id"]
-    return None
+    )
+    offset = 0
+    while True:
+        rows = connection.execute(
+            ordered_jobs.limit(_REPRESENTATIVE_JOB_PAGE_SIZE).offset(offset)
+        ).mappings().all()
+        if not rows:
+            return None
+        selected_by_job = {}
+        for row in rows:
+            attributes = row["attributes"] if isinstance(row["attributes"], dict) else {}
+            if attributes.get("fictional"):
+                continue
+            resolution = attributes.get("source_resolution")
+            if not isinstance(resolution, Mapping):
+                continue
+            selected = resolution.get("selected_candidate_id")
+            if isinstance(selected, str) and selected:
+                selected_by_job[row["id"]] = selected
+        if selected_by_job:
+            eligible = {
+                row["id"]: row["job_id"]
+                for row in connection.execute(
+                    select(m.posting_value_candidates.c.id, m.postings.c.job_id)
+                    .select_from(
+                        m.posting_value_candidates
+                        .join(
+                            m.company_sources,
+                            m.company_sources.c.id == m.posting_value_candidates.c.company_source_id,
+                        )
+                        .join(
+                            m.postings,
+                            m.postings.c.id == m.posting_value_candidates.c.posting_id,
+                        )
+                    )
+                    .where(
+                        m.company_sources.c.company_id == company_id,
+                        m.posting_value_candidates.c.id.in_(
+                            sorted(set(selected_by_job.values()))
+                        ),
+                    )
+                ).mappings()
+            }
+            for row in rows:
+                selected = selected_by_job.get(row["id"])
+                if selected is not None and eligible.get(selected) == row["id"]:
+                    return row["id"]
+        if len(rows) < _REPRESENTATIVE_JOB_PAGE_SIZE:
+            return None
+        offset += len(rows)
 
 
 def _latest_by_company(rows, connection=None) -> dict[str, dict]:

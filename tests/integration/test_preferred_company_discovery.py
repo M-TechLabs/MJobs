@@ -209,6 +209,107 @@ class PreferredCompanyDiscoveryTests(unittest.TestCase):
                 select(m.company_discovery_requests.c.trigger_job_id)
             ).scalar_one(), self.job_id)
 
+    def test_preference_without_job_context_pages_past_ineligible_source_backed_rows(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.matches).where(
+                m.matches.c.job_id == self.job_id,
+            ).values(score=1.0))
+            template = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == self.job_id)).mappings().one())
+            posting = dict(connection.execute(select(m.postings).where(
+                m.postings.c.job_id == self.job_id)).mappings().first())
+            snapshot = dict(connection.execute(select(m.posting_snapshots).where(
+                m.posting_snapshots.c.posting_id == posting['id'])).mappings().first())
+            candidate = dict(connection.execute(select(m.posting_value_candidates).where(
+                m.posting_value_candidates.c.posting_id == posting['id'])).mappings().first())
+            self_selected = template['attributes']['source_resolution']['selected_candidate_id']
+            profile = self.store.profile('fixture')
+            jobs, postings, snapshots, candidates, matches = [], [], [], [], []
+            for index in range(130):
+                job_id = f'paged-ineligible-{index:03d}'
+                posting_id = f'paged-post-{index:03d}'
+                snapshot_id = f'paged-snap-{index:03d}'
+                candidate_id = f'paged-cand-{index:03d}'
+                jobs.append({
+                    **template,
+                    'id': job_id,
+                    'requisition': f'paged-req-{index:03d}',
+                    'attributes': {
+                        **template['attributes'],
+                        'fictional': False,
+                        'source_resolution': {
+                            'selected_candidate_id': self_selected,
+                            'authority': 'AGGREGATOR',
+                        },
+                    },
+                })
+                postings.append({
+                    **posting, 'id': posting_id, 'job_id': job_id,
+                    'source_job_id': f'paged-source-{index:03d}',
+                })
+                snapshots.append({
+                    **snapshot, 'id': snapshot_id, 'posting_id': posting_id,
+                })
+                candidates.append({
+                    **candidate, 'id': candidate_id, 'posting_id': posting_id,
+                    'posting_snapshot_id': snapshot_id,
+                })
+                matches.append({
+                    'id': f'paged-match-{index:03d}', 'job_id': job_id,
+                    'profile_id': profile['id'],
+                    'profile_version': profile['version'], 'score': 100.0,
+                    'missing': [], 'components': {},
+                })
+            connection.execute(m.jobs.insert(), jobs)
+            connection.execute(m.postings.insert(), postings)
+            connection.execute(m.posting_snapshots.insert(), snapshots)
+            connection.execute(m.posting_value_candidates.insert(), candidates)
+            connection.execute(m.matches.insert(), matches)
+        response = self.client.put(
+            f'/profiles/fixture/company-preferences/{self.company_id}',
+            json={'status': 'PREFERRED', 'request_id': 'prefer-paged-winner'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(
+                select(m.company_discovery_requests.c.trigger_job_id)
+            ).scalar_one(), self.job_id)
+
+    def test_preference_without_job_context_jobs_without_sources_are_nonqueued(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert().values(
+                id='jobs-no-source', name='Jobs Without Source', domain=''))
+            template = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == self.job_id)).mappings().one())
+            connection.execute(m.jobs.insert().values(**{
+                **template,
+                'id': 'no-source-only-job',
+                'company_id': 'jobs-no-source',
+                'requisition': 'no-source-only-req',
+                'attributes': {},
+            }))
+            profile = self.store.profile('fixture')
+            connection.execute(m.matches.insert().values(
+                id='no-source-only-match',
+                job_id='no-source-only-job',
+                profile_id=profile['id'],
+                profile_version=profile['version'],
+                score=99.0,
+                missing=[],
+                components={},
+            ))
+        response = self.client.put(
+            '/profiles/fixture/company-preferences/jobs-no-source',
+            json={'status': 'PREFERRED', 'request_id': 'prefer-jobs-no-source'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['discovery'], {
+            'request_id': None,
+            'status': 'NOT_QUEUED',
+            'reason': 'POLICY_OR_SOURCE_NOT_ELIGIBLE',
+        })
+        self.assertEqual(list_discovery_requests(self.store), [])
+
     def test_preference_without_job_context_source_less_company_is_nonqueued(self):
         with self.store.engine.begin() as connection:
             connection.execute(m.companies.insert().values(
