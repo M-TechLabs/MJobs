@@ -217,6 +217,23 @@ class PublicCITests(unittest.TestCase):
                 self.assertIn(f'{filename}/{job}: public CI must not use a personal runner', errors)
                 path.unlink()
 
+    def test_benchmark_dispatch_defaults_to_one_shard(self):
+        import yaml
+
+        root = Path(__file__).resolve().parents[2]
+        workflow = yaml.load(
+            (root / '.github/workflows/local-runner-benchmark.yml').read_text('utf-8'),
+            Loader=yaml.BaseLoader,
+        )
+        self.assertEqual(set(workflow['on']), {'workflow_dispatch'})
+        mode = workflow['on']['workflow_dispatch']['inputs']['shard_mode']
+        self.assertEqual(mode['default'], 'single')
+        self.assertEqual(mode['options'], ['single', 'pair'])
+        strategy = workflow['jobs']['integration-shard']['strategy']
+        self.assertEqual(strategy['max-parallel'], '2')
+        self.assertEqual(strategy['matrix']['index'],
+                         "${{ fromJSON(inputs.shard_mode == 'pair' && '[1,2]' || '[1]') }}")
+
     def test_group_only_runner_in_yaml_is_rejected(self):
         folder = self.root / '.github/workflows'
         folder.mkdir(parents=True)

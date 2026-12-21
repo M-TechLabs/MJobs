@@ -1,6 +1,8 @@
 # One-shot local integration benchmark
 
-The manual workflow compares integration shard indices 1 and 2 of 8 at commit
+The manual workflow defaults to integration shard index 1 of 8. After that
+pilot passes and its resources are cleaned up, the explicit `pair` mode runs
+indices 1 and 2 to verify two concurrent runners. Both modes use commit
 `cc318677f74fec734b4781d4670a5bfcbc51c2ea` with the
 existing GitHub-hosted jobs for [index 1](https://github.com/M-TechLabs/MJobs/actions/runs/50710220468/job/156479700401)
 and [index 2](https://github.com/M-TechLabs/MJobs/actions/runs/50710220468/job/156479700394).
@@ -29,9 +31,10 @@ pinned to the earlier commit even after the benchmark workflow is merged.
   Require workflow restrictions before enabling public-repository access on this
   group. Check there are no queued benchmark jobs. Keep the Default group and
   existing hosted workflow settings untouched.
-- Register two ephemeral JIT runners in the dedicated group with the
-  `mjobs-shard-benchmark` label and no refill. Verify both runners’ group membership and
-  dispatch the benchmark workflow on `main` once.
+- Register one ephemeral JIT runner for the default pilot, or exactly two for
+  the explicit `pair` mode. Use the `mjobs-shard-benchmark` label and no refill.
+  Verify each runner's group membership, then dispatch the chosen mode on
+  `main` once.
 
 ## Evidence and cleanup
 
@@ -42,6 +45,6 @@ queue time, `started_at` to `completed_at` for job time, and
 provisioning time separate.
 
 On success, failure or timeout, cancel any outstanding benchmark run and remove
-both temporary runners, the group and owned fixtures. Verify repository and group
+the temporary runners, the group and owned fixtures. Verify repository and group
 runner inventories and compare the host's preexisting Docker entries with the
 post-run inventory. Scope any cleanup to the one attempt.
