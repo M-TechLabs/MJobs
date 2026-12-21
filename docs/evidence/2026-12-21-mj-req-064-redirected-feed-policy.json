@@ -7,7 +7,9 @@
   "source": {
     "branch": "MulattoTech/finish-65-luna",
     "base_sha": "8751cf3178b45927c3a08ef8835ae8827922c4ef",
-    "commit": "f8bdf3476f515c9048a11191aeb4ef55d7898e1f"
+    "implementation_commit": "f8bdf3476f515c9048a11191aeb4ef55d7898e1f",
+    "test_commit": "ebad1b906c1da32ecbf5507910602e0d63ff1acf",
+    "tested_head": "ebad1b906c1da32ecbf5507910602e0d63ff1acf"
   },
   "criteria": [
     {
@@ -32,8 +34,8 @@
     }
   ],
   "validation": {
-    "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_public_company_client.py tests/unit/test_public_company_retry_classification.py tests/unit/test_public_company_response_cleanup.py tests/integration/test_public_company_discovery.py tests/integration/test_company_source_monitoring.py tests/integration/test_company_source_verification_82.py tests/integration/test_company_source_fetch_observation_064.py tests/unit/test_ats_verified_fetch_observations_064.py tests/unit/test_ats_detection_signals_064.py tests/integration/test_ats_detection_flywheel_signals_064.py",
-    "result": "PASS: 152 passed, 322 subtests passed"
+    "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_public_company_client.py tests/unit/test_public_company_retry_classification.py tests/unit/test_public_company_response_cleanup.py tests/integration/test_public_company_discovery.py tests/integration/test_company_source_monitoring.py tests/integration/test_company_source_verification_82.py tests/integration/test_company_source_fetch_observation_064.py tests/unit/test_ats_verified_fetch_observations_064.py tests/unit/test_ats_detection_signals_064.py tests/unit/test_ats_detection.py tests/integration/test_ats_detection_flywheel_signals_064.py",
+    "result": "PASS: 182 passed, 409 subtests passed"
   },
   "repository_checks": {
     "catalogue": "PASS",
@@ -48,5 +50,5 @@
     "Hosted CI and independent fresh PR audit: NOT_RUN; publication remains held.",
     "Live provider and installed-deployment evidence: NOT_RUN; no real external submission, provider request, or secret was used."
   ],
-  "recorded_at_utc": "2026-12-21T19:14:27Z"
+  "recorded_at_utc": "2026-12-21T19:19:07Z"
 }
