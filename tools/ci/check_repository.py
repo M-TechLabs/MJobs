@@ -22,11 +22,12 @@ PIN = re.compile(r'^[\w.-]+/[\w./-]+@[a-f0-9]{40}$')
 LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
 
 # Only these complete reviewed manual workflows may use their dedicated runner groups.
-# An edit to either workflow needs a fresh review and a replacement of its pin.
+# An edit to any of these workflows needs a fresh review and a replacement of its pin.
 PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
 LOCAL_RUNNER_WORKFLOW_HASHES = {
     'local-runner-pilot.yml': '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd',
     'local-runner-benchmark.yml': '5fff8b2c7c18edc79af094b501de1f3b2a1ee08ac02a76dfb4d6a3c689bd8ef3',
+    'local-runner-main-integration.yml': '72617a2aa1b3c7d4a92388d5cd7ff32592953544b56b0a93f2e3f8ba6cbb682b',
 }
 
 
@@ -75,6 +76,7 @@ def check_workflows(root: Path) -> list[str]:
     for path in sorted((*workflow_dir.glob('*.yml'), *workflow_dir.glob('*.yaml'))):
         source = path.read_text('utf-8')
         reviewed_hash = LOCAL_RUNNER_WORKFLOW_HASHES.get(path.name)
+        local_runner_workflow = path.name in LOCAL_RUNNER_WORKFLOW_HASHES
         exact_local_runner = reviewed_hash == hashlib.sha256(source.encode('utf-8')).hexdigest()
         if reviewed_hash and not exact_local_runner:
             errors.append(f'{path.name}: local runner workflow differs from the reviewed workflow')
@@ -89,6 +91,13 @@ def check_workflows(root: Path) -> list[str]:
         names = {triggers} if isinstance(triggers, str) else set(triggers)
         if 'pull_request_target' in names:
             errors.append(f'{path.name}: privileged PR event is forbidden')
+        if local_runner_workflow:
+            if names != {'workflow_dispatch'}:
+                errors.append(f'{path.name}: local runner workflow may only trigger on workflow_dispatch')
+            if doc.get('permissions') != {}:
+                errors.append(f'{path.name}: local runner workflow must use empty token permissions')
+            if re.search(r'\bsecrets\.', source):
+                errors.append(f'{path.name}: local runner workflow must not reference secrets')
         pull_request = triggers.get('pull_request') if isinstance(triggers, dict) else None
         pull_request_types = pull_request.get('types', []) if isinstance(pull_request, dict) else []
         concurrency = doc.get('concurrency', {})
@@ -96,7 +105,8 @@ def check_workflows(root: Path) -> list[str]:
                 and str(concurrency.get('cancel-in-progress', '')).lower() == 'true'):
             errors.append(
                 f'{path.name}: ready_for_review must not cancel an in-progress PR validation run')
-        if doc.get('permissions') != {'contents': 'read'} and not exact_local_runner:
+        if (not local_runner_workflow and doc.get('permissions') != {'contents': 'read'}
+                and not exact_local_runner):
             errors.append(f'{path.name}: default token permissions must be contents: read')
         for name, job in doc.get('jobs', {}).items():
             runner = job.get('runs-on')
