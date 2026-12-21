@@ -1,6 +1,7 @@
 import React from 'react';
 import type {DiagnosticRequest} from './browser-diagnostic-action';
 import {BrowserDiagnosticAction} from './browser-diagnostic-action';
+import {EmptyState, ErrorState, SkeletonRows, StatusChip} from './ui/components';
 
 /** Safe projection of the proposed GET /operations response. Raw params and provider payloads are intentionally absent. */
 export type OperationProgressRecord = {
@@ -260,20 +261,23 @@ function OperationCard({ operation, jobLabels, profileId, diagnosticRequest }: {
     ? collectionBudget(operation.collection_budget) : null;
   const needsAttention = state.tone === 'attention';
 
-  return <article className="panel" aria-label={`${operationTypeLabel(operation.operation_type)} operation`}>
-    <div className="toolbar">
+  return <article className="activity-operation-card" aria-label={`${operationTypeLabel(operation.operation_type)} operation`}>
+    <div className="activity-operation-card-head">
       <div>
         <h3>{operationTypeLabel(operation.operation_type)}</h3>
         <p>Entity: <code>{operation.operation_type === 'PREPARE'
           ? (operation.job_id && (operation.job_label || jobLabels?.[operation.job_id])) || 'Unavailable'
           : entityLabel(operation.entity_id)}</code></p>
       </div>
-      <span className={`tag${state.tone === 'attention' ? ' alert' : ''}`} aria-label={`Operation status: ${state.label}`}>
-        {state.label}
+      <span aria-label={`Operation status: ${state.label}`}>
+        <StatusChip variant={state.tone === 'attention' ? 'degraded' : state.tone === 'success' ? 'current' : 'attribute'}
+          icon={state.tone === 'attention' ? 'warning' : state.tone === 'success' ? 'check' : undefined}>
+          {state.label}
+        </StatusChip>
       </span>
     </div>
 
-    {needsAttention && <p role="alert">This operation needs attention. Review the recovery summary before taking action.</p>}
+    {needsAttention && <p role="alert" className="error-text">This operation needs attention. Review the recovery summary before taking action.</p>}
     {stateCode === 'RECOVERED' && <p role="status">The saved operation state was recovered.</p>}
 
     <p>Current step: <strong>{operationStepLabel(operation.current_step)}</strong></p>
@@ -298,7 +302,7 @@ function OperationCard({ operation, jobLabels, profileId, diagnosticRequest }: {
         Waiting work moves up one tier each hour. Running work is not interrupted.</p>}
     </div>}
     {summary && <p><strong>Recovery:</strong> {summary}</p>}
-    {budget && <section aria-label="Collection budget summary">
+    {budget && <section className="activity-operation-budget" aria-label="Collection budget summary">
       <p><strong>{COLLECTION_STOPS[budget.stop_reason]}</strong></p>
       <p>Pages collected: {budget.pages_consumed} of {budget.max_pages}</p>
       <p>Collection and finalization time: {budget.budget_consumed_ms} ms</p>
@@ -310,20 +314,25 @@ function OperationCard({ operation, jobLabels, profileId, diagnosticRequest }: {
   </article>;
 }
 
-export function OperationProgress({ operations, jobLabels, loading = false, error, recovered = false, profileId, diagnosticRequest }: OperationProgressProps & {profileId?:string;diagnosticRequest?:DiagnosticRequest}) {
-  return <section className="panel" aria-labelledby="operation-progress-title">
-    <div className="toolbar">
+export function OperationProgress({ operations, jobLabels, loading = false, error, recovered = false, profileId, diagnosticRequest, headerAction }: OperationProgressProps & {profileId?:string;diagnosticRequest?:DiagnosticRequest;headerAction?:React.ReactNode}) {
+  return <div className="activity-ops-inner" aria-labelledby="operation-progress-title">
+    <div className="activity-section-head">
       <div>
         <h2 id="operation-progress-title">Background operations</h2>
         <p>Progress is saved independently of the page request.</p>
       </div>
+      {headerAction && <div className="activity-section-action">{headerAction}</div>}
     </div>
-    {loading && <p role="status" aria-live="polite">Loading operations…</p>}
-    {!loading && Boolean(error) && <p role="alert">Operations could not be loaded. Try refreshing this view.</p>}
-    {!loading && !error && recovered && <p role="status">Saved operations were recovered. Their latest recorded state is shown below.</p>}
-    {!loading && !error && operations.length === 0 && <p>No operations to show.</p>}
-    {!loading && !error && operations.length > 0 && <div aria-label="Operation list">
+    {loading && <div role="status" aria-live="polite"><SkeletonRows count={2} /><p className="activity-section-note">Loading operations…</p></div>}
+    {!loading && Boolean(error) && <ErrorState
+      title="Operations unavailable"
+      problem="Operations could not be loaded."
+      recovery="Try refreshing this view to read saved progress."
+    />}
+    {!loading && !error && recovered && operations.length > 0 && <p role="status" className="activity-notice">Saved operations were recovered. Their latest recorded state is shown below.</p>}
+    {!loading && !error && operations.length === 0 && <EmptyState title="No background operations" reason="No operations to show." />}
+    {!loading && !error && operations.length > 0 && <div className="activity-ops-list" aria-label="Operation list">
       {operations.map(operation => <OperationCard key={operation.operation_id} operation={operation} jobLabels={jobLabels} profileId={profileId} diagnosticRequest={diagnosticRequest} />)}
     </div>}
-  </section>;
+  </div>;
 }
