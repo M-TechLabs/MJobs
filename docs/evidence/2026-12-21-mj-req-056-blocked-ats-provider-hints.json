@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REQ-056",
+  "issue": 57,
+  "title": "Company Discovery Triggers — blocked-redirect ATS hint provider coverage",
+  "recorded_at": "2026-12-21T18:24:00Z",
+  "status": "PARTIAL",
+  "base_revision": "290a762863717e2f4707d427ce052d8245cb7648",
+  "tested_revision": "db1db27fa19ca63b9ede7346ef1f27d1a39b30e1",
+  "branch": "MulattoTech/finish-57-refill-dsh",
+  "implemented_slice": {
+    "summary": "Blocked application redirects now derive review-only NEW_ATS_TENANT hints for all structurally tenant-qualified ATS providers (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Jobvite, Workday), not Greenhouse only. Hints are derived solely from the denied Location header, never fetch the denied destination, grant no authority, and continue to record only NEEDS_ORIGIN_REVIEW discovery requests with no operation.",
+    "files": [
+      "services/dedupe/route_redirects.py",
+      "services/company_discovery/requests.py",
+      "services/company_discovery/AREA.md",
+      "apps/web/src/application-route-discovery.tsx",
+      "apps/web/src/application-route-discovery.test.tsx",
+      "tests/unit/test_application_redirect_ats_hint_57.py",
+      "tests/integration/test_company_redirect_discovery_57.py"
+    ],
+    "safety": "No live network requests, no live external submissions, no authority, settings, secrets, or policy relaxation; explicit review remains required."
+  },
+  "trigger_acceptance_mapping": [
+    {
+      "criterion": "a previously unseen company appears",
+      "producer": "Configured-source intake and aggregator bootstrap record PREVIOUSLY_UNSEEN_COMPANY requests.",
+      "evidence": "tests/integration/test_company_discovery_trigger_matrix_054.py; tests/integration/test_company_discovery.py"
+    },
+    {
+      "criterion": "a high-match job appears",
+      "producer": "Configured-source intake and rescoring record HIGH_MATCH_JOB requests.",
+      "evidence": "tests/integration/test_company_discovery_trigger_matrix_054.py; tests/integration/test_company_discovery_policy.py"
+    },
+    {
+      "criterion": "the user saves a company",
+      "producer": "Profile-scoped save company service records USER_SAVED_COMPANY intent.",
+      "evidence": "tests/integration/test_company_saves_57.py"
+    },
+    {
+      "criterion": "the user marks a company preferred",
+      "producer": "Preferred-company decision with job context records USER_PREFERRED_COMPANY intent; source-less/manual jobs keep an explicit nonqueued outcome.",
+      "evidence": "tests/integration/test_preferred_company_discovery.py"
+    },
+    {
+      "criterion": "the user manually adds a company",
+      "producer": "Add Company API/UI records USER_ADDED_COMPANY.",
+      "evidence": "tests/integration/test_public_company_discovery.py; tests/integration/test_company_discovery.py"
+    },
+    {
+      "criterion": "an application redirect exposes a new ATS tenant",
+      "producer": "Blocked redirects expose review-only NEW_ATS_TENANT hints for Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Jobvite and Workday; verified route saves persist reviewed NEW_ATS_TENANT intents.",
+      "evidence": "tests/unit/test_application_redirect_ats_hint_57.py; tests/integration/test_company_redirect_discovery_57.py; tests/integration/test_reviewed_employer_route_save.py; tests/integration/test_route_save_discovery_providers_57.py; apps/web/src/application-route-discovery.test.tsx"
+    },
+    {
+      "criterion": "a company repeatedly appears on aggregators",
+      "producer": "Automatic REPEATED_AGGREGATOR_APPEARANCE producer over persisted lineage with verified alias/domain clustering.",
+      "evidence": "tests/integration/test_repeated_aggregator_trigger_57.py"
+    },
+    {
+      "criterion": "a known company source breaks",
+      "producer": "Reviewed recurring company sources queue KNOWN_SOURCE_BROKEN rediscovery on structural change or repeated retryable failures.",
+      "evidence": "tests/integration/test_company_source_monitoring.py"
+    }
+  ],
+  "executed_validation": [
+    {
+      "command": "python -m pytest -q tests/unit/test_application_redirect_ats_hint_57.py tests/integration/test_company_redirect_discovery_57.py tests/integration/test_company_discovery_origin_review_55.py tests/integration/test_route_save_discovery_providers_57.py tests/integration/test_company_discovery_trigger_matrix_054.py tests/integration/test_repeated_aggregator_trigger_57.py",
+      "result": "55 passed, 101 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_reviewed_employer_route_save.py tests/integration/test_company_discovery_policy.py tests/integration/test_company_discovery.py tests/integration/test_public_company_discovery.py tests/integration/test_company_saves_57.py tests/integration/test_preferred_company_discovery.py tests/unit/test_application_routes.py tests/unit/test_direct_employer_route_redirects.py tests/integration/test_company_source_monitoring.py",
+      "result": "207 passed, 33 skipped (PostgreSQL-only), 96 subtests passed"
+    },
+    {
+      "command": "node node_modules/vitest/vitest.mjs run src/application-route-discovery.test.tsx",
+      "result": "27 passed"
+    },
+    {
+      "command": "npm run lint",
+      "result": "PASS (475 files)"
+    },
+    {
+      "command": "npm run build (tsc --noEmit && vite build)",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.catalogue",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress validate",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress_dashboard --check",
+      "result": "CURRENT"
+    },
+    {
+      "command": "python -m py_compile services/dedupe/route_redirects.py services/company_discovery/requests.py",
+      "result": "PASS"
+    },
+    {
+      "command": "git diff --check",
+      "result": "clean"
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit db1db27fa19ca63b9ede7346ef1f27d1a39b30e1",
+      "result": "PASS (6 source files)"
+    }
+  ],
+  "remaining_criteria_and_blockers": [
+    "Cross-provider repeated-aggregator identity linking remains limited to verified alias/domain clusters; unverified name-only cross-aggregator appearances intentionally do not count under the company identity contract and are recorded open in services/company_discovery/AREA.md.",
+    "Approval and collection for NEW_ATS_TENANT intents on Ashby, Workable, SmartRecruiters, Jobvite and Workday remain refused with VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED because only Greenhouse/Lever bounded collectors exist (PR #1810 residual).",
+    "Configured first-party collector failures (job_sources/collect_source) update source health and backoff but do not queue KNOWN_SOURCE_BROKEN; only reviewed recurring company sources (company_source_monitoring) do.",
+    "Manual/source-less job capture has no posting candidate lineage and preferred decisions without an eligible job context keep the documented nonqueued outcome; automatic triggers remain scoped to sourced jobs.",
+    "NOT_RUN: full Python suite, PostgreSQL variants, browser/Chromium E2E, live provider/employer requests. No live external submission was attempted."
+  ]
+}
