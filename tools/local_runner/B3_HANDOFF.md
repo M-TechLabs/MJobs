@@ -1,5 +1,53 @@
-# B3 local PR checks - VALIDATING
+# B3 local PR checks - LOCAL GATE PASS; publication/review pending
 
+## Final exclusive gate, 2026-12-21 21:24Z
+
+The complete approved B2 gate **PASS** used clean source
+`760c5bdb71c9ae7d79f51d1b79e1ccdb4de1c33b`, pinned main base
+`4dd0cdd7baa26e828a8ba89057ab80b5f2df2235`, Windows and the existing pinned
+Python 3.12.10 environment. This evidence update changes documentation only;
+it does not claim that the full suite executed on the subsequent documentation
+commit. The command began at 21:24:32Z and completed in **1083.8 seconds**:
+
+```powershell
+H:\DEV\MJobs\.venv\Scripts\python.exe -u tools/dev/prepush.py --base 4dd0cdd7baa26e828a8ba89057ab80b5f2df2235 --integration --budget-seconds 3600 --python-timeout-seconds 3600
+```
+
+- **PASS** diff-check (0.1s), repository-policy (0.4s), secret-scan (6.6s;
+  4,905 working-tree files and 1,184 branch-diff lines).
+- **PASS** full `tests/unit` phase (1064.7s). The retained JUnit report records
+  21,769 entries including subtests, zero failures/errors, 67 skipped and two
+  expected failures; XML suite duration 1060.611s. The only additional pytest
+  option requested a JUnit output file; no tests were filtered or weakened.
+- **PASS** bounded PostgreSQL 17 / Redis 7 Docker integration (12.0s), four
+  targets: **16 passed and 18 subtests passed in 6.82s**.
+- **SKIP** web: no changed web files; this is not a frontend validation claim.
+- Fixture `mjobs-prepush-f4be79e31d2b` was disposed; exact ownership-label queries
+  verified zero containers and zero networks remaining at 21:44Z. No broad cleanup
+  was performed. The coordinator's B3 exclusive lock was released after completion.
+- All 23 host process observations between 21:25:05Z and 21:42:14Z recorded no
+  foreign heavy suite. This is sampled evidence, not continuous host attestation.
+
+The preceding complete attempt on this same head failed the unchanged
+`test_source_http_admission_bounds_004.py::test_next_request_recovers_without_bypassing_reserved_spacing[False-get_json]`
+with `SOURCE_TIME_LIMIT` at line 99; PG/Redis did not run. Focused fresh-process
+diagnosis then passed 10/10 on B3 and 10/10 on pinned clean main, in 0.924-1.206s.
+The HTTP client blob `a17d91312ea95c2f055f09aabb822337ecfd8b11` and test blob
+`1d66ad28a5cd022a4947a401351f24919ce6505c` were identical on both heads.
+Concurrent suites were subsequently observed and interrupted attempts were not
+counted as passes. No source/test fix or weakening was applied: load/order
+sensitivity remains plausible but unproven. The coordinator authorized this one
+final run after enforcing the exclusive slot; it passed both complete phases.
+
+Raw gate, JUnit, process-observation and diagnosis receipts remain local in the
+worker's temporary evidence directory. Publication requires a fresh open A1 gate;
+independent exact-head DeepSeek review and hosted checks remain pending. Auto-merge
+is off. Local pickup, hosted fallback, cancellation-race and ephemeral-runner
+teardown measurements are **NOT_MEASURED**; use the qualification plan in README.
+Routing remains opt-in and repository variables/settings were not changed.
+
+Earlier sections below are historical receipts, superseded by the complete PASS
+above for the tested source; they do not establish live runner qualification.
 
 ## Baseline classification and main reconciliation, 2026-12-21 20:51Z
 
@@ -16,7 +64,7 @@ Coordinator message `msg_0dd3c7b9649f` authorized repeated focused diagnosis on 
 and clean pinned main, then reconciliation and ONE complete gate. The exact test
 was run as ten fresh pinned-Python pytest processes per head, two heads in parallel:
 **B3 10/10 PASS**, **clean main 4dd0cdd7b 10/10 PASS**. Per-process durations were
-1.073–1.613s at 20:50:22–20:50:35Z. No tests, clocks, waits, rate settings or source
+1.073â€“1.613s at 20:50:22â€“20:50:35Z. No tests, clocks, waits, rate settings or source
 were modified. The test itself clears the environment and sets a 30-second window.
 The baseline checkout is retained at
 `H:\DEV\MJobs-worktrees\b3-main-diagnosis-4dd0cdd7b` with detached exact main HEAD.
@@ -77,7 +125,7 @@ B1 pool PR #1901 is published at `e4706706d905470224cb9afb49f6d7d068915c0f`;
 its eight pool files do not overlap B3 policy or workflows, so there is no current
 B1 policy conflict and the publication-order prerequisite is satisfied.
 
-Executed with the pinned interpreter on a clean tree, 19:41:56–19:56:56Z:
+Executed with the pinned interpreter on a clean tree, 19:41:56â€“19:56:56Z:
 
 `H:\DEV\MJobs\.venv\Scripts\python.exe -u tools/dev/prepush.py --integration`
 
