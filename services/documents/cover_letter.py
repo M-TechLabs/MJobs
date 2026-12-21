@@ -1,5 +1,6 @@
 """Deterministic, evidence-bound cover-letter drafts."""
 import hashlib
+import json
 import re
 from urllib.parse import urlsplit
 
@@ -52,26 +53,59 @@ _SECTION_HEADING = re.compile(
 )
 
 
-def _approved_company_context(job):
+def _approved_company_context(job, profile_id=None):
     attributes = job.get("attributes") if isinstance(job.get("attributes"), dict) else {}
     context = attributes.get("approved_company_context")
     if not isinstance(context, dict):
         return None
-    required = ("id", "company_id", "company_source_id", "version", "content_origin",
+    # Never mutate the caller's job attributes: callers persist and fingerprint
+    # this exact context alongside generated cover-letter documents.
+    context = dict(context)
+    required = ("id", "company_id", "company_source_id", "content_origin",
                 "content_status", "source_host",
                 "content", "source_url", "verified_domain", "source_identity_method",
                 "identity_status", "content_sha256", "reviewed_at")
     if any(context.get(key) in (None, "") for key in required):
         return None
     content = context.get("content")
-    if (context.get("content_origin") != "USER_PROVIDED"
-            or context.get("content_status") != "UNVERIFIED"
-            or context.get("identity_status") != "VERIFIED"
+    if (context.get("identity_status") != "VERIFIED"
             or context.get("user_reviewed") is not True
             or context.get("user_approved") is not True
             or not isinstance(content, str) or not content.strip() or len(content) > 4000
-            or type(context.get("version")) is not int or context["version"] < 1
             or (job.get("company_id") and context.get("company_id") != job.get("company_id"))):
+        return None
+    origin = context.get("content_origin")
+    if origin == "USER_PROVIDED":
+        if (context.get("content_status") != "UNVERIFIED"
+                or type(context.get("version")) is not int or context["version"] < 1):
+            return None
+    elif origin == "GENERATED":
+        if (context.get("content_status") != "SOURCE_GROUNDED"
+                or context.get("review_state") != "APPROVED"
+                or type(context.get("revision")) is not int or context["revision"] < 1
+                or not isinstance(context.get("profile_id"), str)
+                or not context["profile_id"].strip()
+                or profile_id is None or context.get("profile_id") != profile_id):
+            return None
+        snapshot = context.get("source_snapshot")
+        try:
+            snapshot_hash = hashlib.sha256(json.dumps(
+                snapshot, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")).hexdigest()
+            generated = json.loads(content)
+        except (TypeError, ValueError):
+            return None
+        if (not isinstance(snapshot, dict)
+                or snapshot_hash != context.get("source_snapshot_sha256")
+                or not isinstance(generated, dict)
+                or not isinstance(generated.get("company_name"), str)
+                or " ".join(generated["company_name"].casefold().split())
+                    != " ".join(str(job.get("company") or "").casefold().split())
+                or not isinstance(generated.get("summary"), str)
+                or not generated["summary"].strip()):
+            return None
+    else:
         return None
     if context.get("source_identity_method") not in {
         "FIRST_PARTY_JOB_LINK", "VERIFIED_EXISTING_DOMAIN", "ATS_COMPANY_METADATA",
@@ -94,7 +128,25 @@ def _approved_company_context(job):
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     if not re.fullmatch(r"[0-9a-f]{64}", str(context["content_sha256"])) or digest != context["content_sha256"]:
         return None
-    return dict(context)
+    return context
+
+
+def company_context_text(context):
+    """Return bounded display text for an already validated company context."""
+    if context.get("content_origin") == "USER_PROVIDED":
+        return context["content"]
+    generated = json.loads(context["content"])
+    rendered = generated["summary"].strip()
+    industry = generated.get("industry")
+    if isinstance(industry, str) and industry.strip():
+        rendered += " Industry: " + industry.strip()
+    signals = generated.get("key_signals")
+    if isinstance(signals, list):
+        cleaned = [value.strip() for value in signals
+                   if isinstance(value, str) and value.strip()]
+        if cleaned:
+            rendered += " Key signals: " + "; ".join(cleaned)
+    return rendered
 
 
 def _normalized_choice(value, choices):
@@ -215,7 +267,8 @@ def build_cover_letter(profile, job, facts, style="professional", length="normal
             f"Selected user-authored story {index} (verbatim; review before use):",
             text,
         ))
-    company_context = _approved_company_context(job)
+    company_context = _approved_company_context(job, profile.get("id"))
+    company_context_body = company_context_text(company_context) if company_context else None
     if required:
         skill_paragraph = "The posting explicitly requires: " + "; ".join(required[:skill_limit]) + "."
     elif preferred:
@@ -231,8 +284,12 @@ def build_cover_letter(profile, job, facts, style="professional", length="normal
         skill_paragraph,
         "Approved career facts relevant to these details: " + "; ".join(row[2]["text"] for row in chosen_facts) + ".",
         *story_paragraphs,
-        *(["Company context (USER_PROVIDED; CONTENT UNVERIFIED; SOURCE IDENTITY VERIFIED; reviewed by you; source: "
-           + company_context["source_url"] + "): " + company_context["content"]]
+        *(["Company context (" + ("USER_PROVIDED; CONTENT UNVERIFIED"
+           if company_context["content_origin"] == "USER_PROVIDED"
+           else "AI-GENERATED; SOURCE-GROUNDED")
+           + "; SOURCE IDENTITY VERIFIED; reviewed by you; source: "
+           + company_context["source_url"] + "): "
+           + company_context_body]
           if company_context else []),
         _CLOSINGS[style],
     ]

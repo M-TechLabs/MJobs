@@ -73,7 +73,8 @@ def build_application_kit_manifest_for_application(store, profile_id: str, appli
         ).order_by(m.documents.c.id)).mappings())
     profile = store.profile(profile_id)
     catalog = _source_catalog(profile)
-    job_fingerprint = cover_letter_preview_fingerprint_for_store(store, dict(job))
+    job_fingerprint = cover_letter_preview_fingerprint_for_store(
+        store, dict(job), profile_id)
 
     artifacts = {}
     for document in documents:

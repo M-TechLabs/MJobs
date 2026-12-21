@@ -622,7 +622,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         from services.company_discovery.company_context import approved_company_context_for_job
         job_attributes = dict(job.get("attributes") or {})
         job_attributes["approved_company_context"] = approved_company_context_for_job(
-            connection, job_id, job["company_id"])
+            connection, job_id, job["company_id"], profile_id, store=store)
         job["attributes"] = job_attributes
         role_lens = _resolved_role_lens(
             store, profile, job, profile_id, role_lens_id,
