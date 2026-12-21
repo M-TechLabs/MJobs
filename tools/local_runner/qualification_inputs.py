@@ -29,9 +29,12 @@ def _digest(value: bytes) -> str:
 
 
 def _tree_hash(components: dict) -> str:
-    return _digest(json.dumps({'schema_version': SCHEMA, 'components': components},
-                             sort_keys=True, separators=(',', ':'),
-                             ensure_ascii=True).encode('ascii'))
+    try:
+        data = json.dumps({'schema_version': SCHEMA, 'components': components},
+                          sort_keys=True, separators=(',', ':'), ensure_ascii=True)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ValueError('malformed receipt components') from exc
+    return _digest(data.encode('ascii'))
 
 
 def _sha(value: object) -> bool:
@@ -39,8 +42,12 @@ def _sha(value: object) -> bool:
 
 
 def _git(root: Path, *args: str) -> bytes:
-    return subprocess.run(['git', '-C', str(root), *args], check=True,
-                          capture_output=True, timeout=60).stdout
+    try:
+        return subprocess.run(['git', '-C', str(root), *args], check=True,
+                              stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError('Git qualification input read failed') from exc
 
 
 def snapshot(root: Path, main_sha: str, operator_root: Path) -> dict:
@@ -51,6 +58,9 @@ def snapshot(root: Path, main_sha: str, operator_root: Path) -> dict:
     """
     if not _sha(main_sha):
         raise ValueError('full main SHA required')
+    # The owner selects the bundle root; resolve its aliases once, but never
+    # follow links within the selected bundle.
+    operator_root = operator_root.resolve(strict=True)
     if _git(root, 'cat-file', '-t', main_sha).strip() != b'commit':
         raise ValueError('main SHA must identify a commit')
     entries = {}
@@ -74,7 +84,11 @@ def snapshot(root: Path, main_sha: str, operator_root: Path) -> dict:
     policy_bytes = None
     for name in OPERATOR_FILES:
         path = operator_root / name
-        if any(part.is_symlink() for part in (path, *path.parents)) or not path.is_file():
+        relative_parts = [operator_root.joinpath(*Path(name).parts[:index])
+                          for index in range(1, len(Path(name).parts) + 1)]
+        if any(part.is_symlink() for part in relative_parts):
+            raise ValueError('operator input symlink forbidden')
+        if not path.is_file():
             raise ValueError('required regular operator input missing')
         data = path.read_bytes()
         external[name] = _digest(data)

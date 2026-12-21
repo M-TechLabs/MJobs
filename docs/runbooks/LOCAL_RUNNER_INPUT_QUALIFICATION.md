@@ -14,7 +14,7 @@ SHA-256 of raw blob bytes. An absent tree is the explicit entry
 `infra/local-runner/: {state: ABSENT}`; arrival of the pending runner/pool trees
 changes the hash and requires qualification. Symlinks/submodules are refused.
 
-The required workflow set is exactly `.github/workflows/` plus
+Only three workflow files are selected, all under `.github/workflows/`:
 `local-runner-main-integration.yml`, `integration.yml`, and `ci.yml`. Missing files
 fail closed. Extending window/B1 routing requires updating this versioned contract
 and requalification; callers cannot supply a reduced workflow list.
@@ -23,7 +23,8 @@ Operator inputs are raw bytes at the fixed relative paths in `OPERATOR_FILES`:
 the top-level MainIntegration policy, manifest, library, start, completion and
 rearm scripts, and controller compose, policy and patch. The directory is supplied
 by the trusted owner, currently the external `zoomies-main-integration-pair-operator`
-bundle; it is never copied to or mutated by this module. Symlink paths are refused.
+bundle; it is never copied to or mutated by this module. The owner-selected root
+is resolved once (allowing system directory aliases); symlinks inside it are refused.
 The controller, runner and proxy immutable image pins come from
 `MainIntegrationPolicy.json.image_pins`, using the existing `*_image_sha256` names.
 Hashing the whole policy also covers its proxy allowlist. New runtime inputs require
@@ -51,7 +52,9 @@ launch; refuse any race. The external operator bundle must remain owner-controll
 
 Both window and B1 should import `compare_qualification(receipt, repo,
 current_main_sha, operator_root)` in their existing admission path. A mismatch,
-missing input or malformed receipt raises `ValueError`; Git/read errors also block.
+missing input or malformed receipt raises `ValueError`; Git errors are wrapped as
+`ValueError`. Filesystem read/resolution errors (`OSError`, including missing root)
+also block and must be caught by the caller's fail-closed boundary.
 `INPUTS_MATCH` permits reuse of this qualification only and explicitly returns
 `activation: NOT_AUTHORIZED`. It is not admission. B1 PR #1901 at e4706706 remains
 an activation-OFF scaffold; wire this function there when its source/image/lifecycle

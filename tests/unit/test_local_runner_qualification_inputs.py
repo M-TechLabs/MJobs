@@ -1,5 +1,6 @@
 """Shared window/B1 qualification comparison, with real immutable Git trees."""
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -11,7 +12,10 @@ from tools.local_runner.qualification_inputs import (
 
 
 def git(root, *args):
-    return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
+    return subprocess.check_output(
+        ['git', '-c', 'core.hooksPath=' + os.devnull, '-C', str(root), *args],
+        env={**os.environ, 'GIT_CONFIG_GLOBAL': os.devnull,
+             'GIT_CONFIG_SYSTEM': os.devnull}, text=True).strip()
 
 
 def commit(root):
@@ -130,3 +134,63 @@ def test_modified_existing_infra_file_fails(inputs):
     path.write_bytes(b'changed')
     with pytest.raises(ValueError, match='requalify'):
         compare_qualification(receipt, repo, commit(repo), operator)
+
+
+@pytest.mark.parametrize('sha', ['abc', 'g' * 40, '0' * 40])
+def test_invalid_commit_fails(inputs, sha):
+    repo, operator, _, _ = inputs
+    with pytest.raises(ValueError):
+        snapshot(repo, sha, operator)
+
+
+def test_tree_object_is_not_commit(inputs):
+    repo, operator, sha, _ = inputs
+    with pytest.raises(ValueError, match='commit'):
+        snapshot(repo, git(repo, 'rev-parse', sha + '^{tree}'), operator)
+
+
+def test_malformed_components_fail(inputs):
+    repo, operator, sha, receipt = inputs
+    receipt['components'] = {'not_json': object()}
+    with pytest.raises(ValueError, match='malformed'):
+        compare_qualification(receipt, repo, sha, operator)
+
+
+@pytest.mark.parametrize('pins', [{}, {'proxy_image_sha256': 'latest'}, None])
+def test_bad_policy_pins_fail(inputs, pins):
+    repo, operator, sha, _ = inputs
+    (operator / 'MainIntegrationPolicy.json').write_text(json.dumps({'image_pins': pins}))
+    with pytest.raises(ValueError):
+        snapshot(repo, sha, operator)
+
+
+def test_unselected_workflow_does_not_change_contract(inputs):
+    repo, operator, _, receipt = inputs
+    (repo / '.github/workflows/unselected.yml').write_text('not routed to windows')
+    assert compare_qualification(receipt, repo, commit(repo), operator)['status'] == 'INPUTS_MATCH'
+
+
+def test_git_symlink_refused_without_host_symlink(inputs):
+    repo, operator, _, _ = inputs
+    name = WORKFLOWS[0]
+    oid = git(repo, 'rev-parse', 'HEAD:' + name)
+    git(repo, 'update-index', '--cacheinfo', '120000,' + oid + ',' + name)
+    git(repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+        '-c', 'commit.gpgsign=false', 'commit', '-qm', 'symlink fixture')
+    with pytest.raises(ValueError, match='regular Git files'):
+        snapshot(repo, git(repo, 'rev-parse', 'HEAD'), operator)
+
+
+def test_operator_root_alias_allowed_but_internal_link_refused(inputs, tmp_path):
+    repo, operator, sha, receipt = inputs
+    alias = tmp_path / 'alias'
+    try:
+        alias.symlink_to(operator, target_is_directory=True)
+    except OSError:
+        pytest.skip('host does not permit symlink creation')
+    assert compare_qualification(receipt, repo, sha, alias)['status'] == 'INPUTS_MATCH'
+    path = operator / OPERATOR_FILES[-1]
+    path.unlink()
+    path.symlink_to(operator / OPERATOR_FILES[1])
+    with pytest.raises(ValueError, match='symlink'):
+        snapshot(repo, sha, operator)

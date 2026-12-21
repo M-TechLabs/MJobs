@@ -2,12 +2,19 @@
 
 Worker task `task_5efd664bd443`, branch `MulattoTech/image-input-qual-rule`, base
 `06d85745231007e36db9ad919a894a7090ffc37e`. Added the canonical read-only
-`tools.local_runner.qualification_inputs` comparison, 31 passing focused tests,
+`tools.local_runner.qualification_inputs` comparison, 41 passing focused tests
+(one host-symlink test skipped because Windows refused symlink creation),
 and `docs/runbooks/LOCAL_RUNNER_INPUT_QUALIFICATION.md`. Repository policy (module
 invocation), catalogue, progress validation and dashboard checks passed. Direct
 script invocation of check_repository failed its tools import; module invocation
-passed. Prepush with guarded PostgreSQL/Redis is running at this checkpoint;
-final exact-head results and PR identity belong in the PR evidence/coordinator handoff.
+passed. Full `prepush --integration --skip-web` failed at the full unit suite timeout
+(890.7 seconds; total budget 900 seconds), before integration. Running the same
+`run_docker_integration` guard directly passed 16 tests and 18 subtests and confirmed
+fixture disposal; no integration inputs changed in the subsequent review fixes.
+Draft PR https://github.com/M-TechLabs/MJobs/pull/1903 contains final head/evidence.
+Initial head `c540774bcaa6e9142ec8fff395eef53e7cd562d3` had hosted CI / required PASS
+with heavy jobs skipped; its DeepSeek first pass prompted root-alias handling,
+error-contract clarification and negative tests. That review is not a final-head GO.
 
 This exports the shared window/B1 comparison, not live admission wiring. Existing
 baked-source workflow requires exact current-main checkout and SPA; old-source
