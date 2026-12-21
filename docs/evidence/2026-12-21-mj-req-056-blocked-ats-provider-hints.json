@@ -3,13 +3,13 @@
   "requirement": "MJ-REQ-056",
   "issue": 57,
   "title": "Company Discovery Triggers — blocked-redirect ATS hints and preferred-company context",
-  "recorded_at": "2026-12-21T20:10:00Z",
+  "recorded_at": "2026-12-21T20:35:00Z",
   "status": "PARTIAL",
   "base_revision": "290a762863717e2f4707d427ce052d8245cb7648",
-  "tested_revision": "51d6c1c577cf916ff96a24ac1b92b654616bf372",
+  "tested_revision": "8e1c832d2fe585848985c16d07ecf1cf56d28e78",
   "branch": "MulattoTech/finish-57-refill-dsh",
   "pull_request": "https://github.com/M-TechLabs/MJobs/pull/1900",
-  "evidence_snapshot_note": "Source revision 51d6c1c57 contains all code and tests described here and passed B2 local validation. This evidence file update is a docs-only delta; source paths are identical to 51d6c1c57.",
+  "evidence_snapshot_note": "Source revision 8e1c832d2 contains all code and tests described here and passed B2 local validation. This evidence file update is a docs-only delta; source paths are identical to 8e1c832d2.",
   "implemented_slice": {
     "summary": "Review-only NEW_ATS_TENANT blocked-redirect hints generalized from Greenhouse to all structurally tenant-qualified providers; preferred-company decisions without a job context deterministically resolve a source-backed job or stay explicitly nonqueued; first-pass review hardening for path/selection edge cases.",
     "files": [
@@ -17,6 +17,7 @@
       "services/company_discovery/requests.py",
       "services/matching/company_preferences.py",
       "services/company_discovery/AREA.md",
+      "services/dedupe/AREA.md",
       "docs/OWNERSHIP_INDEX.json",
       "apps/web/src/application-route-discovery.tsx",
       "apps/web/src/application-route-discovery.test.tsx",
@@ -36,6 +37,10 @@
       {
         "commit": "51d6c1c577cf916ff96a24ac1b92b654616bf372",
         "summary": "Removed the pre-eligibility 128-row cap from representative job selection, guarded non-mapping source_resolution values, rejected interior empty ATS hint path segments, and added regression coverage for tampered hints, cap starvation, source-less companies with jobs, stale-profile matches, and legacy resolution shapes."
+      },
+      {
+        "commit": "8e1c832d2fe585848985c16d07ecf1cf56d28e78",
+        "summary": "Excluded non-tenant Workday host prefixes from blocked hints, batched candidate-to-posting ownership validation for preferred-company selection (fictional jobs excluded, deterministic job-id tie-break), documented adjacent AREA behavior, and added regression coverage including rollback on discovery failure, tie-break, fictional and mismatched-candidate skips, and Workday non-tenant hosts."
       }
     ],
     "safety": "No live network requests, no live external submissions, no authority, settings, secrets, or policy relaxation; explicit review remains required."
@@ -84,6 +89,26 @@
   ],
   "executed_validation": [
     {
+      "command": "python tools/dev/prepush.py --base 290a762863717e2f4707d427ce052d8245cb7648 --budget-seconds 5400 (on 8e1c832d2)",
+      "result": "PASS: diff-check 0.1s; repository-policy 0.8s; secret-scan 7.5s (4888 files, 939 branch-diff lines); python-tests broad tests/unit PASS 1355.9s; web lint/typecheck + scoped Vitest PASS 8.7s; total 1373.0s. An earlier full run on the same head hit one load-sensitive flake in untouched tests/unit/test_source_http_admission_bounds_004.py (1 failed, 11373 passed); that file passed 36/36 twice in isolation and the full rerun passed."
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 30 --max-fixtures 2 -- python -m pytest -q tests/integration/test_reviewed_employer_route_save_postgres.py tests/integration/test_discovery_request_candidate_refresh_postgres.py tests/integration/test_monitored_rediscovery_postgres.py tests/integration/test_company_source_controls_postgres.py tests/integration/test_greenhouse_autodiscovery_postgres.py tests/integration/test_lever_autodiscovery_postgres.py (on 8e1c832d2)",
+      "result": "37 passed, 7 subtests passed in 89.74s; disposable PostgreSQL fixture disposed"
+    },
+    {
+      "command": "bounded disposable redis:7 Docker container on loopback ephemeral port; MJOBS_AI_REDIS_TEST_URL=redis://127.0.0.1:<ephemeral-port>/15 python -m pytest -q tests/integration/test_durable_ai_dispatch.py (on 8e1c832d2)",
+      "result": "1 passed in 2.82s; container removed and verified absent"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_preferred_company_discovery.py tests/unit/test_application_redirect_ats_hint_57.py tests/unit/test_company_preferences.py tests/integration/test_company_redirect_discovery_57.py (on 8e1c832d2)",
+      "result": "43 passed, 74 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_company_discovery_policy.py tests/integration/test_company_preferences_api.py tests/unit/test_company_priority_signals.py tests/integration/test_company_discovery_trigger_matrix_054.py tests/unit/test_direct_employer_route_redirects.py (on 8e1c832d2)",
+      "result": "54 passed, 32 skipped (PostgreSQL-only), 60 subtests passed"
+    },
+    {
       "command": "python tools/dev/prepush.py --base 290a762863717e2f4707d427ce052d8245cb7648 --budget-seconds 5400 (on 51d6c1c57)",
       "result": "PASS: diff-check 0.1s; repository-policy 0.8s; secret-scan 9.8s (4888 files, 823 branch-diff lines); python-tests broad tests/unit PASS 1594.5s; web lint/typecheck + scoped Vitest PASS 7.5s; total 1612.8s"
     },
@@ -125,6 +150,6 @@
     "Approval and collection for NEW_ATS_TENANT intents on Ashby, Workable, SmartRecruiters, Jobvite and Workday remain refused with VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED because only Greenhouse/Lever bounded collectors exist (PR #1810 residual).",
     "Configured first-party collector failures (job_sources/collect_source) update source health and backoff but do not queue KNOWN_SOURCE_BROKEN; only reviewed recurring company sources (company_source_monitoring) do.",
     "Manual/source-less job capture has no posting candidate lineage and preferred decisions without any eligible source-backed job context keep the documented nonqueued outcome; automatic triggers remain scoped to sourced jobs.",
-    "Process gates pending: exact-head hosted CI / required and PostgreSQL/Redis integration, fresh exact-head independent DeepSeek GO, and coordinator integration/issue closure. First-pass automated review minor polish items (Workday non-tenant subdomain denylist, fictional-skip documentation/test, bounded representative-job query optimization) remain open follow-up work."
+    "Process gates pending: exact-head hosted CI / required and PostgreSQL/Redis integration, fresh exact-head independent DeepSeek GO, and coordinator integration/issue closure. First-pass automated review minor polish items were addressed in 8e1c832d2."
   ]
 }
