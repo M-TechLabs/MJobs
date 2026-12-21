@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import select as socket_select
+import sqlite3
 import socket
 import ssl
 import tempfile
@@ -222,7 +223,7 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                    connect_ex_entry_delay=0,
                    cancel_dispatch_delay=0, cancel_service_delay=0,
                    profile_setup_delay=0, profile_read_delay=0, profile_delay_sleep=None,
-                   deadline_timeout=.8):
+                   deadline_timeout=.8, hold_cancel_write_lock=False):
         tenant = tenant or source_tenant(provider)
         cold_ssl = mode == "cold_ssl_deadline"
         pre_ssl_deadline = mode == "pre_ssl_deadline"
@@ -271,6 +272,7 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
             profile_preparations = []
             profile_read_delayed = [False]
             cancel_calls = []
+            cancel_entered = threading.Event()
             worker_finished_at = []
             worker = None
             request_threads = None
@@ -557,6 +559,7 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
             def observe_request_cancel(*args, **kwargs):
                 call = {"entered_at": time.monotonic()}
                 cancel_calls.append(call)
+                cancel_entered.set()
                 connection = state["connecting_socket"]
                 call["socket_pending_at_entry"] = (connection.fileno() >= 0
                     and not socket_select.select([], [connection], [], 0)[1])
@@ -818,10 +821,63 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                             self.assertFalse(socket_select.select([], [connection], [], 0)[1],
                                              "Connect must still be pending at public cancellation")
                             started = time.monotonic()
-                            response = client.post(f"/operations/{identifier}/cancel")
+                            if hold_cancel_write_lock:
+                                locker = sqlite3.connect(root / "source.db", timeout=30,
+                                                         isolation_level=None,
+                                                         check_same_thread=False)
+                                locker.execute("PRAGMA busy_timeout=30000")
+                                locker.execute("BEGIN IMMEDIATE")
+                                with store.engine.connect() as configured:
+                                    configured.exec_driver_sql("PRAGMA busy_timeout=30000")
+                                from sqlalchemy import event as sqlalchemy_event
+                                sqlalchemy_event.listen(store.engine, "connect",
+                                    lambda dbapi, _record: dbapi.execute("PRAGMA busy_timeout=30000"))
+                                pool = ThreadPoolExecutor(max_workers=1)
+                                pending_response = pool.submit(
+                                    client.post, f"/operations/{identifier}/cancel")
+                                try:
+                                    self.assertTrue(cancel_entered.wait(2),
+                                        "cancel handler did not enter while the SQLite writer lock was held")
+                                    self.assertFalse(pending_response.done(),
+                                        "cancel returned while durable transaction was blocked")
+                                    local = worker_operations._LOCAL_CANCELLATIONS.get(identifier)
+                                    self.assertIsNotNone(local)
+                                    self.assertTrue(local._attempt is None or
+                                                    not local._attempt.resolved.is_set(),
+                                        "local cancellation fence resolved before durable commit")
+                                    # BEGIN IMMEDIATE blocks writers, not readers;
+                                    # read old committed state before releasing it.
+                                    with store.engine.connect() as check:
+                                        row = check.execute(select(m.operations).where(
+                                            m.operations.c.id == identifier)).mappings().one()
+                                        audit_count = check.execute(select(m.audit.c.id).where(
+                                            m.audit.c.entity_id == identifier,
+                                            m.audit.c.action == "CANCELLATION_REQUESTED")).all()
+                                    self.assertFalse(row["cancel_requested"])
+                                    self.assertEqual(audit_count, [])
+                                finally:
+                                    locker.execute("ROLLBACK")
+                                    locker.close()
+                                    pool.shutdown(wait=True)
+                                response = pending_response.result(timeout=5)
+                            else:
+                                response = client.post(f"/operations/{identifier}/cancel")
                             response_finished_at = time.monotonic()
                             cancel_response_elapsed = response_finished_at - started
                             self.assertEqual(response.status_code, 202, response.text)
+                            if hold_cancel_write_lock:
+                                with store.engine.connect() as check:
+                                    row = check.execute(select(m.operations).where(
+                                        m.operations.c.id == identifier)).mappings().one()
+                                    audit_count = check.execute(select(m.audit.c.id).where(
+                                        m.audit.c.entity_id == identifier,
+                                        m.audit.c.action == "CANCELLATION_REQUESTED")).all()
+                                local = worker_operations._LOCAL_CANCELLATIONS[identifier]
+                                self.assertTrue(row["cancel_requested"])
+                                self.assertEqual(len(audit_count), 1)
+                                self.assertIsNotNone(local._attempt)
+                                self.assertTrue(local._attempt.resolved.is_set())
+                                self.assertTrue(local._attempt.committed)
                             self.assertEqual(len(cancel_calls), 1,
                                              f"Expected one public cancellation call, got {len(cancel_calls)}")
                             cancel_call = cancel_calls[0]
@@ -1079,6 +1135,9 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
 
     def test_lever_eu_public_cancel_during_real_tcp_connect(self):
         self.run_source("lever", "cancel", tenant="eu:synthetic")
+
+    def test_public_cancel_waits_for_durable_store_lock_and_fence(self):
+        self.run_source("greenhouse", "cancel", hold_cancel_write_lock=True)
 
     def test_lever_eu_public_cancel_after_delayed_worker_setup(self):
         self.run_source("lever", "cancel", tenant="eu:synthetic", transport_setup_delay=1.05)
