@@ -134,7 +134,8 @@ import { type CompanyDiscoveryPolicyValue } from './company-discovery-policy';
 import { type ApplicationRoutePreferenceValue } from './application-route-preference';
 import { JobApplicationActions, type JobApplicationRouteMode } from './job-application-actions';
 import { FirstRunWizard, type FirstRunWizardStep } from './first-run-wizard';
-import {AutomationScreen, MainNavigation, firstRunNavigationTarget, navigationSurface, tabTitle, type AutomationQueueDepth, type Tab} from './navigation';
+import {AutomationScreen} from './automation-screen';
+import {MainNavigation, firstRunNavigationTarget, navigationSurface, tabTitle, type AutomationQueueDepth, type Tab} from './navigation';
 import {SourceAttributionAnalytics} from './source-attribution-analytics';
 import {ResumeOutcomeAnalytics} from './resume-outcome-analytics';
 import {CampaignAnalytics} from './campaign-analytics';
@@ -2532,7 +2533,7 @@ function App() {
           });
         }}
       />
-      {contentTab!=='Dashboard'&&contentTab!=='AI Settings'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
+      {contentTab!=='Dashboard'&&contentTab!=='AI Settings'&&contentTab!=='Automation'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
       {error&&<div role="alert" className="alert"><strong>Action needs attention</strong><p>{error}</p></div>}
       {notice&&<div role="status" className="notice">{notice}</div>}
       {profileId&&opsProfileId===profileId&&<OperationNotifications key={`activity:${profileId}`} profileId={profileId} enabled={notificationsEnabled} operations={ops} loadError={notificationReadError}/>}
@@ -2940,6 +2941,7 @@ function App() {
       />}
       {contentTab==='Automation'&&<AutomationScreen
         profileId={profileId}
+        profileName={activeProfileName}
         busy={!!busy}
         schedulerReady={ready?.checks.scheduler??null}
         queueDepth={automationCounts?.profileId===profileId?automationCounts.queueDepth:null}
