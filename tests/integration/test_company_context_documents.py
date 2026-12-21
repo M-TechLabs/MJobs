@@ -60,6 +60,18 @@ class CompanyContextDocumentTests(unittest.TestCase):
             store = Store(f"sqlite:///{(root / 'documents.db').as_posix()}")
             store.migrate()
             profile = dict(PROFILE)
+            profile["facts"] = [
+                *PROFILE["facts"],
+                {
+                    "id": "regional-python-accomplishment",
+                    "text": "Restored critical Python services for three regional teams.",
+                    "kind": "accomplishment",
+                    "source": "fictional-test-profile",
+                    "verified": True,
+                    "user_approved": True,
+                    "confidence": 98,
+                },
+            ]
             profile_version = store.save_profile(profile)
             with store.engine.begin() as connection:
                 upsert(connection, m.companies, {
@@ -144,6 +156,12 @@ class CompanyContextDocumentTests(unittest.TestCase):
         self.assertIn("AI-GENERATED; SOURCE-GROUNDED; SOURCE IDENTITY VERIFIED; reviewed by you", generated_letter["preview_text"])
         self.assertIn("Acme builds regional infrastructure.", generated_letter["preview_text"])
         self.assertIn("https://careers.acme.example/about", generated_letter["preview_text"])
+        self.assertIn("Application for Systems Administrator at Acme", generated_letter["preview_text"])
+        self.assertIn("Maintain Python systems", generated_letter["preview_text"])
+        self.assertIn("The posting explicitly requires: Python", generated_letter["preview_text"])
+        self.assertIn("Restored critical Python services for three regional teams.",
+                      generated_letter["preview_text"])
+        self.assertIn("regional-python-accomplishment", generated_letter["fact_ids"])
         snapshot = generated_letter["generation_context"]["company_context"]
         self.assertEqual(snapshot["id"], revision["id"])
         self.assertEqual(snapshot["source_snapshot_sha256"], revision["source_snapshot_sha256"])
