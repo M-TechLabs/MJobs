@@ -171,6 +171,46 @@ class MonitoredSourceChangeIsolationTests(unittest.TestCase):
                          "REDISCOVERY_REQUIRED")
         self.assertEqual(self._monitor(self.store, self.sibling_source["id"])["status"], "HEALTHY")
 
+    def test_new_authoritative_ats_tenant_queues_rediscovery_without_retargeting_source(self):
+        source = self.primary_source
+        scheduled = schedule_company_sources(self.store)["scheduled"]
+        operation_id = next(row["operation_id"] for row in scheduled if row["source_id"] == source["id"])
+        requests = []
+
+        def changed_tenant_fetch(url, _deadline):
+            requests.append(url)
+            request = httpx.Request("GET", url)
+            if request.url.path == "/robots.txt":
+                body = "User-agent: *\nAllow: /"
+            elif request.url.path == "/careers":
+                body = '<a href="https://boards.greenhouse.io/new-board">Jobs</a>'
+            else:
+                self.fail(f"unexpected request after ATS identity changed: {url}")
+            return httpx.Response(200, text=body, request=request)
+
+        with patch.dict(os.environ, self.env), patch(
+                "services.company_discovery.public_client.PublicCompanyClient._request_once",
+                side_effect=changed_tenant_fetch):
+            result = execute_operation(operation_id)
+
+        self.assertEqual(result["status"], "BLOCKED", result)
+        monitor = self._monitor(self.store, source["id"])
+        self.assertEqual(monitor["status"], "REDISCOVERY_REQUIRED")
+        self.assertEqual(monitor["last_error"], "MONITOR_ATS_IDENTITY_CHANGED")
+        self.assertIsNotNone(monitor["rediscovery_operation_id"])
+        self.assertEqual(requests, ["https://monitored.example/robots.txt", "https://monitored.example/careers"])
+        with self.store.engine.connect() as connection:
+            persisted = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == source["id"])).mappings().one())
+            rediscovery = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == monitor["rediscovery_operation_id"])).mappings().one())
+        self.assertEqual(persisted["provider"], "json_feed")
+        self.assertEqual(persisted["tenant"], self.primary_company)
+        self.assertEqual(persisted["endpoint"], source["endpoint"])
+        self.assertIsNone(persisted["ats_tenant_id"])
+        self.assertEqual(rediscovery["state"], "QUEUED")
+        self.assertEqual(rediscovery["params"]["trigger_reason"], "KNOWN_SOURCE_BROKEN")
+
     @staticmethod
     def _monitor(store, source_id):
         with store.engine.connect() as connection:

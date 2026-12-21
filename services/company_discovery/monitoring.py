@@ -1017,6 +1017,30 @@ def _verify_career_ats_observation(page_detection, response, source, operation, 
     }
 
 
+def _career_ats_binding_changed(connection, source, detection):
+    """Detect a positively identified ATS provider or tenant change.
+
+    A missing ATS signal is inconclusive. Positive authoritative board evidence
+    can request rediscovery, while a bound ATS must also match its provider and
+    any explicitly detected tenant. No evidence changes the enrolled source.
+    """
+    if detection.status != 'MATCH' or not detection.authoritative_enrollment:
+        return False
+    if not source.get('ats_tenant_id'):
+        # Newly exposed, exact board-link evidence is reviewable rediscovery
+        # evidence; it does not authorize replacing a feed-backed source.
+        return True
+    tenant = connection.execute(select(m.company_ats_tenants).where(
+        m.company_ats_tenants.c.id == source['ats_tenant_id'])).mappings().one_or_none()
+    if (tenant is None or tenant['company_id'] != source['company_id']
+            or tenant['provider'] != source['provider']
+            or tenant['tenant_identifier'] != source['tenant']):
+        return False
+    return (detection.provider != tenant['provider']
+            or (detection.tenant is not None
+                and detection.tenant != tenant['tenant_identifier']))
+
+
 def _verify_endpoint_ats_observation(page_detection, response, source, operation, spec):
     """Project advice only from the dynamically requested public source endpoint."""
     return produce_verify_observation(
@@ -1323,12 +1347,15 @@ def refresh_company_source(store, operation, check=None):
             careers = client.get(source['career_url'])
             if _url(str(careers.url), 'CAREER_URL') != source['career_url']:
                 raise PublicFetchError('MONITOR_CAREER_URL_CHANGED')
+            detected = detect_ats(str(careers.url), careers.text,
+                redirect_chain=[str(response.url) for response in getattr(careers, 'history', ())])
+            with store.engine.connect() as c:
+                if _career_ats_binding_changed(c, source, detected):
+                    raise PublicFetchError('MONITOR_ATS_IDENTITY_CHANGED')
             if source['collection_strategy'] == 'PUBLIC_HTML':
                 if source['endpoint'] != source['career_url']:
                     raise PublicFetchError('MONITOR_FEED_CHANGED')
                 feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
-                detected = detect_ats(str(careers.url), careers.text,
-                    redirect_chain=[str(response.url) for response in getattr(careers, 'history', ())])
                 # A newly appeared higher-precedence endpoint or conflicting ATS
                 # never silently retargets an existing monitored source.
                 if feeds or detected.status != 'NO_MATCH':
@@ -1419,7 +1446,7 @@ def refresh_company_source(store, operation, check=None):
             pass
     except Exception as failure:
         code = failure.code if isinstance(failure, PublicFetchError) else str(failure) if isinstance(failure, ValueError) and str(failure).isidentifier() else type(failure).__name__
-        structural = (code in {'MONITOR_FEED_CHANGED', 'MONITOR_CAREER_URL_CHANGED', 'COMPANY_JOB_FEED_INVALID', 'COMPANY_JOB_FEED_STRATEGY_INVALID', 'REDIRECT_BLOCKED'}
+        structural = (code in {'MONITOR_FEED_CHANGED', 'MONITOR_CAREER_URL_CHANGED', 'MONITOR_ATS_IDENTITY_CHANGED', 'COMPANY_JOB_FEED_INVALID', 'COMPANY_JOB_FEED_STRATEGY_INVALID', 'REDIRECT_BLOCKED'}
                       or code.startswith('COMPANY_STRUCTURED_HTML_')
                       or isinstance(failure, HTTPStatusError) and failure.status_code in {404,410})
         retryable = (isinstance(failure, HTTPStatusError) and failure.status_code >= 500) or code in {
