@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-290-MERGE-REFRESH-20261221",
+  "issue": 291,
+  "requirement": "MJ-REQ-290",
+  "result": "PASS",
+  "recorded_at_utc": "2026-12-21T16:50:00Z",
+  "purpose": "Refresh stale conflicted PR #1866 onto current main c27c9a306 without losing the reviewed failed-start fixture cleanup, compose smoke behavior, tests or MJ-REQ-290 phase evidence, and record conflict resolution plus exact-head local validation.",
+  "prior_acceptance_evidence": "docs/evidence/2026-12-20-mj-req-290-implementation-phases.json",
+  "pr_refresh": {
+    "pr": 1866,
+    "original_pr_branch": "MulattoTech/finish-291-fix",
+    "fetched_head_ref": "refs/remotes/campaign/pr-1866",
+    "fetched_head_commit": "9d46ba057c6617f8df9cd851f4a2be779d10e698",
+    "refresh_branch": "MulattoTech/finish-291-deepseek",
+    "base_main_commit": "c27c9a30664f256b0747be94fd3028fab8fd7372",
+    "tested_source_commit": "d0469dbfdae2e61b0bfabe3c0687329b5f6f9850",
+    "tested_source_tree": "8785c0392100a50afb0fb43279875e5bd9ec7fd3"
+  },
+  "merge_resolution": {
+    "method": "git merge --no-ff refs/remotes/campaign/pr-1866 into MulattoTech/finish-291-deepseek (no rebase)",
+    "code_and_tests": "tools/dev_fixture_guard.py, tools/dev/compose_smoke.py, tools/mjobs_reconcile_planning.py, planning/REFERENCE_GAP_MATRIX.json, tests/unit/test_dev_fixture_guard.py, tests/unit/test_dev_compose_smoke.py and tests/unit/test_reconcile_planning.py merged cleanly; main already contained the identical reference classification override change, and no main commits touched the fixture-guard or compose-smoke files since the merge base.",
+    "conflicts": [
+      "docs/PROGRESS_CARD.json, docs/PROGRESS_CARD.svg and docs/PROGRESS_DASHBOARD.md: both sides refreshed generated counts from different acceptance changes; resolved by regenerating with python -m tools.verification.progress_dashboard --write from the merged canonical matrices.",
+      "planning/REQUIREMENT_INDEX.json: both sides updated summary counts from different acceptance changes; resolved by regenerating with python tools/mjobs_reconcile_planning.py --apply from the merged canonical matrices.",
+      "planning/CAPABILITY_MATRIX.json: auto-merged, retaining main's MJ-REQ-108 and MJ-REQ-300 acceptance updates plus the PR's MJ-REQ-290 PASS row and original evidence link."
+    ],
+    "semantic_check": "Merged canonical state is 281 PASS / 52 PARTIAL / 33 NOT_RUN for original requirements (366) and preserves the MJ-REQ-290 acceptance basis; progress_dashboard --check and progress validate pass."
+  },
+  "executed_checks": [
+    {
+      "command": "python -m pytest -q tests/unit/test_dev_compose_smoke.py tests/unit/test_dev_fixture_guard.py tests/unit/test_reconcile_planning.py",
+      "result": "92 passed, 51 subtests passed (run on tested_source_commit d0469dbfdae2e61b0bfabe3c0687329b5f6f9850)"
+    },
+    {
+      "command": "python -m tools.ci.check_repository",
+      "result": "Public repository policy: PASS (0 errors)"
+    },
+    {
+      "command": "python -m tools.verification.catalogue",
+      "result": "Catalogue validation: PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress validate",
+      "result": "Progress journal validation: PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress_dashboard --check",
+      "result": "Progress dashboard: CURRENT"
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS (no output, exit 0)"
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit HEAD",
+      "result": "PASS: no source-code changes in this commit (merge commit; git show produces no per-file diff for that check, and the source change is the merged PR commit 09e7f89e8)"
+    }
+  ],
+  "not_run": [
+    {
+      "item": "Guarded Docker compose smoke (python -m tools.dev.compose_smoke --yes)",
+      "why": "Not re-executed during the merge refresh; the retained PR evidence records PASS on 09e7f89e8 and merge 9deab3e84, conflict resolution did not modify fixture-guard or compose-smoke code, and the focused unit tests for those modules passed on the exact head."
+    },
+    {
+      "item": "Full tests/unit suite",
+      "why": "Not requested for this conflict refresh and previously stopped at an unrelated pre-existing Windows temp-path test; focused affected suites ran instead."
+    },
+    {
+      "item": "npm --prefix apps/web run build",
+      "why": "No applications/web or frontend files changed in this refresh; the retained PR evidence records a passing build on the tested implementation revision."
+    },
+    {
+      "item": "Hosted CI / required",
+      "why": "Changes are committed locally only; push awaits coordinator go-ahead, so hosted checks have not run on the refreshed head."
+    }
+  ],
+  "safety": {
+    "real_application_submitted": false,
+    "external_submission_enabled": false,
+    "auto_merge_enabled": false,
+    "secrets_or_personal_data_added": false
+  },
+  "known_limitations": [
+    "Evidence record authored by an AI worker; independent non-author review on the final pushed head is still required.",
+    "This refresh record is added in the child commit of the tested source commit; that child commit changes only this evidence file and the MJ-REQ-290 evidence link in planning/CAPABILITY_MATRIX.json, and the same validators were re-run on the final local head."
+  ]
+}

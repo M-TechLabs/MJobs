@@ -5,6 +5,8 @@ import {
   type DailyReviewBatch,
   type DailyReviewDecisionRequest,
 } from './daily-review-inbox';
+import { Button, EmptyState, ErrorState } from './ui/components';
+import './review-queue.css';
 
 type Request = (path: string, init?: RequestInit) => Promise<unknown>;
 
@@ -172,15 +174,32 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     setState({ scope: expectedScope, generation: expectedGeneration, batch: latest.batch, loading: false, error: null });
   }, [load, profileId, request, scope, state]);
 
-  if (!profile) return <section aria-label="Daily matched jobs inbox"><h2>Daily matched jobs</h2><p>Select a profile to load its inbox.</p></section>;
-  const visible = state.scope === scope && state.generation === generation.current ? state : null;
-  if (!visible?.batch) return <section aria-label="Daily matched jobs inbox"><h2>Daily matched jobs</h2>
-    {visible?.error ? <><p role="alert">{visible.error}</p><button type="button" onClick={() => setRefreshToken(value => value + 1)}>Retry</button></> :
-      <p role="status">Loading daily matched jobs for the selected profile.</p>}
+  const refreshAction = <Button
+    type="button"
+    variant="quiet"
+    size="small"
+    onClick={() => setRefreshToken(value => value + 1)}
+  >Refresh daily inbox</Button>;
+
+  if (!profile) return <section className="daily-inbox-section" aria-label="Daily matched jobs inbox">
+    <div className="ledger-section-heading"><div><h2>Daily matched jobs</h2></div></div>
+    <EmptyState title="No profile selected" reason="Select a profile to load its inbox." />
   </section>;
-  return <>
-    <DailyReviewInbox profileId={profileId} batchProfileId={profileId} batch={visible.batch}
-      snoozeUntil={nextLocalMidnight} onDecision={onDecision} />
-    <button type="button" onClick={() => setRefreshToken(value => value + 1)}>Refresh daily inbox</button>
-  </>;
+  const visible = state.scope === scope && state.generation === generation.current ? state : null;
+  if (!visible?.batch) return <section className="daily-inbox-section" aria-label="Daily matched jobs inbox">
+    <div className="ledger-section-heading"><div><h2>Daily matched jobs</h2></div></div>
+    {visible?.error ? <ErrorState
+      title="Daily inbox unavailable"
+      problem={visible.error}
+      recovery="Verify local API availability and retry loading this window."
+      action={<Button type="button" variant="secondary" onClick={() => setRefreshToken(value => value + 1)}>Retry</Button>}
+    /> : <div className="review-queue-loading" role="status">
+      <p className="review-queue-loading-text">Loading daily matched jobs for the selected profile.</p>
+      <div className="skeleton-rows" aria-hidden="true">
+        {[0, 1, 2].map(index => <div className="skeleton-row" key={index}><i /><span><b /><b /></span><i /></div>)}
+      </div>
+    </div>}
+  </section>;
+  return <DailyReviewInbox profileId={profileId} batchProfileId={profileId} batch={visible.batch}
+    snoozeUntil={nextLocalMidnight} onDecision={onDecision} headerAction={refreshAction} />;
 }

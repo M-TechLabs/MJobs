@@ -77,7 +77,8 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
     def cover_letter_preview(profile_id: str, job_id: str, request: CoverLetterPreviewRequest):
         profile = _profile(store, profile_id)
         try:
-            job, company_context = approved_company_context_job(store, _job(store, job_id))
+            job, company_context = approved_company_context_job(
+                store, _job(store, job_id), profile_id)
             preview = build_cover_letter_preview(
                 profile,
                 job,
@@ -99,7 +100,7 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
         try:
             current_job = _job(store, job_id)
             current_context = approved_company_context_for_job(
-                store, current_job.get("id"), current_job.get("company_id"),
+                store, current_job.get("id"), current_job.get("company_id"), profile_id,
             )
             current_job_fingerprint = cover_letter_preview_fingerprint(
                 current_job, approved_company_context=current_context,
@@ -130,7 +131,7 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
             raise HTTPException(404, {"code": "APPLICATION_NOT_FOUND"})
         try:
             job, company_context = approved_company_context_job(
-                store, _job(store, application["job_id"]),
+                store, _job(store, application["job_id"]), profile_id,
             )
             preview = build_cover_letter_preview(
                 profile,

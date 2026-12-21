@@ -80,7 +80,7 @@ def test_reference_classification_overrides_are_preserved_without_triage(plannin
 
 def test_invalid_reference_classification_override_is_rejected(planning):
     change(planning, "REFERENCE_GAP_MATRIX.json", lambda data: data.update(
-        classification_overrides={"MJ-REF-025": {"owner_area": "not-an-area", "priority": "P2"}}))
+        classification_overrides={"MJ-REF-025": {"owner_area": "not-an-area", "priority": "P7"}}))
     with pytest.raises(ValueError, match="Invalid reference classification override"):
         reconcile.compile_index()
 

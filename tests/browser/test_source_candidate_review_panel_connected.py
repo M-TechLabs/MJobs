@@ -39,6 +39,12 @@ class SourceProbe(BaseHTTPRequestHandler):
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def expand_candidate(card):
+    disclosure = card.locator("details.source-candidate-disclosure")
+    if disclosure.get_attribute("open") is None:
+        disclosure.locator("summary").click()
+
+
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
                      "Build apps/web before browser acceptance")
 class SourceCandidateReviewPanelConnectedTests(unittest.TestCase):
@@ -247,6 +253,7 @@ class SourceCandidateReviewPanelConnectedTests(unittest.TestCase):
                     # ensuing panel readback to make the interaction deterministic.
                     self.assertEqual(len(bootstrap_reads), 1)
                     editing = queue.get_by_role("article", name="Source candidate alpha.example")
+                    expand_candidate(editing)
                     reason = editing.get_by_label("Review reason for alpha.example", exact=True)
                     reason.fill("Unsaved review before background refresh.")
                     reason.focus()
@@ -303,6 +310,7 @@ class SourceCandidateReviewPanelConnectedTests(unittest.TestCase):
                     search_filter.fill("talenthop")
                     expect(cards).to_have_count(1)
                     target = cards.first
+                    expand_candidate(target)
                     expect(target).to_have_attribute(
                         "aria-label", "Source candidate talenthop.com",
                     )
@@ -359,6 +367,7 @@ class SourceCandidateReviewPanelConnectedTests(unittest.TestCase):
 
                     page.get_by_role("button", name="Sources", exact=True).click()
                     target = page.get_by_role("article", name="Source candidate talenthop.com")
+                    expand_candidate(target)
                     with page.expect_response(
                         lambda response: response.url.endswith("/rehearsal")
                         and response.request.method == "GET",
@@ -390,6 +399,7 @@ class SourceCandidateReviewPanelConnectedTests(unittest.TestCase):
                     page.get_by_role("button", name="Sources", exact=True).click()
                     target = page.get_by_role("article", name="Source candidate talenthop.com")
                     expect(target).to_be_visible()
+                    expand_candidate(target)
 
                     review = {
                         "site_type": "ATS",
@@ -489,6 +499,7 @@ class SourceCandidateReviewPanelConnectedTests(unittest.TestCase):
                     expect(page.get_by_role("article", name="Source candidate other-only.example")).to_have_count(0)
 
                     queued = page.get_by_role("article", name="Source candidate alpha.example")
+                    expand_candidate(queued)
                     queued.get_by_label("Site type assessment for alpha.example").select_option("JOB_BOARD")
                     queued.get_by_label("Review reason for alpha.example", exact=True).fill(
                         "Existing provider issue tracks review of this public job board.")
@@ -558,6 +569,16 @@ class SourceCandidateReviewPanelConnectedTests(unittest.TestCase):
                                     and item["failure"] == "net::ERR_ABORTED"]
                         self.assertLessEqual(len(canceled), 1)
                         expected_cancellations.extend(canceled)
+                    # Read-only readiness snapshots may be superseded as the
+                    # page moves between tabs. Keep this exception scoped to
+                    # the readiness endpoint; candidate and review reads still
+                    # fail the test if an unexpected request is canceled.
+                    readiness_cancellations = [item for item in failed_requests
+                                               if item["url"].endswith("/readiness")
+                                               and item["method"] == "GET"
+                                               and item["failure"] == "net::ERR_ABORTED"]
+                    self.assertLessEqual(len(readiness_cancellations), 2)
+                    expected_cancellations.extend(readiness_cancellations)
                     unexpected_failures = [item for item in failed_requests
                                            if item not in expected_cancellations
                                            and not (item["url"].endswith("/review")

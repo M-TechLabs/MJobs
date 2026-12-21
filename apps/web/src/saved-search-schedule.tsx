@@ -101,7 +101,7 @@ export function SavedSearchSchedule({
       This schedule queues local discovery for this saved search. You can turn it off at any time.
       Editing this schedule does not send a provider request.
     </p>
-    <label>
+    <label className="saved-search-schedule-toggle">
       <input
         type="checkbox"
         checked={enabled}
@@ -111,7 +111,7 @@ export function SavedSearchSchedule({
       />
       Enable scheduled discovery
     </label>
-    <div>
+    <div className="saved-search-schedule-field">
       <label htmlFor={intervalId}>Interval (seconds)</label>
       <input
         id={intervalId}
@@ -135,13 +135,13 @@ export function SavedSearchSchedule({
       <small id={intervalHelpId}>
         Choose a whole number from {MIN_SAVED_SEARCH_INTERVAL_SECONDS} to {MAX_SAVED_SEARCH_INTERVAL_SECONDS} seconds.
       </small>
-      {!intervalIsValid && <p id={intervalErrorId} role="alert">
+      {!intervalIsValid && <p id={intervalErrorId} className="saved-search-schedule-error" role="alert">
         Enter a whole number of seconds from {MIN_SAVED_SEARCH_INTERVAL_SECONDS} to {MAX_SAVED_SEARCH_INTERVAL_SECONDS}.
       </p>}
     </div>
     <fieldset disabled={disabled}>
       <legend>Local time window</legend>
-      <label htmlFor={windowEnabledId}>
+      <label htmlFor={windowEnabledId} className="saved-search-schedule-toggle">
         <input
           id={windowEnabledId}
           type="checkbox"
@@ -158,21 +158,27 @@ export function SavedSearchSchedule({
         Limit discovery to a local time window
       </label>
       {window&&<div>
-        <label htmlFor={windowTimeZoneId}>IANA time zone</label>
-        <input id={windowTimeZoneId} type="text" required value={window.time_zone} placeholder="America/Chicago"
-          aria-invalid={!window.time_zone.trim()||!isValidSavedSearchScheduleWindow({...window,start_local:'08:00',end_local:'17:00'})}
-          onChange={event=>value({...window,time_zone:event.currentTarget.value})}/>
-        <div>
-          <label htmlFor={windowStartId}>Starts at (inclusive)</label>
-          <input id={windowStartId} type="time" required value={window.start_local}
-            aria-invalid={!/^([01]\d|2[0-3]):[0-5]\d$/.test(window.start_local)}
-            onChange={event=>value({...window,start_local:event.currentTarget.value})}/>
-          <label htmlFor={windowEndId}>Ends at (exclusive)</label>
-          <input id={windowEndId} type="time" required value={window.end_local}
-            aria-invalid={!/^([01]\d|2[0-3]):[0-5]\d$/.test(window.end_local)||window.start_local===window.end_local}
-            onChange={event=>value({...window,end_local:event.currentTarget.value})}/>
+        <div className="saved-search-schedule-window-tz">
+          <label htmlFor={windowTimeZoneId}>IANA time zone</label>
+          <input id={windowTimeZoneId} type="text" required value={window.time_zone} placeholder="America/Chicago"
+            aria-invalid={!window.time_zone.trim()||!isValidSavedSearchScheduleWindow({...window,start_local:'08:00',end_local:'17:00'})}
+            onChange={event=>value({...window,time_zone:event.currentTarget.value})}/>
         </div>
-        {!windowValid&&<p id={windowErrorId} role="alert">Enter a valid IANA time zone, complete local times, and different start and end times. The window may cross midnight.</p>}
+        <div className="saved-search-schedule-window-grid">
+          <div>
+            <label htmlFor={windowStartId}>Starts at (inclusive)</label>
+            <input id={windowStartId} type="time" required value={window.start_local}
+              aria-invalid={!/^([01]\d|2[0-3]):[0-5]\d$/.test(window.start_local)}
+              onChange={event=>value({...window,start_local:event.currentTarget.value})}/>
+          </div>
+          <div>
+            <label htmlFor={windowEndId}>Ends at (exclusive)</label>
+            <input id={windowEndId} type="time" required value={window.end_local}
+              aria-invalid={!/^([01]\d|2[0-3]):[0-5]\d$/.test(window.end_local)||window.start_local===window.end_local}
+              onChange={event=>value({...window,end_local:event.currentTarget.value})}/>
+          </div>
+        </div>
+        {!windowValid&&<p id={windowErrorId} className="saved-search-schedule-error" role="alert">Enter a valid IANA time zone, complete local times, and different start and end times. The window may cross midnight.</p>}
         <small>Start is inclusive and end is exclusive. Different times may cross midnight.</small>
       </div>}
     </fieldset>

@@ -1,0 +1,978 @@
+/* Career Ledger Activity screen (issue 1856): token-only ruled layout, zero raw colors. */
+.activity-ledger {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-8);
+}
+
+.activity-ledger .page-header {
+  margin-top: var(--space-2);
+  margin-bottom: 0;
+}
+
+.activity-ledger .page-header h2 {
+  margin: 0;
+  font-size: var(--type-detail-heading);
+  line-height: var(--line-heading);
+  letter-spacing: -0.015em;
+}
+
+.activity-ledger .page-header p {
+  margin: var(--space-1) 0 0;
+  max-width: 68ch;
+}
+
+.activity-ledger .page-header-action {
+  flex: 0 0 auto;
+}
+
+/* Compact 5-column scope and status strip (hairline rules, zero card chrome). */
+.activity-scope-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.activity-scope-strip > div {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+  min-width: 0;
+}
+
+.activity-scope-strip dt {
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-muted);
+}
+
+.activity-scope-strip dd {
+  margin: 0;
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-header-stack {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* Quiet jump navigation keeping all sections immediately mounted in the DOM. */
+.activity-jump-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.activity-jump-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-control);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.activity-jump-nav a:hover {
+  background: var(--color-hover);
+  border-color: var(--color-border-control);
+}
+
+.activity-jump-nav a:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Band grouping: History -> Background work -> System & retention. */
+.activity-band {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+  scroll-margin-top: var(--space-6);
+}
+
+.activity-band-heading {
+  display: grid;
+  gap: 2px;
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.activity-band-heading h3 {
+  margin: 0;
+  font-size: var(--type-section);
+  font-weight: var(--weight-title);
+  line-height: var(--line-heading);
+  color: var(--color-text);
+}
+
+.activity-band-heading p {
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+  max-width: 72ch;
+}
+
+.activity-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-8);
+  align-items: start;
+}
+
+/* Every Activity section is a flat ruled block (never a nested bordered card). */
+.activity-section {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+
+.activity-section .activity-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) 0 var(--space-3);
+}
+
+.activity-section .activity-section-head > div:first-child {
+  min-width: 0;
+  flex: 1 1 20rem;
+}
+
+.activity-section-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.activity-section .activity-section-head h2,
+.activity-section .activity-section-head h3 {
+  margin: 0;
+  font-size: var(--type-section);
+  font-weight: var(--weight-title);
+  line-height: var(--line-heading);
+  color: var(--color-text);
+}
+
+.activity-section .activity-section-head p {
+  margin: var(--space-1) 0 0;
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+  color: var(--color-muted);
+  max-width: 72ch;
+}
+
+.activity-section-note {
+  margin: var(--space-3) 0 0;
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+  color: var(--color-muted);
+  max-width: 74ch;
+}
+
+.activity-inline-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+.activity-inline-meta code {
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+/* Override legacy EmptyState / ErrorState / SkeletonRows spacing inside ruled bands. */
+.activity-section .empty-state {
+  padding: var(--space-5) var(--space-4);
+  margin: var(--space-2) 0 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+  text-align: left;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  align-items: start;
+}
+
+.activity-section .empty-state svg {
+  grid-row: span 2;
+  color: var(--color-muted);
+  margin-top: 2px;
+}
+
+.activity-section .empty-state h2 {
+  margin: 0;
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+}
+
+.activity-section .empty-state p {
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+  max-width: 68ch;
+}
+
+.activity-section .error-state {
+  margin: var(--space-2) 0;
+}
+
+.activity-section .error-state h2 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+}
+
+.activity-section .error-state p {
+  margin: 0;
+  font-size: var(--type-xs);
+}
+
+.activity-section .error-state-recovery {
+  margin-top: var(--space-1);
+  color: var(--color-text);
+}
+
+.activity-section .error-state-actions {
+  margin-top: var(--space-3);
+}
+
+/* Ruled Audit History list — preserves <ol aria-label="Audit history"> & mobile wrap. */
+.activity-audit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.activity-audit-list li {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(156px, auto) minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-4);
+  align-items: baseline;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--type-sm);
+  line-height: var(--line-row);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.activity-audit-list li:hover {
+  background: var(--color-hover);
+}
+
+.activity-audit-list time {
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.activity-audit-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.activity-audit-summary strong {
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.activity-audit-sep {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.activity-audit-type {
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  padding: 2px var(--space-2);
+  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Ruled Audit History scrolling cap so 28+ entries stay scannable without burying Search history. */
+.activity-audit-scroll {
+  max-height: 460px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-top: 0;
+  border-radius: var(--radius-group);
+  overscroll-behavior: contain;
+}
+
+/* Ruled Company discovery activity list. */
+.activity-discovery-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+  border-left: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+}
+
+.activity-discovery-list > li {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--type-sm);
+  line-height: var(--line-row);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.activity-discovery-list > li time {
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-discovery-list details {
+  margin-top: var(--space-2);
+}
+
+.activity-discovery-list details summary {
+  cursor: pointer;
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-link);
+}
+
+.activity-discovery-list details dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-row);
+  background: var(--color-surface-raised);
+}
+
+.activity-discovery-list details dt {
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-muted);
+}
+
+.activity-discovery-list details dd {
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+/* Company discovery queue counts strip. */
+.activity-count-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+}
+
+.activity-count-strip > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2px;
+  min-width: 0;
+}
+
+.activity-count-strip dt {
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.activity-count-strip dd {
+  margin: 0;
+  font-size: var(--type-sm);
+  font-weight: var(--weight-title);
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-queue-list {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: grid;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+}
+
+.activity-queue-list > li {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+.activity-queue-list > li:last-child {
+  border-bottom: 0;
+}
+
+.activity-queue-list p {
+  margin: var(--space-1) 0 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+.activity-queue-list time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Operation progress — flattened inside Saved operation progress (zero nested box). */
+.activity-ops-shell {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.activity-ops-inner {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.activity-ops-list {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.activity-operation-card {
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+  display: grid;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.activity-operation-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.activity-operation-card-head h3 {
+  margin: 0;
+  font-size: var(--type-sm);
+  font-weight: var(--weight-title);
+  color: var(--color-text);
+}
+
+.activity-operation-card-head p {
+  margin: 2px 0 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+.activity-operation-card dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+.activity-operation-card dt {
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-muted);
+}
+
+.activity-operation-card dd {
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-operation-card progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--color-primary);
+}
+
+.activity-operation-card label {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-operation-budget {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-row);
+  background: var(--color-surface-raised);
+  display: grid;
+  gap: 2px;
+}
+
+.activity-operation-budget p {
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Profile operations & Dead-letter rows (keep .operation selector for browser tests). */
+.activity-ledger .operation {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.activity-ledger .operation > div:first-child {
+  min-width: 0;
+  flex: 1 1 14rem;
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.activity-ledger .operation strong {
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+}
+
+.activity-ledger .operation p {
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-ledger .operation code {
+  font-size: var(--type-xs);
+  color: var(--color-subtle);
+}
+
+.activity-operation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+}
+
+.activity-ledger .activity-sublist-heading {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-muted);
+}
+
+/* Compact Service health status matrix. */
+.activity-service-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-service-name {
+  font-size: var(--type-sm);
+  font-weight: var(--weight-control);
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.activity-service-grid li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-row);
+  background: var(--color-surface);
+  min-width: 0;
+}
+
+/* Ruled tables (Search history, Worker health, Transient retention). */
+.activity-table-wrap {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.activity-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--type-xs);
+}
+
+.activity-table-wrap caption {
+  text-align: left;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.activity-table-wrap thead th {
+  text-align: left;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-muted);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-raised);
+  white-space: nowrap;
+}
+
+.activity-table-wrap tbody th,
+.activity-table-wrap tbody td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text);
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-table-wrap tbody tr:last-child th,
+.activity-table-wrap tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.activity-table-wrap tbody tr:hover {
+  background: var(--color-hover);
+}
+
+.activity-table-wrap time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-table-wrap details summary {
+  cursor: pointer;
+  color: var(--color-link);
+  font-weight: var(--weight-control);
+}
+
+.activity-table-wrap details code {
+  display: block;
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Worker health list with strict wrapping for 32-char RQ worker names. */
+.activity-worker-list {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: grid;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+}
+
+.activity-worker-list li {
+  min-width: 0;
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+.activity-worker-list li:last-child {
+  border-bottom: 0;
+}
+
+.activity-worker-list li strong {
+  font-size: var(--type-sm);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.activity-worker-list li p {
+  margin: 2px 0 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.activity-worker-subheading {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+}
+
+/* Retention meta and policy editor. */
+.activity-retention-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+}
+
+.activity-retention-meta > div {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+}
+
+.activity-retention-meta h3 {
+  margin: 0;
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+}
+
+.activity-retention-meta p {
+  margin: 0;
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+  color: var(--color-muted);
+}
+
+.activity-retention-form {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+}
+
+.activity-retention-form p {
+  margin: 0;
+  font-size: var(--type-xs);
+}
+
+.activity-retention-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-control);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.activity-retention-toggle input[type="checkbox"] {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+}
+
+.activity-retention-disclosure {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-row);
+  background: var(--color-surface-raised);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.activity-retention-disclosure h3 {
+  margin: 0;
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+}
+
+.activity-retention-disclosure p {
+  margin: 0;
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+  color: var(--color-muted);
+}
+
+.activity-retention-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.activity-retention-error-wrap {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  width: 100%;
+}
+
+.activity-retention-error-wrap .error-state {
+  width: 100%;
+  box-sizing: border-box;
+  margin: var(--space-2) 0 0;
+}
+
+.activity-load-more {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  margin-top: var(--space-3);
+}
+
+.activity-notice {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-info-border);
+  border-radius: var(--radius-row);
+  background: var(--color-info-bg);
+  color: var(--color-info);
+  font-size: var(--type-xs);
+}
+
+@media (max-width: 1100px) {
+  .activity-scope-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .activity-two-col {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-6);
+  }
+
+  .activity-count-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .activity-retention-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 780px) {
+  .activity-ledger {
+    gap: var(--space-6);
+  }
+
+  .activity-ledger .page-header {
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .activity-ledger .page-header-action,
+  .activity-ledger .page-header-action .ui-button {
+    width: 100%;
+  }
+
+  .activity-scope-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .activity-scope-strip > div:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .activity-audit-list li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+    padding: var(--space-3);
+  }
+
+  .activity-audit-type {
+    justify-self: start;
+  }
+
+  .activity-count-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .activity-ledger .operation-actions,
+  .activity-operation-actions {
+    width: 100%;
+  }
+
+  .activity-operation-actions button {
+    flex: 1 1 auto;
+    min-height: var(--height-control-touch);
+  }
+
+  .activity-jump-nav a {
+    min-height: var(--height-control-touch);
+  }
+
+  .activity-retention-actions button {
+    width: 100%;
+    min-height: var(--height-control-touch);
+  }
+}

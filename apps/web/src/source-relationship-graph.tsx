@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from './api';
+import { Button, EmptyState, ErrorState, LedgerSection, SkeletonRows, StatusChip } from './ui/components';
+import { Icon } from './icons';
 
 const NODE_TYPES = {
   company: {label:'Company', column:0},
@@ -101,29 +103,53 @@ type PanelProps = {
   onRetry: () => void;
   selected?: SourceRelationshipSelection | null;
   onSelect: (selection: SourceRelationshipSelection) => void;
+  graphExpanded?: boolean;
+  onGraphExpandedChange?: (expanded: boolean) => void;
 };
 
-export function SourceRelationshipGraphPanel({profileId,graph,loading,error,onRetry,selected,onSelect}:PanelProps) {
-  if (!profileId) return <section className="panel source-relationship-graph"><h2>Source relationship graph</h2>
-    <p>Select a profile to view its source relationships.</p></section>;
-  if (loading) return <section className="panel source-relationship-graph" aria-busy="true">
-    <h2>Source relationship graph</h2><p role="status">Loading source relationships…</p></section>;
-  if (error) return <section className="panel source-relationship-graph"><h2>Source relationship graph</h2>
-    <p role="alert">Could not load source relationships for this profile.</p>
-    <button type="button" onClick={onRetry}>Retry</button></section>;
-  if (!graph) return <section className="panel source-relationship-graph"><h2>Source relationship graph</h2>
-    <p role="alert">Source relationships are unavailable.</p><button type="button" onClick={onRetry}>Retry</button></section>;
+export function SourceRelationshipGraphPanel({profileId,graph,loading,error,onRetry,selected,onSelect,graphExpanded,onGraphExpandedChange}:PanelProps) {
+  if (!profileId) return <LedgerSection title="Source relationship graph">
+    <EmptyState title="No profile selected" reason="Select a profile to view its source relationships." />
+  </LedgerSection>;
+  if (loading) return <LedgerSection title="Source relationship graph">
+    <div className="source-relationship-graph" aria-busy="true">
+      <SkeletonRows count={2} />
+      <p className="muted" role="status">Loading source relationships…</p>
+    </div>
+  </LedgerSection>;
+  if (error) return <LedgerSection title="Source relationship graph">
+    <ErrorState
+      title="Could not load source relationships"
+      problem="Could not load source relationships for this profile."
+      recovery="Retry loading the relationship graph."
+      action={<Button type="button" onClick={onRetry}>Retry</Button>}
+    />
+  </LedgerSection>;
+  if (!graph) return <LedgerSection title="Source relationship graph">
+    <ErrorState
+      title="Source relationships unavailable"
+      problem="Source relationships are unavailable."
+      recovery="Retry loading the relationship graph."
+      action={<Button type="button" onClick={onRetry}>Retry</Button>}
+    />
+  </LedgerSection>;
 
   let safeGraph: SafeGraph;
   try {
     safeGraph = parseSourceRelationshipGraph(graph,profileId);
   } catch {
-    return <section className="panel source-relationship-graph"><h2>Source relationship graph</h2>
-      <p role="alert">This graph does not match the selected profile or has invalid relationship data.</p>
-      <button type="button" onClick={onRetry}>Reload graph</button></section>;
+    return <LedgerSection title="Source relationship graph">
+      <ErrorState
+        title="Relationship data mismatch"
+        problem="This graph does not match the selected profile or has invalid relationship data."
+        recovery="Reload the graph for the selected profile."
+        action={<Button type="button" onClick={onRetry}>Reload graph</Button>}
+      />
+    </LedgerSection>;
   }
-  if (!safeGraph.nodes.length) return <section className="panel source-relationship-graph">
-    <h2>Source relationship graph</h2><p className="empty">No source relationships are available for this profile yet.</p></section>;
+  if (!safeGraph.nodes.length) return <LedgerSection title="Source relationship graph">
+    <EmptyState title="No relationships yet" reason="No source relationships are available for this profile yet." />
+  </LedgerSection>;
 
   const nodesById = new Map(safeGraph.nodes.map(node=>[node.id,node]));
   const {positions,height} = layoutNodes(safeGraph.nodes);
@@ -133,69 +159,79 @@ export function SourceRelationshipGraphPanel({profileId,graph,loading,error,onRe
   const selectedNode = currentSelection.kind === 'node' ? nodesById.get(currentSelection.id) : null;
   const selectedEdge = currentSelection.kind === 'edge' ? safeGraph.edges.find(edge=>edge.id === currentSelection.id) : null;
 
-  return <section className="panel source-relationship-graph" aria-label="Source relationship graph">
-    <div className="toolbar"><div><h2>Source relationship graph</h2>
-      <p>Explore how this profile’s companies, feeds, jobs, routes, and applications connect.</p></div>
-      <button type="button" onClick={onRetry}>Refresh graph</button></div>
-    <div className="source-relationship-graph-grid" style={{display:'grid',gridTemplateColumns:'1fr',gap:18,alignItems:'start'}}>
-      <div className="source-relationship-map" role="region" aria-label="Relationship map"
-        style={{overflow:'auto',border:'1px solid var(--border)',borderRadius:8,padding:10,background:'var(--surface-subtle)'}}>
-        <svg style={{display:'block',minWidth:1280,width:'100%',height:'auto'}} viewBox={`0 0 ${20 + 5 * COLUMN_GAP + NODE_WIDTH + 20} ${height}`} role="group" aria-label="Company and application relationships">
-          {safeGraph.edges.map(edge=>{
-            const source=positions.get(edge.source); const target=positions.get(edge.target);
-            if(!source||!target)return null;
-            const forward=source.x<=target.x;
-            const x1=source.x+(forward?NODE_WIDTH:0); const x2=target.x+(forward?0:NODE_WIDTH);
-            const y1=source.y+NODE_HEIGHT/2; const y2=target.y+NODE_HEIGHT/2;
-            const bend=Math.max(28,Math.abs(x2-x1)*0.42);
-            return <path key={edge.id} fill="none" stroke={currentSelection.kind==='edge'&&currentSelection.id===edge.id?'var(--good)':'var(--edge)'} strokeWidth={currentSelection.kind==='edge'&&currentSelection.id===edge.id?3:2}
-              d={`M ${x1} ${y1} C ${x1+(forward?bend:-bend)} ${y1}, ${x2-(forward?bend:-bend)} ${y2}, ${x2} ${y2}`} />;
-          })}
-          {safeGraph.nodes.map(node=>{
-            const point=positions.get(node.id)!;
-            const active=currentSelection.kind==='node'&&currentSelection.id===node.id;
-            return <g key={node.id} role="button" tabIndex={0} aria-label={`${NODE_TYPES[node.type].label}: ${node.label}`}
-              aria-pressed={active} className={`source-relationship-node ${node.type}${active?' selected':''}`}
-              onClick={()=>onSelect({kind:'node',id:node.id})}
-              onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();onSelect({kind:'node',id:node.id});}}}>
-              <title>{`${NODE_TYPES[node.type].label}: ${node.label}`}</title>
-              <rect x={point.x} y={point.y} width={NODE_WIDTH} height={NODE_HEIGHT} rx="8"
-                fill={active?'var(--good-bg)':'var(--surface)'} stroke={active?'var(--good)':'var(--border)'} strokeWidth={active?3:1.5} />
-              <text x={point.x+12} y={point.y+21} fill="var(--muted)" fontSize="11" fontWeight="700">{NODE_TYPES[node.type].label}</text>
-              <text x={point.x+12} y={point.y+42} fill="var(--text)" fontSize="13" fontWeight="600">{displayLabel(node.label)}</text>
-            </g>;
-          })}
-        </svg>
+  return <LedgerSection
+    title="Source relationship graph"
+    description="Explore how this profile’s companies, feeds, jobs, routes, and applications connect."
+    action={<Button type="button" size="small" onClick={onRetry}>Refresh graph</Button>}
+  >
+    <details className="sources-disclosure source-relationship-graph" aria-label="Source relationship graph"
+      open={graphExpanded} onToggle={event=>onGraphExpandedChange?.(event.currentTarget.open)}>
+      <summary className="sources-disclosure-summary">
+        <span className="sources-disclosure-label">
+          <Icon name="chevron" size={16} className="sources-disclosure-chevron" />
+          <span>Show relationship graph</span>
+        </span>
+        <StatusChip variant="attribute">{safeGraph.nodes.length} nodes · {safeGraph.edges.length} links</StatusChip>
+      </summary>
+      <div className="source-relationship-graph-grid">
+        <div className="source-relationship-map table-scroll" role="region" aria-label="Relationship map" tabIndex={0}>
+          <svg className="source-relationship-svg" viewBox={`0 0 ${20 + 5 * COLUMN_GAP + NODE_WIDTH + 20} ${height}`} role="group" aria-label="Company and application relationships">
+            {safeGraph.edges.map(edge=>{
+              const source=positions.get(edge.source); const target=positions.get(edge.target);
+              if(!source||!target)return null;
+              const forward=source.x<=target.x;
+              const x1=source.x+(forward?NODE_WIDTH:0); const x2=target.x+(forward?0:NODE_WIDTH);
+              const y1=source.y+NODE_HEIGHT/2; const y2=target.y+NODE_HEIGHT/2;
+              const bend=Math.max(28,Math.abs(x2-x1)*0.42);
+              return <path key={edge.id} fill="none" stroke={currentSelection.kind==='edge'&&currentSelection.id===edge.id?'var(--color-accent)':'var(--color-border-control)'} strokeWidth={currentSelection.kind==='edge'&&currentSelection.id===edge.id?3:1.5}
+                d={`M ${x1} ${y1} C ${x1+(forward?bend:-bend)} ${y1}, ${x2-(forward?bend:-bend)} ${y2}, ${x2} ${y2}`} />;
+            })}
+            {safeGraph.nodes.map(node=>{
+              const point=positions.get(node.id)!;
+              const active=currentSelection.kind==='node'&&currentSelection.id===node.id;
+              return <g key={node.id} role="button" tabIndex={0} aria-label={`${NODE_TYPES[node.type].label}: ${node.label}`}
+                aria-pressed={active} className={`source-relationship-node ${node.type}${active?' selected':''}`}
+                onClick={()=>onSelect({kind:'node',id:node.id})}
+                onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();onSelect({kind:'node',id:node.id});}}}>
+                <title>{`${NODE_TYPES[node.type].label}: ${node.label}`}</title>
+                <rect x={point.x} y={point.y} width={NODE_WIDTH} height={NODE_HEIGHT} rx="4"
+                  fill={active?'var(--color-selection)':'var(--color-surface)'} stroke={active?'var(--color-accent)':'var(--color-border-control)'} strokeWidth={active?2:1} />
+                <text x={point.x+12} y={point.y+21} fill="var(--color-muted)" fontSize="11" fontWeight="600">{NODE_TYPES[node.type].label}</text>
+                <text x={point.x+12} y={point.y+42} fill="var(--color-text)" fontSize="13" fontWeight="600">{displayLabel(node.label)}</text>
+              </g>;
+            })}
+          </svg>
+        </div>
+        <aside className="source-relationship-details" aria-label="Selected graph item">
+          <h3>Selected graph item</h3>
+          {selectedNode&&<><StatusChip variant="attribute">{NODE_TYPES[selectedNode.type].label}</StatusChip>
+            <p><strong>{selectedNode.label}</strong></p></>}
+          {selectedEdge&&<><StatusChip variant="attribute">Relationship</StatusChip>
+            <p><strong>{EDGE_TYPES[selectedEdge.type]}</strong></p>
+            <p>{nodesById.get(selectedEdge.source)?.label} → {nodesById.get(selectedEdge.target)?.label}</p></>}
+        </aside>
       </div>
-      <aside className="source-relationship-details" aria-label="Selected graph item">
-        <h3>Selected graph item</h3>
-        {selectedNode&&<><span className="tag">{NODE_TYPES[selectedNode.type].label}</span>
-          <p><strong>{selectedNode.label}</strong></p></>}
-        {selectedEdge&&<><span className="tag">Relationship</span>
-          <p><strong>{EDGE_TYPES[selectedEdge.type]}</strong></p>
-          <p>{nodesById.get(selectedEdge.source)?.label} → {nodesById.get(selectedEdge.target)?.label}</p></>}
-      </aside>
-    </div>
-    <section className="source-relationship-links" aria-label="Relationships" style={{marginTop:18,borderTop:'1px solid var(--border)',paddingTop:12}}>
-      <h3>Relationships</h3>
-      {safeGraph.edges.length ? <ul>{safeGraph.edges.map(edge=>{
-        const source=nodesById.get(edge.source); const target=nodesById.get(edge.target);
-        if(!source||!target)return null;
-        const active=currentSelection.kind==='edge'&&currentSelection.id===edge.id;
-        return <li key={edge.id}><button type="button" className={active?'selected':''} aria-pressed={active}
-          aria-label={`${EDGE_TYPES[edge.type]}: ${source.label} → ${target.label}`}
-          style={{display:'grid',gap:3,textAlign:'left',width:'100%',margin:'5px 0',borderColor:active?'var(--good)':undefined,background:active?'var(--good-bg)':undefined}}
-          onClick={()=>onSelect({kind:'edge',id:edge.id})}>
-          <span>{EDGE_TYPES[edge.type]}</span><small>{source.label} → {target.label}</small>
-        </button></li>;
-      })}</ul> : <p className="muted">No linked relationships are recorded yet.</p>}
-    </section>
-    {safeGraph.truncated&&<p className="muted" role="status">This large graph is limited to the first {safeGraph.nodes.length} nodes and {safeGraph.edges.length} relationships.</p>}
-  </section>;
+      <section className="source-relationship-links" aria-label="Relationships">
+        <h3>Relationships</h3>
+        {safeGraph.edges.length ? <ul>{safeGraph.edges.map(edge=>{
+          const source=nodesById.get(edge.source); const target=nodesById.get(edge.target);
+          if(!source||!target)return null;
+          const active=currentSelection.kind==='edge'&&currentSelection.id===edge.id;
+          return <li key={edge.id}><button type="button" className={active?'selected':''} aria-pressed={active}
+            aria-label={`${EDGE_TYPES[edge.type]}: ${source.label} → ${target.label}`}
+            onClick={()=>onSelect({kind:'edge',id:edge.id})}>
+            <span>{EDGE_TYPES[edge.type]}</span><small>{source.label} → {target.label}</small>
+          </button></li>;
+        })}</ul> : <p className="muted">No linked relationships are recorded yet.</p>}
+      </section>
+      {safeGraph.truncated&&<p className="muted" role="status">This large graph is limited to the first {safeGraph.nodes.length} nodes and {safeGraph.edges.length} relationships.</p>}
+    </details>
+  </LedgerSection>;
 }
 
 export function SourceRelationshipGraph({profileId}:{profileId:string|null}) {
   const [attempt,setAttempt]=useState(0);
+  const [graphExpanded,setGraphExpanded]=useState(false);
   const [loaded,setLoaded]=useState<{profileId:string;graph:SourceRelationshipGraphResponse}|null>(null);
   const [loading,setLoading]=useState(!!profileId);
   const [error,setError]=useState(false);
@@ -219,5 +255,6 @@ export function SourceRelationshipGraph({profileId}:{profileId:string|null}) {
 
   const graph=loaded?.profileId===profileId?loaded.graph:null;
   return <SourceRelationshipGraphPanel profileId={profileId} graph={graph} loading={loading||!!profileId&&!graph&&!error}
-    error={error} onRetry={()=>setAttempt(value=>value+1)} selected={selected} onSelect={setSelected}/>;
+    error={error} onRetry={()=>setAttempt(value=>value+1)} selected={selected} onSelect={setSelected}
+    graphExpanded={graphExpanded} onGraphExpandedChange={setGraphExpanded}/>;
 }
