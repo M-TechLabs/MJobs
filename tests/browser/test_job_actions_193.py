@@ -161,14 +161,17 @@ class JobActions193BrowserTests(unittest.TestCase):
                                     # state is unchanged across the fetch.
                                     before_preview = _content_digest(store)
                                     response = route.fetch(max_redirects=0)
+                                    response_body = response.body()
                                     after_preview = _content_digest(store)
                                     alignment_preview_guard.append({
                                         "status": response.status,
                                         "read_only": response.status == 200 and
-                                        response.json().get("read_only") is True,
+                                        json.loads(response_body).get("read_only") is True,
                                         "unchanged": before_preview == after_preview,
                                     })
-                                    route.fulfill(response=response)
+                                    route.fulfill(status=response.status,
+                                                  headers=response.headers,
+                                                  body=response_body)
                                     return
                                 try:
                                     payload = json.loads(request.post_data or "")
@@ -266,29 +269,6 @@ class JobActions193BrowserTests(unittest.TestCase):
                         self.assertIn(
                             "noreferrer", (original_link.get_attribute("rel") or "").split())
 
-                        tracking = page.get_by_role("region", name="Job tracking", exact=True)
-                        tracking.get_by_role("button", name="Save job", exact=True).click()
-                        expect(tracking).to_contain_text("Current status: SAVED")
-                        tracking.get_by_role("button", name="Hide job", exact=True).click()
-                        expect(tracking).to_contain_text("Current status: HIDDEN")
-                        tracking.get_by_role("button", name="Restore hidden job", exact=True).click()
-                        expect(tracking).to_contain_text("Current status: ACTIVE")
-                        tracking.get_by_role(
-                            "button", name="Not interested", exact=True).click()
-                        expect(tracking).to_contain_text("Current status: NOT_INTERESTED")
-                        note = "Review the stated on-call rotation."
-                        tracking.get_by_role("textbox", name="Job note", exact=True).fill(note)
-                        with page.expect_response(lambda response:
-                                response.request.method == "POST" and
-                                urlsplit(response.url).path == expected_tracking_path + "/notes") as saved_note:
-                            tracking.get_by_role("button", name="Add note", exact=True).click()
-                        self.assertEqual(saved_note.value.status, 201, saved_note.value.text())
-                        expect(tracking).to_contain_text(note)
-                        tracking_readback = page.request.get(origin + expected_tracking_path)
-                        self.assertEqual(tracking_readback.status, 200, tracking_readback.text())
-                        self.assertEqual(tracking_readback.json()["disposition"], "NOT_INTERESTED")
-                        self.assertEqual(tracking_readback.json()["notes"][0]["text"], note)
-
                         activity_before_original_open = _persisted_application_activity(store)
                         with page.expect_popup() as original_popup:
                             original_link.click()
@@ -341,6 +321,8 @@ class JobActions193BrowserTests(unittest.TestCase):
                         page.reload(wait_until="domcontentloaded")
                         expect(page.locator(".job-list .job-card").filter(
                             has_text="Synthetic Profile-Scoped Role")).to_have_count(0)
+                        page.get_by_label(
+                            "Show hidden and not interested", exact=True).check()
                         page.get_by_label("Show blacklisted companies", exact=True).check()
                         card = page.locator(".job-list .job-card").filter(
                             has_text="Synthetic Profile-Scoped Role")
@@ -357,10 +339,6 @@ class JobActions193BrowserTests(unittest.TestCase):
                             has_text="Synthetic Profile-Scoped Role")
                         expect(other_card).to_have_count(1)
                         other_card.click()
-                        other_tracking = page.get_by_role(
-                            "region", name="Job tracking", exact=True)
-                        expect(other_tracking).to_contain_text("Current status: ACTIVE")
-                        expect(other_tracking).to_contain_text("No status changes or notes yet.")
                         other_preference = page.get_by_role(
                             "region", name="Company preference", exact=True)
                         expect(other_preference).to_contain_text(
@@ -385,7 +363,54 @@ class JobActions193BrowserTests(unittest.TestCase):
                             self.assertEqual(guard["status"], 200)
                             self.assertTrue(guard["read_only"])
                             self.assertTrue(guard["unchanged"],
-                                            "resume-alignment preview changed persisted state")
+                                            f"resume-alignment preview changed persisted state: {guard}")
+
+                        page.get_by_label("Active profile", exact=True).select_option("fixture")
+                        expect(page.get_by_label(
+                            "Active profile", exact=True)).to_have_value("fixture")
+                        page.get_by_label(
+                            "Show hidden and not interested", exact=True).check()
+                        page.get_by_label("Show blacklisted companies", exact=True).check()
+                        fixture_card = page.locator(".job-list .job-card").filter(
+                            has_text="Synthetic Profile-Scoped Role")
+                        expect(fixture_card).to_have_count(1)
+                        fixture_card.click()
+                        tracking = page.get_by_role("region", name="Job tracking", exact=True)
+                        tracking.get_by_role("button", name="Save job", exact=True).click()
+                        expect(tracking).to_contain_text("Current status: SAVED")
+                        tracking.get_by_role("button", name="Hide job", exact=True).click()
+                        expect(tracking).to_contain_text("Current status: HIDDEN")
+                        tracking.get_by_role("button", name="Restore hidden job", exact=True).click()
+                        expect(tracking).to_contain_text("Current status: ACTIVE")
+                        tracking.get_by_role(
+                            "button", name="Not interested", exact=True).click()
+                        expect(tracking).to_contain_text("Current status: NOT_INTERESTED")
+                        note = "Review the stated on-call rotation."
+                        tracking.get_by_role("textbox", name="Job note", exact=True).fill(note)
+                        with page.expect_response(lambda response:
+                                response.request.method == "POST" and
+                                urlsplit(response.url).path == expected_tracking_path + "/notes") as saved_note:
+                            tracking.get_by_role("button", name="Add note", exact=True).click()
+                        self.assertEqual(saved_note.value.status, 201, saved_note.value.text())
+                        expect(tracking).to_contain_text(note)
+                        tracking_readback = page.request.get(origin + expected_tracking_path)
+                        self.assertEqual(tracking_readback.status, 200, tracking_readback.text())
+                        self.assertEqual(tracking_readback.json()["disposition"], "NOT_INTERESTED")
+                        self.assertEqual(tracking_readback.json()["notes"][0]["text"], note)
+
+                        page.get_by_label("Active profile", exact=True).select_option("other")
+                        expect(page.get_by_label(
+                            "Active profile", exact=True)).to_have_value("other")
+                        other_card = page.locator(".job-list .job-card").filter(
+                            has_text="Synthetic Profile-Scoped Role")
+                        expect(other_card).to_have_count(1)
+                        other_card.click()
+                        other_tracking = page.get_by_role(
+                            "region", name="Job tracking", exact=True)
+                        expect(other_tracking).to_contain_text("Current status: ACTIVE")
+                        expect(other_tracking).to_contain_text("No status changes or notes yet.")
+                        self.assertEqual(external_requests, [])
+                        self.assertEqual(unexpected_mutations, [])
                     finally:
                         try:
                             if context is not None:
