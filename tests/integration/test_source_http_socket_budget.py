@@ -763,7 +763,8 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
                                         _CONNECT_DEADLINE_ASSERTION_SECONDS
                                         + _CONNECT_DEADLINE_OBSERVATION_SLACK_SECONDS),
                                                     "TCP connect transport ignored the operation deadline")
-                                    transport_elapsed = connect_exit["at"] - started
+                                    transport_elapsed = (connect_exit["at"]
+                                                        - phases["deadline_configured_at"])
                                     self.assertLess(transport_elapsed,
                                                     _CONNECT_DEADLINE_ASSERTION_SECONDS,
                                                     f"TCP connect transport exceeded the operation deadline: "
@@ -965,6 +966,12 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
 
     def test_worker_deadline_during_real_tcp_connect_stall(self):
         self.run_source("connect-stall", unwind_delay=.8)
+
+    def test_connect_deadline_elapsed_ignores_pre_budget_worker_delay(self):
+        # This deterministic 1.24s delay precedes the worker's timeout callback.
+        # Anchoring transport elapsed to fixture/thread start would fail even
+        # though the transport honors its full deadline after budget start.
+        self.run_source("connect-stall", worker_entry_delay=1.24)
 
     def test_public_cancel_during_real_tls_handshake_stall(self):
         self.run_source("tls-stall", cancel=True, worker_budget=30)

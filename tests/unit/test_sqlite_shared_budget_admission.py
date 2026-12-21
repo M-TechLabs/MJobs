@@ -21,6 +21,7 @@ from services.ai.shared_admission import (
     AdmissionBudget, AdmissionLimitScope, SharedAdmissionRejected,
     SharedAdmissionUnavailableError, SharedBudgetRejected,
 )
+from services.ai import shared_admission_store
 from services.ai.shared_admission_store import (
     SQLAlchemySharedAdmissionAuthority, _budget_holds, _budget_metadata, _budget_totals,
 )
@@ -178,14 +179,16 @@ class SharedBudgetAdmissionTests(unittest.TestCase):
         self.assertIn(("owner-a", "refunded", None), self.holds())
 
     def test_expired_dispatched_attempt_keeps_budget_held_until_owner_finalizes(self):
-        # Dispatch includes a SQLite transaction. Keep it outside the original
-        # 50ms window so runner scheduling cannot turn this into a pre-dispatch
-        # expiry test, while keeping the expiry wait short for the unit suite.
-        lease = self.acquire("owner-a", budget=_budget(), lease_seconds=1.0)
-        lease.mark_dispatched()
-        time.sleep(1.1)
-        with self.assertRaises(SharedBudgetRejected):
-            self.acquire("owner-b", budget=_budget())
+        # Control the store's database clock so dispatch is definitely before
+        # expiry and recovery is definitely after it, without wall-clock sleep.
+        clock = [100.0]
+        with patch.object(shared_admission_store, "_database_time",
+                          side_effect=lambda _connection: clock[0]):
+            lease = self.acquire("owner-a", budget=_budget(), lease_seconds=0.05)
+            lease.mark_dispatched()
+            clock[0] = 101.0
+            with self.assertRaises(SharedBudgetRejected):
+                self.acquire("owner-b", budget=_budget())
         self.assertEqual(self._single_workspace_held(), SIX_USD)
 
     def test_committed_budget_survives_reopen_of_the_same_database_file(self):
