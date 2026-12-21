@@ -77,18 +77,18 @@
     "volumes_from": 0
   },
   "docker_stats": {
-    "MemUsage": "118.5MiB / 2GiB",
-    "MemPerc": "5.79%",
-    "CPUPerc": "0.10%",
+    "MemUsage": "119.6MiB / 2GiB",
+    "MemPerc": "5.84%",
+    "CPUPerc": "0.35%",
     "PIDs": "11"
   },
   "raw_token_in_container_output": false,
   "marker_in_container_output": false,
   "stop": {
     "client_exit": 143,
-    "elapsed_s": 0.26,
+    "elapsed_s": 0.24,
     "leaked": false,
     "stdout": "",
-    "stderr": "2026-12-21 19:14:43Z: Runner connect error: Connection refused (127.0.0.1:9). Retrying until reconnected.\n"
+    "stderr": "2026-12-21 19:24:55Z: Runner connect error: Connection refused (127.0.0.1:9). Retrying until reconnected.\n"
   }
 }

@@ -1,0 +1,25 @@
+{
+  "owner": "ctx_d30d2353ae0e",
+  "proxy_image": "mjobs-main-integration-proxy@sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
+  "proxy_digest": "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
+  "expected_proxy_digest": "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
+  "owner_worktree_reference": "H:/DEV/MJobs-worktrees/dsh-proxy-image-qual",
+  "owner_evidence_report": "H:/DEV/MJobs-worktrees/dsh-proxy-image-qual/docs/evidence/2026-12-21-mjobs-main-integration-proxy-image/QUALIFICATION_REPORT.md",
+  "status": "PASS",
+  "proxy_container_image_id": "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
+  "inner_network_cidr": "10.254.90.0/28",
+  "egress_network_cidr": "10.254.90.16/28",
+  "probe": {
+    "direct_public_1_1_1_1_443": "OSError: [Errno 101] Network is unreachable",
+    "direct_gateway_10_254_90_1_80": "ConnectionRefusedError: [Errno 111] Connection refused",
+    "direct_proxy_3128": "CONNECTED",
+    "allowed_api_github_zen": {
+      "status": 200,
+      "body": "Practicality beats purity."
+    },
+    "denied_example_com": {
+      "error": "URLError: <urlopen error Tunnel connection failed: 403 Forbidden>"
+    }
+  },
+  "note": "proxy qualification owned by ctx_d30d2353ae0e; this check verifies existing image container egress is denied directly and allowed only via the qualified proxy"
+}

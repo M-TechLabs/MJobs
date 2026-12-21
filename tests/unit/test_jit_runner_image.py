@@ -127,16 +127,25 @@ def test_outer_config_is_pipeline_safe_ascii_without_whitespace():
             '.runner': _b64_json({'ServerUrl': ''}),
             '.credentials': _b64_json({'Scheme': 'OAuth'}),
         }).encode()),
-        b'A' * (jit_config.MAX_JIT_CONFIG_BYTES + 1),
+        pytest.param(None, id='oversized_input'),
     ],
 )
-def test_invalid_input_fails_closed_without_echoing_input(raw: bytes):
+def test_invalid_input_fails_closed_without_echoing_input(
+        raw: bytes | None):
+    if raw is None:
+        raw = b'A' * (jit_config.MAX_JIT_CONFIG_BYTES + 1)
     with pytest.raises(jit_config.JitConfigError) as excinfo:
         jit_config.normalize_jit_config(raw)
     message = str(excinfo.value)
     assert SECRET not in message
     assert 'SYNTHETIC' not in message
     assert len(message) < 80
+
+
+def test_oversized_input_boundary_is_rejected():
+    raw = b'A' * (jit_config.MAX_JIT_CONFIG_BYTES + 1)
+    with pytest.raises(jit_config.JitConfigError):
+        jit_config.normalize_jit_config(raw)
 
 
 def test_error_never_contains_secret_marker_from_bad_inner_config():

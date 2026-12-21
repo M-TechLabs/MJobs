@@ -1,0 +1,44 @@
+[PASS] image_id_matches_authoritative_digest: image content ID is the authoritative redirect digest
+[PASS] image_user_1001_1001: image default user is 1001:1001
+[PASS] image_default_entrypoint_fixtures: default entrypoint is fixtures-entrypoint.sh (starts PG/Redis then execs JIT entrypoint)
+[PASS] image_no_volumes_or_ports: image declares no volumes or exposed ports
+[PASS] image_env_no_jit_input: image environment has no ACTIONS_RUNNER_INPUT_* value
+[PASS] image_has_jit_entrypoint_and_normalizer: existing JIT entrypoint and normalize_jit.py hashes match
+[PASS] image_runner_version_and_hashes: actions/runner Listener binary hash matches 2.339.1 base
+[PASS] readonly_nonroot_uid: default process is uid=1001 gid=1001
+[PASS] readonly_no_docker_socket: no Docker socket present (Docker CLI binary present: True)
+[PASS] readonly_no_baked_runner_config: no .runner/.credentials*/_work/_diag baked
+[PASS] readonly_rootfs_writes_denied: rootfs writes denied under --read-only
+[PASS] readonly_rootfs_mount_is_ro: / is mounted ro
+[PASS] stdin_empty_fails_closed: expected exit 1, observed 1, no secret leaked
+[PASS] stdin_whitespace_fails_closed: expected exit 1, observed 1, no secret leaked
+[PASS] stdin_malformed_base64: expected exit 1, observed 1, no secret leaked
+[PASS] stdin_base64_non_json: expected exit 1, observed 1, no secret leaked
+[PASS] stdin_base64_json_array: expected exit 1, observed 1, no secret leaked
+[PASS] stdin_missing_runner: expected exit 1, observed 1, no secret leaked
+[PASS] stdin_runner_bad_base64: expected exit 1, observed 1, no secret leaked
+[PASS] stdin_oversized_1mib: expected exit 1, observed 1, no secret leaked
+[PASS] argv_jit_not_accepted: expected exit 1, observed 1, no secret leaked
+[PASS] env_jit_not_accepted_as_stdin: expected exit 1, observed 1, no secret leaked
+[PASS] tty_stdin_refused: TTY stdin is refused with exit 64 and generic message
+[PASS] normalize_forces_ephemeral_disableupdate: existing normalize_jit.py forces Ephemeral/DisableUpdate true
+[PASS] normalize_adds_missing_flags_lowercase: existing normalize_jit.py adds ephemeral/disableUpdate when absent
+[PASS] normalize_accepts_extra_outer_keys_gap: GAP: normalize_jit.py preserves arbitrary outer config filenames (no allowlist/path-traversal rejection); runner writes each key under its root
+[PASS] normalize_accepts_missing_credentials_gap: GAP: normalize_jit.py only requires .runner; missing .credentials passes normalization and fails later in runner
+[PASS] normalize_accepts_missing_server_url_gap: GAP: normalize_jit.py does not require ServerUrl/non-empty .runner fields
+[PASS] normalize_unbounded_stdin_gap: GAP: normalize_jit.py reads unbounded stdin (no size cap; 90KB+ valid config accepted)
+[PASS] readonly_rootfs_direct_jit_fails_misleading_exit: GAP: under --read-only rootfs run.sh cannot create run-helper.sh; entrypoint prints cp error then exits 0 without starting Runner.Listener
+[PASS] tmpfs_over_runner_dir_hides_baked_runner: GAP: mounting tmpfs at /var/lib/mjobs-runner/runner hides baked run.sh/bin/externals and cannot satisfy writable runner dir contract
+[PASS] fixture_only_readonly_tmpfs_tmp_feasible: --fixture-only workload path works on --read-only rootfs with tmpfs /tmp (PG17 + Redis start); default entrypoint starts fixtures before reading stdin
+[PASS] default_entrypoint_startup_side_effect_note: NOTE: default fixtures-entrypoint.sh starts PG17/Redis/7 DBs before reading JIT stdin; with --read-only it still cannot make runner dir writable; override --entrypoint to mjobs-entrypoint.sh to avoid fixture startup
+[PASS] normalize_forces_single_job_settings: runner .runner has Ephemeral/DisableUpdate true and WorkFolder _work
+[PASS] runner_starts_standard_listener: standard Runner.Listener run process started
+[PASS] credential_config_0600_in_container_layer: runner config files written 0600 by entrypoint umask 077
+[PASS] jit_env_masked_and_removed_log: runner log records env removal and masked jitconfig
+[PASS] no_jit_token_or_marker_in_logs: no raw JIT token or synthetic credential marker in runner diagnostic log
+[PASS] jit_not_on_tmpfs_or_readonly_rootfs: GAP: valid JIT run requires writable rootfs; runner state/.credentials persist in container layer (not tmpfs) until container removal; not read-only-rootfs-tmpfs feasible
+[PASS] credentials_transient_marker_in_container_only: .credentials holds synthetic marker transiently in writable container layer; no process env contains marker
+[PASS] listener_linger_without_timeout_gap: GAP: existing entrypoint/run.sh has no timeout; unreachable-server synthetic Runner.Listener remains alive retrying beyond 8s (outer pool TTL/cleanup required)
+[PASS] writable_lifecycle_no_secret_output: container stdout/stderr contain no JIT token or marker; stop completed
+[PASS] existing_image_egress_via_qualified_proxy: existing image on internal 10.254.90.0/28 has no direct public/gateway egress; allowlisted HTTPS works only through ctx_d30d2353ae0e proxy digest
+[PASS] existing_jit_listener_proxy_env: launcher proxy env reaches standard Runner.Listener process

@@ -1570,6 +1570,24 @@ class Qualifier:
 
     # -- report ----------------------------------------------------------
     def finish(self) -> int:
+        leftover_containers = self.metadata.get('cleanup_leftover_containers')
+        leftover_networks = self.metadata.get('cleanup_leftover_networks')
+        if leftover_containers is None or leftover_networks is None:
+            leftover_containers = self.docker(
+                ['ps', '-aq', '--filter', f'label={LABEL}'], timeout=30
+            ).stdout.decode().split()
+            leftover_networks = self.docker(
+                ['network', 'ls', '-q', '--filter', f'label={LABEL}'],
+                timeout=30,
+            ).stdout.decode().split()
+        self.add_check(
+            'cleanup_zero_leftovers', 'cleanup',
+            'PASS' if not leftover_containers and not leftover_networks
+            else 'FAIL',
+            'qualification left zero labeled containers and networks',
+            observed={'containers': leftover_containers,
+                      'networks': leftover_networks},
+        )
         failed = [c for c in self.checks if c['status'] == 'FAIL']
         not_measured = [c for c in self.checks if c['status'] == 'NOT_MEASURED']
         report = {

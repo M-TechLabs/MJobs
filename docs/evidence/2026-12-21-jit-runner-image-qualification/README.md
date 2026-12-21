@@ -28,7 +28,7 @@ operator step below.**
 | Created (UTC) | `2026-12-21T19:12:35.73384084Z` |
 | Config volumes / exposed ports | none / none |
 | Pinned base | `mjobs-ci-runner@sha256:df6d78b6dccd153c131219803ab8e9ef8db4fee46711d3ddc3f7a46e3ce85481` (Ubuntu 24.04 base, Python 3.12.3 hash-locked venv, Node v24.24.0/npm 11.21.3, actions/runner 2.339.1) |
-| `Runner.Listener` SHA-256 | `73b6a2795e74e051cd8e4966c742fd820012eff7d3253d4fa1a459f4d2653335` |
+| `Runner.Listener` SHA-256 | `73b6a2795e74e051cd8e4956c742fd820012eff7d3253d4fa1a459f4d2653335` |
 | `entrypoint.py` SHA-256 | `7a0c2cb32a1c60c3c597f12db3e2c696f1bec3bf611cc353d3f767c4c711b66b` |
 | `jit_config.py` SHA-256 | `301133790b8f1c1945eafeba7ff013d944f181c643f0baf75688260c0f59a023` |
 
@@ -67,7 +67,9 @@ saved logs; no real token or credential was used or written.
 
 Cleanup log: zero leftover containers and zero leftover networks with label
 `io.mjobs.jit-qualification=20261221`; only disposable labeled resources were
-created and removed.
+created and removed. The `cleanup_zero_leftovers` check (`PASS`) now asserts
+that no labeled containers or networks remain and fails the qualification if
+any leftover exists.
 
 ## stdin-only / credential-handling evidence
 

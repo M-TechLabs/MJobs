@@ -17,12 +17,16 @@ listener for one ephemeral GitHub Actions job.
 | Size / layers / platform | 1,802,723,277 bytes / 18 / linux/amd64 |
 | Created (UTC) | `2026-12-21T19:12:35.73384084Z` |
 | Pinned base | `mjobs-ci-runner@sha256:df6d78b6dccd153c131219803ab8e9ef8db4fee46711d3ddc3f7a46e3ce85481` (Ubuntu 24.04 base digest, Python 3.12.3 + hash-locked `/opt/mjobs/venv`, Node v24.24.0 + npm 11.21.3, actions/runner 2.339.1) |
-| `Runner.Listener` SHA-256 | `73b6a2795e74e051cd8e4966c742fd820012eff7d3253d4fa1a459f4d2653335` |
+| `Runner.Listener` SHA-256 | `73b6a2795e74e051cd8e4956c742fd820012eff7d3253d4fa1a459f4d2653335` |
 | `entrypoint.py` / `jit_config.py` SHA-256 | `7a0c2cb32a1c60c3c597f12db3e2c696f1bec3bf611cc353d3f767c4c711b66b` / `301133790b8f1c1945eafeba7ff013d944f181c643f0baf75688260c0f59a023` |
 
-No registry push, image pull, live registration, workflow dispatch, host
-mount, Docker socket or host setting change was performed. B1 must not build
-images; it consumes the digest above (or a newly re-qualified digest).
+No registry push or successful image pull, live registration, workflow
+dispatch, host mount, Docker socket or host setting change was performed.
+`docker build --pull=false` with BuildKit may still resolve `FROM` metadata
+against the local Docker Hub reference path (the build log contains registry
+metadata/auth lines), so the pinned base `mjobs-ci-runner@sha256:df6d78b6…`
+must already exist locally; no image was pushed. B1 must not build images; it
+consumes the digest above (or a newly re-qualified digest).
 
 ## Required runtime invocation contract
 
@@ -55,7 +59,9 @@ docker run --rm -i --pull=never \
 - Optional non-secret `MJOBS_JIT_RUNNER_TIMEOUT_SECONDS` (default 3600,
   accepted 5..3600) bounds the single listener invocation; on expiry the
   wrapper forwards SIGTERM, then kills after 10 s, cleans runtime files and
-  exits 124. Launchers should set this to their job TTL.
+  exits 124. Launchers should set this to their job TTL, must close stdin to
+  EOF (the wrapper reads stdin before starting the listener timeout clock),
+  and should enforce an external container TTL/kill as defense in depth.
 - Launcher-supplied proxy environment is inherited by the runner and job
   steps. Credentials in proxy URLs are not supported by the image contract.
 
@@ -175,10 +181,11 @@ measure live Docker allocation plus incumbent containers.
   runner container on internal-only `10.254.90.0/28` has no default route and
   cannot reach public IPs (`Network is unreachable`), gateway port 80 refuses,
   `host.docker.internal` does not resolve; through the proxy with only the
-  four proxy env keys, `https://api.github.com/zen` returned 200 (`Accessible
-  for all.`) and `https://example.com/` was denied 403; launcher proxy env
-  reaches the standard `Runner.Listener`. Proxy allowlist qualification itself
-  is the owner's evidence, not duplicated here.
+  four proxy env keys, `https://api.github.com/zen` returned 200 (the `/zen`
+  endpoint returns a random quote; the committed `qualification.json` records
+  the observed body) and `https://example.com/` was denied 403; launcher proxy
+  env reaches the standard `Runner.Listener`. Proxy allowlist qualification
+  itself is the owner's evidence, not duplicated here.
 - Residual network items for B1/operator: the existing local Docker network
   `babytracker_default` occupies `172.31.0.0/16`, so the old proxy CIDR
   `172.31.240.0/24` could not be created; the qualified replacement uses

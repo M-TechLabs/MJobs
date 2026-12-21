@@ -1,0 +1,70 @@
+{
+  "cmdlines": {
+    "1": "/bin/bash /var/lib/mjobs-runner/runner/run.sh",
+    "11": "/bin/bash /var/lib/mjobs-runner/runner/run-helper.sh",
+    "15": "/var/lib/mjobs-runner/runner/bin/Runner.Listener run"
+  },
+  "listener_cmdlines": [
+    "/var/lib/mjobs-runner/runner/bin/Runner.Listener run"
+  ],
+  "entrypoint_or_run_cmdlines": [
+    "/bin/bash /var/lib/mjobs-runner/runner/run.sh",
+    "/bin/bash /var/lib/mjobs-runner/runner/run-helper.sh"
+  ],
+  "listener_cmdline_has_marker": false,
+  "envs_with_jit_var": [
+    "1",
+    "11",
+    "15"
+  ],
+  "envs_with_marker": [],
+  "runner_settings": {
+    "AgentId": "1",
+    "AgentName": "synthetic-existing-jit",
+    "DisableUpdate": true,
+    "Ephemeral": true,
+    "PoolId": "1",
+    "PoolName": null,
+    "WorkFolder": "_work",
+    "ServerUrl": "https://127.0.0.1:9/"
+  },
+  "ephemeral": true,
+  "disableupdate": true,
+  "workfolder": "_work",
+  "config_modes": {
+    ".runner": "0o600",
+    ".credentials": "0o600",
+    ".credentials_rsaparams": "0o600"
+  },
+  "credentials_has_marker": true,
+  "diag_file_count": 1,
+  "diag_first_lines": [
+    "[2026-12-21 19:22:43Z INFO CommandSettings] Removing env var: 'ACTIONS_RUNNER_INPUT_JITCONFIG'",
+    "[2026-12-21 19:22:43Z INFO CommandSettings] Env arg 'jitconfig': '***'"
+  ],
+  "runner_dir_tmpfs": false,
+  "rootfs_write_denied": false,
+  "runner_files_present": [
+    ".credentials",
+    ".credentials_rsaparams",
+    ".runner",
+    "_diag",
+    "_work"
+  ],
+  "raw_token_in_diag": false,
+  "marker_in_diag": false,
+  "diag_removing_env_line": true,
+  "diag_env_arg_masked": true,
+  "host": {
+    "readonly_rootfs": false,
+    "user": "1001:1001",
+    "network_mode": "none",
+    "cap_drop": [
+      "ALL"
+    ],
+    "binds": null,
+    "volumes_from": null,
+    "declared_tmpfs": [],
+    "mount_count": 0
+  }
+}

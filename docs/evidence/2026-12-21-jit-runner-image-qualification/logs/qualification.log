@@ -1,4 +1,3 @@
-[PASS] docker_build_local: local docker build with --pull=false
 [PASS] image_present: image has a sha256 content ID
 [PASS] image_user_nonroot: image config user is 1001:1001
 [PASS] image_entrypoint: entrypoint is the isolated stdin-only wrapper
@@ -65,3 +64,4 @@
 [PASS] egress_runner_no_public_dns_route: internal-only network provides no direct public, gateway or host egress route
 [PASS] egress_allowlist_proxy_qualified: runner container reaches allowlisted HTTPS only through the qualified isolation proxy; direct egress denied
 [PASS] egress_proxy_env_inherited_by_runner: launcher proxy env reaches the standard Runner.Listener process
+[PASS] cleanup_zero_leftovers: qualification left zero labeled containers and networks

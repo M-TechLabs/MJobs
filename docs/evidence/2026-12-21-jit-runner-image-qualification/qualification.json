@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "task": "MJobs Finish Line 1.0 worker item 68: separate GitHub Actions ephemeral JIT runner image",
-  "generated_at": "2026-12-21T19:14:53.827219Z",
+  "generated_at": "2026-12-21T19:25:04.993868Z",
   "metadata": {
-    "generated_at": "2026-12-21T19:14:22.984570Z",
+    "generated_at": "2026-12-21T19:24:36.019833Z",
     "image_tag": "mjobs-jit-runner:20261221-e39331a",
     "image_id": "sha256:ee4be72bcb32975edffec0c25757b14be7fb5c284118263d984e2a063f04ae9a",
     "image_created": "2026-12-21T19:12:35.73384084Z",
@@ -50,7 +50,7 @@
       "Dockerfile": "f069bc53a16a819572585a5f622171e32b978b66be2d64589cffbfeb515837d0",
       "jit_config.py": "301133790b8f1c1945eafeba7ff013d944f181c643f0baf75688260c0f59a023",
       "entrypoint.py": "7a0c2cb32a1c60c3c597f12db3e2c696f1bec3bf611cc353d3f767c4c711b66b",
-      "qualify.py": "6489f666b4b087a44b70ffd4b80d3844accfe961e8f63bdfe5bbf9c05d5ff0c0"
+      "qualify.py": "b4bc23352de5f7a2861a1d6abc390bec7b82c2fd9487da32910440cca7b6ecb6"
     },
     "proxy_image_argument": "mjobs-main-integration-proxy@sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
     "image_hashes": {
@@ -120,9 +120,9 @@
       "note": "only if measured and after B1 capacity preflight; never 4 slots at this size"
     },
     "external_startup_baseline": {
-      "MemUsage": "118.5MiB / 2GiB",
-      "MemPerc": "5.79%",
-      "CPUPerc": "0.10%",
+      "MemUsage": "119.6MiB / 2GiB",
+      "MemPerc": "5.84%",
+      "CPUPerc": "0.35%",
       "PIDs": "11"
     },
     "runtime_tmpfs_usage_kb": "83368\t/var/lib/mjobs-jit",
@@ -174,7 +174,7 @@
       "direct_proxy_3128": "CONNECTED",
       "allowed_https_api_github_zen": {
         "status": 200,
-        "body": "Practicality beats purity."
+        "body": "Favor focus over features."
       },
       "denied_https_example_com": {
         "error": "URLError: <urlopen error Tunnel connection failed: 403 Forbidden>"
@@ -195,15 +195,6 @@
     }
   },
   "checks": [
-    {
-      "id": "docker_build_local",
-      "category": "build",
-      "status": "PASS",
-      "detail": "local docker build with --pull=false",
-      "observed": {
-        "exit": 0
-      }
-    },
     {
       "id": "image_present",
       "category": "image_metadata",
@@ -446,7 +437,7 @@
       "observed": {
         "/": {
           "fstype": "overlay",
-          "options": "ro,relatime,lowerdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17872/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17800/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17799/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17798/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17138/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14599/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14598/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14597/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14596/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14595/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14594/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14575/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14574/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14573/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14572/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14571/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14570/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14569/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14568/fs,upperdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17873/fs,workdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17873/work"
+          "options": "ro,relatime,lowerdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/18101/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17800/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17799/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17798/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17138/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14599/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14598/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14597/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14596/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14595/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14594/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14575/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14574/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14573/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14572/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14571/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14570/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14569/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14568/fs,upperdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/18102/fs,workdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/18102/work"
         },
         "/run": {
           "fstype": "tmpfs",
@@ -753,9 +744,9 @@
       },
       "observed": {
         "exit": 124,
-        "elapsed_s": 6.69,
+        "elapsed_s": 6.58,
         "leaked": false,
-        "stderr": "2026-12-21 19:14:36Z: Runner connect error: Connection refused (127.0.0.1:9). Retrying until reconnected.\n"
+        "stderr": "2026-12-21 19:24:48Z: Runner connect error: Connection refused (127.0.0.1:9). Retrying until reconnected.\n"
       }
     },
     {
@@ -768,7 +759,7 @@
       },
       "observed": {
         "exit": 2,
-        "elapsed_s": 1.08,
+        "elapsed_s": 0.75,
         "leaked": false,
         "stderr": "An error occurred: RSA key file /var/lib/mjobs-jit/runner/.credentials_rsaparams was not found\n"
       }
@@ -886,7 +877,7 @@
       "detail": "stop completes promptly and container output contains no secret",
       "observed": {
         "client_exit": 143,
-        "elapsed_s": 0.26,
+        "elapsed_s": 0.24,
         "leaked": false
       }
     },
@@ -927,9 +918,9 @@
       "status": "NOT_MEASURED",
       "detail": "startup baseline measured; full job CPU/RSS peak NOT_MEASURED without live job",
       "observed": {
-        "MemUsage": "118.5MiB / 2GiB",
-        "MemPerc": "5.79%",
-        "CPUPerc": "0.10%",
+        "MemUsage": "119.6MiB / 2GiB",
+        "MemPerc": "5.84%",
+        "CPUPerc": "0.35%",
         "PIDs": "11"
       }
     },
@@ -970,7 +961,7 @@
         "direct_proxy_3128": "CONNECTED",
         "allowed_https_api_github_zen": {
           "status": 200,
-          "body": "Practicality beats purity."
+          "body": "Favor focus over features."
         },
         "denied_https_example_com": {
           "error": "URLError: <urlopen error Tunnel connection failed: 403 Forbidden>"
@@ -998,6 +989,16 @@
         "https_proxy=http://mjobs-main-integration-egress-proxy:3128",
         "no_proxy=localhost,127.0.0.1,::1"
       ]
+    },
+    {
+      "id": "cleanup_zero_leftovers",
+      "category": "cleanup",
+      "status": "PASS",
+      "detail": "qualification left zero labeled containers and networks",
+      "observed": {
+        "containers": [],
+        "networks": []
+      }
     }
   ]
 }
