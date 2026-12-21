@@ -157,6 +157,7 @@ class CompanyGeneratedContextConnectedTests(unittest.TestCase):
                         page.get_by_role("button", name="Sources", exact=True).click()
                         card = page.locator(f'[data-source-id="{source["id"]}"]')
                         expect(card).to_be_visible()
+                        card.get_by_text("Company context and generated proposals", exact=True).click()
                         return page.get_by_role(
                             "region", name=f"Generated company context for {COMPANY_NAME}", exact=True)
 

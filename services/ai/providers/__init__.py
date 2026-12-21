@@ -99,7 +99,10 @@ SUPPORTED_PROVIDER_NAMES = (
 def create_provider(name: str) -> AIProvider:
     """Return only explicitly declared providers; reject unknown values safely."""
 
-    if name not in SUPPORTED_PROVIDER_NAMES:
+    # Configuration can come from user edited settings. Validate its type before
+    # membership checks so malformed containers or objects cannot leak incidental
+    # TypeError/ValueError details through the provider-selection boundary.
+    if not isinstance(name, str) or name not in SUPPORTED_PROVIDER_NAMES:
         raise ValueError("AI_PROVIDER_UNSUPPORTED")
     if name == "disabled":
         return DisabledAIProvider()

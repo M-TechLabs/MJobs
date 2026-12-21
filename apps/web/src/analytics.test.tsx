@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import React from 'react';
 import {act} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
@@ -78,6 +80,26 @@ describe('AnalyticsDashboard', () => {
     const html = renderToStaticMarkup(<AnalyticsDashboard status="ready" report={withoutSources}/>);
 
     expect(html).toContain('Source attribution is unavailable for 1 job; effectiveness is unknown.');
+    expect(html).toContain('1 unattributed');
+  });
+
+  it('uses Career Ledger layout primitives, keyboard-scrollable tables, and semantic tokens only', () => {
+    const html = renderToStaticMarkup(<AnalyticsDashboard status="ready" report={report} onRetry={vi.fn()}/>);
+    expect(html).toContain('analytics-summary-grid');
+    expect(html).toContain('analytics-timeline-bar-fill');
+    expect(html).toContain('table-scroll');
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain('Last 90 days');
+    expect(html).toContain('Refresh');
+    expect(html).not.toContain('<h1');
+
+    const loadingHtml = renderToStaticMarkup(<AnalyticsDashboard status="loading"/>);
+    expect(loadingHtml).toContain('skeleton-rows');
+
+    const css = readFileSync(resolve(process.cwd(), 'src/analytics.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(css).not.toMatch(/\brgba?\(|\bhsla?\(/);
+    expect(css).not.toMatch(/[\s:]-(?:clamp|min|max|var)\(/);
   });
 });
 

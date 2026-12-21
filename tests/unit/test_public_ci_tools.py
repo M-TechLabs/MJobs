@@ -5,6 +5,7 @@ from pathlib import Path
 
 from tools.ci.check_repository import (
     check_acceptance_dashboard_gate,
+    check_fast_skip_contract,
     check_markdown,
     check_required_ci,
     check_workflows,
@@ -191,6 +192,111 @@ class PublicCITests(unittest.TestCase):
         self.assertTrue(any('SHA-pinned' in error for error in errors))
         self.assertTrue(any('personal runner' in error for error in errors))
 
+    def test_local_runner_exception_only_accepts_the_exact_reviewed_workflow(self):
+        folder = self.root / '.github/workflows'
+        folder.mkdir(parents=True)
+        actual_workflows = Path(__file__).resolve().parents[2] / '.github/workflows'
+        cases = [('local-runner-pilot.yml', 'shell-smoke'),
+                 ('local-runner-benchmark.yml', 'integration-shard')]
+        for filename, job in cases:
+            with self.subTest(workflow=filename):
+                path = folder / filename
+                copied = folder / 'different.yml'
+                reviewed = (actual_workflows / filename).read_text('utf-8')
+                path.write_text(reviewed, encoding='utf-8')
+                self.assertEqual(check_workflows(self.root), [])
+
+                copied.write_text(reviewed, encoding='utf-8')
+                self.assertIn(f'different.yml/{job}: public CI must not use a personal runner',
+                              check_workflows(self.root))
+                copied.unlink()
+
+                path.write_text(reviewed.replace('workflow_dispatch:', 'pull_request:', 1), encoding='utf-8')
+                errors = check_workflows(self.root)
+                self.assertIn(f'{filename}: local runner workflow differs from the reviewed workflow', errors)
+                self.assertIn(f'{filename}/{job}: public CI must not use a personal runner', errors)
+                path.unlink()
+
+    def test_benchmark_dispatch_defaults_to_one_shard(self):
+        import yaml
+
+        root = Path(__file__).resolve().parents[2]
+        workflow = yaml.load(
+            (root / '.github/workflows/local-runner-benchmark.yml').read_text('utf-8'),
+            Loader=yaml.BaseLoader,
+        )
+        self.assertEqual(set(workflow['on']), {'workflow_dispatch'})
+        workflow_inputs = workflow['on']['workflow_dispatch']['inputs']
+        route = workflow_inputs['runner_label']
+        self.assertEqual(route['required'], 'true')
+        self.assertEqual(route['type'], 'string')
+        self.assertEqual(workflow_inputs['expected_runners']['required'], 'true')
+        mode = workflow_inputs['shard_mode']
+        self.assertEqual(mode['default'], 'single')
+        self.assertEqual(mode['options'], ['single', 'pair'])
+        job = workflow['jobs']['integration-shard']
+        self.assertIn("startsWith(inputs.runner_label, 'mjobs-shard-route-')", job['if'])
+        self.assertEqual(job['runs-on'], ['self-hosted', 'linux', 'x64', 'mjobs-shard-benchmark',
+                                          '${{ inputs.runner_label }}'])
+        strategy = job['strategy']
+        self.assertEqual(strategy['max-parallel'], '2')
+        self.assertEqual(strategy['matrix']['index'],
+                         "${{ fromJSON(inputs.shard_mode == 'pair' && '[1,2]' || '[1]') }}")
+
+    def test_benchmark_dispatch_inputs_match_registered_routing_label(self):
+        from tools.ci.benchmark_route import BENCHMARK_LABEL, ROUTE_PREFIX, dispatch_inputs, routing_labels
+
+        fresh = ROUTE_PREFIX + '1' * 32
+        inputs = dispatch_inputs(fresh, 'single', ['owned-runner-1'])
+        self.assertIn(BENCHMARK_LABEL, routing_labels(fresh))
+        self.assertIn(inputs['runner_label'], routing_labels(fresh))
+        self.assertEqual(inputs['expected_runners'], 'owned-runner-1')
+        pair = dispatch_inputs(fresh, 'pair', ['owned-runner-1', 'owned-runner-2'])
+        self.assertEqual(pair['expected_runners'], 'owned-runner-1,owned-runner-2')
+        for route, mode, names in (
+            (ROUTE_PREFIX, 'single', ['owned-runner-1']),
+            (fresh, 'single', ['*']),
+            (fresh, 'pair', ['owned-runner-1', 'owned-runner-1']),
+            (fresh, 'pair', ['owned-runner-1']),
+        ):
+            with self.subTest(route=route, mode=mode, names=names), self.assertRaises(ValueError):
+                dispatch_inputs(route, mode, names)
+
+    def test_group_only_runner_in_yaml_is_rejected(self):
+        folder = self.root / '.github/workflows'
+        folder.mkdir(parents=True)
+        (folder / 'group-only.yaml').write_text(
+            'on: workflow_dispatch\npermissions: {contents: read}\njobs:\n'
+            '  smoke:\n    runs-on: {group: dedicated}\n    timeout-minutes: 5\n'
+            '    steps:\n      - run: true\n', encoding='utf-8',
+        )
+        self.assertIn('group-only.yaml/smoke: public CI must not use a personal runner',
+                      check_workflows(self.root))
+
+    def test_self_hosted_runner_labels_are_case_insensitive(self):
+        folder = self.root / '.github/workflows'
+        folder.mkdir(parents=True)
+        (folder / 'runner-label.yml').write_text(
+            'on: workflow_dispatch\npermissions: {contents: read}\njobs:\n'
+            '  smoke:\n    runs-on: [Self-Hosted, linux, x64]\n    timeout-minutes: 5\n'
+            '    steps:\n      - run: true\n', encoding='utf-8',
+        )
+        self.assertIn('runner-label.yml/smoke: public CI must not use a personal runner',
+                      check_workflows(self.root))
+
+    def test_public_runner_requires_a_known_hosted_label(self):
+        folder = self.root / '.github/workflows'
+        folder.mkdir(parents=True)
+        for selector in ('${{ inputs.runner }}', 'custom-runner', '{labels: custom-runner}'):
+            with self.subTest(selector=selector):
+                (folder / 'runner-selection.yml').write_text(
+                    'on: workflow_dispatch\npermissions: {contents: read}\njobs:\n'
+                    f'  smoke:\n    runs-on: {selector}\n    timeout-minutes: 5\n'
+                    '    steps:\n      - run: true\n', encoding='utf-8',
+                )
+                self.assertIn('runner-selection.yml/smoke: public CI must not use a personal runner',
+                              check_workflows(self.root))
+
     def test_workflow_run_cannot_load_pull_request_code_or_artifacts(self):
         folder = self.root / '.github/workflows'
         folder.mkdir(parents=True)
@@ -233,7 +339,12 @@ class PublicCITests(unittest.TestCase):
             step += '        run: python -m tools.verification.progress_dashboard --check\n'
             steps.append(step)
         (folder / 'ci.yml').write_text(
-            'jobs:\n  python:\n    steps:\n' + ''.join(steps), encoding='utf-8'
+            "jobs:\n  changes:\n    outputs:\n      heavy: true\n"
+            "  python:\n    needs: changes\n"
+            "    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || "
+            "((github.event_name == 'pull_request' && github.event.pull_request.draft == false || "
+            "github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')\n"
+            "    steps:\n" + ''.join(steps), encoding='utf-8'
         )
 
     def test_dashboard_freshness_workflow_gate_accepts_unconditional_check(self):
@@ -298,6 +409,15 @@ class PublicCITests(unittest.TestCase):
             '    steps:\n      - run: echo review\n', encoding='utf-8')
 
         self.assertEqual(check_workflows(self.root), [])
+
+    def test_fast_skip_contract_accepts_exact_head_draft_and_docs_scopes(self):
+        ci = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text('utf-8')
+        folder = self.root / '.github/workflows'
+        folder.mkdir(parents=True)
+        (folder / 'ci.yml').write_text(ci, encoding='utf-8')
+        self.assertEqual(check_fast_skip_contract(self.root), [])
+        (folder / 'ci.yml').write_text(ci.replace("needs.changes.outputs.heavy == 'true'", 'false', 1), encoding='utf-8')
+        self.assertTrue(check_fast_skip_contract(self.root))
 
     def test_comment_only_review_permission_exception_stays_narrow(self):
         folder = self.root / '.github/workflows'

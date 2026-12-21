@@ -149,6 +149,17 @@ def build_microdata_posting_html(identifier, origin, *, title="Synthetic Microda
     </body></html>'''.encode("utf-8")
 
 
+def build_dynamic_jsonld_html(identifier, origin, *, title="Synthetic Dynamic Engineer"):
+    """Render bounded JSON-LD from inline page code without network access."""
+    posting = _posting(identifier, title).replace(ORIGIN, origin)
+    return ("<html><body><main id='jobs'></main><script>"
+            "const node=document.createElement('script');"
+            "node.type='application/ld+json';"
+            f"node.textContent={json.dumps(posting)};"
+            "document.querySelector('#jobs').append(node);"
+            "</script></body></html>").encode("utf-8")
+
+
 class LoopbackFixtureLifecycleTests(unittest.TestCase):
     class _Server:
         server_address = ("127.0.0.1", 12345)
@@ -407,7 +418,23 @@ class _FixturePlaywright:
 
 @contextmanager
 def _fixture_playwright(context):
-    yield _FixturePlaywright(context)
+    # This semantic port has no Playwright coroutine bridge. Lifecycle bounds
+    # are exercised separately with native-shaped async ports and real Chromium.
+    def synthetic_call(budget, target, method, *args, cleanup=False, **kwargs):
+        if not cleanup:
+            budget.checkpoint()
+        if method == "evaluate":
+            from services.discovery.sources.browser_runtime import CONTENT_SCRIPT
+            result = (target.content() if args[0] == CONTENT_SCRIPT else
+                      target.locator('script[type="application/ld+json"]').all_text_contents())
+        else:
+            result = getattr(target, method)(*args, **kwargs)
+        if not cleanup:
+            budget.checkpoint()
+        return result
+
+    with patch("services.discovery.sources.browser_bounds.BrowserBudget.call", synthetic_call):
+        yield _FixturePlaywright(context)
 
 
 class BrowserBudgetQueuedOperationTests(unittest.TestCase):
@@ -498,8 +525,8 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             return self.fixture_pages[url]["html"].encode("utf-8"), "text/html"
 
         with patch.dict(os.environ, self.environment), patch(
-                "playwright.sync_api.sync_playwright",
-                side_effect=lambda: _fixture_playwright(self.browser_context)), patch.object(
+                "services.discovery.sources.browser_runtime.bounded_playwright",
+                side_effect=lambda _budget: _fixture_playwright(self.browser_context)), patch.object(
                     BrowserCollection, "_fetch_document", side_effect=fetch_fixture):
             result = execute_operation(operation_id, source_registry=self.registry)
         self.assertEqual(self.browser_context.close_count, 1)
@@ -543,8 +570,8 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         source = BrowserCollection("fixture", check=check, trusted_origin=ORIGIN)
 
         with patch(
-                "playwright.sync_api.sync_playwright",
-                side_effect=lambda: _fixture_playwright(context)), patch.object(
+                "services.discovery.sources.browser_runtime.bounded_playwright",
+                side_effect=lambda _budget: _fixture_playwright(context)), patch.object(
                     BrowserCollection, "_fetch_document",
                     return_value=(b"<html></html>", "text/html")):
             with self.assertRaises(OperationTimedOut):
@@ -597,7 +624,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         self.assertEqual(self.browser_context.next_locators[-1].count(), 0)
         self.assertEqual(self.browser_context.next_locators[-1].get_attribute_calls, 0)
         self.assertEqual(self.browser_context.context_options, {
-            "service_workers": "block", "java_script_enabled": False,
+            "service_workers": "block", "java_script_enabled": True,
         })
 
     def test_page_budget_exhaustion_is_durable_and_blocks_partial_import(self):
@@ -708,8 +735,8 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
                     return context.fixture_pages[url]["html"].encode("utf-8"), "text/html"
 
                 with patch(
-                        "playwright.sync_api.sync_playwright",
-                        side_effect=lambda: _fixture_playwright(context)), patch.object(
+                        "services.discovery.sources.browser_runtime.bounded_playwright",
+                        side_effect=lambda _budget: _fixture_playwright(context)), patch.object(
                             BrowserCollection, "_fetch_document",
                             side_effect=fetch_document):
                     with self.assertRaises(SourceError) as failure:
@@ -853,7 +880,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         response.is_redirect = True
         response.status_code = 302
         response.headers = httpx.Headers({"location": "https://outside.invalid/"})
-        response.iter_raw = Mock(side_effect=AssertionError("redirect body must not be read"))
+        response.iter_bytes = Mock(side_effect=AssertionError("redirect body must not be read"))
         client = Mock()
         client.__enter__ = Mock(return_value=client)
         client.__exit__ = Mock(return_value=False)
@@ -865,7 +892,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
                 source._fetch_document(ORIGIN + "/")
 
         self.assertEqual(failure.exception.code, "SOURCE_REDIRECT_BLOCKED")
-        response.iter_raw.assert_not_called()
+        response.iter_bytes.assert_not_called()
         response.__exit__.assert_called_once()
         client.__exit__.assert_called_once()
 
@@ -886,7 +913,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             "content-type": "text/html",
             "content-length": str(MAX_DOCUMENT_BYTES + 1),
         })
-        response.iter_raw = Mock(side_effect=AssertionError("body must not be read"))
+        response.iter_bytes = Mock(side_effect=AssertionError("body must not be read"))
         client = Mock()
         client.__enter__ = Mock(return_value=client)
         client.__exit__ = Mock(return_value=False)
@@ -898,7 +925,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
                 source._fetch_document(ORIGIN + "/")
 
         self.assertEqual(failure.exception.code, "SOURCE_PAYLOAD_LIMIT")
-        response.iter_raw.assert_not_called()
+        response.iter_bytes.assert_not_called()
         response.__exit__.assert_called_once()
         client.__exit__.assert_called_once()
 
@@ -977,7 +1004,6 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             redirect_target, redirect_target_origin = start_fixture_server(cleanup)
             primary["root"] = posting_html(
                 "fixture-live-success", primary_origin, include_pixel=True,
-                mutate_json_ld=True,
             )
             primary["next"] = posting_html("fixture-live-next", primary_origin)
 
@@ -1138,6 +1164,23 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             self.assertEqual(persisted_jobs[0]["attributes"]["provider"], "browser")
             self.assertEqual(persisted_jobs[0]["attributes"]["tenant"],
                              "fixture-rendered-microdata")
+
+            # Inline JavaScript may render the structured artifact. The page
+            # still receives only its single admitted document; no fetched
+            # assets, XHR, service worker or WebSocket is allowed.
+            dynamic_id = "fixture-dynamic-inline"
+            primary["root"] = build_dynamic_jsonld_html(dynamic_id, primary_origin)
+            operation_id, result = run_default_registry_case(
+                "fixture-dynamic-inline", primary_origin,
+                expected_count=1, expected_tail=dynamic_id,
+            )
+            self.assertEqual(result["status"], "COMPLETED", result)
+            operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+            self.assertEqual(operation["state"], "COMPLETED")
+            self.assertEqual(len(jobs), 3)
+            self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                             "SUCCESS_ARTIFACT_VERIFIED")
+            self.assertEqual(primary["requests"], {"/": 1})
         finally:
             cleanup.close()
 

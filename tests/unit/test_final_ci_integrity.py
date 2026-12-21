@@ -151,7 +151,7 @@ def test_hosted_skip_ignores_pytest_xfail_but_rejects_unknown_skip_type():
 
 
 def test_all_hosted_workflows_enforce_skip_contract():
-    for suite,count in (("unit",115),("browser",5),("integration",80)):
+    for suite,count in (("unit",118),("browser",5),("integration",80)):
         assert len(load_hosted_skips(ROOT,suite))==count
     unit_skips=load_hosted_skips(ROOT,"unit")
     assert unit_skips.get("tests/unit/test_e2e_quality_monitor.py::test_windows_monitor_private_diagnostics_do_not_inherit_run_root_acl") == "Windows ACL integration"
@@ -166,13 +166,14 @@ def test_all_hosted_workflows_enforce_skip_contract():
             assert len(matching)==1 and "--hosted" in matching[0]
 
 
-def test_cancel_sensitive_pr_workflows_do_not_rerun_when_draft_becomes_ready():
-    for workflow in ("ci.yml", "integration.yml"):
+def test_cancel_sensitive_pr_workflows_rerun_when_draft_becomes_ready():
+    for workflow in ("ci.yml", "integration.yml", "connected-acceptance.yml",
+                     "dependency-review.yml", "secret-scan.yml"):
         events = yaml.load(
             (ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8"),
             Loader=yaml.BaseLoader,
         )["on"]["pull_request"]
-        assert "ready_for_review" not in events.get("types", [])
+        assert "ready_for_review" in events.get("types", [])
 
 
 def test_startup_requires_win32_skips_are_registered_under_their_exact_marker_reason():
@@ -189,3 +190,38 @@ def test_startup_requires_win32_skips_are_registered_under_their_exact_marker_re
         case = Element("testcase")
         SubElement(case, "skipped", {"type": "pytest.skip", "message": reason})
         ji.verify_hosted_skip(nodeid, case, allowed)  # raises on a reason mismatch
+
+
+def test_browser_driver_native_skips_reconcile_with_exact_source_reasons(tmp_path):
+    from tests.unit import test_browser_driver_bounds_004 as driver_tests
+
+    allowed = load_hosted_skips(ROOT, "unit")
+    nodes = []
+    suite = ET.Element("testsuite")
+    for name, parameters in (
+        ("test_stalled_driver_initialization_reaps_owned_descendant", ("[False]", "[True]")),
+        ("test_wedged_shutdown_kills_driver_and_browser_then_fresh_runtime_recovers", ("",)),
+    ):
+        marker = next(mark for mark in getattr(driver_tests, name).pytestmark
+                      if mark.name == "skipif")
+        for parameter in parameters:
+            node = f"tests/unit/test_browser_driver_bounds_004.py::{name}{parameter}"
+            nodes.append(node)
+            classname, test_name = canonical_junit_identity(node)
+            case = ET.SubElement(suite, "testcase", classname=classname, name=test_name)
+            ET.SubElement(case, "skipped", type="pytest.skip", message=marker.kwargs["reason"])
+            verify_hosted_skip(node, case, allowed)
+
+    nodes.sort()
+    manifest = {"index": 0, "count": 1, "inventory": nodes,
+                "selected": nodes, "completed": nodes}
+    (tmp_path / "unit-collection.json").write_text(json.dumps(manifest), encoding="utf-8")
+    report = tmp_path / "unit.xml"
+    ET.ElementTree(suite).write(report, encoding="utf-8")
+    assert reconcile_unit(tmp_path, 1, tmp_path / "combined.xml", single=True, hosted=True) == 3
+
+    # A missing browser is not an allowed Linux platform skip for these nodes.
+    next(suite.iter("skipped")).set("message", "matching cached Chromium unavailable")
+    ET.ElementTree(suite).write(report, encoding="utf-8")
+    with pytest.raises(ValueError, match="Unexpected hosted skip"):
+        reconcile_unit(tmp_path, 1, tmp_path / "combined.xml", single=True, hosted=True)
