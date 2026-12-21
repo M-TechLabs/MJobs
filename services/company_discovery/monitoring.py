@@ -1064,9 +1064,10 @@ def _previous_verify_failure_count(connection, source_id, spec):
     count = row.get('consecutive_verification_failures')
     if type(count) is int and 1 <= count <= 2:
         return count
-    # Legacy receipts have no streak field. Count one prior failure and require
-    # a new consecutive failure before changing the current Verify status.
-    return 1
+    # Only a legacy unavailable result has the semantics of one failed check.
+    # Older ENDPOINT_CHANGED receipts used SOURCE_CHANGED for an immediate
+    # mismatch and must not count as a new two-strike verification failure.
+    return 1 if row['result'] == 'ENDPOINT_UNAVAILABLE' else 0
 
 
 def _read_verify_receipt(connection, operation, spec):
@@ -1260,13 +1261,18 @@ def _verify_company_source(store, operation, check):
                         outcome, code = 'ENDPOINT_UNAVAILABLE', 'ENDPOINT_UNAVAILABLE'
                         failure_reason = 'MONITOR_FEED_CHANGED'
                     else:
+                        if (_monitor_origin(source['endpoint'])
+                                != _monitor_origin(source['career_url'])):
+                            raise PublicFetchError('REDIRECT_BLOCKED')
                         response = client.get(source['endpoint'])
                         # PublicCompanyClient constrains each redirect to the
                         # authorized origin and hop limit. A successful changed
                         # same-origin final URL is a valid feed, but only a
                         # review-only observation; it never changes the source.
-                        ats_endpoint_redirected = (
-                            _url(str(response.url), 'ENDPOINT') != source['endpoint'])
+                        final_endpoint = _url(str(response.url), 'ENDPOINT')
+                        if _monitor_origin(final_endpoint) != _monitor_origin(source['endpoint']):
+                            raise PublicFetchError('REDIRECT_BLOCKED')
+                        ats_endpoint_redirected = final_endpoint != source['endpoint']
                         parse_public_job_feed(response.text, source['collection_strategy'])
                         available, outcome = True, 'ENDPOINT_AVAILABLE'
                         ats_endpoint_observation = _verify_endpoint_ats_observation(
@@ -1275,40 +1281,15 @@ def _verify_company_source(store, operation, check):
             raise
         except Exception as failure:
             code = getattr(failure, 'code', None)
-            if isinstance(code, str) and code.replace('_', '').isalnum() and len(code) <= 80:
+            if (isinstance(failure, PublicFetchError) and isinstance(code, str)
+                    and code.replace('_', '').isalnum() and len(code) <= 80):
                 failure_reason = code
             else:
-                failure_reason = type(failure).__name__
+                error_name = type(failure).__name__
+                failure_reason = (error_name if error_name.replace('_', '').isalnum()
+                                  and len(error_name) <= 80 else 'VERIFY_FAILED')
             outcome, code = 'ENDPOINT_UNAVAILABLE', 'ENDPOINT_UNAVAILABLE'
-        if available:
-            consecutive_failures = 0
-            code = None
-        else:
-            with store.engine.connect() as c:
-                previous_failures = _previous_verify_failure_count(c, source_id, spec)
-            consecutive_failures = min(previous_failures + 1, 2)
-            if consecutive_failures >= 2:
-                outcome, code = 'ENDPOINT_CHANGED', 'MONITOR_FEED_CHANGED'
-            else:
-                outcome, code = 'ENDPOINT_UNAVAILABLE', 'ENDPOINT_UNAVAILABLE'
-            ats_observation = None
-            ats_endpoint_observation = None
-            ats_endpoint_redirected = False
         check()
-        payload = dict(version=1, company_source_id=source_id, operation_id=operation['id'],
-            profile_id=spec['profile_id'], request_id=spec['request_id'],
-            source_version=spec['source_version'], monitoring_revision=spec['monitoring_revision'],
-            fingerprint=spec['fingerprint'], prior_operation_id=spec['prior_operation_id'],
-            prior_status=spec['prior_status'], prior_operation_state=spec['prior_operation_state'],
-            prior_operation_attempt_count=spec['prior_operation_attempt_count'],
-            result=outcome, error_code=code,
-            consecutive_verification_failures=consecutive_failures)
-        if not available and failure_reason:
-            payload['failure_reason'] = failure_reason
-        if ats_endpoint_redirected:
-            payload['ats_endpoint_redirected'] = True
-        response = dict(source_id=source_id, operation_id=operation['id'],
-            profile_id=spec['profile_id'], request_id=spec['request_id'], status=outcome, error_code=code)
         with store.engine.begin() as c:
             _begin(c)
             source = _source(c, source_id, lock=True)
@@ -1316,6 +1297,36 @@ def _verify_company_source(store, operation, check):
             _authorize(c, operation, lock_operation=True)
             if source_version(source) != spec['source_version']:
                 raise PublicFetchError('MONITOR_SOURCE_VERSION_CONFLICT')
+            # SQLite BEGIN IMMEDIATE and the source row lock on PostgreSQL
+            # serialize the read/receipt-write sequence per configured source.
+            if available:
+                consecutive_failures = 0
+                code = None
+            else:
+                previous_failures = _previous_verify_failure_count(c, source_id, spec)
+                consecutive_failures = min(previous_failures + 1, 2)
+                if consecutive_failures >= 2:
+                    outcome, code = 'ENDPOINT_CHANGED', 'MONITOR_FEED_CHANGED'
+                else:
+                    outcome, code = 'ENDPOINT_UNAVAILABLE', 'ENDPOINT_UNAVAILABLE'
+                ats_observation = None
+                ats_endpoint_observation = None
+                ats_endpoint_redirected = False
+            payload = dict(version=1, company_source_id=source_id, operation_id=operation['id'],
+                profile_id=spec['profile_id'], request_id=spec['request_id'],
+                source_version=spec['source_version'], monitoring_revision=spec['monitoring_revision'],
+                fingerprint=spec['fingerprint'], prior_operation_id=spec['prior_operation_id'],
+                prior_status=spec['prior_status'], prior_operation_state=spec['prior_operation_state'],
+                prior_operation_attempt_count=spec['prior_operation_attempt_count'],
+                result=outcome, error_code=code,
+                consecutive_verification_failures=consecutive_failures)
+            if not available and failure_reason:
+                payload['failure_reason'] = failure_reason
+            if ats_endpoint_redirected:
+                payload['ats_endpoint_redirected'] = True
+            response = dict(source_id=source_id, operation_id=operation['id'],
+                profile_id=spec['profile_id'], request_id=spec['request_id'],
+                status=outcome, error_code=code)
             if ats_observation is not None and _valid_verify_ats_observation(
                     ats_observation, operation, spec, source):
                 payload['ats_observation'] = ats_observation

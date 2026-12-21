@@ -329,6 +329,8 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
             self.assertEqual(_previous_verify_failure_count(connection, self.source["id"], current_spec), 1)
             changed_spec = {**current_spec, "source_version": "different-source-version"}
             self.assertEqual(_previous_verify_failure_count(connection, self.source["id"], changed_spec), 0)
+            changed_revision = {**current_spec, "monitoring_revision": current_spec["monitoring_revision"] + 1}
+            self.assertEqual(_previous_verify_failure_count(connection, self.source["id"], changed_revision), 0)
         with self.store.engine.begin() as connection:
             row = connection.execute(select(m.audit.c.id, m.audit.c.payload).where(
                 m.audit.c.entity_id == self.source["id"],
@@ -354,6 +356,16 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
         self.assertEqual(second["result"], "ENDPOINT_CHANGED")
         self.assertEqual(second["error_code"], "MONITOR_FEED_CHANGED")
         self.assertEqual(second["consecutive_verification_failures"], 2)
+        second_status = read_verify_status(self.store, "fixture", self.source["id"],
+                                           "ats-verify-feed-failure-2")
+        self.assertEqual(second_status["verification_status"], "ENDPOINT_CHANGED")
+        self.assertEqual(second_status["error_category"], "MONITOR_FEED_CHANGED")
+        self.assertEqual(second["failure_reason"], "MONITOR_FEED_CHANGED")
+
+        self.expire_verify_cooldown()
+        third = self.run_verify("ats-verify-feed-failure-3")[2]
+        self.assertEqual(third["result"], "ENDPOINT_CHANGED")
+        self.assertEqual(third["consecutive_verification_failures"], 2)
 
         self.career_html = '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
         self.expire_verify_cooldown()
