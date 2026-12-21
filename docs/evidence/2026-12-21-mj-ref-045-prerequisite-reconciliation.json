@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-045-PREREQUISITE-RECONCILIATION-20261221",
+  "recorded_at_utc": "2026-12-21T18:24:43Z",
+  "requirement_id": "MJ-REF-045",
+  "issue": 456,
+  "result": "PASS",
+  "scope": "Reconcile all four explicit prerequisites against their current canonical evidence and merged issue/PR history; combine this with the exact-source local CRM API, contract, browser, build, and lint evidence.",
+  "verified_main": {
+    "revision": "e39331a111b43dd5dcf5d53ba44c9c5d1a62364e",
+    "checked_at_utc": "2026-12-21T18:24:43Z",
+    "issue_456_state": "OPEN",
+    "pr_1867_merge_is_ancestor": true
+  },
+  "prerequisites": [
+    {
+      "requirement_id": "MJ-REQ-054",
+      "issue": 55,
+      "canonical_result_before_reconciliation": "PARTIAL",
+      "reconciled_result": "PASS",
+      "issue_state": "CLOSED",
+      "supporting_pr": {
+        "number": 1867,
+        "state": "MERGED",
+        "merged_at_utc": "2026-12-21T00:02:06Z",
+        "merge_commit": "a1a0032aa70d3a45cf888092947ce5f9861295aa",
+        "reviewed_head": "f7bbb1e75ec3aaf8a1c02650e8b1137d42895d2f",
+        "required_check": "CI / required: SUCCESS"
+      },
+      "acceptance_evidence": "docs/evidence/finish-company-discovery/verification.md maps the exact #55 criterion (attempt discovery for useful unmonitored employers) to automatic trigger, aggregator bootstrap, native first-party acquisition, and the strengthened restart contract. The connected local run records 129 passed, 16 PostgreSQL-only skips, 176 subtests, followed by the strengthened finish-line test passing once. The PR body explicitly says universal ATS support and exhaustive acquisition from every evidence producer are not claimed; these are outside the exact #55 criterion. Live provider behavior remains NOT_RUN and is not promoted to evidence.",
+      "independent_review": {
+        "reviewer": "DeepSeek Flash High, independent non-author",
+        "result": "GO",
+        "exact_head": "f7bbb1e75ec3aaf8a1c02650e8b1137d42895d2f",
+        "recorded_at_utc": "2026-12-20T17:32:18Z",
+        "comment": "https://github.com/MulattoTech/MJobs/pull/1867#issuecomment-7891282701",
+        "scope": "Verified the exact #55 criterion, current tests, safe review outcomes, and declared limits."
+      }
+    },
+    {
+      "requirement_id": "MJ-REQ-121",
+      "issue": 122,
+      "canonical_result": "PASS",
+      "issue_state": "CLOSED",
+      "supporting_prs": [
+        {
+          "number": 1530,
+          "state": "MERGED",
+          "merge_commit": "c4edf96431742a83a73a7d43d05b183ac62222a6"
+        },
+        {
+          "number": 1532,
+          "state": "MERGED",
+          "merge_commit": "1c5f51500e120fb6b79b4e5b5312c9a41113ced1"
+        }
+      ],
+      "acceptance_evidence": [
+        "docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json",
+        "docs/evidence/2026-12-14-mj-req-121-ordinary-submit-recovery.json"
+      ],
+      "note": "The first evidence record reports six passing checks and the follow-up reports seven passing checks, with exact source/tree hashes, loopback-only fixture submission, durable confirmation readback, and unsupported-provider refusal. PR #1532 references #122 and merged immediately before the issue's final closure."
+    },
+    {
+      "requirement_id": "MJ-REQ-170",
+      "issue": 171,
+      "canonical_result": "PASS",
+      "issue_state": "CLOSED",
+      "supporting_pr": {
+        "number": 877,
+        "state": "MERGED",
+        "merge_commit": "b0c5724e517749dd00a73a7e9fc4b8f277a736dc",
+        "closes_issue": 171
+      },
+      "acceptance_evidence": [
+        "docs/evidence/2026-11-01-pro-p1-delivery.json",
+        "docs/evidence/2026-11-01-pro-p1/criteria.json"
+      ],
+      "note": "The exact criterion is bounded transient cleanup while preserving core application history. The PASS evidence covers allowlisted bounded retention and preservation controls; it does not claim whole-host retention acceptance."
+    },
+    {
+      "requirement_id": "MJ-REQ-239",
+      "issue": 240,
+      "canonical_result": "PASS",
+      "issue_state": "CLOSED",
+      "supporting_prs": [
+        {
+          "number": 512,
+          "state": "MERGED",
+          "merge_commit": "2de5863da7418bf20087822d052b2beeb77ca64b",
+          "scope": "job notes"
+        },
+        {
+          "number": 513,
+          "state": "MERGED",
+          "merge_commit": "9b16dd2f5c19fa33444675e45204a4eb9f546445",
+          "scope": "application notes and history"
+        },
+        {
+          "number": 515,
+          "state": "MERGED",
+          "merge_commit": "bbc340221677041d0c2e4e21dc15862e155cfb6b",
+          "scope": "connected workflow restart evidence"
+        }
+      ],
+      "acceptance_evidence": [
+        "docs/evidence/2026-10-05-job-dispositions-notes.json",
+        "docs/evidence/2026-10-08-company-notes.json",
+        "docs/evidence/2026-10-05-application-pipeline.json"
+      ],
+      "note": "The exact criterion is notes on jobs, companies, and applications. The company-notes record reports profile isolation and connected readback, and the integrated note record names all three entities and the 18-test acceptance set. Issue #240 was closed manually after the evidence; it has no closedByPullRequestsReferences entry."
+    }
+  ],
+  "mjobs_456_evidence": {
+    "source_test_revision": "97353cdd82cca0b46dd283f4aee4f9ab260fed2f",
+    "evidence_commit": "3c2ad4cabe1f68b4d2b6d6293d6f1e39301800ef",
+    "evidence": [
+      "docs/evidence/2026-12-14-mj-ref-045-professional-contacts.json",
+      "docs/evidence/2026-12-21-mj-ref-045-browser-followup.json"
+    ],
+    "tests": "11 API/contract tests and one connected browser test passed; browser proof covers create/edit, profile isolation, application link, interaction history, export, deletion and no external requests. Mounted API proof covers company and job links.",
+    "frontend": "Web typecheck/build and lint passed; no frontend source changed in the follow-up.",
+    "live_only_not_run": [
+      "PostgreSQL migration validation",
+      "production/deployment",
+      "real provider activity",
+      "hosted CI on the #456 branch"
+    ]
+  },
+  "disposition": "All four exact prerequisites are supported by current canonical PASS records and evidence. The stale MJ-REQ-054 PARTIAL row reflected pre-PR-1867 evidence and is corrected by this record; MJ-REF-045's own locally testable API/contract/browser/build/lint criteria are supported."
+}
