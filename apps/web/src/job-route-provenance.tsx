@@ -39,8 +39,8 @@ function applicationProviderLabel(value: string | null | undefined): string {
 export function JobRouteProvenance({postingSources, routeProvider}: JobRouteProvenanceProps) {
   const sources = discoverySourceLabels(postingSources);
   return <span className="job-route-provenance" aria-label="Job route provenance">
-    <span><strong>DISCOVERY SOURCE</strong> <span>{sources.length ? sources.join(', ') : 'Not recorded'}</span></span>
-    <span><strong>APPLICATION PROVIDER</strong> <span>{applicationProviderLabel(routeProvider)}</span></span>
-    <span className="muted">Route-provider metadata does not prove verified ATS support.</span>
+    <span className="job-route-provenance-item"><strong>DISCOVERY SOURCE</strong> <span>{sources.length ? sources.join(', ') : 'Not recorded'}</span></span>
+    <span className="job-route-provenance-item"><strong>APPLICATION PROVIDER</strong> <span>{applicationProviderLabel(routeProvider)}</span></span>
+    <span className="job-route-provenance-note muted">Route-provider metadata does not prove verified ATS support.</span>
   </span>;
 }
