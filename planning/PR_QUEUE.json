@@ -5250,6 +5250,20 @@
           "validation": [
             "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
           ]
+        },
+        {
+          "issue_number": 294,
+          "requirement_id": "MJ-REQ-293",
+          "pr_number": 1896,
+          "status": "DRAFT_PENDING_INDEPENDENT_REVIEW",
+          "branch": "MulattoTech/finish-294-refill-astra",
+          "tested_source_head": "3a6479f9a96c9d9a553106076d9db444c96510c4",
+          "closes_issue_on_merge": false,
+          "auto_merge": false,
+          "scope": "PR #1896 (DRAFT, Refs #294, auto-merge OFF) adds the read-only close-last validator and 140-issue scope manifest; tested producer 3a6479f9a96c9d9a553106076d9db444c96510c4. Regenerated raw CLI evidence from committed LF inputs: docs/evidence/2026-12-21-mj-req-293-close-last.json. Preflight remains BLOCKED: 102 open prerequisites, 104 recorded non-PASS requirements and 12 closed-issue acceptance discrepancies. No canonical acceptance promotion or closure; fresh independent exact-head DeepSeek audit and hosted checks remain required.",
+          "validation": [
+            "docs/evidence/2026-12-21-mj-req-293-close-last.json"
+          ]
         }
       ]
     },
