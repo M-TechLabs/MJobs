@@ -198,7 +198,8 @@ B1 continuation task `task_6771f4cc7ae8` owns this pool directory. Full delivery
 remains **PARTIAL/BLOCKED_ENVIRONMENT**. The next action is to consume the
 approved PR #1899 runtime contract and shared-network ownership model, implement live adapters,
 and route only qualified workloads after local B2 validation and independent
-exact-head review. B2 PR #1898 remains held; no push/PR is authorized yet. Rollback
+exact-head review. B2 PR #1898 merged at 19:40:33 UTC; local validation/publication
+evidence is recorded below. Activation remains held. Rollback
 of this slice is ordinary removal of this directory; no runtime exists to
 stop and no live runner was registered.
 
@@ -250,4 +251,27 @@ Continuation at 19:29 UTC: 33 fixture tests passed, including explicit rejection
 of the incompatible image in both config and lifecycle admission. Runtime kind
 must be `ephemeral-jit-readonly`; a successful container exit is not evidence of
 a started listener or completed GitHub job. Publication, real adapters and live
-resources remain held pending PRs #1899/#1898 and the coordinator's other gates.
+resources remain held pending the approved image dependency and coordinator gates.
+
+## B2 integration and publication handoff, 2026-12-21 19:42 UTC
+
+Rebased without conflicts onto approved main
+`06d85745231007e36db9ad919a894a7090ffc37e`. Preserved the pre-rebase history at
+local branch `b1-pool-pre-b2-rebase-20261221`; no force push or shared branch edits.
+Executable revision `619079840c9a5a7c66a912ac839c80a62b2c0e13` passed:
+
+- `H:\DEV\MJobs\.venv\Scripts\python.exe -m unittest discover -s infra/local-runner/pool -p 'test_*.py' -v`: **33 passed**.
+- `H:\DEV\MJobs\.venv\Scripts\python.exe tools/dev/prepush.py --integration`:
+  **PASS**, 28.2 seconds total; diff/policy/secret scan PASS; automatic Python/web
+  selection SKIP (the 33 relevant tests above ran explicitly).
+- Disposable PostgreSQL 17 + Redis 7 integration: four targets, **16 passed,
+  18 subtests passed**, 7.97 seconds test time / 17.8 seconds fixture phase.
+  Fixture `mjobs-prepush-011e6ff0b3c4` was disposed by the approved B2 guard.
+
+B2's publication blocker is resolved for this code. A draft PR may publish after
+fresh A1 hosted-job admission; no automatic merge is authorized. The actual
+standing pool remains incomplete: no live adapters/activation, no routing
+workflow changes, no registered runners and no local performance comparison.
+Image PR #1899, shared-resource ownership/attribution, capacity and independent
+exact-head review remain separate gates. This validation entry changes only
+documentation, not the tested executable bytes.
