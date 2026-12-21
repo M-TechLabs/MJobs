@@ -2,11 +2,11 @@
   "schema_version": 1,
   "task_id": "MJ-REQ-127",
   "objective": "Verify credential lifecycle log privacy using synthetic fixtures",
-  "owner": "Codex gpt-6-astra high task_59abc7f47a78",
+  "owner": "Codex gpt-6-astra high task_f5a177564197",
   "branch": "MulattoTech/finish-128-refill-astra",
-  "head_sha": "290a762863717e2f4707d427ce052d8245cb7648",
+  "head_sha": "69988fe53f54321e5cfe89670628053f9f180f4c",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "Coordinator review of local coverage commit and remaining platform browser checks; request exact-head DeepSeek audit before publication or integration",
+  "next_action": "Publish authorized PARTIAL draft with Refs #128 under live gate; coordinator requests fresh exact-head DeepSeek security/code audit; auto-merge OFF",
   "created_at": "2026-12-21T18:18:17.705968+00:00",
   "requirements": [
     "MJ-REQ-127"
@@ -22,6 +22,6 @@
     }
   ],
   "blockers": [
-    "Full acceptance not established; preserve local commit without PR or auto-merge"
+    "Full acceptance not established; draft publication authorized, platform/browser checks and independent security audit pending; auto-merge OFF"
   ]
 }

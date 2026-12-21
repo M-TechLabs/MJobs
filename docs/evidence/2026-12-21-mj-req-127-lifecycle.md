@@ -54,6 +54,13 @@ verified. Real Chromium session permission lifecycle, POSIX execution, unavailab
 symlink cases, frontend production build and fresh independent DeepSeek audit are
 NOT_RUN. No frontend or product source changed. Canonical acceptance matrices,
 shared queue and session handoff remain coordinator-owned and unchanged.
-No push, PR, auto-merge or issue closure: preserve the local commit for coordinator
-review and publication-slot assignment. This is not a claim that publication queues
-were closed, nor a claim of full acceptance or a new credential-storage implementation.
+Initial delivery preserved local commit 69988fe53f54321e5cfe89670628053f9f180f4c.
+Follow-up task task_f5a177564197 authorizes a truthful draft PR with Refs #128;
+auto-merge and issue closure remain off. At 18:21 UTC, fetched main was
+e39331a111b43dd5dcf5d53ba44c9c5d1a62364e. Its intervening changes affect only
+Diagnostics UI/screenshots and unrelated browser tests, so no merge was needed.
+All five lifecycle tests passed again on 69988fe53, as did commit provenance and
+diff validation. This follow-up changes documentation only; executable test bytes
+retain the SHA-256 recorded above. Fresh exact-head independent DeepSeek security/code
+review is requested through the coordinator after publication. Full acceptance
+and any new credential-storage implementation remain unclaimed.
