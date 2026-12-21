@@ -5,6 +5,7 @@ page and configured feed. The positive source is itself a recognized public ATS
 URL; no additional ATS endpoint or external provider is fetched.
 """
 import copy
+from datetime import datetime, timezone
 import json
 import os
 import tempfile
@@ -19,7 +20,8 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
 from services.audit_history import record_company_source_enrolled
 from services.company_discovery.monitoring import (
-    configure_monitoring, queue_verify, read_verify_status, source_version,
+    _previous_verify_failure_count, configure_monitoring, queue_verify,
+    read_verify_status, source_version,
 )
 from services.company_discovery.public_client import HTTPStatusError, PublicCompanyClient
 from services.company_discovery.sources import upsert_company_job_source
@@ -170,7 +172,7 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
             connection.execute(update(m.audit).where(
                 m.audit.c.entity_id == self.source["id"],
                 m.audit.c.action == "COMPANY_SOURCE_VERIFY_REQUEST").values(
-                    timestamp="2000-01-01T00:00:00+00:00"))
+                    timestamp=datetime(2000, 1, 1, tzinfo=timezone.utc)))
 
     def test_actual_workable_response_url_produces_exact_scoped_advisory(self):
         self._configure_source("https://apply.workable.com", "/acme", "/acme/jobs.json")
@@ -313,6 +315,27 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
         self.assertEqual(first["result"], "ENDPOINT_UNAVAILABLE")
         self.assertEqual(first["error_code"], "ENDPOINT_UNAVAILABLE")
         self.assertEqual(first["consecutive_verification_failures"], 1)
+        self.assertEqual(first["failure_reason"], "MONITOR_FEED_CHANGED")
+        with self.store.engine.connect() as connection:
+            current_spec = {
+                "source_version": first["source_version"],
+                "monitoring_revision": first["monitoring_revision"],
+                "profile_id": first["profile_id"],
+            }
+            self.assertEqual(_previous_verify_failure_count(connection, self.source["id"], current_spec), 1)
+            changed_spec = {**current_spec, "source_version": "different-source-version"}
+            self.assertEqual(_previous_verify_failure_count(connection, self.source["id"], changed_spec), 0)
+        with self.store.engine.begin() as connection:
+            row = connection.execute(select(m.audit.c.id, m.audit.c.payload).where(
+                m.audit.c.entity_id == self.source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_VERIFIED",
+                m.audit.c.payload["request_id"].as_string() == "ats-verify-feed-failure-1")).one()
+            legacy_payload = dict(row.payload)
+            legacy_payload.pop("consecutive_verification_failures")
+            connection.execute(update(m.audit).where(m.audit.c.id == row.id).values(
+                payload=legacy_payload))
+        with self.store.engine.connect() as connection:
+            self.assertEqual(_previous_verify_failure_count(connection, self.source["id"], current_spec), 1)
 
         self.expire_verify_cooldown()
         second = self.run_verify("ats-verify-feed-failure-2")[2]
@@ -362,6 +385,31 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
         self.assertEqual(second["error_code"], "MONITOR_FEED_CHANGED")
         self.assertEqual(second["consecutive_verification_failures"], 2)
         self.assertEqual(requested.count("https://external.example/jobs.json"), 0)
+
+    def test_feed_redirect_loop_is_rejected_without_repeating_request(self):
+        self._configure_source("https://apply.workable.com", "/acme", "/acme/jobs.json")
+        self.career_html = '<link rel="alternate" type="application/feed+json" href="/acme/jobs.json">'
+        robots_url = "https://apply.workable.com/robots.txt"
+        requested = []
+
+        def request_once(_client, url, _deadline):
+            requested.append(url)
+            if url == robots_url:
+                return httpx.Response(404, request=httpx.Request("GET", url))
+            if url == self.career_url:
+                return httpx.Response(200, text=self.career_html,
+                    headers={"content-type": "text/html"}, request=httpx.Request("GET", url))
+            if url == self.feed_url:
+                return httpx.Response(302, headers={"location": "/acme/jobs.json"},
+                    request=httpx.Request("GET", url))
+            raise AssertionError(f"redirect loop repeated or unexpected URL: {url}")
+
+        receipt = self.run_verify_with_request_once(
+            "ats-observation-feed-loop", request_once)[2]
+        self.assertEqual(receipt["result"], "ENDPOINT_UNAVAILABLE")
+        self.assertEqual(receipt["failure_reason"], "REDIRECT_LOOP")
+        self.assertEqual(receipt["consecutive_verification_failures"], 1)
+        self.assertEqual(requested.count(self.feed_url), 1)
 
     def test_failed_feed_endpoint_fetch_clears_both_observations(self):
         self._configure_source("https://apply.workable.com", "/acme", "/acme/jobs.json")

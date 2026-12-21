@@ -473,7 +473,9 @@ class PublicCompanyClient:
             raise PublicFetchError("URL_NOT_ALLOWED")
         deadline = min(self._deadline, time.monotonic() + DEADLINE)
         current = url
-        seen = {str(httpx.URL(current))}
+        # URL fragments are not sent to the server, so they cannot distinguish
+        # redirect destinations for loop detection.
+        seen = {str(httpx.URL(current).copy_with(fragment=None))}
         history = []
         for redirects in range(MAX_REDIRECTS + 1):
             self._check()
@@ -511,13 +513,15 @@ class PublicCompanyClient:
             if not self.allowed(target):
                 self._record_blocked_redirect(current, location, target=target)
                 raise PublicFetchError("REDIRECT_BLOCKED")
-            target_identity = str(httpx.URL(target))
+            target_identity = str(httpx.URL(target).copy_with(fragment=None))
             if target_identity in seen:
                 self._record_blocked_redirect(current, location, target=target)
                 raise PublicFetchError("REDIRECT_LOOP")
             seen.add(target_identity)
             history.append(response)
-            current = target_identity
+            # Preserve the supplied target for request and policy diagnostics;
+            # use the normalized identity only for loop detection.
+            current = target
         raise PublicFetchError("REDIRECT_LIMIT")
 
     def close(self):

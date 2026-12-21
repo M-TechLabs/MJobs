@@ -1047,13 +1047,16 @@ def _valid_verify_ats_observation(value, operation, spec, source, *,
     )
 
 
-def _previous_verify_failure_count(connection, source_id):
-    """Read the last well-shaped Verify result's consecutive failure count."""
+def _previous_verify_failure_count(connection, source_id, spec):
+    """Read a failure streak only for the exact source configuration."""
     row = connection.execute(select(m.audit.c.payload).where(
         m.audit.c.entity_id == source_id,
         m.audit.c.action == 'COMPANY_SOURCE_VERIFIED').order_by(
             m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
-    if not isinstance(row, dict) or row.get('result') not in _VERIFY_RESULTS:
+    if (not isinstance(row, dict) or row.get('result') not in _VERIFY_RESULTS
+            or row.get('source_version') != spec['source_version']
+            or row.get('monitoring_revision') != spec['monitoring_revision']
+            or row.get('profile_id') != spec['profile_id']):
         return 0
     if row['result'] == 'ENDPOINT_AVAILABLE':
         return 0
@@ -1090,6 +1093,7 @@ def _read_verify_receipt(connection, operation, spec):
             or not set(payload) - keys <= {
                 'ats_observation', 'ats_endpoint_observation',
                 'ats_endpoint_redirected', 'consecutive_verification_failures',
+                'failure_reason',
             }
             or type(payload.get('version')) is not int
             or type(payload.get('monitoring_revision')) is not int
@@ -1101,6 +1105,11 @@ def _read_verify_receipt(connection, operation, spec):
             or (payload['result'] == 'ENDPOINT_AVAILABLE' and payload.get('error_code') is not None)
             or (payload['result'] != 'ENDPOINT_AVAILABLE'
                 and payload.get('error_code') not in _VERIFY_ERRORS)
+            or ('failure_reason' in payload and (
+                not isinstance(payload['failure_reason'], str)
+                or not payload['failure_reason'] or len(payload['failure_reason']) > 80
+                or not payload['failure_reason'].replace('_', '').isalnum()
+                or payload['result'] == 'ENDPOINT_AVAILABLE'))
             or ('ats_endpoint_redirected' in payload
                 and (type(payload['ats_endpoint_redirected']) is not bool
                      or payload['ats_endpoint_redirected'] is not True
@@ -1211,6 +1220,7 @@ def _verify_company_source(store, operation, check):
         ats_observation = None
         ats_endpoint_observation = None
         ats_endpoint_redirected = False
+        failure_reason = None
         try:
             with closing(PublicCompanyClient(source['career_url'], check=authorized,
                     total_timeout=_verify_fetch_timeout(), policy=policy,
@@ -1220,6 +1230,7 @@ def _verify_company_source(store, operation, check):
                 careers_valid = _url(str(careers.url), 'CAREER_URL') == source['career_url']
                 if not careers_valid:
                     outcome, code = 'ENDPOINT_UNAVAILABLE', 'ENDPOINT_UNAVAILABLE'
+                    failure_reason = 'MONITOR_CAREER_URL_CHANGED'
                 else:
                     detected = detect_ats(str(careers.url), careers.text,
                         redirect_chain=[str(response.url) for response in getattr(careers, 'history', ())])
@@ -1231,8 +1242,10 @@ def _verify_company_source(store, operation, check):
                     media_type = (careers.headers.get('content-type') or '').split(';', 1)[0].strip().casefold()
                     if feeds or detected.status != 'NO_MATCH' or source['endpoint'] != source['career_url']:
                         outcome, code = 'ENDPOINT_UNAVAILABLE', 'ENDPOINT_UNAVAILABLE'
+                        failure_reason = 'COMPANY_JOB_FEED_STRATEGY_INVALID'
                     elif media_type not in {'text/html', 'application/xhtml+xml'}:
                         outcome, code = 'ENDPOINT_UNAVAILABLE', 'ENDPOINT_UNAVAILABLE'
+                        failure_reason = 'COMPANY_STRUCTURED_HTML_INVALID'
                     else:
                         with store.engine.connect() as c:
                             company_name = c.execute(select(m.companies.c.name).where(
@@ -1244,6 +1257,7 @@ def _verify_company_source(store, operation, check):
                     if not any(_url(feed['url'], 'ENDPOINT') == source['endpoint']
                                and feed['strategy'] == source['collection_strategy'] for feed in feeds):
                         outcome, code = 'ENDPOINT_UNAVAILABLE', 'ENDPOINT_UNAVAILABLE'
+                        failure_reason = 'MONITOR_FEED_CHANGED'
                     else:
                         response = client.get(source['endpoint'])
                         # PublicCompanyClient constrains each redirect to the
@@ -1260,13 +1274,17 @@ def _verify_company_source(store, operation, check):
             raise
         except Exception as failure:
             code = getattr(failure, 'code', None)
+            if isinstance(code, str) and code.replace('_', '').isalnum() and len(code) <= 80:
+                failure_reason = code
+            else:
+                failure_reason = type(failure).__name__
             outcome, code = 'ENDPOINT_UNAVAILABLE', 'ENDPOINT_UNAVAILABLE'
         if available:
             consecutive_failures = 0
             code = None
         else:
             with store.engine.connect() as c:
-                previous_failures = _previous_verify_failure_count(c, source_id)
+                previous_failures = _previous_verify_failure_count(c, source_id, spec)
             consecutive_failures = min(previous_failures + 1, 2)
             if consecutive_failures >= 2:
                 outcome, code = 'ENDPOINT_CHANGED', 'MONITOR_FEED_CHANGED'
@@ -1284,6 +1302,8 @@ def _verify_company_source(store, operation, check):
             prior_operation_attempt_count=spec['prior_operation_attempt_count'],
             result=outcome, error_code=code,
             consecutive_verification_failures=consecutive_failures)
+        if not available and failure_reason:
+            payload['failure_reason'] = failure_reason
         if ats_endpoint_redirected:
             payload['ats_endpoint_redirected'] = True
         response = dict(source_id=source_id, operation_id=operation['id'],
