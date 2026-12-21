@@ -1,0 +1,93 @@
+name: Local runner integration benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      shard_mode:
+        description: Run the one-shard pilot or the two-runner benchmark
+        type: choice
+        options: [single, pair]
+        default: single
+        required: true
+
+permissions: {}
+
+jobs:
+  integration-shard:
+    if: >-
+      github.repository == 'M-TechLabs/MJobs' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == 1
+    runs-on:
+      group: mjobs-protected-main-shard-benchmark
+      labels: [self-hosted, linux, x64, mjobs-shard-benchmark]
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        index: ${{ fromJSON(inputs.shard_mode == 'pair' && '[1,2]' || '[1]') }}
+    timeout-minutes: 20
+    steps:
+      - name: Run the pinned integration shard against disposable fixtures
+        shell: bash
+        env:
+          BENCHMARK_SHARD: ${{ matrix.index }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REPOSITORY,,}" = 'm-techlabs/mjobs'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
+          test "$GITHUB_RUN_ATTEMPT" = '1'
+          test "$(id -u)" -ne 0
+          test ! -S /var/run/docker.sock
+          env -i HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin python3.12 -I - "$BENCHMARK_SHARD" <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          from datetime import datetime, timezone
+
+          import yaml
+
+          source = Path('/opt/mjobs-benchmark/source')
+          commit = 'cc318677f74fec734b4781d4670a5bfcbc51c2ea'
+          index = sys.argv[1]
+          expected_manifests = {
+              '1': '63ca765d5b50bab7299bbdff2f3f6e2803ae07f41d22a6231f81e9a1b6913eb2',
+              '2': '6d4f20fa6951dc841d954e61b12ce6adcd6ced6ba03eded6214981a1dc93b81c',
+          }
+          if index not in expected_manifests:
+              sys.exit('Unexpected benchmark shard')
+          expected_manifest = expected_manifests[index]
+          env = dict(os.environ, GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='safe.directory',
+                     GIT_CONFIG_VALUE_0=str(source), GIT_CONFIG_NOSYSTEM='1',
+                     GIT_CONFIG_GLOBAL='/dev/null', PYTHONDONTWRITEBYTECODE='1',
+                     PLAYWRIGHT_BROWSERS_PATH='/opt/mjobs-benchmark/chromium')
+          git = ['git', '-C', str(source)]
+          head = subprocess.check_output([*git, 'rev-parse', 'HEAD'], env=env, text=True).strip()
+          worktree = subprocess.check_output([*git, 'status', '--porcelain'], env=env, text=True)
+          if head != commit or worktree or not (source / 'apps/web/dist/index.html').is_file():
+              sys.exit('Pinned checkout or prebuilt SPA is missing or differs from the fixture')
+          workflow = yaml.load((source / '.github/workflows/integration.yml').read_text(),
+                               Loader=yaml.BaseLoader)
+          env.update(workflow['jobs']['shard']['env'], MJOBS_CI_POSTGRES_TEMPLATE='0')
+          psql = ['psql', '-h', '127.0.0.1', '-U', 'mjobs', '-d', 'mjobs_test', '-Atc', 'SELECT 1']
+          subprocess.run(psql, env=env, check=True, timeout=10, stdout=subprocess.DEVNULL)
+          wrong_password = subprocess.run(psql, env=dict(env, PGPASSWORD='wrong-fixture-password'),
+                                          timeout=10, capture_output=True)
+          if wrong_password.returncode == 0:
+              sys.exit('Disposable PostgreSQL accepted an incorrect password')
+          print(f'MJOBS_SHARD_START={datetime.now(timezone.utc).isoformat()}', flush=True)
+          subprocess.run([sys.executable, '-m', 'tools.ci.run_shard', '--suite', 'integration',
+                          '--index', index, '--count', '8', '--hosted'],
+                         cwd=source, env=env, check=True)
+          print(f'MJOBS_SHARD_FINISH={datetime.now(timezone.utc).isoformat()}', flush=True)
+          manifest = json.loads((source / f'outputs/ci/integration-{index}-collection.json').read_text())
+          digest = hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(',', ':'))
+                                  .encode()).hexdigest()
+          if digest != expected_manifest:
+              sys.exit('Shard manifest differs from the matched GitHub-hosted run')
+          print(f'MJOBS_SHARD_VERIFIED={commit} index={index} count=8 manifest_sha256={digest}', flush=True)
+          PY
