@@ -1,4 +1,4 @@
-"""Wait for existing independent main-branch gates before accepting a deployable image.
+"""Wait for exact-SHA checks that run on main before accepting a deployable image.
 
 A passing PR check does not count as a passing check on its merge commit.
 """
@@ -21,7 +21,6 @@ from urllib.request import Request, urlopen
 REPOSITORY = "M-TechLabs/MJobs"
 MAIN_GATES = (
     "CI / required",
-    "Integration / PostgreSQL and Redis",
     "Security / secret scan",
 )
 MAX_TRANSIENT_RETRIES = 3

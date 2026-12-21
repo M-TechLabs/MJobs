@@ -1,6 +1,7 @@
 """Read-only public workflow and curated-documentation checks."""
 from __future__ import annotations
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -19,6 +20,13 @@ DOCS = ['README.md', 'AGENTS.md', 'CODEX_START.md', 'CONTRIBUTING.md', 'SECURITY
         'docs/maintainers/PUBLIC_REPOSITORY_MODERNIZATION.md']
 PIN = re.compile(r'^[\w.-]+/[\w./-]+@[a-f0-9]{40}$')
 LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
+
+# Only the complete reviewed manual smoke workflow may use the pilot runner.
+# A workflow edit needs a fresh review, including a replacement of this pin.
+PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
+LOCAL_RUNNER_PILOT_FILE = 'local-runner-pilot.yml'
+LOCAL_RUNNER_PILOT_SHA256 = '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd'
+
 
 
 def check_markdown(root: Path, paths: list[str]) -> list[str]:
@@ -61,8 +69,14 @@ def _comment_only_review_errors(file_name: str, job_name: str, job: dict, writes
 
 def check_workflows(root: Path) -> list[str]:
     errors = []
-    for path in sorted((root / '.github/workflows').glob('*.yml')):
-        doc = yaml.load(path.read_text('utf-8'), Loader=yaml.BaseLoader)
+    workflow_dir = root / '.github/workflows'
+    for path in sorted((*workflow_dir.glob('*.yml'), *workflow_dir.glob('*.yaml'))):
+        source = path.read_text('utf-8')
+        pilot = path.name == LOCAL_RUNNER_PILOT_FILE
+        exact_pilot = pilot and hashlib.sha256(source.encode('utf-8')).hexdigest() == LOCAL_RUNNER_PILOT_SHA256
+        if pilot and not exact_pilot:
+            errors.append(f'{path.name}: local runner pilot differs from the reviewed workflow')
+        doc = yaml.load(source, Loader=yaml.BaseLoader)
         if not isinstance(doc, dict):
             errors.append(f'{path.name}: invalid YAML')
             continue
@@ -80,12 +94,11 @@ def check_workflows(root: Path) -> list[str]:
                 and str(concurrency.get('cancel-in-progress', '')).lower() == 'true'):
             errors.append(
                 f'{path.name}: ready_for_review must not cancel an in-progress PR validation run')
-        if doc.get('permissions') != {'contents': 'read'}:
+        if doc.get('permissions') != {'contents': 'read'} and not exact_pilot:
             errors.append(f'{path.name}: default token permissions must be contents: read')
         for name, job in doc.get('jobs', {}).items():
-            if 'uses' in job:
-                continue
-            if 'self-hosted' in str(job.get('runs-on', '')):
+            runner = job.get('runs-on')
+            if not exact_pilot and (not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
             if not str(job.get('timeout-minutes', '')).isdigit():
                 errors.append(f'{path.name}/{name}: explicit timeout required')
@@ -122,6 +135,10 @@ def _unconditional_failure_gate(item: object) -> bool:
 # pull-request/merge-queue scope (tools.ci.changed_scope) skips the heavy job, and a sibling
 # always-run aggregate job reports the stable required check name.
 SCOPE_JOB_CONDITION = "needs.changes.outputs.heavy == 'true'"
+FAST_SCOPE_JOB_CONDITION = ("(github.event_name != 'pull_request' && github.event_name != 'merge_group') || "
+                            "((github.event_name == 'pull_request' && github.event.pull_request.draft == false || "
+                            "github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')")
+HEAVY_SCOPE_JOB_CONDITION = FAST_SCOPE_JOB_CONDITION
 
 
 HEAVY_JOB_IDS = frozenset({'shard', 'full-stack'})
@@ -135,8 +152,10 @@ def _enforced_job(job: dict, job_id: str | None = None) -> bool:
         return True
     needs = job.get('needs')
     needs = [needs] if isinstance(needs, str) else needs
-    return (condition == SCOPE_JOB_CONDITION and job_id in HEAVY_JOB_IDS
-            and isinstance(needs, list) and 'changes' in needs)
+    scoped_needs = isinstance(needs, list) and 'changes' in needs
+    return ((condition == SCOPE_JOB_CONDITION and job_id in HEAVY_JOB_IDS and scoped_needs)
+            or (condition == HEAVY_SCOPE_JOB_CONDITION and job_id in HEAVY_JOB_IDS and scoped_needs)
+            or (condition == FAST_SCOPE_JOB_CONDITION and job_id in {'python', 'web'} and scoped_needs))
 
 
 def _has_custom_run_shell(item: dict) -> bool:
@@ -402,12 +421,52 @@ def check_acceptance_dashboard_gate(root: Path) -> list[str]:
     if len(dashboard_steps) != 1:
         return ['ci.yml: missing unique progress dashboard freshness command']
     dashboard_step = dashboard_steps[0]
-    if dashboard_step.get('if') is not None or python_job.get('if') is not None:
-        return ['ci.yml: progress dashboard freshness check must be unconditional']
+    if dashboard_step.get('if') is not None or ' '.join(str(python_job.get('if', '')).split()) != FAST_SCOPE_JOB_CONDITION:
+        return ['ci.yml: progress dashboard freshness check must run for every non-draft heavy PR and every main/queue run']
+    if 'changes' not in (python_job.get('needs') if isinstance(python_job.get('needs'), list)
+                         else [python_job.get('needs')]):
+        return ['ci.yml: Python scope skip requires the exact-head changes job']
     if any(step.get('continue-on-error') not in (None, False, 'false')
            for step in (python_job, dashboard_step)):
         return ['ci.yml: progress dashboard freshness failure must fail CI']
     return []
+
+
+def check_fast_skip_contract(root: Path) -> list[str]:
+    """Keep draft/docs-only skips scoped while the required check always reports."""
+    path = root / '.github/workflows/ci.yml'
+    try:
+        doc = yaml.load(path.read_text('utf-8'), Loader=yaml.BaseLoader)
+    except (OSError, yaml.YAMLError):
+        return ['ci.yml: cannot inspect fast skip contract']
+    jobs = doc.get('jobs', {}) if isinstance(doc, dict) else {}
+    errors = []
+    for name in ('python', 'web'):
+        job = jobs.get(name, {})
+        if ' '.join(str(job.get('if', '')).split()) != FAST_SCOPE_JOB_CONDITION:
+            errors.append(f'ci.yml: {name} may skip only draft or docs-only PR work')
+        needs = job.get('needs') if isinstance(job.get('needs'), list) else [job.get('needs')]
+        if 'changes' not in needs:
+            errors.append(f'ci.yml: {name} skip must depend on the exact-head changes job')
+    required = jobs.get('required', {})
+    expected_needs = {'changes', 'python', 'web', 'repository'}
+    needs = set(required.get('needs', [])) if isinstance(required.get('needs'), list) else {required.get('needs')}
+    if required.get('if') != 'always()' or needs != expected_needs:
+        errors.append('ci.yml: CI / required must always aggregate the exact fast job inventory')
+    required_steps = required.get('steps', []) if isinstance(required, dict) else []
+    required_script = '\n'.join(str(step.get('run', '')) for step in required_steps
+                                 if isinstance(step, dict))
+    if 'fast_gate_skip_allowed' not in required_script:
+        errors.append('ci.yml: required skip acceptance must use the tested fast gate contract')
+    checkout_index = next((index for index, step in enumerate(required_steps)
+                           if isinstance(step, dict)
+                           and str(step.get('uses', '')).startswith('actions/checkout@')), None)
+    import_index = next((index for index, step in enumerate(required_steps)
+                         if isinstance(step, dict)
+                         and 'from tools.ci.changed_scope import' in str(step.get('run', ''))), None)
+    if checkout_index is None or import_index is None or checkout_index >= import_index:
+        errors.append('ci.yml: required gate must checkout source before importing repository modules')
+    return errors
 
 
 def check_private_paths(root: Path) -> list[str]:
@@ -430,6 +489,7 @@ def main() -> int:
     ownership_current, ownership_message = check_index(root)
     errors = (check_markdown(root, DOCS) + check_workflows(root)
               + check_required_ci(root) + check_acceptance_dashboard_gate(root)
+              + check_fast_skip_contract(root)
               + check_private_paths(root)
               + ([] if ownership_current else [ownership_message]))
     for error in errors:

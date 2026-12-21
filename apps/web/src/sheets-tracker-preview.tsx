@@ -134,12 +134,12 @@ function messageForError(error: unknown): string {
     return 'Enable a saved tracker target before previewing or syncing.';
   }
   if (code === 'SHEETS_TRACKER_TRANSPORT_UNAVAILABLE') {
-    return 'No append-only Sheets transport is configured. Nothing was sent.';
+    return 'No append-only Sheets transport is configured; sync was not attempted.';
   }
   if (status === 404) return 'This profile or tracker target is not available.';
   if (status === 413) return 'The sheet snapshot is too large to preview.';
   if (status === 422) return 'Check the tracker target or snapshot values and try again.';
-  return 'The tracker request failed. Nothing was appended.';
+  return 'The tracker request failed. Check the sheet before retrying; the append outcome may be unknown.';
 }
 
 export type SheetsTrackerPreviewProps = {

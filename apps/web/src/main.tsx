@@ -1,16 +1,14 @@
-import {AIJobSourceEvidence,type AIJobEvidence,AIProviderAccess,type AIProviderAccessInfo,AIEvaluationFreshness,AICandidatePreview, AISearchProvenance, AIScoreDetails, type AISearchScope, type AIScoreEvidence, type AICandidate} from './ai-search-provenance';
+import {type AIJobEvidence, type AIProviderAccessInfo, type AISearchScope, type AIScoreEvidence, type AICandidate} from './ai-search-provenance';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import {initializeTheme, ResponsiveThemeControl} from './theme';
 import {safeExternalHref} from './safe-external-url';
 import { withRequestDeadline, api, eligible, requestWithDeadline, terminal } from './api';
-import {DurableAIEvaluation} from './durable-ai-evaluation';
-import { AIEvaluationUsageSummary, type AIEvaluationUsage } from './ai-cost-funnel';
-import { ProfileAIEvaluationUsage } from './profile-ai-usage';
+import { type AIEvaluationUsage } from './ai-cost-funnel';
+import { AISettingsScreen } from './ai-settings-screen';
 import {MockRunControls} from './mock-run-controls';
 import {ApplicationAutomationModePreference} from './application-automation-mode-preference';
 import {resumeMockAfterIntervention,resumeMockDryRun} from './mock-run-client';
-import {CredentialConnectionFeedback} from './credential-connection-feedback';
 import { GmailVerificationPanel } from './gmail-verification';
 import { updateReviewedFact } from './fact-review';
 import { CompanySources, type CompanySourceView } from './company-sources';
@@ -26,13 +24,14 @@ import { DiceSearchPreview } from './dice-search-preview';
 import { SearchHistoryPanel } from './search-history-panel';
 import { SavedSearchJobsEmptyState, type SearchReceiptLookup } from './saved-search-jobs-empty-state';
 import { DashboardOverview } from './dashboard-overview';
+import { ProfileLedger } from './profile-ledger';
 import { RecentlyViewedPanel } from './recently-viewed-panel';
 import { recentlyViewedClient } from './recently-viewed-client';
 import { SourceCandidateReviewPanel } from './source-candidate-review-panel';
 import { createSourceCandidateReviewClient, type SourceCandidateReview } from './source-candidate-review-client';
 import { discoveryActivity, type DiscoveryActivity } from './company-activity';
 import { addSelectedExtraction, cleanLines } from './profile-import';
-import { ResumeLibrary, type Resume, type Extraction } from './resume-library';
+import { type Resume, type Extraction } from './resume-library';
 import { SourceValueEvidence, type SourceValueResolution } from './source-value-evidence';
 import { SelectableCard } from './selectable-card';
 import { JobCard } from './job-card';
@@ -92,11 +91,13 @@ import { ApplicationCapabilityFilter, type ApplicationCapabilityFilterValue } fr
 import { ManualMockAuthentication } from './manual-mock-authentication';
 import { SensitiveAnswerPolicy, type SensitiveAnswerPolicyValue } from './sensitive-answer-policy';
 import { isValidSavedSearchScheduleWindow, savedSearchSchedulerPayload, SavedSearchSchedule, type SavedSearchScheduleValue, type SavedSearchSchedulerPayload } from './saved-search-schedule';
+import './saved-searches.css';
+import { SavedSearchQuickLedger, SavedSearchesManagerSection } from './saved-searches-panel';
 import { SearchProfileSuggestions, type SearchProfileTitleSuggestion } from './search-profile-suggestions';
 import { SearchProfileSeed, type SearchProfileSeedDraft } from './search-profile-seed';
 import { CampaignConfigurationEditor, campaignConfigurationDraft, type CampaignConfigurationDraft } from './campaign-configuration-editor';
 import { remoteResidenceLabel, type RemoteResidenceEvidence } from './remote-residence-evidence';
-import { TechnologySkillSeed, displayTechnologySkillPreferences } from './technology-skill-seed';
+import { TechnologySkillSeed } from './technology-skill-seed';
 import { enabledSourcesForSearch, sourceForSearchCollection, withSavedSearchCollectionScope } from './saved-search-collection';
 import { COLLECTION_SCOPE_ERROR, COLLECTION_STORAGE_ERROR, collectionDisabledBeforeAdmission,
   collectionOperationMatches, collectionStorageKey, isCollectionStorageKey, loadCollectionIntents,
@@ -129,8 +130,8 @@ import { createMatchFeedbackClient } from './match-feedback-client';
 import { CompanyPreferences } from './company-preferences';
 import { CompanySave, createCompanySaveClient } from './company-save';
 import { createCompanyPreferenceClient } from './company-preferences-client';
-import { CompanyDiscoveryPolicy, type CompanyDiscoveryPolicyValue } from './company-discovery-policy';
-import { ApplicationRoutePreference, type ApplicationRoutePreferenceValue } from './application-route-preference';
+import { type CompanyDiscoveryPolicyValue } from './company-discovery-policy';
+import { type ApplicationRoutePreferenceValue } from './application-route-preference';
 import { JobApplicationActions, type JobApplicationRouteMode } from './job-application-actions';
 import { FirstRunWizard, type FirstRunWizardStep } from './first-run-wizard';
 import {AutomationScreen, MainNavigation, firstRunNavigationTarget, navigationSurface, tabTitle, type AutomationQueueDepth, type Tab} from './navigation';
@@ -138,7 +139,6 @@ import {SourceAttributionAnalytics} from './source-attribution-analytics';
 import {ResumeOutcomeAnalytics} from './resume-outcome-analytics';
 import {CampaignAnalytics} from './campaign-analytics';
 import {
-  CareerFactRejection, CareerFactReviewReload,
   FACT_REVIEW_VERSION_MISMATCH_MESSAGE, assertProfileDraftUnchanged, factReviewMatchesProfileVersion,
   hasUnsavedProfileDraft, isFactReviewVersionConflict,
   profileDraftFingerprint,
@@ -156,9 +156,6 @@ import { createJobComparisonClient, JobComparisonClientError, requireJobsMembers
 import { ResumeWorkspaceConnected } from './resume-workspace-connected';
 import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';
 import { AtsResumeCompatibility } from './ats-resume-compatibility';
-import { SettingsTransfer } from './settings-transfer';
-import { DataExport } from './data-export';
-import { SheetsTrackerPreview } from './sheets-tracker-preview';
 import { SourceRelationshipGraph } from './source-relationship-graph';
 import { RetentionActivity } from './feature-connections';
 import { OperationNotifications } from './operation-notifications';
@@ -166,7 +163,6 @@ import { DesktopNotifications } from './desktop-notifications';
 import { OperationProgressConnected } from './operation-progress-connected';
 import { ApplicationRehearsal } from './application-rehearsal';
 import { ControlledApplicationDryRun } from './controlled-application-dry-run';
-import { ProfileRestore } from './profile-restore';
 import { PipelineWorkbench } from './pipeline-workbench';
 import { ApplicationHistory, applicationHistoryClient, loadApplicationHistorySummary, type ApplicationHistoryRow } from './application-history';
 import { EmailStatusReview } from './email-status-review';
@@ -2287,6 +2283,27 @@ function App() {
   function setAITaskModel(task:AITaskKey,value:string) {
     setAITaskSettings(current=>({...current,[task]:{...current[task],model:value||null}}));
   }
+  async function reloadAITaskSettings() {
+    if(!profileId)return;
+    const selected=profileId;
+    const sequence=editorSequence.current;
+    setAISettingsReadError(null);
+    setAISettingsLoading(true);
+    try {
+      const r=await api<{tasks:AITaskSettings;fallback_capabilities:AITaskFallbacks}>(`/profiles/${encodeURIComponent(selected)}/ai-task-settings`);
+      if(sequence===editorSequence.current&&selected===profileRef.current){
+        setAITaskSettings(r.tasks);
+        setAITaskFallbacks(r.fallback_capabilities);
+        setAISettingsProfileId(selected);
+      }
+    }catch(e){
+      if(sequence===editorSequence.current&&selected===profileRef.current){
+        setAISettingsReadError({profileId:selected,message:e instanceof Error?e.message:String(e)});
+      }
+    }finally{
+      if(sequence===editorSequence.current)setAISettingsLoading(false);
+    }
+  }
   async function saveAITaskSettings() {
     if(!profileId)throw new Error('Select an active profile before saving AI task settings.');
     if(aiSettingsLoading||aiSettingsProfileId!==profileId||profileRef.current!==profileId)
@@ -2501,7 +2518,7 @@ function App() {
           });
         }}
       />
-      {contentTab!=='Dashboard'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
+      {contentTab!=='Dashboard'&&contentTab!=='AI Settings'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
       {error&&<div role="alert" className="alert"><strong>Action needs attention</strong><p>{error}</p></div>}
       {notice&&<div role="status" className="notice">{notice}</div>}
       {profileId&&opsProfileId===profileId&&<OperationNotifications key={`activity:${profileId}`} profileId={profileId} enabled={notificationsEnabled} operations={ops} loadError={notificationReadError}/>}
@@ -2529,9 +2546,55 @@ function App() {
         {!profileId?<section className="panel"><h2>Learning and match insights</h2><p>Select a profile to view profile-scoped match evidence.</p></section>:<SkillGapHeatmap status={skillGapStatus} data={skillGapData} error={skillGapError} onRetry={()=>void loadSkillGapHeatmap(profileId)} learningPlanStatus={skillGapLearningPlan.status==='idle'?undefined:skillGapLearningPlan.status} learningPlan={skillGapLearningPlan.plan} onGenerateLearningPlan={learningPlanProfileVersion?()=>void skillGapLearningPlan.requestLearningPlan():undefined}/>}
       </>}
       {contentTab==='Analytics'&&<div id="analytics"><AnalyticsConnected key={`analytics:${profileId}`} profileId={profileId}/><SourceAttributionAnalytics profileId={profileId}/><ResumeOutcomeAnalytics profileId={profileId}/></div>}
-      {contentTab==='AI Settings'&&<section className="panel" aria-label="AI task settings"><div className="toolbar"><div><h2>AI task configuration</h2><p>Choose a provider and model independently for each task and profile.</p></div></div><p className="muted">All tasks start disabled. Ollama uses the configured loopback-only local service. Saving a selection does not make a model call. OpenAI job scoring uses this profile's saved key when available; preview the credential source before requesting evaluation.</p><section className="fact" aria-label="No-AI fallback modes"><h3>No-AI fallback modes</h3><p className="muted">These are the explicit behaviors when a task has no usable AI provider. Deterministic paths do not generate unsupported career claims; unavailable tasks stay unavailable.</p><ul>{aiTaskRows.map(({key,label})=>{const fallback=aiTaskFallbacks[key];return <li key={key} aria-label={`${label} no-AI behavior`}>{label}: {fallback?fallback.mode.replaceAll('_',' '):'Loading'}{fallback?` — ${fallback.description}`:''}</li>;})}</ul></section>{!profileId&&<p className="muted">Select a profile to view and save its AI settings.</p>}{aiSettingsLoading&&<p role="status">Loading AI task settings…</p>}{aiSettingsReadError?.profileId===profileId&&<p role="alert">{aiSettingsReadError.message}</p>}<div className="ai-task-settings">{aiTaskRows.map(({key,label})=><fieldset className="fact" key={key}><legend>{label}</legend><div className="two-col"><label>{label} provider<select aria-label={`${label} provider`} disabled={!!busy||!profileId||aiSettingsLoading||aiSettingsProfileId!==profileId} value={aiTaskSettings[key].provider} onChange={event=>setAITaskProvider(key,event.target.value as AIProviderChoice)}><option value="disabled">Disabled</option><option value="ollama">Ollama (local)</option>{(key==='job_scoring'||aiTaskSettings[key].provider==='openai')&&<option value="openai">OpenAI</option>}</select></label><label>{label} model<input aria-label={`${label} model`} maxLength={128} disabled={!!busy||!profileId||aiSettingsLoading||aiSettingsProfileId!==profileId||aiTaskSettings[key].provider==='disabled'} value={aiTaskSettings[key].model||''} onChange={event=>setAITaskModel(key,event.target.value)} placeholder={aiTaskSettings[key].provider==='openai'?'Enter the OpenAI model ID':'For example, llama3.2:3b'}/></label></div></fieldset>)}</div><button className="primary" type="button" disabled={!!busy||!profileId||aiSettingsLoading||aiSettingsProfileId!==profileId} onClick={()=>void action('Saving AI task settings',saveAITaskSettings)}>Save AI task settings</button></section>}
-      {contentTab==='AI Settings'&&<section className="panel" aria-label="Provider credentials"><div className="toolbar"><div><h2>Provider credentials</h2><p>Store optional OpenAI or Anthropic keys for this profile.</p></div></div><p className="muted">Credentials are encrypted in the database with the server-only key from the private project .env file. MJobs returns masked metadata only. Saving a key does not enable model inference. Test connection sends one bounded authentication GET to the provider after you click; it sends no prompt, job, or profile data.</p>{!profileId&&<p className="muted">Select a profile before managing provider credentials.</p>}{(['openai','anthropic'] as CredentialProvider[]).map(provider=>{const credential=providerCredentials.find(item=>item.provider===provider);const label=provider==='openai'?'OpenAI':'Anthropic';return <fieldset className="fact" key={provider}><legend>{label}</legend><p aria-live="polite">{credential?`Configured · ${credential.masked} · rotated ${credential.rotation_count} time${credential.rotation_count===1?'':'s'} · last check: ${credential.last_test_status==='NOT_TESTED'?'not tested':credential.last_test_status.toLowerCase()} (${stamp(credential.last_tested_at)})`:'No credential saved for this profile.'}</p>{providerCredentialFeedback[provider]&&<CredentialConnectionFeedback {...providerCredentialFeedback[provider]!}/>}<label>{credential?'Replace or rotate credential':'Provider credential'}<input aria-label={`${label} credential`} type="password" autoComplete="new-password" spellCheck={false} maxLength={16384} disabled={!!busy||!profileId} value={credentialDrafts[provider]} onChange={event=>setCredentialDrafts(current=>({...current,[provider]:event.target.value}))}/></label><div className="toolbar"><button className="primary" type="button" disabled={!!busy||!profileId||!credentialDrafts[provider]} onClick={()=>void action(`Saving ${label} credential`,()=>saveProviderCredential(provider))}>{credential?'Rotate credential':'Save credential'}</button><button type="button" disabled={!!busy||!profileId||!credential} onClick={()=>void action(`Testing ${label} credential`,()=>testProviderCredential(provider))}>Test connection</button><button type="button" disabled={!!busy||!profileId||!credential} onClick={()=>void action(`Deleting ${label} credential`,()=>deleteProviderCredential(provider))}>Delete credential</button></div></fieldset>;})}</section>}
-      {contentTab==='AI Settings'&&<section className="panel" aria-label="AI cost controls"><div className="toolbar"><div><h2>AI cost controls</h2><p>Bound the deterministic funnel before any model or document work.</p></div></div><p className="muted">Defaults scan up to 5,000 jobs, require a score of 75, cap AI candidates at 75 and cap reviewed-document candidates at 20. Lower the limits to fit your workflow. Preview uses the selected saved search and its scoring weights, or this profile’s stored scores when no search is selected. Saved filters, hidden jobs and blacklisted employers are respected for a selected search. Preview makes no model calls. Evaluation runs only after you request it, uses the saved job-scoring provider, and creates no documents.</p>{aiCostLoading&&<p role="status">Loading AI cost policy…</p>}<label>AI candidate search<select aria-label="AI candidate search" value={selectedSearchProfileId} disabled={!!busy||!profileId} onChange={event=>selectSearchProfile(event.currentTarget.value)}><option value="">All profile candidates</option>{searchProfiles.filter(search=>search.profile_id===profileId).map(search=><option key={search.id} value={search.id}>{search.name}</option>)}</select></label><div className="two-col"><label>Minimum deterministic score<input aria-label="Minimum deterministic score" type="number" min="0" max="100" step="1" disabled={!!busy||!profileId||aiCostLoading||!aiCostReady} value={aiCostPolicy.minimum_score} onChange={event=>setAICostValue('minimum_score',Number(event.target.value))}/></label><label>Maximum jobs scanned<input aria-label="Maximum jobs scanned" type="number" min="1" max="100000" step="1" disabled={!!busy||!profileId||aiCostLoading||!aiCostReady} value={aiCostPolicy.max_input_candidates} onChange={event=>setAICostValue('max_input_candidates',Number(event.target.value))}/></label><label>Maximum AI candidates<input aria-label="Maximum AI candidates" type="number" min="0" max="75" step="1" disabled={!!busy||!profileId||aiCostLoading||!aiCostReady} value={aiCostPolicy.max_ai_candidates} onChange={event=>setAICostValue('max_ai_candidates',Number(event.target.value))}/></label><label>Maximum document candidates<input aria-label="Maximum document candidates" type="number" min="0" max={Math.min(20,aiCostPolicy.max_ai_candidates)} step="1" disabled={!!busy||!profileId||aiCostLoading||!aiCostReady} value={aiCostPolicy.max_document_candidates} onChange={event=>setAICostValue('max_document_candidates',Number(event.target.value))}/></label></div><div className="toolbar"><button className="primary" type="button" disabled={!!busy||!profileId||aiCostLoading||!aiCostReady} onClick={()=>void action('Saving AI cost policy',saveAICostPolicy)}>Save AI cost policy</button><button type="button" disabled={!!busy||!profileId||aiCostLoading||!aiCostReady} onClick={()=>void action('Previewing AI work plan',previewAICostPlan)}>Preview AI work plan</button></div>{aiCostPlan&&<p aria-live="polite">{aiCostPlan.scanned_job_count} jobs scanned · {aiCostPlan.eligible_count} eligible · {aiCostPlan.ai_candidate_count} AI {aiCostPlan.ai_candidate_count===1?'candidate':'candidates'} · {aiCostPlan.document_candidate_count} reviewed-document candidates</p>}{aiCostPlan&&<AICandidatePreview providerAccess={aiCostPlan.provider_access} scope={aiCostPlan.search_scope} basis={aiCostPlan.scoring_basis} unscoredCount={aiCostPlan.unscored_job_count} candidates={aiCostPlan.candidates}/>}<DurableAIEvaluation key={`${profileId}:${selectedSearchProfileId}:${aiCostPlan?.fingerprint||''}`} profileId={profileId} searchProfileId={selectedSearchProfileId||undefined} previewFingerprint={aiCostPlan?.fingerprint} canEvaluate={!busy&&!!profileId&&!!aiCostPlan?.ai_candidate_count} onCompleted={()=>{setAIUsageRefresh(value=>value+1);const selected=profileId;void api<{runs:AICostEvaluationResult[]}>(`/profiles/${encodeURIComponent(selected)}/ai-cost-plan/evaluations`).then(result=>{if(profileRef.current===selected)setAICostHistory(result.runs.map(run=>({...run,document_candidate_ids:[],documents_created:0,deterministic_matches_unchanged:true})));}).catch(error=>{if(profileRef.current===selected)setError(String(error));});}}/><ProfileAIEvaluationUsage profileId={profileId} refreshToken={aiUsageRefresh}/><section aria-label="AI evaluation history">{!aiCostHistory.length?<p>No saved AI evaluations for this profile.</p>:aiCostHistory.map(run=><section aria-label="AI evaluation results" key={run.run_id}><h3>AI evaluations for review</h3><AISearchProvenance scope={run.search_scope} basis={run.scoring_basis}/><AIProviderAccess value={run.provider_access}/><p role="status">{run.evaluated_candidate_count} candidates evaluated. These advisory results do not change deterministic matches. {run.documents_created} documents created.</p><AIEvaluationUsageSummary usage={run.usage}/><p className="muted">Saved {stamp(run.created_at)} · profile version {run.profile_version.slice(0,12)} · {run.task_provider}/{run.task_model} · score threshold {run.policy.minimum_score}</p>{run.evaluations.map(item=><article className="fact ai-evaluation" key={item.job_id}><h4>{item.title} · {item.company}</h4><AIScoreDetails value={item.score_evidence}/><p><strong>{item.category}</strong> — {item.rationale}</p><AIJobSourceEvidence value={item.job_evidence}/><p className="muted">Deterministic score: {item.deterministic_score} · Job ID: {item.job_id}</p>{item.input_status!=='CURRENT'?<AIEvaluationFreshness status={item.input_status}/>:item.document_reviewed?<button type="button" disabled={!!busy||!profileId} onClick={()=>void action('Opening reviewed job',()=>openReviewedAIDocumentCandidate(run,item))}>Prepare reviewed documents</button>:<><label className="consent"><input aria-label="I reviewed this AI result and approve document preparation" type="checkbox" disabled={!!busy||!profileId||run.policy.max_document_candidates===0||run.evaluations.filter(candidate=>candidate.document_reviewed).length>=run.policy.max_document_candidates} checked={!!aiDocumentReviewConsent[aiReviewKey(run.run_id,item.job_id)]} onChange={event=>setAIDocumentReviewConsent(current=>({...current,[aiReviewKey(run.run_id,item.job_id)]:event.target.checked}))}/> I reviewed this AI result and approve document preparation</label><button type="button" disabled={!!busy||!profileId||!aiDocumentReviewConsent[aiReviewKey(run.run_id,item.job_id)]||run.policy.max_document_candidates===0||run.evaluations.filter(candidate=>candidate.document_reviewed).length>=run.policy.max_document_candidates} onClick={()=>void action('Confirming document review',()=>confirmAIDocumentReview(run,item))}>Confirm review and open job</button></>}</article>)}</section>)}</section><p className="muted">Provider calls can incur cost. Evaluation is an explicit action, follows the saved per-profile threshold and candidate limits, and creates no documents. Document preparation requires a separate review and confirm action; it uses the existing factual workflow and never submits an application.</p></section>}
+      {contentTab==='AI Settings'&&<AISettingsScreen
+        view={tab==='Settings'?'settings':'ai-settings'}
+        profileId={profileId}
+        profileName={activeProfileName}
+        busy={!!busy}
+        taskRows={aiTaskRows}
+        aiTaskSettings={aiTaskSettings}
+        aiTaskFallbacks={aiTaskFallbacks}
+        aiSettingsLoading={aiSettingsLoading}
+        aiSettingsProfileId={aiSettingsProfileId}
+        aiSettingsReadError={aiSettingsReadError}
+        providerCredentials={providerCredentials}
+        credentialDrafts={credentialDrafts}
+        providerCredentialFeedback={providerCredentialFeedback}
+        aiCostPolicy={aiCostPolicy}
+        aiCostLoading={aiCostLoading}
+        aiCostReady={aiCostReady}
+        aiCostPlan={aiCostPlan}
+        aiCostHistory={aiCostHistory}
+        aiUsageRefresh={aiUsageRefresh}
+        selectedSearchProfileId={selectedSearchProfileId}
+        searchProfiles={searchProfiles}
+        aiDocumentReviewConsent={aiDocumentReviewConsent}
+        stamp={stamp}
+        aiReviewKey={aiReviewKey}
+        onSetAITaskProvider={setAITaskProvider}
+        onSetAITaskModel={setAITaskModel}
+        onSaveAITaskSettings={()=>void action('Saving AI task settings',saveAITaskSettings)}
+        onRetryLoadAISettings={()=>void reloadAITaskSettings()}
+        onChangeCredentialDraft={(provider,value)=>setCredentialDrafts(current=>({...current,[provider]:value}))}
+        onSaveProviderCredential={provider=>void action(`Saving ${provider==='openai'?'OpenAI':'Anthropic'} credential`,()=>saveProviderCredential(provider))}
+        onTestProviderCredential={provider=>void action(`Testing ${provider==='openai'?'OpenAI':'Anthropic'} credential`,()=>testProviderCredential(provider))}
+        onDeleteProviderCredential={provider=>void action(`Deleting ${provider==='openai'?'OpenAI':'Anthropic'} credential`,()=>deleteProviderCredential(provider))}
+        onSelectSearchProfile={selectSearchProfile}
+        onSetAICostValue={setAICostValue}
+        onSaveAICostPolicy={()=>void action('Saving AI cost policy',saveAICostPolicy)}
+        onPreviewAICostPlan={()=>void action('Previewing AI work plan',previewAICostPlan)}
+        onEvaluationCompleted={()=>{
+          setAIUsageRefresh(value=>value+1);
+          const selected=profileId;
+          void api<{runs:AICostEvaluationResult[]}>(`/profiles/${encodeURIComponent(selected)}/ai-cost-plan/evaluations`)
+            .then(result=>{if(profileRef.current===selected)setAICostHistory(result.runs.map(run=>({...run,document_candidate_ids:[],documents_created:0,deterministic_matches_unchanged:true})));})
+            .catch(error=>{if(profileRef.current===selected)setError(String(error));});
+        }}
+        onToggleDocumentReviewConsent={(key,checked)=>setAIDocumentReviewConsent(current=>({...current,[key]:checked}))}
+        onConfirmDocumentReview={(run,item)=>void action('Confirming document review',()=>confirmAIDocumentReview(run,item))}
+        onOpenReviewedDocumentCandidate={(run,item)=>void action('Opening reviewed job',()=>openReviewedAIDocumentCandidate(run,item))}
+        onOpenProfile={()=>setTab('Profile')}
+      />}
       {contentTab==='Jobs'&&<>
         {profileId&&<DiceSearchPreview key={profileId} profileId={profileId}/>}
         {reopenedSearchReceipt&&<section className="panel" aria-label="Latest saved-search run">
@@ -2571,7 +2634,22 @@ function App() {
           onManageSources={()=>setTab('Sources')}
           onCollect={(search,source)=>collectSavedSearch(search,source.id)}
         />}
-        {profileId&&<div id="saved-searches" className="toolbar"><label>Saved search name<input aria-label="Saved search name" maxLength={200} value={savedJobSearchName} disabled={!!busy} onChange={event=>setSavedJobSearchName(event.target.value)} placeholder="Remote Python roles"/></label><button type="button" disabled={!!busy||!savedJobSearchName.trim()} onClick={()=>void saveCurrentJobFilters()}>Save current filters</button></div>}
+        {profileId&&<SavedSearchQuickLedger
+          profileId={profileId}
+          searchProfiles={searchProfiles}
+          selectedSearchProfileId={selectedSearchProfileId}
+          loading={searchProfilesLoadedFor!==profileId}
+          storageUnavailable={collectionState.unavailable}
+          savedJobSearchName={savedJobSearchName}
+          busy={!!busy}
+          onNameChange={setSavedJobSearchName}
+          onSaveCurrentFilters={()=>void saveCurrentJobFilters()}
+          onSelectSearch={id=>setSelectedSearchProfile(id)}
+          onToggleEnabled={search=>void action(search.enabled?'Pausing search':'Resuming search',async()=>{await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:search.id,profile_id:search.profile_id,name:search.name,enabled:!search.enabled})});})}
+          onEditSearch={search=>{const full=searchProfiles.find(item=>item.id===search.id);if(full)editSavedSearch(full);pendingNavigationAnchor.current='automation';setTab('Sources');}}
+          onDeleteSearch={search=>{const full=searchProfiles.find(item=>item.id===search.id);if(full)void deleteSavedSearch(full);}}
+          onManageInSources={()=>{pendingNavigationAnchor.current='automation';setTab('Sources');}}
+        />}
         <SearchProfileSuggestions profiles={searchProfiles.filter(search=>search.profile_id===profileId).map(({id,name})=>({id,name}))} selectedProfileId={selectedSearchProfileId} onSelectProfile={selectSearchProfile} suggestions={titleSuggestionsLoading?[]:titleSuggestions} onAddTitle={addSuggestedTitle} loading={titleSuggestionsLoading} error={titleSuggestionsError} onRetry={()=>setTitleSuggestionsRefresh(value=>value+1)}/>
         {profileId&&selectedSearchProfileId&&<><JobPrefilter
           key={JSON.stringify([profileId, selectedSearchProfileId])}
@@ -2777,35 +2855,43 @@ function App() {
           {!detail.attributes.fictional&&safeExternalHref(detail.application_url)&&(!detail.attributes.source_type||detail.postings?.some(p=>p.source!=='manual'||Boolean(p.raw?.submitted_fields?.application_url)))&&<><a className="button-link" href={safeExternalHref(detail.application_url)!} target="_blank" rel="noreferrer">Apply · open saved route ↗</a><p className="muted">Review and submit on the employer site yourself. MJobs does not submit applications.</p></>}
           <h3>Job description</h3><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{detail.description||'No description supplied.'}</pre><h3>Source evidence</h3>{detail.postings?.map(p=><div className="provenance" key={p.source+p.source_job_id}><code>{p.source}</code><p>{p.source==='manual'?'Captured':'Fetched'} {stamp(p.fetched_at)}</p>{safeExternalHref(p.source_url)&&(p.source!=='manual'||p.raw?.submitted_fields?.reference_url)&&<p>Job reference: <a href={safeExternalHref(p.source_url)!} target="_blank" rel="noreferrer">Open Original ↗</a></p>}{safeExternalHref(p.application_url)&&(p.source!=='manual'||p.raw?.submitted_fields?.application_url)&&<p>Application route: <a href={safeExternalHref(p.application_url)!} target="_blank" rel="noreferrer">Open saved application link ↗</a></p>}{p.raw?.submitted_fields?.source_details&&<details><summary>Other user-entered source fields</summary><pre>{JSON.stringify(p.raw.submitted_fields.source_details,null,2)}</pre></details>}{p.snapshots.map(s=><small key={s.sha256}>SHA256 {s.sha256}</small>)}</div>)}{profileId&&<JobDetailActivity key={`${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} applications={detail.application&&detail.application.profile_id===profileId&&detail.application.job_id===detail.id?[detail.application]:[]} refreshRevision={jobActivityRefreshRevision} client={jobDetailActivityClient} onOpenApplication={applicationId=>void showApp(applicationId).catch(error=>setError(String(error)))}/>}</>:<div className="empty"><h2>A closer look.</h2><p>Select an opportunity to see its description, source evidence, and match explanation.</p></div>}</section></div>
       </>}
-  {contentTab==='Profile'&&<form onSubmit={e=>{e.preventDefault();if(profileId&&editor.id!==profileId)return;void action('Saving profile',async()=>{const clean={id:editor.id,name:editor.name,email:editor.email,...(editor.version?{expected_version:editor.version}:{}),contact:{...editor.contact,phones:cleanLines(editor.contact?.phones||[])},preferences:{...editor.preferences,desired_roles:cleanLines(editor.preferences?.desired_roles||[]),avoid_terms:cleanLines(editor.preferences?.avoid_terms||[])},facts:editor.facts.filter(f=>f.text.trim()).map(({id,kind,text,source,confidence,verified,user_approved})=>({id,kind,text,source,confidence,verified,user_approved})),answers:editor.answers.filter(a=>a.text.trim()).map(({id,question,text,source,confidence,verified,user_approved})=>({id,...(question?.trim()?{question:question.trim()}:{}),text,source,confidence,verified,user_approved}))};const shouldRescore=needsMatchRefresh(clean);await api('/profiles',{method:'PUT',body:JSON.stringify(clean)});const saved=await api<Profile>('/profiles/'+encodeURIComponent(editor.id));const normalized={...saved,contact:saved.contact||{},preferences:saved.preferences||{},facts:(saved.facts||[]).map(f=>({...f,id:f.fact_id||f.id}))};++profileListSequence.current;setProfiles(current=>current.some(profile=>profile.id===normalized.id)?current.map(profile=>profile.id===normalized.id?normalized:profile):[...current,normalized]);setEditor(normalized);profileBaselineRef.current=normalized;setProfileId(editor.id);if(shouldRescore&&clean.facts.some(eligible)){try{await queue('/matches',{profile_id:editor.id,request_id:crypto.randomUUID()});}catch{setNotice('Profile saved. Reusable answers saved; match refresh is unavailable. Your saved data is intact.');return;}}setNotice('Profile saved. Reusable answers saved. Substantive edits require fresh approval.');});}}>
-        {!!profileId&&editor.id!==profileId&&<p role="status">Loading the selected profile before edits can be made.</p>}
-        <fieldset className="profile-editor-gate" disabled={!!profileId&&editor.id!==profileId}>
-        <section className="panel" data-first-run-anchor="create-profile"><h2>Contact details</h2><p className="muted">Name and email are required to save. Other fields are optional. Resume contact details are included only when you select that option.</p><div className="two-col"><label>Full name<input required maxLength={200} value={editor.name} onChange={e=>setEditor({...editor,name:e.target.value})}/></label><label>Email<input type="email" required maxLength={320} value={editor.email} onChange={e=>setEditor({...editor,email:e.target.value})}/></label></div><div className="two-col">{(['first_name','middle_name','last_name','preferred_name'] as const).map(key=><label key={key}>{key.replaceAll('_',' ')}<input value={editor.contact?.[key]||''} onChange={e=>setContact(key,e.target.value)}/></label>)}</div><label>Phone numbers (one per line)<textarea value={(editor.contact?.phones||[]).join('\n')} onChange={e=>setEditor({...editor,contact:{...editor.contact,phones:e.target.value.split('\n')}})}/></label><div className="two-col">{(['address_line1','address_line2','city','state','postal_code','country'] as const).map(key=><label key={key}>{key.replaceAll('_',' ')}<input value={editor.contact?.[key]||''} onChange={e=>setContact(key,e.target.value)}/></label>)}</div><div className="two-col">{(['linkedin','github','portfolio'] as const).map(key=><label key={key}>{key}<input type="url" value={editor.contact?.[key]||''} onChange={e=>setContact(key,e.target.value)}/></label>)}</div></section>
-        <section className="panel" data-first-run-anchor="configure-location"><h2>Preferences</h2><p className="muted">Stored preferences are ready for future matching controls; they are not automatic search filters yet.</p><label>Desired roles (one per line)<textarea value={(editor.preferences?.desired_roles||[]).join('\n')} onChange={e=>setPreference('desired_roles',e.target.value.split('\n'))}/></label><label>Avoid terms in generated career content (one per line)<textarea maxLength={6149} value={(editor.preferences?.avoid_terms||[]).join('\n')} onChange={e=>setPreference('avoid_terms',e.target.value.split('\n'))}/><span className="muted">Whole terms are blocked in resumes, cover letters, and reviewed answer exports. Maximum 50 terms, 120 characters each.</span></label><div className="two-col"><label>Employment types<select multiple value={editor.preferences?.employment_types||[]} onChange={e=>setPreference('employment_types',Array.from(e.target.selectedOptions,e=>e.value))}>{['FULL_TIME','PART_TIME','CONTRACT','CONSULTING','PER_DIEM','TEMPORARY','INTERNSHIP'].map(v=><option key={v}>{v}</option>)}</select></label><label>Work arrangements<select multiple value={editor.preferences?.work_arrangements||[]} onChange={e=>setPreference('work_arrangements',Array.from(e.target.selectedOptions,e=>e.value))}>{['REMOTE','HYBRID','ON_SITE'].map(v=><option key={v}>{v}</option>)}</select></label></div><div className="two-col"><label>Shifts<select multiple value={editor.preferences?.shifts||[]} onChange={e=>setPreference('shifts',Array.from(e.target.selectedOptions,e=>e.value))}>{['DAY','EVENING','NIGHT','FLEXIBLE'].map(v=><option key={v}>{v}</option>)}</select></label><label>Travel preference<input value={editor.preferences?.travel_preference||''} onChange={e=>setPreference('travel_preference',e.target.value)}/></label></div><div className="two-col"><label>Salary expectations<input value={editor.preferences?.salary_expectations||''} onChange={e=>setPreference('salary_expectations',e.target.value)}/></label><label>Career goals<textarea value={editor.preferences?.career_goals||''} onChange={e=>setPreference('career_goals',e.target.value)}/></label></div><div className="two-col"><label>Maximum commute miles<input type="number" min="0" value={editor.preferences?.max_commute_miles??''} onChange={e=>setPreference('max_commute_miles',e.target.value===''?null:Number(e.target.value))}/></label><label>Maximum commute minutes<input type="number" min="0" value={editor.preferences?.max_commute_minutes??''} onChange={e=>setPreference('max_commute_minutes',e.target.value===''?null:Number(e.target.value))}/></label></div></section>
-        <CompanyDiscoveryPolicy value={editor.preferences?.company_discovery||{}} onValueChange={policy=>setPreference('company_discovery',policy)} disabled={!!busy}/>
-        <div data-first-run-anchor="configure-application-preferences"><ApplicationRoutePreference value={editor.preferences?.application_route_preference} onValueChange={preference=>setPreference('application_route_preference',preference)} disabled={!!busy}/></div>
-        <section className="panel" aria-label="Local form preparation">
-          <label><input type="checkbox" checked={editor.preferences?.form_preparation_enabled ?? true}
-            disabled={!!busy} onChange={event=>setPreference('form_preparation_enabled',event.target.checked)}/>
-            Prepare local rehearsal automatically</label>
-        </section>
-        <SensitiveAnswerPolicy value={editor.preferences?.sensitive_answer_policies||{}} onValueChange={policies=>setPreference('sensitive_answer_policies',policies)} disabled={!!busy}/>
-        <section className="panel"><h2>Work authorization</h2><p>Optional, in your own words. These details do not approve application answers or authorize submission.</p><div className="two-col"><label>Work authorization details<input maxLength={300} value={editor.preferences?.work_authorization||''} onChange={e=>setPreference('work_authorization',e.target.value)}/></label><label>Sponsorship needs<select value={editor.preferences?.sponsorship_needs||'NOT_SPECIFIED'} onChange={e=>setPreference('sponsorship_needs',e.target.value)}><option value="NOT_SPECIFIED">Not specified</option><option value="REQUIRED">Sponsorship required</option><option value="NOT_REQUIRED">Sponsorship not required</option></select></label></div></section>
-        <section className="panel" data-first-run-anchor="review-extracted-facts"><div className="toolbar"><div><h2>Career facts</h2><p>New or edited facts stay pending until you approve them or explicitly reject an incorrect extraction.</p></div><button type="button" onClick={()=>setEditor({...editor,facts:[...editor.facts,newFact()]})}>Add fact</button></div><CareerFactReviewReload stale={factRejectionError===FACT_REVIEW_VERSION_MISMATCH_MESSAGE} hasUnsavedDraft={hasUnsavedProfileDraft(editor,profileBaselineRef.current)} disabled={!!busy} onReload={()=>{const discardDraft=hasUnsavedProfileDraft(editor,profileBaselineRef.current);void action(discardDraft?'Discarding draft and reloading facts':'Reloading saved facts',()=>reloadSavedFactReview(discardDraft));}}/>{factRejectionError&&factRejectionError!==FACT_REVIEW_VERSION_MISMATCH_MESSAGE&&<p role="alert">{factRejectionError}</p>}{editor.facts.map((fact,i)=><fieldset className="fact" key={fact.id}><legend>Fact {i+1} <span className="tag">{eligible(fact)?'Eligible':currentFactReview(fact)?.review_status==='REJECTED'?'Rejected':'Pending'}</span></legend><div className="two-col"><label>Type<select value={fact.kind} onChange={e=>editFact(i,{kind:e.target.value})}>{['skill','summary','experience','responsibility','education','certification','project','accomplishment','technology_experience'].map(k=><option key={k}>{k}</option>)}</select></label><label>Confidence (0–100)<input type="number" min={0} max={100} required value={fact.confidence} onChange={e=>editFact(i,{confidence:Number(e.target.value)})}/></label></div><label>Fact text<textarea maxLength={10000} value={fact.text} onChange={e=>editFact(i,{text:e.target.value})}/></label><label>Evidence / source<input maxLength={1000} value={fact.source} onChange={e=>editFact(i,{source:e.target.value})}/></label><div className="approvals"><label><input type="checkbox" checked={fact.verified} onChange={e=>editFact(i,{verified:e.target.checked})}/> I verified this fact</label><label><input type="checkbox" checked={fact.user_approved} onChange={e=>editFact(i,{user_approved:e.target.checked})}/> I approve its use in documents</label><button type="button" className="quiet" onClick={()=>setEditor({...editor,facts:editor.facts.filter((_,index)=>index!==i)})}>Remove</button></div><CareerFactRejection review={currentFactReview(fact)} pending={!fact.verified&&!fact.user_approved} disabled={!!busy} onReject={()=>void action("Rejecting incorrect fact",()=>rejectCareerFact(fact))}/></fieldset>)}<p className="muted">Only sourced, verified, approved facts with confidence of at least 80 are included.</p><button className="primary" disabled={!!busy}>Save profile</button></section>
-        <section className="panel"><div className="toolbar"><div><h2>Reusable application answers</h2><p>Matching methods only suggest saved answers. Any substantive edit resets approval.</p></div><button type="button" onClick={()=>setEditor({...editor,answers:[...editor.answers,newAnswer()]})}>Add answer</button></div>{editor.answers.map((answer,i)=><fieldset className="fact" key={answer.id}><legend>Answer {i+1} <span className="tag">{answer.verified&&answer.user_approved&&answer.confidence>=80&&answer.question?'Approved':'Pending'}</span></legend><label>Question this answer addresses<input maxLength={2000} value={answer.question||''} onChange={e=>editAnswer(i,{question:e.target.value})} placeholder="Exact employer question"/></label><label>Answer text<textarea maxLength={10000} value={answer.text} onChange={e=>editAnswer(i,{text:e.target.value})}/></label><div className="two-col"><label>Provenance<input maxLength={1000} value={answer.source} onChange={e=>editAnswer(i,{source:e.target.value})}/></label><label>Confidence (0–100)<input type="number" min={0} max={100} value={answer.confidence} onChange={e=>editAnswer(i,{confidence:Number(e.target.value)})}/></label></div><div className="approvals"><label><input type="checkbox" checked={answer.verified} onChange={e=>editAnswer(i,{verified:e.target.checked})}/> I reviewed and verified this answer</label><label><input type="checkbox" checked={answer.user_approved} onChange={e=>editAnswer(i,{user_approved:e.target.checked})}/> I approve exact reuse for this question</label><button type="button" className="quiet" onClick={()=>setEditor({...editor,answers:editor.answers.filter((_,index)=>index!==i)})}>Remove</button></div>{!answer.question&&<p className="muted">Legacy answer: retained for its original fictional test path, and unavailable for question matching until you provide its source question.</p>}</fieldset>)}<button className="primary" disabled={!!busy}>Save profile and answers</button></section>
-        <div data-first-run-anchor="upload-resume"><ResumeLibrary key={editor.id} profileId={editor.id} saved={profileId===editor.id&&profiles.some(p=>p.id===editor.id)} resumes={editor.id===profileId?resumes:[]} busy={!!busy} action={action} onStored={rows=>{setResumes(rows);setNotice('Resume stored locally. Use Extract and review to populate your profile.');}} onApply={addExtraction}/></div>
-        {operationMode==='FIXTURE'&&<section className="panel"><h2>Try the local demo</h2><p>Creates a separate fictional profile and two fictional jobs. It never overwrites your profile.</p><button type="button" disabled={!!busy} onClick={()=>void action('Loading fictional demo',demo)}>Load fictional demo</button></section>}
-        </fieldset>
-        {profileId===editor.id&&profiles.some(profile=>profile.id===editor.id)&&<SettingsTransfer profileId={profileId} busy={!!busy}
-          onExport={async()=>JSON.stringify(await api<Record<string,unknown>>(`/profiles/${encodeURIComponent(profileId)}/settings/export`),null,2)}
-          onImport={async(fileText)=>{
-            let payload:unknown;
-            try {payload=JSON.parse(fileText);} catch {return {ok:false,errorCode:'invalid_json'};}
-            const result=await api<{imported_count:number}>(`/profiles/${encodeURIComponent(profileId)}/settings/import`,{method:'POST',body:JSON.stringify(payload)});
-            await refresh(profileId);
-            return {ok:true,importedCount:result.imported_count};
-          }}/>}
-      </form>}
+  {contentTab==='Profile'&&<ProfileLedger
+    profileId={profileId}
+    profileSaved={profileId===editor.id&&profiles.some(profile=>profile.id===editor.id)}
+    editor={editor}
+    baseline={profileBaselineRef.current}
+    resumes={resumes}
+    busy={!!busy}
+    operationMode={operationMode}
+    factRejectionError={factRejectionError}
+    eligibleFact={eligible}
+    currentFactReview={currentFactReview}
+    onSubmit={e=>{e.preventDefault();if(profileId&&editor.id!==profileId)return;void action('Saving profile',async()=>{const clean={id:editor.id,name:editor.name,email:editor.email,...(editor.version?{expected_version:editor.version}:{}),contact:{...editor.contact,phones:cleanLines(editor.contact?.phones||[])},preferences:{...editor.preferences,desired_roles:cleanLines(editor.preferences?.desired_roles||[]),avoid_terms:cleanLines(editor.preferences?.avoid_terms||[])},facts:editor.facts.filter(f=>f.text.trim()).map(({id,kind,text,source,confidence,verified,user_approved})=>({id,kind,text,source,confidence,verified,user_approved})),answers:editor.answers.filter(a=>a.text.trim()).map(({id,question,text,source,confidence,verified,user_approved})=>({id,...(question?.trim()?{question:question.trim()}:{}),text,source,confidence,verified,user_approved}))};const shouldRescore=needsMatchRefresh(clean);await api('/profiles',{method:'PUT',body:JSON.stringify(clean)});const saved=await api<Profile>('/profiles/'+encodeURIComponent(editor.id));const normalized={...saved,contact:saved.contact||{},preferences:saved.preferences||{},facts:(saved.facts||[]).map(f=>({...f,id:f.fact_id||f.id}))};++profileListSequence.current;setProfiles(current=>current.some(profile=>profile.id===normalized.id)?current.map(profile=>profile.id===normalized.id?normalized:profile):[...current,normalized]);setEditor(normalized);profileBaselineRef.current=normalized;setProfileId(editor.id);if(shouldRescore&&clean.facts.some(eligible)){try{await queue('/matches',{profile_id:editor.id,request_id:crypto.randomUUID()});}catch{setNotice('Profile saved. Reusable answers saved; match refresh is unavailable. Your saved data is intact.');return;}}setNotice('Profile saved. Reusable answers saved. Substantive edits require fresh approval.');});}}
+    onEditorChange={setEditor}
+    onContactChange={setContact}
+    onPreferenceChange={setPreference}
+    onAddFact={()=>setEditor({...editor,facts:[...editor.facts,newFact()]})}
+    onEditFact={editFact}
+    onRemoveFact={index=>setEditor({...editor,facts:editor.facts.filter((_,i)=>i!==index)})}
+    onRejectFact={fact=>void action("Rejecting incorrect fact",()=>rejectCareerFact(fact))}
+    onReloadFactReview={discardDraft=>void action(discardDraft?'Discarding draft and reloading facts':'Reloading saved facts',()=>reloadSavedFactReview(discardDraft))}
+    onAddAnswer={()=>setEditor({...editor,answers:[...editor.answers,newAnswer()]})}
+    onEditAnswer={editAnswer}
+    onRemoveAnswer={index=>setEditor({...editor,answers:editor.answers.filter((_,i)=>i!==index)})}
+    action={action}
+    onResumesStored={rows=>{setResumes(rows);setNotice('Resume stored locally. Use Extract and review to populate your profile.');}}
+    onApplyExtraction={addExtraction}
+    onLoadDemo={()=>void action('Loading fictional demo',demo)}
+    onExportSettings={async()=>JSON.stringify(await api<Record<string,unknown>>(`/profiles/${encodeURIComponent(profileId)}/settings/export`),null,2)}
+    onImportSettings={async(fileText)=>{
+      let payload:unknown;
+      try {payload=JSON.parse(fileText);} catch {return {ok:false,errorCode:'invalid_json'};}
+      const result=await api<{imported_count:number}>(`/profiles/${encodeURIComponent(profileId)}/settings/import`,{method:'POST',body:JSON.stringify(payload)});
+      await refresh(profileId);
+      return {ok:true,importedCount:result.imported_count};
+    }}
+    onProfileRestored={id=>{setProfileId(id);void refresh(id).catch(e=>setError(String(e)));setNotice('Profile recovered. Review the imported facts before using them.');}}
+  />}
       {contentTab==='Documents'&&<section id="documents" aria-label="Documents screen">
         <h2>Resumes and cover letters</h2>
         <p>Review saved versions, download or compare them, upload edited files as new revisions, and archive documents you no longer want active.</p>
@@ -2823,9 +2909,6 @@ function App() {
             onArchive={document=>void setDocumentArchived(document,true)} onRestore={document=>void setDocumentArchived(document,false)}/>}
         </>}
       </section>}
-      {contentTab==='Profile'&&profileId&&editor.id===profileId&&<DataExport profileId={profileId} busy={!!busy}/>}
-      {contentTab==='Profile'&&profileId&&editor.id===profileId&&<SheetsTrackerPreview profileId={profileId} busy={!!busy}/>}
-      {contentTab==='Profile'&&<ProfileRestore profileId={profileId} onRestored={id=>{setProfileId(id);void refresh(id).catch(e=>setError(String(e)));setNotice('Profile recovered. Review the imported facts before using them.');}}/>}
       {contentTab==='Contacts'&&<>
         <ProfessionalContacts profileId={profileId}/>
         {profileId&&<ContactProposals profileId={profileId}/>}
@@ -2984,15 +3067,55 @@ function App() {
           <button disabled={!!busy||!profileId||!source.enabled} onClick={()=>void action('Collecting public jobs',async()=>{await queue('/sources/'+source.id+'/collect',request());setTab('Jobs');})}>Collect now</button>{' '}
           <button className="quiet" disabled={!!busy} onClick={()=>void action('Updating source',async()=>{await api('/sources',{method:'PUT',body:JSON.stringify({provider:source.provider,tenant:source.tenant,enabled:!source.enabled,poll_interval:source.poll_interval,concurrency:source.concurrency,request_timeout:source.request_timeout,rate_limit:source.rate_limit,jitter_seconds:source.jitter_seconds})});})}>{source.enabled?'Disable':'Enable'}</button>
         </section>)}
-        <section className="panel">
-          <div className="toolbar"><div><h2 id="automation" data-first-run-anchor="configure-desired-jobs">Scheduled search profiles</h2><p>Profiles are data-driven. The scheduler evaluates each enabled source independently and queues durable discovery work when it is due.</p></div><span className="tag">{searchProfiles.length} saved</span></div>
-          {collectionState.unavailable&&<p role="alert">{COLLECTION_STORAGE_ERROR}</p>}
-          {collectionState.intents.some(intent=>intent.profile_id!==profileId)&&<p role="status">Another profile has an unresolved collection. Select that profile to reconcile its original request before collecting again.</p>}
-          {collectionState.intents.filter(intent=>intent.profile_id===profileId).map(intent=><div role="status" aria-label="Unresolved saved-search collection" key={collectionStorageKey(intent)}>
-            <p>A collection for {searchProfiles.find(search=>search.id===intent.search_profile_id)?.name||'a saved search'} from {sources.find(source=>source.id===intent.source_id)?.name||'its saved source'} is unresolved. Reconcile its original request before starting another collection. Reconciliation only reads saved status.</p>
-            <button type="button" disabled={!!busy} onClick={()=>void runSavedSearchCollection(intent,false)}>Reconcile collection</button>
-          </div>)}
-          {!profileId?<p className="muted">Select or create a career profile before adding a scheduled search.</p>:<form onSubmit={e=>{e.preventDefault();void action(editingSearchId?'Updating search profile':'Saving search profile',async()=>{
+        <SavedSearchesManagerSection
+          profileId={profileId}
+          searchProfiles={searchProfiles}
+          loading={Boolean(profileId)&&searchProfilesLoadedFor!==profileId}
+          busy={!!busy}
+          editingSearchId={editingSearchId}
+          storageUnavailable={collectionState.unavailable}
+          storageErrorMessage={COLLECTION_STORAGE_ERROR}
+          otherProfileUnresolved={collectionState.intents.some(intent=>intent.profile_id!==profileId)}
+          unresolvedNotices={collectionState.intents.filter(intent=>intent.profile_id===profileId).map(intent=>({
+            key:collectionStorageKey(intent),
+            searchName:searchProfiles.find(search=>search.id===intent.search_profile_id)?.name||'a saved search',
+            sourceName:sources.find(source=>source.id===intent.source_id)?.name||'its saved source',
+            onReconcile:()=>void runSavedSearchCollection(intent,false),
+          }))}
+          searchScheduleDrafts={searchScheduleDrafts}
+          getSavedSchedule={search=>savedSearchScheduleValue(search.scheduler||search.criteria.scheduler)}
+          getCollectionState={search=>{
+            const collectionSources=enabledSourcesForSearch(search,sources);
+            const selectedCollectionSourceId=searchCollectionSourceIds[search.id]||'';
+            const collectionSource=sourceForSearchCollection(search,sources,profileId,selectedCollectionSourceId);
+            const collectionBackedOff=!!collectionSource&&sourceCollectionBackedOff(collectionSource);
+            const collectionUnavailableMessage=!search.enabled?'Resume this search to collect jobs with it.'
+              :search.profile_id!==profileId?'Select this search’s career profile before collecting.'
+              :!sources.some(source=>source.enabled)?'No enabled sources are enrolled. Enable an enrolled source in Sources, then try again.'
+              :!collectionSources.length?'No enabled source is allowed by this search. Enable one of its selected sources or edit the saved source selection.'
+              :collectionSources.length>1&&!collectionSource?'Choose an enabled source for this search.':'';
+            return {
+              collectionSources,
+              selectedCollectionSourceId,
+              collectionSource:collectionSource||null,
+              collectionBackedOff,
+              collectionUnavailableMessage,
+              canCollect:Boolean(profileId&&search.enabled&&search.profile_id===profileId&&collectionSource&&!collectionBackedOff&&!collectionState.unavailable&&collectionState.intents.length===0),
+            };
+          }}
+          onSelectCollectionSource={(searchId,sourceId)=>setSearchCollectionSourceIds(current=>({...current,[searchId]:sourceId}))}
+          onCollectSearch={(search,sourceId)=>{const full=searchProfiles.find(item=>item.id===search.id);if(full)void collectSavedSearch(full,sourceId);}}
+          onEditSearch={search=>{const full=searchProfiles.find(item=>item.id===search.id);if(full)editSavedSearch(full);}}
+          onToggleEnabled={search=>void action(search.enabled?'Pausing search':'Resuming search',async()=>{await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:search.id,profile_id:search.profile_id,name:search.name,enabled:!search.enabled})});})}
+          onDeleteSearch={search=>{const full=searchProfiles.find(item=>item.id===search.id);if(full)void deleteSavedSearch(full);}}
+          onScheduleDraftChange={updateSearchScheduleDraft}
+          onSaveSchedule={(search,schedule)=>void action('Saving saved-search schedule',async()=>{
+            const latestSchedule=searchScheduleDraftsRef.current[search.id]||schedule;
+            if(latestSchedule.window&&!isValidSavedSearchScheduleWindow(latestSchedule.window))throw new Error('Enter a valid time zone, complete local times, and different start and end times before saving.');
+            await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:search.id,profile_id:search.profile_id,name:search.name,scheduler:savedSearchSchedulerPayload(latestSchedule)})});
+          })}
+          onNewSearch={()=>{setEditingSearchId('');setCampaignOverride(null);setSearchName('');setSearchTitles('');setSearchOptionalSkills([]);setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setSearchSource('all');}}
+          editorSlot={!profileId?<p className="muted">Select or create a career profile before adding a scheduled search.</p>:<form className="saved-search-editor-form" onSubmit={e=>{e.preventDefault();void action(editingSearchId?'Updating search profile':'Saving search profile',async()=>{
             const selected=searchProfiles.find(search=>search.id===editingSearchId&&search.profile_id===profileId);
             const existingTitles=selected?.criteria.include_titles;
             const titles=existingTitles&&searchTitles===existingTitles.join('\n')
@@ -3013,9 +3136,11 @@ function App() {
             setCampaignOverride(null);
             setSearchName('');setSearchTitles('');setSearchOptionalSkills([]);setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setSearchSource('all');setEditingSearchId('');setNotice(selected?`Updated ${searchName}.`:'Search saved. Its schedule is off until you enable it on the saved search.');
           });}}>
-            <SearchProfileSeed disabled={!!busy} onApply={applySearchProfileSeed}/>
-            <TechnologySkillSeed values={searchOptionalSkills} disabled={!!busy} onChange={setSearchOptionalSkills}/>
-            <div className="two-col">
+            <details className="saved-search-disclosure" open>
+              <summary>Start with an example</summary>
+              <div className="saved-search-disclosure-body"><SearchProfileSeed disabled={!!busy} onApply={applySearchProfileSeed}/></div>
+            </details>
+            <div className="saved-search-editor-grid">
               <label>Search name<input required maxLength={200} value={searchName} onChange={e=>setSearchName(e.target.value)} placeholder="Remote IT / Infrastructure"/></label>
               <label>Source<select value={searchSource} onChange={e=>setSearchSource(e.target.value)}>{searchSource==='preserve'&&<option value="preserve">Keep selected sources</option>}<option value="all">All enabled sources</option>{sources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select></label>
               <label>Remote preference<select value={searchRemote} onChange={e=>setSearchRemote(e.target.value as 'ANY'|'REQUIRED'|'EXCLUDED')}><option value="ANY">Any</option><option value="REQUIRED">Remote required</option><option value="EXCLUDED">Exclude remote</option></select></label>
@@ -3023,51 +3148,27 @@ function App() {
             </div>
             <label>Include titles<textarea required={!editingSearchId} value={searchTitles} onChange={e=>setSearchTitles(e.target.value)} placeholder={"System Administrator\nInfrastructure Engineer\nNOC Engineer"}/></label>
             {canUseSearchResidenceState&&<label>Remote work must allow this US state<input aria-label="Remote work eligible state" value={searchRemoteResidenceState} maxLength={2} onChange={e=>setSearchRemoteResidenceState(e.target.value.toUpperCase())} placeholder="OK"/><span className="muted">Leave blank when eligibility is unknown.</span></label>}
-            <label>Allowed states<textarea aria-label="Allowed states" value={searchStates} onChange={e=>setSearchStates(e.target.value)} placeholder="OK\nTX"/></label>
-            <label>Allowed cities<textarea aria-label="Allowed cities" value={searchCities} onChange={e=>setSearchCities(e.target.value)} placeholder="Durant\nDenison\nSherman"/></label>
+            <div className="saved-search-editor-grid">
+              <label>Allowed states<textarea aria-label="Allowed states" value={searchStates} onChange={e=>setSearchStates(e.target.value)} placeholder={"OK\nTX"}/></label>
+              <label>Allowed cities<textarea aria-label="Allowed cities" value={searchCities} onChange={e=>setSearchCities(e.target.value)} placeholder={"Durant\nDenison\nSherman"}/></label>
+            </div>
             <fieldset><legend>Work arrangement</legend>{(['REMOTE','HYBRID','ONSITE'] as const).map(value=><label key={value}><input type="checkbox" checked={searchWorkArrangements.includes(value)} onChange={e=>setSearchWorkArrangements(current=>e.target.checked?[...current,value]:current.filter(item=>item!==value))}/>{value==='REMOTE'?'Remote':value==='HYBRID'?'Hybrid':'On-site'}</label>)}</fieldset>
-            {campaignConfiguration?<CampaignConfigurationEditor value={campaignConfiguration} disabled={!!busy} onChange={value=>setCampaignOverride({profileId,searchId:editingSearchId,value})}/>:<p role="status">The saved campaign configuration is unavailable. Reload it before updating this search.</p>}
-            <button disabled={!!busy||!campaignConfiguration}>{editingSearchId?'Update search':'Save search'}</button>{editingSearchId&&<button type="button" className="quiet" disabled={!!busy} onClick={()=>{setEditingSearchId('');setCampaignOverride(null);setSearchName('');setSearchTitles('');setSearchOptionalSkills([]);setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setSearchSource('all');}}>Cancel editing</button>}
-            {sources.length===0&&<p className="muted">No sources enrolled yet. Save this search now and add sources next; scheduled discovery stays off.</p>}
+            <details className="saved-search-disclosure" open>
+              <summary>Optional technology preferences{searchOptionalSkills.length>0?` (${searchOptionalSkills.length} selected)`:''}</summary>
+              <div className="saved-search-disclosure-body"><TechnologySkillSeed values={searchOptionalSkills} disabled={!!busy} onChange={setSearchOptionalSkills}/></div>
+            </details>
+            <details className="saved-search-disclosure" open>
+              <summary>Campaign configuration and limits</summary>
+              <div className="saved-search-disclosure-body">{campaignConfiguration?<CampaignConfigurationEditor value={campaignConfiguration} disabled={!!busy} onChange={value=>setCampaignOverride({profileId,searchId:editingSearchId,value})}/>:<p role="status">The saved campaign configuration is unavailable. Reload it before updating this search.</p>}</div>
+            </details>
+            <div className="saved-search-editor-actions">
+              <button type="submit" className="ui-button ui-button-primary" disabled={!!busy||!campaignConfiguration}>{editingSearchId?'Update search':'Save search'}</button>
+              {editingSearchId&&<button type="button" className="ui-button ui-button-quiet" disabled={!!busy} onClick={()=>{setEditingSearchId('');setCampaignOverride(null);setSearchName('');setSearchTitles('');setSearchOptionalSkills([]);setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setSearchSource('all');}}>Cancel editing</button>}
+              {sources.length===0&&<p className="muted">No sources enrolled yet. Save this search now and add sources next; scheduled discovery stays off.</p>}
+            </div>
           </form>}
-          {searchProfiles.map(search=>{
-            const viewOnly=isJobsFilterSnapshot(search);
-            const savedSchedule=savedSearchScheduleValue(search.scheduler||search.criteria.scheduler);
-            const schedule=searchScheduleDrafts[search.id]||savedSchedule;
-            const collectionSources=enabledSourcesForSearch(search,sources);
-            const selectedCollectionSourceId=searchCollectionSourceIds[search.id]||'';
-            const collectionSource=sourceForSearchCollection(search,sources,profileId,selectedCollectionSourceId);
-            const collectionBackedOff=!!collectionSource&&sourceCollectionBackedOff(collectionSource);
-            const collectionUnavailableMessage=!search.enabled?'Resume this search to collect jobs with it.'
-              :search.profile_id!==profileId?'Select this search’s career profile before collecting.'
-              :!sources.some(source=>source.enabled)?'No enabled sources are enrolled. Enable an enrolled source in Sources, then try again.'
-              :!collectionSources.length?'No enabled source is allowed by this search. Enable one of its selected sources or edit the saved source selection.'
-              :collectionSources.length>1&&!collectionSource?'Choose an enabled source for this search.':'';
-            return <div className="document" key={search.id}>
-            <div className="toolbar"><div><strong>{search.name}</strong><p>{search.criteria.include_titles.join(', ')||'Any title'} · remote {search.criteria.remote.toLowerCase()} · {search.criteria.employment_types.join(', ')||'any employment type'}</p></div><span className="tag">{viewOnly?'View only':search.enabled?'Search enabled':'Search paused'}</span></div>
-            {(search.criteria.remote_residence_state||search.criteria.cities?.length||search.criteria.states?.length)&&<p className="muted">{search.criteria.remote_residence_state?`Remote eligibility: ${search.criteria.remote_residence_state}`:''}{search.criteria.cities?.length?` · Cities: ${search.criteria.cities.join(', ')}`:''}{search.criteria.states?.length?` · States: ${search.criteria.states.join(', ')}`:''}</p>}
-            {(search.criteria.optional_skills?.length||0)>0&&<p className="muted">Optional technology preferences: {displayTechnologySkillPreferences(search.criteria.optional_skills).join(', ')}</p>}
-            {viewOnly?<p className="muted">Shows jobs already in this workspace.</p>:<>
-            <p className="muted">{search.source_ids.length?(search.source_ids.length+' selected source(s)'):'All enabled sources'} · updated {stamp(search.updated_at)}</p>
-            {collectionSources.length>1&&<label>Collection source for {search.name}<select aria-label={`Collection source for ${search.name}`} value={selectedCollectionSourceId} disabled={!!busy||!search.enabled||search.profile_id!==profileId} onChange={event=>{const sourceId=event.currentTarget.value;setSearchCollectionSourceIds(current=>({...current,[search.id]:sourceId}));}}><option value="">Choose a source</option>{collectionSources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select></label>}
-            {collectionUnavailableMessage&&<p className="muted" role="status">{collectionUnavailableMessage}</p>}
-            {collectionBackedOff&&<p role="status">This source is in backoff. Wait before collecting again.</p>}
-            <button type="button" disabled={!!busy||!profileId||!search.enabled||search.profile_id!==profileId||!collectionSource||collectionBackedOff||collectionState.unavailable||collectionState.intents.length>0} onClick={()=>{if(collectionSource)void collectSavedSearch(search,collectionSource.id);}}>{collectionSource?`Collect ${search.name} from ${collectionSource.name}`:'Collect for this search'}</button>
-            </>}
-            <button type="button" className="quiet" disabled={!!busy} onClick={()=>editSavedSearch(search)}>Edit search</button>
-            {!viewOnly&&<>
-            <button type="button" className="quiet" disabled={!!busy} onClick={()=>void action(search.enabled?'Pausing search':'Resuming search',async()=>{await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:search.id,profile_id:search.profile_id,name:search.name,enabled:!search.enabled})});})}>{search.enabled?'Pause search':'Resume search'}</button>
-            {search.profile_id===profileId&&<button type="button" className="quiet" aria-label={`Delete saved search ${search.name}`} disabled={!!busy} onClick={()=>void deleteSavedSearch(search)}>Delete search</button>}
-            <SavedSearchSchedule searchName={search.name} enabled={schedule.enabled} interval={schedule.interval} window={schedule.window} disabled={!!busy} onChange={next=>updateSearchScheduleDraft(search.id,savedSchedule,next)}/>
-            {searchScheduleDrafts[search.id]&&<button type="button" disabled={!!busy||!!schedule.window&&!isValidSavedSearchScheduleWindow(schedule.window)} onClick={()=>void action('Saving saved-search schedule',async()=>{
-              const latestSchedule=searchScheduleDraftsRef.current[search.id]||schedule;
-              if(latestSchedule.window&&!isValidSavedSearchScheduleWindow(latestSchedule.window))throw new Error('Enter a valid time zone, complete local times, and different start and end times before saving.');
-              await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:search.id,profile_id:search.profile_id,name:search.name,scheduler:savedSearchSchedulerPayload(latestSchedule)})});
-            })}>Save schedule</button>}
-            </>}
-          </div>})}
-          <CampaignAnalytics key={`campaigns:${profileId}`} profileId={profileId}/>
-        </section>
+          analyticsSlot={<CampaignAnalytics key={`campaigns:${profileId}`} profileId={profileId}/>}
+        />
         {operationMode==='FIXTURE'&&<section className="panel"><h2>Fictional local source</h2><p>Collect fictional jobs for your saved profile to test document preparation, dry-run, mock confirmation and tracking without contacting an employer.</p>{!activeSearchViewOnly&&<button type="button" disabled={!!busy||!profileId} onClick={()=>void action('Collecting local fixture jobs',collectLocalFixtureJobs)}>Collect local fixture jobs</button>}<p>The demo creates a separate fictional profile.</p><button disabled={!!busy} onClick={()=>void action('Loading fictional demo',demo)}>Load fictional demo</button></section>}
       </>}
       {contentTab==='Applications'&&<div className="applications-screen">
