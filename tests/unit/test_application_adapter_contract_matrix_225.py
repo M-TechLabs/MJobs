@@ -19,6 +19,7 @@ remains OFF.
 from __future__ import annotations
 
 import json
+import re
 from subprocess import Popen
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -408,15 +409,18 @@ def test_remaining_provider_fixture_journey_stays_review_only(provider):
     upload = getattr(adapter, "upload_mock_fixture_documents", None)
     poison = _ForbiddenFixtureInput()
     if provider in UPLOAD_REJECTIONS:
+        assert callable(upload), provider
         checked = []
-        with pytest.raises(ValueError, match=f"^{UPLOAD_REJECTIONS[provider]}$"):
-            upload(poison, poison, poison, check=lambda: checked.append("check"))
+        with pytest.raises(ValueError, match="^" + re.escape(UPLOAD_REJECTIONS[provider]) + "$"):
+            upload(poison, poison, poison,
+                   check=lambda: (checked.append("check") or True))
         assert checked == ["check"], provider
     else:
         assert upload is None, provider
 
     validate = getattr(adapter, "validate_page", None)
     if provider == "recruitee":
+        assert callable(validate), provider
         validation_page = _SyntheticFormPage(
             _contact_controls(), [{"validates": True, "valid": True}],
         )
@@ -425,6 +429,7 @@ def test_remaining_provider_fixture_journey_stays_review_only(provider):
             "status": "PASS", "reason": None,
         }
     elif provider == "workday":
+        assert callable(validate), provider
         assert validate(poison) == {
             "status": "UNKNOWN", "reason": "WORKDAY_DOM_INSPECTION_UNAVAILABLE",
         }
@@ -490,9 +495,10 @@ def test_seven_stage_contract_matrix_accounts_for_every_registered_adapter():
         assert report["status"] in {"ANALYZED", "REVIEW_REQUIRED", "UNKNOWN"}, (
             "question_handling", provider, report,
         )
-        assert all("value" not in field for field in report["fields"]), (
+        assert adapter.requires_human_review(report), (
             "question_handling", provider, report,
         )
+        _assert_value_free(report, provider)
         assert "SYNTHETIC_ANSWER" not in json.dumps(report, sort_keys=True)
 
         assert declared.get("mock_fixture_upload", False) is (
@@ -505,6 +511,21 @@ def test_seven_stage_contract_matrix_accounts_for_every_registered_adapter():
             assert adapter.validate_page(_ForbiddenFixtureInput()) == {
                 "status": "UNKNOWN", "reason": "WORKDAY_DOM_INSPECTION_UNAVAILABLE",
             }
+
+
+@pytest.mark.parametrize("provider", sorted(CANONICAL_ROUTES))
+@pytest.mark.parametrize("route_kind", ("lookalike_host", "http_scheme"))
+def test_navigation_route_normalization_rejects_lookalike_or_downgraded_url(
+    provider, route_kind,
+):
+    canonical = CANONICAL_ROUTES[provider]
+    if route_kind == "lookalike_host":
+        supplied_url = f"https://{provider}.lookalike.invalid/apply"
+    else:
+        supplied_url = canonical.replace("https://", "http://", 1)
+    assert normalize_route(
+        provider, {"provider": provider, "url": supplied_url},
+    ) is None, (provider, route_kind)
 
 
 class _ForbiddenFixtureInput:
