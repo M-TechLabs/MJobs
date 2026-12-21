@@ -65,6 +65,10 @@ class AIProvidersFactoryTests(unittest.TestCase):
 
     def test_factory_creates_all_supported_providers(self):
         self.assertIsInstance(create_provider("disabled"), DisabledAIProvider)
+        class ProviderName(str):
+            pass
+
+        self.assertIsInstance(create_provider(ProviderName("disabled")), DisabledAIProvider)
         self.assertIsInstance(create_provider("ollama"), OllamaProvider)
         self.assertIsInstance(create_provider("openai"), OpenAIProvider)
         self.assertIsInstance(create_provider("openai-compatible"), OpenAICompatibleProvider)
@@ -76,6 +80,13 @@ class AIProvidersFactoryTests(unittest.TestCase):
         with self.assertRaises(ValueError) as error:
             create_provider("unknown-ai-system")
         self.assertEqual(str(error.exception), "AI_PROVIDER_UNSUPPORTED")
+
+    def test_factory_rejects_malformed_provider_selection_safely(self):
+        for selection in (None, [], {}, object(), True, b"openai"):
+            with self.subTest(selection_type=type(selection).__name__):
+                with self.assertRaises(ValueError) as error:
+                    create_provider(selection)
+                self.assertEqual(str(error.exception), "AI_PROVIDER_UNSUPPORTED")
 
 
 class OpenAICompatibleProviderTests(unittest.TestCase):
