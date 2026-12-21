@@ -2,9 +2,9 @@
 
 ## Decision
 
-**This focused local test/evidence slice is PASS; issue #101 and MJ-REQ-100 remain OPEN/PARTIAL.** PR #1892 already integrated the reviewed generated-employer-context implementation. This follow-up test proves that one saved, reopened synthetic letter contains the company and position, job responsibilities, required skills, an approved relevant accomplishment, and reviewed source-grounded company context. It is not a full canonical acceptance promotion; the integration owner retains the issue and planning decision.
+**The local source-grounding guard and combined-letter evidence are verified; issue #101 and MJ-REQ-100 remain OPEN/PARTIAL.** PR #1892 integrated the reviewed generated-employer-context implementation. PR #1897 now includes a deterministic exact-source-quote guard for generated industry, summary and signal fields before persistence, plus the synthetic regression and earlier saved/reopened letter assertions. This is not a full canonical acceptance promotion; the integration owner retains the issue and planning decision.
 
-## Tested source and environment
+## Earlier combined-letter validation — source commit `61907c8335b91c46e23ae2d62e9adfb3299eaad3`
 
 - Current-main base before this scoped test: `e39331a111b43dd5dcf5d53ba44c9c5d1a62364e`.
 - Source commit: `61907c8335b91c46e23ae2d62e9adfb3299eaad3`.
@@ -12,7 +12,7 @@
 - Environment: Windows PowerShell, pinned `H:\DEV\MJobs\.venv`, Python 3.12.10, existing shared `apps/web/node_modules` through a local junction; no dependencies installed.
 - The worktree incorporates PR #1892 and its preview/fingerprint fixes. The old `dsh-101-coverletter` worktree and ref remain preserved.
 
-## Assertions added
+## Earlier combined-letter assertions
 
 - The integrated generated-context flow starts with context pending and excludes it from the letter until the user explicitly reviews and approves the current revision.
 - The saved and reopened letter contains the correct company and position, the posting responsibility and required skill, a verified/approved sourced accomplishment, and the AI-generated, source-grounded context with its source URL and identity/review labels.
@@ -27,7 +27,7 @@ A local synthetic regression now rejects an unsupported Antarctic fusion sentenc
 
 This closes the recorded local grounding defect using exact quote support, but it does not promote canonical acceptance: this PR remains draft and MJ-REQ-100 remains PARTIAL. Semantic entailment, deployment/provider execution, live employer validation, hosted checks and integration-owner acceptance remain unproven. Do not infer factual validation beyond the exact source support actually checked, source identity or user approval.
 
-## Executed validation
+## Earlier broad validation at source commit `61907c8335b91c46e23ae2d62e9adfb3299eaad3`
 
 Commands ran from this worktree. The Python and frontend commands used the existing pinned/shared dependencies.
 
@@ -52,10 +52,12 @@ Results: Python focused suite **109 passed, 1 skipped, 67 subtests passed**; fro
 - Live company pages, real provider credentials, installed deployment, hosted CI or independent review.
 - Real employer submissions; external submission remains OFF. Synthetic fixtures and local review-only flows were used.
 
-## Grounding guard follow-up — local working tree based on `11ef668706e015347ea8db47e6a1a4912350e3f2`
+## Grounding guard follow-up — implementation commit `0cb3d7224f0b8efb329ce0ee0dd676f085ec68ff`
 
-The exact-source follow-up run covered the refresh, mounted API, document flow, company-context integration, and cover-letter unit tests: **38 passed, 11 subtests passed**. Catalogue validation, progress validation, dashboard freshness, both planning JSON parses, and `git diff --check` passed. The code path is deterministic and no live provider or source was called. This work is local and unpushed under the current publication hold.
+The refresh, mounted API, document flow, company-context integration and cover-letter unit suites passed: **38 tests and 11 subtests**. An independent operator reproduced the three affected integration files with **24 passed and 11 subtests**. Catalogue validation, progress validation, dashboard freshness, both planning JSON parses, `git diff --check`, and commit provenance passed. Unsupported Antarctic fusion, mixed supported/unsupported output and missing evidence fail before revision persistence; supported exact source quotes pass. No live provider or employer source was called.
+
+The code commit `0cb3d7224f0b8efb329ce0ee0dd676f085ec68ff` is published on draft PR #1897 with `Refs #101`. CI / required, the disposable Compose gate and the automatic comment-only first pass passed on that code head. Its independent exact-head audit found the implementation and tests sound but held publication evidence/planning because those records still described the earlier pre-guard slice. This document and the PR queue/implementation records are reconciled in the local follow-up commit; that new head requires fresh hosted checks and a fresh independent exact-head audit. PR #1897 remains draft, #101 and MJ-REQ-100 remain OPEN/PARTIAL, and auto-merge is off.
 
 ## Planning and integration
 
-PR #1897 is a draft test/evidence-only slice with `Refs #101`; it does not close the issue or promote canonical acceptance. The canonical matrices, index and dashboard source are unchanged. Keep #101 and MJ-REQ-100 OPEN/PARTIAL pending integration-owner adjudication and required protected review.
+PR #1897 is a draft implementation/evidence slice with `Refs #101`; it does not close the issue or promote canonical acceptance. The canonical matrices and requirement index are unchanged. Keep #101 and MJ-REQ-100 OPEN/PARTIAL pending integration-owner adjudication and required protected review.
