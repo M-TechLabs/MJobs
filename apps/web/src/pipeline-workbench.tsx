@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api } from './api';
+import { Button, EmptyState, ErrorState, Field, PageHeader, SkeletonRows, StatusChip } from './ui/components';
 
 export const PIPELINE_STAGES = [
   'DISCOVERED','NEEDS_SCORING','NEEDS_REVIEW','READY_TO_PREPARE','PREPARING','PREPARED','TRACKING',
@@ -243,75 +244,149 @@ function selectedItems(items:PipelineWorkbenchItem[],filter:StageFilter):Pipelin
   return filter==='ALL'?items:items.filter(item=>item.stage===filter);
 }
 
+function matchGrade(score:number):{level:1|2|3;label:string;toneClass:string} {
+  if(score>=75)return {level:3,label:'Strong match',toneClass:'is-strong'};
+  if(score>=50)return {level:2,label:'Fair match',toneClass:'is-fair'};
+  return {level:1,label:'Weak match',toneClass:'is-weak'};
+}
+
 export function PipelineWorkbenchView({profileId,workbench,loading,error,notice,actionError,stageFilter='ALL',onStageFilter,
   onRetry,onPrepare,onOpenApplication,busyJobId,onRefreshScores,scoringBusy}:ViewProps) {
-  if(!profileId)return <section className="panel" aria-label="Pipeline workbench"><h2>Pipeline workbench</h2>
-    <p>Select a profile to view its pipeline readiness.</p></section>;
-  if(loading)return <section className="panel" aria-label="Pipeline workbench" aria-busy="true"><h2>Pipeline workbench</h2>
-    {notice&&<p className="notice" role="status">{notice}</p>}<p role="status">Loading pipeline readiness…</p></section>;
-  if(error)return <section className="panel" aria-label="Pipeline workbench"><h2>Pipeline workbench</h2>
-    <p role="alert">Pipeline readiness could not be loaded for this profile.</p><button type="button" onClick={onRetry}>Retry</button></section>;
-  if(!workbench)return <section className="panel" aria-label="Pipeline workbench"><h2>Pipeline workbench</h2>
-    <p role="alert">Pipeline readiness is unavailable.</p><button type="button" onClick={onRetry}>Retry</button></section>;
-  if(workbench.profile_id!==profileId)return <section className="panel" aria-label="Pipeline workbench">
-    <h2>Pipeline workbench</h2><p role="alert">This workbench does not match the selected profile. Reload before viewing.</p>
-    <button type="button" onClick={onRetry}>Reload pipeline</button></section>;
+  if(!profileId)return <section className="pipeline-workbench" aria-label="Pipeline workbench">
+    <PageHeader headingLevel={2} title="Pipeline workbench" description="Readiness and local preparation steps for each saved job."/>
+    <EmptyState title="Select a profile to view its pipeline" reason="Pipeline readiness is profile-specific and depends on approved facts, routes, and saved documents."/>
+  </section>;
+  if(loading)return <section className="pipeline-workbench" aria-label="Pipeline workbench" aria-busy="true">
+    <PageHeader headingLevel={2} title="Pipeline workbench" description="Loading readiness for the active profile."/>
+    {notice&&<p className="notice" role="status">{notice}</p>}
+    <p className="pipeline-sr-only" role="status">Loading pipeline readiness…</p>
+    <SkeletonRows count={4}/>
+  </section>;
+  if(error)return <section className="pipeline-workbench" aria-label="Pipeline workbench">
+    <PageHeader headingLevel={2} title="Pipeline workbench"/>
+    <ErrorState title="Pipeline readiness unavailable" problem="Pipeline readiness could not be loaded for this profile."
+      recovery="Retry the request. If the issue persists, confirm the local API service is running."
+      action={<Button variant="secondary" type="button" onClick={onRetry}>Retry</Button>}/>
+  </section>;
+  if(!workbench)return <section className="pipeline-workbench" aria-label="Pipeline workbench">
+    <PageHeader headingLevel={2} title="Pipeline workbench"/>
+    <ErrorState title="Pipeline readiness unavailable" problem="Pipeline readiness is unavailable."
+      recovery="Reload readiness for this profile to check saved jobs and blockers."
+      action={<Button variant="secondary" type="button" onClick={onRetry}>Retry</Button>}/>
+  </section>;
+  if(workbench.profile_id!==profileId)return <section className="pipeline-workbench" aria-label="Pipeline workbench">
+    <PageHeader headingLevel={2} title="Pipeline workbench"/>
+    <ErrorState title="Profile scope mismatch" problem="This workbench does not match the selected profile. Reload before viewing."
+      recovery="Reload the pipeline so readiness reflects only the active profile."
+      action={<Button variant="secondary" type="button" onClick={onRetry}>Reload pipeline</Button>}/>
+  </section>;
 
   const visible=selectedItems(workbench.items,stageFilter);
   const scoringActive=scoringBusy||['QUEUED','RUNNING'].includes(workbench.scoring_operation?.state||'');
+  const preparingActive=workbench.items.some(item=>item.stage==='PREPARING');
   const groups=stageFilter==='ALL'?PIPELINE_STAGES:[stageFilter];
-  return <section className="panel pipeline-workbench" aria-label="Pipeline workbench">
-    <div className="toolbar"><div><h2>Pipeline workbench</h2>
-      <p>{workbench.counts.total} jobs in this profile.
-        {workbench.counts.total>workbench.items.length
-          ? ` Showing ${workbench.items.length} of ${workbench.counts.total} jobs; readiness counts cover only displayed jobs.`
-          : ''} Readiness is profile-specific and may change when facts, routes, or documents change.</p></div>
-      <button type="button" onClick={onRetry}>Refresh readiness</button></div>
-    {onRefreshScores&&<div><button type="button" onClick={onRefreshScores}
-      disabled={scoringActive||!!busyJobId||workbench.items.some(item=>item.stage==='PREPARING')}>
-      Refresh all scores for this profile</button><p className="muted">Re-score known jobs using this profile. No new source collection or employer submission.</p></div>}
-    {workbench.scoring_operation&&<p role="status">{pipelineScoringNotice(workbench.scoring_operation.state)}</p>}
+  const populatedStages=PIPELINE_STAGES.filter(stage=>(workbench.counts.by_stage[stage]||0)>0);
+  const description=`${workbench.counts.total} jobs in this profile.${
+    workbench.counts.total>workbench.items.length
+      ? ` Showing ${workbench.items.length} of ${workbench.counts.total} jobs; readiness counts cover only displayed jobs.`
+      : ''
+  } Readiness is profile-specific and may change when facts, routes, or documents change.`;
+
+  return <section className="pipeline-workbench" aria-label="Pipeline workbench">
+    <PageHeader headingLevel={2} title="Pipeline workbench" description={description}
+      action={<div className="pipeline-header-actions">
+        {onRefreshScores&&<Button variant="quiet" size="small" type="button" onClick={onRefreshScores}
+          disabled={scoringActive||!!busyJobId||preparingActive}>Refresh all scores for this profile</Button>}
+        <Button variant="secondary" size="small" type="button" onClick={onRetry}>Refresh readiness</Button>
+      </div>}/>
+    {onRefreshScores&&<p className="pipeline-header-note">Re-score known jobs using this profile. No new source collection or employer submission.</p>}
+    {workbench.scoring_operation&&<p className="pipeline-status-line" role="status">{pipelineScoringNotice(workbench.scoring_operation.state)}</p>}
     {notice&&<p className="notice" role="status">{notice}</p>}
-    {actionError&&<p className="alert" role="alert">{actionError}</p>}
-    <label>Group by readiness
-      <select aria-label="Filter pipeline readiness stage" value={stageFilter} onChange={event=>onStageFilter?.(event.target.value as StageFilter)}>
-        <option value="ALL">All readiness groups</option>
-        {PIPELINE_STAGES.map(stage=><option key={stage} value={stage}>{STAGE_LABELS[stage]}</option>)}
-      </select>
-    </label>
-    <div className="pipeline-stage-counts" aria-label="Readiness counts" style={{display:'flex',flexWrap:'wrap',gap:8,margin:'14px 0'}}>
-      {PIPELINE_STAGES.filter(stage=>(workbench.counts.by_stage[stage]||0)>0).map(stage=><span className="tag" key={stage}>
-        {STAGE_LABELS[stage]}: {workbench.counts.by_stage[stage]}
-      </span>)}
+    {actionError&&<ErrorState title="Action could not be completed" problem={actionError}
+      recovery="Refresh readiness to review current blockers before retrying."/>}
+    <div className="pipeline-filter-bar">
+      <div className="pipeline-filter-select">
+        <Field id="pipeline-readiness-filter" label="Group by readiness">
+          <select aria-label="Group by readiness" value={stageFilter} onChange={event=>onStageFilter?.(event.target.value as StageFilter)}>
+            <option value="ALL">All readiness groups</option>
+            {PIPELINE_STAGES.map(stage=><option key={stage} value={stage}>{STAGE_LABELS[stage]}</option>)}
+          </select>
+        </Field>
+      </div>
+      {populatedStages.length>0&&<div className="pipeline-stage-counts" aria-label="Readiness counts">
+        {populatedStages.map(stage=>{
+          const count=workbench.counts.by_stage[stage]||0;
+          const active=stageFilter===stage;
+          return <span className={`pipeline-stage-count-item num${active?' is-active':''}`} key={stage}>
+            {STAGE_LABELS[stage]}: {count}
+          </span>;
+        })}
+      </div>}
     </div>
-    {!visible.length?<p className="empty">{workbench.items.length===0
-      ? 'No jobs are available in this profile’s pipeline yet.' : 'No jobs match this readiness group.'}</p>
+    {!visible.length?<EmptyState
+      title={workbench.items.length===0?'No jobs in this pipeline yet':'No jobs in this readiness group'}
+      reason={workbench.items.length===0
+        ? 'No jobs are available in this profile’s pipeline yet.'
+        : 'No jobs match this readiness group.'}
+      action={stageFilter!=='ALL'&&onStageFilter
+        ?<Button variant="secondary" size="small" type="button" onClick={()=>onStageFilter('ALL')}>Show all readiness groups</Button>
+        :undefined}/>
       : <div className="pipeline-stage-groups">{groups.map(stage=>{
         const rows=visible.filter(item=>item.stage===stage);
         if(!rows.length)return null;
-        return <section key={stage} className="pipeline-stage-group" aria-label={STAGE_LABELS[stage]} style={{margin:'18px 0'}}>
-          <h3>{STAGE_LABELS[stage]} <span className="tag">{workbench.counts.by_stage[stage]||rows.length}</span></h3>
-          <ul className="pipeline-workbench-items" style={{listStyle:'none',padding:0,display:'grid',gap:12}}>{rows.map(item=>{
+        return <section key={stage} className="ledger-section pipeline-stage-group" aria-label={STAGE_LABELS[stage]}>
+          <div className="ledger-section-heading pipeline-group-heading">
+            <h3>{STAGE_LABELS[stage]}</h3>
+            <span className="pipeline-stage-count num">{workbench.counts.by_stage[stage]||rows.length}</span>
+          </div>
+          <div className="pipeline-table-head" aria-hidden="true">
+            <span>Role &amp; company</span>
+            <span>Match</span>
+            <span>Next action</span>
+            <span className="pipeline-head-action">Action</span>
+          </div>
+          <ul className="pipeline-workbench-items">{rows.map(item=>{
             const busy=busyJobId===item.job_id;
-            return <li key={item.job_id} className="fact" style={{margin:0}}>
-              <div className="header-row"><div><h3 style={{marginTop:0}}>{item.title}</h3><p>{item.company}</p></div>
-                <span className="tag">{item.score===null?'Unknown score — not treated as zero':`Match score ${Math.round(item.score)}`}</span>
+            const roundedScore=item.score===null?null:Math.round(item.score);
+            const grade=roundedScore===null?null:matchGrade(roundedScore);
+            return <li key={item.job_id} className="fact pipeline-record-row">
+              <div className="pipeline-cell-role">
+                <h3>{item.title}</h3>
+                <p className="pipeline-company">{item.company}</p>
               </div>
-              <p><strong>Next action:</strong> {NEXT_ACTION_LABELS[item.next_action]}</p>
-              {item.blockers.length?<ul aria-label={`Readiness reasons for ${item.title}`}>{item.blockers.map((blocker,index)=><li key={`${blocker.code}-${index}`}>{blocker.message}</li>)}</ul>
-                : item.can_prepare?<p className="muted">Readiness checks passed for the current profile version.</p>
-                  : <p className="muted">No additional readiness reason was recorded.</p>}
-              <div className="pipeline-workbench-actions" style={{display:'flex',flexWrap:'wrap',gap:8,marginTop:12}}>
-                {item.can_prepare&&item.stage==='READY_TO_PREPARE'&&<button type="button" className="primary"
-                  disabled={busy||!!busyJobId||scoringActive} onClick={()=>onPrepare(item)}>{busy?'Queueing preparation…':'Prepare application documents'}</button>}
-                {item.application_id&&onOpenApplication&&<button type="button" onClick={()=>onOpenApplication(item.application_id!)}>
-                  Open existing application</button>}
+              <div className="pipeline-cell-match">
+                {grade!==null&&roundedScore!==null
+                  ?<div className={`pipeline-grade ${grade.toneClass}`}>
+                    <StatusChip variant="grade" gradeLevel={grade.level}>{grade.label}</StatusChip>
+                    <span className="pipeline-score-num num" aria-label={`Match score ${roundedScore}`}>Score {roundedScore}</span>
+                  </div>
+                  :<StatusChip variant="attribute">Unknown score — not treated as zero</StatusChip>}
+              </div>
+              <div className="pipeline-cell-action-detail">
+                <p className="pipeline-next-action"><span className="pipeline-sr-only">Next action: </span>{NEXT_ACTION_LABELS[item.next_action]}</p>
+                {item.blockers.length
+                  ?<ul className="pipeline-blockers" aria-label={`Readiness reasons for ${item.title}`}>
+                    {item.blockers.map((blocker,index)=><li key={`${blocker.code}-${index}`}>{blocker.message}</li>)}
+                  </ul>
+                  : item.can_prepare
+                    ?<p className="pipeline-reason">Readiness checks passed for the current profile version.</p>
+                    :<p className="pipeline-reason">No additional readiness reason was recorded.</p>}
+              </div>
+              <div className="pipeline-workbench-actions">
+                {item.can_prepare&&item.stage==='READY_TO_PREPARE'&&<Button variant="primary" size="small" type="button"
+                  loading={busy} disabled={busy||!!busyJobId||scoringActive} onClick={()=>onPrepare(item)}>
+                  {busy?'Queueing preparation…':'Prepare application documents'}
+                </Button>}
+                {item.application_id&&onOpenApplication&&<Button variant="secondary" size="small" type="button"
+                  onClick={()=>onOpenApplication(item.application_id!)}>
+                  Open existing application
+                </Button>}
               </div>
             </li>;
           })}</ul>
         </section>;
       })}</div>}
-    <p className="muted">Preparing documents only creates local application materials. Queue acceptance is not employer submission or confirmation.</p>
+    <p className="pipeline-disclaimer">Preparing documents only creates local application materials. Queue acceptance is not employer submission or confirmation.</p>
   </section>;
 }
 

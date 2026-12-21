@@ -16,6 +16,29 @@ def test_docs_only_skips_heavy_jobs_only_for_pr_and_queue():
     assert changed_scope.heavy_required('schedule', None)
 
 
+def test_fast_gate_skips_are_limited_to_draft_or_docs_only_python_web_jobs():
+    for draft, heavy, expected in ((True, True, True), (False, False, True),
+                                   (False, True, False)):
+        for job in ('python', 'web'):
+            assert changed_scope.fast_gate_skip_allowed(job, draft=draft, heavy=heavy) is expected
+        for job in ('changes', 'repository', 'required'):
+            assert not changed_scope.fast_gate_skip_allowed(job, draft=draft, heavy=heavy)
+
+
+def test_heavy_jobs_skip_drafts_and_docs_but_run_for_ready_code_and_code_queue_heads():
+    cases = (
+        ('pull_request', True, True, False),
+        ('pull_request', False, True, True),
+        ('pull_request', False, False, False),
+        ('merge_group', False, True, True),
+        ('merge_group', False, False, False),
+        ('push', False, False, True),
+    )
+    for event, draft, heavy, expected in cases:
+        assert changed_scope.heavy_job_should_run(event, draft=draft, heavy=heavy) is expected
+    assert not changed_scope.heavy_required('merge_group', ['docs/policy.md'])
+
+
 def test_scope_fails_safe():
     assert changed_scope.heavy_required('pull_request', None)
     assert changed_scope.heavy_required('pull_request', [])
@@ -42,10 +65,16 @@ def test_sibling_verdicts():
 
 
 def test_scope_condition_is_only_accepted_on_heavy_jobs():
-    from tools.ci.check_repository import SCOPE_JOB_CONDITION, _enforced_job
+    from tools.ci.check_repository import (FAST_SCOPE_JOB_CONDITION, HEAVY_SCOPE_JOB_CONDITION,
+                                           SCOPE_JOB_CONDITION, _enforced_job)
     job = {'if': SCOPE_JOB_CONDITION, 'needs': 'changes'}
     assert _enforced_job(job, 'shard') and _enforced_job(job, 'full-stack')
     assert not _enforced_job(job, 'python') and not _enforced_job(job)
+    assert _enforced_job({'if': FAST_SCOPE_JOB_CONDITION, 'needs': 'changes'}, 'python')
+    assert _enforced_job({'if': FAST_SCOPE_JOB_CONDITION, 'needs': 'changes'}, 'web')
+    assert not _enforced_job({'if': FAST_SCOPE_JOB_CONDITION, 'needs': 'changes'}, 'repository')
+    assert _enforced_job({'if': HEAVY_SCOPE_JOB_CONDITION, 'needs': 'changes'}, 'shard')
+    assert _enforced_job({'if': HEAVY_SCOPE_JOB_CONDITION, 'needs': ['changes']}, 'full-stack')
 
 
 def test_only_scope_condition_keeps_a_job_an_enforced_boundary():
@@ -118,10 +147,100 @@ def test_every_gating_workflow_runs_on_merge_group():
         assert 'merge_group' in docs[name]['on'], name
 
 
+def test_integration_runs_for_pr_queue_manual_and_nightly_only():
+    doc = dict(_workflows())["integration.yml"]
+    triggers = doc["on"]
+    assert {"pull_request", "merge_group", "workflow_dispatch", "schedule"} <= set(triggers)
+    assert "push" not in triggers
+    assert triggers["schedule"] == [{"cron": "17 3 * * *"}]
+    assert doc["jobs"]["required"]["name"] == "Integration / PostgreSQL and Redis"
+
+
+def test_verification_comment_workflow_is_pr_success_only_and_runner_skips_pushes():
+    doc = dict(_workflows())["verified-review.yml"]
+    trigger = doc["on"]["workflow_run"]
+    assert trigger["workflows"] == ["CI - fast"]
+    assert trigger["types"] == ["completed"]
+    condition = " ".join(doc["jobs"]["review"]["if"].split())
+    assert "github.event.workflow_run.conclusion == 'success'" in condition
+    assert "github.event.workflow_run.pull_requests[0].number != null" in condition
+    assert ".user.login" not in condition
+    assert ".head.repo.full_name" not in condition
+    assert 'pull_requests[0].number' in doc['concurrency']['group']
+    assert str(doc['concurrency']['cancel-in-progress']).lower() == 'false'
+
+
+def test_required_gate_checks_out_before_importing_repository_modules():
+    ci = dict(_workflows())['ci.yml']
+    steps = ci['jobs']['required']['steps']
+    checkout = next(index for index, step in enumerate(steps)
+                    if step.get('uses', '').startswith('actions/checkout@'))
+    importing = next(index for index, step in enumerate(steps)
+                     if 'from tools.ci.changed_scope import' in step.get('run', ''))
+    assert checkout < importing
+
+
+def test_deployment_and_release_exact_head_gates_remain_intact():
+    from tools.ci import release_gate
+    from tools.deploy.wait_for_checks import MAIN_GATES
+
+    assert MAIN_GATES == ('CI / required', 'Security / secret scan')
+    deploy = dict(_workflows())['mjobs-deployment-candidate.yml']
+    runs = '\n'.join(str(step.get('run', '')) for job in deploy['jobs'].values()
+                     for step in job.get('steps', []))
+    assert 'tools.deploy.wait_for_checks' in runs
+    assert 'CI / required' in MAIN_GATES and 'Security / secret scan' in MAIN_GATES
+    assert 'integration.yml' in release_gate.WORKFLOWS
+    source = (ROOT / 'tools/ci/release_gate.py').read_text('utf-8')
+    assert "run['head_sha'] == sha" in source
+    assert "run['event'] in {'push', 'workflow_dispatch', 'schedule'}" in source
+
+
 def test_cancel_in_progress_is_never_unconditional_for_push_or_queue_runs():
     for name, doc in _workflows():
         concurrency = doc.get('concurrency')
         if not isinstance(concurrency, dict):
             continue
         cancel = str(concurrency.get('cancel-in-progress', '')).strip()
-        assert cancel in {'false', "${{ github.event_name == 'pull_request' }}"}, (name, cancel)
+        if name == 'ci.yml':
+            assert cancel == "${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}"
+            group = concurrency['group']
+            assert "fast-pr-{0}" in group and "fast-{0}" in group
+        else:
+            assert cancel in {'false', "${{ github.event_name == 'pull_request' }}"}, (name, cancel)
+            if cancel == "${{ github.event_name == 'pull_request' }}":
+                group = str(concurrency.get('group', ''))
+                triggers = doc.get('on', {})
+                trigger_names = set(triggers) if isinstance(triggers, dict) else {triggers}
+                if 'pull_request' in trigger_names:
+                    assert 'github.event.pull_request.number' in group and 'github.ref' in group, (name, group)
+                else:
+                    assert name == 'mjobs-deployment-candidate.yml'
+
+
+def test_ci_and_sibling_workflows_rerun_on_ready_for_review():
+    docs = dict(_workflows())
+    for name in ('ci.yml', 'integration.yml', 'connected-acceptance.yml',
+                 'dependency-review.yml', 'secret-scan.yml'):
+        assert 'ready_for_review' in docs[name]['on']['pull_request']['types'], name
+    ci = docs['ci.yml']
+    assert ci['jobs']['required']['if'] == 'always()'
+    assert "github.event.pull_request.draft == false" in ci['jobs']['python']['if']
+    assert "needs.changes.outputs.heavy == 'true'" in ci['jobs']['web']['if']
+    assert 'github.event.pull_request.draft == false' in docs['integration.yml']['jobs']['shard']['if']
+    assert 'github.event.pull_request.draft == false' in docs['connected-acceptance.yml']['jobs']['full-stack']['if']
+    assert 'github.event.pull_request.draft == false' in docs['dependency-review.yml']['jobs']['review']['if']
+    assert 'github.event.pull_request.draft == false' in docs['secret-scan.yml']['jobs']['scan']['if']
+    integration_required = docs['integration.yml']['jobs']['required']
+    post_shard = [step for step in integration_required['steps']
+                  if step.get('uses', '').startswith(('actions/checkout@', 'actions/download-artifact@'))
+                  or step.get('name', '').startswith('Reconcile every exact integration')]
+    assert len(post_shard) == 3
+    assert all("env.DRAFT != 'true'" in step.get('if', '') for step in post_shard)
+
+
+def test_merge_group_uses_separate_non_cancelling_ci_group():
+    ci = dict(_workflows())['ci.yml']['concurrency']
+    assert 'github.event_name == \'pull_request\'' in ci['cancel-in-progress']
+    assert "format('fast-{0}', github.ref)" in ci['group']
+    assert "format('fast-pr-{0}', github.event.pull_request.number)" in ci['group']

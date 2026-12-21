@@ -231,7 +231,7 @@ describe('SheetsTrackerPreview', () => {
     await flush();
     const alert = ui.getByRole('alert').textContent || '';
     expect(alert).not.toContain('PRIVATE_GOOGLE_TOKEN_LEAK');
-    expect(alert).toContain('The tracker request failed. Nothing was appended.');
+    expect(alert).toContain('Check the sheet before retrying; the append outcome may be unknown.');
     expect(client.executeSync).not.toHaveBeenCalled();
   });
 

@@ -72,7 +72,8 @@ class USAJOBSSourceEnrollmentBrowserTests(unittest.TestCase):
                     with page.expect_response(lambda response:
                             urlsplit(response.url).path == "/sources"
                             and response.request.method == "PUT") as saved:
-                        page.get_by_role("button", name="Add source", exact=True).click()
+                        page.locator("#add-source").get_by_role(
+                            "button", name="Add source", exact=True).click()
                     self.assertEqual(saved.value.status, 200)
 
                     sources = page.request.get(origin + "/sources").json()["sources"]
@@ -92,11 +93,12 @@ class USAJOBSSourceEnrollmentBrowserTests(unittest.TestCase):
                     # Source credit remains visible after the form resets/reloads.
                     page.reload(wait_until="domcontentloaded")
                     page.get_by_role("button", name="Sources", exact=True).click()
+                    panel = page.locator("section.panel").filter(
+                        has=page.get_by_role("heading", name=source["name"], exact=True))
+                    panel.get_by_text("Cadence and capabilities", exact=True).click()
                     credit = page.get_by_role("link", name="USAJOBS federal announcements", exact=True).first
                     expect(credit).to_be_visible()
                     expect(credit).to_have_attribute("href", "https://www.usajobs.gov/")
-                    panel = page.locator("section.panel").filter(
-                        has=page.get_by_role("heading", name=source["name"], exact=True))
                     expect(panel).to_contain_text("up to 25 announcements from a seven-day opening window")
                     expect(panel).to_contain_text("Coverage is incomplete")
                     expect(panel).to_contain_text("Telework eligibility does not establish fully remote work")

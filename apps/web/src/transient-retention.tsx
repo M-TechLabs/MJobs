@@ -1,4 +1,6 @@
 import React from 'react';
+import { Icon } from './icons';
+import { Button, SkeletonRows } from './ui/components';
 
 export const MANAGED_RETENTION_CATEGORIES = [
   { id: 'debug_screenshots', label: 'Debug screenshots' },
@@ -184,16 +186,28 @@ export function TransientRetention({ status, snapshot, cleanup, onRefresh }: Tra
   const canApplyCleanup = status === 'ready' && snapshot !== undefined && validCleanup(cleanup, snapshot);
 
   return (
-    <section className="panel" aria-labelledby="transient-retention-title" aria-busy={status === 'loading'}>
-      <h2 id="transient-retention-title">Transient data retention</h2>
-      <p>Only these managed transient artifacts are eligible for cleanup. Application history and submitted application records are never included.</p>
-      {status === 'loading' ? <p role="status">Loading retention status and cleanup preview…</p> : null}
+    <section className="activity-section" aria-labelledby="transient-retention-title" aria-busy={status === 'loading'}>
+      <div className="activity-section-head">
+        <div>
+          <h2 id="transient-retention-title">Transient data retention</h2>
+          <p>Only these managed transient artifacts are eligible for cleanup. Application history and submitted application records are never included.</p>
+        </div>
+        {snapshot && status === 'ready' && onRefresh ? (
+          <div className="activity-section-action">
+            <Button type="button" variant="quiet" size="small" onClick={onRefresh}>Refresh status and preview</Button>
+          </div>
+        ) : null}
+      </div>
+      {status === 'loading' ? <div><SkeletonRows count={2} /><p role="status">Loading retention status and cleanup preview…</p></div> : null}
       {status === 'error' || (status === 'ready' && !snapshot) ? (
-        <div className="alert" role="alert">Retention status and preview could not be loaded.</div>
+        <div className="activity-retention-error-wrap">
+          <div className="error-state" role="alert"><Icon name="warning" size={20} /><p>Retention status and preview could not be loaded.</p></div>
+          {onRefresh ? <button type="button" className="ui-button ui-button-quiet ui-button-small" onClick={onRefresh}>Retry status load</button> : null}
+        </div>
       ) : null}
       {snapshot && status === 'ready' ? (
         <>
-          <div className="table-scroll">
+          <div className="table-scroll activity-table-wrap">
             <table>
               <caption>Managed artifact retention policy and current cleanup preview</caption>
               <thead>
@@ -221,51 +235,49 @@ export function TransientRetention({ status, snapshot, cleanup, onRefresh }: Tra
               </tbody>
             </table>
           </div>
-          <div role="group" aria-labelledby="retention-cleanup-control-title">
-            <h3 id="retention-cleanup-control-title">Cleanup permission</h3>
-            <p role="status">Cleanup permission: {cleanupPermissionLabel(snapshot.cleanupControl)}</p>
-            {isRetentionCleanupControl(snapshot.cleanupControl)
-              ? snapshot.cleanupControl.source === 'PERSISTED_POLICY'
-                ? snapshot.cleanupControl.policyRevision === 0
-                  ? <p>No reviewed cleanup policy is available.</p>
-                  : <p>Saved policy revision: {snapshot.cleanupControl.policyRevision}</p>
-                : <p>No saved policy revision was used; this status comes from server configuration.</p>
-              : <p>This snapshot does not report whether cleanup is allowed. Configured rules alone do not enable deletion.</p>}
-            {snapshot.cleanupControl?.state === 'REVIEW_REQUIRED' ? <p>Review the current retention settings and save consent before cleanup can be allowed.</p> : null}
-            <p>This preview does not delete files. Cleanup permission does not confirm that scheduled cleanup is running.</p>
+          <div className="activity-retention-meta">
+            <div role="group" aria-labelledby="retention-cleanup-control-title">
+              <h3 id="retention-cleanup-control-title">Cleanup permission</h3>
+              <p role="status">Cleanup permission: {cleanupPermissionLabel(snapshot.cleanupControl)}</p>
+              {isRetentionCleanupControl(snapshot.cleanupControl)
+                ? snapshot.cleanupControl.source === 'PERSISTED_POLICY'
+                  ? snapshot.cleanupControl.policyRevision === 0
+                    ? <p>No reviewed cleanup policy is available.</p>
+                    : <p>Saved policy revision: {snapshot.cleanupControl.policyRevision}</p>
+                  : <p>No saved policy revision was used; this status comes from server configuration.</p>
+                : <p>This snapshot does not report whether cleanup is allowed. Configured rules alone do not enable deletion.</p>}
+              {snapshot.cleanupControl?.state === 'REVIEW_REQUIRED' ? <p>Review the current retention settings and save consent before cleanup can be allowed.</p> : null}
+              <p>This preview does not delete files. Cleanup permission does not confirm that scheduled cleanup is running.</p>
+            </div>
+            <div role="group" aria-labelledby="retention-last-sweep-title">
+              <h3 id="retention-last-sweep-title">Last recorded sweep</h3>
+              <p>Last sweep: {sweepLabel(snapshot.lastSweep.status)}</p>
+              {snapshot.lastSweep.completedAt ? <p>Completed: {safeTimestamp(snapshot.lastSweep.completedAt)}</p> : null}
+              {snapshot.lastSweep.status === 'SUCCEEDED' ? (
+                <p>{countLabel(safeCount(snapshot.lastSweep.removedCount), 'item')} · {formatBytes(snapshot.lastSweep.removedBytes)} removed</p>
+              ) : null}
+              {snapshot.lastSweep.status === 'FAILED' ? (
+                <p className="error-text" role="alert">The last cleanup reported a failure. Refresh the status before applying cleanup.</p>
+              ) : null}
+              {snapshot.lastSweep.status === 'RUNNING' ? <p role="status">A retention sweep is in progress.</p> : null}
+            </div>
           </div>
-          {snapshot.previewStatus === 'BLOCKED' ? <p role="alert">Preview blocked. Candidate counts are unavailable; no successful scan is recorded.</p>
-            : snapshot.previewStatus === 'PARTIAL' ? <p role="alert">Preview incomplete. Shown counts are partial observations; unreported categories remain unavailable.</p>
-            : snapshot.previewStatus === 'OK' ? <p>Preview completed for the configured rules. Listed candidates have not been deleted by this preview.</p>
-            : <p role="status">Preview status: Unknown. These displayed counts do not prove a complete scan.</p>}
-          <div role="group" aria-labelledby="retention-last-sweep-title">
-            <h3 id="retention-last-sweep-title">Last recorded sweep</h3>
-            <p>Last sweep: {sweepLabel(snapshot.lastSweep.status)}</p>
-            {snapshot.lastSweep.completedAt ? <p>Completed: {safeTimestamp(snapshot.lastSweep.completedAt)}</p> : null}
-            {snapshot.lastSweep.status === 'SUCCEEDED' ? (
-              <p>{countLabel(safeCount(snapshot.lastSweep.removedCount), 'item')} · {formatBytes(snapshot.lastSweep.removedBytes)} removed</p>
-            ) : null}
-            {snapshot.lastSweep.status === 'FAILED' ? (
-              <div className="alert" role="alert">The last cleanup reported a failure. Refresh the status before applying cleanup.</div>
-            ) : null}
-            {snapshot.lastSweep.status === 'RUNNING' ? <p role="status">A retention sweep is in progress.</p> : null}
-          </div>
+          {snapshot.previewStatus === 'BLOCKED' ? <p role="alert" className="error-text">Preview blocked. Candidate counts are unavailable; no successful scan is recorded.</p>
+            : snapshot.previewStatus === 'PARTIAL' ? <p role="alert" className="error-text">Preview incomplete. Shown counts are partial observations; unreported categories remain unavailable.</p>
+            : snapshot.previewStatus === 'OK' ? <p className="activity-section-note">Preview completed for the configured rules. Listed candidates have not been deleted by this preview.</p>
+            : <p role="status" className="activity-section-note">Preview status: Unknown. These displayed counts do not prove a complete scan.</p>}
           {canApplyCleanup ? (
-            <div className="toolbar">
-              <p>
+            <div className="activity-retention-actions">
+              <p className="activity-section-note">
                 This preview is limited to {countLabel(cleanup.eligibleCount, 'item')}, {formatBytes(cleanup.eligibleBytes)},
                 within {cleanup.maxAgeDays} days, at most {cleanup.maxItems} items and {formatBytes(cleanup.maxBytes)}.
               </p>
-              <button type="button" disabled={cleanup.busy} onClick={() => cleanup.onApply(cleanup.previewId)}>
+              <button type="button" className="ui-button ui-button-danger ui-button-small" disabled={cleanup.busy} onClick={() => cleanup.onApply(cleanup.previewId)}>
                 {cleanup.busy ? 'Deleting temporary data…' : 'Delete listed temporary data'}
               </button>
             </div>
           ) : null}
-          {onRefresh ? <button type="button" className="quiet" onClick={onRefresh}>Refresh status and preview</button> : null}
         </>
-      ) : null}
-      {(status === 'error' || (status === 'ready' && !snapshot)) && onRefresh ? (
-        <button type="button" className="quiet" onClick={onRefresh}>Retry status load</button>
       ) : null}
     </section>
   );

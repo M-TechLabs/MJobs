@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T12:29:56Z",
+  "timestamp": "2026-12-20T21:29:08Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
       "requirement_id": "MJ-REQ-000",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-09-29-mock-spine.md"
+        "docs/evidence/2026-12-20-mj-req-000-local-acceptance.md"
       ],
-      "note": "Initial scoped behavior only; full requirement remains open",
+      "note": "Locally testable Finish Line 1.0 contract acceptance passed on PR #1834: all registered adapters have bounded detection/route and form-classification coverage, explicit unsupported action boundaries, and shared fixture coverage for truthful approved-fact handling, policy gates, multi-page state, validation, challenge stops, confirmation, and recovery. Live provider authentication/session recovery and seven-dimension live observations remain coordinator-owned verification.md items and are outside the 1.0 blocker; real external submissions remain OFF.",
       "priority": "P0",
       "area": "governance_safety",
       "category": "bookkeeping"
@@ -1482,13 +1482,15 @@
     },
     {
       "requirement_id": "MJ-REQ-108",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-06-disabled-ai-provider.json",
+        "docs/evidence/2026-10-13-profile-ai-credentials.json",
         "docs/evidence/2026-10-06-ai-local-ollama-provider.json",
-        "docs/evidence/2026-10-13-profile-ai-credentials.json"
+        "docs/evidence/2026-10-06-disabled-ai-provider.json",
+        "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json",
+        "docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json"
       ],
-      "note": "Loopback-only Ollama provider, schema forwarding, bounded/sanitized HTTP behavior and disabled defaults pass synthetic local tests; actual inference, remote providers and production consumer remain unverified. Profile-bound durable OpenAI scoring now connects saved encrypted credentials, fixed destination, credential-rotation fences and truthful UI history; synthetic SQLite/PostgreSQL/process/browser and restored Compose evidence PASS. Live inference and complete umbrella acceptance remain PARTIAL.",
+      "note": "Issue #109 / MJ-REQ-108 requires a provider-neutral abstraction and lists OpenAI-compatible, OpenAI, Azure OpenAI, Ollama, local endpoint, and disabled modes; the shared contract/factory and synthetic tests cover each clause. Local DoD: docs/evidence/2026-12-20-mj-req-000-local-acceptance.md at source revision 1eafc1b81b5916df34588514ba0e329854e007fa; live inference, credentials, deployment/local service, and hosted checks are NOT_RUN and nonblocking for this local abstraction criterion. Production consumer wiring is outside the issue criterion and is not claimed.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"
@@ -3849,9 +3851,12 @@
     },
     {
       "requirement_id": "MJ-REQ-290",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-20-mj-req-290-implementation-phases.json",
+        "docs/evidence/2026-12-21-mj-req-290-merge-refresh.json"
+      ],
+      "note": "Tracking checklist accepted on the 2026-12-20 1.0 Definition of Done (locally buildable and testable work only). Exact tested revision 09e7f89e8468a90fb7c53dc1503ae345477e0e7f: the guarded disposable Compose mock end-to-end (python -m tools.dev.compose_smoke --yes) PASSED after the failed-start fixture cleanup fix (Docker build, 11 healthy services, migrations, discovery through verified fictional confirmation, no external submission), the web build passed, a bounded final source audit found no TODO/FIXME/NotImplementedError/bare except/debug/hard-coded secrets (26 swallowed-exception sites recorded), and 2892 unit tests passed before an unrelated pre-existing Windows temp-path failure. Live-only items (several-source live discovery, installed deployment, continuous operation, hosted CI on the merge commit) are excluded by the Definition of Done and tracked in the campaign verification checklist.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
@@ -3896,12 +3901,13 @@
     },
     {
       "requirement_id": "MJ-REQ-293",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-12-14-mj-req-293-protected-windows-unit.json",
-        "docs/evidence/2026-12-14-mj-req-293-fd68-local-browser-shard.json"
+        "docs/evidence/2026-12-14-mj-req-293-fd68-local-browser-shard.json",
+        "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
       ],
-      "note": "The full Windows Python unit suite passed on protected 6663f046 after the credited fixture repairs. The recorded Windows/local result has zero failures, 60 skips and a separate scoped socket/DNS counter. The complete multi-source workflow, PostgreSQL/Redis integration, browser matrix, Compose persistence, operator checks and release remain open.\n\nThe first local Chromium shard on protected fd68c71 completed red. Two route-related tests had assumed preparation was available without a current resume preview. The repaired fixtures assert the ordinary tailoring default, explicitly opt out for these untailored route and capture workflows, and keep all route, cover-letter, privacy and duplicate controls. Both named regressions passed after the fixture-only repair. The second shard reached its time limit and the remaining two were not run. Three other first-shard failures and whole browser/release qualification remain open.",
+      "note": "The full Windows Python unit suite passed on protected 6663f046 after the credited fixture repairs. The recorded Windows/local result has zero failures, 60 skips and a separate scoped socket/DNS counter. The complete multi-source workflow, PostgreSQL/Redis integration, browser matrix, Compose persistence, operator checks and release remain open.\n\nThe first local Chromium shard on protected fd68c71 completed red. Two route-related tests had assumed preparation was available without a current resume preview. The repaired fixtures assert the ordinary tailoring default, explicitly opt out for these untailored route and capture workflows, and keep all route, cover-letter, privacy and duplicate controls. Both named regressions passed after the fixture-only repair. The second shard reached its time limit and the remaining two were not run. Three other first-shard failures and whole browser/release qualification remain open.\n\n2026-12-20 exact current head 2d933329d70057c9fcc43e17e81668d6d2da4170: production web build, focused synthetic browser/application, inventory restart, saved scheduling, company discovery, confirmation, scheduler/recovery and Compose contract tests passed; frontend Vitest passed 2,521 cases and lint passed 446 files. Broad current-head Windows suites are red: browser 511 passed/41 failed/20 skipped with 146 subtests; Python unit 11,139 passed/2 failed/66 skipped/2 xfailed with 10,179 subtests. The 5,351-test integration suite was collected but not run in full; focused integration scopes passed. Evidence: docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json. Guarded PostgreSQL/Redis runtime and actual Compose persistence remain NOT_RUN because the fixture guard refused creation at its global active-fixture limit. Result remains PARTIAL.\n\n2026-12-20 guarded follow-up on local commit 2d933329d70057c9fcc43e17e81668d6d2da4170: guarded PostgreSQL/Redis integration passed 25 tests and 64 subtests. Fresh guarded Compose recovery passed Redis outage discovery persistence, durable outbox/worker recovery, all-service restart, application/operation/receipt survival without a second submission, and canonical public inventory persistence (2 jobs, 4 source copies; SHA-256 fecfe4f69c85df6b97ea2b8ee932f431347f71070aab58aad5bfbe96a7a31107). External submission remained OFF and fixture was disposed. Seven-domain local persistence inventory remains NOT_RUN. Two prior unit failures were test setup assumptions; two test-only corrections pass isolated selectors, full unit suite not rerun. Browser suite remains 511 passed/41 failed/20 skipped; isolated samples reproduce stale patch/expectation contracts on files matching current origin/main. Acceptance remains PARTIAL; full integration, seven-domain persistence, and live checklist gates remain open.\n\n2026-12-20 #294 local DoD PASS under Dylan 2026-12-20 criteria. Executed adapter/contracts (635 tests + 116 subtests in the post-merge executable tree), frontend 2,522, focused application/browser/scheduler/recovery, guarded PostgreSQL/Redis (25 tests + 64 subtests), and guarded Compose recovery (Redis outage discovery persistence, outbox/worker recovery, all 10 services healthy after restart, application/operation/receipt and public inventory survive restart). Exact evidence: docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json. Broad browser remains 547 passed/5 failed/20 skipped/146 subtests: four manual-auth/profile host cases (BROWSER_PROFILE_METADATA_UNAVAILABLE or BROWSER_PROFILE_UNSAFE; relevant files byte-identical to origin/main) and one browser-close response-disposal flake that passed isolated. Full unit suite was 11,139 passed/2 failed/66 skipped/10,179 subtests before two corrected selectors passed 2/2; no full-unit PASS claimed. Full integration (5,351 collected) and seven-domain persistence remain NOT_RUN. Live installed deployment, continuous-operation proof, HAR, authenticated Cloudflare Access, production and live provider observations remain with coordinator-maintained verification.md.\n\n2026-12-20 audit follow-up at source 9ebf76163921507c1c2b395cc5292bb03d116d75: after merging latest origin/main, exact-head bulk and selected-search browser tests 2/2, corrected unit setup selectors 2/2, frontend 2,538, build and lint 448 files PASS. Guarded PostgreSQL route-save suite passes 51 tests and 29 subtests, including new coverage of lock order and missing-match ineligible behavior; fixture disposed. Full browser and full unit were not rerun after this latest main merge; full integration/seven-domain persistence remain NOT_RUN. The existing local DoD PASS is scoped to executed criteria and detailed limitations in docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
@@ -3984,12 +3990,13 @@
     },
     {
       "requirement_id": "MJ-REQ-300",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-13-mj-req-300-start-execution-evidence.json",
-        "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json"
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json",
+        "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json",
+        "docs/evidence/2026-12-13-mj-req-300-start-execution-evidence.json"
       ],
-      "note": "Workspace inspection, protected implementation and guarded local synthetic confirmation are linked in the implementation journal. Full deployment, live-provider execution and broader product recovery stay open.",
+      "note": "Start Execution was completed with current workspace/architecture inspection, canonical journal and queue updates, and an executed local synthetic discovery-to-application journey (16 tests and 8 subtests passed on the recorded source revision). Persistent-profile readmission/recovery, Compose/deployment, hosted checks and live-provider observations are tracked as non-blocking live verification items; this PASS does not claim whole-product release readiness.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"

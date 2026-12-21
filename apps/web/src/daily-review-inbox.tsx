@@ -1,4 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
+import { Button, EmptyState, ErrorState, StatusChip } from './ui/components';
+import './review-queue.css';
 
 export type DailyReviewItem = {
   job_id: string;
@@ -41,14 +43,18 @@ type Props = {
   /** Next daily boundary, calculated by the caller for this profile/timezone. */
   snoozeUntil: string | (() => string);
   onDecision: (profileId: string, jobId: string, request: DailyReviewDecisionRequest) => Promise<void>;
+  /** Optional header action (e.g. refresh button) rendered alongside the heading. */
+  headerAction?: React.ReactNode;
 };
 
-const KIND_LABEL: Record<DailyReviewItem['kind'], string> = {
-  NEW_MATCH: 'New match', MATERIAL_CHANGE: 'Material change', ATTENTION: 'Needs attention',
+const KIND_META: Record<DailyReviewItem['kind'], { label: string; variant: 'current' | 'stale' | 'degraded'; icon: 'check' | 'clock' | 'warning' }> = {
+  NEW_MATCH: { label: 'New match', variant: 'current', icon: 'check' },
+  MATERIAL_CHANGE: { label: 'Material change', variant: 'stale', icon: 'clock' },
+  ATTENTION: { label: 'Needs attention', variant: 'degraded', icon: 'warning' },
 };
 
 /** Inbox presentation only; decisions are persisted by the profile-scoped API. */
-export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil, onDecision }: Props) {
+export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil, onDecision, headerAction }: Props) {
   const scopeKey = JSON.stringify([profileId, batchProfileId, batch.profile_version, batch.day, batch.timezone]);
   const scopeRef = useRef({ key: scopeKey, generation: 0 });
   const scopeGeneration = scopeRef.current.key === scopeKey
@@ -99,36 +105,90 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
     }
   }
 
-  return <section aria-label="Daily matched jobs inbox">
-    <h2>Daily matched jobs</h2>
-    {!scopeMatches ? <p role="status">Loading daily matched jobs for the selected profile.</p> : <>
-    <p>Profile {profileId} · Batch version {batch.profile_version}</p>
-    <p>For {batch.day} · {batch.timezone}</p>
-    <p>Cutoff: <time dateTime={batch.cutoff_start}>{batch.cutoff_start}</time> to <time dateTime={batch.cutoff_end}>{batch.cutoff_end}</time></p>
-    {currentState.error && <p role="alert">{currentState.error}</p>}
+  return <section className="daily-inbox-section" aria-label="Daily matched jobs inbox">
+    <div className="ledger-section-heading">
+      <div>
+        <h2>Daily matched jobs</h2>
+        <p>Matches and changes from today’s local review window.</p>
+      </div>
+      {headerAction && <div className="ledger-section-action">{headerAction}</div>}
+    </div>
+    {!scopeMatches ? <div className="review-queue-loading" role="status">
+      <p className="review-queue-loading-text">Loading daily matched jobs for the selected profile.</p>
+      <div className="skeleton-rows" aria-hidden="true">
+        {[0, 1, 2].map(index => <div className="skeleton-row" key={index}><i /><span><b /><b /></span><i /></div>)}
+      </div>
+    </div> : <>
+    <div className="daily-inbox-meta">
+      <p className="num">For {batch.day} · {batch.timezone}</p>
+      <p>Cutoff: <time dateTime={batch.cutoff_start}>{batch.cutoff_start}</time> to <time dateTime={batch.cutoff_end}>{batch.cutoff_end}</time></p>
+      <p className="num">Profile {profileId} · Batch version {batch.profile_version}</p>
+    </div>
+    {currentState.error && <ErrorState
+      title="Decision not saved"
+      problem={currentState.error}
+      recovery="Check local API connectivity and retry the action."
+    />}
     {batch.items.length === 0
-      ? <p>No new matched jobs or review items in this daily window.</p>
-      : <ol>{batch.items.map(item => <li key={item.job_id}>
-        <article aria-label={`${item.title} at ${item.company}`}>
-          <p><strong>{KIND_LABEL[item.kind]}</strong> · <time dateTime={item.event_at}>{item.event_at}</time></p>
-          <h3>{item.title}</h3>
-          <p>{item.company}</p>
-          <h4>Why it matched</h4>
-          {item.match_rationale.length ? <ul>{item.match_rationale.map((reason, index) => <li key={index}>{reason}</li>)}</ul> : <p>Match rationale unavailable.</p>}
-          <h4>Source and date evidence</h4>
-          {item.source_evidence.length ? <ul>{item.source_evidence.map((source, index) => <li key={`${source.source}-${index}`}>
-            {safeSourceHref(source.url) ? <a href={safeSourceHref(source.url)!} target="_blank" rel="noopener noreferrer">{source.source}</a> : source.source}
-            {source.posted_at ? ` · posted ${source.posted_at}` : ''}
-          </li>)}</ul> : <p>Source evidence unavailable.</p>}
-          <h4>Unknowns</h4>
-          {item.unknowns.length ? <ul>{item.unknowns.map((unknown, index) => <li key={index}>{unknown}</li>)}</ul> : <p>No additional unknowns recorded.</p>}
-          <button type="button" disabled={currentState.busy !== null} onClick={() => void decide(item.job_id, 'REVIEWED')}>Mark reviewed</button>{' '}
-          <button type="button" disabled={currentState.busy !== null} onClick={() => void decide(item.job_id, 'SNOOZED')}>Snooze</button>
-        </article>
-      </li>)}</ol>}
-    {batch.has_more && <p>More items are available beyond this bounded batch.</p>}
-    {batch.candidate_scan_truncated === true && <p>This inbox checked the first 500 scored jobs.</p>}
-    <p>Reviewing this inbox never submits an application.</p>
+      ? <EmptyState
+          title="No daily items"
+          reason="No new matched jobs or review items in this daily window."
+        />
+      : <ol className="daily-inbox-list">{batch.items.map(item => {
+        const meta = KIND_META[item.kind];
+        return <li key={item.job_id}>
+          <article className="daily-inbox-item" aria-label={`${item.title} at ${item.company}`}>
+            <div className="daily-inbox-item-head">
+              <div className="daily-inbox-item-title">
+                <p className="daily-inbox-item-meta">
+                  <StatusChip variant={meta.variant} icon={meta.icon}><strong>{meta.label}</strong></StatusChip>
+                  <time dateTime={item.event_at}>{item.event_at}</time>
+                </p>
+                <h3>{item.title}</h3>
+                <p className="daily-inbox-company">{item.company}</p>
+              </div>
+              <div className="daily-inbox-actions">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="small"
+                  disabled={currentState.busy !== null}
+                  onClick={() => void decide(item.job_id, 'REVIEWED')}
+                >Mark reviewed</Button>
+                <Button
+                  type="button"
+                  variant="quiet"
+                  size="small"
+                  disabled={currentState.busy !== null}
+                  onClick={() => void decide(item.job_id, 'SNOOZED')}
+                >Snooze</Button>
+              </div>
+            </div>
+            <div className="daily-inbox-evidence">
+              <div className="daily-inbox-evidence-col">
+                <h4>Why it matched</h4>
+                {item.match_rationale.length ? <ul>{item.match_rationale.map((reason, index) => <li key={index}>{reason}</li>)}</ul> : <p>Match rationale unavailable.</p>}
+              </div>
+              <div className="daily-inbox-evidence-col">
+                <h4>Source and date evidence</h4>
+                {item.source_evidence.length ? <ul>{item.source_evidence.map((source, index) => <li key={`${source.source}-${index}`}>
+                  {safeSourceHref(source.url) ? <a href={safeSourceHref(source.url)!} target="_blank" rel="noopener noreferrer">{source.source}</a> : source.source}
+                  {source.posted_at ? ` · posted ${source.posted_at}` : ''}
+                </li>)}</ul> : <p>Source evidence unavailable.</p>}
+              </div>
+              <div className="daily-inbox-evidence-col">
+                <h4>Unknowns</h4>
+                {item.unknowns.length ? <ul>{item.unknowns.map((unknown, index) => <li key={index}>{unknown}</li>)}</ul> : <p>No additional unknowns recorded.</p>}
+              </div>
+            </div>
+          </article>
+        </li>;
+      })}</ol>}
+    <div className="daily-inbox-notes">
+      {batch.has_more && <p>More items are available beyond this bounded batch.</p>}
+      {batch.candidate_scan_truncated === true && <p>This inbox checked the first 500 scored jobs.</p>}
+      <p>Reviewing this inbox never submits an application.</p>
+    </div>
     </>}
   </section>;
 }

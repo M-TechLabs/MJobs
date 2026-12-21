@@ -21,6 +21,7 @@ from services.discovery.sources.contract import (
     SourceCompany, SourceItem,
 )
 from services.discovery.sources.errors import SourceError
+from services.discovery.sources.browser_bounds import BrowserBudget
 from services.discovery.sources.http_client import RequestPolicy, SourceHttpClient
 from services.discovery.sources.structured_text import structured_text
 
@@ -63,7 +64,10 @@ def _close_without_masking_control(close):
     try:
         close()
     except Exception:
-        if not _is_control_failure(primary):
+        if primary is None:
+            raise
+        if not (_is_control_failure(primary)
+                or (isinstance(primary, SourceError) and primary.code == "SOURCE_TIME_LIMIT")):
             raise
 
 
@@ -364,11 +368,15 @@ class BrowserCollection:
         if not callable(remaining):
             raise SourceError("TIME_BUDGET_REQUIRED")
         try:
-            from playwright.sync_api import sync_playwright
+            import playwright.sync_api  # Preserve the unavailable-runtime classification.
+            from services.discovery.sources.browser_runtime import (
+                bounded_playwright, CONTENT_SCRIPT, SCRIPTS_SCRIPT,
+            )
         except ImportError:
             self.status = "BROWSER_RUNTIME_UNAVAILABLE"
             raise SourceError(self.status) from None
 
+        budget = BrowserBudget(self.check, self.request_timeout)
         items: list[SourceItem] = []
         page_url = self.origin + "/"
         seen_urls = {page_url}
@@ -396,14 +404,15 @@ class BrowserCollection:
                 raise SourceError(self.status)
 
         try:
-            with sync_playwright() as playwright:
+            with bounded_playwright(budget) as playwright:
+                call = budget.call
                 launch_timeout = max(1, min(
                     self.request_timeout * 1000, int(remaining() * 1000),
                 ))
-                browser = playwright.chromium.launch(headless=True,
+                browser = call(playwright.chromium, "launch", headless=True,
                                                      timeout=launch_timeout)
                 try:
-                    context = browser.new_context(
+                    context = call(browser, "new_context",
                         # Inline page code may render structured job data, but
                         # every browser request still passes the one-document
                         # route guard below. Service workers and all subresources
@@ -423,19 +432,19 @@ class BrowserCollection:
                         routed_request_count += 1
                         if routed_request_count > MAX_ROUTED_REQUESTS:
                             record_route_failure(SourceError("SOURCE_BLOCKED"))
-                            route.abort()
+                            call(route, "abort", cleanup=True)
                             return
                         method = getattr(request, "method", "GET")
                         if _origin_from_url(request_url) != self.origin:
                             record_route_failure(SourceError("SOURCE_REDIRECT_BLOCKED"))
-                            route.abort()
+                            call(route, "abort", cleanup=True)
                             return
                         if method != "GET":
                             record_route_failure(SourceError("SOURCE_BLOCKED"))
-                            route.abort()
+                            call(route, "abort", cleanup=True)
                             return
                         if getattr(request, "resource_type", "document") != "document":
-                            route.abort()
+                            call(route, "abort", cleanup=True)
                             return
                         is_navigation = getattr(request, "is_navigation_request", None)
                         frame = getattr(request, "frame", None)
@@ -444,14 +453,14 @@ class BrowserCollection:
                                 or request_url != page_url
                                 or fetch_permit_url != request_url):
                             record_route_failure(SourceError("SOURCE_BLOCKED"))
-                            route.abort()
+                            call(route, "abort", cleanup=True)
                             return
                         # The page permit is one-use and is consumed before source I/O.
                         fetch_permit_url = None
                         try:
                             self._wait_for_rate_limit()
                             body, media_type = self._fetch_document(request_url)
-                            route.fulfill(
+                            call(route, "fulfill",
                                 status=200,
                                 headers={"content-type": media_type,
                                          "content-length": str(len(body)),
@@ -460,7 +469,7 @@ class BrowserCollection:
                             )
                         except SourceError as failure:
                             record_route_failure(failure)
-                            route.abort()
+                            call(route, "abort", cleanup=True)
                         except Exception as failure:
                             from services.agents.registry import AgentToolError
                             from workers.operations import (
@@ -469,12 +478,13 @@ class BrowserCollection:
                             )
                             if isinstance(failure, (AgentToolError, OperationCancelled,
                                                     OperationControlUnavailable, OperationTimedOut)):
-                                route.abort()
+                                _close_without_masking_control(
+                                    lambda: call(route, "abort", cleanup=True))
                                 raise
                             record_route_failure(SourceError("SOURCE_NETWORK_ERROR"))
-                            route.abort()
+                            call(route, "abort", cleanup=True)
 
-                    context.route("**/*", route_guard)
+                    call(context, "route", "**/*", route_guard)
                     route_web_socket = getattr(context, "route_web_socket", None)
                     if not callable(route_web_socket):
                         raise SourceError("BROWSER_RUNTIME_UNAVAILABLE")
@@ -483,10 +493,10 @@ class BrowserCollection:
                         nonlocal routed_request_count
                         routed_request_count += 1
                         record_route_failure(SourceError("SOURCE_BLOCKED"))
-                        web_socket.close(code=1008, reason="read-only collection")
+                        call(web_socket, "close", code=1008, reason="read-only collection", cleanup=True)
 
-                    route_web_socket("**/*", block_web_socket)
-                    page = context.new_page()
+                    call(context, "route_web_socket", "**/*", block_web_socket)
+                    page = call(context, "new_page")
                     subscribe = getattr(page, "on", None)
                     if callable(subscribe):
                         subscribe("crash", record_page_crash)
@@ -502,7 +512,7 @@ class BrowserCollection:
                             page.set_default_timeout(timeout_ms)
                             page.set_default_navigation_timeout(timeout_ms)
                             try:
-                                response = page.goto(page_url, wait_until="domcontentloaded",
+                                response = call(page, "goto", page_url, wait_until="domcontentloaded",
                                                      timeout=timeout_ms)
                             finally:
                                 fetch_permit_url = None
@@ -518,14 +528,14 @@ class BrowserCollection:
                             ))
                             page.set_default_timeout(timeout_ms)
                             page.set_default_navigation_timeout(timeout_ms)
-                            content = page.content()
+                            content = call(page, "evaluate", CONTENT_SCRIPT, MAX_DOCUMENT_BYTES)
                             refuse_crashed_page()
                             if (not isinstance(content, str)
                                     or len(content.encode("utf-8")) > MAX_DOCUMENT_BYTES):
                                 raise SourceError("BROWSER_PAGE_TOO_LARGE")
-                            script_values = page.locator(
-                                'script[type="application/ld+json"]'
-                            ).all_text_contents()
+                            script_values = call(page, "evaluate", SCRIPTS_SCRIPT, _MAX_JSON_LD_CHARS)
+                            if script_values is None:
+                                raise SourceError("BROWSER_ARTIFACT_TOO_LARGE")
                             self.check()
                             refuse_crashed_page()
                             page_postings = []
@@ -595,13 +605,13 @@ class BrowserCollection:
                                 if len(items) > _MAX_TOTAL_ITEMS:
                                     raise SourceError("BROWSER_ITEM_LIMIT")
                             next_link = page.locator('a[rel="next"]')
-                            next_count = next_link.count()
+                            next_count = call(next_link, "count")
                             if next_count == 0:
                                 complete_inventory = True
                                 break
                             if next_count != 1:
                                 raise SourceError("SOURCE_CHANGED")
-                            next_href = next_link.get_attribute("href", timeout=timeout_ms)
+                            next_href = call(next_link, "get_attribute", "href", timeout=timeout_ms)
                             if not isinstance(next_href, str) or not next_href.strip():
                                 raise SourceError("SOURCE_CHANGED")
                             next_url = urldefrag(_join_url(page.url, next_href)).url
@@ -612,9 +622,9 @@ class BrowserCollection:
                         else:
                             raise SourceError("PAGE_BUDGET_EXHAUSTED")
                     finally:
-                        _close_without_masking_control(context.close)
+                        _close_without_masking_control(lambda: call(context, "close", cleanup=True))
                 finally:
-                    _close_without_masking_control(browser.close)
+                    _close_without_masking_control(lambda: call(browser, "close", cleanup=True))
             if first_route_failure is not None:
                 raise first_route_failure
             refuse_crashed_page()
@@ -626,9 +636,6 @@ class BrowserCollection:
             self.status = failure.code
             raise
         except Exception as failure:
-            if first_route_failure is not None:
-                self.status = first_route_failure.code
-                raise first_route_failure from None
             from services.agents.registry import AgentToolError
             from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
             if isinstance(failure, AgentToolError):
@@ -637,6 +644,9 @@ class BrowserCollection:
             if isinstance(failure, (OperationCancelled, OperationControlUnavailable, OperationTimedOut)):
                 self.status = getattr(failure, "code", "OPERATION_INTERRUPTED")
                 raise
+            if first_route_failure is not None:
+                self.status = first_route_failure.code
+                raise first_route_failure from None
             refuse_crashed_page()
             self.status = "BROWSER_COLLECTION_FAILED"
             raise SourceError(self.status) from None

@@ -6,6 +6,7 @@ cleanup. Unlabelled legacy fixtures, personal stacks and production are untouche
 import argparse
 import base64
 import enum
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 import hashlib
 import hmac
@@ -36,6 +37,17 @@ DOCKER_CONTEXT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 RECOVERY_ENV_ROOT = Path(tempfile.gettempdir()) / "mjobs-dev-fixture-guard"
 PROJECT_LABEL = "com.docker.compose.project"
 SERVICE_LABEL = "com.docker.compose.service"
+COMPOSE_VOLUME_LABEL = "com.docker.compose.volume"
+COMPOSE_NETWORK_LABEL = "com.docker.compose.network"
+# Docker clocks and this process share a host; allow only a small skew when proving
+# that a failed-start resource was created by the run that is cleaning it up.
+FAILED_START_CLOCK_SLACK_SECONDS = 5
+DOCKER_TIMESTAMP_PATTERN = re.compile(
+    r"(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?\s*(Z|[+-]\d{2}:?\d{2})?")
+# Fixed allowlisted daemon failure classes. Raw stderr is never echoed.
+DOCKER_FAILURE_CAUSES = (
+    ("all predefined address pools have been fully subnetted", "docker-address-pools-exhausted"),
+)
 SERVICES = frozenset({
     "postgres", "redis", "migrate", "api", "mock", "worker", "scheduler",
     "source-worker", "company-discovery-worker", "ai-worker", "document-worker",
@@ -97,8 +109,11 @@ def docker(*args, env=None, timeout=90):
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError("Docker command could not complete") from exc
     if result.returncode:
+        stderr = (result.stderr or "").lower()
+        cause = next((label for phrase, label in DOCKER_FAILURE_CAUSES if phrase in stderr), None)
+        suffix = f"; cause={cause}" if cause else ""
         raise RuntimeError(
-            f"Docker command failed ({result.returncode}); stderr omitted"
+            f"Docker command failed ({result.returncode}); stderr omitted{suffix}"
         )
     return result.stdout.strip()
 
@@ -487,7 +502,90 @@ def emit_startup_health_diagnostics(project, token, env, *, recovery_mode=False)
         return
 
 
-def cleanup(project, token, env=None, recovery_mode=False, *, expected_expiry=None):
+def docker_timestamp_epoch(value):
+    """Parse a Docker RFC 3339 timestamp (nanosecond precision) to epoch seconds."""
+    match = DOCKER_TIMESTAMP_PATTERN.fullmatch(value.strip()) if isinstance(value, str) else None
+    if not match:
+        return None
+    year, month, day, hour, minute, second, fraction, zone = match.groups()
+    try:
+        moment = datetime(int(year), int(month), int(day), int(hour), int(minute), int(second),
+                          int((fraction or "0")[:6].ljust(6, "0")), tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    if zone and zone != "Z":
+        sign = 1 if zone[0] == "+" else -1
+        digits = zone[1:].replace(":", "")
+        moment -= sign * timedelta(hours=int(digits[:2]), minutes=int(digits[2:]))
+    return moment.timestamp()
+
+
+def failed_start_resources(project, token, started_at, env=None):
+    """Prove the only resources a failed ``compose up`` left for this exact project.
+
+    Allowed only when the project has no containers at all: every volume/network
+    must be strictly named for this generated project, carry the Compose project
+    and resource labels, have been created by this run, and be unused. Anything
+    else (an extra resource, an unlabelled one, a pre-existing one, or one attached
+    to a container) refuses the whole cleanup so a human reviews it.
+    """
+    if not PATTERN.fullmatch(project) or not re.fullmatch(r"[0-9a-f]{32}", token):
+        raise ValueError("Invalid disposable project identity")
+    if not isinstance(started_at, (int, float)) or isinstance(started_at, bool):
+        raise ValueError("Failed-start cleanup requires this run's start time")
+    if containers(project, env=env):
+        raise RuntimeError("Refusing failed-start cleanup: project has containers")
+    found = [("volume", row, COMPOSE_VOLUME_LABEL, VOLUMES, "CreatedAt")
+             for row in inspect_resources("volume", project, include_named=True, env=env)]
+    found.extend(("network", row, COMPOSE_NETWORK_LABEL, NETWORKS, "Created")
+                 for row in inspect_resources("network", project, include_named=True, env=env))
+    earliest = started_at - FAILED_START_CLOCK_SLACK_SECONDS
+    for kind, row, part_label, allowed, created_key in found:
+        labels = row["Labels"]
+        part = labels.get(part_label)
+        if (part not in allowed or row.get("Name") != f"{project}_{part}"
+                or labels.get(PROJECT_LABEL) != project
+                or labels.get(TOKEN_LABEL, token) != token):
+            raise RuntimeError("Refusing failed-start cleanup: resource ownership mismatch")
+        created = docker_timestamp_epoch(row.get(created_key))
+        if created is None or created < earliest:
+            raise RuntimeError("Refusing failed-start cleanup: resource was not created by this run")
+        if kind == "network" and row.get("Containers"):
+            raise RuntimeError("Refusing failed-start cleanup: network has attached containers")
+        if kind == "volume" and docker("ps", "-aq", "--filter",
+                                       f"volume={row['Name']}", env=env).split():
+            raise RuntimeError("Refusing failed-start cleanup: volume is attached to a container")
+    return found
+
+
+def cleanup_failed_start(project, token, started_at, env=None):
+    """Remove only the proven leftovers of a failed Compose start; return count."""
+    found = failed_start_resources(project, token, started_at, env=env)
+    for kind in ("volume", "network"):
+        names = [row["Name"] for item_kind, row, *_ in found if item_kind == kind]
+        if names:
+            docker(kind, "rm", *names, env=env)
+    if any(project_resources(project, env=env).values()):
+        raise RuntimeError("Failed-start cleanup not proven: project resources remain")
+    return len(found)
+
+
+def cleanup(project, token, env=None, recovery_mode=False, *, expected_expiry=None,
+            failed_start_since=None):
+    """Remove a fixture project.
+
+    ``failed_start_since`` (epoch seconds when ``compose up`` began) is supplied only
+    by the run that created the project, after ``up`` failed. If no container exists
+    it selects the strict failed-start path instead of refusing for lack of ownership.
+    """
+    if failed_start_since is not None:
+        if recovery_mode:
+            raise ValueError("Failed-start cleanup is for default-mode fixtures only")
+        if not PATTERN.fullmatch(project):
+            raise ValueError("Invalid disposable project identity")
+        if not containers(project, env=env):
+            cleanup_failed_start(project, token, failed_start_since, env=env)
+            return
     env_file = None
     if recovery_mode:
         env_file = recovery_env_path(project)
@@ -1116,14 +1214,17 @@ def run(args):
             cleanup(project, token, env=env, recovery_mode=True)
         raise
     cleaned = False
+    up_started_at = None
     try:
         print(f"Starting disposable {project} on 127.0.0.1:{port}", flush=True)
         build_flag = "--build" if args.build and not recovery_mode else "--no-build"
         if recovery_mode:
             validate_local_campaign_image(image_ref, image_id, env)
+        up_started_at = time.time()
         try:
             docker(*compose_args(project, recovery_mode), "up", "--detach", "--wait",
                    "--wait-timeout", "180", build_flag, env=env, timeout=600)
+            up_started_at = None
         except RuntimeError:
             try:
                 emit_startup_health_diagnostics(project, token, env, recovery_mode=recovery_mode)
@@ -1137,7 +1238,8 @@ def run(args):
         return result.returncode
     finally:
         try:
-            cleanup(project, token, env=env, recovery_mode=recovery_mode)
+            extra = {} if recovery_mode else {"failed_start_since": up_started_at}
+            cleanup(project, token, env=env, recovery_mode=recovery_mode, **extra)
             cleaned = True
             print(f"Disposed fixture {project}", flush=True)
         except (RuntimeError, ValueError) as exc:

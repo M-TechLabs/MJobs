@@ -11,8 +11,8 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261220-mj-req-008-local-acceptance",
-  "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
+  "current_milestone": "20261220-mj-req-108-local-acceptance",
+  "current_objective": "Complete and publish the locally testable MJ-REQ-108 AI provider abstraction for issue #109 with exact-source synthetic evidence; keep live-only observations NOT_RUN and nonblocking.",
   "status": "PARTIAL",
   "current_task": {
     "status": "PROTECTED_INTEGRATION_PENDING",
@@ -90,7 +90,7 @@
     "MJ-REF-020 / issue #390: connected UI/API records externally completed applications with source/time, route-first then cautious company/title reconciliation, provenance-marked minimal job creation, profile-scoped idempotency, and non-regressing application history (docs/evidence/2026-10-07-external-application-capture.json).",
     "MJ-REQ-007 / issue #8: stated requirement acceptance PASS. Healthy Git source-control safety, conditional no-Git N/A, atomic private configuration initialization, prior backup/restore, SQLite/PostgreSQL migration rollback/retry, and protected credential migration rollback/retry with ciphertext-preserving downgrade refusal are evidenced in docs/evidence/2026-10-07-source-change-safety-completion.json. Offline SQL generation probe failure at existing cb72f9041d6a remains separately recorded and is outside issue acceptance. Full repository release remains PARTIAL; hosted checks NOT_RUN_BY_USER_POLICY.",
     "MJ-REQ-180 / issue #181 acceptance PASS: all discovered production CLI screenshot artifact paths route through screenshot-only content masking; arbitrary DOM and pseudo-element text plus embedded image/canvas/video/frame content are suppressed, sensitive controls remain blacked out, and the live page remains unchanged. No product HTML snapshot/trace persistence found. Evidence docs/evidence/2026-10-07-feedback-screenshot-content-masking.json. Connected UI E2E NOT_RUN; hosted checks NOT_RUN_BY_USER_POLICY; overall product/release remains PARTIAL.",
-    "MJ-REQ-178 / issue #179 Log Retention PASS: all nine Compose services configure bounded json-file rotation (10 MiB Ã— 5). Isolated no-network Docker runtime test proved rollover: 50 large synthetic lines emitted, 11 retained with 1 MiB Ã— 2 cap, exit 0, temporary container removed; personal MJobs stack untouched. Existing evidence/tests confirm feedback sessions expire after 30 days, raw Playwright traces are not written and no product HTML snapshot writer exists. Related suite 20 PASS; Compose render and validators PASS. Evidence docs/evidence/2026-10-07-compose-log-rotation.json. Issue CLOSED/readback verified; hosted checks NOT_RUN_BY_USER_POLICY; external submission OFF.",
+    "MJ-REQ-178 / issue #179 Log Retention PASS: all nine Compose services configure bounded json-file rotation (10 MiB \u00c3\u2014 5). Isolated no-network Docker runtime test proved rollover: 50 large synthetic lines emitted, 11 retained with 1 MiB \u00c3\u2014 2 cap, exit 0, temporary container removed; personal MJobs stack untouched. Existing evidence/tests confirm feedback sessions expire after 30 days, raw Playwright traces are not written and no product HTML snapshot writer exists. Related suite 20 PASS; Compose render and validators PASS. Evidence docs/evidence/2026-10-07-compose-log-rotation.json. Issue CLOSED/readback verified; hosted checks NOT_RUN_BY_USER_POLICY; external submission OFF.",
     "MJ-REQ-165 / issue #166 Full-Text Search PASS: PostgreSQL GIN full-text indexes cover title, description, JSON skills and location plus company names; GET /jobs?q= searches all five required fields, with connected UI/API readback and saved-search compatibility. Evidence: docs/evidence/2026-10-07-full-text-search.json. Source 108c502ce0b2c8aa92a4868b09687b4b4a0206f1; integrated code/evidence at 59039a51701258a35c93fc7deca6fbf85d72fddd. Full Python 962 tests/8 skipped, frontend 63/build, connected Chromium, SQLite/PostgreSQL migrations and index-plan checks PASS. Hosted checks NOT_RUN_BY_USER_POLICY; external submission OFF.",
     "MJ-REQ-173 upload security across all seven supported document kinds; evidence docs/evidence/2026-10-07-seven-kind-upload-security.json",
     "Issue #117 / MJ-REQ-116 Match Categories locally verified PASS at docs/evidence/2026-10-08-match-categories.json; parent MJ-PR-032 and other matching requirements remain queued/partial.",
@@ -128,7 +128,7 @@
     "MJ-REQ-179: 2026-11-02 full literal acceptance after protected source and verified delivery; docs/evidence/2026-11-02-pro-ops-delivery.json",
     "2026-11-02T16:31:30.298740+00:00 MJ-REQ-162 PASS: Database Design; exact literal acceptance and limitations: docs/evidence/2026-11-02-pro-resume/delivery.json.",
     "2026-11-02T16:31:30.298740+00:00 MJ-REQ-167 PASS: Data Backup; exact literal acceptance and limitations: docs/evidence/2026-11-02-pro-resume/delivery.json.",
-    "2026-11-02T16:31:30.298740+00:00 MJ-REQ-175 PASS: Security — Secret Management; exact literal acceptance and limitations: docs/evidence/2026-11-02-pro-resume/delivery.json.",
+    "2026-11-02T16:31:30.298740+00:00 MJ-REQ-175 PASS: Security \u2014 Secret Management; exact literal acceptance and limitations: docs/evidence/2026-11-02-pro-resume/delivery.json.",
     "2026-11-02T16:31:30.298740+00:00 MJ-REQ-208 PASS: Dry-Run Mode; exact literal acceptance and limitations: docs/evidence/2026-11-02-pro-resume/delivery.json.",
     "2026-11-02T16:31:30.298740+00:00 MJ-REQ-267 PASS: Direct Employer Route Discovery Before Apply; exact literal acceptance and limitations: docs/evidence/2026-11-02-pro-resume/delivery.json.",
     "2026-11-02T16:31:30.298740+00:00 MJ-REQ-275 PASS: Configuration; exact literal acceptance and limitations: docs/evidence/2026-11-02-pro-resume/delivery.json.",
@@ -159,11 +159,12 @@
     "2026-12-14. MJ-REQ-121 / #122 verifies the eight-field application adapter context in mounted native and ordinary owned flows with existing policy gates and scoped audit projection. Evidence docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json.",
     "2026-12-14. MJ-REF-025 / #395 verifies local networking draft creation from selected approved facts and job/company evidence, generic role guidance, contact-detail scrubbing and durable private versions through the normal Jobs UI. Evidence docs/evidence/2026-12-14-mj-ref-025-networking-outreach-drafts.json.",
     "MJ-REF-042 verified the bounded mounted user-facing data-flow disclosure Evidence docs/evidence/2026-12-14-mj-ref-042-data-flow-disclosure.json.",
-    "2026-12-14. MJ-REQ-114 PASS for signed saved match explanations through recompute, reopen and mounted UI. Evidence docs/evidence/2026-12-14-mj-req-114-signed-preferred-denial.json."
+    "2026-12-14. MJ-REQ-114 PASS for signed saved match explanations through recompute, reopen and mounted UI. Evidence docs/evidence/2026-12-14-mj-req-114-signed-preferred-denial.json.",
+    "MJ-REQ-108 / issue #109 local acceptance PASS: the provider-neutral AIProvider contract and factory support OpenAI-compatible, OpenAI, Azure OpenAI, Ollama, local endpoint, and disabled modes, verified by synthetic tests in docs/evidence/2026-12-20-mj-req-108-local-acceptance.json. Live inference/credentials/deployment and hosted checks remain NOT_RUN under the 2026-12-20 local DoD; production consumer wiring is outside this issue criterion."
   ],
   "partially_completed_capabilities": [
     "Protected PRs #1500 and #1502 through #1506 add scoped Lever strategy, submission-denial, PREPARE default, durable iCIMS form review, connected pipeline and POSIX reader proof. Whole issue, hosted execution and scanner disposition remain open where recorded. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
-    "Protected PRs #1442–#1447 record local scoped ATS routing, document quiet hours, cyclic browser pagination, saved-resume audit, manual-job scoring and explanation-copy verification. Evidence docs/evidence/2026-12-14-protected-workflow-continuation.json. Whole-requirement and deployment status remain unchanged.",
+    "Protected PRs #1442\u2013#1447 record local scoped ATS routing, document quiet hours, cyclic browser pagination, saved-resume audit, manual-job scoring and explanation-copy verification. Evidence docs/evidence/2026-12-14-protected-workflow-continuation.json. Whole-requirement and deployment status remain unchanged.",
     "Single-user localhost profile and connected screens verified; broader UI, authentication and API requirements remain open",
     "Configured Greenhouse boards support public GET; broader providers and broader automatic employer enrollment remain open",
     "Factual fact-list PDF/DOCX templates verified; import, tailoring, AI and advanced document-quality requirements remain open",
@@ -190,11 +191,9 @@
     "MJ-REQ-006 current workspace inventory and KEEP classification are evidenced and integrated at 124b084925a807079cce78c168211f73b7bf97fb; issue #7 is CLOSED after GitHub readback (docs/evidence/2026-10-06-current-workspace-inspection.json).",
     "MJ-REQ-004 native PDF/DOCX parsing now propagates extraction-request disconnects into the parser child, terminates/reaps it, and caps streamed stdout at 2 MiB; OCR already in progress, real provider/AI/ATS calls and complete operation-category policies remain incomplete (docs/evidence/2026-10-06-native-parser-disconnect-cancellation.json).",
     "MJ-REQ-004 now cancels native parser and OCR subprocesses from an explicit profile/resume-scoped UI action and from observed transport disconnects; all-category external-operation policy and unavailable real ATS/AI provider paths remain PARTIAL (docs/evidence/2026-10-06-resume-extraction-cancellation.json).",
-    "MJ-REQ-108 provider-neutral contract and disabled/no-AI provider locally verified; real provider implementations and matching consumer wiring remain incomplete.",
     "MJ-REQ-109: immutable per-task provider/model router across seven task types; user-facing persistence and production consumer wiring remain incomplete.",
     "MJ-REQ-110: deterministic funnel, profile-scoped cost policy, production structured consumer, durable evaluation history and review-gated factual preparation locally verified; live configured-provider inference and full acceptance remain NOT_RUN (docs/evidence/2026-10-07-ai-cost-consumer-resume.json).",
     "MJ-REQ-111: strict Pydantic result schemas, schema-capable router negotiation, bounded duplicate-safe JSON parsing and sanitized errors pass locally; no remote provider or production consumer exists (docs/evidence/2026-10-06-ai-structured-output.json).",
-    "MJ-REQ-108: registered loopback-only Ollama provider supports bounded text and schema requests with stable sanitized errors; no live inference, remote providers, persistent settings, or production task consumer (docs/evidence/2026-10-06-ai-local-ollama-provider.json).",
     "MJ-REQ-004 structured AI evaluation now has real loopback transport-disconnect evidence through pure ASGI origin middleware; synthetic in-flight work is discarded without partial history. Other operation categories and real provider paths remain incomplete (docs/evidence/2026-10-07-ai-real-disconnect-transport.json).",
     "MJ-REQ-004 structured AI evaluation now has explicit profile/request-scoped UI/API cancellation, bounded in-flight completion and no partial history; synthetic provider and connected Chromium only. Other operation categories and real provider acceptance remain incomplete (docs/evidence/2026-10-07-ai-evaluation-ui-cancel.json).",
     "MJ-REQ-004 structured AI evaluation cancellation now closes blocked loopback Ollama transport promptly and discards partial batches; synthetic local HTTP only. Other operation categories and live provider acceptance remain incomplete (docs/evidence/2026-10-07-ai-ollama-active-cancel.json).",
@@ -233,7 +232,7 @@
     "#372 / MJ-REF-002: connected answer-review workspace displays current approved career stories and linked fact fingerprints, requires explicit story-reference review/selection, suppresses sensitive-question lookup, and keeps answer text/review separate. Source c8b8f88d0bad3b2d135a4e3faad62eb4a28db0d3; evidence docs/evidence/2026-10-09-career-story-answer-citations.json. Story citation is transient, not stored in answer export; document-generation selection and broader story-bank acceptance remain incomplete.",
     "MJ-REQ-236 / issue #237: connected profile-scoped durable history for terminal discovery runs with source/query/filter context, UTC start/finish, result and new-job counts, status/errors, idempotent atomic persistence, read-only API, keyset pagination and Activity UI reload readback. Source e3ec3f40476129e5bca57baf48f9485d5db16259 (tree e5669e85ce084004a18f30f3232eec7982925f77); integrated local main bc523f642a27795e3791d7bf0926e22473376277. Evidence docs/evidence/2026-10-09-search-history.json. Duplicate counts remain null because collectors do not report a reliable total; hosted/live source NOT_RUN_BY_USER_POLICY.",
     "MJ-FEATURE-517 / issue #517 bounded source-candidate slice: exact capture replay is a no-op with immutable observation timestamps; distinct events preserve earliest first_seen and latest last_seen independent of arrival order; changed request reuse conflicts; review history displays sanitized API/feed evidence reference. Tested code 72bbc73f42179a33de71ba6c777abc721d162c52 (tree 6ce2cac4de565f6606d8af10b3b64611794df2e0); integrated local main 59e4e627a2891ae3f91e2b7bc2d0b51756b5f90c. Evidence docs/evidence/2026-10-09-source-candidate-replay-idempotency.json. Issue remains OPEN/PARTIAL.",
-    "MJ-REQ-060: personal discovery without a supplied website reuses a uniquely resolved companyâ€™s persisted VERIFIED domain with approved method and evidence before optional search; original evidence precedence and same-tier ambiguity are enforced. Automatic domain acquisition across all supported methods/paths remains incomplete (docs/evidence/2026-10-09-official-domain-evidence-order.json).",
+    "MJ-REQ-060: personal discovery without a supplied website reuses a uniquely resolved company\u00e2\u20ac\u2122s persisted VERIFIED domain with approved method and evidence before optional search; original evidence precedence and same-tier ambiguity are enforced. Automatic domain acquisition across all supported methods/paths remains incomplete (docs/evidence/2026-10-09-official-domain-evidence-order.json).",
     "MJ-REF-006 local acceptance: 29 focused unit/API/integration/browser-recovery tests pass for deterministic measured trimming, bounded attempts, protected facts, no-write previews and unavailable-measurement recovery. A measured-success connected browser flow and broader release gates remain unverified (docs/evidence/2026-10-09-resume-page-fit-acceptance-audit.json).",
     "MJ-REF-002 / #372: current approved fact-linked story revisions can be explicitly selected for job-specific cover letters; generated text retains exact user-authored story content and document history resolves revision/fact provenance. Resume story reuse and broader story-bank acceptance remain incomplete. Evidence docs/evidence/2026-10-09-cover-letter-story-reuse.json.",
     "Issue #372 / MJ-REF-002 explicit job-specific resume story reuse integrated locally at 9adee1f554283eb4ee5f46913eacc175671e428c (tree f8e7647cbf1356a9e5ad175f753a24388998845c); evidence docs/evidence/2026-10-09-resume-story-reuse.json; focused Python 32, frontend 24, connected resume/cover-letter Chromium 2, build and local validators PASS. Exact story text and immutable story/fact provenance survive durable generation/history; broader story-bank and interview-preparation acceptance remains PARTIAL.",
@@ -241,7 +240,7 @@
     "Profile-owned supporting-document and certification revisions can be selected per prepared fictional mock application, durably saved, restored after reload, integrity-checked, and uploaded only during the controlled local mock dry run; archived selections fail closed before requests (MJ-REQ-134 remains PARTIAL because real ATS upload adapters are unsupported).",
     "Prepared application details reuse company ATS discovery identity and exact route evidence to explain provider, tenant, discovery basis and actual adapter availability; ambiguous evidence selects no provider or adapter, and Greenhouse remains manual-only because no application adapter is supported (MJ-REQ-084 remains PARTIAL).",
     "Explainable match coverage now shows covered/possible base skill weights and per-skill contributions (issue #115 / MJ-REQ-114; integrated 55c6a6036dc42bb15f6a5d8e60289afb73fb55af; evidence docs/evidence/2026-10-09-explainable-skill-score-breakdown.json). Broader original score dimensions remain incomplete.",
-    "Issue #247 / MJ-REQ-246: monitored company-source transient failures show bounded HEALTHY â†’ DEGRADED â†’ FAILED recovery, manual reset, blocked-access handling and preserved rediscovery gate. Local main 4e7cc5aea9f1e42e6c86f489516e3ae1c7859c47; evidence docs/evidence/2026-10-09-source-failure-recovery.json; broader source failure lifecycle remains incomplete.",
+    "Issue #247 / MJ-REQ-246: monitored company-source transient failures show bounded HEALTHY \u00e2\u2020\u2019 DEGRADED \u00e2\u2020\u2019 FAILED recovery, manual reset, blocked-access handling and preserved rediscovery gate. Local main 4e7cc5aea9f1e42e6c86f489516e3ae1c7859c47; evidence docs/evidence/2026-10-09-source-failure-recovery.json; broader source failure lifecycle remains incomplete.",
     "Issue #247 / MJ-REQ-247 PASS: a failed parser does not remove or rewrite the employer source; enabled configuration, provider/endpoints, terminal monitoring state and all failure events survive a fresh Store readback. Main 85a73d268a1fa6b6d281d707a8fd8058e1a3bc40; evidence docs/evidence/2026-10-09-failed-source-preservation.json.",
     "Issue #517 discovered source-site catalogue remains PARTIAL: other provider/browser intake and overall source suitability/integration acceptance are incomplete.",
     "2026-10-10 MJ-REQ-138 durable mock attempt lifecycle and connected history",
@@ -253,7 +252,7 @@
     "2026-12-14. MJ-REQ-077. Protected local fixtures verify outage and ambiguous-redirect retention, Workday detection from supplied redirect evidence, and consented same-origin RSS/HTML to JSON Feed replacement with retained history. Bound, validated Greenhouse to Workday replacement remains unverified. Evidence docs/evidence/2026-12-14-guarded-application-and-source-acceptance.json.",
     "2026-12-14. MJ-REQ-132. Protected SQLite and guarded Chromium verify versioned page navigation, state recovery and controlled multi-page Greenhouse/Lever review fixtures. The integrated submit page and a final consented effect bound to the reviewed page state are still missing. Evidence docs/evidence/2026-12-14-guarded-application-and-source-acceptance.json.",
     "2026-12-14. MJ-REQ-137. Protected #1466 prevents an unprepared DRAFT from reaching CONFIRMED even with a receipt, preserves existing receipt-backed PREPARED confirmation and exercises SQLite recovery. Complete invalid-edge coverage is outstanding. Evidence docs/evidence/2026-12-14-application-taxonomy-and-state-evidence.json.",
-    "Protected PRs #1448–#1455 recorded bounded local evidence for application-browser quiet hours, ambiguous mock submission, priority coverage, cover-letter validation, API privacy, source recovery, USAJobs pooling and SmartRecruiters review. See docs/evidence/2026-12-14-protected-workflow-checkpoint-1448-1455.json. This checkpoint does not change acceptance states or scanner status.",
+    "Protected PRs #1448\u2013#1455 recorded bounded local evidence for application-browser quiet hours, ambiguous mock submission, priority coverage, cover-letter validation, API privacy, source recovery, USAJobs pooling and SmartRecruiters review. See docs/evidence/2026-12-14-protected-workflow-checkpoint-1448-1455.json. This checkpoint does not change acceptance states or scanner status.",
     "2026-12-14. Protected follow-ups verify bounded domain candidate, ATS evidence, employer-origin and Windows answer-download behavior. Evidence docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json.",
     "2026-12-14. Protected follow-ups record the scoped company context restore, Arbeitnow transport reuse, signed saved-score explanation and two-stage mock classifier receipt. Whole requirements remain partial. Evidence docs/evidence/2026-12-14-protected-match-source-review-receipts.json.",
     "2026-12-14. MJ-REQ-297 protected guard regression passed 67 tests and 35 subtests. Operator/manual adherence remains unverified. Evidence docs/evidence/2026-12-14-mj-req-297-protected-autonomy-recheck.json.",
@@ -840,7 +839,7 @@
     "MJ-REQ-005 candidate ec28943ec20109c2b1bc12c0130a26a2991b0636: first exact-head full run hit one nonreproducible CompanyDiscoveryRequestsBrowserTests Uvicorn thread shutdown assertion; isolated test and all 35 browser tests passed, then same-head 674-test full suite passed with only the optional PostgreSQL skip. See docs/evidence/2026-10-06-per-source-greenhouse-concurrency.json.",
     "MJ-REQ-004 candidate 3d604b27b1a4c25e2ff0ee6fa68a07e9ff8f74a0: full suite initially saw stale ignored apps/web/dist; rebuilding restored current Sources UI and isolated browser acceptance. A first rebuilt full run later hit the known intermittent CompanyDiscoveryRequestsBrowserTests server-thread shutdown assertion; isolated case and all 35 browser tests passed, followed by a same-head 680-test full suite pass. Do not weaken shutdown timeout; evidence docs/evidence/2026-10-06-bounded-ocr-diagnostics.json.",
     "Fresh Codex worktrees may lack ignored apps/web/node_modules and apps/web/dist; run npm ci and npm run build --prefix apps/web before browser/full-suite validation. MJ-REF-011 exact-source rerun passed 854 tests after restoring those artifacts; evidence docs/evidence/2026-10-07-ai-prompt-truncation.json",
-    "Resolved on issue #5 exact-main revalidation: running Python browser tests with the root checkoutâ€™s stale ignored apps/web/dist caused 4 browser failures; locked npm ci and npm run build in a fresh worktree restored current assets and full 903-test discovery passed with 2 skips. Evidence docs/evidence/2026-10-07-backup-command-output-bounds.json.",
+    "Resolved on issue #5 exact-main revalidation: running Python browser tests with the root checkout\u00e2\u20ac\u2122s stale ignored apps/web/dist caused 4 browser failures; locked npm ci and npm run build in a fresh worktree restored current assets and full 903-test discovery passed with 2 skips. Evidence docs/evidence/2026-10-07-backup-command-output-bounds.json.",
     "The broad tests.browser.test_core_workflow_trial journey did not reach status tracking: its scheduled-search button/message selectors are stale, and the subsequent status-region assertion is ambiguous. The dedicated tests.browser.test_application_status_tracking path independently passes the complete status lifecycle."
   ],
   "last_verified_checkpoint": {
@@ -3800,6 +3799,48 @@
       }
     },
     {
+      "milestone_id": "20261220-mj-req-300-start-execution-local-acceptance",
+      "current_phase": "MJobs Finish Line 1.0 local acceptance",
+      "completed_steps": [
+        "Reconciled the assigned worktree and inspected the current application architecture, persistence model, frontend/backend technology and existing source/application code.",
+        "Built the local web bundle and executed the focused synthetic discovery-to-application journey, including durable receipt readback, source-failure continuity and unsafe-profile refusal controls.",
+        "Updated MJ-REQ-300 acceptance evidence and its canonical requirement records."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      ],
+      "files_modified": [
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md",
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "planning/PR_QUEUE.json",
+        "planning/IMPLEMENTATION_STATE.json"
+      ],
+      "tests_completed": [
+        "npm --prefix apps/web run build \u2014 PASS.",
+        "Focused synthetic suite \u2014 16 passed, 8 subtests passed, 0 failures, 0 skips."
+      ],
+      "tests_remaining": [
+        "Persistent Windows browser-profile readmission/recovery observation \u2014 live-only verification.md item.",
+        "Compose/deployment observation \u2014 live-only verification.md item.",
+        "Hosted acceptance and live-provider observations \u2014 live-only verification.md items."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Focused local evidence covers the named synthetic workflow and controls, not every MJobs feature or whole-product release criterion.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "2d933329d70057c9fcc43e17e81668d6d2da4170",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T07:48:40Z"
+    },
+    {
       "milestone_id": "20261220-mj-req-298-confirmed-mock-receipt",
       "current_phase": "Issue #299 local acceptance verified; live observations remain coordinator-tracked",
       "completed_steps": [
@@ -3816,10 +3857,10 @@
         "docs/evidence/2026-12-20-mj-req-298-local-acceptance.json"
       ],
       "tests_completed": [
-        "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/unit/test_work_history_sources.py tests/unit/test_saved_search_scheduler.py tests/unit/test_source_adapter_contract_223.py tests/unit/test_company_discovery_worker.py tests/unit/test_dedupe_sustain_216.py tests/unit/test_application_state_machine_137.py tests/unit/test_matching_explainable_breakdown.py tests/unit/test_answer_reuse_sensitive_boundary.py tests/integration/test_core_design_principle_flow.py tests/integration/test_continuous_pipeline_scheduler_155.py tests/integration/test_process_restart_recovery_sustain_275.py tests/integration/test_worker_lifecycle.py tests/integration/test_mock_worker_process_reuse.py tests/integration/test_native_mock_ats_fixture.py tests/integration/test_application_confirmation_recovery.py tests/integration/test_application_confirmation_recovered_attempt.py tests/integration/test_application_state_machine_postgres.py tests/integration/test_application_worker_crash_postgres.py — 175 passed, 10 skipped, 747 subtests passed.",
-        "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_inspection_failure_225.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_ashby_application_adapter.py tests/unit/test_breezy_application_adapter.py tests/unit/test_bamboohr_application_adapter.py tests/unit/test_greenhouse_application_adapter.py tests/unit/test_generic_html_application_adapter.py tests/unit/test_icims_application_adapter.py tests/unit/test_lever_application_adapter.py tests/unit/test_recruitee_application_adapter.py tests/unit/test_smartrecruiters_application_adapter.py tests/unit/test_teamtailor_application_adapter.py tests/unit/test_workday_application_adapter.py tests/unit/test_workable_application_adapter.py tests/integration/test_ashby_owned_dry_run_225.py tests/integration/test_bamboohr_adapter_354.py tests/integration/test_greenhouse_controlled_flow_225.py tests/integration/test_cross_provider_lifecycle.py tests/integration/test_lever_form_review_flow.py tests/integration/test_lever_form_review_security.py tests/integration/test_workable_adapter_350.py tests/integration/test_supported_provider_collection.py — 283 passed, 9 skipped, 371 subtests passed.",
-        "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 30 -- H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/integration/test_core_design_principle_flow.py tests/integration/test_application_state_machine_postgres.py tests/integration/test_application_worker_crash_postgres.py — 13 passed, 3 skipped, 18 subtests passed; disposable fixture cleanup verified.",
-        "git diff --check — PASS."
+        "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/unit/test_work_history_sources.py tests/unit/test_saved_search_scheduler.py tests/unit/test_source_adapter_contract_223.py tests/unit/test_company_discovery_worker.py tests/unit/test_dedupe_sustain_216.py tests/unit/test_application_state_machine_137.py tests/unit/test_matching_explainable_breakdown.py tests/unit/test_answer_reuse_sensitive_boundary.py tests/integration/test_core_design_principle_flow.py tests/integration/test_continuous_pipeline_scheduler_155.py tests/integration/test_process_restart_recovery_sustain_275.py tests/integration/test_worker_lifecycle.py tests/integration/test_mock_worker_process_reuse.py tests/integration/test_native_mock_ats_fixture.py tests/integration/test_application_confirmation_recovery.py tests/integration/test_application_confirmation_recovered_attempt.py tests/integration/test_application_state_machine_postgres.py tests/integration/test_application_worker_crash_postgres.py \u2014 175 passed, 10 skipped, 747 subtests passed.",
+        "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_inspection_failure_225.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_ashby_application_adapter.py tests/unit/test_breezy_application_adapter.py tests/unit/test_bamboohr_application_adapter.py tests/unit/test_greenhouse_application_adapter.py tests/unit/test_generic_html_application_adapter.py tests/unit/test_icims_application_adapter.py tests/unit/test_lever_application_adapter.py tests/unit/test_recruitee_application_adapter.py tests/unit/test_smartrecruiters_application_adapter.py tests/unit/test_teamtailor_application_adapter.py tests/unit/test_workday_application_adapter.py tests/unit/test_workable_application_adapter.py tests/integration/test_ashby_owned_dry_run_225.py tests/integration/test_bamboohr_adapter_354.py tests/integration/test_greenhouse_controlled_flow_225.py tests/integration/test_cross_provider_lifecycle.py tests/integration/test_lever_form_review_flow.py tests/integration/test_lever_form_review_security.py tests/integration/test_workable_adapter_350.py tests/integration/test_supported_provider_collection.py \u2014 283 passed, 9 skipped, 371 subtests passed.",
+        "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 30 -- H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/integration/test_core_design_principle_flow.py tests/integration/test_application_state_machine_postgres.py tests/integration/test_application_worker_crash_postgres.py \u2014 13 passed, 3 skipped, 18 subtests passed; disposable fixture cleanup verified.",
+        "git diff --check \u2014 PASS."
       ],
       "tests_remaining": [
         "Live deployment, uninterrupted production runtime, authenticated Cloudflare Access/HAR observations, real-provider credentials and production provider outcomes are live-only and coordinator-tracked; they are not local acceptance blockers under the 2026-12-20 DoD. Independent review, hosted CI and merge remain pending."
@@ -3879,12 +3920,457 @@
         "git_commit": "7318ab9daa0c020ccaebbd38e92fdef3bb51fd2a",
         "evidence_path": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
       }
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-main-sync-revalidation",
+      "current_phase": "MJ-REQ-300 revalidated after synchronizing current main",
+      "completed_steps": [
+        "Merged origin/main at 9134960ee9892c9dd3361af9f5596d8844f574ae into MulattoTech/finish-301-impl, preserving main changes from #1858/#1822 and both #298/#300 journal and queue records.",
+        "Reran the focused MJ-REQ-300 synthetic journey on the merged worktree; all selected tests and subtests passed.",
+        "Revalidated catalogue, progress journal, progress dashboard and diff integrity."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      ],
+      "tests_completed": [
+        "Focused MJ-REQ-300 synthetic suite after main sync: 16 passed, 8 subtests passed, 0 failures, 0 skips; JUnit SHA-256 d1c09b0839fcf2dd9bf0c127f040f71d45fd926aff39a2509497679af7328a39.",
+        "tools.verification.catalogue \u2014 PASS.",
+        "tools.verification.progress validate \u2014 PASS.",
+        "tools.verification.progress_dashboard --check \u2014 PASS after refresh.",
+        "git diff --check \u2014 PASS."
+      ],
+      "tests_remaining": [
+        "Hosted checks and the fresh exact-head audit review remain pending. Persistent-profile readmission/recovery, Compose/deployment, hosted acceptance and live-provider observations remain non-blocking verification.md items."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Full-product release readiness remains separate from MJ-REQ-300 requirement acceptance.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "09342e62f81bc0e358885ca70274429a01ef0a01",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T13:15:35Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-293-local-dod-pass",
+      "timestamp": "2026-12-20T13:16:56Z",
+      "current_phase": "LOCAL_DOD_PASS_WITH_BROAD_SUITE_LIMITS",
+      "requirements": [
+        "MJ-REQ-293"
+      ],
+      "acceptance": "PASS for #294 locally buildable/testable DoD under Dylan 2026-12-20, not full-suite acceptance. The executable tree is identical to post-rebase tested source 517e0b924a355062b188a0cfe40fb7c1ef9177e2. Latest full browser: 547 passed/5 failed/20 skipped/146 subtests; four manual-auth/profile host failures on unchanged files vs origin/main (BROWSER_PROFILE_METADATA_UNAVAILABLE/UNSAFE), plus one isolated-passing browser-close response-disposal flake. Guarded PostgreSQL/Redis: 25 passed + 64 subtests. Guarded Compose: Redis outage discovery persistence, outbox/worker recovery, all 10 services healthy after restart, application/operation/receipt and public inventory survival. Post-rebase exact tree: 635 contract tests + 116 subtests, frontend 2,522, nine repaired browser selectors pass. Full unit latest before test setup fixes: 11,139 passed/2 failed/66 skipped/10,179 subtests; corrected two selectors passed 2/2. Full integration (5,351) and seven-domain persistence NOT_RUN. Live/operator/release observations remain coordinator verification.md.",
+      "source_commit": "9ebf76163921507c1c2b395cc5292bb03d116d75",
+      "evidence_paths": [
+        "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
+      ],
+      "completed_steps": [
+        "Merged origin/main into the original PR history and replayed author changes without force-push; executable files match the post-rebase tested tree.",
+        "Adapter and Compose/acceptance contracts: 635 tests + 116 subtests pass.",
+        "Frontend: 2,522 tests; lint 446 files; production build pass.",
+        "Nine repaired browser selectors pass post-rebase.",
+        "Guarded PostgreSQL/Redis: 25 tests + 64 subtests; fixture disposed.",
+        "Guarded Compose recovery passes Redis outage/outbox/worker recovery, ten-service restart health, application/receipt and inventory survival; fixture disposed."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
+      ],
+      "tests_completed": [
+        "Post-merge exact executable tree: 635 contracts/116 subtests; frontend 2,522; nine repaired browser selectors; repository catalogue/progress/dashboard/provenance/diff checks. Guarded PostgreSQL/Redis 25+64 and Compose recovery have executed evidence on byte-identical code/tests.",
+        "Post-latest-main merge: browser bulk/selected-search 2 passed; corrected unit selectors 2 passed; web build passed; frontend Vitest 2,538 passed; lint 448 files passed.",
+        "Guarded PostgreSQL route-save integration file: 51 passed, 29 subtests, 0 failures; fixture disposed. New tests cover source-route-before-match lock order and no-match ineligible behavior.",
+        "Catalogue, progress journal, dashboard, commit provenance and diff checks passed."
+      ],
+      "tests_remaining": [
+        "Full browser matrix not green: 547 passed/5 failed/20 skipped/146 subtests; four manual-auth/profile host cases fail BROWSER_PROFILE_METADATA_UNAVAILABLE or BROWSER_PROFILE_UNSAFE; fifth browser-close response-disposal failure passes isolated.",
+        "Full unit suite not rerun after two setup corrections passed 2/2; previous result 11,139 passed/2 failed/66 skipped/10,179 subtests.",
+        "Full integration (5,351 collected) and seven-domain persistence NOT_RUN; live-only observations stay in coordinator verification.md."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Local #294 PASS covers named executed acceptance scopes only; not a full browser/unit/integration-suite PASS.",
+        "Four unchanged manual-auth/profile cases remain blocked on Windows; no real sign-in or profile data was inspected.",
+        "Fifth browser failure is an isolated-passing Playwright response-disposal flake.",
+        "Full integration and seven-domain persistence remain NOT_RUN.",
+        "Live installed deployment, continuous-operation, HAR, authenticated Cloudflare Access, production and live provider observations remain coordinator-maintained verification.md items.",
+        "Full browser and unit suites were not rerun after latest origin/main merge; earlier red counts are retained as prior evidence, not current-head PASS/FAIL claims.",
+        "Full integration (5,351 collected) and seven-domain persistence remain NOT_RUN."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "9ebf76163921507c1c2b395cc5292bb03d116d75",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
+      }
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-main-1836-revalidation",
+      "current_phase": "MJ-REQ-300 revalidated after integrating current main and PR #1836",
+      "completed_steps": [
+        "Merged origin/main at 4e6eae5e21e6adfb3f3c02e891b000053153dc8b into MulattoTech/finish-301-impl, preserving the #301/#300/#298 journal entries and main #008/#009 records.",
+        "Resolved only generated dashboard and journal conflicts; retained the current #301 capability counts and main #1836 source/test changes.",
+        "Rebuilt the web application and reran the focused MJ-REQ-300 synthetic journey on the merged worktree.",
+        "Rechecked catalogue, progress journal, refreshed dashboard, and diff integrity."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      ],
+      "tests_completed": [
+        "npm --prefix apps/web run build after #1836 \u2014 PASS.",
+        "Focused MJ-REQ-300 journey after main sync \u2014 16 passed, 8 subtests passed, 0 failures, 0 skips; JUnit SHA-256 5a49dc102c91a8938626640ff0b712ff927c32cac6d0832d5d36fffe941a9839.",
+        "tools.verification.catalogue \u2014 PASS.",
+        "tools.verification.progress validate \u2014 PASS.",
+        "tools.verification.progress_dashboard --check \u2014 PASS.",
+        "git diff --check \u2014 PASS."
+      ],
+      "tests_remaining": [
+        "Hosted checks and fresh exact-head audit review remain pending. Persistent-profile readmission/recovery, Compose/deployment, hosted acceptance, and live-provider observations remain coordinator-owned non-blocking verification.md items."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Whole-product release readiness remains separate from MJ-REQ-300 acceptance.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "4f99d9f0c19f8729388c1313d3982a5c1f627854",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T14:14:32Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-main-1860-revalidation",
+      "current_phase": "MJ-REQ-300 revalidated after main/#1860 synchronization",
+      "completed_steps": [
+        "Merged origin/main at 8ac68481ebec17702281e88f82caed70946de3d2 into MulattoTech/finish-301-impl.",
+        "Preserved the #301/#300/#298 records and merged #294/MJ-REQ-293 planning, index, queue, and dashboard updates.",
+        "Rebuilt the web application and reran the focused MJ-REQ-300 synthetic journey on the merged worktree.",
+        "Revalidated catalogue, progress journal, refreshed dashboard, and diff integrity."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "planning/PR_QUEUE.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      ],
+      "tests_completed": [
+        "npm --prefix apps/web run build after #1860 \u2014 PASS.",
+        "Focused MJ-REQ-300 journey after main sync \u2014 16 passed, 8 subtests passed, 0 failures, 0 skips; JUnit SHA-256 c9eef59d34928d7c63d4d98167a19be921fddf5418ccbbedbaed83ec14fc9c86.",
+        "tools.verification.catalogue \u2014 PASS.",
+        "tools.verification.progress validate \u2014 PASS.",
+        "tools.verification.progress_dashboard --check \u2014 PASS after refresh.",
+        "git diff --check \u2014 PASS."
+      ],
+      "tests_remaining": [
+        "Hosted checks and fresh exact-head audit re-review remain pending. Persistent-profile readmission/recovery, Compose/deployment, hosted acceptance and live-provider observations remain coordinator-owned non-blocking verification.md items."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Full-product release readiness remains separate from MJ-REQ-300 acceptance.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "3d8103e8ed991843117a9583c47d0a2238eee16d",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T15:10:36Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-requirement-index-summary-reconciled",
+      "current_phase": "MJ-REQ-300 index summary reconciled to canonical rows",
+      "completed_steps": [
+        "Regenerated REQUIREMENT_INDEX from the canonical capability/reference matrices and verified its summary against all 425 rows.",
+        "Preserved the merged #293 PASS, #294 PARTIAL, and #300 PASS records and refreshed the generated dashboard.",
+        "Reran the focused #301 synthetic journey; all 16 tests and 8 subtests passed.",
+        "Reran the index consistency, catalogue, progress, dashboard, and diff checks."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/GITHUB_ISSUE_MAP.json",
+        "planning/LABELS.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      ],
+      "tests_completed": [
+        "Requirement index generator equality: PASS; rows and summary are 316 PASS / 65 PARTIAL / 44 NOT_RUN (425 total).",
+        "Focused MJ-REQ-300 journey: 16 passed, 8 subtests passed, 0 failures, 0 skips; JUnit SHA-256 e803db05e3984d306ec48487c459539649a8f3b0b8d54987558ad9f0dfe0df57.",
+        "tools.verification.catalogue \u2014 PASS.",
+        "tools.verification.progress validate \u2014 PASS.",
+        "tools.verification.progress_dashboard --check \u2014 PASS.",
+        "git diff --check \u2014 PASS."
+      ],
+      "tests_remaining": [
+        "Hosted checks and fresh exact-head audit re-review remain pending."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "No whole-product release-readiness claim is made.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "0ac600c483ae0cf9b369827b9c9142aa37621b89",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T15:19:59Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-reference-classification-regression-fixed",
+      "current_phase": "MJ-REQ-300 generated index classification regression fixed",
+      "completed_steps": [
+        "Added explicit source classifications for MJ-REF-025, MJ-REF-033, and MJ-REF-042 and taught the index generator to preserve them.",
+        "Regenerated the index and verified row/summary counts of 316 PASS / 65 PARTIAL / 44 NOT_RUN with MJ-REQ-293 PASS, MJ-REQ-294 PARTIAL, and MJ-REQ-300 PASS intact.",
+        "Focused reconciler unit suite passed 8 tests; focused start-execution suite passed 16 tests and 8 subtests with no skips.",
+        "Catalogue, progress, dashboard freshness, generator equality, and diff checks passed."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/REFERENCE_GAP_MATRIX.json",
+        "tools/mjobs_reconcile_planning.py",
+        "planning/REQUIREMENT_INDEX.json",
+        "tests/unit/test_reconcile_planning.py",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      ],
+      "tests_completed": [
+        "tests/unit/test_reconcile_planning.py: 8 passed.",
+        "Focused MJ-REQ-300 journey: 16 passed, 8 subtests passed, 0 failures, 0 skips.",
+        "Requirement index generator equality and status/count assertions: PASS.",
+        "Catalogue, progress validation, dashboard check, diff check: PASS."
+      ],
+      "tests_remaining": [
+        "Hosted checks and fresh exact-head audit re-review pending."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "No whole-product release-readiness claim is made.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "f98bb884b6dee3ce5677153061de14d1a16def60",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T15:27:09Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-main-1834-revalidation",
+      "current_phase": "MJ-REQ-300 revalidated after main/#1834 synchronization",
+      "completed_steps": [
+        "Merged origin/main 074e923bc0614d5209026dfb816bc8b8e54b15e5 and resolved matrix/dashboard conflicts preserving MJ-REQ-300 PASS and main #1/#294 records.",
+        "Regenerated the requirement index and dashboard from canonical matrices; row and summary counts agree at 316 PASS / 65 PARTIAL / 44 NOT_RUN.",
+        "Retained generator-owned classifications for MJ-REF-025, MJ-REF-033, and MJ-REF-042.",
+        "Focused start-execution suite passed 16 tests and 8 subtests with no skips; reconciler unit suite passed 8 tests.",
+        "Catalogue, progress, dashboard freshness, generator equality, and diff checks passed."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-20-mj-req-000-local-acceptance.md",
+        "docs/design/screenshots/1839/README.md"
+      ],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json"
+      ],
+      "tests_completed": [
+        "Focused MJ-REQ-300 journey: 16 passed, 8 subtests passed, 0 failures, 0 skips.",
+        "tests/unit/test_reconcile_planning.py: 8 passed.",
+        "Requirement index generator equality and classification/status/count checks: PASS.",
+        "Catalogue, progress validation, dashboard check, diff check: PASS."
+      ],
+      "tests_remaining": [
+        "Hosted checks and fresh exact-head audit re-review pending."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "No whole-product release-readiness claim is made.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "274b12d274e5fa5c9c63f23ba1ebfad1b29a6244",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T17:06:24Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-main-1863-1865-revalidation",
+      "current_phase": "MJ-REQ-300 revalidated after main/#1863/#1865 synchronization",
+      "completed_steps": [
+        "Merged origin/main 3a1e6b7d55892d0df77da159fe2c3dd216a40a87, which contains #1863/#1865.",
+        "Regenerated the requirement index and dashboard from canonical matrices; row and summary counts agree at 316 PASS / 65 PARTIAL / 44 NOT_RUN.",
+        "Preserved MJ-REQ-001 PASS, MJ-REQ-294 PARTIAL, MJ-REQ-300 PASS and the MJ-REF-025/033/042 area overrides.",
+        "Focused start-execution suite passed 16 tests and 8 subtests with no skips; reconciler unit suite passed 8 tests.",
+        "Catalogue, progress, dashboard freshness, generator equality, provenance, and diff checks passed."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json"
+      ],
+      "tests_completed": [
+        "Focused MJ-REQ-300 journey: 16 passed, 8 subtests passed, 0 failures, 0 skips.",
+        "tests/unit/test_reconcile_planning.py: 8 passed.",
+        "Requirement index generator equality and classification/status/count checks: PASS.",
+        "Catalogue, progress validation, dashboard check, diff check: PASS."
+      ],
+      "tests_remaining": [
+        "Fresh exact-head independent audit and hosted checks pending."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "No whole-product release-readiness claim is made.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "f376654413e5f58ee2d9853a5e7bfb883f45cf35",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T19:57:46Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-main-mjreq000-pass-restored",
+      "current_phase": "MJ-REQ-000 PASS restored from main canonical evidence and index regenerated",
+      "completed_steps": [
+        "Restored the exact MJ-REQ-000 PASS record and dated evidence reference from origin/main 3a1e6b7d55892d0df77da159fe2c3dd216a40a87.",
+        "Regenerated the requirement index/dashboard; the final 425 rows and summary agree at 317 PASS / 64 PARTIAL / 44 NOT_RUN.",
+        "Preserved MJ-REQ-001 PASS, MJ-REQ-294 PARTIAL, MJ-REQ-300 PASS and all three MJ-REF classification overrides.",
+        "Focused start-execution suite passed 16 tests and 8 subtests with no skips; reconciler unit suite passed 8 tests.",
+        "Catalogue, progress, dashboard, generator equality, canonical evidence reference, and diff checks passed."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json"
+      ],
+      "tests_completed": [
+        "Focused MJ-REQ-300 journey: 16 passed, 8 subtests passed, 0 failures, 0 skips.",
+        "tests/unit/test_reconcile_planning.py: 8 passed.",
+        "Requirement index generator equality and row/summary count check: PASS.",
+        "Catalogue, progress validation, dashboard check, diff check: PASS."
+      ],
+      "tests_remaining": [
+        "Fresh exact-head independent audit and hosted checks pending."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "No whole-product release-readiness claim is made.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "b0efb3474fa51ded0c0efd429e7f8900b3c296af",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T20:05:11Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-108-local-acceptance",
+      "timestamp": "2026-12-20T23:09:32Z",
+      "current_phase": "LOCAL_ACCEPTANCE_RECONCILED",
+      "requirements": [
+        "MJ-REQ-108"
+      ],
+      "acceptance": "PASS for the locally testable issue #109 abstraction clauses under the 2026-12-20 local DoD; all six listed modes are provided behind the provider-neutral contract and validated with synthetic tests. Live inference, credentials, deployment/local service, hosted checks, and production consumer wiring are not claimed.",
+      "source_commit": "c2b4f366f37537c94cca28451f0e9e474e5335a8",
+      "evidence_paths": [
+        "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
+      ],
+      "completed_steps": [
+        "Reconciled issue #109 clauses and the 2026-12-20 local DoD against current provider contract/tests.",
+        "Ran focused synthetic provider suite: 49 passed, 107 subtests, 0 failures, 0 errors, 0 skips.",
+        "Regenerated the requirement index; summary now matches its 425 generated rows."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
+      ],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "planning/PR_QUEUE.json"
+      ],
+      "tests_completed": [
+        "Focused provider suite: 49 passed, 107 subtests, 0 failures/errors/skips.",
+        "Requirement index generator equality: 318 PASS / 63 PARTIAL / 44 NOT_RUN (425 total)."
+      ],
+      "tests_remaining": [
+        "Hosted checks and fresh exact-head independent review are pending.",
+        "Live provider inference/credentials and installed deployment/local service are NOT_RUN and nonblocking under the cited local DoD."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "No real provider inference, credentials, deployment, or local model service was used.",
+        "Production consumer wiring is outside the issue #109 abstraction criterion and is not claimed.",
+        "Hosted checks remain pending."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "c2b4f366f37537c94cca28451f0e9e474e5335a8",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
+      }
     }
   ],
-  "current_phase": "MJ-REQ-008 local recovery acceptance verified; PR publication and re-review pending",
+  "current_phase": "LOCAL_ACCEPTANCE_RECONCILED",
   "last_safe_checkpoint": {
-    "git_commit": "7318ab9daa0c020ccaebbd38e92fdef3bb51fd2a",
-    "evidence_path": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
+    "git_commit": "c2b4f366f37537c94cca28451f0e9e474e5335a8",
+    "evidence_path": "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",
@@ -6053,7 +6539,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-13T07:32:53Z",
+  "updated_at": "2026-12-20T20:05:11Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [
@@ -7021,5 +7507,33 @@
       "next_action": "Publish the verified fix to PR #1139 and obtain independent re-review; keep acceptance PARTIAL until it passes."
     },
     "next_action": "Finish the PR #1139 review follow-up, preserve PARTIAL acceptance pending independent review, and complete exact-head verification."
+  },
+  "finish_line_1_campaign": {
+    "issue": "#1 / MJ-REQ-000",
+    "task_id": "task_642f9a114d22",
+    "dispatch_id": "ctx_1a956271cf7a",
+    "branch": "MulattoTech/finish-1-impl",
+    "baseline": "2d933329d70057c9fcc43e17e81668d6d2da4170",
+    "status": "LOCAL_ACCEPTANCE_VERIFIED_PENDING_LIVE_ONLY",
+    "scope": "Shared owned-adapter access-barrier guard and intervention stop mapping",
+    "tests": [
+      "413 passed, 1 skipped, 759 subtests on source head 1eafc1b81b5916df34588514ba0e329854e007fa; the skipped POSIX directory-mode admission case at test_manual_auth_path_security.py:179 is not run on Windows."
+    ],
+    "not_run": [
+      "Live ATS/provider authentication and browser-session recovery",
+      "Seven-dimension observations against live provider instances",
+      "Real external submissions (OFF)"
+    ],
+    "updated_at": "2026-12-20T14:51:48Z",
+    "pr_number": 1834,
+    "head_sha": "1eafc1b81b5916df34588514ba0e329854e007fa",
+    "tested_source_head": "1eafc1b81b5916df34588514ba0e329854e007fa",
+    "latest_change": "Context-bound barrier wiring regression matrix",
+    "live_only": [
+      "Live ATS/provider authentication and browser-session recovery",
+      "Seven-dimension observations against live provider instances"
+    ],
+    "closes_issue_on_merge": true,
+    "evidence": "docs/evidence/2026-12-20-mj-req-000-local-acceptance.md"
   }
 }

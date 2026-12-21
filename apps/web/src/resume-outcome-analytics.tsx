@@ -1,5 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { api } from './api';
+import { Button, EmptyState, ErrorState, SkeletonRows } from './ui/components';
+import './analytics.css';
 
 type OutcomeCategory = 'response' | 'screen' | 'interview' | 'outcome';
 type Metrics = {
@@ -54,6 +56,8 @@ export function ResumeOutcomeAnalytics({ profileId, request = defaultResumeOutco
   profileId: string;
   request?: ResumeOutcomeRequest;
 }) {
+  const startId = useId();
+  const endId = useId();
   const [since, setSince] = useState('');
   const [until, setUntil] = useState('');
   const [appliedWindow, setAppliedWindow] = useState({ since: '', until: '' });
@@ -105,39 +109,82 @@ export function ResumeOutcomeAnalytics({ profileId, request = defaultResumeOutco
     setAppliedWindow({ since, until });
   }
 
-  return <section className="panel" aria-label="Resume version outcome analytics">
-    <div className="toolbar"><div><h2>Resume version outcomes</h2>
-      <p>Compare user-reported responses and milestones for the exact resume text associated with applications.</p>
-    </div></div>
-    <form className="toolbar" onSubmit={applyWindow} aria-label="Outcome time window">
-      <label>From <input aria-label="Outcome window start" type="date" value={since}
-        onChange={event => setSince(event.target.value)} /></label>
-      <label>Through <input aria-label="Outcome window end" type="date" value={until}
-        onChange={event => setUntil(event.target.value)} /></label>
-      <button type="submit" className="quiet">Apply dates</button>
+  return <section className="analytics-section" aria-label="Resume version outcome analytics">
+    <header className="analytics-page-header">
+      <div>
+        <h2>Resume version outcomes</h2>
+        <p>Compare user-reported responses and milestones for the exact resume text associated with applications.</p>
+      </div>
+    </header>
+
+    <form className="analytics-filter-bar" onSubmit={applyWindow} aria-label="Outcome time window">
+      <div className="analytics-filter-field">
+        <label htmlFor={startId}>From</label>
+        <input id={startId} aria-label="Outcome window start" type="date" value={since}
+          onChange={event => setSince(event.target.value)} />
+      </div>
+      <div className="analytics-filter-field">
+        <label htmlFor={endId}>Through</label>
+        <input id={endId} aria-label="Outcome window end" type="date" value={until}
+          onChange={event => setUntil(event.target.value)} />
+      </div>
+      <div className="analytics-filter-actions">
+        <Button type="submit" variant="secondary">Apply dates</Button>
+      </div>
     </form>
-    {!profileId && <p>Select a profile to view resume version outcomes.</p>}
-    {loading && <p role="status">Loading resume outcome analytics…</p>}
-    {error && <p role="alert">{error}</p>}
+
+    {!profileId && <EmptyState
+      title="No profile selected"
+      reason="Select a profile to view resume version outcomes."
+    />}
+    {loading && <div>
+      <p className="analytics-loading-label" role="status">Loading resume outcome analytics…</p>
+      <SkeletonRows count={3}/>
+    </div>}
+    {error && <ErrorState
+      title="Resume outcomes unavailable"
+      problem={error}
+      recovery="Check the selected date range and local service, then apply dates to retry."
+    />}
     {report && <>
-      <p className="muted">{report.sample_size} application{report.sample_size === 1 ? '' : 's'} in this sample. All comparisons are observational; selection bias and sparse samples can affect these results.</p>
+      <p className="analytics-coverage-line">{report.sample_size} application{report.sample_size === 1 ? '' : 's'} in this sample. All comparisons are observational; selection bias and sparse samples can affect these results.</p>
       {report.sample_size === 0
-        ? <p>No user-reported resume versions or outcomes are available in this time window.</p>
-        : <div className="table-wrap"><table>
-          <thead><tr><th scope="col">Resume text</th><th scope="col">Document versions</th>
-            <th scope="col">Applications</th>{categories.map(item => <th scope="col" key={item.key}>{item.label}</th>)}</tr></thead>
-          <tbody>
-            <tr><th scope="row">All versions</th><td>—</td><td>{report.sample_size}</td>
-              {categories.map(item => <td key={item.key}>{report.totals.counts[item.key]} / {report.totals.unknown[item.key]} unknown · {percent(report.totals.rates[item.key])}</td>)}</tr>
-            {report.versions.map(variant => <tr key={variant.variant_id}>
-              <th scope="row">{variant.variant_identity === 'TEXT_SHA256' ? 'Matching resume text' : 'Version identity unavailable'}
-                {variant.warnings.includes('SPARSE_SAMPLE') && <span className="muted"> · Sparse sample</span>}</th>
-              <td>{variant.document_versions.join(', ') || 'Unknown'}</td><td>{variant.sample_size}</td>
-              {categories.map(item => <td key={item.key}>{variant.counts[item.key]} / {variant.unknown[item.key]} unknown · {percent(variant.rates[item.key])}</td>)}
-            </tr>)}
-          </tbody>
-        </table></div>}
-      <p className="muted">A version is linked only when a user reports which prepared resume they used. This report does not verify employer receipt or submission. “Outcome” combines offer, rejection, and withdrawal reports.</p>
+        ? <EmptyState
+            title="No resume outcomes recorded"
+            reason="No user-reported resume versions or outcomes are available in this time window."
+          />
+        : <div className="analytics-table-scroll table-scroll" tabIndex={0}>
+            <table className="analytics-table analytics-table-wide">
+              <thead><tr>
+                <th scope="col">Resume text</th>
+                <th scope="col" className="analytics-col-num">Document versions</th>
+                <th scope="col" className="analytics-col-num">Applications</th>
+                {categories.map(item => <th scope="col" className="analytics-col-num" key={item.key}>{item.label}</th>)}
+              </tr></thead>
+              <tbody>
+                <tr className="analytics-table-summary-row">
+                  <th scope="row">All versions</th>
+                  <td className="analytics-col-num">—</td>
+                  <td className="analytics-col-num num">{report.sample_size}</td>
+                  {categories.map(item => <td className="analytics-col-num num" key={item.key}>
+                    {report.totals.counts[item.key]} / {report.totals.unknown[item.key]} unknown · {percent(report.totals.rates[item.key])}
+                  </td>)}
+                </tr>
+                {report.versions.map(variant => <tr key={variant.variant_id}>
+                  <th scope="row">
+                    {variant.variant_identity === 'TEXT_SHA256' ? 'Matching resume text' : 'Version identity unavailable'}
+                    {variant.warnings.includes('SPARSE_SAMPLE') && <span className="analytics-cell-muted"> · Sparse sample</span>}
+                  </th>
+                  <td className="analytics-col-num num">{variant.document_versions.join(', ') || 'Unknown'}</td>
+                  <td className="analytics-col-num num">{variant.sample_size}</td>
+                  {categories.map(item => <td className="analytics-col-num num" key={item.key}>
+                    {variant.counts[item.key]} / {variant.unknown[item.key]} unknown · {percent(variant.rates[item.key])}
+                  </td>)}
+                </tr>)}
+              </tbody>
+            </table>
+          </div>}
+      <p className="analytics-note">A version is linked only when a user reports which prepared resume they used. This report does not verify employer receipt or submission. “Outcome” combines offer, rejection, and withdrawal reports.</p>
     </>}
   </section>;
 }

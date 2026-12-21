@@ -1,0 +1,322 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-300",
+  "issue": 301,
+  "result": "PASS",
+  "recorded_at_utc": "2026-12-20T07:48:40Z",
+  "scope": "Start Execution acceptance under the 2026-12-20 MJobs Finish Line 1.0 DoD. Workspace and architecture were inspected, the existing local synthetic discovery-to-application journey was executed, and canonical delivery records were updated. Live observations listed below are tracked separately and are not 1.0 blockers.",
+  "tested": {
+    "source_revision": "2d933329d70057c9fcc43e17e81668d6d2da4170",
+    "branch": "MulattoTech/finish-301-impl",
+    "runtime": "Windows, pinned Python 3.12 virtual environment, local Node dependencies from apps/web/package-lock.json, local SQLite and owned synthetic fixtures; source inputs were unchanged at branch HEAD 2d933329d70057c9fcc43e17e81668d6d2da4170 while tracked worktree deltas were canonical records and evidence only.",
+    "source_paths": [
+      "tests/integration/test_mock_fixture_context_boundary_295.py",
+      "tests/integration/test_mock_browser_profile_refusal_172.py",
+      "tests/integration/test_product_outcome_sustain_300.py",
+      "tests/integration/test_source_ats_failure_continuity.py",
+      "tests/browser/test_full_application_e2e_encrypted_session_295.py",
+      "services/applications/mock_adapter.py",
+      "services/applications/browser_profiles.py",
+      "workers/tasks.py"
+    ],
+    "commands": [
+      "npm --prefix apps/web ci",
+      "npm --prefix apps/web run build",
+      "$env:MJOBS_RUN_ENCRYPTED_MOCK_JOURNEY_295='1'; H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -ra --tb=short -o faulthandler_timeout=50 --junitxml=$env:TEMP\\mj-req-300-final-junit.xml tests/integration/test_mock_fixture_context_boundary_295.py tests/integration/test_mock_browser_profile_refusal_172.py tests/integration/test_product_outcome_sustain_300.py tests/integration/test_source_ats_failure_continuity.py tests/browser/test_full_application_e2e_encrypted_session_295.py",
+      "python -m tools.verification.catalogue",
+      "python -m tools.verification.progress validate",
+      "python -m tools.verification.progress_dashboard --check",
+      "git diff --check"
+    ],
+    "results": {
+      "web_build": "PASS: TypeScript check and Vite production build completed.",
+      "focused_tests": "PASS: 16 passed, 8 subtests passed, 0 failed, 0 skipped in 46.89 seconds; JUnit SHA-256 2ac67117f6e0d2791c83d3de727ccc1c7c5df685abaa8d4231a4e1675f8f9611.",
+      "product_flow": "PASS: the owned synthetic employer journey reached one consented mock confirmation and reopened its durable receipt; source failure continuity and ordinary unsafe-profile refusal controls passed.",
+      "validators": "PASS: catalogue, progress journal, progress dashboard freshness, and git diff checks."
+    },
+    "source_sha256": {
+      "tests/integration/test_mock_fixture_context_boundary_295.py": "45148778cad8438c1a9633cd435ad22ba3af7b3e8d75631e571be5dd5985ee68",
+      "tests/integration/test_mock_browser_profile_refusal_172.py": "4a3d309b0ebf7b0912dda66af910dd8db08ddc67f92e69d16d6e60516b6251a4",
+      "tests/integration/test_product_outcome_sustain_300.py": "9782550d8cc5a543201fd62f7f23d9be00ab0f39ddd23231296d921e5198f88b",
+      "tests/integration/test_source_ats_failure_continuity.py": "280aa4d4ecbbefb5dcef67b0bd5ec8efd878ee3a0ed6ed19f6dada1a2a46fdb2",
+      "tests/browser/test_full_application_e2e_encrypted_session_295.py": "20ed3093b1068c01c39cb24a68a3705e55a30f901ad9cd71a9db5d84e3a3eba8",
+      "services/applications/mock_adapter.py": "de53916d4eeebf4efd87affebb169531c968166332733261dd58af80c2f11d72",
+      "services/applications/browser_profiles.py": "15e3df0bc4a01a0e7273f1cc5d7de96c370e70b2419b03bbe875dac3e8eda645",
+      "workers/tasks.py": "ac0e25d974fad0d4ff904fd5d1c6dae1d96873bbd9a622d79064c6ec4da55da7"
+    }
+  },
+  "workspace_inspection": {
+    "repository_and_git": "PASS: existing MJobs repository; assigned worktree was clean before this task, on MulattoTech/finish-301-impl at the source revision above.",
+    "architecture_and_persistence": "PASS: The user interface uses React, TypeScript, and Vite. Python serves web requests, SQLAlchemy/Alembic manages PostgreSQL persistence, and Redis backs queued work; these choices appear in the repository architecture map.",
+    "existing_implementation": "PASS: source discovery, company discovery, ATS detection, matching, document preparation, application adapters and background workers are present; the focused local journey exercised the synthetic discovery-to-application path.",
+    "implementation_journal": "PASS: this evidence and the canonical implementation journal now record the exact local execution and remaining live-only observations."
+  },
+  "live_only_verification": [
+    "Persistent Windows browser-profile readmission and recovery observation.",
+    "Compose/deployment startup and installed-deployment observation.",
+    "Hosted acceptance checks.",
+    "Bounded real-provider checks requiring live provider access or credentials."
+  ],
+  "limitations": [
+    "The focused local run proves the named synthetic journey and its covered controls; it is not a claim that every MJobs capability or full-product release criterion has passed.",
+    "No real employer application was submitted."
+  ],
+  "post_main_revalidation": {
+    "recorded_at_utc": "2026-12-20T13:15:35Z",
+    "branch_head_before_merge": "09342e62f81bc0e358885ca70274429a01ef0a01",
+    "integrated_origin_main_revision": "9134960ee9892c9dd3361af9f5596d8844f574ae",
+    "scope": "Re-ran the #301 focused synthetic journey against the worktree after merging origin/main; conflicts were limited to planning/IMPLEMENTATION_STATE.json and planning/PR_QUEUE.json. Main application, discovery, matching and test changes were retained.",
+    "command": "$env:MJOBS_RUN_ENCRYPTED_MOCK_JOURNEY_295='1'; H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -ra --tb=short -o faulthandler_timeout=50 --junitxml=$env:TEMP\\mj-req-300-after-main-junit.xml tests/integration/test_mock_fixture_context_boundary_295.py tests/integration/test_mock_browser_profile_refusal_172.py tests/integration/test_product_outcome_sustain_300.py tests/integration/test_source_ats_failure_continuity.py tests/browser/test_full_application_e2e_encrypted_session_295.py",
+    "result": "PASS: 16 passed, 8 subtests passed, 0 failed, 0 skipped in 36.16 seconds.",
+    "junit_sha256": "d1c09b0839fcf2dd9bf0c127f040f71d45fd926aff39a2509497679af7328a39",
+    "source_sha256": {
+      "tests/integration/test_mock_fixture_context_boundary_295.py": "45148778cad8438c1a9633cd435ad22ba3af7b3e8d75631e571be5dd5985ee68",
+      "tests/integration/test_mock_browser_profile_refusal_172.py": "4a3d309b0ebf7b0912dda66af910dd8db08ddc67f92e69d16d6e60516b6251a4",
+      "tests/integration/test_product_outcome_sustain_300.py": "9782550d8cc5a543201fd62f7f23d9be00ab0f39ddd23231296d921e5198f88b",
+      "tests/integration/test_source_ats_failure_continuity.py": "280aa4d4ecbbefb5dcef67b0bd5ec8efd878ee3a0ed6ed19f6dada1a2a46fdb2",
+      "tests/browser/test_full_application_e2e_encrypted_session_295.py": "20ed3093b1068c01c39cb24a68a3705e55a30f901ad9cd71a9db5d84e3a3eba8",
+      "services/applications/mock_adapter.py": "de53916d4eeebf4efd87affebb169531c968166332733261dd58af80c2f11d72",
+      "services/applications/browser_profiles.py": "15e3df0bc4a01a0e7273f1cc5d7de96c370e70b2419b03bbe875dac3e8eda645",
+      "workers/tasks.py": "ac0e25d974fad0d4ff904fd5d1c6dae1d96873bbd9a622d79064c6ec4da55da7"
+    },
+    "validators": {
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "PASS after refresh",
+      "diff_check": "PASS"
+    }
+  },
+  "post_1836_revalidation": {
+    "recorded_at_utc": "2026-12-20T14:14:32Z",
+    "pre_merge_branch_head": "4f99d9f0c19f8729388c1313d3982a5c1f627854",
+    "integrated_origin_main_revision": "4e6eae5e21e6adfb3f3c02e891b000053153dc8b",
+    "source_revision_note": "Focused tests were run against the merged worktree containing the exact source/test inputs to be committed; the merge and evidence-record commits change only history/JSON/dashboard records beyond those tested inputs.",
+    "command": "$env:MJOBS_RUN_ENCRYPTED_MOCK_JOURNEY_295='1'; H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -ra --tb=short -o faulthandler_timeout=50 --junitxml=$env:TEMP\\mj-req-300-after-1836-junit.xml tests/integration/test_mock_fixture_context_boundary_295.py tests/integration/test_mock_browser_profile_refusal_172.py tests/integration/test_product_outcome_sustain_300.py tests/integration/test_source_ats_failure_continuity.py tests/browser/test_full_application_e2e_encrypted_session_295.py",
+    "result": "PASS: 16 passed, 8 subtests passed, 0 failed, 0 skipped in 34.78 seconds.",
+    "junit_sha256": "5a49dc102c91a8938626640ff0b712ff927c32cac6d0832d5d36fffe941a9839",
+    "source_sha256": {
+      "tests/integration/test_mock_fixture_context_boundary_295.py": "45148778cad8438c1a9633cd435ad22ba3af7b3e8d75631e571be5dd5985ee68",
+      "tests/integration/test_mock_browser_profile_refusal_172.py": "4a3d309b0ebf7b0912dda66af910dd8db08ddc67f92e69d16d6e60516b6251a4",
+      "tests/integration/test_product_outcome_sustain_300.py": "9782550d8cc5a543201fd62f7f23d9be00ab0f39ddd23231296d921e5198f88b",
+      "tests/integration/test_source_ats_failure_continuity.py": "280aa4d4ecbbefb5dcef67b0bd5ec8efd878ee3a0ed6ed19f6dada1a2a46fdb2",
+      "tests/browser/test_full_application_e2e_encrypted_session_295.py": "20ed3093b1068c01c39cb24a68a3705e55a30f901ad9cd71a9db5d84e3a3eba8",
+      "services/applications/mock_adapter.py": "de53916d4eeebf4efd87affebb169531c968166332733261dd58af80c2f11d72",
+      "services/applications/browser_profiles.py": "fb8ea3725a05e5a337a102115e6297fc2c9143f45164dd7ec2f73226b4ea5510",
+      "workers/tasks.py": "ac0e25d974fad0d4ff904fd5d1c6dae1d96873bbd9a622d79064c6ec4da55da7",
+      "apps/web/src/main.tsx": "60dfa27f83a0ea3245e560e083b84be9e18744598c919d4ab8b0ddf8b1b0654b"
+    },
+    "web_build": "PASS: npm --prefix apps/web run build after integrating #1836.",
+    "validators": {
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "PASS",
+      "diff_check": "PASS"
+    }
+  },
+  "post_1860_revalidation": {
+    "recorded_at_utc": "2026-12-20T15:10:36Z",
+    "pre_merge_branch_head": "3d8103e8ed991843117a9583c47d0a2238eee16d",
+    "integrated_origin_main_revision": "8ac68481ebec17702281e88f82caed70946de3d2",
+    "scope": "Reran the #301 focused journey after merging #1860/current main, retaining main #294/MJ-REQ-293 matrix, index, queue, journal, and generated dashboard records.",
+    "command": "$env:MJOBS_RUN_ENCRYPTED_MOCK_JOURNEY_295='1'; H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -ra --tb=short -o faulthandler_timeout=50 --junitxml=$env:TEMP\\mj-req-300-after-1860-junit.xml tests/integration/test_mock_fixture_context_boundary_295.py tests/integration/test_mock_browser_profile_refusal_172.py tests/integration/test_product_outcome_sustain_300.py tests/integration/test_source_ats_failure_continuity.py tests/browser/test_full_application_e2e_encrypted_session_295.py",
+    "result": "PASS: 16 passed, 8 subtests passed, 0 failed, 0 skipped in 35.84 seconds.",
+    "junit_sha256": "c9eef59d34928d7c63d4d98167a19be921fddf5418ccbbedbaed83ec14fc9c86",
+    "source_sha256": {
+      "tests/integration/test_mock_fixture_context_boundary_295.py": "45148778cad8438c1a9633cd435ad22ba3af7b3e8d75631e571be5dd5985ee68",
+      "tests/integration/test_mock_browser_profile_refusal_172.py": "4a3d309b0ebf7b0912dda66af910dd8db08ddc67f92e69d16d6e60516b6251a4",
+      "tests/integration/test_product_outcome_sustain_300.py": "9782550d8cc5a543201fd62f7f23d9be00ab0f39ddd23231296d921e5198f88b",
+      "tests/integration/test_source_ats_failure_continuity.py": "280aa4d4ecbbefb5dcef67b0bd5ec8efd878ee3a0ed6ed19f6dada1a2a46fdb2",
+      "tests/browser/test_full_application_e2e_encrypted_session_295.py": "20ed3093b1068c01c39cb24a68a3705e55a30f901ad9cd71a9db5d84e3a3eba8",
+      "services/applications/mock_adapter.py": "de53916d4eeebf4efd87affebb169531c968166332733261dd58af80c2f11d72",
+      "services/applications/browser_profiles.py": "fb8ea3725a05e5a337a102115e6297fc2c9143f45164dd7ec2f73226b4ea5510",
+      "workers/tasks.py": "ac0e25d974fad0d4ff904fd5d1c6dae1d96873bbd9a622d79064c6ec4da55da7",
+      "services/company_discovery/monitoring.py": "5fc0d2ac83ca8369ac3eff78261f0efff3ac49ea2d165386761340d97d06d79d",
+      "services/company_discovery/verified_route_intents.py": "2902e06aa1ac29500115821071ad8d8256ef3ed7aa07322a8f36c4f4cdfc1cef",
+      "apps/web/src/main.tsx": "9ae45501b877f87324b81fd86b1d3a5b51c67c3ca46a663998813551f2333d02"
+    },
+    "web_build": "PASS: npm --prefix apps/web run build after integrating #1860.",
+    "validators": {
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "PASS after refresh",
+      "diff_check": "PASS"
+    }
+  },
+  "index_summary_reconciliation": {
+    "recorded_at_utc": "2026-12-20T15:19:59Z",
+    "source_head": "0ac600c483ae0cf9b369827b9c9142aa37621b89",
+    "current_main_revision": "8ac68481ebec17702281e88f82caed70946de3d2",
+    "method": "Regenerated planning/REQUIREMENT_INDEX.json with tools.mjobs_reconcile_planning --apply; generator computes summary directly from requirement rows, so no generator code change was needed.",
+    "verified_index_counts": {
+      "PASS": 316,
+      "PARTIAL": 65,
+      "NOT_RUN": 44,
+      "total": 425
+    },
+    "preserved_statuses": {
+      "MJ-REQ-293": "PASS",
+      "MJ-REQ-294": "PARTIAL",
+      "MJ-REQ-300": "PASS"
+    },
+    "focused_test": {
+      "command": "$env:MJOBS_RUN_ENCRYPTED_MOCK_JOURNEY_295='1'; H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -ra --tb=short -o faulthandler_timeout=50 --junitxml=$env:TEMP\\mj-req-300-index-summary-junit.xml tests/integration/test_mock_fixture_context_boundary_295.py tests/integration/test_mock_browser_profile_refusal_172.py tests/integration/test_product_outcome_sustain_300.py tests/integration/test_source_ats_failure_continuity.py tests/browser/test_full_application_e2e_encrypted_session_295.py",
+      "result": "PASS: 16 passed, 8 subtests passed, 0 failed, 0 skipped in 34.81 seconds.",
+      "junit_sha256": "e803db05e3984d306ec48487c459539649a8f3b0b8d54987558ad9f0dfe0df57"
+    },
+    "validators": {
+      "requirement_index_generator_consistency": "PASS",
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "PASS",
+      "diff_check": "PASS"
+    }
+  },
+  "index_classification_regression_fix": {
+    "recorded_at_utc": "2026-12-20T15:27:09Z",
+    "source_head": "f98bb884b6dee3ce5677153061de14d1a16def60",
+    "change": "Added explicit reference classification overrides to REFERENCE_GAP_MATRIX and applied them in the index generator; curated areas and P3 priorities survive regeneration without triage_required.",
+    "rows": {
+      "MJ-REF-025": {
+        "area": "operations_ux_ci",
+        "priority": "P3",
+        "status": "PASS"
+      },
+      "MJ-REF-033": {
+        "area": "test_harness",
+        "priority": "P3",
+        "status": "PARTIAL"
+      },
+      "MJ-REF-042": {
+        "area": "orchestration_data_security",
+        "priority": "P3",
+        "status": "PASS"
+      }
+    },
+    "verified_counts": {
+      "PASS": 316,
+      "PARTIAL": 65,
+      "NOT_RUN": 44,
+      "total": 425
+    },
+    "tests": {
+      "reconcile_unit": "8 passed",
+      "focused_start_execution": "16 passed, 8 subtests passed, 0 failed, 0 skipped in 34.98 seconds",
+      "junit_sha256": "f3d56cc89420f1bcc2ff05365d75be3fa3728176563f07b4e702f04b8b558074"
+    },
+    "validators": {
+      "index_generator_consistency": "PASS",
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "PASS",
+      "diff_check": "PASS"
+    }
+  },
+  "post_1834_main_sync": {
+    "recorded_at_utc": "2026-12-20T17:06:24Z",
+    "main_revision": "074e923bc0614d5209026dfb816bc8b8e54b15e5",
+    "pr_head_before_sync": "274b12d274e5fa5c9c63f23ba1ebfad1b29a6244",
+    "preserved_statuses": {
+      "MJ-REQ-001": "PASS",
+      "MJ-REQ-294": "PARTIAL",
+      "MJ-REQ-300": "PASS"
+    },
+    "index_counts": {
+      "PASS": 316,
+      "PARTIAL": 65,
+      "NOT_RUN": 44,
+      "total": 425
+    },
+    "reference_area_overrides": {
+      "MJ-REF-025": "operations_ux_ci",
+      "MJ-REF-033": "test_harness",
+      "MJ-REF-042": "orchestration_data_security"
+    },
+    "tests": {
+      "focused_start_execution": "16 passed, 8 subtests passed, 0 failed, 0 skipped in 66.80 seconds",
+      "junit_sha256": "a50a0d59de3c8db22d49330a314184124341918d0cdc8b9b4a093cdddec3fc11",
+      "reconcile_unit": "8 passed"
+    },
+    "checks": {
+      "index_generator_consistency": "PASS",
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "PASS",
+      "diff_check": "PASS"
+    },
+    "web_build": "NOT_RUN for this merge synchronization"
+  },
+  "post_1863_1865_main_sync": {
+    "recorded_at_utc": "2026-12-20T19:57:46Z",
+    "main_revision": "3a1e6b7d55892d0df77da159fe2c3dd216a40a87",
+    "local_head_before_sync": "f376654413e5f58ee2d9853a5e7bfb883f45cf35",
+    "preserved_statuses": {
+      "MJ-REQ-001": "PASS",
+      "MJ-REQ-294": "PARTIAL",
+      "MJ-REQ-300": "PASS"
+    },
+    "index_counts": {
+      "PASS": 316,
+      "PARTIAL": 65,
+      "NOT_RUN": 44,
+      "total": 425
+    },
+    "reference_area_overrides": {
+      "MJ-REF-025": "operations_ux_ci",
+      "MJ-REF-033": "test_harness",
+      "MJ-REF-042": "orchestration_data_security"
+    },
+    "tests": {
+      "focused_start_execution": "16 passed, 8 subtests passed, 0 failed, 0 skipped in 49.37 seconds",
+      "junit_sha256": "0e3a0bfc2c2d81757405aa8f1a1ef551008b0d95b3a498f00c793ec04bc7bbae",
+      "reconcile_unit": "8 passed"
+    },
+    "checks": {
+      "index_generator_consistency": "PASS",
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "PASS",
+      "diff_check": "PASS"
+    },
+    "web_build": "NOT_RUN for this synchronization"
+  },
+  "mj_req_000_acceptance_restore": {
+    "recorded_at_utc": "2026-12-20T20:05:11Z",
+    "source_head_before_fix": "b0efb3474fa51ded0c0efd429e7f8900b3c296af",
+    "main_revision": "3a1e6b7d55892d0df77da159fe2c3dd216a40a87",
+    "restored_source_row": {
+      "requirement": "MJ-REQ-000",
+      "status": "PASS",
+      "evidence": "docs/evidence/2026-12-20-mj-req-000-local-acceptance.md"
+    },
+    "preserved_statuses": {
+      "MJ-REQ-000": "PASS",
+      "MJ-REQ-001": "PASS",
+      "MJ-REQ-294": "PARTIAL",
+      "MJ-REQ-300": "PASS"
+    },
+    "index_counts": {
+      "PASS": 317,
+      "PARTIAL": 64,
+      "NOT_RUN": 44,
+      "total": 425
+    },
+    "reference_area_overrides": {
+      "MJ-REF-025": "operations_ux_ci",
+      "MJ-REF-033": "test_harness",
+      "MJ-REF-042": "orchestration_data_security"
+    },
+    "tests": {
+      "focused_start_execution": "16 passed, 8 subtests passed, 0 failed, 0 skipped in 47.36 seconds",
+      "junit_sha256": "ba207359b0f013d41acf093cf127713d67a597cc56dfdf07fb12fb73f087e15e",
+      "reconcile_unit": "8 passed"
+    },
+    "checks": {
+      "index_generator_consistency": "PASS",
+      "canonical_evidence_reference": "PASS",
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "PASS",
+      "diff_check": "PASS"
+    }
+  }
+}

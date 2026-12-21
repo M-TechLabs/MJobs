@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from './api';
+import { Button, EmptyState, ErrorState, SkeletonRows, StatusChip } from './ui/components';
+import './analytics.css';
 
 type TimelinePoint = {date: string; count: number};
 type Rate = {value: number | null; numerator: number; denominator: number};
@@ -60,22 +62,64 @@ function amount(value: number, currency: string): string {
   }
 }
 
-function RateCard({title, rate, basis}: {title: string; rate: Rate; basis: string}) {
-  return <article className="fact" aria-label={title}>
+function SummaryMetric({
+  title,
+  value,
+  description,
+  unknown = false,
+  accent = false,
+}: {
+  title: string;
+  value: string;
+  description: string;
+  unknown?: boolean;
+  accent?: boolean;
+}) {
+  const valueClass = [
+    'analytics-summary-value',
+    'num',
+    unknown ? 'is-unknown' : '',
+    accent && !unknown ? 'is-accent' : '',
+  ].filter(Boolean).join(' ');
+  return <article className="analytics-summary-item" aria-label={title}>
     <h3>{title}</h3>
-    <strong>{percent(rate.value)}</strong>
-    <p>{rate.numerator} of {rate.denominator} · {basis}</p>
+    <strong className={valueClass}>{value}</strong>
+    <p>{description}</p>
   </article>;
+}
+
+function RateMetric({title, rate, basis}: {title: string; rate: Rate; basis: string}) {
+  return <SummaryMetric
+    title={title}
+    value={percent(rate.value)}
+    unknown={rate.value === null}
+    description={`${rate.numerator} of ${rate.denominator} · ${basis}`}
+  />;
 }
 
 function Timeline({title, points}: {title: string; points: TimelinePoint[]}) {
   const active = points.filter(point => point.count > 0);
-  return <section className="fact" aria-label={title}>
-    <h3>{title}</h3>
-    {!active.length ? <p className="muted">No recorded activity in this window.</p> :
-      <ol aria-label={`${title} daily counts`}>
-        {active.map(point => <li key={point.date}><time dateTime={point.date}>{point.date}</time> · {point.count}</li>)}
-      </ol>}
+  const maxCount = active.reduce((max, point) => Math.max(max, point.count), 1);
+  return <section className="analytics-subsection" aria-label={title}>
+    <div className="analytics-subsection-head">
+      <h3>{title}</h3>
+      {active.length > 0 && <span className="analytics-subsection-meta num">{active.length} active day{active.length === 1 ? '' : 's'}</span>}
+    </div>
+    {!active.length
+      ? <p className="analytics-empty-inline">No recorded activity in this window.</p>
+      : <ol className="analytics-timeline" aria-label={`${title} daily counts`}>
+          {active.map(point => {
+            const width = Math.max(4, Math.round((point.count / maxCount) * 100));
+            return <li key={point.date}>
+              <span className="analytics-timeline-label">
+                <time dateTime={point.date}>{point.date}</time> · <span className="num">{point.count}</span>
+              </span>
+              <span className="analytics-timeline-bar-track" aria-hidden="true">
+                <span className="analytics-timeline-bar-fill" style={{width: `${width}%`}}/>
+              </span>
+            </li>;
+          })}
+        </ol>}
   </section>;
 }
 
@@ -84,19 +128,34 @@ function SourceTable({title, rows, unattributedJobs}: {
   rows: SourceMetric[];
   unattributedJobs: number;
 }) {
-  return <section className="fact" aria-label={title}>
-    <h3>{title}</h3>
-    {!rows.length && unattributedJobs === 0 ? <p className="muted">No jobs are recorded in this window.</p> :
-      !rows.length ? <p className="muted">Source attribution is unavailable for {unattributedJobs} job{unattributedJobs === 1 ? '' : 's'}; effectiveness is unknown.</p> :
-      <div className="table-scroll"><table>
-        <thead><tr><th scope="col">Source</th><th scope="col">Jobs</th><th scope="col">Jobs with applications</th><th scope="col">Application rate</th></tr></thead>
-        <tbody>{rows.map(row => <tr key={row.source_id}>
-          <th scope="row">{row.source}</th><td>{row.jobs}</td><td>{row.jobs_with_applications}</td><td>{percent(row.application_rate)}</td>
-        </tr>)}</tbody>
-      </table></div>}
+  return <section className="analytics-subsection" aria-label={title}>
+    <div className="analytics-subsection-head">
+      <h3>{title}</h3>
+      {unattributedJobs > 0 && <StatusChip variant="attribute">{unattributedJobs} unattributed</StatusChip>}
+    </div>
+    {!rows.length && unattributedJobs === 0
+      ? <p className="analytics-empty-inline">No jobs are recorded in this window.</p>
+      : !rows.length
+        ? <p className="analytics-empty-inline">Source attribution is unavailable for {unattributedJobs} job{unattributedJobs === 1 ? '' : 's'}; effectiveness is unknown.</p>
+        : <div className="analytics-table-scroll table-scroll" tabIndex={0}>
+            <table className="analytics-table">
+              <thead><tr>
+                <th scope="col">Source</th>
+                <th scope="col" className="analytics-col-num">Jobs</th>
+                <th scope="col" className="analytics-col-num">Jobs with applications</th>
+                <th scope="col" className="analytics-col-num">Application rate</th>
+              </tr></thead>
+              <tbody>{rows.map(row => <tr key={row.source_id}>
+                <th scope="row">{row.source}</th>
+                <td className="analytics-col-num num">{row.jobs}</td>
+                <td className="analytics-col-num num">{row.jobs_with_applications}</td>
+                <td className="analytics-col-num num">{percent(row.application_rate)}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>}
     {rows.length > 0 && unattributedJobs > 0 &&
-      <p className="muted">Source attribution is unavailable for {unattributedJobs} job{unattributedJobs === 1 ? '' : 's'}; effectiveness for those jobs is unknown.</p>}
-    <p className="muted">Application rate is jobs with applications divided by attributed jobs in this window. A job can appear under more than one source.</p>
+      <p className="analytics-note">Source attribution is unavailable for {unattributedJobs} job{unattributedJobs === 1 ? '' : 's'}; effectiveness for those jobs is unknown.</p>}
+    <p className="analytics-note">Application rate is jobs with applications divided by attributed jobs in this window. A job can appear under more than one source.</p>
   </section>;
 }
 
@@ -106,52 +165,118 @@ export function AnalyticsDashboard({status, report, error, onRetry}: {
   error?: string;
   onRetry?: () => void;
 }) {
-  if (status === 'loading') return <section className="panel" aria-busy="true" aria-label="Analytics">
-    <h2>Analytics</h2><p role="status">Loading profile analytics…</p>
-  </section>;
-  if (status === 'error') return <section className="panel" aria-label="Analytics">
-    <h2>Analytics</h2><div role="alert"><p>{error || 'Analytics could not be loaded. Try again.'}</p>
-      {onRetry && <button type="button" className="quiet" onClick={onRetry}>Retry analytics</button>}</div>
-  </section>;
-  if (!report) return <section className="panel" aria-label="Analytics">
-    <h2>Analytics</h2><p>Select a profile to view its analytics.</p>
-  </section>;
-  return <section className="panel" aria-labelledby="analytics-heading">
-    <div className="toolbar"><div><h2 id="analytics-heading">Analytics</h2>
-      <p>Profile activity over the last {report.window_days} days.</p></div></div>
-    <div className="two-col">
-      <article className="fact"><h3>Jobs discovered</h3><strong>{report.jobs.total}</strong><p>Recorded for this profile.</p></article>
-      <article className="fact"><h3>Applications created</h3><strong>{report.applications.total}</strong><p>Preparation records created in this window.</p></article>
-      <article className="fact"><h3>Average match</h3><strong>{report.average_match.value === null ? 'Not enough recorded data' : `${report.average_match.value.toFixed(1)} / 100`}</strong><p>{report.average_match.sample_size} current-profile-version scores.</p></article>
-      <RateCard title="Interview rate" rate={report.interview_rate} basis="user-reported pipeline outcomes"/>
-      <RateCard title="Rejection rate" rate={report.rejection_rate} basis="user-reported pipeline outcomes"/>
-      <RateCard title="ATS success rate" rate={report.ats_success_rate} basis="confirmed or unconfirmed submission outcomes"/>
-      <RateCard title="Manual-intervention rate" rate={report.manual_intervention_rate} basis="applications with recorded attempts"/>
+  if (status === 'loading') {
+    return <section className="analytics-section" aria-busy="true" aria-label="Analytics">
+      <header className="analytics-page-header">
+        <div><h2>Analytics</h2><p className="analytics-loading-label" role="status">Loading profile analytics…</p></div>
+      </header>
+      <SkeletonRows count={4}/>
+    </section>;
+  }
+  if (status === 'error') {
+    return <section className="analytics-section" aria-label="Analytics">
+      <header className="analytics-page-header"><div><h2>Analytics</h2></div></header>
+      <ErrorState
+        title="Analytics unavailable"
+        problem={error || 'Analytics could not be loaded. Try again.'}
+        recovery="Check that the local workspace service is running, then retry."
+        action={onRetry && <Button variant="secondary" onClick={onRetry}>Retry analytics</Button>}
+      />
+    </section>;
+  }
+  if (!report) {
+    return <section className="analytics-section" aria-label="Analytics">
+      <header className="analytics-page-header"><div><h2>Analytics</h2></div></header>
+      <EmptyState
+        title="No profile selected"
+        reason="Select a profile to view its analytics."
+      />
+    </section>;
+  }
+
+  return <section className="analytics-section" aria-labelledby="analytics-heading">
+    <header className="analytics-page-header">
+      <div>
+        <h2 id="analytics-heading">Analytics</h2>
+        <p>Profile activity over the last {report.window_days} days.</p>
+      </div>
+      <div className="analytics-header-actions">
+        <StatusChip variant="attribute">Last {report.window_days} days</StatusChip>
+        {onRetry && <Button variant="secondary" size="small" onClick={onRetry}>Refresh</Button>}
+      </div>
+    </header>
+
+    <div className="analytics-summary-grid" role="group" aria-label="Analytics summary metrics">
+      <SummaryMetric
+        title="Jobs discovered"
+        value={String(report.jobs.total)}
+        description="Recorded for this profile."
+      />
+      <SummaryMetric
+        title="Applications created"
+        value={String(report.applications.total)}
+        description="Preparation records created in this window."
+      />
+      <SummaryMetric
+        title="Average match"
+        value={report.average_match.value === null ? 'Not enough recorded data' : `${report.average_match.value.toFixed(1)} / 100`}
+        unknown={report.average_match.value === null}
+        accent={report.average_match.value !== null && report.average_match.value >= 75}
+        description={`${report.average_match.sample_size} current-profile-version scores.`}
+      />
+      <RateMetric title="Interview rate" rate={report.interview_rate} basis="user-reported pipeline outcomes"/>
+      <RateMetric title="Rejection rate" rate={report.rejection_rate} basis="user-reported pipeline outcomes"/>
+      <RateMetric title="ATS success rate" rate={report.ats_success_rate} basis="confirmed or unconfirmed submission outcomes"/>
+      <RateMetric title="Manual-intervention rate" rate={report.manual_intervention_rate} basis="applications with recorded attempts"/>
     </div>
-    <div className="two-col">
+
+    <div className="analytics-split">
       <Timeline title="Jobs over time" points={report.jobs.timeline}/>
       <Timeline title="Applications over time" points={report.applications.timeline}/>
     </div>
-    <div className="two-col">
-      <SourceTable title="Source effectiveness" rows={report.source_effectiveness}
-        unattributedJobs={report.source_attribution_coverage.jobs_without_global_source}/>
-      <SourceTable title="Company-source effectiveness" rows={report.company_source_effectiveness}
-        unattributedJobs={report.source_attribution_coverage.jobs_without_company_source}/>
+
+    <div className="analytics-split">
+      <SourceTable
+        title="Source effectiveness"
+        rows={report.source_effectiveness}
+        unattributedJobs={report.source_attribution_coverage.jobs_without_global_source}
+      />
+      <SourceTable
+        title="Company-source effectiveness"
+        rows={report.company_source_effectiveness}
+        unattributedJobs={report.source_attribution_coverage.jobs_without_company_source}
+      />
     </div>
-    <section className="fact" aria-label="Salary distribution">
-      <h3>Salary distribution</h3>
-      {!report.salary_distribution.length ? <p className="muted">No jobs with a parseable salary are recorded in this window.</p> :
-        <div className="table-scroll"><table>
-          <thead><tr><th scope="col">Currency</th><th scope="col">Pay period</th><th scope="col">Jobs with salary</th><th scope="col">Observed range</th><th scope="col">Median midpoint</th></tr></thead>
-          <tbody>{report.salary_distribution.map(row => <tr key={`${row.currency}:${row.period}`}>
-            <th scope="row">{row.currency}</th><td>{row.period}</td><td>{row.sample_size}</td>
-            <td>{amount(row.minimum, row.currency)} – {amount(row.maximum, row.currency)}</td>
-            <td>{amount(row.median, row.currency)}</td>
-          </tr>)}</tbody>
-        </table></div>}
-      <p className="muted">Salary values remain grouped by reported currency and pay period; values are not converted.</p>
+
+    <section className="analytics-subsection analytics-subsection-standalone" aria-label="Salary distribution">
+      <div className="analytics-subsection-head">
+        <h3>Salary distribution</h3>
+        <span className="analytics-subsection-meta">Grouped by reported currency and pay period</span>
+      </div>
+      {!report.salary_distribution.length
+        ? <p className="analytics-empty-inline">No jobs with a parseable salary are recorded in this window.</p>
+        : <div className="analytics-table-scroll table-scroll" tabIndex={0}>
+            <table className="analytics-table">
+              <thead><tr>
+                <th scope="col">Currency</th>
+                <th scope="col">Pay period</th>
+                <th scope="col" className="analytics-col-num">Jobs with salary</th>
+                <th scope="col" className="analytics-col-num">Observed range</th>
+                <th scope="col" className="analytics-col-num">Median midpoint</th>
+              </tr></thead>
+              <tbody>{report.salary_distribution.map(row => <tr key={`${row.currency}:${row.period}`}>
+                <th scope="row">{row.currency}</th>
+                <td>{row.period}</td>
+                <td className="analytics-col-num num">{row.sample_size}</td>
+                <td className="analytics-col-num num">{amount(row.minimum, row.currency)} – {amount(row.maximum, row.currency)}</td>
+                <td className="analytics-col-num num">{amount(row.median, row.currency)}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>}
+      <p className="analytics-note">Salary values remain grouped by reported currency and pay period; values are not converted.</p>
     </section>
-    <p className="muted">{report.attribution_note}</p>
+
+    <p className="analytics-note">{report.attribution_note}</p>
   </section>;
 }
 

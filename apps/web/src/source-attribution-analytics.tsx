@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { Button, EmptyState, ErrorState, SkeletonRows, StatusChip } from './ui/components';
+import './analytics.css';
 
 type FirstDiscovery = {
   source: string | null;
@@ -56,6 +58,7 @@ export function SourceAttributionAnalytics({ profileId }: { profileId: string })
   const [data, setData] = useState<SourceAttributionData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     if (!profileId) {
@@ -82,56 +85,103 @@ export function SourceAttributionAnalytics({ profileId }: { profileId: string })
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [profileId]);
+  }, [profileId, retry]);
 
-  return <section className="panel" aria-label="Source attribution analytics">
-    <div className="toolbar"><div><h2>Source attribution</h2>
-      <p>See where jobs were first observed, which saved posting was selected as authoritative, and which source matches the application route.</p>
-    </div></div>
-    {!profileId&&<p>Select a profile to view its application route attribution.</p>}
-    {loading&&<p role="status">Loading source attribution…</p>}
-    {error&&<p role="alert">{error}</p>}
-    {data&&<>
-      <p className="muted">Application attribution follows the selected saved route and state. A saved state does not confirm external submission. Discovery speed compares saved observations only for jobs seen by multiple named sources; equal observation times remain ties.</p>
-      {data.truncated&&<p role="status">Showing a bounded sample of {data.sampled_jobs.toLocaleString()} of {data.total_jobs.toLocaleString()} jobs.</p>}
-      <section aria-label="Discovery speed" className="panel">
-        <h3>Discovery speed</h3>
-        {data.fastest_discovery.compared_jobs===0
-          ? <p>No jobs have observations from multiple named sources yet.</p>
-          : <p>{data.fastest_discovery.leader
-            ? `${data.fastest_discovery.leader} had the most first observations across ${data.fastest_discovery.compared_jobs} comparable jobs.`
-            : `No single source leads across ${data.fastest_discovery.compared_jobs} comparable jobs.`}
-            {' '}{data.fastest_discovery.tied_jobs} job(s) had tied first observations.</p>}
-        {data.fastest_discovery.sources.length>0&&<div className="table-wrap"><table>
-          <thead><tr><th>Source</th><th>Observed jobs</th><th>First observations</th><th>Tied first</th><th>Compared jobs</th><th>Median delay (minutes)</th></tr></thead>
-          <tbody>{data.fastest_discovery.sources.map((source,index)=><tr key={`${source.source}-${index}`}>
-            <th scope="row">{source.source}</th>
-            <td>{source.observed_jobs}</td>
-            <td>{source.first_discoveries}</td>
-            <td>{source.tied_first_discoveries}</td>
-            <td>{source.compared_jobs}</td>
-            <td>{source.median_lag_seconds===null?'Unknown':Math.round(source.median_lag_seconds/60)}</td>
-          </tr>)}</tbody>
-        </table></div>}
+  return <section className="analytics-section" aria-label="Source attribution analytics">
+    <header className="analytics-page-header">
+      <div>
+        <h2>Source attribution</h2>
+        <p>See where jobs were first observed, which saved posting was selected as authoritative, and which source matches the application route.</p>
+      </div>
+    </header>
+
+    {!profileId && <EmptyState
+      title="No profile selected"
+      reason="Select a profile to view its application route attribution."
+    />}
+    {loading && <div>
+      <p className="analytics-loading-label" role="status">Loading source attribution…</p>
+      <SkeletonRows count={3}/>
+    </div>}
+    {error && <ErrorState
+      title="Source attribution unavailable"
+      problem={error}
+      recovery="Check the local workspace connection and retry loading attribution records."
+      action={<Button variant="secondary" size="small" onClick={() => setRetry(value => value + 1)}>Retry source attribution</Button>}
+    />}
+    {data && <>
+      <p className="analytics-note">Application attribution follows the selected saved route and state. A saved state does not confirm external submission. Discovery speed compares saved observations only for jobs seen by multiple named sources; equal observation times remain ties.</p>
+      {data.truncated && <p className="analytics-coverage-line" role="status">Showing a bounded sample of {data.sampled_jobs.toLocaleString()} of {data.total_jobs.toLocaleString()} jobs.</p>}
+
+      <section aria-label="Discovery speed" className="analytics-subsection analytics-subsection-standalone">
+        <div className="analytics-subsection-head">
+          <h3>Discovery speed</h3>
+          <StatusChip variant="attribute">{data.fastest_discovery.compared_jobs} comparable</StatusChip>
+        </div>
+        {data.fastest_discovery.compared_jobs === 0
+          ? <p className="analytics-empty-inline">No jobs have observations from multiple named sources yet.</p>
+          : <p className="analytics-note">{data.fastest_discovery.leader
+              ? `${data.fastest_discovery.leader} had the most first observations across ${data.fastest_discovery.compared_jobs} comparable jobs.`
+              : `No single source leads across ${data.fastest_discovery.compared_jobs} comparable jobs.`}
+              {' '}{data.fastest_discovery.tied_jobs} job(s) had tied first observations.</p>}
+        {data.fastest_discovery.sources.length > 0 && <div className="analytics-table-scroll table-scroll" tabIndex={0}>
+          <table className="analytics-table analytics-table-wide">
+            <thead><tr>
+              <th scope="col">Source</th>
+              <th scope="col" className="analytics-col-num">Observed jobs</th>
+              <th scope="col" className="analytics-col-num">First observations</th>
+              <th scope="col" className="analytics-col-num">Tied first</th>
+              <th scope="col" className="analytics-col-num">Compared jobs</th>
+              <th scope="col" className="analytics-col-num">Median delay (minutes)</th>
+            </tr></thead>
+            <tbody>{data.fastest_discovery.sources.map((source, index) => <tr key={`${source.source}-${index}`}>
+              <th scope="row">{source.source}</th>
+              <td className="analytics-col-num num">{source.observed_jobs}</td>
+              <td className="analytics-col-num num">{source.first_discoveries}</td>
+              <td className="analytics-col-num num">{source.tied_first_discoveries}</td>
+              <td className="analytics-col-num num">{source.compared_jobs}</td>
+              <td className="analytics-col-num num">{source.median_lag_seconds === null ? 'Unknown' : Math.round(source.median_lag_seconds / 60)}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>}
       </section>
-      <h3>Per-job attribution</h3>
-      <p className="muted">Attribution coverage in this sample: first observed {data.coverage.first_discovered}, authoritative posting {data.coverage.authoritative_posting}, application route source {data.coverage.application_source}.</p>
-      <div className="table-wrap"><table>
-        <thead><tr><th>Job</th><th>First discovered</th><th>Authoritative posting</th><th>Selected application route source</th></tr></thead>
-        <tbody>{data.jobs.map(job=><tr key={job.job_id}>
-          <th scope="row">{job.title}<span className="muted"> · {job.company}</span></th>
-          <td>{job.first_discovered
-            ? <>{job.first_discovered.tied?'Tied: ':''}{job.first_discovered.source||job.first_discovered.sources.join(', ')}<span className="muted"> · {timeLabel(job.first_discovered.observed_at)}</span></>
-            : 'Unknown'}</td>
-          <td>{job.authoritative_posting
-            ? `${job.authoritative_posting.source||'Unknown source'} · ${job.authoritative_posting.authority}`
-            : 'Unknown'}</td>
-          <td>{job.application_source
-            ? `${job.application_source.source||'Unknown source'} · saved state ${job.application_source.application_state}`
-            : 'No saved application route'}</td>
-        </tr>)}</tbody>
-      </table></div>
-      {data.jobs.length===0&&<p>No saved jobs are available for attribution.</p>}
+
+      <section className="analytics-subsection" aria-label="Per-job attribution">
+        <div className="analytics-subsection-head">
+          <h3>Per-job attribution</h3>
+          <span className="analytics-subsection-meta num">{data.jobs.length} job{data.jobs.length === 1 ? '' : 's'} shown</span>
+        </div>
+        <p className="analytics-coverage-line">
+          Attribution coverage in this sample: first observed <strong className="num">{data.coverage.first_discovered}</strong>, authoritative posting <strong className="num">{data.coverage.authoritative_posting}</strong>, application route source <strong className="num">{data.coverage.application_source}</strong>.
+        </p>
+        {data.jobs.length === 0
+          ? <EmptyState
+              title="No saved jobs"
+              reason="No saved jobs are available for attribution."
+            />
+          : <div className="analytics-table-scroll table-scroll" tabIndex={0}>
+              <table className="analytics-table analytics-table-wide">
+                <thead><tr>
+                  <th scope="col">Job</th>
+                  <th scope="col">First discovered</th>
+                  <th scope="col">Authoritative posting</th>
+                  <th scope="col">Selected application route source</th>
+                </tr></thead>
+                <tbody>{data.jobs.map(job => <tr key={job.job_id}>
+                  <th scope="row">{job.title}<span className="analytics-cell-muted"> · {job.company}</span></th>
+                  <td>{job.first_discovered
+                    ? <>{job.first_discovered.tied ? 'Tied: ' : ''}{job.first_discovered.source || job.first_discovered.sources.join(', ')}<span className="analytics-cell-muted"> · {timeLabel(job.first_discovered.observed_at)}</span></>
+                    : <span className="status-chip status-chip-attribute">Unknown</span>}</td>
+                  <td>{job.authoritative_posting
+                    ? <>{job.authoritative_posting.source || 'Unknown source'} · <span className={`status-chip ${job.authoritative_posting.authority === 'VERIFIED_EMPLOYER' ? 'status-chip-current' : 'status-chip-attribute'}`}>{job.authoritative_posting.authority}</span></>
+                    : <span className="status-chip status-chip-attribute">Unknown</span>}</td>
+                  <td>{job.application_source
+                    ? <>{job.application_source.source || 'Unknown source'} · <span className="status-chip status-chip-attribute">saved state {job.application_source.application_state}</span></>
+                    : <span className="analytics-cell-muted">No saved application route</span>}</td>
+                </tr>)}</tbody>
+              </table>
+            </div>}
+      </section>
     </>}
   </section>;
 }

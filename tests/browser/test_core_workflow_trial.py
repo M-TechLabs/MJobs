@@ -173,7 +173,7 @@ class CoreWorkflowTrialBrowserTests(unittest.TestCase):
                         "Reviewed synthetic profile")
                     saved_answer.get_by_label("I reviewed and verified this answer").check()
                     saved_answer.get_by_label("I approve exact reuse for this question").check()
-                    page.get_by_role("button", name="Save profile and answers", exact=True).click()
+                    page.get_by_role("button", name="Save profile", exact=True).click()
                     expect(page.get_by_role("status").filter(has_text="Reusable answers saved")).to_be_visible()
                     profile = store.profile(profile_id)
                     reviewed = [row for row in profile["facts"]
@@ -192,6 +192,7 @@ class CoreWorkflowTrialBrowserTests(unittest.TestCase):
                     # Persist an explicit search filter in the UI without
                     # triggering external source collection.
                     navigate("Sources")
+                    page.get_by_text("Request limits and schedule jitter", exact=True).click()
                     expect(page.get_by_text(
                         "Source policies and provider cooldowns apply to every collection",
                         exact=False)).to_be_visible()
@@ -207,6 +208,7 @@ class CoreWorkflowTrialBrowserTests(unittest.TestCase):
                     # board is created, so reload through the normal UI readback.
                     page.reload(wait_until="domcontentloaded")
                     navigate("Sources")
+                    page.get_by_text("Cadence and capabilities", exact=True).click()
                     expect(page.get_by_text("concurrency 2", exact=False)).to_be_visible()
                     search_form = page.locator("form").filter(
                         has=page.get_by_label("Search name", exact=True))
@@ -447,7 +449,7 @@ class CoreWorkflowTrialBrowserTests(unittest.TestCase):
                     # Update synthetic profile metadata, then prepare a second
                     # revision and prove version one's bytes remain intact.
                     navigate("Profile")
-                    page.get_by_label("preferred name", exact=True).fill("Synthetic Applicant v2")
+                    page.get_by_label("Preferred name", exact=True).fill("Synthetic Applicant v2")
                     page.get_by_role("button", name="Save profile", exact=True).click()
                     expect(page.get_by_role("status").filter(has_text="Profile saved")).to_be_visible()
                     navigate("Jobs")

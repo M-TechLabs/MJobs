@@ -257,6 +257,7 @@ class CompanySourceVerify82BrowserTests(unittest.TestCase):
                         self.assertEqual(owned_row["monitoring"]["revision"], initial_monitoring["revision"])
                         self.assertIs(owned_row["monitoring"]["enabled"], True)
                         card = page.locator(f'.company-source-card[data-source-id="{source["id"]}"]')
+                        card.get_by_text("Monitoring and automatic collection", exact=True).click()
                         verify_button = card.get_by_role("button", name="Verify", exact=True)
                         disclosure = card.locator(".company-source-verify")
                         expect(disclosure).to_contain_text("https://verify.example")
