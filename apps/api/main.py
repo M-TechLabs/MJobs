@@ -1080,7 +1080,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                source_registry: SourceAdapterRegistry = DEFAULT_SOURCE_ADAPTER_REGISTRY,
                application_registry: ApplicationAdapterRegistry = DEFAULT_APPLICATION_ADAPTER_REGISTRY,
                company_context_client_factory=None,
-               company_context_router_factory=None):
+               company_context_router_factory=None,
+               agent_registry_factory=None):
     from services.applications.configuration import configured_submission_policy
     submission_policy = configured_submission_policy()
     from services.applications.browser_profiles import configured_browser_profile
@@ -1265,6 +1266,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_transient_retention_router(store=store))
     from apps.api.operation_progress import create_operation_progress_router
     app.include_router(create_operation_progress_router(store))
+    from apps.api.agent_diagnostics import create_agent_diagnostics_router
+    app.include_router(create_agent_diagnostics_router(
+        store, registry_factory=agent_registry_factory,
+    ))
     from apps.api.dice_preview import create_dice_preview_router
     app.include_router(create_dice_preview_router(store, operation_mode))
     hosts = ["127.0.0.1", "localhost", "api", "testserver"]

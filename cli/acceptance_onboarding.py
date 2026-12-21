@@ -161,7 +161,7 @@ def begin_first_run(page, base_url, *, acceptance_run_id):
     wizard.get_by_role('button', name='Open profile', exact=True).click()
     page.get_by_label('Full name', exact=True).fill('Synthetic Onboarding Applicant')
     page.get_by_label('Email', exact=True).fill('onboarding@example.invalid')
-    page.locator('label').filter(has_text='Work arrangements').locator('select').select_option('REMOTE')
+    page.get_by_role('group', name='Work arrangements', exact=True).get_by_label('Remote', exact=True).check()
     # Select the intended value explicitly; the server also supplies it as the
     # default, so the wizard's optional "Keep current default" vanishes on save.
     page.get_by_label('Ask me to choose a route for each job', exact=True).check()

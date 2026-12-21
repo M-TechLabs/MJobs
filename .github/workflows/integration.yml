@@ -2,10 +2,10 @@ name: Integration - PostgreSQL and Redis
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
-  push:
-    branches: [main]
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
       shards:
@@ -41,7 +41,7 @@ jobs:
   shard:
     name: Integration / shard ${{ matrix.shard }}
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
@@ -152,9 +152,14 @@ jobs:
       HEAVY: ${{ needs.changes.outputs.heavy }}
       SHARD_COUNT: ${{ inputs.shards || '8' }}
       POSTGRES_TEMPLATE: ${{ inputs.postgres_template && '1' || '0' }}
+      DRAFT: ${{ github.event.pull_request.draft }}
     steps:
       - name: Require all integration shards to have passed
         run: |
+          if [ "$DRAFT" = true ] && [ "$RESULT" = skipped ]; then
+            echo 'Draft PR: integration shards are deferred until ready_for_review.'
+            exit 0
+          fi
           if [ "$HEAVY" = false ] && [ "$RESULT" = skipped ]; then
             echo 'Documentation-only change: integration shards legitimately skipped.'
             exit 0
@@ -165,16 +170,16 @@ jobs:
           fi
           echo 'Every integration shard passed with isolated PostgreSQL and Redis.'
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        if: env.HEAVY == 'true'
+        if: env.HEAVY == 'true' && env.DRAFT != 'true'
         with:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: env.HEAVY == 'true'
+        if: env.HEAVY == 'true' && env.DRAFT != 'true'
         with:
           pattern: integration-results-*
           path: outputs/ci/matrix
       - name: Reconcile every exact integration test identity and requested template proof
-        if: env.HEAVY == 'true'
+        if: env.HEAVY == 'true' && env.DRAFT != 'true'
         run: |
           proof=()
           if [ "$POSTGRES_TEMPLATE" = 1 ]; then proof+=(--postgres-template); fi

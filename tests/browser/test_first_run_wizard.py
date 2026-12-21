@@ -265,7 +265,7 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                                          "Enter on a wizard action must not submit or navigate the page")
                         page.get_by_label("Full name", exact=True).fill("Example Applicant")
                         page.get_by_label("Email", exact=True).fill("imported@example.invalid")
-                        page.locator("label").filter(has_text="Work arrangements").locator("select").select_option("REMOTE")
+                        page.get_by_role("group", name="Work arrangements", exact=True).get_by_label("Remote", exact=True).check()
                         # Drain the initial empty-profile refresh before arming the
                         # first save, so its requests cannot satisfy the gate.
                         page.wait_for_function("async () => await window.fixtureApplicationsReadbackCount() >= 1")

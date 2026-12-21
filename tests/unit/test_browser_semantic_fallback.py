@@ -156,7 +156,23 @@ class _Playwright:
 
 @contextmanager
 def _playwright_fixture(playwright):
-    yield playwright
+    # This semantic port has no Playwright coroutine bridge. Lifecycle bounds
+    # are exercised separately with native-shaped async ports and real Chromium.
+    def synthetic_call(budget, target, method, *args, cleanup=False, **kwargs):
+        if not cleanup:
+            budget.checkpoint()
+        if method == "evaluate":
+            from services.discovery.sources.browser_runtime import CONTENT_SCRIPT
+            result = (target.content() if args[0] == CONTENT_SCRIPT else
+                      target.locator('script[type="application/ld+json"]').all_text_contents())
+        else:
+            result = getattr(target, method)(*args, **kwargs)
+        if not cleanup:
+            budget.checkpoint()
+        return result
+
+    with patch("services.discovery.sources.browser_bounds.BrowserBudget.call", synthetic_call):
+        yield playwright
 
 
 class BrowserSemanticFallbackTests(unittest.TestCase):
@@ -169,7 +185,7 @@ class BrowserSemanticFallbackTests(unittest.TestCase):
         source = None
         with patch.dict("os.environ", {
                 "MJOBS_BROWSER_COLLECTION_ORIGINS": '{"fixture":"' + ORIGIN + '"}',
-        }), patch("playwright.sync_api.sync_playwright",
+        }), patch("services.discovery.sources.browser_runtime.bounded_playwright",
                   return_value=_playwright_fixture(playwright)), \
              patch.object(BrowserCollection, "_fetch_document",
                           return_value=(html.encode("utf-8"), "text/html")) as fetch:
@@ -199,6 +215,30 @@ class BrowserSemanticFallbackTests(unittest.TestCase):
             ),
             [],
         )
+
+    def test_nested_organization_fields_do_not_shadow_job_fields(self):
+        html = _card().replace(
+            '<span itemprop="name">Example Co</span>',
+            '<span itemprop="name">Example Co</span>'
+            '<a itemprop="url" href="https://company.example">Company</a>'
+            '<span itemprop="identifier">company-1</span>'
+            '<span itemprop="description">Company description</span>',
+        )
+        batch, source, *_ = self._search(html)
+        self.assertNotIsInstance(batch, SourceError)
+        self.assertEqual(len(batch.items), 1)
+        self.assertEqual(batch.items[0].raw["id"], "data-17")
+        self.assertEqual(batch.items[0].raw["description"], "Build reliable systems.")
+        self.assertEqual(source.normalize(batch.items[0].raw)["application_url"],
+                         ORIGIN + "/jobs/data-17")
+
+    def test_nested_entity_cannot_supply_missing_job_title(self):
+        html = _card().replace('<h2 itemprop="title">Data Engineer</h2>', '')
+        html = html.replace('<span itemprop="name">Example Co</span>',
+                            '<span itemprop="name">Example Co</span>'
+                            '<span itemprop="title">Company title</span>')
+        with self.assertRaises(SourceError):
+            _semantic_job_postings(html, PAGE_URL, ORIGIN)
 
     def test_ambiguous_title_or_job_link_fails_closed(self):
         for html in (
@@ -243,7 +283,7 @@ class BrowserSemanticFallbackTests(unittest.TestCase):
         self.assertEqual([route.action for route in context.route_results], ["fulfill"])
         self.assertEqual(fetch.call_args.args, (ORIGIN + "/",))
         self.assertEqual(context.options, {
-            "service_workers": "block", "java_script_enabled": False,
+            "service_workers": "block", "java_script_enabled": True,
         })
         self.assertTrue(playwright.launch_kwargs["headless"])
         self.assertEqual((context.close_count, browser.close_count), (1, 1))
@@ -277,6 +317,14 @@ class BrowserSemanticFallbackTests(unittest.TestCase):
         self.assertIsInstance(failure, SourceError)
         self.assertEqual(failure.code, "SOURCE_PAYLOAD_INVALID")
         self.assertEqual(check.pages, 1)
+        self.assertEqual((context.close_count, browser.close_count), (1, 1))
+
+    def test_uninterpretable_page_is_not_a_complete_empty_inventory(self):
+        failure, _, _, _, context, browser, _, _ = self._search(
+            '<main id="jobs"></main><script>renderJobs()</script>',
+        )
+        self.assertIsInstance(failure, SourceError)
+        self.assertEqual(failure.code, "SOURCE_PAYLOAD_INVALID")
         self.assertEqual((context.close_count, browser.close_count), (1, 1))
 
 

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import copy
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -504,6 +506,87 @@ def test_execute_appends_only_new_rows_idempotently_and_never_edits_external_row
     assert len(empty_transport.rows) == 4
 
 
+def test_concurrent_confirmed_syncs_serialize_and_reject_the_second_plan(store):
+    insert_application(store)
+    enable_target(store)
+    append_started = threading.Event()
+    second_started = threading.Event()
+    release_append = threading.Event()
+    state_lock = threading.Lock()
+    state = {"headers": [], "rows": [], "append_calls": 0, "read_calls": 0}
+
+    class SharedTransport:
+        append_only = True
+
+        def read_snapshot(self):
+            with state_lock:
+                state["read_calls"] += 1
+                return {
+                    "headers": copy.deepcopy(state["headers"]),
+                    "rows": copy.deepcopy(state["rows"]),
+                }
+
+        def append_rows(self, rows):
+            append_started.set()
+            assert release_append.wait(timeout=5)
+            with state_lock:
+                state["append_calls"] += 1
+                appended = copy.deepcopy(rows)
+                if not state["headers"] and appended:
+                    state["headers"] = appended.pop(0)
+                state["rows"].extend(appended)
+            return {"appended_row_count": len(rows)}
+
+    transport = SharedTransport()
+    plan = plan_sheets_tracker_sync(store, "fixture", [], [])
+
+    def execute():
+        return execute_sheets_tracker_sync(
+            store, "fixture", transport, confirmed=True,
+            expected_plan_sha256=plan["plan_sha256"],
+        )
+
+    def execute_second():
+        second_started.set()
+        return execute()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(execute)
+        assert append_started.wait(timeout=5)
+        second = pool.submit(execute_second)
+        assert second_started.wait(timeout=5)
+        release_append.set()
+        assert first.result(timeout=5)["appended_row_count"] == 2
+        with pytest.raises(SheetsTrackerSyncError) as error:
+            second.result(timeout=5)
+
+    assert error.value.code == "PLAN_STALE"
+    assert state["append_calls"] == 1
+    assert len(state["rows"]) == 1
+
+
+def test_sync_lock_is_released_after_transport_read_failure(store):
+    insert_application(store)
+    enable_target(store)
+    transport = FakeAppendOnlyTransport()
+    plan = plan_sheets_tracker_sync(store, "fixture", [], [])
+    transport.fail_read = True
+
+    with pytest.raises(SheetsTrackerSyncError) as error:
+        execute_sheets_tracker_sync(
+            store, "fixture", transport, confirmed=True,
+            expected_plan_sha256=plan["plan_sha256"],
+        )
+    assert error.value.code == "TRANSPORT_READ_FAILED"
+
+    transport.fail_read = False
+    receipt = execute_sheets_tracker_sync(
+        store, "fixture", transport, confirmed=True,
+        expected_plan_sha256=plan["plan_sha256"],
+    )
+    assert receipt["appended_row_count"] == 2
+
+
 def test_ambiguous_rows_are_held_and_never_appended(store):
     insert_application(store, suffix="amb", company="Ambiguous Co",
                        title="Same Title", url="https://jobs.example.test/amb/1")
@@ -562,3 +645,36 @@ def test_profile_isolation_and_foreign_profile_never_see_each_other(store):
     ]
     assert owner_transport.rows[1][:2] == ["Owner Co", "Owner Role"]
     assert "Other Co" not in repr(owner_transport.rows)
+
+
+def test_profiles_and_store_instances_sharing_a_sheet_reject_stale_second_sync(store):
+    insert_application(store, "fixture", suffix="shared-one", company="First Co",
+                       title="First Role", url="https://jobs.example.test/shared/1")
+    insert_application(store, "other-profile", suffix="shared-two", company="Second Co",
+                       title="Second Role", url="https://jobs.example.test/shared/2")
+    enable_target(store, "fixture", spreadsheet_id="shared-sheet")
+    enable_target(store, "other-profile", spreadsheet_id="shared-sheet")
+    headers = ["Company", "Title", "Application URL", "Status", "Created At", "Submitted At"]
+    first_plan = plan_sheets_tracker_sync(store, "fixture", headers, [])
+    second_plan = plan_sheets_tracker_sync(store, "other-profile", headers, [])
+    transport = FakeAppendOnlyTransport(headers=headers)
+
+    # A second Store object represents another app deployment using the same DB.
+    other_deployment = Store(store.engine.url)
+    try:
+        first_receipt = execute_sheets_tracker_sync(
+            store, "fixture", transport, confirmed=True,
+            expected_plan_sha256=first_plan["plan_sha256"],
+        )
+        assert first_receipt["appended_row_count"] == 1
+        with pytest.raises(SheetsTrackerSyncError) as error:
+            execute_sheets_tracker_sync(
+                other_deployment, "other-profile", transport, confirmed=True,
+                expected_plan_sha256=second_plan["plan_sha256"],
+            )
+        assert error.value.code == "PLAN_STALE"
+        assert len(transport.append_calls) == 1
+        assert transport.rows[0][:2] == ["First Co", "First Role"]
+        assert "Second Co" not in repr(transport.rows)
+    finally:
+        other_deployment.engine.dispose()
