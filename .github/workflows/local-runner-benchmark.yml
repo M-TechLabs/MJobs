@@ -18,9 +18,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' &&
       github.run_attempt == 1
-    runs-on:
-      group: mjobs-protected-main-shard-benchmark
-      labels: [self-hosted, linux, x64, mjobs-shard-benchmark]
+    runs-on: [self-hosted, linux, x64, mjobs-shard-benchmark]
     strategy:
       fail-fast: false
       max-parallel: 2
