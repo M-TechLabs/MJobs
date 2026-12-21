@@ -76,7 +76,8 @@ class BrowserDiagnosticLiveRerun403Tests(unittest.TestCase):
                         admitted = client.post("/discovery", json=request)
                     self.assertEqual(admitted.status_code, 202, admitted.text)
                     parent_id = admitted.json()["operation_id"]
-                    self.assertEqual(execute_operation(parent_id)["status"], "COMPLETED")
+                    parent_result = execute_operation(parent_id)
+                    self.assertEqual(parent_result["status"], "COMPLETED", parent_result)
                     self.assertEqual(fixture["requests"], {"/": 1, "/next": 1})
 
                     def snapshot_parent_and_products():
