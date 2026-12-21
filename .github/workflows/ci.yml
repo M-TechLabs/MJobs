@@ -24,7 +24,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: fast-${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.force_hosted == true && format('fast-fallback-{0}', inputs.expected_sha) || (github.event_name == 'pull_request' && format('fast-pr-{0}', github.event.pull_request.number) || format('fast-{0}', github.ref)) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
 jobs:
   changes:

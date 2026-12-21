@@ -1,4 +1,29 @@
-# B3 local PR checks - BLOCKED_VALIDATION
+# B3 local PR checks - VALIDATING
+
+
+## Concurrency correction authorized 2026-12-21 20:24Z
+
+Coordinator messages `msg_dc9dfd7cb85d` and `msg_970f46358326` authorize fixing
+and retesting the demonstrated concurrency regression, without weakening tests.
+The preceding 3600-second run on clean `ed07b2cb953096f9f4af651a1bb553849a7f6671`
+completed with **2 failed, 11429 passed, 67 skipped, 2 xfailed, 11 warnings and
+10269 subtests passed**, in 1380.37s (overall gate 1393.5s). Failures were the
+existing `test_merge_queue_gates.py` assertions at lines 208 and 245: B3 had
+replaced the existing CI PR/ref groups with a SHA-only group. PG/Redis did not run.
+
+Correction preserves the original CI `fast-pr-{number}` / `fast-{ref}` groups and
+its unchanged ready_for_review cancellation exception. Integration likewise keeps
+its original PR/ref group and PR cancellation semantics. Only forced
+workflow_dispatch uses separate `fast-fallback-{sha}` / `integration-fallback-{sha}`
+groups. No existing tests were edited. The original cancellation/readback barrier
+remains the cross-group no-overlap control.
+
+Focused result on corrected source: **PASS**, 124 tests and 76 subtests in 3.30s:
+`python -m pytest -q tests/unit/test_merge_queue_gates.py tests/unit/test_local_pr_fallback.py tests/unit/test_public_ci_tools.py tests/unit/test_final_ci_integrity.py`.
+Actionlint (ShellCheck disabled) and whitespace validation also passed. Next run:
+`python tools/dev/prepush.py --integration --budget-seconds 3600 --python-timeout-seconds 3600`.
+Publication remains gated on that complete result, fresh A1 and independent review;
+no live measurement is claimed. Earlier sections below are historical receipts.
 
 ## Latest resume: task_4637a035db07, 2026-12-21 19:57Z
 

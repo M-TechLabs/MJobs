@@ -14,7 +14,7 @@ B1 owns `infra/local-runner/pool/` and ephemeral runner qualification.
 | `merge_group`, both enable variables true | Same local pool |
 | Fork PR, main push, schedule, normal manual dispatch | Hosted |
 | `force_hosted=true` | Hosted; exact branch and source SHA inputs mandatory |
-| `ready_for_review` | Does not cancel an in-progress validation |
+| CI `ready_for_review` | Does not cancel an in-progress CI validation; integration retains its existing PR cancellation semantics |
 | Local job already started, assigned, or completed | No automatic replacement |
 | Changed PR head/base/merge source, missing original source metadata | Refuse before cancellation |
 | Cancellation pending, raced runner pickup, ambiguous dispatch | Stop; operator recovery required |
@@ -60,7 +60,8 @@ the controller token. Normal check jobs retain their existing read permissions.
    source; PRs continue testing the merge tree. Fallback runs all heavy checks
    conservatively and the CI aggregate still requires sibling gates.
 
-The SHA concurrency group serializes each workflow, including fallback. The
+Existing CI and integration PR/ref concurrency groups and cancellation semantics
+are preserved. Forced workflow dispatches use separate SHA-keyed fallback groups. The
 single controller plus cancel-confirm/readback is the no-overlap protocol;
 concurrency alone does not deduplicate sequential executions. A crash after
 cancellation or an uncertain dispatch is **not** automatically retried. Cancelled
