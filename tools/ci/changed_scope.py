@@ -27,6 +27,18 @@ def heavy_required(event: str, paths: list[str] | None) -> bool:
     return not is_docs_only(paths)
 
 
+def fast_gate_skip_allowed(job: str, *, draft: bool, heavy: bool) -> bool:
+    """Only draft PRs and docs-only PR/queue heads may skip expensive fast jobs."""
+    return job in {'python', 'web'} and (draft or not heavy)
+
+
+def heavy_job_should_run(event: str, *, draft: bool, heavy: bool) -> bool:
+    """Run heavy jobs for non-diff events, ready code PRs, and code merge groups."""
+    if event not in EVENTS_WITH_DIFF:
+        return True
+    return heavy and (event == 'merge_group' or (event == 'pull_request' and not draft))
+
+
 def changed_paths() -> list[str] | None:
     # --no-renames reports both sides of a rename, so a move into docs/ still lists the old path.
     result = subprocess.run(['git', 'diff', '--name-only', '--no-renames', 'HEAD^1', 'HEAD'],

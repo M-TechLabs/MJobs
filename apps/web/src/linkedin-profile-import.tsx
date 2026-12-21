@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { api } from './api';
+import { Button, EmptyState, ErrorState, Field, StatusChip } from './ui/components';
 
 type ImportRow = {
   id: string;
@@ -46,6 +47,7 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
   const sequence = useRef(0);
   const input = useRef<HTMLInputElement>(null);
   const activeProfile = useRef(profileId);
+  const fieldPrefix = useId();
 
   // Profile ownership changes at render time, before any old async callback can
   // publish data or reuse a selected file during the next effect pass.
@@ -222,55 +224,93 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
     }
   }
 
-  if (!saved) return <section className="panel"><h2>LinkedIn profile export</h2>
-    <p>Save this career profile before importing a user supplied ZIP export.</p></section>;
+  if (!saved) return <section className="ledger-section documents-tool-section">
+    <div className="ledger-section-heading">
+      <div><h2>LinkedIn profile export</h2></div>
+    </div>
+    <EmptyState
+      title="Save your profile first"
+      reason="Save this career profile before importing a user supplied ZIP export."
+    />
+  </section>;
 
-  return <section className="panel" aria-label="LinkedIn profile export review">
-    <h2>LinkedIn profile export</h2>
-    <p>Import a ZIP export you saved from LinkedIn. Files stay local; extracted claims remain unverified until you review them.</p>
-    <label>Profile export ZIP (up to 10 MiB)
-      <input key={profileId} ref={input} type="file" accept=".zip,application/zip" disabled={working || busy}
-        onChange={event => { setFile(event.target.files?.[0] || null); setFileProfileId(profileId); setError(''); }} />
-    </label>
-    <button type="button" disabled={fileProfileId !== profileId || !file || working || busy} onClick={() => void upload()}>Import export</button>
-    {loading && <p role="status">Loading saved imports…</p>}
-    {error && <p role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
-    <h3>Saved exports</h3>
-    {imports.filter(item => item.profile_id === profileId).map(item => <div className="document" key={item.id} data-import-profile={item.profile_id}>
-      <strong>{item.filename}</strong>
-      <p>{item.size_bytes} bytes · saved {new Date(item.created_at).toLocaleString()}</p>
-      <button type="button" disabled={working || busy} onClick={() => void openImport(item.id)}>Review claims</button>
-    </div>)}
+  return <section className="ledger-section documents-tool-section" aria-label="LinkedIn profile export review">
+    <div className="ledger-section-heading">
+      <div>
+        <h2>LinkedIn profile export</h2>
+        <p>Import a ZIP export you saved from LinkedIn. Files stay local; extracted claims remain unverified until you review them.</p>
+      </div>
+    </div>
+    <div className="documents-upload-submit">
+      <Field id={`${fieldPrefix}-zip`} label="Profile export ZIP (up to 10 MiB)">
+        <input key={profileId} ref={input} type="file" accept=".zip,application/zip" disabled={working || busy}
+          onChange={event => { setFile(event.target.files?.[0] || null); setFileProfileId(profileId); setError(''); }} />
+      </Field>
+      <div className="documents-upload-actions">
+        <Button type="button" variant="secondary" disabled={fileProfileId !== profileId || !file || working || busy} onClick={() => void upload()}>Import export</Button>
+      </div>
+    </div>
+    {loading && <p role="status" className="muted">Loading saved imports…</p>}
+    {error && <div className="documents-error-slot">
+      <ErrorState
+        title="Profile export error"
+        problem={error}
+        recovery="Check that the file is a valid ZIP export under 10 MiB and try again."
+      />
+    </div>}
+    {notice && <p role="status" className="documents-notice">{notice}</p>}
+    <div className="documents-subhead"><h3>Saved exports</h3></div>
+    <div className="documents-rows">
+      {imports.filter(item => item.profile_id === profileId).map(item => <div className="document documents-row" key={item.id} data-import-profile={item.profile_id}>
+        <div className="documents-row-main">
+          <div className="documents-row-copy">
+            <strong>{item.filename}</strong>
+            <p className="documents-row-meta">{item.size_bytes} bytes · saved <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></p>
+          </div>
+          <div className="documents-row-actions">
+            <Button type="button" variant="secondary" size="small" disabled={working || busy} onClick={() => void openImport(item.id)}>Review claims</Button>
+          </div>
+        </div>
+      </div>)}
+    </div>
     {!loading && imports.every(item => item.profile_id !== profileId) && <p className="muted">No saved profile exports.</p>}
-    {detail && detail.profile_id === profileId && <div role="region" aria-label="Imported claim review">
+    {detail && detail.profile_id === profileId && <div className="documents-claim-review" role="region" aria-label="Imported claim review">
       <h3>Review {detail.filename}</h3>
-      <p>Original SHA-256: <code>{detail.sha256}</code></p>
-      {detail.claims.map(claim => <article className="fact-suggestion" key={claim.id} data-claim-state={claim.state}>
-        <p><strong>{claim.kind}</strong> · {claim.source_file}, row {claim.source_row}, field {claim.source_field}</p>
+      <p>Original SHA-256: <code className="documents-hash">{detail.sha256}</code></p>
+      {detail.claims.map(claim => <article className="documents-claim-row" key={claim.id} data-claim-state={claim.state}>
+        <div className="documents-claim-head">
+          <p><strong>{claim.kind}</strong> · {claim.source_file}, row {claim.source_row}, field {claim.source_field}</p>
+          <StatusChip
+            variant={claim.state === 'APPROVED' ? 'current' : claim.state === 'REJECTED' ? 'attribute' : 'stale'}
+            icon={claim.state === 'APPROVED' ? 'check' : claim.state === 'REJECTED' ? undefined : 'clock'}>
+            {claim.state}
+          </StatusChip>
+        </div>
         {claim.state === 'PENDING' || claim.state === 'APPROVING' ? <>
-          <label>{claim.source_field} claim
+          <Field id={`${fieldPrefix}-claim-${claim.id}`} label={`${claim.source_field} claim`}
+            hint={claim.state === 'APPROVING'
+              ? 'Approval is saved as an intent. Finish it normally if the saved profile version is current, or check the current version and explicitly confirm a retry.'
+              : 'Unverified claim. Saving an edit keeps it pending; approval is a separate action.'}>
             <textarea maxLength={4000} value={drafts[claim.id] ?? claim.original_text}
               disabled={working || busy || claim.state === 'APPROVING'}
               onChange={event => setDrafts(current => ({ ...current, [claim.id]: event.target.value }))} />
-          </label>
-          <small>{claim.state === 'APPROVING'
-            ? 'Approval is saved as an intent. Finish it normally if the saved profile version is current, or check the current version and explicitly confirm a retry.'
-            : 'Unverified claim. Saving an edit keeps it pending; approval is a separate action.'}</small>
-          <div className="actions">
-            {claim.state === 'PENDING' && <button type="button" disabled={working || busy} onClick={() => void review(claim, 'EDIT')}>Save edit</button>}
-            <button type="button" className="primary" disabled={working || busy}
-              onClick={() => void review(claim, 'APPROVE')}>{claim.state === 'APPROVING' ? 'Finish approval' : 'Approve claim'}</button>
-            {claim.state === 'APPROVING' && <button type="button" disabled={working || busy || !claim.decision_token}
-              onClick={() => void prepareApprovalRetry(claim)}>Check current profile version</button>}
-            {claim.state === 'PENDING' && <button type="button" className="quiet" disabled={working || busy} onClick={() => void review(claim, 'REJECT')}>Reject claim</button>}
+          </Field>
+          <div className="documents-claim-actions">
+            {claim.state === 'PENDING' && <Button type="button" variant="secondary" disabled={working || busy} onClick={() => void review(claim, 'EDIT')}>Save edit</Button>}
+            <Button type="button" variant="primary" disabled={working || busy}
+              onClick={() => void review(claim, 'APPROVE')}>{claim.state === 'APPROVING' ? 'Finish approval' : 'Approve claim'}</Button>
+            {claim.state === 'APPROVING' && <Button type="button" variant="secondary" disabled={working || busy || !claim.decision_token}
+              onClick={() => void prepareApprovalRetry(claim)}>Check current profile version</Button>}
+            {claim.state === 'PENDING' && <Button type="button" variant="quiet" disabled={working || busy} onClick={() => void review(claim, 'REJECT')}>Reject claim</Button>}
           </div>
-          {claim.state === 'APPROVING' && retryVersions[claim.id] && <div className="actions" aria-label="Confirm approval retry">
-            <p>This retry preserves the reviewed claim and its saved approval. Current profile version: <code>{retryVersions[claim.id]}</code>.</p>
-            <button type="button" className="primary" disabled={working || busy}
-              onClick={() => void review(claim, 'APPROVE', retryVersions[claim.id])}>Confirm retry on this version</button>
-            <button type="button" className="quiet" disabled={working || busy}
-              onClick={() => setRetryVersions(values => { const next = { ...values }; delete next[claim.id]; return next; })}>Cancel retry</button>
+          {claim.state === 'APPROVING' && retryVersions[claim.id] && <div className="documents-claim-retry" aria-label="Confirm approval retry">
+            <p>This retry preserves the reviewed claim and its saved approval. Current profile version: <code className="documents-hash">{retryVersions[claim.id]}</code>.</p>
+            <div className="documents-claim-actions">
+              <Button type="button" variant="primary" disabled={working || busy}
+                onClick={() => void review(claim, 'APPROVE', retryVersions[claim.id])}>Confirm retry on this version</Button>
+              <Button type="button" variant="quiet" disabled={working || busy}
+                onClick={() => setRetryVersions(values => { const next = { ...values }; delete next[claim.id]; return next; })}>Cancel retry</Button>
+            </div>
           </div>}
         </> : <p role="status">{claim.state === 'APPROVED' ? 'Approved and linked to a career fact.' : 'Rejected; original claim retained.'}</p>}
       </article>)}

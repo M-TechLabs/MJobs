@@ -1,5 +1,6 @@
 """No-Docker safety tests for the opt-in disposable fixture lifecycle."""
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -755,3 +756,310 @@ class FixtureGuardTests(TestCase):
         for service in guard.SERVICES - {"worker"}:
             self.assertIn(f"  {service}:\n", yaml)
             self.assertIn("labels: *recovery-labels", yaml)
+
+
+class FailedStartCleanupTests(TestCase):
+    """Strict cleanup of a fresh project whose ``compose up`` failed before containers."""
+    PROJECT = "mjobs-fixture-0123456789ab"
+    TOKEN = "b" * 32
+    STARTED = 1_800_000_000.0
+
+    class FakeEngine:
+        """Minimal stateful Docker double; records every command it receives."""
+
+        def __init__(self, project, started):
+            self.project = project
+            self.started = started
+            self.calls = []
+            self.containers = []          # container label dicts for the project
+            self.volumes = {}             # name -> row
+            self.networks = {}            # name -> row
+            self.volume_users = {}        # volume name -> container ids
+            self.foreign_volumes = ["otherproject_database"]
+            self.fail_on = None
+
+        def stamp(self, offset=1.0):
+            moment = datetime.fromtimestamp(self.started + offset, tz=timezone.utc)
+            return moment.strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
+
+        def add_volume(self, part, *, name=None, labels=None, created=1.0):
+            name = name or f"{self.project}_{part}"
+            base = {guard.PROJECT_LABEL: self.project, guard.COMPOSE_VOLUME_LABEL: part}
+            self.volumes[name] = {"Name": name, "Labels": base if labels is None else labels,
+                                  "CreatedAt": self.stamp(created)}
+
+        def add_network(self, part, *, name=None, labels=None, created=1.0, attached=None):
+            name = name or f"{self.project}_{part}"
+            base = {guard.PROJECT_LABEL: self.project, guard.COMPOSE_NETWORK_LABEL: part}
+            self.networks[name] = {"Name": name, "Labels": base if labels is None else labels,
+                                   "Created": self.stamp(created),
+                                   "Containers": attached or {}}
+
+        def __call__(self, *args, **kwargs):
+            self.calls.append(args)
+            if self.fail_on and args[:2] == self.fail_on:
+                raise RuntimeError("Docker command failed (1); stderr omitted")
+            if args[:2] == ("ps", "-aq"):
+                joined = " ".join(args)
+                for volume, users in self.volume_users.items():
+                    if f"volume={volume}" in joined:
+                        return "\n".join(users)
+                return "cid-1" if self.containers and "label=" in joined else ""
+            if args[:2] in (("volume", "ls"), ("network", "ls")):
+                table = self.volumes if args[0] == "volume" else self.networks
+                joined = " ".join(args)
+                names = [n for n, row in table.items()
+                         if row["Labels"].get(guard.PROJECT_LABEL) == self.project
+                         or (f"name={self.project}_" in joined and n.startswith(self.project))]
+                if args[0] == "volume" and f"name={self.project}_" in joined:
+                    names.extend(self.foreign_volumes_matching())
+                return "\n".join(dict.fromkeys(names))
+            if args[1:2] == ("inspect",) and args[0] in ("volume", "network"):
+                table = self.volumes if args[0] == "volume" else self.networks
+                return "\n".join(json.dumps(table[n]) for n in args[4:])
+            if args[:2] in (("volume", "rm"), ("network", "rm")):
+                table = self.volumes if args[0] == "volume" else self.networks
+                for name in args[2:]:
+                    del table[name]
+                return "\n".join(args[2:])
+            raise AssertionError(f"unexpected Docker command: {args}")
+
+        def foreign_volumes_matching(self):
+            return []
+
+    def engine(self):
+        return self.FakeEngine(self.PROJECT, self.STARTED)
+
+    def full_failed_start(self):
+        engine = self.engine()
+        for part in sorted(guard.VOLUMES):
+            engine.add_volume(part)
+        return engine
+
+    def run_cleanup(self, engine, project=None, token=None, started=None):
+        containers = [engine_row for engine_row in engine.containers]
+        with patch.object(guard, "docker", side_effect=engine), \
+                patch.object(guard, "containers", return_value=containers):
+            return guard.cleanup(project or self.PROJECT, token or self.TOKEN,
+                                 failed_start_since=self.STARTED if started is None else started)
+
+    def removed(self, engine):
+        return [args for args in engine.calls if args[1:2] == ("rm",)]
+
+    def test_removes_only_strict_compose_volumes_after_failed_up(self):
+        engine = self.full_failed_start()
+        self.run_cleanup(engine)
+        self.assertEqual(engine.volumes, {})
+        removed = self.removed(engine)
+        self.assertEqual([args[0] for args in removed], ["volume"])
+        self.assertEqual(set(removed[0][2:]),
+                         {f"{self.PROJECT}_{part}" for part in guard.VOLUMES})
+        # never a Compose down, container removal or broad prune
+        for args in engine.calls:
+            self.assertNotIn("prune", args)
+            self.assertNotIn("down", args)
+            self.assertNotEqual(args[:2], ("rm", "-f"))
+
+    def test_removes_this_projects_unattached_networks_too(self):
+        engine = self.full_failed_start()
+        engine.add_network("private")
+        engine.add_network("ui")
+        self.run_cleanup(engine)
+        self.assertEqual((engine.volumes, engine.networks), ({}, {}))
+        self.assertEqual({args[0] for args in self.removed(engine)}, {"volume", "network"})
+
+    def test_nothing_created_is_a_noop_without_any_removal(self):
+        engine = self.engine()
+        self.run_cleanup(engine)
+        self.assertEqual(self.removed(engine), [])
+
+    def test_denies_when_any_container_exists_and_uses_normal_ownership_path(self):
+        engine = self.full_failed_start()
+        engine.containers = [{guard.PROJECT_LABEL: self.PROJECT, guard.TOKEN_LABEL: "c" * 32,
+                              guard.SERVICE_LABEL: "api", guard.EXPIRY_LABEL: "9"}]
+        with self.assertRaisesRegex(RuntimeError, "unowned container"):
+            self.run_cleanup(engine)
+        self.assertEqual(self.removed(engine), [])
+        with patch.object(guard, "containers", return_value=engine.containers), \
+                self.assertRaisesRegex(RuntimeError, "project has containers"):
+            guard.cleanup_failed_start(self.PROJECT, self.TOKEN, self.STARTED)
+
+    def test_denies_non_fixture_or_live_project_names_before_docker(self):
+        for project in ("mjobs-micro", "mjobs", "mjobs-personal", "mjobs-fixture-ABCDEF012345",
+                        "mjobs-fixture-0123456789", "mjobs-fixture-0123456789abc",
+                        "mjobs-fixture-native293-01"):
+            with self.subTest(project=project), patch.object(guard, "docker") as docker, \
+                    patch.object(guard, "containers") as containers:
+                with self.assertRaises(ValueError):
+                    guard.cleanup(project, self.TOKEN, failed_start_since=self.STARTED)
+                docker.assert_not_called()
+                containers.assert_not_called()
+
+    def test_denies_malformed_token_or_missing_start_time_before_docker(self):
+        with patch.object(guard, "docker") as docker, patch.object(guard, "containers", return_value=[]):
+            with self.assertRaises(ValueError):
+                guard.cleanup_failed_start(self.PROJECT, "not-a-token", self.STARTED)
+            for bad in (None, "now", True):
+                with self.assertRaises(ValueError):
+                    guard.cleanup_failed_start(self.PROJECT, self.TOKEN, bad)
+            docker.assert_not_called()
+
+    def test_denies_resource_with_unexpected_name_or_part_label(self):
+        cases = {
+            "unknown part": lambda e: e.add_volume("secrets"),
+            "name does not match part label": lambda e: e.add_volume(
+                "database", name=f"{self.PROJECT}_queue"),
+            "foreign project label": lambda e: e.add_volume(
+                "documents", labels={guard.PROJECT_LABEL: "mjobs-micro",
+                                     guard.COMPOSE_VOLUME_LABEL: "documents"}),
+            "missing compose resource label": lambda e: e.add_volume(
+                "documents", labels={guard.PROJECT_LABEL: self.PROJECT}),
+            "different guard token": lambda e: e.add_volume(
+                "documents", labels={guard.PROJECT_LABEL: self.PROJECT,
+                                     guard.COMPOSE_VOLUME_LABEL: "documents",
+                                     guard.TOKEN_LABEL: "c" * 32}),
+            "unexpected network": lambda e: e.add_network("host"),
+        }
+        for label, mutate in cases.items():
+            with self.subTest(label):
+                engine = self.engine()
+                engine.add_volume("queue")
+                mutate(engine)
+                with self.assertRaisesRegex(RuntimeError, "ownership mismatch"):
+                    self.run_cleanup(engine)
+                self.assertEqual(self.removed(engine), [])
+                self.assertIn(f"{self.PROJECT}_queue", engine.volumes)
+
+    def test_matching_guard_token_label_is_accepted(self):
+        engine = self.engine()
+        engine.add_volume("documents", labels={
+            guard.PROJECT_LABEL: self.PROJECT, guard.COMPOSE_VOLUME_LABEL: "documents",
+            guard.TOKEN_LABEL: self.TOKEN})
+        self.run_cleanup(engine)
+        self.assertEqual(engine.volumes, {})
+
+    def test_denies_preexisting_or_unparseable_resource_age(self):
+        for label, created in (("before this run", -3600.0), ("just outside skew", -6.0)):
+            with self.subTest(label):
+                engine = self.engine()
+                engine.add_volume("queue", created=created)
+                with self.assertRaisesRegex(RuntimeError, "not created by this run"):
+                    self.run_cleanup(engine)
+                self.assertEqual(self.removed(engine), [])
+        engine = self.engine()
+        engine.add_volume("queue")
+        engine.volumes[f"{self.PROJECT}_queue"]["CreatedAt"] = "not-a-time"
+        with self.assertRaisesRegex(RuntimeError, "not created by this run"):
+            self.run_cleanup(engine)
+        engine = self.engine()
+        engine.add_volume("queue", created=-guard.FAILED_START_CLOCK_SLACK_SECONDS + 0.5)
+        self.run_cleanup(engine)
+        self.assertEqual(engine.volumes, {})
+
+    def test_denies_volume_or_network_attached_to_any_container(self):
+        engine = self.full_failed_start()
+        engine.volume_users[f"{self.PROJECT}_queue"] = ["someone-elses-container"]
+        with self.assertRaisesRegex(RuntimeError, "volume is attached"):
+            self.run_cleanup(engine)
+        self.assertEqual(self.removed(engine), [])
+        engine = self.full_failed_start()
+        engine.add_network("private", attached={"abc": {"Name": "stranger"}})
+        with self.assertRaisesRegex(RuntimeError, "network has attached containers"):
+            self.run_cleanup(engine)
+        self.assertEqual(self.removed(engine), [])
+
+    def test_unrelated_resources_are_never_listed_or_removed(self):
+        engine = self.full_failed_start()
+        other = "mjobs-fixture-ffffffffffff"
+        for name in ("database", "queue"):
+            engine.volumes[f"{other}_{name}"] = {
+                "Name": f"{other}_{name}", "CreatedAt": engine.stamp(),
+                "Labels": {guard.PROJECT_LABEL: other, guard.COMPOSE_VOLUME_LABEL: name}}
+        engine.volumes["mjobs-micro_database"] = {
+            "Name": "mjobs-micro_database", "CreatedAt": engine.stamp(),
+            "Labels": {guard.PROJECT_LABEL: "mjobs-micro",
+                       guard.COMPOSE_VOLUME_LABEL: "database"}}
+        self.run_cleanup(engine)
+        self.assertEqual(set(engine.volumes), {f"{other}_database", f"{other}_queue",
+                                               "mjobs-micro_database"})
+
+    def test_name_prefix_match_with_foreign_label_fails_closed(self):
+        engine = self.full_failed_start()
+        engine.volumes[f"{self.PROJECT}_stray"] = {
+            "Name": f"{self.PROJECT}_stray", "Labels": {"owner": "someone"},
+            "CreatedAt": engine.stamp()}
+        with self.assertRaisesRegex(RuntimeError, "ownership mismatch"):
+            self.run_cleanup(engine)
+        self.assertEqual(self.removed(engine), [])
+
+    def test_residual_resource_after_removal_is_reported_not_claimed_clean(self):
+        engine = self.full_failed_start()
+        with patch.object(guard, "project_resources", return_value={
+                "containers": [], "volumes": ["left"], "networks": []}):
+            with self.assertRaisesRegex(RuntimeError, "not proven"):
+                self.run_cleanup(engine)
+
+    def test_recovery_mode_cannot_use_failed_start_path(self):
+        with patch.object(guard, "docker") as docker:
+            with self.assertRaises(ValueError):
+                guard.cleanup(self.PROJECT, self.TOKEN, recovery_mode=True,
+                              failed_start_since=self.STARTED)
+            docker.assert_not_called()
+
+    def test_default_cleanup_without_failed_start_still_requires_container_ownership(self):
+        with patch.object(guard, "containers", return_value=[]), \
+                patch.object(guard, "docker") as docker:
+            with self.assertRaisesRegex(RuntimeError, "No labelled containers"):
+                guard.cleanup(self.PROJECT, self.TOKEN)
+            docker.assert_not_called()
+
+    def test_docker_timestamp_parser_handles_nanoseconds_offsets_and_garbage(self):
+        epoch = datetime(2026, 12, 20, 7, 41, 58, tzinfo=timezone.utc).timestamp()
+        self.assertEqual(guard.docker_timestamp_epoch("2026-12-20T07:41:58Z"), epoch)
+        self.assertAlmostEqual(
+            guard.docker_timestamp_epoch("2026-12-20T07:41:58.987654321Z"), epoch + 0.987654)
+        self.assertEqual(guard.docker_timestamp_epoch("2026-12-20T09:41:58+02:00"), epoch)
+        self.assertEqual(guard.docker_timestamp_epoch("2026-12-20 07:41:58 +0000"), epoch)
+        for bad in (None, 5, "", "yesterday", "2026-13-40T99:00:00Z"):
+            self.assertIsNone(guard.docker_timestamp_epoch(bad))
+
+    def test_run_passes_failed_start_time_only_when_up_failed(self):
+        def run_with(up_error):
+            args = argparse.Namespace(ttl_minutes=60, max_fixtures=1, port=18741, build=False,
+                                      command=["--", "python", "-c", "pass"])
+            child = Mock()
+            child.poll.return_value = None
+
+            def fake_docker(*a, **kw):
+                if "up" in a and up_error:
+                    raise RuntimeError("Docker command failed (1); stderr omitted")
+                return ""
+            with patch.object(guard, "sweep"), patch.object(guard, "sweep_postgres"), \
+                    patch.object(guard, "containers", return_value=[]), \
+                    patch.object(guard, "project_resources", return_value={
+                        "containers": [], "volumes": [], "networks": []}), \
+                    patch.object(guard, "spawn_watchdog", return_value=child), \
+                    patch.object(guard, "docker", side_effect=fake_docker), \
+                    patch.object(guard, "emit_startup_health_diagnostics"), \
+                    patch.object(guard, "cleanup") as cleanup, \
+                    patch.object(guard.subprocess, "run", return_value=Mock(returncode=0)):
+                try:
+                    guard.run(args)
+                except RuntimeError:
+                    pass
+            return cleanup.call_args.kwargs
+        self.assertIsInstance(run_with(True)["failed_start_since"], float)
+        self.assertIsNone(run_with(False)["failed_start_since"])
+
+    def test_address_pool_exhaustion_is_classified_without_echoing_stderr(self):
+        secret = "DOCKER-STDERR-SECRET"
+        stderr = ("failed to create network: Error response from daemon: all predefined "
+                  f"address pools have been fully subnetted {secret}")
+        with patch.object(guard.subprocess, "run", return_value=Mock(returncode=1, stderr=stderr)):
+            with self.assertRaises(RuntimeError) as error:
+                guard.docker("compose", "up")
+        self.assertIn("cause=docker-address-pools-exhausted", str(error.exception))
+        self.assertNotIn(secret, str(error.exception))
+        with patch.object(guard.subprocess, "run", return_value=Mock(returncode=1, stderr="boom")):
+            with self.assertRaisesRegex(RuntimeError, r"^Docker command failed \(1\); stderr omitted$"):
+                guard.docker("compose", "up")

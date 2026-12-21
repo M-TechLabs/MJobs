@@ -65,7 +65,7 @@ class SourceEnrollmentBrowserTests(unittest.TestCase):
                     page.get_by_label("Source provider", exact=True).select_option("remotive")
                     expect(page.get_by_label("Board token", exact=True)).to_be_hidden()
                     with page.expect_response(lambda r: urlsplit(r.url).path == "/sources" and r.request.method == "PUT") as saved:
-                        page.get_by_role("button", name="Add source", exact=True).click()
+                        page.locator("#add-source").get_by_role("button", name="Add source", exact=True).click()
                     self.assertEqual(saved.value.status, 200)
                     rows = page.request.get(origin + "/sources").json()["sources"]
                     self.assertEqual([(r["provider"], r["tenant"]) for r in rows], [("remotive", "default")])

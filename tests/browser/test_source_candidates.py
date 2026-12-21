@@ -22,6 +22,12 @@ from services.discovery.company_feed import import_company_feed_jobs
 from tests.integration.test_spine import PROFILE
 
 
+def expand_candidate(card):
+    disclosure = card.locator("details.source-candidate-disclosure")
+    if disclosure.get_attribute("open") is None:
+        disclosure.locator("summary").click()
+
+
 class SourceUrlProbe(BaseHTTPRequestHandler):
     requests = []
 
@@ -160,6 +166,7 @@ class SourceCandidateBrowserTests(unittest.TestCase):
                     expect(candidate).to_contain_text("https://www.talenthop.com/apply/role-123")
                     expect(candidate).not_to_contain_text("private-token")
                     expect(candidate).to_contain_text("Collection is disabled")
+                    expand_candidate(candidate)
                     candidate.get_by_label("Site type assessment for talenthop.com").select_option("ATS")
                     candidate.get_by_label("Review reason for talenthop.com").fill(
                         "Reported destination is an ATS; endpoint access was denied and collection is not authorized.")
@@ -211,6 +218,7 @@ class SourceCandidateBrowserTests(unittest.TestCase):
                     reported = page.get_by_role("article", name="Source candidate jobs.unknown.invalid")
                     expect(reported).to_be_visible()
                     expect(reported).to_contain_text("No integration task queued.")
+                    expand_candidate(reported)
                     reported.get_by_label("Site type assessment for jobs.unknown.invalid").select_option("ATS")
                     reported.get_by_label("Review reason for jobs.unknown.invalid").fill(
                         "Existing provider issue tracks a manual adapter evaluation.")

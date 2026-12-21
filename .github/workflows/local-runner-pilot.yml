@@ -1,0 +1,27 @@
+name: Local runner pilot
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  shell-smoke:
+    if: >-
+      github.repository == 'M-TechLabs/MJobs' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch'
+    runs-on:
+      group: mjobs-protected-main-smoke-pilot-20261220
+      labels: [self-hosted, linux, x64]
+    timeout-minutes: 5
+    steps:
+      - name: Check local runner shell
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REPOSITORY,,}" = 'm-techlabs/mjobs'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
+          test "$(id -u)" = '1001'
+          test ! -S /var/run/docker.sock
+          printf 'mjobs-local-runner-pilot: ok\n'

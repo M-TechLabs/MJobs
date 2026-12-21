@@ -29,7 +29,7 @@ describe('transient retention panel', () => {
   it('shows bounded managed categories, age policies, eligible counts and bytes, and last sweep status', () => {
     const html = renderToStaticMarkup(<TransientRetention status="ready" snapshot={snapshot} />);
 
-    expect(html).toContain('<section class="panel" aria-labelledby="transient-retention-title" aria-busy="false">');
+    expect(html).toContain('<section class="activity-section" aria-labelledby="transient-retention-title" aria-busy="false">');
     expect(html).toContain('<h2 id="transient-retention-title">Transient data retention</h2>');
     expect(html).toContain('Only these managed transient artifacts are eligible for cleanup.');
     expect(html).toContain('Debug screenshots');
@@ -52,7 +52,8 @@ describe('transient retention panel', () => {
     const error = renderToStaticMarkup(<TransientRetention status="error" />);
 
     expect(loading).toContain('<p role="status">Loading retention status and cleanup preview…</p>');
-    expect(error).toContain('<div class="alert" role="alert">Retention status and preview could not be loaded.</div>');
+    expect(error).toContain('Retention status and preview could not be loaded.');
+    expect(error).toContain('role="alert"');
   });
 
   it('offers a refresh when a ready response is missing its required retention snapshot', () => {
