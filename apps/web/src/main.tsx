@@ -153,6 +153,7 @@ import { createJobComparisonClient, JobComparisonClientError, requireJobsMembers
 import { ResumeWorkspaceConnected } from './resume-workspace-connected';
 import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';
 import { SourceRelationshipGraph } from './source-relationship-graph';
+import { EnrolledPublicSourceRow, SourcesOverviewHeader, SourcesSectionAnchor } from './sources-overview';
 import { OperationNotifications } from './operation-notifications';
 import { DesktopNotifications } from './desktop-notifications';
 import { ApplicationRehearsal } from './application-rehearsal';
@@ -175,7 +176,7 @@ import { createBrowserJobExtractionCaptureClient } from './browser-job-extractio
 import type { BrowserJobExtractionConfirmedPayload } from './browser-job-extraction-confirmation';
 import './style.css';
 import { Icon } from './icons';
-import { EmptyState, JobsEmptyActions, PageHeader, SkeletonRows, SplitView, StatusChip } from './ui/components';
+import { Button, EmptyState, JobsEmptyActions, LedgerSection, PageHeader, RecordTable, SkeletonRows, SplitView, StatusChip } from './ui/components';
 import {
   ApplicationReviewLedger,
   ApplicationsPipelineList,
@@ -2948,20 +2949,119 @@ function App() {
         }}
         onRefresh={()=>{void refresh().catch(error=>setError(String(error)));void readiness();}}
       />}
-      {contentTab==='Sources'&&<>
-        <div id="sources"><SourceRelationshipGraph profileId={profileId||null}/><SourceHealthDashboard globalSources={sources} companySources={companySources} companyPagination={{
-          totalCount: companySourcesTotalCount,
-          pageNumber: companySourcesPageNumber,
-          hasMore: companySourcesHasMore,
-          loading: companySourcesLoading,
-          busy: !!busy,
-          pageError: companySourcesError,
-          canRetryPage: !!companySourcesFailedNavigation&&companySourcesFailedNavigation.profileId===profileId&&companySourcesFailedNavigation.fromPageNumber===companySourcesPageNumber,
-          retryPageLabel: companySourcesFailedNavigation&&companySourcesFailedNavigation.pageNumber<companySourcesPageNumber?'Retry previous page':'Retry next page',
-          onPreviousPage: ()=>void loadCompanySourcesPage(profileId,{cursor:companySourcesPageCursors.current[companySourcesPageNumber-2]??null,pageNumber:companySourcesPageNumber-1}),
-          onNextPage: ()=>{if(companySourcesNextCursor)void loadCompanySourcesPage(profileId,{cursor:companySourcesNextCursor,pageNumber:companySourcesPageNumber+1});},
-          onRetryPage: ()=>{if(companySourcesFailedNavigation)void loadCompanySourcesPage(profileId,{cursor:companySourcesFailedNavigation.cursor,pageNumber:companySourcesFailedNavigation.pageNumber});},
-        }}/></div>
+      {contentTab==='Sources'&&<div className="sources-ledger">
+        <SourcesOverviewHeader
+          publicSourcesCount={sources.length}
+          enabledPublicSourcesCount={sources.filter(source=>source.enabled).length}
+          companySourcesCount={typeof companySourcesTotalCount==='number'?companySourcesTotalCount:companySources.length}
+          candidateCount={sourceCandidates.length}
+          searchProfileCount={searchProfiles.length}
+          hasProfile={!!profileId}
+          onAddSource={()=>{
+            const section=document.getElementById('add-source');
+            section?.scrollIntoView({behavior:'smooth',block:'start'});
+            const select=document.getElementById('sources-provider-select');
+            if(select instanceof HTMLSelectElement)select.focus({preventScroll:true});
+          }}
+        />
+        <SourcesSectionAnchor
+          id="add-source"
+          title="Public job sources"
+          description="Reads supported public job listings. Source policies and provider cooldowns apply to every collection; aggregator listings are discovery evidence and do not verify an employer’s application provider. No login or application submission is performed."
+        >
+          <form className="sources-add-form" onSubmit={e=>{e.preventDefault();void action('Saving source',async()=>{
+            await api('/sources',{method:'PUT',body:JSON.stringify({provider:sourceProvider,tenant:sourceProvider==='lever'?`${leverRegion}:${tenant}`:sourceProvider==='greenhouse'?tenant:'default',enabled:true,poll_interval:sourceIntervalMinutes*60,concurrency:sourceConcurrency,request_timeout:sourceTimeout,rate_limit:sourceProvider==='yubhub'?Math.min(sourceRate,30):sourceRate,jitter_seconds:sourceJitter})});
+            setTenant('');setNotice('Source saved. Create a search profile below to enable scheduled discovery.');
+          });}}>
+            <div className="source-add sources-add-grid" data-first-run-anchor="enable-sources">
+              <label>Source provider<select id="sources-provider-select" aria-label="Source provider" value={sourceProvider} onChange={e=>selectSourceProvider(e.target.value)}><option value="greenhouse">Greenhouse employer board</option><option value="lever">Lever employer board</option><option value="remotive">Remotive</option><option value="remoteok">RemoteOK</option><option value="wwr">We Work Remotely</option><option value="arbeitnow">Arbeitnow (Europe)</option><option value="usajobs">USAJOBS (recent federal IT)</option><option value="yubhub">YubHub public backend jobs</option></select></label>
+              {sourceProvider==='lever'&&<><label>Lever region<select aria-label="Lever region" value={leverRegion} onChange={e=>setLeverRegion(e.target.value)}><option value="global">Global</option><option value="eu">Europe</option></select></label><label>Lever site<input required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" value={tenant} onChange={e=>setTenant(e.target.value)} placeholder="Company site name from its Lever URL"/></label></>}
+              {sourceProvider==='greenhouse'&&<label>Board token<input required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" value={tenant} onChange={e=>setTenant(e.target.value)} placeholder="e.g. greenhouse"/></label>}
+              <label>Interval (minutes)<input type="number" min={5} max={10080} required value={sourceIntervalMinutes} onChange={e=>setSourceIntervalMinutes(Number(e.target.value))}/></label>
+              <Button type="submit" disabled={!!busy}>{['greenhouse','lever'].includes(sourceProvider)?'Add board':'Add source'}</Button>
+            </div>
+            <details className="sources-inline-details sources-advanced-disclosure">
+              <summary>Request limits and schedule jitter</summary>
+              <div className="two-col sources-advanced-grid">
+                <label>Request timeout (seconds)<input type="number" min={2} max={60} value={sourceTimeout} onChange={e=>setSourceTimeout(Number(e.target.value))}/></label>
+                <label>Rate limit (requests/minute)<input type="number" min={1} max={sourceProvider==='yubhub'?30:600} value={sourceRate} onChange={e=>setSourceRate(Math.min(Number(e.target.value),sourceProvider==='yubhub'?30:600))}/></label>
+                <label>Source concurrency<input type="number" min={1} max={8} value={sourceConcurrency} onChange={e=>setSourceConcurrency(Number(e.target.value))}/></label>
+                <label>Schedule jitter (seconds)<input type="number" min={0} max={300} value={sourceJitter} onChange={e=>setSourceJitter(Number(e.target.value))}/></label>
+              </div>
+              <p className="muted sources-provider-note">Greenhouse uses an employer board token; Lever uses its company site name and region. Remotive, RemoteOK, and We Work Remotely use one global feed each. Arbeitnow reads the latest Europe-focused page (incomplete coverage). USAJOBS reads up to 25 recent federal IT announcements opened in the last seven calendar days.</p>
+            </details>
+          </form>
+          {sources.length===0?(
+            <EmptyState
+              title="No public job sources enrolled"
+              reason="Choose an authorized provider above and add it to start tracking source health and collecting jobs."
+            />
+          ):(
+            <section className="panel sources-enrolled-list" aria-label="Enrolled public job sources">
+              <RecordTable label="Enrolled public job sources">
+                {sources.map(source=>(
+                  <EnrolledPublicSourceRow
+                    key={source.id}
+                    id={source.id}
+                    name={source.name}
+                    provider={source.provider}
+                    tenant={source.tenant}
+                    strategy={source.strategy}
+                    enabled={source.enabled}
+                    healthStatus={source.health_status}
+                    jobsSeen={source.jobs_seen}
+                    pollIntervalSeconds={source.poll_interval}
+                    requestTimeoutSeconds={source.request_timeout}
+                    rateLimit={source.rate_limit}
+                    concurrency={source.concurrency}
+                    jitterSeconds={source.jitter_seconds}
+                    capabilities={source.capabilities?.capabilities}
+                    lastSuccessLabel={stamp(source.last_success)}
+                    backoffUntilLabel={source.backoff_until?stamp(source.backoff_until):null}
+                    lastError={source.last_error}
+                    busy={!!busy}
+                    hasProfile={!!profileId}
+                    onCollect={()=>void action('Collecting public jobs',async()=>{await queue('/sources/'+source.id+'/collect',request());setTab('Jobs');})}
+                    onToggleEnabled={()=>void action('Updating source',async()=>{await api('/sources',{method:'PUT',body:JSON.stringify({provider:source.provider,tenant:source.tenant,enabled:!source.enabled,poll_interval:source.poll_interval,concurrency:source.concurrency,request_timeout:source.request_timeout,rate_limit:source.rate_limit,jitter_seconds:source.jitter_seconds})});})}
+                  />
+                ))}
+              </RecordTable>
+            </section>
+          )}
+        </SourcesSectionAnchor>
+        <div id="sources">
+          <SourceHealthDashboard globalSources={sources} companySources={companySources} companyPagination={{
+            totalCount: companySourcesTotalCount,
+            pageNumber: companySourcesPageNumber,
+            hasMore: companySourcesHasMore,
+            loading: companySourcesLoading,
+            busy: !!busy,
+            pageError: companySourcesError,
+            canRetryPage: !!companySourcesFailedNavigation&&companySourcesFailedNavigation.profileId===profileId&&companySourcesFailedNavigation.fromPageNumber===companySourcesPageNumber,
+            retryPageLabel: companySourcesFailedNavigation&&companySourcesFailedNavigation.pageNumber<companySourcesPageNumber?'Retry previous page':'Retry next page',
+            onPreviousPage: ()=>void loadCompanySourcesPage(profileId,{cursor:companySourcesPageCursors.current[companySourcesPageNumber-2]??null,pageNumber:companySourcesPageNumber-1}),
+            onNextPage: ()=>{if(companySourcesNextCursor)void loadCompanySourcesPage(profileId,{cursor:companySourcesNextCursor,pageNumber:companySourcesPageNumber+1});},
+            onRetryPage: ()=>{if(companySourcesFailedNavigation)void loadCompanySourcesPage(profileId,{cursor:companySourcesFailedNavigation.cursor,pageNumber:companySourcesFailedNavigation.pageNumber});},
+          }}/>
+        </div>
+        <LedgerSection
+          title="Discovered source candidates"
+          description="Review sites recorded from your captures. Recording a site does not inspect it, enable collection, or confirm it is a supported job source."
+          action={<StatusChip variant="attribute">{sourceCandidates.length} saved</StatusChip>}
+        >
+          <div className="sources-candidate-section" aria-label="Discovered source candidates">
+            <form className="sources-report-form" aria-label="Report a source site" onSubmit={event=>{event.preventDefault();void reportSourceCandidate();}}>
+              <p className="muted">Know the site but not the job title or employer? Record the URL and optional reported origin; MJobs will not open it.</p>
+              <div className="two-col"><label>Source site URL<input aria-label="Source site URL" type="url" maxLength={2000} required disabled={!!busy||!profileId} value={sourceReportUrl} onChange={event=>setSourceReportUrl(event.target.value)}/></label><label>Reported discovery origin<input aria-label="Reported discovery origin for source site" maxLength={253} disabled={!!busy||!profileId} value={sourceReportOrigin} onChange={event=>setSourceReportOrigin(event.target.value)} placeholder="For example, LinkedIn"/></label></div>
+              <Button type="submit" disabled={!!busy||!profileId||!sourceReportUrl.trim()}>Record source URL</Button>
+            </form>
+            <SourceCandidateReviewPanel profileId={profileId||null} client={sourceCandidateReviewClient}
+              refreshToken={sourceCandidates.map(candidate=>`${candidate.id}:${candidate.last_seen_at}:${candidate.state}`).join('|')}
+              onOpenJob={jobId=>{setTab('Jobs');void showJob(jobId).catch(error=>setError(String(error)));}}
+              onOpenApplication={applicationId=>{void showApp(applicationId).catch(error=>setError(String(error)));}}/>
+            <p className="safety sources-safety-note">Review status is not collection authorization. No source is enabled by capture or review.</p>
+          </div>
+        </LedgerSection>
         <div id="companies"><CompanySources rows={companySources} busy={!!busy} loading={companySourcesLoading}
           profileSelected={!!profileId} selectedProfileId={profileId || null}
           totalCount={companySourcesTotalCount} pageNumber={companySourcesPageNumber} hasMore={companySourcesHasMore}
@@ -3006,18 +3106,6 @@ function App() {
             setNotice('Company source preference saved.');
           });
         }}/></div>
-        <section className="panel" aria-label="Discovered source candidates"><div className="toolbar"><div><h2>Discovered source candidates</h2><p>Review sites recorded from your captures. Recording a site does not inspect it, enable collection, or confirm it is a supported job source.</p></div><span className="tag">{sourceCandidates.length} saved</span></div>
-          <form aria-label="Report a source site" onSubmit={event=>{event.preventDefault();void reportSourceCandidate();}}>
-            <p className="muted">Know the site but not the job title or employer? Record the URL and optional reported origin; MJobs will not open it.</p>
-            <div className="two-col"><label>Source site URL<input aria-label="Source site URL" type="url" maxLength={2000} required disabled={!!busy||!profileId} value={sourceReportUrl} onChange={event=>setSourceReportUrl(event.target.value)}/></label><label>Reported discovery origin<input aria-label="Reported discovery origin for source site" maxLength={253} disabled={!!busy||!profileId} value={sourceReportOrigin} onChange={event=>setSourceReportOrigin(event.target.value)} placeholder="For example, LinkedIn"/></label></div>
-            <button className="primary" disabled={!!busy||!profileId||!sourceReportUrl.trim()}>Record source URL</button>
-          </form>
-          <SourceCandidateReviewPanel profileId={profileId||null} client={sourceCandidateReviewClient}
-            refreshToken={sourceCandidates.map(candidate=>`${candidate.id}:${candidate.last_seen_at}:${candidate.state}`).join('|')}
-            onOpenJob={jobId=>{setTab('Jobs');void showJob(jobId).catch(error=>setError(String(error)));}}
-            onOpenApplication={applicationId=>{void showApp(applicationId).catch(error=>setError(String(error)));}}/>
-          <p className="safety">Review status is not collection authorization. No source is enabled by capture or review.</p>
-        </section>
         {operationMode==='PERSONAL'&&<CompanyDiscoveryRequests rows={discoveryRequests} busy={!!busy||companyRequestsLoading} loading={companyRequestsLoading}
           onReview={(row,website,confirmCompanyIdentity)=>action('Reviewing company website',async()=>{
             try {await queue('/company-discovery/requests/'+encodeURIComponent(row.id)+'/review',{website:website.trim(),revision:row.revision,confirm_company_identity:confirmCompanyIdentity});}
@@ -3028,40 +3116,7 @@ function App() {
             setNotice('Company discovery request dismissed.');
           })}/>}
         {operationMode==='PERSONAL'&&<CompanyDiscovery profileId={profileId||null} busy={!!busy} onDiscover={(selectedProfileId,companyName,companyWebsite)=>action('Discovering company jobs',()=>discoverCompany(selectedProfileId,companyName,companyWebsite))}/>}
-        <section className="panel">
-          <h2>Public job sources</h2>
-          <p>Reads supported public job listings. Greenhouse uses an employer board token; Lever uses its company site name and global or Europe region. Remotive, RemoteOK, and We Work Remotely use one global feed each. Arbeitnow reads the latest page of a Europe-focused public feed; coverage is incomplete and remote labels do not confirm country eligibility. USAJOBS reads up to 25 recent federal IT announcements opened in the last seven calendar days; it does not cover every government job. Source policies and provider cooldowns apply to every collection. Aggregator listings are discovery evidence; they do not verify an employer’s application provider. No login or application submission is performed.</p>
-          <form onSubmit={e=>{e.preventDefault();void action('Saving source',async()=>{
-            await api('/sources',{method:'PUT',body:JSON.stringify({provider:sourceProvider,tenant:sourceProvider==='lever'?`${leverRegion}:${tenant}`:sourceProvider==='greenhouse'?tenant:'default',enabled:true,poll_interval:sourceIntervalMinutes*60,concurrency:sourceConcurrency,request_timeout:sourceTimeout,rate_limit:sourceProvider==='yubhub'?Math.min(sourceRate,30):sourceRate,jitter_seconds:sourceJitter})});
-            setTenant('');setNotice('Source saved. Create a search profile below to enable scheduled discovery.');
-          });}}>
-            <div className="source-add" data-first-run-anchor="enable-sources">
-              <label>Source provider<select aria-label="Source provider" value={sourceProvider} onChange={e=>selectSourceProvider(e.target.value)}><option value="greenhouse">Greenhouse employer board</option><option value="lever">Lever employer board</option><option value="remotive">Remotive</option><option value="remoteok">RemoteOK</option><option value="wwr">We Work Remotely</option><option value="arbeitnow">Arbeitnow (Europe)</option><option value="usajobs">USAJOBS (recent federal IT)</option><option value="yubhub">YubHub public backend jobs</option></select></label>
-              {sourceProvider==='lever'&&<><label>Lever region<select aria-label="Lever region" value={leverRegion} onChange={e=>setLeverRegion(e.target.value)}><option value="global">Global</option><option value="eu">Europe</option></select></label><label>Lever site<input required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" value={tenant} onChange={e=>setTenant(e.target.value)} placeholder="Company site name from its Lever URL"/></label></>}
-              {sourceProvider==='greenhouse'&&<label>Board token<input required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" value={tenant} onChange={e=>setTenant(e.target.value)} placeholder="e.g. greenhouse"/></label>}
-              <label>Interval (minutes)<input type="number" min={5} max={10080} required value={sourceIntervalMinutes} onChange={e=>setSourceIntervalMinutes(Number(e.target.value))}/></label>
-              <button disabled={!!busy}>{['greenhouse','lever'].includes(sourceProvider)?'Add board':'Add source'}</button>
-            </div>
-            <div className="two-col">
-              <label>Request timeout (seconds)<input type="number" min={2} max={60} value={sourceTimeout} onChange={e=>setSourceTimeout(Number(e.target.value))}/></label>
-              <label>Rate limit (requests/minute)<input type="number" min={1} max={sourceProvider==='yubhub'?30:600} value={sourceRate} onChange={e=>setSourceRate(Math.min(Number(e.target.value),sourceProvider==='yubhub'?30:600))}/></label>
-              <label>Source concurrency<input type="number" min={1} max={8} value={sourceConcurrency} onChange={e=>setSourceConcurrency(Number(e.target.value))}/></label>
-              <label>Schedule jitter (seconds)<input type="number" min={0} max={300} value={sourceJitter} onChange={e=>setSourceJitter(Number(e.target.value))}/></label>
-            </div>
-          </form>
-        </section>
-        {sources.map(source=><section className="panel" key={source.id}>
-          <div className="toolbar"><div><h2>{source.name}</h2><p>{source.provider} / {source.tenant} · {source.jobs_seen} jobs collected</p></div><span className="tag">{source.enabled?source.health_status:'DISABLED'}</span></div>
-          <p>{source.strategy} · every {source.poll_interval/60} minutes · timeout {source.request_timeout}s · rate {source.rate_limit}/min · concurrency {source.concurrency} · jitter ≤ {source.jitter_seconds}s</p>
-          <p className="muted">Capabilities: {source.capabilities?.capabilities?.join(', ')||'Not declared'}</p>
-          {source.provider==='arbeitnow'&&<p><a href="https://www.arbeitnow.com/" target="_blank" rel="noopener noreferrer">Jobs supplied by Arbeitnow</a>. Latest public page only; coverage is incomplete. Remote labels do not confirm country eligibility.</p>}
-          {source.provider==='usajobs'&&<p><a href="https://www.usajobs.gov/" target="_blank" rel="noopener noreferrer">USAJOBS federal announcements</a>. Unofficial MJobs integration; not operated or endorsed by OPM. Recent federal IT jobs only: up to 25 announcements from a seven-day opening window. Coverage is incomplete. Telework eligibility does not establish fully remote work.</p>}
-          {source.provider==='yubhub'&&<p><a href="https://yubhub.co" target="_blank" rel="noopener noreferrer">Data by YubHub</a>. Fixed public search for up to 10 US remote backend engineering jobs. No login, employer verification, or application submission.</p>}
-          <p>Last success: {stamp(source.last_success)}</p>
-          {source.backoff_until&&<p className="alert">Backoff until {stamp(source.backoff_until)}: {source.last_error}</p>}
-          <button disabled={!!busy||!profileId||!source.enabled} onClick={()=>void action('Collecting public jobs',async()=>{await queue('/sources/'+source.id+'/collect',request());setTab('Jobs');})}>Collect now</button>{' '}
-          <button className="quiet" disabled={!!busy} onClick={()=>void action('Updating source',async()=>{await api('/sources',{method:'PUT',body:JSON.stringify({provider:source.provider,tenant:source.tenant,enabled:!source.enabled,poll_interval:source.poll_interval,concurrency:source.concurrency,request_timeout:source.request_timeout,rate_limit:source.rate_limit,jitter_seconds:source.jitter_seconds})});})}>{source.enabled?'Disable':'Enable'}</button>
-        </section>)}
+        <SourceRelationshipGraph profileId={profileId||null}/>
         <SavedSearchesManagerSection
           profileId={profileId}
           searchProfiles={searchProfiles}
@@ -3165,7 +3220,7 @@ function App() {
           analyticsSlot={<CampaignAnalytics key={`campaigns:${profileId}`} profileId={profileId}/>}
         />
         {operationMode==='FIXTURE'&&<section className="panel"><h2>Fictional local source</h2><p>Collect fictional jobs for your saved profile to test document preparation, dry-run, mock confirmation and tracking without contacting an employer.</p>{!activeSearchViewOnly&&<button type="button" disabled={!!busy||!profileId} onClick={()=>void action('Collecting local fixture jobs',collectLocalFixtureJobs)}>Collect local fixture jobs</button>}<p>The demo creates a separate fictional profile.</p><button disabled={!!busy} onClick={()=>void action('Loading fictional demo',demo)}>Load fictional demo</button></section>}
-      </>}
+      </div>}
       {contentTab==='Applications'&&<div className="applications-screen">
         <PageHeader
           headingLevel={2}

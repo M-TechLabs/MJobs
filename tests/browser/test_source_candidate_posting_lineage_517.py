@@ -183,7 +183,15 @@ class SourceCandidatePostingLineageBrowserTests(unittest.TestCase):
                                 if request.method == "GET" and parsed.path == "/source-candidates":
                                     profile_id = parse_qs(parsed.query).get("profile_id", [None])[0]
                                     candidate_reads[profile_id] = route.fetch()
-                                    route.fulfill(response=candidate_reads[profile_id])
+                                    try:
+                                        route.fulfill(response=candidate_reads[profile_id])
+                                    except Exception:
+                                        # Browser shutdown can dispose an
+                                        # in-flight read after all assertions
+                                        # have completed; do not hide failures
+                                        # while the context is still active.
+                                        if context is None or not context.is_closed():
+                                            raise
                                     return
                                 route.continue_()
 

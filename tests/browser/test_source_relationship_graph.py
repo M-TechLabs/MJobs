@@ -81,6 +81,7 @@ class SourceRelationshipGraphBrowserTests(unittest.TestCase):
                     page.get_by_role("button", name="Sources", exact=True).click()
                     graph = page.get_by_role("region", name="Source relationship graph")
                     expect(graph).to_be_visible()
+                    graph.locator(".source-relationship-graph > summary").click()
                     expect(graph).to_contain_text("Synthetic Graph Employer")
                     expect(graph).not_to_contain_text("Other Synthetic Employer")
 
