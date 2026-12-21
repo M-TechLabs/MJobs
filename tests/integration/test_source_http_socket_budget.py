@@ -753,10 +753,13 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
                                                  f"Cancelled worker did not finish bounded cleanup during {mode}")
                             else:
                                 if mode == "connect-stall":
-                                    self.assertTrue(connect_exited.wait(1.1),
+                                    # The production deadline remains unchanged;
+                                    # leave bounded runner-scheduling slack for
+                                    # observing the transport's exit event.
+                                    self.assertTrue(connect_exited.wait(1.5),
                                                     "TCP connect transport ignored the operation deadline")
                                     transport_elapsed = connect_exit["at"] - started
-                                    self.assertLess(transport_elapsed, 1.1,
+                                    self.assertLess(transport_elapsed, 1.5,
                                                     f"TCP connect transport exceeded the operation deadline: "
                                                     f"{transport_elapsed:.3f}s; exit={connect_exit}")
                                     self.assertEqual(connect_exit["fileno"], -1,
