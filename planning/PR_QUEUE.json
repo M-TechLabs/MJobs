@@ -1059,7 +1059,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-028-career-profile-documents",
       "draft_until_verified": true,
-      "notes": "Preserve the original aggregate and its dependencies. Additive PR #511 re-slices the question-aware answer bank/export path into MJ-PR-154 because immutable profile answer JSON and the existing application document/history contract are sufficient; no prerequisite or requirement is deleted or marked PASS. Cover-letter remainder stays queued. Latest bounded local slice 101 / MJ-REQ-100 integrated on tested candidate b96700264ac660c91b5be0093b979607ddfd6267; evidence docs/evidence/2026-10-08-cover-letter-relevance-ranking.json. Parent aggregate status and dependencies are unchanged; broader acceptance remains PARTIAL.",
+      "notes": "Preserve the original aggregate and its dependencies. Additive PR #511 re-slices the question-aware answer bank/export path into MJ-PR-154 because immutable profile answer JSON and the existing application document/history contract are sufficient; no prerequisite or requirement is deleted or marked PASS. Cover-letter aggregate stays queued. Issue #101 and MJ-REQ-100 remain OPEN/PARTIAL. PR #1892 integrated reviewed generated-employer-context implementation; draft PR #1897 (Refs #101) is a test/evidence-only follow-up with no canonical acceptance promotion. Source commit 61907c8335b91c46e23ae2d62e9adfb3299eaad3; evidence docs/evidence/2026-12-21-mj-req-100-local-acceptance.md. The scoped Python/web/browser checks and local validators passed; hosted CI and independent exact-head review are pending, live provider/deployment NOT_RUN, and external submission OFF. Parent aggregate status and dependencies are unchanged.",
       "slice_history": [
         {
           "name": "Cover-letter fact relevance ranking",
@@ -1072,6 +1072,23 @@
           "limitations": [
             "Verified employer context remains incomplete.",
             "Hosted/full-suite/release checks NOT_RUN_BY_USER_POLICY."
+          ]
+        },
+        {
+          "name": "Cover-letter combined input assertions and acceptance evidence",
+          "issue": 101,
+          "requirement_id": "MJ-REQ-100",
+          "status": "DRAFT_PARTIAL",
+          "source_commit": "61907c8335b91c46e23ae2d62e9adfb3299eaad3",
+          "pr_number": 1897,
+          "pr_url": "https://github.com/MulattoTech/MJobs/pull/1897",
+          "recorded_at_utc": "2026-12-21T18:35:52Z",
+          "evidence_path": "docs/evidence/2026-12-21-mj-req-100-local-acceptance.md",
+          "validation": "PASS: focused Python 109 passed, 1 expected Windows skip, 67 subtests; web 2663 passed; typecheck/build and 3 browser tests passed; catalogue, progress, dashboard, provenance and diff checks passed.",
+          "limitations": [
+            "Test/evidence-only slice; no canonical acceptance promotion. Issue #101 and MJ-REQ-100 remain OPEN/PARTIAL.",
+            "Hosted CI and independent exact-head review are pending; live provider, PostgreSQL/Redis, deployment and full-suite checks are NOT_RUN.",
+            "External application submission remains OFF."
           ]
         }
       ]

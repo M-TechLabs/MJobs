@@ -2,7 +2,7 @@
 
 ## Decision
 
-**The local deterministic acceptance for issue #101 / MJ-REQ-100 is PASS on the tested source tree.** The reviewed generated-employer-context slice from PR #1892 is present on current `main`, and the integrated document test now proves that one saved, reopened letter contains the company and position, job responsibilities, required skills, an approved relevant accomplishment, and reviewed source-grounded company context. The issue and canonical requirement status remain OPEN/PARTIAL until the integration owner accepts the evidence and updates canonical planning.
+**This focused local test/evidence slice is PASS; issue #101 and MJ-REQ-100 remain OPEN/PARTIAL.** PR #1892 already integrated the reviewed generated-employer-context implementation. This follow-up test proves that one saved, reopened synthetic letter contains the company and position, job responsibilities, required skills, an approved relevant accomplishment, and reviewed source-grounded company context. It is not a full canonical acceptance promotion; the integration owner retains the issue and planning decision.
 
 ## Tested source and environment
 
@@ -12,12 +12,12 @@
 - Environment: Windows PowerShell, pinned `H:\DEV\MJobs\.venv`, Python 3.12.10, existing shared `apps/web/node_modules` through a local junction; no dependencies installed.
 - The worktree incorporates PR #1892 and its preview/fingerprint fixes. The old `dsh-101-coverletter` worktree and ref remain preserved.
 
-## Acceptance covered
+## Assertions added
 
 - The integrated generated-context flow starts with context pending and excludes it from the letter until the user explicitly reviews and approves the current revision.
 - The saved and reopened letter contains the correct company and position, the posting responsibility and required skill, a verified/approved sourced accomplishment, and the AI-generated, source-grounded context with its source URL and identity/review labels.
 - The generated context and job snapshot retain matching source and content provenance in immutable document history; pending, unapproved, identity-mismatched and stale context are covered by the adjacent focused tests.
-- Letter composition uses the listed inputs and reviewed context in a deterministic template. It does not invent additional employer facts or perform a live provider call.
+- The deterministic letter template combines only the structured job fields, eligible approved facts and explicitly reviewed company context. This test does not establish live factual accuracy or exercise a live provider.
 
 ## Executed validation
 
@@ -46,4 +46,4 @@ Results: Python focused suite **109 passed, 1 skipped, 67 subtests passed**; fro
 
 ## Planning and integration
 
-This worker did not edit the canonical acceptance matrices, index, dashboard source or issue state. The integration owner should reconcile this evidence against the two canonical matrices and close #101 only after protected PR checks and independent exact-head review pass.
+PR #1897 is a draft test/evidence-only slice with `Refs #101`; it does not close the issue or promote canonical acceptance. The canonical matrices, index and dashboard source are unchanged. Keep #101 and MJ-REQ-100 OPEN/PARTIAL pending integration-owner adjudication and required protected review.

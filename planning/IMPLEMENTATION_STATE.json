@@ -100,7 +100,7 @@
     "Durable privacy-safe application step trace and annual USD salary search filters integrated on tested local main source 7f8f76f8d33eb1dc1f4fce91e86e1f6139ccbe56; scoped issues #140/MJ-REQ-139 and #190/MJ-REQ-189 remain PARTIAL.",
     "MJ-REQ-104 bounded ITSM semantic match with explicit per-job review and durable export provenance; PARTIAL acceptance only.",
     "MJ-REQ-128 read-only safe metadata analysis for synthetic mock application forms; ambiguous rendered context fails closed; PARTIAL acceptance only.",
-    "MJ-REQ-100 bounded company-context workflow: source-identity binding, explicit content-hash review, labeled unverified context and immutable per-job letter history; PARTIAL only.",
+    "MJ-REQ-100 / issue #101 remains OPEN/PARTIAL. PR #1892 integrated the reviewed generated-employer-context implementation. Draft PR #1897 (Refs #101) is a test/evidence-only follow-up; source commit 61907c8335b91c46e23ae2d62e9adfb3299eaad3 adds combined saved-letter input assertions and evidence docs/evidence/2026-12-21-mj-req-100-local-acceptance.md. No canonical acceptance was promoted. Focused local tests and validators passed; hosted CI and independent exact-head review are pending, live provider/deployment checks are NOT_RUN, and external submission remains OFF.",
     "Connected #190/MJ-REQ-189 application-capability Jobs facet integrated at 08715b516dd8fe9d109102b969f4f77eacd311cd: exact persisted route/current adapter knowledge, pre-LIMIT filtering, profile-scoped save/restore/clear; evidence docs/evidence/2026-10-08-application-capability-search-filter.json.",
     "Profile-scoped dynamic ATS form review with dependent choices, optional sections, repeatable rows, and browser-tab recovery; employer writes remain disabled.",
     "MJ-REQ-240 / issue #241 company preferences PASS: durable profile-scoped BLACKLISTED/PREFERRED/NEUTRAL state, pre-limit job exclusion with explicit recovery override, and explainable application-priority company factor; evidence docs/evidence/2026-10-09-company-preferences.json.",
@@ -6539,7 +6539,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-20T20:05:11Z",
+  "updated_at": "2026-12-21T18:35:52Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [
