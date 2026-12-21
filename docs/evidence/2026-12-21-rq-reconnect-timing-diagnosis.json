@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-1888-RQ-RECONNECT-REDIS-TIMING-20261221",
+  "recorded_at_utc": "2026-12-21T22:15:32Z",
+  "issue": 1888,
+  "result": "PARTIAL",
+  "observed_failures": [
+    {
+      "source": "PR #1905 CI / required",
+      "run": 50896527240,
+      "first_attempt": "FAIL",
+      "head": "f95caa7d32b45de6c5b392414ee2280e7d1a05e0",
+      "job": 157107635888,
+      "test": "tests/integration/test_rq_ack_redis_reconnect_sustain_009.py::RqAckRedisReconnectRecoveryTests::test_proxy_disconnect_natural_expiry_reclaims_and_fences_stale_attempt",
+      "result": "594 passed, 1 failed; AssertionError: recovered operation did not complete its second attempt at rq_workhorse_fixture.py:204; PostgreSQL lock timeouts also appeared."
+    },
+    {
+      "source": "PR #1902 merge queue batch",
+      "run": 50900906747,
+      "job": 157122078890,
+      "test": "tests/integration/test_rq_ack_redis_reconnect_sustain_009.py::RqAckRedisReconnectRecoveryTests::test_proxy_disconnect_natural_expiry_reclaims_and_fences_stale_attempt",
+      "result": "1 of 594 failed with the same assertion; shards 1-7 passed."
+    }
+  ],
+  "same_head_single_job_rerun": {
+    "workflow_run": 50896527240,
+    "attempt": 2,
+    "job": 157139389128,
+    "head": "f95caa7d32b45de6c5b392414ee2280e7d1a05e0",
+    "result": "PASS: 595 passed, 9 skipped, 2 warnings, 522 subtests in 1007.94s; target test call 183.90s.",
+    "scope": "Only the previously failing shard-0 job was rerun; no full workflow rerun. The aggregate required check remains unqualified by this one-job diagnostic."
+  },
+  "timing_analysis": {
+    "source_of_truth": "RQ StartedJobRegistry.cleanup reclaims only entries whose sorted-set score is expired. The prior helper waited on the separate per-job ExecutionRegistry key TTL, which is not the exact reclaim predicate.",
+    "race": "If a recovery worker starts while the StartedJobRegistry score remains in the future, its startup cleanup can miss the abandoned entry. RQ then blocks in dequeue (worker_ttl 420s, dequeue timeout 405s) while the test retains its unchanged 90s attempt-2 deadline.",
+    "confidence": "Medium-high source-level explanation supported by two merge-check failures and one same-head single-job pass; no local Linux reproduction completed."
+  },
+  "local_change": {
+    "branch": "MulattoTech/fix-rq-reconnect-timing-luna",
+    "base": "bf2ed4f93ef5b040f08a577190c4454e486a2c62",
+    "change": "Wait using the exact captured job_id:execution_id StartedJobRegistry score plus the existing 30-second margin; do not change worker or test timeouts. Add unit cases for distinct key TTL versus registry score and missing deadline refusal.",
+    "source_sha256": {
+      "tests/integration/rq_workhorse_fixture.py": "b252b85d2594e2fdfa8c975ec8a2483d7c3d75e2aa7532f1a519e43eb58e6935",
+      "tests/integration/test_rq_ack_redis_reconnect_sustain_009.py": "b2e4b83f8fe8a3c3f9283c688514b2b30c54377a9ec4ae2ce75a4a0600795bb0",
+      "tests/unit/test_rq_browser_timeout_fixture.py": "014bea66958227478e92a11e66cc60a565da8b23eb2de00976fb238992f9aced"
+    },
+    "tests": "NOT_RUN: no serialized local test slot was granted; the prior Windows guarded diagnostic skipped the integration case because it requires Linux pidfd/process identity, and fixture cleanup passed.",
+    "lightweight_checks": "PASS at 2026-12-21T22:16:26Z: pinned-venv py_compile for the three changed Python files and git diff --check; no behavioral test was run."
+  },
+  "remaining": [
+    "After the coordinator grants a serialized Linux/full-gate slot, run the exact shard-0 RQ reconnect case and focused RQ recovery suite on this fix.",
+    "Request fresh exact-head review and obtain hosted CI / required success before publication or merge."
+  ]
+}

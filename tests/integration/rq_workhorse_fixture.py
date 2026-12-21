@@ -1,6 +1,7 @@
 """Narrow disposable-fixture admission and Linux process identity fencing."""
 from dataclasses import dataclass
 from itertools import islice
+import math
 import os
 from pathlib import Path
 import signal
@@ -70,19 +71,24 @@ def assert_captured_rq_binding(queued, captured, refreshed, timeout):
                 f"Captured execution changed its RQ timeout ({stage}: expected {timeout}, observed {actual})")
 
 
-def redelivery_seconds(redis, job):
-    """RQ 2.12 retains execution references for heartbeat TTL + 60 seconds.
+def redelivery_seconds(redis, job, execution_id):
+    """Wait past RQ's exact stale-job deadline before starting a recovery worker.
 
-    With the fixture's default 30-second monitor, heartbeat TTL is at most 90
-    seconds. Read the remaining registry TTL; never shorten it to aid recovery.
-    Allow another 30 seconds for the production two-second outbox and workhorse.
+    RQ reclaims abandoned work from the StartedJobRegistry score, not from the
+    per-job execution-registry key TTL. Those clocks can differ under reconnect
+    and scheduler delay; starting a worker before the score expires lets its
+    one startup maintenance pass miss the job, after which it can block in
+    dequeue for a full worker TTL. Use the exact captured execution member and
+    leave the existing 30-second dispatch/worker margin intact.
     """
-    remaining = redis.pttl(job.execution_registry.key)
-    if remaining == -2:  # Naturally absent; no reference grace remains.
-        remaining = 0
-    if not 0 <= remaining <= 150000:
-        raise RuntimeError("Unexpected owned execution registry TTL; refusing unbounded wait")
-    return remaining / 1000 + 30
+    member = f"{job.id}:{execution_id}"
+    score = redis.zscore(job.started_job_registry.key, member)
+    if score is None:
+        raise RuntimeError("Captured execution is missing its started-registry deadline")
+    remaining = float(score) - time.time()
+    if not math.isfinite(remaining) or remaining > 150:
+        raise RuntimeError("Unexpected owned started-registry deadline; refusing unbounded wait")
+    return max(0.0, remaining) + 30
 
 
 def delete_owned_job(job, captured, workers):

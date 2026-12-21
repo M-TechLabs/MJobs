@@ -354,7 +354,7 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         self.job = job
         return job
 
-    def _capture_and_abandon(self, worker: OwnedWorker, job: Job) -> None:
+    def _capture_and_abandon(self, worker: OwnedWorker, job: Job) -> str:
         execution = until(
             lambda: worker.capture_horse(job),
             "owned RQ workhorse did not enter the active lease",
@@ -364,6 +364,7 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         worker.abandon()
         until(lambda: not any(running(item) for item in worker.owned.values()),
               "owned worker tree survived its verified interruption", seconds=5)
+        return execution.id
 
     def tearDown(self):
         for worker in reversed(self.workers):
@@ -401,12 +402,12 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         self.assertEqual(sum(action == "OPERATION_ATTEMPT_FINISHED" for action, _ in audit_before_retry), 1)
         self.assertEqual(job.get_status(refresh=True), "started")
         self.assertIn(job.id, StartedJobRegistry(queue=self.queue).get_job_ids(cleanup=False))
-        self._capture_and_abandon(first_worker, job)
-        ttl_wait = redelivery_seconds(self.redis, job)
+        execution_id = self._capture_and_abandon(first_worker, job)
+        ttl_wait = redelivery_seconds(self.redis, job, execution_id)
         Path(release).touch()
 
-        # Let RQ's real execution expiry elapse; a fresh production worker
-        # invokes normal registry maintenance, which retries this same UUID job.
+        # Let RQ's exact started-registry deadline elapse; a fresh production
+        # worker invokes normal maintenance and retries this same UUID job.
         time.sleep(ttl_wait)
         second_worker = self._start_worker("ack-loss-retry", REDIS_URL)
         until(lambda: job.get_status(refresh=True) == "finished",
@@ -452,7 +453,7 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         )
         self.captured_executions.add(execution.id)
         proxy.disconnect()
-        ttl_wait = redelivery_seconds(self.redis, job)
+        ttl_wait = redelivery_seconds(self.redis, job, execution.id)
         time.sleep(ttl_wait)
         proxy.reconnect()
 

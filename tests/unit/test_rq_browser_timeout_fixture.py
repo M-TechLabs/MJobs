@@ -11,6 +11,44 @@ from tests.integration import rq_workhorse_fixture as fixture
 
 
 class TimeoutEvidenceTests(unittest.TestCase):
+    def test_redelivery_wait_tracks_the_exact_started_registry_deadline(self):
+        redis = Mock()
+        redis.zscore.return_value = 1100.0
+        job = SimpleNamespace(
+            id="stable-job",
+            started_job_registry=SimpleNamespace(key="rq:wip:mjobs-discovery"),
+        )
+
+        with patch.object(fixture.time, "time", return_value=1000.0):
+            self.assertEqual(fixture.redelivery_seconds(redis, job, "captured-execution"), 130.0)
+
+        redis.zscore.assert_called_once_with(
+            "rq:wip:mjobs-discovery", "stable-job:captured-execution",
+        )
+        redis.pttl.assert_not_called()
+
+    def test_redelivery_wait_keeps_its_grace_window_when_the_registry_score_is_already_expired(self):
+        redis = Mock()
+        redis.zscore.return_value = 990.0
+        job = SimpleNamespace(
+            id="stable-job",
+            started_job_registry=SimpleNamespace(key="rq:wip:mjobs-discovery"),
+        )
+
+        with patch.object(fixture.time, "time", return_value=1000.0):
+            self.assertEqual(fixture.redelivery_seconds(redis, job, "captured-execution"), 30.0)
+
+    def test_redelivery_wait_refuses_to_guess_when_the_captured_deadline_is_missing(self):
+        redis = Mock()
+        redis.zscore.return_value = None
+        job = SimpleNamespace(
+            id="stable-job",
+            started_job_registry=SimpleNamespace(key="rq:wip:mjobs-discovery"),
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "missing its started-registry deadline"):
+            fixture.redelivery_seconds(redis, job, "captured-execution")
+
     def test_frozen_browser_requires_an_rq_exception_at_the_configured_deadline(self):
         trace = "rq.timeouts.JobTimeoutException: Task exceeded maximum timeout value (30 seconds)"
         for error, detail, elapsed, expected in (
