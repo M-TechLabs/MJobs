@@ -1,5 +1,13 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
 import {api} from './api';
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  Field,
+  SkeletonRows,
+  StatusChip,
+} from './ui/components';
 
 export type AtsCompatibilityEvidence = {
   id: string;
@@ -158,6 +166,7 @@ export function AtsResumeCompatibility(props: {
   const loadSequence = useRef(0);
   const evaluationSequence = useRef(0);
 
+  const fieldPrefix = useId();
   const documents = useMemo(
     () => (props.resumes || []).filter(document => document && typeof document.sha256 === 'string'),
     [props.resumes],
@@ -278,21 +287,37 @@ export function AtsResumeCompatibility(props: {
     }
   }
 
-  return <section className="panel" aria-label="ATS resume compatibility"
+  return <section className="ledger-section documents-tool-section" aria-label="ATS resume compatibility"
     data-profile-id={props.profileId}>
-    <h2>ATS resume compatibility</h2>
-    <p>Select a stored resume document and an ATS compatibility profile to review local
-      format and parse observations with their evidence and limitations. This is not an
-      employer hiring score and it does not edit your document or career facts.</p>
-    {!props.profileId && <p className="muted">Select a profile to check ATS resume compatibility.</p>}
+    <div className="ledger-section-heading">
+      <div>
+        <h2>ATS resume compatibility</h2>
+        <p>Select a stored resume document and an ATS compatibility profile to review local
+          format and parse observations with their evidence and limitations. This is not an
+          employer hiring score and it does not edit your document or career facts.</p>
+      </div>
+    </div>
+    {!props.profileId && <EmptyState
+      title="No profile selected"
+      reason="Select a profile to check ATS resume compatibility."
+    />}
     {props.profileId && <>
-      {profilesLoading && <p role="status">Loading ATS compatibility profiles…</p>}
-      {profilesError && <p role="alert">{profilesError}</p>}
+      {profilesLoading && <div className="documents-loading-slot">
+        <p role="status" className="muted">Loading ATS compatibility profiles…</p>
+        <SkeletonRows count={2}/>
+      </div>}
+      {profilesError && <div className="documents-error-slot">
+        <ErrorState
+          title="Could not load ATS compatibility profiles"
+          problem={profilesError}
+          recovery="Reload the Documents screen after confirming local workspace services are available."
+        />
+      </div>}
       {!documents.length && <p className="muted">Upload a resume document before checking ATS compatibility.</p>}
       {!profilesLoading && !profilesError && !profiles.length
         && <p className="muted">No ATS compatibility profiles are registered in this workspace.</p>}
-      <div className="two-col">
-        <label>Resume document
+      <div className="documents-tool-controls">
+        <Field id={`${fieldPrefix}-doc`} label="Resume document">
           <select aria-label="Resume document" value={selectedDocumentId}
             disabled={!!props.disabled || evaluating}
             onChange={event => setSelectedDocumentId(event.target.value)}>
@@ -302,8 +327,8 @@ export function AtsResumeCompatibility(props: {
               return <option key={key} value={key}>{documentLabel(document)}</option>;
             })}
           </select>
-        </label>
-        <label>ATS compatibility profile
+        </Field>
+        <Field id={`${fieldPrefix}-profile`} label="ATS compatibility profile">
           <select aria-label="ATS compatibility profile" value={selectedProfileId}
             disabled={!!props.disabled || evaluating}
             onChange={event => setSelectedProfileId(event.target.value)}>
@@ -311,13 +336,22 @@ export function AtsResumeCompatibility(props: {
             {profiles.map(profile => <option key={profile.ats_profile_id}
               value={profile.ats_profile_id}>{profileLabel(profile)}</option>)}
           </select>
-        </label>
+        </Field>
+        <div className="documents-tool-submit">
+          <Button type="button" variant="secondary" disabled={!canEvaluate} loading={evaluating}
+            onClick={() => void evaluate()}>
+            {evaluating ? 'Checking ATS compatibility…' : 'Check ATS compatibility'}
+          </Button>
+        </div>
       </div>
-      <button type="button" disabled={!canEvaluate} onClick={() => void evaluate()}>
-        {evaluating ? 'Checking ATS compatibility…' : 'Check ATS compatibility'}
-      </button>
-      {error && <p role="alert">{error}</p>}
-      {profiles.length > 0 && <details>
+      {error && <div className="documents-error-slot">
+        <ErrorState
+          title="ATS compatibility check failed"
+          problem={error}
+          recovery="Confirm the selected resume and compatibility profile, then run the check again."
+        />
+      </div>}
+      {profiles.length > 0 && <details className="documents-disclosure">
         <summary>Registered compatibility profiles, rules and evidence references</summary>
         <ul>
           {profiles.map(profile => <li key={profile.ats_profile_id}>
@@ -340,16 +374,23 @@ export function AtsResumeCompatibility(props: {
           </li>)}
         </ul>
       </details>}
-      {evaluation && selectedDocument && selectedProfile && <section aria-label="ATS compatibility result"
-        data-status={evaluation.status}>
-        <h3>Compatibility observations: {evaluation.status}</h3>
+      {evaluation && selectedDocument && selectedProfile && <section className="documents-result"
+        aria-label="ATS compatibility result" data-status={evaluation.status}>
+        <div className="documents-result-head">
+          <h3>Compatibility observations: {evaluation.status}</h3>
+          <StatusChip
+            variant={evaluation.status === 'AVAILABLE' ? 'current' : 'stale'}
+            icon={evaluation.status === 'AVAILABLE' ? 'check' : 'clock'}>
+            {evaluation.status}
+          </StatusChip>
+        </div>
         <p>Reason: <code>{evaluation.reason}</code></p>
         <p>Selected ATS profile: <code>{evaluation.ats_profile_id || 'none'}</code>
           {evaluation.profile && <> · version {evaluation.profile.version}
             {' '}({evaluation.profile.effective_from} to {evaluation.profile.expires_on})</>}</p>
         <p>Requested ATS provider: {evaluation.requested_ats_provider || 'not specified'}
           {' '}· provider applicability: {evaluation.provider || 'UNKNOWN'}</p>
-        <p>Original document SHA-256: <code style={{overflowWrap: 'anywhere'}}>
+        <p>Original document SHA-256: <code className="documents-hash">
           {evaluation.document_sha256}</code></p>
         <p>{evaluation.document_unchanged
           && evaluation.input_sha256_after === evaluation.document_sha256
@@ -358,11 +399,20 @@ export function AtsResumeCompatibility(props: {
         <p className="muted">No employer hiring score is produced. Compatibility is reported
           only as local format and parse observations with evidence and limitations, and
           evaluation does not modify your resume document.</p>
-        {evaluation.signals.length > 0 ? <ol aria-label="Compatibility signals">
+        {evaluation.signals.length > 0 ? <ol className="documents-signal-list" aria-label="Compatibility signals">
           {evaluation.signals.map(signal => <li key={signal.id} data-signal-id={signal.id}
             data-status={signal.status}>
-            <strong>{signal.id}</strong> · {signal.status} · scope {signal.scope}
-            {' '}· applicability {signal.applicability} · confidence {signal.confidence}
+            <div className="documents-signal-head">
+              <strong>{signal.id}</strong>
+              <StatusChip
+                variant={signal.status === 'OBSERVED' ? 'current' : signal.status === 'NOT_OBSERVED' ? 'stale' : 'attribute'}
+                icon={signal.status === 'OBSERVED' ? 'check' : signal.status === 'NOT_OBSERVED' ? 'warning' : undefined}>
+                {signal.status}
+              </StatusChip>
+              <span className="muted">
+                scope {signal.scope} · applicability {signal.applicability} · confidence {signal.confidence}
+              </span>
+            </div>
             <p>{signal.explanation}</p>
             <p>Reason: <code>{signal.reason}</code></p>
             <p>Evidence refs: <code>{signal.evidence_refs.join(', ') || 'none'}</code></p>

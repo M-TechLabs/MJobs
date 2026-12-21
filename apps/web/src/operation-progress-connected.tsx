@@ -2,6 +2,7 @@ import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {api} from './api';
 import {OperationProgress,type OperationProgressRecord} from './operation-progress';
 import type {DiagnosticRequest} from './browser-diagnostic-action';
+import {Button,EmptyState,ErrorState} from './ui/components';
 
 type ProgressResponse={operations:OperationProgressRecord[]};
 type ProgressRequest=(path:string)=>Promise<ProgressResponse>;
@@ -18,16 +19,17 @@ const defaultProgressStreamFactory:ProgressStreamFactory=path=>
 const POLL_INTERVAL_MS=2000;
 const MAX_ERROR_BACKOFF_MS=30000;
 const ACTIVE_STATES=new Set(['QUEUED','RUNNING','PENDING','RETRY_PENDING','RETRYING','SCHEDULED','WAITING','CANCEL_REQUESTED']);
-type ProgressProps={profileId:string|null;request?:ProgressRequest;streamFactory?:ProgressStreamFactory;diagnosticRequest?:DiagnosticRequest};
+type ProgressProps={profileId:string|null;request?:ProgressRequest;streamFactory?:ProgressStreamFactory;diagnosticRequest?:DiagnosticRequest;refreshSignal?:number};
 export function OperationProgressConnected({profileId,request=defaultProgressRequest,
-  streamFactory=defaultProgressStreamFactory,diagnosticRequest}:ProgressProps){
+  streamFactory=defaultProgressStreamFactory,diagnosticRequest,refreshSignal=0}:ProgressProps){
   // A profile switch immediately unmounts its previous view. Track outstanding
   // reads by scope so a delayed old response cannot block a different profile.
   const requestsInFlight=useRef(new Set<string>());
   return <ProfileProgress key={profileId===null?'none':JSON.stringify(profileId)} profileId={profileId}
-    request={request} streamFactory={streamFactory} diagnosticRequest={diagnosticRequest} requestsInFlight={requestsInFlight.current}/>;
+    request={request} streamFactory={streamFactory} diagnosticRequest={diagnosticRequest}
+    requestsInFlight={requestsInFlight.current} refreshSignal={refreshSignal}/>;
 }
-function ProfileProgress({profileId,request,streamFactory,diagnosticRequest,requestsInFlight}:{profileId:string|null;request:ProgressRequest;streamFactory:ProgressStreamFactory;diagnosticRequest?:DiagnosticRequest;requestsInFlight:Set<string>}){
+function ProfileProgress({profileId,request,streamFactory,diagnosticRequest,requestsInFlight,refreshSignal}:{profileId:string|null;request:ProgressRequest;streamFactory:ProgressStreamFactory;diagnosticRequest?:DiagnosticRequest;requestsInFlight:Set<string>;refreshSignal:number}){
   const [generation,setGeneration]=useState(0);
   const [state,setState]=useState<{loading:boolean;error:boolean;operations:OperationProgressRecord[]}>({loading:false,error:false,operations:[]});
   const refresh=useCallback(()=>setGeneration(value=>value+1),[]);
@@ -102,9 +104,35 @@ function ProfileProgress({profileId,request,streamFactory,diagnosticRequest,requ
       load();
     }
     return()=>{active=false;clearTimer();if(stream)stream.close();};
-  },[profileId,generation,request,streamFactory,requestsInFlight]);
-  return <section className="panel" aria-label="Saved operation progress" aria-busy={state.loading}>
-    <div className="toolbar"><h2>Saved operation progress</h2><button type="button" className="quiet" onClick={refresh} disabled={!profileId}>Refresh progress</button></div>
-    {!profileId?<p>Select a profile to view saved operations.</p>:<><OperationProgress profileId={profileId} diagnosticRequest={diagnosticRequest} operations={state.operations} loading={state.loading} error={state.error&&state.operations.length===0} recovered/>{state.error&&state.operations.length>0&&<p role="alert">The latest progress could not be refreshed. Showing saved progress and retrying automatically.</p>}</>}
+  },[profileId,generation,refreshSignal,request,streamFactory,requestsInFlight]);
+  const refreshButton=<Button type="button" variant="quiet" size="small" onClick={refresh} disabled={!profileId}>Refresh progress</Button>;
+  return <section className="activity-section activity-ops-shell" aria-label="Saved operation progress" aria-busy={state.loading}>
+    {!profileId
+      ?<>
+        <div className="activity-section-head">
+          <div>
+            <h2>Background operations</h2>
+            <p>Progress is saved independently of the page request.</p>
+          </div>
+          <div className="activity-section-action">{refreshButton}</div>
+        </div>
+        <EmptyState title="No profile selected" reason="Select a profile to view saved operations." />
+      </>
+      :<>
+        <OperationProgress
+          profileId={profileId}
+          diagnosticRequest={diagnosticRequest}
+          operations={state.operations}
+          loading={state.loading}
+          error={state.error&&state.operations.length===0}
+          recovered
+          headerAction={refreshButton}
+        />
+        {state.error&&state.operations.length>0&&<ErrorState
+          title="Progress refresh paused"
+          problem="The latest progress could not be refreshed."
+          recovery="Showing saved progress and retrying automatically."
+        />}
+      </>}
   </section>;
 }

@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { withRequestDeadline } from './api';
+import { Icon } from './icons';
+import { SkeletonRows } from './ui/components';
 
 export type RetentionPolicyRule = {
   id: string;
@@ -311,16 +313,21 @@ export function RetentionPolicyEditor({
   const saveDisabled = saving || !validAges || !confirmed || (enabled && (!policy.pruning_allowed || policy.rules.length === 0));
   const errorMessage = errorCode ? ERROR_MESSAGES[errorCode] : null;
 
-  return <section className="panel" aria-labelledby="retention-policy-heading">
-    <h2 id="retention-policy-heading">Retention settings</h2>
-    <p className="muted">Choose how long files covered by operator-configured transient retention rules are kept. Eligibility is limited to the server-configured root, file patterns, and path guards. This panel does not verify which files exist under that root.</p>
-    <p role="status" aria-live="polite">
+  return <section className="activity-section" aria-labelledby="retention-policy-heading">
+    <div className="activity-section-head">
+      <div>
+        <h2 id="retention-policy-heading">Retention settings</h2>
+        <p>Choose how long files covered by operator-configured transient retention rules are kept. Eligibility is limited to the server-configured root, file patterns, and path guards. This panel does not verify which files exist under that root.</p>
+      </div>
+    </div>
+    <div className="activity-retention-form">
+    <p role="status" aria-live="polite" className="activity-notice">
       {policy.enabled && policy.pruning_allowed
         ? 'Scheduled cleanup is enabled for configured transient data only.'
         : 'Cleanup is off. Retention preview remains a dry run.'}
     </p>
     {policy.requires_review && <p role="status">Server configuration changed or has no saved consent. Review these defaults and save again to enable scheduled cleanup.</p>}
-    <label>
+    <label className="activity-retention-toggle">
       <input
         type="checkbox"
         aria-label="Enable scheduled cleanup"
@@ -328,7 +335,7 @@ export function RetentionPolicyEditor({
         disabled={!policy.pruning_allowed || policy.rules.length === 0 || saving}
         onChange={event => onEnabledChange(event.currentTarget.checked)}
       />
-      Enable scheduled cleanup
+      <span>Enable scheduled cleanup</span>
     </label>
     {!policy.pruning_allowed && <p className="muted">Scheduled cleanup is unavailable because server configuration does not permit pruning (pruning disabled or dry-run mode active).</p>}
     {policy.rules.length === 0 && <p className="muted">No managed transient categories are configured for cleanup.</p>}
@@ -348,7 +355,7 @@ export function RetentionPolicyEditor({
         <span className="muted">Files older than this age may be removed by the configured scheduled cleanup.</span>
       </label>)}
     </div>
-    <label>
+    <label className="activity-retention-toggle">
       <input
         type="checkbox"
         aria-label={CLEANUP_CONFIRMATION_LABEL}
@@ -356,10 +363,10 @@ export function RetentionPolicyEditor({
         disabled={saving}
         onChange={event => onConfirmedChange(event.currentTarget.checked)}
       />
-      {CLEANUP_CONFIRMATION_LABEL}
+      <span>{CLEANUP_CONFIRMATION_LABEL}</span>
     </label>
     <p className="muted">Only server-configured managed categories are eligible. Their locations and file patterns are controlled by the server.</p>
-    <div className="fact" role="group" aria-labelledby="retention-privacy-disclosure-heading">
+    <div className="activity-retention-disclosure" role="group" aria-labelledby="retention-privacy-disclosure-heading">
       <h3 id="retention-privacy-disclosure-heading">Data storage, external transfers, and secret handling</h3>
       <p>
         <strong>Workspace files and application records.</strong> Workspace files such as generated documents and transient artifacts use the configured workspace root. Application records use the configured database, which your deployment can host locally or remotely. {configuredCategorySummary(policy)} Actual retention eligibility depends on the server-configured root, path guards, and rules. This view shows the configured rules. The server determines which files match when it evaluates those rules.
@@ -372,13 +379,22 @@ export function RetentionPolicyEditor({
       </p>
       <RetentionDataFlowDisclosure fetcher={fetcher} />
     </div>
-    {errorMessage && <div role="alert">
-      <p>{errorMessage}</p>
-      {(errorCode === 'RETENTION_POLICY_REVISION_CONFLICT' || errorCode === 'RETENTION_POLICY_CONFIG_CHANGED') && <button type="button" onClick={onReload} disabled={saving}>Reload settings</button>}
-      {errorCode === 'RETENTION_POLICY_INVALID_CONFIG' && <button type="button" onClick={onReload} disabled={saving}>Reload settings</button>}
-    </div>}
-    {statusMessage && <p role="status" aria-live="polite">{statusMessage}</p>}
-    <button type="button" onClick={onSave} disabled={saveDisabled}>{saving ? 'Saving retention settings…' : 'Save retention settings'}</button>
+    {errorMessage && <section className="error-state" role="alert">
+      <Icon name="warning" size={20} />
+      <div>
+        <h2>Retention settings error</h2>
+        <p>{errorMessage}</p>
+        <p className="error-state-recovery">Review the setting details above or reload the current server configuration.</p>
+        {(errorCode === 'RETENTION_POLICY_REVISION_CONFLICT' || errorCode === 'RETENTION_POLICY_CONFIG_CHANGED' || errorCode === 'RETENTION_POLICY_INVALID_CONFIG') && <div className="error-state-actions">
+          <button type="button" className="ui-button ui-button-quiet ui-button-small" onClick={onReload} disabled={saving}>Reload settings</button>
+        </div>}
+      </div>
+    </section>}
+    {statusMessage && <p role="status" aria-live="polite" className="activity-notice">{statusMessage}</p>}
+    <div className="activity-retention-actions">
+      <button type="button" className="ui-button ui-button-secondary ui-button-default" onClick={onSave} disabled={saveDisabled}>{saving ? 'Saving retention settings…' : 'Save retention settings'}</button>
+    </div>
+    </div>
   </section>;
 }
 
@@ -462,15 +478,26 @@ export function RetentionPolicyControls({ fetcher = globalThis.fetch, onSaveStat
     }
   };
 
-  if (loading) return <section className="panel" aria-labelledby="retention-policy-heading">
-    <h2 id="retention-policy-heading">Retention settings</h2>
-    <p role="status" aria-live="polite">Loading retention settings</p>
+  if (loading) return <section className="activity-section" aria-labelledby="retention-policy-heading" aria-busy="true">
+    <div className="activity-section-head"><div><h2 id="retention-policy-heading">Retention settings</h2></div></div>
+    <div role="status" aria-live="polite"><SkeletonRows count={2} /><p className="activity-section-note">Loading retention settings</p></div>
   </section>;
 
-  if (!policy) return <section className="panel" aria-labelledby="retention-policy-heading">
-    <h2 id="retention-policy-heading">Retention settings</h2>
-    <div role="alert">{ERROR_MESSAGES[errorCode ?? 'RETENTION_POLICY_READ_FAILED']}</div>
-    <button type="button" onClick={() => setReloadSequence(value => value + 1)}>Reload settings</button>
+  if (!policy) return <section className="activity-section" aria-labelledby="retention-policy-heading">
+    <div className="activity-section-head"><div><h2 id="retention-policy-heading">Retention settings</h2></div></div>
+    <section className="error-state" role="alert">
+      <Icon name="warning" size={20} />
+      <div>
+        <h2>{errorCode === 'RETENTION_POLICY_INVALID_CONFIG' ? 'Server configuration unavailable' : 'Retention settings unavailable'}</h2>
+        <p>{ERROR_MESSAGES[errorCode ?? 'RETENTION_POLICY_READ_FAILED']}</p>
+        <p className="error-state-recovery">{errorCode === 'RETENTION_POLICY_INVALID_CONFIG'
+          ? 'Verify the workspace retention configuration on the server, then reload settings.'
+          : 'Try reloading retention settings once the local settings service is ready.'}</p>
+        <div className="error-state-actions">
+          <button type="button" className="ui-button ui-button-quiet ui-button-small" onClick={() => setReloadSequence(value => value + 1)}>Reload settings</button>
+        </div>
+      </div>
+    </section>
   </section>;
 
   return <RetentionPolicyEditor
