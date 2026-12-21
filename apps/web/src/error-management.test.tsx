@@ -224,6 +224,38 @@ describe('ErrorManagementDiagnostics', () => {
     expect(text).not.toContain('Needs attention');
   });
 
+  it('derives the monitored workflow denominator from the applicable categories', () => {
+    const selectedProfile = renderToStaticMarkup(<ErrorManagementDiagnostics {...baseProps()} />);
+    const noProfile = renderToStaticMarkup(<ErrorManagementDiagnostics {...baseProps()} profileId={null} />);
+    const selectedSummary = new DOMParser().parseFromString(selectedProfile, 'text/html')
+      .querySelector('[aria-label="Diagnostics summary"]')?.textContent;
+    const noProfileSummary = new DOMParser().parseFromString(noProfile, 'text/html')
+      .querySelector('[aria-label="Diagnostics summary"]')?.textContent;
+
+    expect(selectedSummary).toContain('6 of 6');
+    expect(noProfileSummary).toContain('2 of 2');
+  });
+
+  it('uses non-claim summary placeholders while loading or when records are incomplete', () => {
+    for (const [state, placeholder] of [
+      ['loading', 'Loading…'],
+      ['loadError', 'Unavailable'],
+    ] as const) {
+      const props = baseProps();
+      props[state] = true;
+      const html = renderToStaticMarkup(<ErrorManagementDiagnostics {...props} />);
+      const rendered = new DOMParser().parseFromString(html, 'text/html');
+      const summary = rendered.querySelector('[aria-label="Diagnostics summary"]');
+
+      expect(Array.from(summary?.querySelectorAll('dd') || []).map(value => value.textContent))
+        .toEqual([placeholder, placeholder, placeholder, placeholder]);
+      expect(rendered.querySelectorAll('.diagnostics-summary-row').length).toBe(0);
+      expect(rendered.body.textContent).not.toContain('6 of 6');
+      expect(rendered.body.textContent).not.toContain('Active failures0');
+      expect(rendered.body.textContent).not.toContain('Clear');
+    }
+  });
+
   it('separates failing workflows from clear workflows and renders safe Career Ledger states', async () => {
     const props = baseProps();
     props.operations = [{

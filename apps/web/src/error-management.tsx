@@ -228,12 +228,13 @@ export function ErrorManagementDiagnostics(props: Props) {
   const retryableCount = deadLettersLoaded
     ? failedOperations.filter(operation => deadLetterById.get(operation.id)?.retryable === true).length
     : 0;
-  const monitoredWorkflows = profileId ? 6 : 2;
-  const clearMonitoredCount = categoryEntries.filter(entry =>
-    entry.count === 0
-    && entry.category.key !== 'ats'
+  const monitoredEntries = categoryEntries.filter(entry =>
+    entry.category.key !== 'ats'
     && (profileId || !entry.category.profileScoped),
-  ).length;
+  );
+  const monitoredWorkflows = monitoredEntries.length;
+  const clearMonitoredCount = monitoredEntries.filter(entry => entry.count === 0).length;
+  const summaryPlaceholder = loading ? 'Loading…' : loadError ? 'Unavailable' : null;
 
   return <div id="diagnostics" className="diagnostics-view" aria-label="Diagnostics page">
     <PageHeader
@@ -249,19 +250,23 @@ export function ErrorManagementDiagnostics(props: Props) {
     <dl className="diagnostics-scope-strip" aria-label="Diagnostics summary">
       <div>
         <dt>Profile scope</dt>
-        <dd>{profileId ? 'Selected' : 'None selected'}</dd>
+        <dd>{summaryPlaceholder ?? (profileId ? 'Selected' : 'None selected')}</dd>
       </div>
       <div>
         <dt>Monitored workflows clear</dt>
-        <dd className="num">{clearMonitoredCount} of {monitoredWorkflows}</dd>
+        <dd className="num">{summaryPlaceholder ?? `${clearMonitoredCount} of ${monitoredWorkflows}`}</dd>
       </div>
       <div>
         <dt>Active failures</dt>
-        <dd className={`num${totalFailures > 0 ? ' is-degraded' : ''}`}>{totalFailures}</dd>
+        <dd className={`num${!summaryPlaceholder && totalFailures > 0 ? ' is-degraded' : ''}`}>
+          {summaryPlaceholder ?? totalFailures}
+        </dd>
       </div>
       <div>
         <dt>Retry available</dt>
-        <dd className="num">{profileId && !deadLettersLoaded ? 'Checking…' : retryableCount}</dd>
+        <dd className="num">
+          {summaryPlaceholder ?? (profileId && !deadLettersLoaded ? 'Checking…' : retryableCount)}
+        </dd>
       </div>
     </dl>
 
@@ -411,7 +416,7 @@ export function ErrorManagementDiagnostics(props: Props) {
       </LedgerSection>
     )}
 
-    {healthyEntries.length > 0 && (
+    {!loading && !loadError && healthyEntries.length > 0 && (
       <LedgerSection
         title={failingEntries.length > 0 ? 'Other workflows' : 'Workflow health'}
         description={failingEntries.length > 0
