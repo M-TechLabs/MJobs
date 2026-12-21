@@ -2,6 +2,10 @@ name: Local runner integration benchmark
 on:
   workflow_dispatch:
     inputs:
+      runner_label:
+        description: Temporary routing label from the benchmark launcher
+        type: string
+        required: true
       shard_mode:
         description: Run the one-shard pilot or the two-runner benchmark
         type: choice
@@ -17,8 +21,9 @@ jobs:
       github.repository == 'M-TechLabs/MJobs' &&
       github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' &&
-      github.run_attempt == 1
-    runs-on: [self-hosted, linux, x64, mjobs-shard-benchmark]
+      github.run_attempt == 1 &&
+      startsWith(inputs.runner_label, 'mjobs-shard-route-')
+    runs-on: [self-hosted, linux, x64, mjobs-shard-benchmark, "${{ inputs.runner_label }}"]
     strategy:
       fail-fast: false
       max-parallel: 2

@@ -226,10 +226,18 @@ class PublicCITests(unittest.TestCase):
             Loader=yaml.BaseLoader,
         )
         self.assertEqual(set(workflow['on']), {'workflow_dispatch'})
-        mode = workflow['on']['workflow_dispatch']['inputs']['shard_mode']
+        workflow_inputs = workflow['on']['workflow_dispatch']['inputs']
+        route = workflow_inputs['runner_label']
+        self.assertEqual(route['required'], 'true')
+        self.assertEqual(route['type'], 'string')
+        mode = workflow_inputs['shard_mode']
         self.assertEqual(mode['default'], 'single')
         self.assertEqual(mode['options'], ['single', 'pair'])
-        strategy = workflow['jobs']['integration-shard']['strategy']
+        job = workflow['jobs']['integration-shard']
+        self.assertIn("startsWith(inputs.runner_label, 'mjobs-shard-route-')", job['if'])
+        self.assertEqual(job['runs-on'], ['self-hosted', 'linux', 'x64', 'mjobs-shard-benchmark',
+                                          '${{ inputs.runner_label }}'])
+        strategy = job['strategy']
         self.assertEqual(strategy['max-parallel'], '2')
         self.assertEqual(strategy['matrix']['index'],
                          "${{ fromJSON(inputs.shard_mode == 'pair' && '[1,2]' || '[1]') }}")

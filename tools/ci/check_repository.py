@@ -26,7 +26,7 @@ LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
 PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
 LOCAL_RUNNER_WORKFLOW_HASHES = {
     'local-runner-pilot.yml': '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd',
-    'local-runner-benchmark.yml': 'e79be2a7851c095c76bbba95faafad452e0e93eb5336442bb6889a66a1d3e999',
+    'local-runner-benchmark.yml': '8fc6760ff2faf659f1720f47a69c7349ec56b50e562431ddb0ebf9b0fa4191b0',
 }
 
 
