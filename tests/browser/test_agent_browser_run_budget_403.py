@@ -829,7 +829,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         self.assertEqual(self.fetched_documents, [f"{ORIGIN}/"])
         self.assertEqual(self.browser_context.routes[-1], (f"{ORIGIN}/embedded", "abort"))
 
-    def test_hostile_inline_script_transports_are_blocked_before_source_io(self):
+    def test_hostile_inline_route_events_are_blocked_before_source_io(self):
         self.browser_context.hostile_inline_requests = True
         operation_id = self._queued_operation()
 
