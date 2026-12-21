@@ -4920,25 +4920,32 @@
   },
   "active_development_issue": {
     "numbers": [
-      201
+      300
     ],
     "requirement_ids": [
-      "MJ-REQ-200"
+      "MJ-REQ-299"
     ],
-    "status": "FEATURE_SLICE_VERIFIED_REVIEW_PENDING",
-    "title": "[MJ-REQ-200] Dashboard Metrics",
-    "branch": "orchestrator/dashboard-metrics/mj-req-200-dashboard-metrics",
-    "base_commit": "6b12b477e8a80b2e191418d55126435ed5896d38",
-    "started_at": "2026-12-06T15:38:37Z",
-    "scope": "Profile-scoped dashboard read model and UI for the eleven MJ-REQ-200 metrics.",
-    "acceptance_state": "The eleven-metric API and Dashboard view passed focused automated checks. Canonical acceptance remains PARTIAL pending independent review and hosted gates; the full unit suite has unrelated host-sensitive failures.",
-    "verified_at": "2026-12-06T21:50:57Z",
+    "status": "LOCAL_ACCEPTANCE_PASS_PENDING_REVIEW",
+    "title": "[MJ-REQ-299] Product Outcome",
+    "branch": "MulattoTech/finish-300-impl",
+    "base_commit": "e39331a111b43dd5dcf5d53ba44c9c5d1a62364e",
+    "started_at": "2026-12-20T07:47:00Z",
+    "scope": "Synthetic end-to-end product journey and employer-monitoring scheduler recovery across SQLite/API process reopen.",
+    "source_revision": "13fca0e1210561fb3e21f6d1124959323f643967",
+    "merged_main": "e39331a111b43dd5dcf5d53ba44c9c5d1a62364e",
+    "pr_number": 1859,
+    "pr_url": "https://github.com/M-TechLabs/MJobs/pull/1859",
+    "publication_state": "PUBLISHED_HEAD_0b225b8ed66f38dcb1b7dd97da7953b616139c06; EVIDENCE_REFRESHED; FRESH_INDEPENDENT_REVIEW_PENDING; HOSTED_CI_PENDING; AUTO_MERGE_OFF",
+    "evidence": "docs/evidence/2026-12-20-mj-req-299-local-acceptance.json",
+    "acceptance_state": "PASS under the 2026-12-20 local Definition of Done. The synthetic journey covers first-run onboarding, resume fact review, search/discovery, employer enrollment and openings, deduplication, matching, truthful documents, review-only application preparation, guarded Docker mock confirmation, durable readback, and employer scheduler/worker refresh after restart. Installed production deployment, continuous-operation observation, official-domain validation, HAR, authenticated Cloudflare Access, production observations, and live provider checks remain coordinator checklist items and do not block local 1.0 acceptance.",
+    "verified_at": "2026-12-21T20:52:00Z",
     "validation": [
-      "PASS: tests/integration/test_dashboard_metrics_api.py (3 passed, including the old-posting refetch regression)",
-      "PASS: Dashboard Metrics UI Vitest (7 passed) and full web Vitest suite (1305 passed)",
-      "PASS: npm --prefix apps/web run build (typecheck and Vite build)",
-      "PASS: catalogue, progress validate, progress_dashboard --check, git diff --check",
-      "LIMITED: tests/unit excluding test_host_release_deploy.py: 6553 passed, 68 skipped, 26 failed, 2 errors; failures in host-sensitive subprocess, Windows environment-size, and protected-config setup tests."
+      "PASS: source revision 13fca0e1210561fb3e21f6d1124959323f643967 (tree 70951cde2ca09350fa71dc83f4d013f06e04e363): focused local synthetic suites, 260 passed, 55 subtests, 3 skipped.",
+      "PASS: first-run onboarding browser, 1 passed; frontend lint and TypeScript/Vite production build passed.",
+      "PASS: guarded disposable PostgreSQL/Redis/mock ATS E2E reached synthetic confirmation with external submission disabled and cleanup verified.",
+      "PASS: final evidence/planning tree focused acceptance, reconciler, catalogue, and product-outcome checks: 149 passed, 3 skipped, 3 subtests; catalogue, progress, dashboard, provenance, and git diff --check passed.",
+      "PENDING: hosted checks on PR #1859 head 0b225b8ed66f38dcb1b7dd97da7953b616139c06 and fresh independent exact-head DeepSeek review; auto-merge is off.",
+      "NOT_RUN_LIVE: installed production deployment, continuous-operation observation, official-domain validation, HAR, authenticated Cloudflare Access, production observations, and live provider checks."
     ]
   },
   "historical_control_snapshots": [

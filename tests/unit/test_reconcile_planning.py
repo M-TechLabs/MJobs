@@ -62,13 +62,27 @@ def test_valid_generation_keeps_separate_catalogues_and_is_read_only(planning):
     assert {p.name: p.read_bytes() for p in planning.iterdir()} == before
 
 
-def test_reference_area_overrides_preserve_curated_noncommercial_areas(planning):
+def test_reference_classification_overrides_are_preserved_without_triage(planning):
+    change(planning, "REFERENCE_GAP_MATRIX.json", lambda data: data.update(
+        classification_overrides={
+            "MJ-REF-025": {"owner_area": "operations_ux_ci", "priority": "P3"},
+            "MJ-REF-033": {"owner_area": "test_harness", "priority": "P3"},
+            "MJ-REF-042": {"owner_area": "orchestration_data_security", "priority": "P3"},
+        }))
     rows = {row["id"]: row for row in reconcile.compile_index()["index"]["requirements"]}
-    assert rows["MJ-REF-025"]["area"] == "operations_ux_ci"
-    assert rows["MJ-REF-033"]["area"] == "test_harness"
-    assert rows["MJ-REF-042"]["area"] == "orchestration_data_security"
-    assert all("triage_required" not in rows[key] for key in (
-        "MJ-REF-025", "MJ-REF-033", "MJ-REF-042"))
+    assert [(rows[rid]["area"], rows[rid]["priority"], "triage_required" in rows[rid])
+            for rid in ("MJ-REF-025", "MJ-REF-033", "MJ-REF-042")] == [
+                ("operations_ux_ci", "P3", False),
+                ("test_harness", "P3", False),
+                ("orchestration_data_security", "P3", False),
+            ]
+
+
+def test_invalid_reference_classification_override_is_rejected(planning):
+    change(planning, "REFERENCE_GAP_MATRIX.json", lambda data: data.update(
+        classification_overrides={"MJ-REF-025": {"owner_area": "not-an-area", "priority": "P7"}}))
+    with pytest.raises(ValueError, match="Invalid reference classification override"):
+        reconcile.compile_index()
 
 
 def test_apply_rejects_conflict_before_any_canonical_write(planning, monkeypatch):
