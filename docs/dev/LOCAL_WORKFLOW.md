@@ -102,18 +102,32 @@ The `docker-integration` step is implemented in
   starting anything. It **never pulls or builds images** and never installs
   packages; missing/mismatched local images fail clearly before container
   creation. Project dependencies must already be installed in the pinned
-  project environment.
+  project environment. Pin parsing handles CRLF checkouts, quoted values and
+  inline comments.
 - It creates one uniquely named `mjobs-prepush-<12 hex>` bridge network and two
   containers (PostgreSQL 512 MiB / 1 CPU / 256 pids; Redis 256 MiB / 0.5 CPU /
   128 pids). All resources carry an ownership token, project, expiry and
   service label. Containers use `--restart no`, `--pull never`, tmpfs data
-  directories (no volumes), `no-new-privileges`, and loopback-only random host
-  ports (`127.0.0.1::5432`, `127.0.0.1::6379`) outside the MJobs live ports.
+  directories (256 MiB PostgreSQL data, 128 MiB Redis data; no volumes),
+  `no-new-privileges`, and loopback-only random host ports
+  (`127.0.0.1::5432`, `127.0.0.1::6379`) outside the MJobs live ports.
 - A fresh synthetic PostgreSQL password is generated per run and passed only
-  through the Docker client/subprocess environment; it is never placed in
-  Docker arguments or printed. Fixture URLs and outputs are redacted before
+  through the environment of the PostgreSQL create and `psql` exec Docker calls
+  (not other Docker `ps`/`inspect`/`rm` calls, not the watchdog, never Docker
+  arguments and never printed); fixture URLs and outputs are redacted before
   display. The container is fresh, so Redis databases `14` and `15` and the
-  disposable `mjobs_test*` databases are empty and isolated.
+  disposable `mjobs_test*` databases are empty and isolated. Redis is
+  intentionally passwordless because repository integration tests reject
+  credentials in Redis URLs; it is confined to the unique bridge network and
+  loopback-only publish for the short fixture lifetime. Treat that as an
+  accepted local-loopback trust boundary for synthetic data only and do not run
+  it on a shared untrusted multi-user host.
+- The Docker CLI and detached watchdog receive only benign OS values plus the
+  explicit Docker connection allowlist (`DOCKER_HOST`, `DOCKER_CONTEXT`,
+  `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH`, `DOCKER_CONFIG`). `DOCKER_AUTH_CONFIG`
+  (registry credential payload) and every other inherited `DOCKER_*` variable
+  are dropped; the integration test subprocess receives no `DOCKER_*` variables
+  at all.
 - The integration test subprocess receives an allowlisted environment containing
   only benign OS values plus the generated `MJOBS_*_POSTGRES_URL` /
   `MJOBS_*_REDIS*` fixture endpoints and `MJOBS_OPERATION_MODE=FIXTURE`.
@@ -127,9 +141,11 @@ The `docker-integration` step is implemented in
   `mjobs-micro`, `mjobs`, `mjobs-personal`, unlabelled or other fixtures.
   Failure to prove cleanup prints `MANUAL_REVIEW_REQUIRED` with the exact
   project/container/network IDs and returns exit code `3`; do not prune.
-- A detached watchdog carries a one-hour TTL lease and reaps only an expired,
-  token-verified `mjobs-prepush-*` fixture if the foreground process dies. Each
-  run first sweeps only expired, validly labelled prepush fixtures.
+- A detached watchdog carries a one-hour TTL lease (extended past
+  `--integration-timeout-seconds + 300s` when that is larger, avoiding a TTL
+  race on maximum timeouts) and reaps only an expired, token-verified
+  `mjobs-prepush-*` fixture if the foreground process dies. Each run first
+  sweeps only expired, validly labelled prepush fixtures.
 - Docker unavailable or permission denied makes the step **FAIL** with a clear
   message (it is `NOT_RUN`, never a pass). The integration subprocess has its
   own timeout via `--integration-timeout-seconds` (default 600 seconds) in

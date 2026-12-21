@@ -11,6 +11,7 @@ import unittest
 import uuid
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.dev import prepush
 
@@ -449,6 +450,17 @@ class PrepushTests(unittest.TestCase):
         write(tampered, "compose.yml", "services:\n  postgres:\n    image: postgres:17\n")
         with self.assertRaises(prepush.PrepushError):
             prepush.validate_compose_image_pins(tampered)
+        write(
+            tampered,
+            "compose.yml",
+            "services:\r\n  postgres:\r\n    image: \"postgres:17\"\r\n"
+            "  redis:\r\n    image: 'redis:7'  # reviewed pin\r\n",
+        )
+        self.assertEqual(
+            prepush.compose_service_images(tampered),
+            {"postgres": "postgres:17", "redis": "redis:7"},
+        )
+        prepush.validate_compose_image_pins(tampered)
 
     def test_fixture_project_names_refuse_live_and_non_allowlisted_identities(self):
         self.assertEqual(
@@ -526,6 +538,11 @@ class PrepushTests(unittest.TestCase):
             "SYSTEMROOT": os.environ.get("SYSTEMROOT", "C:\\Windows"),
             "DOCKER_HOST": "npipe:////./pipe/docker_engine",
             "DOCKER_CONTEXT": "desktop-linux",
+            "DOCKER_CONFIG": "C:\\Users\\synthetic\\.docker",
+            "DOCKER_TLS_VERIFY": "1",
+            "DOCKER_CERT_PATH": "C:\\Users\\synthetic\\.docker\\certs",
+            "DOCKER_AUTH_CONFIG": '{"auths":{"registry.invalid":{"auth":"c3ludGhldGlj"}}}',
+            "DOCKER_EXTRA_SECRET": "do-not-forward",
             "GH_TOKEN": fake_github,
             "GITHUB_TOKEN": fake_github,
             "DEEPSEEK_API_KEY": fake_sk,
@@ -536,12 +553,17 @@ class PrepushTests(unittest.TestCase):
             "MJOBS_TEST_POSTGRES_URL": "postgresql://old.invalid/mjobs_test",
             "MJOBS_REDIS_URL": "redis://old.invalid:6379/0",
         }
-        docker_env = prepush.docker_client_environment(source, password="synthetic-password-1")
+        docker_env = prepush.docker_client_environment(source)
         self.assertEqual(docker_env["DOCKER_HOST"], source["DOCKER_HOST"])
         self.assertEqual(docker_env["DOCKER_CONTEXT"], source["DOCKER_CONTEXT"])
-        self.assertEqual(docker_env["POSTGRES_PASSWORD"], "synthetic-password-1")
-        self.assertEqual(docker_env["PGPASSWORD"], "synthetic-password-1")
+        self.assertEqual(docker_env["DOCKER_CONFIG"], source["DOCKER_CONFIG"])
+        self.assertEqual(docker_env["DOCKER_TLS_VERIFY"], source["DOCKER_TLS_VERIFY"])
+        self.assertEqual(docker_env["DOCKER_CERT_PATH"], source["DOCKER_CERT_PATH"])
+        self.assertNotIn("POSTGRES_PASSWORD", docker_env)
+        self.assertNotIn("PGPASSWORD", docker_env)
         for forbidden in (
+            "DOCKER_AUTH_CONFIG",
+            "DOCKER_EXTRA_SECRET",
             "GH_TOKEN",
             "GITHUB_TOKEN",
             "DEEPSEEK_API_KEY",
@@ -560,7 +582,10 @@ class PrepushTests(unittest.TestCase):
             postgres_port=55432,
             redis_port=56379,
         )
-        self.assertIn(str(Path(sys.executable).parent), child["PATH"])
+        self.assertEqual(
+            child["PATH"].split(os.pathsep)[0],
+            str(Path(sys.executable).parent),
+        )
         self.assertEqual(child["PYTHONUTF8"], "1")
         self.assertEqual(
             child["MJOBS_TEST_POSTGRES_URL"],
@@ -576,6 +601,8 @@ class PrepushTests(unittest.TestCase):
         self.assertEqual(child["MJOBS_OPERATION_MODE"], "FIXTURE")
         self.assertEqual(child["PGPASSWORD"], "synthetic-password-1")
         for forbidden in (
+            "DOCKER_AUTH_CONFIG",
+            "DOCKER_EXTRA_SECRET",
             "GH_TOKEN",
             "GITHUB_TOKEN",
             "DEEPSEEK_API_KEY",
@@ -586,6 +613,70 @@ class PrepushTests(unittest.TestCase):
             "MJOBS_CREDENTIAL_ENCRYPTION_KEY",
         ):
             self.assertNotIn(forbidden, child)
+
+    @unittest.skipIf(os.name == "nt", "POSIX symlink virtualenv layout")
+    def test_posix_venv_symlink_python_bin_directory_is_preserved_in_path(self):
+        bin_dir = self.root / "venv" / "bin"
+        bin_dir.mkdir(parents=True)
+        link = bin_dir / "python"
+        link.symlink_to(sys.executable)
+        with patch.object(prepush.sys, "executable", str(link)):
+            child = prepush.integration_child_environment(
+                {"PATH": "/usr/bin"},
+                password="synthetic-password-1",
+                postgres_port=55432,
+                redis_port=56379,
+            )
+        entries = child["PATH"].split(os.pathsep)
+        self.assertEqual(entries[0], str(bin_dir))
+        self.assertNotEqual(entries[0], str(Path(sys.executable).resolve().parent))
+
+    def test_fixture_watchdog_command_env_drops_forbidden_docker_variables(self):
+        project = "mjobs-prepush-0123456789ab"
+        expiry = 1_800_000_000
+        token = "a" * 32
+        source = {
+            "PATH": os.environ.get("PATH", ""),
+            "DOCKER_HOST": "npipe:////./pipe/docker_engine",
+            "DOCKER_CONTEXT": "desktop-linux",
+            "DOCKER_CONFIG": "C:\\Users\\synthetic\\.docker",
+            "DOCKER_AUTH_CONFIG": '{"auths":{"registry.invalid":{"auth":"c3ludGhldGlj"}}}',
+            "DOCKER_EXTRA_SECRET": "do-not-forward",
+            "POSTGRES_PASSWORD": "synthetic-db-password",
+            "PGPASSWORD": "synthetic-db-password",
+            "GH_TOKEN": "ghp_" + "Z" * 36,
+        }
+        sentinel = object()
+        with patch.object(prepush.subprocess, "Popen", return_value=sentinel) as popen:
+            result = prepush.spawn_fixture_watchdog(
+                project,
+                expiry,
+                token,
+                root=self.root,
+                source_env=source,
+            )
+        self.assertIs(result, sentinel)
+        args, kwargs = popen.call_args
+        command = args[0]
+        self.assertIn("--reap-fixture", command)
+        self.assertIn(project, command)
+        self.assertIn(str(expiry), command)
+        watchdog_env = kwargs["env"]
+        self.assertEqual(watchdog_env[prepush.FIXTURE_REAP_TOKEN_ENV], token)
+        self.assertEqual(watchdog_env["DOCKER_HOST"], source["DOCKER_HOST"])
+        self.assertEqual(watchdog_env["DOCKER_CONTEXT"], source["DOCKER_CONTEXT"])
+        self.assertEqual(watchdog_env["DOCKER_CONFIG"], source["DOCKER_CONFIG"])
+        for forbidden in (
+            "DOCKER_AUTH_CONFIG",
+            "DOCKER_EXTRA_SECRET",
+            "POSTGRES_PASSWORD",
+            "PGPASSWORD",
+            "GH_TOKEN",
+        ):
+            self.assertNotIn(forbidden, watchdog_env)
+        self.assertTrue(
+            (self.root / "outputs" / "dev-prepush" / f"{project}.watchdog.log").is_file()
+        )
 
     def test_resolve_integration_targets_is_allowlisted_and_guards_paths(self):
         targets = prepush.resolve_integration_targets(REPO_ROOT)
@@ -902,6 +993,11 @@ class PrepushIntegrationTests(unittest.TestCase):
         source_env = {
             "PATH": os.environ.get("PATH", ""),
             "SYSTEMROOT": os.environ.get("SYSTEMROOT", "C:\\Windows"),
+            "DOCKER_HOST": "npipe:////./pipe/docker_engine",
+            "DOCKER_CONTEXT": "desktop-linux",
+            "DOCKER_CONFIG": "C:\\Users\\synthetic\\.docker",
+            "DOCKER_AUTH_CONFIG": '{"auths":{"registry.invalid":{"auth":"c3ludGhldGlj"}}}',
+            "DOCKER_EXTRA_SECRET": "do-not-forward",
             "GH_TOKEN": secret_token,
             "DEEPSEEK_API_KEY": "sk-" + "a1b2" * 6,
             "MJOBS_DATABASE_URL": "postgresql://user:pass@prod.invalid/mjobs",
@@ -937,13 +1033,36 @@ class PrepushIntegrationTests(unittest.TestCase):
         self.assertEqual(child_env["MJOBS_REDIS_URL"], "redis://127.0.0.1:56379/0")
         self.assertEqual(child_env["MJOBS_T11_REDIS_URL"], "redis://127.0.0.1:56379/14")
         self.assertEqual(child_env["MJOBS_AI_REDIS_TEST_URL"], "redis://127.0.0.1:56379/15")
-        for forbidden in ("GH_TOKEN", "DEEPSEEK_API_KEY", "MJOBS_DATABASE_URL"):
+        for forbidden in (
+            "GH_TOKEN",
+            "DEEPSEEK_API_KEY",
+            "MJOBS_DATABASE_URL",
+            "DOCKER_AUTH_CONFIG",
+            "DOCKER_EXTRA_SECRET",
+        ):
             self.assertNotIn(forbidden, child_env)
         self.assertNotIn(secret_token, output.getvalue())
         password = child_env["PGPASSWORD"]
         self.assertNotIn(password, output.getvalue())
         for argv, _timeout, env in fake_docker.calls:
             self.assertNotIn(password, " ".join(argv))
+            self.assertNotIn("DOCKER_AUTH_CONFIG", env)
+            self.assertNotIn("DOCKER_EXTRA_SECRET", env)
+            if argv[1:2] == ["create"] and any(arg.endswith("-postgres") for arg in argv):
+                self.assertEqual(env.get("POSTGRES_PASSWORD"), password)
+                self.assertNotIn("PGPASSWORD", env)
+            elif argv[1:2] == ["exec"] and "psql" in argv:
+                self.assertEqual(env.get("PGPASSWORD"), password)
+                self.assertNotIn("POSTGRES_PASSWORD", env)
+            else:
+                self.assertNotIn("POSTGRES_PASSWORD", env)
+                self.assertNotIn("PGPASSWORD", env)
+        network_ls_calls = [
+            argv for argv, _timeout, _env in fake_docker.calls
+            if argv[1:3] == ["network", "ls"]
+        ]
+        self.assertTrue(network_ls_calls)
+        self.assertTrue(all("--no-trunc" in argv for argv in network_ls_calls))
         self.assertEqual(len(fake_docker.created_container_args), 2)
         self.assertEqual(len(fake_docker.created_network_args), 1)
         for argv in fake_docker.created_container_args:
@@ -961,8 +1080,10 @@ class PrepushIntegrationTests(unittest.TestCase):
     def test_run_docker_integration_failure_redacts_and_still_cleans_up(self):
         fake_docker = FakeDocker()
         output = io.StringIO()
+        captured_env: dict[str, str] = {}
 
         def command_runner(argv, cwd, timeout, env):
+            captured_env.update(env)
             secret = "ghp_" + "A" * 36
             return subprocess.CompletedProcess(
                 list(argv),
@@ -985,11 +1106,37 @@ class PrepushIntegrationTests(unittest.TestCase):
         self.assertTrue(failure)
         self.assertIn("[REDACTED]", failure)
         self.assertNotIn("ghp_" + "A" * 36, failure)
-        password = next(env["PGPASSWORD"] for argv, _timeout, env in fake_docker.calls if env)
+        password = captured_env["PGPASSWORD"]
         self.assertNotIn(password, failure)
         self.assertNotIn("postgresql+psycopg://", failure)
         self.assertEqual(fake_docker.containers, {})
         self.assertEqual(fake_docker.networks, {})
+
+    def test_run_docker_integration_ttl_extends_beyond_test_timeout(self):
+        fake_docker = FakeDocker()
+        now = 1_800_000_000
+        ok, _detail, failure = prepush.run_docker_integration(
+            REPO_ROOT,
+            prepush.resolve_integration_targets(REPO_ROOT),
+            out=io.StringIO(),
+            docker_runner=fake_docker,
+            command_runner=lambda argv, cwd, timeout, env: subprocess.CompletedProcess(
+                list(argv), 0, "7 passed\n", ""
+            ),
+            spawn_watchdog=False,
+            tcp_probe=lambda address, timeout: None,
+            docker_env_source={"PATH": os.environ.get("PATH", "")},
+            timeout_seconds=600,
+            ttl_seconds=60,
+            now=lambda: now,
+        )
+        self.assertTrue(ok, failure)
+        network_args = fake_docker.created_network_args[0]
+        expiry_label = next(
+            arg for arg in network_args if arg.startswith("com.mjobs.dev.prepush.expires=")
+        )
+        expiry = int(expiry_label.split("=", 1)[1])
+        self.assertGreaterEqual(expiry - now, 600 + 300)
 
     def test_run_docker_integration_cleanup_failure_requires_manual_review(self):
         fake_docker = FakeDocker(cleanup_fail=True)

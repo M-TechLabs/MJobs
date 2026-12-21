@@ -82,6 +82,10 @@ DOCKER_CLIENT_ENV_KEYS = frozenset({
 CHILD_ENV_KEYS = DOCKER_CLIENT_ENV_KEYS | frozenset({
     "LANG", "LC_ALL", "LC_CTYPE", "TZ",
 })
+DOCKER_CONNECTION_ENV_KEYS = frozenset({
+    "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY",
+    "DOCKER_CERT_PATH", "DOCKER_CONFIG",
+})
 
 
 class PrepushError(RuntimeError):
@@ -591,11 +595,45 @@ def compose_service_images(root: Path) -> dict[str, str]:
     except OSError:
         raise FixtureError(f"{COMPOSE_FILE} is unavailable") from None
     images: dict[str, str] = {}
+    in_services = False
+    current_service: str | None = None
+    service_indent = 0
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip("\r")
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            in_services = stripped == "services:"
+            current_service = None
+            continue
+        if not in_services:
+            continue
+        if current_service is None or indent <= service_indent:
+            if stripped.endswith(":"):
+                current_service = stripped[:-1].strip().strip("\"'")
+                service_indent = indent
+            else:
+                current_service = None
+            continue
+        if current_service not in {"postgres", "redis"} or not stripped.startswith("image:"):
+            continue
+        value = stripped.split(":", 1)[1].strip()
+        if value.startswith(("\"", "'")):
+            quote = value[0]
+            value = value[1:]
+            end = value.find(quote)
+            if end == -1:
+                raise FixtureError(f"{COMPOSE_FILE} has a malformed image pin for {current_service}")
+            value = value[:end].strip()
+        elif " #" in value:
+            value = value.split(" #", 1)[0].strip()
+        if value:
+            images[current_service] = value
     for service in ("postgres", "redis"):
-        match = re.search(rf"^  {service}:\n    image: ([^\s]+)$", text, re.MULTILINE)
-        if not match:
+        if service not in images:
             raise FixtureError(f"{COMPOSE_FILE} has no pinned image for {service}")
-        images[service] = match.group(1)
     return images
 
 
@@ -691,7 +729,7 @@ def build_postgres_create_args(
         "--memory", POSTGRES_MEMORY, "--memory-swap", POSTGRES_MEMORY,
         "--cpus", POSTGRES_CPUS, "--pids-limit", POSTGRES_PIDS_LIMIT,
         "--security-opt", "no-new-privileges",
-        "--tmpfs", "/var/lib/postgresql/data:rw,size=512m",
+        "--tmpfs", "/var/lib/postgresql/data:rw,size=256m",
         "--tmpfs", "/var/run/postgresql:rw,size=16m",
         "-e", "POSTGRES_PASSWORD",
         "-e", f"POSTGRES_USER={POSTGRES_USER}",
@@ -722,6 +760,9 @@ def build_redis_create_args(
         "--tmpfs", "/data:rw,size=128m",
         "--publish", "127.0.0.1::6379",
         image_id,
+        # Repository integration tests reject credentials in Redis URLs, so the
+        # fixture is passwordless; it is isolated on a unique bridge network and
+        # published only on 127.0.0.1 for the short fixture lifetime.
         "sh", "-c",
         'exec redis-server --save "" --appendonly no --protected-mode no',
     ]
@@ -729,18 +770,11 @@ def build_redis_create_args(
 
 def docker_client_environment(
     source: Mapping[str, str] | None = None,
-    password: str | None = None,
 ) -> dict[str, str]:
-    """Minimal Docker client environment; never inherit agent tokens or targets."""
+    """Minimal Docker client env; only connection allowlist, never credentials."""
     source = os.environ if source is None else source
-    env = {key: source[key] for key in DOCKER_CLIENT_ENV_KEYS if key in source}
-    for key, value in source.items():
-        if key.startswith("DOCKER_") and key not in env:
-            env[key] = value
-    if password is not None:
-        env["POSTGRES_PASSWORD"] = password
-        env["PGPASSWORD"] = password
-    return env
+    allowed = DOCKER_CLIENT_ENV_KEYS | DOCKER_CONNECTION_ENV_KEYS
+    return {key: source[key] for key in allowed if key in source}
 
 
 def integration_child_environment(
@@ -752,7 +786,9 @@ def integration_child_environment(
 ) -> dict[str, str]:
     """Sanitized test environment pointing only at the disposable fixture."""
     env = {key: source[key] for key in CHILD_ENV_KEYS if key in source}
-    interpreter_dir = str(Path(sys.executable).resolve().parent)
+    # Keep the unresolved path so POSIX virtualenv symlinks (.venv/bin/python)
+    # prepend the venv bin directory (including console entry points), not /usr/bin.
+    interpreter_dir = str(Path(os.path.abspath(sys.executable)).parent)
     existing_path = env.get("PATH", "")
     env["PATH"] = interpreter_dir + (os.pathsep + existing_path if existing_path else "")
     env["PYTHONUTF8"] = "1"
@@ -969,7 +1005,10 @@ def _fixture_network_rows(
 ) -> list[dict[str, object]]:
     listing = _require_docker_ok(
         _docker_call(
-            ["docker", "network", "ls", "-q", "--filter", f"label={FIXTURE_TOKEN_LABEL}"],
+            [
+                "docker", "network", "ls", "-q", "--no-trunc",
+                "--filter", f"label={FIXTURE_TOKEN_LABEL}",
+            ],
             env=docker_env,
             timeout=DOCKER_OPERATION_TIMEOUT_SECONDS,
             docker_runner=docker_runner,
@@ -1448,7 +1487,9 @@ def run_docker_integration(
     source_env = os.environ if docker_env_source is None else docker_env_source
     password = secrets.token_urlsafe(24)
     secret_values: list[str] = [password]
-    docker_env = docker_client_environment(source_env, password=password)
+    docker_env = docker_client_environment(source_env)
+    postgres_create_env = {**docker_env, "POSTGRES_PASSWORD": password}
+    postgres_exec_env = {**docker_env, "PGPASSWORD": password}
     probe = tcp_probe or socket.create_connection
     created_ids: dict[str, str] = {}
     watchdog = None
@@ -1489,7 +1530,7 @@ def run_docker_integration(
         project = f"mjobs-prepush-{secrets.token_hex(6)}"
         token = secrets.token_hex(16)
         current = time.time() if now is None else now()
-        expiry = int(current + ttl_seconds)
+        expiry = int(current + max(ttl_seconds, timeout_seconds + 300))
         validate_fixture_identity(project, token, expiry)
         try:
             if spawn_watchdog:
@@ -1513,7 +1554,7 @@ def run_docker_integration(
                     build_postgres_create_args(
                         project, token, expiry, postgres_image_id, network_id
                     ),
-                    env=docker_env,
+                    env=postgres_create_env,
                     timeout=DOCKER_OPERATION_TIMEOUT_SECONDS,
                     docker_runner=docker_runner,
                 ),
@@ -1547,7 +1588,7 @@ def run_docker_integration(
                     "start",
                 )
             _wait_postgres_ready(
-                postgres_id, docker_runner=docker_runner, docker_env=docker_env
+                postgres_id, docker_runner=docker_runner, docker_env=postgres_exec_env
             )
             _wait_redis_ready(
                 redis_id, docker_runner=docker_runner, docker_env=docker_env
@@ -1575,7 +1616,7 @@ def run_docker_integration(
                             "--dbname", POSTGRES_DATABASE, "-v", "ON_ERROR_STOP=1",
                             "-c", f'CREATE DATABASE "{database}"',
                         ],
-                        env=docker_env,
+                        env=postgres_exec_env,
                         timeout=DOCKER_OPERATION_TIMEOUT_SECONDS,
                         docker_runner=docker_runner,
                     ),
