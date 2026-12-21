@@ -691,7 +691,7 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
         self.assertEqual(seen.count(f'https://{domain}/jobs.json'), 1)
         self.assertNotIn(f'https://{domain}/roles/role-403', seen)
 
-    def test_structured_html_does_not_fallback_after_same_url_redirect_then_404(self):
+    def test_structured_html_rejects_same_url_redirect_loop_without_second_fetch(self):
         result, resolved, domain, seen = self._run_structured_html_after_feed_status(
             404, same_url_redirect=True)
         self.assertNotEqual(result['status'], 'COMPLETED', result)
@@ -702,7 +702,7 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                 m.jobs.c.company_id == resolved['company_id'])).all(), [])
             self.assertEqual(connection.execute(select(m.routes.c.id).where(
                 m.routes.c.company_id == resolved['company_id'])).all(), [])
-        self.assertEqual(seen.count(f'https://{domain}/jobs.json'), 2)
+        self.assertEqual(seen.count(f'https://{domain}/jobs.json'), 1)
         self.assertNotIn(f'https://{domain}/roles/role-404', seen)
 
     def test_multiple_advertised_gone_feeds_allow_one_structured_html_fallback(self):
@@ -780,7 +780,7 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                         m.routes.c.company_id == resolved['company_id'])).all(), [])
                 self.assertEqual(feed_requests, {
                     '/jobs.json': 1,
-                    '/jobs.atom': 2 if tag == 'mixed-404-redirect' else 1,
+                    '/jobs.atom': 1,
                 })
                 self.assertNotIn(f'https://{domain}/roles/role-{tag}', seen)
                 self.assertFalse(any('/apply/' in url for url in seen))

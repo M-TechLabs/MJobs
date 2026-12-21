@@ -340,7 +340,7 @@ class CompanySourceVerification82Tests(unittest.TestCase):
         self.assertEqual(self.requests, [])
         self.assertEqual(self.store.count('canonical_jobs'), 0)
 
-    def test_changed_feed_is_a_typed_receipt_without_health_mutation(self):
+    def test_changed_feed_stays_unavailable_on_first_failure_without_health_mutation(self):
         queued = self.verify('changed-feed')
         self.pages['/careers'] = '<html>no feed declaration</html>'
         result = self.run_operation(queued['operation_id'])
@@ -349,8 +349,9 @@ class CompanySourceVerification82Tests(unittest.TestCase):
             receipt = c.execute(select(m.audit.c.payload).where(
                 m.audit.c.action == 'COMPANY_SOURCE_VERIFIED',
                 m.audit.c.payload['request_id'].as_string() == 'changed-feed')).scalar_one()
-        self.assertEqual(receipt['result'], 'ENDPOINT_CHANGED')
-        self.assertEqual(receipt['error_code'], 'MONITOR_FEED_CHANGED')
+        self.assertEqual(receipt['result'], 'ENDPOINT_UNAVAILABLE')
+        self.assertEqual(receipt['error_code'], 'ENDPOINT_UNAVAILABLE')
+        self.assertEqual(receipt['consecutive_verification_failures'], 1)
         self.assertEqual(self.store.count('canonical_jobs'), 0)
 
     def test_verify_intent_cannot_recover_from_normal_refresh_receipt(self):

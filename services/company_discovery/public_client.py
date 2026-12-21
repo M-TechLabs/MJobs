@@ -473,6 +473,7 @@ class PublicCompanyClient:
             raise PublicFetchError("URL_NOT_ALLOWED")
         deadline = min(self._deadline, time.monotonic() + DEADLINE)
         current = url
+        seen = {str(httpx.URL(current))}
         history = []
         for redirects in range(MAX_REDIRECTS + 1):
             self._check()
@@ -510,8 +511,13 @@ class PublicCompanyClient:
             if not self.allowed(target):
                 self._record_blocked_redirect(current, location, target=target)
                 raise PublicFetchError("REDIRECT_BLOCKED")
+            target_identity = str(httpx.URL(target))
+            if target_identity in seen:
+                self._record_blocked_redirect(current, location, target=target)
+                raise PublicFetchError("REDIRECT_LOOP")
+            seen.add(target_identity)
             history.append(response)
-            current = target
+            current = target_identity
         raise PublicFetchError("REDIRECT_LIMIT")
 
     def close(self):

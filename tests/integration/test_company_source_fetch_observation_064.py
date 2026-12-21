@@ -164,6 +164,14 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
                 m.audit.c.payload["request_id"].as_string() == request_id)).scalar_one_or_none()
         return queued, result, receipt
 
+    def expire_verify_cooldown(self):
+        # Keep sequential streak tests deterministic without waiting 300 seconds.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(
+                m.audit.c.entity_id == self.source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_VERIFY_REQUEST").values(
+                    timestamp="2000-01-01T00:00:00+00:00"))
+
     def test_actual_workable_response_url_produces_exact_scoped_advisory(self):
         self._configure_source("https://apply.workable.com", "/acme", "/acme/jobs.json")
         self.assertEqual(self.career_url, "https://apply.workable.com/acme")
@@ -252,6 +260,109 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
         tampered = dict(endpoint_observation, url="https://apply.workable.com/acme/jobs.json")
         self.assertIsNone(consume_verify_observation_advisory(tampered, detection))
 
+    def test_same_origin_redirected_feed_is_consumed_with_url_only_review_evidence(self):
+        self._configure_source("https://apply.workable.com", "/acme", "/acme/jobs.json")
+        self.career_html = '<link rel="alternate" type="application/feed+json" href="/acme/jobs.json">'
+        redirect_target = "https://apply.workable.com/acme/current-jobs.json"
+        feed_json = json.dumps({"version": "https://jsonfeed.org/version/1.1", "items": [
+            {"id": "redirected-fixture-job", "title": "Fixture Engineer",
+             "content_text": "Synthetic source fixture posting",
+             "url": self.career_url + "/jobs/1"},
+        ]})
+        requested = []
+        robots_url = "https://apply.workable.com/robots.txt"
+
+        def request_once(_client, url, _deadline):
+            requested.append(url)
+            if url == robots_url:
+                return httpx.Response(404, request=httpx.Request("GET", url))
+            if url == self.career_url:
+                return httpx.Response(200, text=self.career_html,
+                    headers={"content-type": "text/html"}, request=httpx.Request("GET", url))
+            if url == self.feed_url:
+                return httpx.Response(302, headers={"location": redirect_target},
+                    request=httpx.Request("GET", url))
+            if url == redirect_target:
+                return httpx.Response(200, text=feed_json,
+                    headers={"content-type": "application/feed+json"},
+                    request=httpx.Request("GET", url))
+            raise AssertionError(f"unexpected fixture request: {url}")
+
+        queued, result, receipt = self.run_verify_with_request_once(
+            "ats-observation-same-origin-feed-redirect", request_once)
+
+        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(receipt["result"], "ENDPOINT_AVAILABLE")
+        self.assertTrue(receipt["ats_endpoint_redirected"])
+        self.assertEqual(receipt["consecutive_verification_failures"], 0)
+        self.assertEqual(receipt["ats_endpoint_observation"]["provider"], "workable")
+        serialized = json.dumps(receipt).casefold()
+        self.assertNotIn("current-jobs.json", serialized)
+        self.assertNotIn("jobs.json", serialized)
+        self.assertEqual(requested, [robots_url, self.career_url, self.feed_url, redirect_target])
+        with self.store.engine.connect() as connection:
+            current = connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == self.source["id"])).mappings().one()
+        self.assertEqual(current["endpoint"], self.feed_url)
+        self.assertEqual(self.store.count("canonical_jobs"), 0)
+
+    def test_one_failure_is_unavailable_two_failures_changed_and_success_resets(self):
+        self.career_html = "<html>feed declaration temporarily missing</html>"
+
+        first = self.run_verify("ats-verify-feed-failure-1")[2]
+        self.assertEqual(first["result"], "ENDPOINT_UNAVAILABLE")
+        self.assertEqual(first["error_code"], "ENDPOINT_UNAVAILABLE")
+        self.assertEqual(first["consecutive_verification_failures"], 1)
+
+        self.expire_verify_cooldown()
+        second = self.run_verify("ats-verify-feed-failure-2")[2]
+        self.assertEqual(second["result"], "ENDPOINT_CHANGED")
+        self.assertEqual(second["error_code"], "MONITOR_FEED_CHANGED")
+        self.assertEqual(second["consecutive_verification_failures"], 2)
+
+        self.career_html = '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+        self.expire_verify_cooldown()
+        success = self.run_verify("ats-verify-feed-recovery")[2]
+        self.assertEqual(success["result"], "ENDPOINT_AVAILABLE")
+        self.assertEqual(success["consecutive_verification_failures"], 0)
+
+        self.career_html = "<html>feed declaration missing again</html>"
+        self.expire_verify_cooldown()
+        after_reset = self.run_verify("ats-verify-feed-failure-after-reset")[2]
+        self.assertEqual(after_reset["result"], "ENDPOINT_UNAVAILABLE")
+        self.assertEqual(after_reset["consecutive_verification_failures"], 1)
+
+    def test_cross_origin_feed_redirect_is_rejected_without_following(self):
+        self._configure_source("https://apply.workable.com", "/acme", "/acme/jobs.json")
+        self.career_html = '<link rel="alternate" type="application/feed+json" href="/acme/jobs.json">'
+        robots_url = "https://apply.workable.com/robots.txt"
+        requested = []
+
+        def request_once(_client, url, _deadline):
+            requested.append(url)
+            if url == robots_url:
+                return httpx.Response(404, request=httpx.Request("GET", url))
+            if url == self.career_url:
+                return httpx.Response(200, text=self.career_html,
+                    headers={"content-type": "text/html"}, request=httpx.Request("GET", url))
+            if url == self.feed_url:
+                return httpx.Response(302,
+                    headers={"location": "https://external.example/jobs.json"},
+                    request=httpx.Request("GET", url))
+            raise AssertionError(f"unsafe redirect was followed: {url}")
+
+        first = self.run_verify_with_request_once(
+            "ats-observation-cross-origin-redirect-1", request_once)[2]
+        self.assertEqual(first["result"], "ENDPOINT_UNAVAILABLE")
+        self.assertEqual(first["consecutive_verification_failures"], 1)
+        self.expire_verify_cooldown()
+        second = self.run_verify_with_request_once(
+            "ats-observation-cross-origin-redirect-2", request_once)[2]
+        self.assertEqual(second["result"], "ENDPOINT_CHANGED")
+        self.assertEqual(second["error_code"], "MONITOR_FEED_CHANGED")
+        self.assertEqual(second["consecutive_verification_failures"], 2)
+        self.assertEqual(requested.count("https://external.example/jobs.json"), 0)
+
     def test_failed_feed_endpoint_fetch_clears_both_observations(self):
         self._configure_source("https://apply.workable.com", "/acme", "/acme/jobs.json")
         self.career_html = '<link rel="alternate" type="application/feed+json" href="/acme/jobs.json">'
@@ -336,39 +447,24 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
         self.assertIn("NETWORK_ENDPOINT", detection.evidence)
         self.assertIsNone(fetched_url_advisory(detection))
 
-    def test_same_origin_workday_path_is_not_url_only_match_or_advisory(self):
+    def test_redirect_loop_with_workday_path_is_rejected_without_advisory(self):
         self.career_html = (
             '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
         )
-        # Drive the real client's redirect loop through its local transport seam.
-        # The final response is the admitted generic career URL, while the
-        # same-origin Workday-shaped hop is captured in completed response history.
+        # A redirect back to the original careers URL is a loop. The Workday
+        # path must not become a trusted signal from an incomplete fetch.
         self.assertEqual(self.career_url, self.origin + "/careers")
         robots_url = self.origin + "/robots.txt"
         workday_url = self.origin + "/wday/cxs/employer/jobs"
-        feed_json = json.dumps({"version": "https://jsonfeed.org/version/1.1", "items": [
-            {"id": "fixture-job", "title": "Fixture Engineer",
-             "content_text": "Synthetic source fixture posting",
-             "url": self.career_url + "/jobs/1"},
-        ]})
         requests = []
-        career_requests = 0
-
         def request_once(client, url, deadline):
-            nonlocal career_requests
             requests.append(url)
             request = httpx.Request("GET", url)
             if url == robots_url:
                 return httpx.Response(404, request=request)
             if url == self.career_url:
-                career_requests += 1
-                if career_requests == 1:
-                    return httpx.Response(302, headers={"location": "/wday/cxs/employer/jobs"},
-                                          request=request)
-                if career_requests == 2:
-                    return httpx.Response(200, text=self.career_html,
-                        headers={"content-type": "text/html"}, request=request)
-                raise AssertionError("unexpected repeated careers request")
+                return httpx.Response(302, headers={"location": "/wday/cxs/employer/jobs"},
+                                      request=request)
             if url == workday_url:
                 return httpx.Response(302, headers={"location": "/careers"}, request=request)
             if url == self.feed_url:
@@ -388,27 +484,12 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
             queued, result, receipt = self.run_verify_with_request_once(
                 "ats-observation-redirect-history-only", request_once)
         self.assertEqual(result["status"], "COMPLETED", result)
-        self.assertEqual(receipt["result"], "ENDPOINT_AVAILABLE")
-        self.assertEqual(len(detections), 2)
-        for args, kwargs, _ in detections:
-            self.assertEqual(args[0], self.career_url)
-            self.assertEqual(kwargs["redirect_chain"], [self.career_url, workday_url])
-        # The second call is the ordinary URL-only detector over the completed
-        # response URL and captured redirects, without the page markup.
-        url_detection = detections[1][2]
-        self.assertEqual(url_detection.visible_careers_url, self.career_url)
-        self.assertEqual(url_detection.status, "NO_MATCH")
-        self.assertIsNone(url_detection.provider)
-        self.assertEqual(url_detection.confidence, 0.0)
-        self.assertEqual(url_detection.evidence, ())
-        self.assertEqual(url_detection.candidates, ())
-        self.assertFalse(url_detection.authoritative_enrollment)
-        self.assertFalse(url_detection.application_supported)
-        self.assertIsNone(fetched_url_advisory(url_detection))
+        self.assertEqual(receipt["result"], "ENDPOINT_UNAVAILABLE")
+        self.assertEqual(receipt["consecutive_verification_failures"], 1)
+        self.assertEqual(detections, [])
         self.assertNotIn("ats_observation", receipt)
         self.assertNotIn("ats_endpoint_observation", receipt)
-        self.assertEqual(requests, [robots_url, self.career_url, workday_url,
-                                    self.career_url, self.feed_url])
+        self.assertEqual(requests, [robots_url, self.career_url, workday_url])
         self.assertEqual(self.fixture_clients, [])
         self.assertNotIn("ats_observation", result)
         self.assertNotIn("ats_endpoint_observation", result)
