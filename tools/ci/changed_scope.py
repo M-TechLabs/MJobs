@@ -33,8 +33,8 @@ def fast_gate_skip_allowed(job: str, *, draft: bool, heavy: bool) -> bool:
 
 
 def heavy_job_should_run(event: str, *, draft: bool, heavy: bool, audit_go: bool = False) -> bool:
-    """All non-PR runs are full; PR heavy work needs an exact-head attestation."""
-    return event != 'pull_request' or (audit_go and heavy)
+    """PR and dispatch heavy work needs GO; merge groups and other runs are full."""
+    return event not in {'pull_request', 'workflow_dispatch'} or (audit_go and heavy)
 
 
 def changed_paths() -> list[str] | None:

@@ -7,6 +7,19 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      trusted_base_sha:
+        description: Exact authoritative PR base SHA (required for dispatch admission)
+        type: string
+        required: true
+      audit_go_head_sha:
+        description: Exact PR head with coordinator audit GO (must equal dispatch SHA)
+        type: string
+        required: true
+      pr_number:
+        description: Same-repository PR whose current head/base/GO must match
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
@@ -17,10 +30,31 @@ jobs:
     name: Scope / heavy jobs needed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
+      trusted_base_sha: ${{ steps.dispatch.outputs.trusted_base_sha }}
+      dispatch_go: ${{ steps.dispatch.outputs.audit_go }}
       heavy: ${{ github.event_name == 'merge_group' && 'true' || steps.scope.outputs.heavy }}
-      audit_go: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
+      audit_go: ${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.audit_go == 'true') }}
     steps:
+      - name: Checkout protected dispatch bootstrap
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: main
+          path: dispatch-bootstrap
+      - name: Validate authoritative dispatch identity and GO
+        id: dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH_BASE_SHA: ${{ inputs.trusted_base_sha }}
+          DISPATCH_GO_HEAD: ${{ inputs.audit_go_head_sha }}
+          DISPATCH_PR_NUMBER: ${{ inputs.pr_number }}
+        run: python -I dispatch-bootstrap/tools/ci/dispatch_admission.py
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -30,7 +64,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.trusted_base_sha || github.event_name != 'workflow_dispatch' && (github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha) }}
           path: trusted-policy
       - id: scope
         working-directory: candidate
@@ -38,7 +72,7 @@ jobs:
   python:
     name: Python / unit and integrity
     needs: changes
-    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && needs.changes.outputs.heavy == 'true')
+    if: (((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true')) && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -107,7 +141,7 @@ jobs:
   web:
     name: Web / Vitest and production build
     needs: changes
-    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && needs.changes.outputs.heavy == 'true')
+    if: (((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true')) && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -186,15 +220,18 @@ jobs:
       RESULTS: ${{ toJSON(needs) }}
       GH_TOKEN: ${{ github.token }}
       GATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      AUDIT_GO: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
+      AUDIT_GO: ${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true') }}
       IS_DRAFT: ${{ github.event.pull_request.draft }}
       HEAVY: ${{ needs.changes.outputs.heavy }}
     steps:
+      - name: Refuse unaudited dispatch before policy checkout
+        if: github.event_name == 'workflow_dispatch' && env.AUDIT_GO != 'true'
+        run: echo 'Independent exact-head audit GO required for dispatch'; exit 1
       - name: Checkout trusted enforcement policy
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && needs.changes.outputs.trusted_base_sha || github.event_name != 'workflow_dispatch' && (github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha) }}
           path: trusted-policy
       - name: Require every local gate to have actually succeeded
         working-directory: trusted-policy
@@ -217,6 +254,6 @@ jobs:
           PY
       - name: Require sibling hosted gates (integration, Compose, dependencies, secret scan)
         # Pull-request and merge-queue runs only; post-merge main CI and security checks are verified by the deployment gate.
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'
         working-directory: trusted-policy
         run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --heavy "$HEAVY" --timeout-seconds 4200

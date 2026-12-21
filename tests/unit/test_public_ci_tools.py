@@ -490,7 +490,7 @@ class PublicCITests(unittest.TestCase):
         (folder / 'ci.yml').write_text(
             "jobs:\n  changes:\n    outputs:\n      heavy: true\n"
             "  python:\n    needs: changes\n"
-            "    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && needs.changes.outputs.heavy == 'true')\n"
+            "    if: (((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true')) && needs.changes.outputs.heavy == 'true'\n"
             "    steps:\n" + ''.join(steps), encoding='utf-8'
         )
 

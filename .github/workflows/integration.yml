@@ -8,6 +8,18 @@ on:
     - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
+      trusted_base_sha:
+        description: Exact authoritative PR base SHA (required for dispatch admission)
+        type: string
+        required: true
+      audit_go_head_sha:
+        description: Exact PR head with coordinator audit GO (must equal dispatch SHA)
+        type: string
+        required: true
+      pr_number:
+        description: Same-repository PR whose current head/base/GO must match
+        type: string
+        required: true
       shards:
         description: Full-suite shard count for manual benchmarking only
         type: choice
@@ -27,10 +39,31 @@ jobs:
     name: Scope / heavy jobs needed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
+      trusted_base_sha: ${{ steps.dispatch.outputs.trusted_base_sha }}
+      dispatch_go: ${{ steps.dispatch.outputs.audit_go }}
       heavy: ${{ github.event_name == 'merge_group' && 'true' || steps.scope.outputs.heavy }}
-      audit_go: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
+      audit_go: ${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.audit_go == 'true') }}
     steps:
+      - name: Checkout protected dispatch bootstrap
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: main
+          path: dispatch-bootstrap
+      - name: Validate authoritative dispatch identity and GO
+        id: dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH_BASE_SHA: ${{ inputs.trusted_base_sha }}
+          DISPATCH_GO_HEAD: ${{ inputs.audit_go_head_sha }}
+          DISPATCH_PR_NUMBER: ${{ inputs.pr_number }}
+        run: python -I dispatch-bootstrap/tools/ci/dispatch_admission.py
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -40,7 +73,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.trusted_base_sha || github.event_name != 'workflow_dispatch' && (github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha) }}
           path: trusted-policy
       # Audited documentation-only pull-request changes skip the heavy jobs through a
       # job-level `if`; the required aggregate still reports, so it never stays pending.
@@ -50,7 +83,7 @@ jobs:
   shard:
     name: Integration / shard ${{ matrix.shard }}
     needs: changes
-    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && needs.changes.outputs.heavy == 'true')
+    if: (((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true')) && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
@@ -161,7 +194,7 @@ jobs:
       HEAVY: ${{ needs.changes.outputs.heavy }}
       SHARD_COUNT: ${{ inputs.shards || '8' }}
       POSTGRES_TEMPLATE: ${{ inputs.postgres_template && '1' || '0' }}
-      AUDIT_GO: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
+      AUDIT_GO: ${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true') }}
     steps:
       - name: Require all integration shards to have passed
         run: |
@@ -182,7 +215,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && needs.changes.outputs.trusted_base_sha || github.event_name != 'workflow_dispatch' && (github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha) }}
           path: trusted-policy
       - name: Checkout candidate inventory as data only
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

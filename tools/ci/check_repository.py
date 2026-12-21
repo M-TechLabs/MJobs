@@ -149,7 +149,7 @@ def _unconditional_failure_gate(item: object) -> bool:
 # pull-request/merge-queue scope (tools.ci.changed_scope) skips the heavy job, and a sibling
 # always-run aggregate job reports the stable required check name.
 SCOPE_JOB_CONDITION = "needs.changes.outputs.heavy == 'true'"
-FAST_SCOPE_JOB_CONDITION = "github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && needs.changes.outputs.heavy == 'true')"
+FAST_SCOPE_JOB_CONDITION = "(((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true')) && needs.changes.outputs.heavy == 'true'"
 HEAVY_SCOPE_JOB_CONDITION = FAST_SCOPE_JOB_CONDITION
 
 
@@ -479,8 +479,10 @@ def check_fast_skip_contract(root: Path) -> list[str]:
     return errors
 
 
-AUDIT_GO_EXPRESSION = "${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}"
-TRUSTED_POLICY_REF = '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}'
+AUDIT_GO_EXPRESSION = "${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true') }}"
+SCOPE_AUDIT_GO_EXPRESSION = "${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.audit_go == 'true') }}"
+TRUSTED_POLICY_REF = "${{ github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.trusted_base_sha || github.event_name != 'workflow_dispatch' && (github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha) }}"
+REQUIRED_POLICY_REF = "${{ github.event_name == 'workflow_dispatch' && needs.changes.outputs.trusted_base_sha || github.event_name != 'workflow_dispatch' && (github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha) }}"
 
 
 def check_trusted_enforcement(root: Path) -> list[str]:
@@ -491,7 +493,7 @@ def check_trusted_enforcement(root: Path) -> list[str]:
         jobs = doc['jobs']
         changes = jobs['changes']
         outputs = changes.get('outputs', {})
-        if outputs.get('audit_go') != AUDIT_GO_EXPRESSION:
+        if outputs.get('audit_go') != SCOPE_AUDIT_GO_EXPRESSION:
             errors.append(f'{name}: audit GO must come from the exact-head event expression')
         if outputs.get('heavy') != "${{ github.event_name == 'merge_group' && 'true' || steps.scope.outputs.heavy }}":
             errors.append(f'{name}: merge groups must always require heavy work')
@@ -500,9 +502,17 @@ def check_trusted_enforcement(root: Path) -> list[str]:
         expected = {'persist-credentials': 'false', 'ref': TRUSTED_POLICY_REF, 'path': 'trusted-policy'}
         if len(trusted) != 1 or trusted[0].get('with') != expected:
             errors.append(f'{name}: scope must checkout pinned trusted base policy')
-        runs = [step for step in steps if 'run' in step]
+        runs = [step for step in steps if 'run' in step and step.get('id') != 'dispatch']
         if len(runs) != 1 or runs[0].get('working-directory') != 'candidate' or runs[0]['run'] != 'python -I ../trusted-policy/tools/ci/changed_scope.py':
             errors.append(f'{name}: scope must execute isolated trusted script over candidate diff')
+        bootstrap = [step for step in steps if step.get('with', {}).get('path') == 'dispatch-bootstrap']
+        guard = [step for step in steps if step.get('id') == 'dispatch']
+        if (len(bootstrap) != 1 or bootstrap[0].get('with') !=
+                {'persist-credentials': 'false', 'ref': 'main', 'path': 'dispatch-bootstrap'}
+                or len(guard) != 1 or guard[0].get('run') != 'python -I dispatch-bootstrap/tools/ci/dispatch_admission.py'
+                or guard[0].get('if') != "github.event_name == 'workflow_dispatch'"):
+            errors.append(f'{name}: dispatch admission must execute protected main bootstrap')
+        expected = {**expected, 'ref': REQUIRED_POLICY_REF}
         required = jobs['required']
         if required.get('env', {}).get('AUDIT_GO') != AUDIT_GO_EXPRESSION:
             errors.append(f'{name}: aggregate audit GO must not depend on candidate outputs')

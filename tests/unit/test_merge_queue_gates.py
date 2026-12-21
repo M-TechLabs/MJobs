@@ -32,7 +32,7 @@ def test_audit_gate_matrix():
                 for go in (True, False):
                     assert changed_scope.heavy_job_should_run(
                         event, draft=draft, heavy=heavy, audit_go=go
-                    ) == (event != 'pull_request' or (go and heavy))
+                    ) == (event not in {'pull_request', 'workflow_dispatch'} or (go and heavy))
 
 
 def test_scope_fails_safe():
@@ -259,7 +259,7 @@ def test_audit_gate_workflows_keep_hosted_readonly_and_required_fail_closed():
         assert required['if'] == 'always()'
         script = '\n'.join(step.get('run', '') for step in required['steps'])
         assert 'Independent exact-head audit GO required' in script
-        assert required['env']['AUDIT_GO'] == "${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}"
+        assert required['env']['AUDIT_GO'] == "${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true') }}"
 
 
 def test_required_script_rejects_unaudited_and_skipped_heavy_heads(monkeypatch):

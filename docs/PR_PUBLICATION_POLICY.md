@@ -277,7 +277,8 @@ churn during validation, since GitHub concurrency retains only one pending run.
 | PR with GO, code changed | Run hosted, including drafts | Pass only after executed gates succeed; drafts still need ready-only siblings |
 | PR with GO, documentation only | Existing docs-only skip | Existing aggregate checks still apply |
 | Merge group, including documentation only | Always full hosted | All heavy and required checks must succeed |
-| Main push, schedule, manual dispatch | Existing full hosted behavior | Existing checks apply |
+| Main push, schedule | Existing full hosted behavior | Existing checks apply |
+| Manual dispatch | Explicit current PR/base/head/GO required; full hosted only after admission | Missing or stale identity fails closed |
 
 `CI / required`, `Integration / PostgreSQL and Redis`, and
 `Disposable Compose / mock end-to-end` retain their exact names. No protection,
@@ -317,3 +318,25 @@ run. A prior result can remain visible until the withdrawal run completes. The
 coordinator must turn off auto-merge when recording HOLD and withdrawing GO;
 do not rely on label removal alone as instantaneous revocation. No automated
 unarming, label mutation, or new write permission is introduced here.
+
+
+### Dispatch admission and B3 activation hold
+
+Manual dispatch is no longer an implicit GO. The three workflows require
+`trusted_base_sha`, `audit_go_head_sha`, and `pr_number`. A read-only preflight
+executes `dispatch_admission.py` from protected `main` in `dispatch-bootstrap`
+with Python isolated mode. It reads the authoritative PR API and requires an
+open same-repository non-fork PR, base branch main, exact current base SHA,
+exact head equal to the workflow dispatch SHA, and the exact-head audit label.
+Only validated outputs select `trusted-policy` at the original PR base SHA.
+`main` supplies bootstrap code only; it is not substituted as the policy base.
+The bootstrap must first exist on protected main; until then dispatch fails
+closed. No new secret or write permission is used (scope gets pull-requests read).
+
+This admits hosted manual validation of that PR head. It does not authorize
+B3 cancellation or replay of an earlier merge source. B3 must separately bind
+original run/workflow/source/merge identities and the same base/GO inputs before
+any cancellation, then revalidate them in its composed dispatch path. Current
+local routing/fallback must stay disabled until that composition is reviewed.
+See [CI composition contract](maintainers/CI_COMPOSITION.md) for the whole-run
+safe-refusal constraint, required negative controls and activation conditions.
