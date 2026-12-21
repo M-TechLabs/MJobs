@@ -1,0 +1,45 @@
+{
+  "uid": 1001,
+  "gid": 1001,
+  "states": {
+    "/etc/x": "OSError",
+    "/opt/mjobs/jit/x": "OSError",
+    "/var/lib/mjobs-runner/runner/x": "OSError"
+  },
+  "mounts": {
+    "/": {
+      "fstype": "overlay",
+      "options": "ro,relatime,lowerdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/18203/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17800/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17799/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17798/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/17138/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14599/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14598/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14597/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14596/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14595/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14594/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14575/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14574/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14573/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14572/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14571/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14570/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14569/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/14568/fs,upperdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/18204/fs,workdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/18204/work"
+    },
+    "/run": {
+      "fstype": "tmpfs",
+      "options": "rw,nosuid,nodev,noexec,relatime,size=16384k,mode=700,uid=1001,gid=1001"
+    },
+    "/tmp": {
+      "fstype": "tmpfs",
+      "options": "rw,nosuid,nodev,noexec,relatime,size=65536k,mode=700,uid=1001,gid=1001"
+    },
+    "/var/lib/mjobs-jit": {
+      "fstype": "tmpfs",
+      "options": "rw,nosuid,nodev,relatime,size=1048576k,mode=700,uid=1001,gid=1001"
+    }
+  },
+  "perms": {
+    "/opt/mjobs/jit/entrypoint.py": "0o555",
+    "/opt/mjobs/jit/jit_config.py": "0o444",
+    "/var/lib/mjobs-jit": "0o700"
+  },
+  "writable": {
+    "/var/lib/mjobs-jit": true,
+    "/tmp": true,
+    "/run": true
+  },
+  "tmpfs_checks": {
+    "runtime": true,
+    "rootfs": false
+  },
+  "cleanup": {
+    "before": [],
+    "after": []
+  }
+}

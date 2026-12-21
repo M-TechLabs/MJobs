@@ -1,0 +1,68 @@
+[PASS] docker_build_local: local docker build with --pull=false
+[PASS] image_present: image has a sha256 content ID
+[PASS] image_user_nonroot: image config user is 1001:1001
+[PASS] image_entrypoint: entrypoint is the isolated stdin-only wrapper
+[PASS] image_no_volumes: image declares no implicit volumes
+[PASS] image_no_exposed_ports: image exposes no ports
+[PASS] image_env_no_jit: image environment has no ACTIONS_RUNNER_INPUT_* entry
+[PASS] recipe_base_pin: Dockerfile FROM is the pinned ci-runner digest
+[PASS] recipe_no_volume_expose: Dockerfile declares no VOLUME or EXPOSE
+[PASS] recipe_no_socket: Dockerfile does not reference the Docker socket
+[PASS] recipe_nonroot: image drops from build root to user 1001:1001
+[PASS] recipe_no_secret_env: image ENV lines contain no JIT/secret/proxy setting
+[PASS] contents_nonroot_uid: image default process is uid=1001 gid=1001
+[PASS] contents_no_jit_env: image environment has no ACTIONS_RUNNER_INPUT_* variable
+[PASS] contents_no_docker_socket: no Docker socket in image
+[PASS] contents_root_unreadable: /root is not readable by uid 1001
+[PASS] contents_no_legacy_entrypoint: legacy mjobs-entrypoint.sh and normalize_jit.py are absent
+[PASS] contents_no_baked_runner_config: no .runner/.credentials*/_work/_diag baked into the image
+[PASS] contents_jit_dir_empty: /var/lib/mjobs-jit is empty in the image
+[PASS] contents_no_secret_patterns: no credential-like or synthetic-marker content in scanned image paths
+[PASS] contents_no_sudo: no sudo binary in the image
+[PASS] contents_toolchain_versions: pinned Node v24.24.0, npm 11.21.3, Python 3.12, actions-runner 2.339.1
+[PASS] inspect_readonly_rootfs: container ReadonlyRootfs is true
+[PASS] inspect_no_binds_volumes: only the three declared tmpfs mounts; no host bind, volume or mount
+[PASS] inspect_capabilities: cap-drop ALL, unprivileged, no-new-privileges
+[PASS] inspect_limits: 1 CPU / 2 GiB / 512 PIDs / user 1001:1001 / network none
+[PASS] runtime_uid_gid_nonroot: runtime process is non-root uid=1001 gid=1001
+[PASS] rootfs_writes_denied: writes to /etc, /opt/mjobs/jit and /var/lib/mjobs-runner are denied
+[PASS] mount_contract: rootfs is ro and /var/lib/mjobs-jit,/tmp,/run are tmpfs
+[PASS] runtime_dirs_writable: all three tmpfs dirs are writable by uid 1001
+[PASS] recipe_file_permissions: entrypoint 0555, config module 0444, runtime dir 0700
+[PASS] tmpfs_detection_and_cleanup: runtime tmpfs detection is true; rootfs is not tmpfs; cleanup empties runtime dir
+[PASS] tty_fail_closed: TTY stdin is rejected fail-closed with exit 64
+[PASS] normalizer_forces_ephemeral_disableupdate_tmpfs_work: normalization forces Ephemeral/DisableUpdate true and WorkFolder _work
+[PASS] empty_input: expected exit 65, observed 65, no secret leaked
+[PASS] whitespace_input: expected exit 65, observed 65, no secret leaked
+[PASS] malformed_base64: expected exit 65, observed 65, no secret leaked
+[PASS] base64_non_json: expected exit 65, observed 65, no secret leaked
+[PASS] base64_json_array: expected exit 65, observed 65, no secret leaked
+[PASS] missing_runner: expected exit 65, observed 65, no secret leaked
+[PASS] missing_credentials: expected exit 65, observed 65, no secret leaked
+[PASS] traversal_key: expected exit 65, observed 65, no secret leaked
+[PASS] absolute_key: expected exit 65, observed 65, no secret leaked
+[PASS] inner_bad_base64: expected exit 65, observed 65, no secret leaked
+[PASS] missing_server_url: expected exit 65, observed 65, no secret leaked
+[PASS] oversized_input: expected exit 65, observed 65, no secret leaked
+[PASS] argv_jit_rejected: expected exit 64, observed 64, no secret leaked
+[PASS] env_jit_rejected: expected exit 69, observed 69, no secret leaked
+[PASS] invalid_timeout_rejected: expected exit 64, observed 64, no secret leaked
+[PASS] root_user_rejected: expected exit 68, observed 68, no secret leaked
+[PASS] missing_tmpfs_rejected: expected exit 67, observed 67, no secret leaked
+[PASS] lifecycle_bounded_single_listener: single Runner.Listener invocation exits via wrapper timeout 124 without retry daemon
+[PASS] lifecycle_runner_exit_code_propagated: standard runner failure exits non-zero once and propagates code 2
+[PASS] lifecycle_exactly_one_listener: exactly one entrypoint and one standard Runner.Listener run; no retry shell daemon
+[PASS] lifecycle_wrapper_env_clean: wrapper env/cmdline and listener cmdline contain no marker or JIT env var
+[PASS] lifecycle_runner_masked_and_cleared_env: runner log records env removal and masked jitconfig; no raw token or credential marker logged
+[PASS] lifecycle_runtime_state_on_tmpfs: runner normalized settings persisted only in tmpfs with 0600 config files; rootfs write denied
+[PASS] lifecycle_node_toolcache_preseeded: Node 24.24.0 toolcache entry is pre-seeded with .complete for setup-node cache hit (no nodejs.org egress)
+[PASS] lifecycle_container_hardening: container inspect confirms read-only, no socket/binds/volumes, caps dropped, limits set
+[PASS] lifecycle_clean_stop_no_leak: stop completes promptly and container output contains no secret
+[PASS] resource_vm_envelope: sizing fits required 8 CPU / 15.62 GiB VM: 2-slot start 2 CPU/4 GiB, max 4 slots 4 CPU/8 GiB with 2 CPU/4 GiB reserve
+[PASS] resource_reject_oversubscription: four 3 CPU/4 GiB instances (12 CPU/16 GiB) are rejected against the 8 CPU / 15.62 GiB baseline
+[NOT_MEASURED] resource_live_peak_not_measured: startup baseline measured; full job CPU/RSS peak NOT_MEASURED without live job
+[PASS] egress_internal_network_direct_denied: runner container on internal-only network cannot reach public IPs directly
+[PASS] egress_runner_no_public_dns_route: internal-only network provides no direct public, gateway or host egress route
+[PASS] egress_allowlist_proxy_qualified: runner container reaches allowlisted HTTPS only through the qualified isolation proxy; direct egress denied
+[PASS] egress_proxy_env_inherited_by_runner: launcher proxy env reaches the standard Runner.Listener process
+[PASS] cleanup_zero_leftovers: qualification left zero labeled containers and networks

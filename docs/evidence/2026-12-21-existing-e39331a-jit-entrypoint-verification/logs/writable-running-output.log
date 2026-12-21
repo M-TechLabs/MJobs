@@ -1,0 +1,5 @@
+client_exit=137 stop_elapsed_s=10.2
+stdout:
+
+stderr:
+2026-12-21 19:38:48Z: Runner connect error: Connection refused (127.0.0.1:9). Retrying until reconnected.

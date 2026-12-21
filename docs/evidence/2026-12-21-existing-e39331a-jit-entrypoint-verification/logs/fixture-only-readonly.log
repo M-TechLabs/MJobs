@@ -1,0 +1,7 @@
+exit=0
+stdout:
+FIXTURE_SCRIPT_OK
+127.0.0.1:5432 - accepting connections
+PONG
+
+stderr:
