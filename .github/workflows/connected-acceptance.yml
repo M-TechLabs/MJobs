@@ -22,21 +22,29 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      heavy: ${{ steps.scope.outputs.heavy }}
-      audit_go: ${{ steps.scope.outputs.audit_go }}
+      heavy: ${{ github.event_name == 'merge_group' && 'true' || steps.scope.outputs.heavy }}
+      audit_go: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
           fetch-depth: 2
+          path: candidate
+      - name: Checkout trusted enforcement policy
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          path: trusted-policy
       # Audited documentation-only pull-request changes skip the heavy jobs through a
       # job-level `if`; the required aggregate still reports, so it never stays pending.
       - id: scope
-        run: python -m tools.ci.changed_scope
+        working-directory: candidate
+        run: python -I ../trusted-policy/tools/ci/changed_scope.py
   full-stack:
     name: Disposable Compose / mock end-to-end (run)
     needs: changes
-    if: github.event_name != 'pull_request' || (needs.changes.outputs.audit_go == 'true' && needs.changes.outputs.heavy == 'true')
+    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -150,7 +158,7 @@ jobs:
     env:
       HEAVY: ${{ needs.changes.outputs.heavy }}
       RESULT: ${{ needs.full-stack.result }}
-      AUDIT_GO: ${{ needs.changes.outputs.audit_go }}
+      AUDIT_GO: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
     steps:
       - name: Require the end-to-end run to pass, or be skipped for documentation-only scope
         run: |

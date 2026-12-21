@@ -28,21 +28,29 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      heavy: ${{ steps.scope.outputs.heavy }}
-      audit_go: ${{ steps.scope.outputs.audit_go }}
+      heavy: ${{ github.event_name == 'merge_group' && 'true' || steps.scope.outputs.heavy }}
+      audit_go: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
           fetch-depth: 2
+          path: candidate
+      - name: Checkout trusted enforcement policy
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          path: trusted-policy
       # Audited documentation-only pull-request changes skip the heavy jobs through a
       # job-level `if`; the required aggregate still reports, so it never stays pending.
       - id: scope
-        run: python -m tools.ci.changed_scope
+        working-directory: candidate
+        run: python -I ../trusted-policy/tools/ci/changed_scope.py
   shard:
     name: Integration / shard ${{ matrix.shard }}
     needs: changes
-    if: github.event_name != 'pull_request' || (needs.changes.outputs.audit_go == 'true' && needs.changes.outputs.heavy == 'true')
+    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
@@ -153,7 +161,7 @@ jobs:
       HEAVY: ${{ needs.changes.outputs.heavy }}
       SHARD_COUNT: ${{ inputs.shards || '8' }}
       POSTGRES_TEMPLATE: ${{ inputs.postgres_template && '1' || '0' }}
-      AUDIT_GO: ${{ needs.changes.outputs.audit_go }}
+      AUDIT_GO: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
     steps:
       - name: Require all integration shards to have passed
         run: |
@@ -170,18 +178,37 @@ jobs:
             exit 1
           fi
           echo 'Every integration shard passed with isolated PostgreSQL and Redis.'
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Checkout trusted enforcement policy
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          path: trusted-policy
+      - name: Checkout candidate inventory as data only
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         if: env.HEAVY == 'true' && env.AUDIT_GO == 'true'
         with:
           persist-credentials: false
+          path: candidate
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         if: env.HEAVY == 'true' && env.AUDIT_GO == 'true'
         with:
           pattern: integration-results-*
           path: outputs/ci/matrix
       - name: Reconcile every exact integration test identity and requested template proof
+        working-directory: trusted-policy
         if: env.HEAVY == 'true' && env.AUDIT_GO == 'true'
         run: |
-          proof=()
-          if [ "$POSTGRES_TEMPLATE" = 1 ]; then proof+=(--postgres-template); fi
-          python -m tools.ci.shard_evidence --suite integration --count "$SHARD_COUNT" --directory outputs/ci/matrix --hosted "${proof[@]}"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from tools.ci.shard_evidence import reconcile
+          candidate = Path('../candidate')
+          policy = Path('tools/ci/hosted_skip_contract.json')
+          if policy.read_bytes() != (candidate / policy).read_bytes():
+              raise SystemExit('Hosted skip policy changes require separate trusted-policy qualification')
+          total = reconcile(Path('../outputs/ci/matrix'), 'integration', int(os.environ['SHARD_COUNT']),
+                            postgres_template=os.environ['POSTGRES_TEMPLATE'] == '1',
+                            hosted=True, root=candidate)
+          print(f'Verified {total} exact test identities using trusted policy and candidate inventory')
+          PY

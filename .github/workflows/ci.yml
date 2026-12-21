@@ -18,19 +18,27 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      heavy: ${{ steps.scope.outputs.heavy }}
-      audit_go: ${{ steps.scope.outputs.audit_go }}
+      heavy: ${{ github.event_name == 'merge_group' && 'true' || steps.scope.outputs.heavy }}
+      audit_go: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
           fetch-depth: 2
+          path: candidate
+      - name: Checkout trusted enforcement policy
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          path: trusted-policy
       - id: scope
-        run: python -m tools.ci.changed_scope
+        working-directory: candidate
+        run: python -I ../trusted-policy/tools/ci/changed_scope.py
   python:
     name: Python / unit and integrity
     needs: changes
-    if: github.event_name != 'pull_request' || (needs.changes.outputs.audit_go == 'true' && needs.changes.outputs.heavy == 'true')
+    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -99,7 +107,7 @@ jobs:
   web:
     name: Web / Vitest and production build
     needs: changes
-    if: github.event_name != 'pull_request' || (needs.changes.outputs.audit_go == 'true' && needs.changes.outputs.heavy == 'true')
+    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -178,15 +186,18 @@ jobs:
       RESULTS: ${{ toJSON(needs) }}
       GH_TOKEN: ${{ github.token }}
       GATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      AUDIT_GO: ${{ needs.changes.outputs.audit_go }}
+      AUDIT_GO: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
       IS_DRAFT: ${{ github.event.pull_request.draft }}
       HEAVY: ${{ needs.changes.outputs.heavy }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Checkout trusted enforcement policy
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          fetch-depth: 2
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          path: trusted-policy
       - name: Require every local gate to have actually succeeded
+        working-directory: trusted-policy
         run: |
           python - <<'PY'
           import json,os
@@ -200,15 +211,12 @@ jobs:
           heavy=os.environ['HEAVY']=='true'
           failures={name:job['result'] for name,job in results.items()
                     if job['result']!='success' and not (job['result']=='skipped' and
-                    fast_gate_skip_allowed(name,draft=draft,heavy=heavy))}
+                    fast_gate_skip_allowed(name,draft=False,heavy=heavy))}
           if failures:raise SystemExit('Required gates failed, skipped or cancelled: '+str(failures))
           print('All required fast gates passed.')
           PY
-      - name: Compute changed scope for this exact head
-        id: scope
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        run: python -m tools.ci.changed_scope
       - name: Require sibling hosted gates (integration, Compose, dependencies, secret scan)
         # Pull-request and merge-queue runs only; post-merge main CI and security checks are verified by the deployment gate.
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --heavy "${{ steps.scope.outputs.heavy }}" --timeout-seconds 4200
+        working-directory: trusted-policy
+        run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --heavy "$HEAVY" --timeout-seconds 4200

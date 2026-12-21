@@ -286,3 +286,34 @@ hosted even if a collaborator supplies GO. The label must NEVER authorize local
 runner access: the separate #1906 routing work must retain same-repository,
 non-fork checks and pool qualification, and merge groups must remain hosted.
 This change does not enable that pool or alter its container/proxy controls.
+
+
+Enforcement is evaluated in workflow expressions against event labels and the
+full PR head SHA, never a PR script's claimed audit output. Scope jobs check out
+the candidate into `candidate` only as Git diff data, and the event's pinned base
+SHA into sibling `trusted-policy`. `python -I` executes that base script over the
+candidate diff without importing candidate Python or honoring its PYTHONPATH.
+CI aggregate imports, sibling-check polling, and integration evidence verification
+execute from the base checkout. Integration aggregates additionally check out
+candidate test filenames/timing data, which the trusted reconciler reads without
+importing candidate Python. Hosted skip policy must match the trusted base exactly;
+changes to that policy need separate trusted-policy qualification. Candidate split
+algorithm changes can fail parity against base enforcement and need a separately
+reviewed compatibility plan; no candidate enforcement fallback is permitted.
+Merge-group heavy scope is forced true in the workflow, including when an older
+base policy would have exempted documentation. This relies on protected base
+history and review of workflow changes; it does not make PR-modified workflow
+YAML itself a trusted security boundary or grant labels local-runner authority.
+
+Before composing with #1906, rebase/reconcile its routing changes under the
+integration owner: retain these pinned enforcement checkouts, exact-head label
+expressions, and required names; scope/policy/aggregate stay hosted; only eligible
+same-repository non-fork PR heavy jobs may use the qualified local pool after GO.
+Forks and merge groups must remain hosted. Neither conflicting routing variant
+may merge before the combined exact head is reviewed and tested.
+
+Label removal triggers an aggregate rejection but does not cancel an in-flight
+run. A prior result can remain visible until the withdrawal run completes. The
+coordinator must turn off auto-merge when recording HOLD and withdrawing GO;
+do not rely on label removal alone as instantaneous revocation. No automated
+unarming, label mutation, or new write permission is introduced here.

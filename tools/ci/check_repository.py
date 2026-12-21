@@ -1,13 +1,15 @@
 """Read-only public workflow and curated-documentation checks."""
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
 import shlex
 import subprocess
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,7 +41,7 @@ def check_markdown(root: Path, paths: list[str]) -> list[str]:
         if not path.is_file():
             errors.append(f'Missing documented entry point: {name}')
             continue
-        text = re.sub(r'```.*?```', '', path.read_text('utf-8'), flags=re.S)
+        text = re.sub(r'```.*?```', '', path.read_text('utf-8'), flags=re.DOTALL)
         for value in LINK.findall(text):
             value = value.split(' "', 1)[0].strip('<> ')
             parts = urlsplit(value)
@@ -132,9 +134,9 @@ def check_workflows(root: Path) -> list[str]:
                         errors.append(f'{path.name}/{name}: privileged review must not consume PR artifacts')
                     if action and action.startswith('actions/checkout@') and step.get('with', {}).get('ref') != 'main':
                         errors.append(f'{path.name}/{name}: workflow_run checkout must explicitly use trusted main')
-                if action and action.startswith('actions/checkout@'):
-                    if step.get('with', {}).get('persist-credentials') != 'false':
-                        errors.append(f'{path.name}/{name}: checkout must not persist credentials')
+                if (action and action.startswith('actions/checkout@')
+                        and step.get('with', {}).get('persist-credentials') != 'false'):
+                    errors.append(f'{path.name}/{name}: checkout must not persist credentials')
     return errors
 
 
@@ -147,7 +149,7 @@ def _unconditional_failure_gate(item: object) -> bool:
 # pull-request/merge-queue scope (tools.ci.changed_scope) skips the heavy job, and a sibling
 # always-run aggregate job reports the stable required check name.
 SCOPE_JOB_CONDITION = "needs.changes.outputs.heavy == 'true'"
-FAST_SCOPE_JOB_CONDITION = ("github.event_name != 'pull_request' || (needs.changes.outputs.audit_go == 'true' && needs.changes.outputs.heavy == 'true')")
+FAST_SCOPE_JOB_CONDITION = "github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && needs.changes.outputs.heavy == 'true')"
 HEAVY_SCOPE_JOB_CONDITION = FAST_SCOPE_JOB_CONDITION
 
 
@@ -298,9 +300,7 @@ def _boundary_arguments_allowed(marker: str, arguments: tuple[str, ...]) -> bool
                 return False
             index += 2
         elif any(token.startswith(option) and len(token) > len(option)
-                 for option in assignment_options):
-            index += 1
-        elif allow_positionals and not token.startswith('-'):
+                 for option in assignment_options) or allow_positionals and not token.startswith('-'):
             index += 1
         else:
             return False
@@ -479,6 +479,43 @@ def check_fast_skip_contract(root: Path) -> list[str]:
     return errors
 
 
+AUDIT_GO_EXPRESSION = "${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}"
+TRUSTED_POLICY_REF = '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}'
+
+
+def check_trusted_enforcement(root: Path) -> list[str]:
+    """Enforcement uses pinned base bytes; candidate files are diff inputs only."""
+    errors = []
+    for name in ('ci.yml', 'integration.yml', 'connected-acceptance.yml'):
+        doc = yaml.load((root / '.github/workflows' / name).read_text('utf-8'), Loader=yaml.BaseLoader)
+        jobs = doc['jobs']
+        changes = jobs['changes']
+        outputs = changes.get('outputs', {})
+        if outputs.get('audit_go') != AUDIT_GO_EXPRESSION:
+            errors.append(f'{name}: audit GO must come from the exact-head event expression')
+        if outputs.get('heavy') != "${{ github.event_name == 'merge_group' && 'true' || steps.scope.outputs.heavy }}":
+            errors.append(f'{name}: merge groups must always require heavy work')
+        steps = changes['steps']
+        trusted = [step for step in steps if step.get('with', {}).get('path') == 'trusted-policy']
+        expected = {'persist-credentials': 'false', 'ref': TRUSTED_POLICY_REF, 'path': 'trusted-policy'}
+        if len(trusted) != 1 or trusted[0].get('with') != expected:
+            errors.append(f'{name}: scope must checkout pinned trusted base policy')
+        runs = [step for step in steps if 'run' in step]
+        if len(runs) != 1 or runs[0].get('working-directory') != 'candidate' or runs[0]['run'] != 'python -I ../trusted-policy/tools/ci/changed_scope.py':
+            errors.append(f'{name}: scope must execute isolated trusted script over candidate diff')
+        required = jobs['required']
+        if required.get('env', {}).get('AUDIT_GO') != AUDIT_GO_EXPRESSION:
+            errors.append(f'{name}: aggregate audit GO must not depend on candidate outputs')
+        for step in required['steps']:
+            if (str(step.get('uses', '')).startswith('actions/checkout@') and step.get('with') != expected
+                    and not (name == 'integration.yml' and step.get('with') ==
+                             {'persist-credentials': 'false', 'path': 'candidate'})):
+                errors.append(f'{name}: aggregate must checkout only pinned trusted policy')
+            if 'tools.ci.' in step.get('run', '') and step.get('working-directory') != 'trusted-policy':
+                errors.append(f'{name}: aggregate enforcement must execute in trusted-policy')
+    return errors
+
+
 def check_private_paths(root: Path) -> list[str]:
     result = subprocess.run(['git', '-C', str(root), 'ls-files', '-z'], capture_output=True, check=True)
     errors = []
@@ -499,7 +536,7 @@ def main() -> int:
     ownership_current, ownership_message = check_index(root)
     errors = (check_markdown(root, DOCS) + check_workflows(root)
               + check_required_ci(root) + check_acceptance_dashboard_gate(root)
-              + check_fast_skip_contract(root)
+              + check_fast_skip_contract(root) + check_trusted_enforcement(root)
               + check_private_paths(root)
               + ([] if ownership_current else [ownership_message]))
     for error in errors:
