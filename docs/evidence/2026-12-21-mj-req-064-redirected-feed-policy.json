@@ -1,0 +1,52 @@
+{
+  "requirement_id": "MJ-REQ-064",
+  "github_issue": 65,
+  "slice_status": "PASS",
+  "issue_status": "PARTIAL",
+  "scope": "Verify handling of dynamically fetched public feed endpoints that redirect within the authorized origin.",
+  "source": {
+    "branch": "MulattoTech/finish-65-luna",
+    "base_sha": "8751cf3178b45927c3a08ef8835ae8827922c4ef",
+    "commit": "f8bdf3476f515c9048a11191aeb4ef55d7898e1f"
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "A successful 2xx feed at a bounded same-origin redirect target is parsed and recorded as ENDPOINT_AVAILABLE; the audit receipt records only that the endpoint redirected and the existing URL-only ATS advisory, without storing the redirected URL or response content."
+    },
+    {
+      "status": "PASS",
+      "scope": "A successful redirected feed leaves the configured company-source endpoint unchanged; the scoped Verify path creates no application submission."
+    },
+    {
+      "status": "PASS",
+      "scope": "A first consecutive Verify failure records ENDPOINT_UNAVAILABLE and a streak count of one; the second consecutive failure records ENDPOINT_CHANGED / MONITOR_FEED_CHANGED with a streak count of two."
+    },
+    {
+      "status": "PASS",
+      "scope": "A successful Verify resets the streak to zero; the next failure starts at one again."
+    },
+    {
+      "status": "PASS",
+      "scope": "Cross-origin redirects are rejected before the target request, and redirect loops are rejected before repeating a request."
+    }
+  ],
+  "validation": {
+    "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_public_company_client.py tests/unit/test_public_company_retry_classification.py tests/unit/test_public_company_response_cleanup.py tests/integration/test_public_company_discovery.py tests/integration/test_company_source_monitoring.py tests/integration/test_company_source_verification_82.py tests/integration/test_company_source_fetch_observation_064.py tests/unit/test_ats_verified_fetch_observations_064.py tests/unit/test_ats_detection_signals_064.py tests/integration/test_ats_detection_flywheel_signals_064.py",
+    "result": "PASS: 152 passed, 322 subtests passed"
+  },
+  "repository_checks": {
+    "catalogue": "PASS",
+    "progress_validate": "PASS",
+    "progress_dashboard_check": "PASS",
+    "compileall_changed_python": "PASS",
+    "git_diff_check": "PASS",
+    "commit_provenance": "PASS: 6 source files"
+  },
+  "not_run": [
+    "Disposable PostgreSQL/Redis pre-push fixture: NOT_RUN; no push or PR is authorized while local-runner publication priority is held.",
+    "Hosted CI and independent fresh PR audit: NOT_RUN; publication remains held.",
+    "Live provider and installed-deployment evidence: NOT_RUN; no real external submission, provider request, or secret was used."
+  ],
+  "recorded_at_utc": "2026-12-21T19:14:27Z"
+}
