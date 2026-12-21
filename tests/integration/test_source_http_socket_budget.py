@@ -753,9 +753,14 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
                                                  f"Cancelled worker did not finish bounded cleanup during {mode}")
                             else:
                                 if mode == "connect-stall":
-                                    self.assertTrue(connect_exited.wait(1.1),
-                                                    "TCP connect transport ignored the operation deadline")
-                                    transport_elapsed = connect_exit["at"] - started
+                                    # Claim/setup is separately covered by the transport-entry
+                                    # assertion. The worker starts its operation budget at timeout().
+                                    budget_started_at = phases["deadline_configured_at"]
+                                    transport_deadline_at = budget_started_at + 1.1
+                                    require_phase(connect_exited,
+                                                  max(0, transport_deadline_at - time.monotonic()),
+                                                  "TCP connect transport ignored the operation deadline")
+                                    transport_elapsed = connect_exit["at"] - budget_started_at
                                     self.assertLess(transport_elapsed, 1.1,
                                                     f"TCP connect transport exceeded the operation deadline: "
                                                     f"{transport_elapsed:.3f}s; exit={connect_exit}")
@@ -955,7 +960,21 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
         self.run_source("connect-stall", cancel=True, worker_budget=30, setup_delay=1.1)
 
     def test_worker_deadline_during_real_tcp_connect_stall(self):
-        self.run_source("connect-stall", unwind_delay=.8)
+        # Pre-budget delay must not eat the transport allowance.
+        self.run_source("connect-stall", unwind_delay=.8, worker_entry_delay=.55)
+
+    def test_tcp_deadline_oracle_rejects_delayed_transport_exit(self):
+        connect_tcp = http_transport._Backend.connect_tcp
+
+        def delayed_transport_exit(backend, *args, **kwargs):
+            try:
+                return connect_tcp(backend, *args, **kwargs)
+            finally:
+                time.sleep(.55)
+
+        with patch.object(http_transport._Backend, "connect_tcp", delayed_transport_exit):
+            with self.assertRaisesRegex(AssertionError, "TCP connect transport .* operation deadline"):
+                self.run_source("connect-stall", worker_entry_delay=.55)
 
     def test_public_cancel_during_real_tls_handshake_stall(self):
         self.run_source("tls-stall", cancel=True, worker_budget=30)
