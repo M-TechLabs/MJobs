@@ -340,15 +340,21 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
             legacy_payload.pop("consecutive_verification_failures")
             connection.execute(update(m.audit).where(m.audit.c.id == row.id).values(
                 payload=legacy_payload))
-        with self.store.engine.connect() as connection:
+        interleaved_id = identity("test-interleaved-verify-profile", self.source["id"])
+        with self.store.engine.begin() as connection:
             self.assertEqual(_previous_verify_failure_count(connection, self.source["id"], current_spec), 1)
             other_profile = dict(first, profile_id="other-profile", result="ENDPOINT_AVAILABLE",
                                  error_code=None, consecutive_verification_failures=0)
             connection.execute(m.audit.insert().values(
-                id=identity("test-interleaved-verify-profile", self.source["id"]),
+                id=interleaved_id,
                 entity_id=self.source["id"], action="COMPANY_SOURCE_VERIFIED",
                 payload=other_profile, timestamp=datetime.now(timezone.utc)))
         with self.store.engine.connect() as connection:
+            visible = connection.execute(select(m.audit.c.id).where(
+                m.audit.c.id == interleaved_id,
+                m.audit.c.entity_id == self.source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_VERIFIED")).scalar_one_or_none()
+            self.assertEqual(visible, interleaved_id)
             self.assertEqual(_previous_verify_failure_count(connection, self.source["id"], current_spec), 1)
 
         self.expire_verify_cooldown()
