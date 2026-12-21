@@ -241,6 +241,36 @@ class PipelineWorkbenchBrowserTests(unittest.TestCase):
                     self.assertNotIn("private=synthetic", repr(payload))
                     self.assertNotIn("example.test", repr(payload))
 
+                    with store.engine.begin() as connection:
+                        connection.execute(update(m.matches).where(
+                            m.matches.c.job_id == "a" * 64,
+                            m.matches.c.profile_id == "fixture",
+                        ).values(score=None))
+                    page.reload(wait_until="domcontentloaded")
+                    navigate_to_tab(page, "Pipeline")
+                    workbench = page.get_by_role("region", name="Pipeline workbench")
+                    unscored = workbench.get_by_text("Unknown score — not treated as zero", exact=True)
+                    expect(unscored).to_be_visible()
+                    for width in (390, 1024, 1030, 1040, 1200, 1280, 1440):
+                        page.set_viewport_size({"width": width, "height": 900})
+                        document_width = page.evaluate("document.documentElement.scrollWidth")
+                        self.assertLessEqual(
+                            document_width, width,
+                            f"Pipeline page overflows horizontally at {width}px: {document_width}px",
+                        )
+                        match_cell = workbench.locator(".pipeline-cell-match").filter(
+                            has_text="Unknown score — not treated as zero",
+                        )
+                        cell_rect = match_cell.bounding_box()
+                        chip_rect = match_cell.locator(".status-chip").bounding_box()
+                        self.assertIsNotNone(cell_rect)
+                        self.assertIsNotNone(chip_rect)
+                        self.assertLessEqual(
+                            chip_rect["x"] + chip_rect["width"],
+                            cell_rect["x"] + cell_rect["width"] + 1,
+                            f"Unscored chip exceeds its match track at {width}px",
+                        )
+
     @staticmethod
     def _seed_profile_job(store, profile_id, job_id, title, company_name):
         profile_version = store.profile(profile_id)["version"]
