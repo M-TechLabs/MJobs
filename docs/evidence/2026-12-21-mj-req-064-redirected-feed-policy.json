@@ -8,8 +8,8 @@
     "branch": "MulattoTech/finish-65-luna",
     "base_sha": "8751cf3178b45927c3a08ef8835ae8827922c4ef",
     "implementation_commit": "f8bdf3476f515c9048a11191aeb4ef55d7898e1f",
-    "test_commit": "ebad1b906c1da32ecbf5507910602e0d63ff1acf",
-    "tested_head": "734db95162fb20f01a2e3864187790444fa6d254"
+    "test_commit": "4e2129d7490ab8bc8a75e7beaaa8b85f8d317e4a",
+    "tested_head": "4e2129d7490ab8bc8a75e7beaaa8b85f8d317e4a"
   },
   "criteria": [
     {
@@ -35,7 +35,7 @@
   ],
   "validation": {
     "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_public_company_client.py tests/unit/test_public_company_retry_classification.py tests/unit/test_public_company_response_cleanup.py tests/integration/test_public_company_discovery.py tests/integration/test_company_source_monitoring.py tests/integration/test_company_source_verification_82.py tests/integration/test_company_source_fetch_observation_064.py tests/unit/test_ats_verified_fetch_observations_064.py tests/unit/test_ats_detection_signals_064.py tests/unit/test_ats_detection.py tests/integration/test_ats_detection_flywheel_signals_064.py",
-    "result": "PASS: 182 passed, 409 subtests passed"
+    "result": "PASS: 184 passed, 409 subtests passed"
   },
   "repository_checks": {
     "catalogue": "PASS",
@@ -47,14 +47,20 @@
     "ci_repository_policy": "PASS: python -m tools.ci.check_repository"
   },
   "not_run": [
-    "Disposable PostgreSQL/Redis B2 pre-push fixture: NOT_RUN; Docker audit found an already-running PostgreSQL fixture and there is no guarded Redis profile; no fixture was started or touched.",
-    "Hosted CI: NOT_RUN pending publication.",
-    "Fresh exact-head DeepSeek review: NOT_RUN pending draft PR publication.",
+    "Guarded PostgreSQL/Redis integration: NOT_RUN; audit found an existing PostgreSQL fixture and no guarded Redis-only profile, so no fixture was started or touched.",
+    "Hosted CI / required: pending PR #1902.",
+    "Fresh exact-head independent audit: pending after update to PR #1902.",
     "Live provider and installed-deployment evidence: NOT_RUN; no real external submission, provider request, or secret was used."
   ],
-  "recorded_at_utc": "2026-12-21T19:49:00Z",
+  "recorded_at_utc": "2026-12-21T20:05:00Z",
   "full_unit_validation": {
     "command": "python -m pytest -q -p no:cacheprovider tests/unit",
-    "result": "PARTIAL: 11358 passed, 67 skipped, 2 xfailed, 14 failed, 10250 subtests passed; failures are unrelated environment mismatches: missing playwright._impl._transport/_connection (4 tests), installed RQ version is not 2.12 (10 tests)."
+    "result": "PARTIAL: 11358 passed, 67 skipped, 2 xfailed, 14 failed, 10250 subtests passed; failures are unrelated environment mismatches: missing playwright._impl._transport/_connection (4 tests), installed RQ version is not 2.12 (10 tests).",
+    "run_head": "5cde628e65a68a8bc81b1ee1ef318bcfee5cf3b1"
+  },
+  "tested_source_scope": "Focused tests cover this exact implementation and test commit; subsequent commits contain evidence-only documentation. No executable source changed after this tested head.",
+  "review_followup": {
+    "status": "LOCAL_FIXES_COMPLETE; fresh exact-head audit pending",
+    "summary": "Failure streak now follows source version, monitoring revision and profile; failure reason retained; feed loop, legacy streak and PostgreSQL-compatible timestamp coverage added; URL identity ignores fragments and request target is preserved."
   }
 }
