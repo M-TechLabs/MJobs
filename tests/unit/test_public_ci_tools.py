@@ -195,19 +195,44 @@ class PublicCITests(unittest.TestCase):
     def test_local_runner_exception_only_accepts_the_exact_reviewed_workflow(self):
         folder = self.root / '.github/workflows'
         folder.mkdir(parents=True)
-        filename = 'local-runner-pilot.yml'
-        reviewed = (Path(__file__).resolve().parents[2] / '.github/workflows' / filename).read_text('utf-8')
-        (folder / filename).write_text(reviewed, encoding='utf-8')
-        self.assertEqual(check_workflows(self.root), [])
+        actual_workflows = Path(__file__).resolve().parents[2] / '.github/workflows'
+        cases = [('local-runner-pilot.yml', 'shell-smoke'),
+                 ('local-runner-benchmark.yml', 'integration-shard')]
+        for filename, job in cases:
+            with self.subTest(workflow=filename):
+                path = folder / filename
+                copied = folder / 'different.yml'
+                reviewed = (actual_workflows / filename).read_text('utf-8')
+                path.write_text(reviewed, encoding='utf-8')
+                self.assertEqual(check_workflows(self.root), [])
 
-        (folder / 'different.yml').write_text(reviewed, encoding='utf-8')
-        self.assertTrue(any('different.yml/shell-smoke: public CI' in item
-                            for item in check_workflows(self.root)))
+                copied.write_text(reviewed, encoding='utf-8')
+                self.assertIn(f'different.yml/{job}: public CI must not use a personal runner',
+                              check_workflows(self.root))
+                copied.unlink()
 
-        (folder / filename).write_text(reviewed.replace('workflow_dispatch:', 'pull_request:', 1), encoding='utf-8')
-        errors = check_workflows(self.root)
-        self.assertIn(f'{filename}: local runner pilot differs from the reviewed workflow', errors)
-        self.assertIn(f'{filename}/shell-smoke: public CI must not use a personal runner', errors)
+                path.write_text(reviewed.replace('workflow_dispatch:', 'pull_request:', 1), encoding='utf-8')
+                errors = check_workflows(self.root)
+                self.assertIn(f'{filename}: local runner workflow differs from the reviewed workflow', errors)
+                self.assertIn(f'{filename}/{job}: public CI must not use a personal runner', errors)
+                path.unlink()
+
+    def test_benchmark_dispatch_defaults_to_one_shard(self):
+        import yaml
+
+        root = Path(__file__).resolve().parents[2]
+        workflow = yaml.load(
+            (root / '.github/workflows/local-runner-benchmark.yml').read_text('utf-8'),
+            Loader=yaml.BaseLoader,
+        )
+        self.assertEqual(set(workflow['on']), {'workflow_dispatch'})
+        mode = workflow['on']['workflow_dispatch']['inputs']['shard_mode']
+        self.assertEqual(mode['default'], 'single')
+        self.assertEqual(mode['options'], ['single', 'pair'])
+        strategy = workflow['jobs']['integration-shard']['strategy']
+        self.assertEqual(strategy['max-parallel'], '2')
+        self.assertEqual(strategy['matrix']['index'],
+                         "${{ fromJSON(inputs.shard_mode == 'pair' && '[1,2]' || '[1]') }}")
 
     def test_group_only_runner_in_yaml_is_rejected(self):
         folder = self.root / '.github/workflows'

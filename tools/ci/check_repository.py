@@ -21,11 +21,13 @@ DOCS = ['README.md', 'AGENTS.md', 'CODEX_START.md', 'CONTRIBUTING.md', 'SECURITY
 PIN = re.compile(r'^[\w.-]+/[\w./-]+@[a-f0-9]{40}$')
 LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
 
-# Only the complete reviewed manual smoke workflow may use the pilot runner.
-# A workflow edit needs a fresh review, including a replacement of this pin.
+# Only these complete reviewed manual workflows may use their dedicated runner groups.
+# An edit to either workflow needs a fresh review and a replacement of its pin.
 PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
-LOCAL_RUNNER_PILOT_FILE = 'local-runner-pilot.yml'
-LOCAL_RUNNER_PILOT_SHA256 = '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd'
+LOCAL_RUNNER_WORKFLOW_HASHES = {
+    'local-runner-pilot.yml': '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd',
+    'local-runner-benchmark.yml': 'f7bec4eda5eea96b4a22be6cef626a40271ea06ad5423c1559f22453b3fe91ce',
+}
 
 
 
@@ -72,10 +74,10 @@ def check_workflows(root: Path) -> list[str]:
     workflow_dir = root / '.github/workflows'
     for path in sorted((*workflow_dir.glob('*.yml'), *workflow_dir.glob('*.yaml'))):
         source = path.read_text('utf-8')
-        pilot = path.name == LOCAL_RUNNER_PILOT_FILE
-        exact_pilot = pilot and hashlib.sha256(source.encode('utf-8')).hexdigest() == LOCAL_RUNNER_PILOT_SHA256
-        if pilot and not exact_pilot:
-            errors.append(f'{path.name}: local runner pilot differs from the reviewed workflow')
+        reviewed_hash = LOCAL_RUNNER_WORKFLOW_HASHES.get(path.name)
+        exact_local_runner = reviewed_hash == hashlib.sha256(source.encode('utf-8')).hexdigest()
+        if reviewed_hash and not exact_local_runner:
+            errors.append(f'{path.name}: local runner workflow differs from the reviewed workflow')
         doc = yaml.load(source, Loader=yaml.BaseLoader)
         if not isinstance(doc, dict):
             errors.append(f'{path.name}: invalid YAML')
@@ -94,11 +96,11 @@ def check_workflows(root: Path) -> list[str]:
                 and str(concurrency.get('cancel-in-progress', '')).lower() == 'true'):
             errors.append(
                 f'{path.name}: ready_for_review must not cancel an in-progress PR validation run')
-        if doc.get('permissions') != {'contents': 'read'} and not exact_pilot:
+        if doc.get('permissions') != {'contents': 'read'} and not exact_local_runner:
             errors.append(f'{path.name}: default token permissions must be contents: read')
         for name, job in doc.get('jobs', {}).items():
             runner = job.get('runs-on')
-            if not exact_pilot and (not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
+            if not exact_local_runner and (not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
             if not str(job.get('timeout-minutes', '')).isdigit():
                 errors.append(f'{path.name}/{name}: explicit timeout required')
