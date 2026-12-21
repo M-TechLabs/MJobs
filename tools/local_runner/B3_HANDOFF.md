@@ -1,4 +1,56 @@
-# B3 local PR checks â€” HELD
+# B3 local PR checks - BLOCKED_VALIDATION
+
+## Latest resume: task_4637a035db07, 2026-12-21 19:57Z
+
+This section supersedes the prior dispatch publication hold below. Approved B2
+PR #1898 is merged. B3 rebased cleanly onto main
+`06d85745231007e36db9ad919a894a7090ffc37e`; exact tested source commit is
+`12264dbc3bea752c1b90f00581e8705250503e7d`. Branch/worktree are unchanged.
+B1 pool PR #1901 is published at `e4706706d905470224cb9afb49f6d7d068915c0f`;
+its eight pool files do not overlap B3 policy or workflows, so there is no current
+B1 policy conflict and the publication-order prerequisite is satisfied.
+
+Executed with the pinned interpreter on a clean tree, 19:41:56–19:56:56Z:
+
+`H:\DEV\MJobs\.venv\Scripts\python.exe -u tools/dev/prepush.py --integration`
+
+- **PASS** diff-check (0.1s), repository-policy (0.6s), secret-scan (10.6s;
+  4,894 files and 1,065 branch-diff lines).
+- **FAIL** `python -m pytest -q tests/unit`: timeout after 888.7s, exhausting
+  the approved command's default 900-second fast budget.
+- **NOT_RUN** PostgreSQL 17 + Redis 7 Docker integration: the approved command
+  stops on the failed fast phase. This is not equivalent to a B2 integration PASS.
+- Clean-source receipt: `Revision: 12264dbc3bea (clean)`;
+  `Base: origin/main (06d857452310)`; `Runtime: 900.0s / 900s budget`.
+
+Follow-up diagnosis: **PASS**, 11,498 tests collected in 6.32s with
+`python -m pytest --collect-only -q tests/unit`; collection is not the slow phase.
+The owned unit process remained CPU-active during the run and was absent after
+its timeout. The approved prepush runner discards partial captured pytest output
+on TimeoutExpired, so no failing or active test identity can be claimed from this
+receipt. Do not label this an observed product regression or a passing full suite.
+No blind repeat of the same timed-out gate was launched.
+
+Exact-source focused rerun: **PASS**, 107 tests + 76 subtests in 3.08s using the
+three B3 test modules listed below. Ruff, actionlint (ShellCheck disabled),
+commit provenance and patch whitespace checks also passed after rebase.
+
+Live read-only reconciliation: `CI / required` remains the sole required context,
+merge queue ALLGREEN is enabled, and no rules/settings were changed. A1 snapshot
+at 19:45:53Z was hosted running=11, queued=0; local running=0, queued=0. It is
+historical and must be refreshed immediately before eventual publication.
+
+**No push, PR, independent audit, auto-merge, activation or live measurement.**
+The B3 source remains unpublished; pickup/fallback/teardown timings remain
+**NOT_MEASURED**. Coordinator escalation `msg_3eaa833a3b6f` reports the exact gate
+failure. Next action is resolving the broad-unit runtime blocker (a diagnosed,
+bounded larger timeout or baseline test investigation), then obtaining a complete
+approved B2 fast + PG/Redis receipt, refreshing A1, publishing B3, and requesting
+fresh exact-head DeepSeek review with auto-merge off. This checkpoint-only update
+changes no executable or verification inputs; tests above bind the named source
+commit and unchanged source bytes, not a newly executed whole-suite PASS.
+
+## Prior dispatch checkpoint (historical)
 
 Worker task `task_af2814e6f0ee`, December 21, 2026. Worktree
 `H:\DEV\MJobs-worktrees\b3-local-pr-checks`, branch
