@@ -39,8 +39,8 @@
   "credentials_has_marker": true,
   "diag_file_count": 1,
   "diag_first_lines": [
-    "[2026-12-21 19:22:43Z INFO CommandSettings] Removing env var: 'ACTIONS_RUNNER_INPUT_JITCONFIG'",
-    "[2026-12-21 19:22:43Z INFO CommandSettings] Env arg 'jitconfig': '***'"
+    "[2026-12-21 19:32:28Z INFO CommandSettings] Removing env var: 'ACTIONS_RUNNER_INPUT_JITCONFIG'",
+    "[2026-12-21 19:32:28Z INFO CommandSettings] Env arg 'jitconfig': '***'"
   ],
   "runner_dir_tmpfs": false,
   "rootfs_write_denied": false,

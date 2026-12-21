@@ -64,6 +64,20 @@ def b64_uint(value: int) -> str:
     return base64.b64encode(value.to_bytes(length, 'big')).decode('ascii')
 
 
+def redact_env(entries: list[str]) -> list[str]:
+    """Keep env metadata useful without committing key/hash-like values."""
+    redacted: list[str] = []
+    for item in entries:
+        key, sep, _value = str(item).partition('=')
+        upper = key.upper()
+        if sep and any(token in upper for token in (
+                'KEY', 'TOKEN', 'SECRET', 'PASSWORD', 'SHA')):
+            redacted.append(f'{key}=[REDACTED]')
+        else:
+            redacted.append(str(item))
+    return redacted
+
+
 def make_fixture(
     *,
     marker: str,
@@ -273,7 +287,7 @@ class Verifier:
             'image_workdir': config.get('WorkingDir'),
             'image_entrypoint': config.get('Entrypoint'),
             'image_cmd': config.get('Cmd'),
-            'image_env': config.get('Env', []),
+            'image_env': redact_env(config.get('Env', [])),
             'image_volumes': config.get('Volumes'),
             'image_exposed_ports': config.get('ExposedPorts'),
             'script_hashes': hashes,
@@ -299,8 +313,8 @@ class Verifier:
             ('image_env_no_jit_input',
              not any(str(item).upper().startswith('ACTIONS_RUNNER_INPUT_')
                      for item in config.get('Env', [])),
-             'image environment has no ACTIONS_RUNNER_INPUT_* value',
-             config.get('Env')),
+            'image environment has no ACTIONS_RUNNER_INPUT_* value',
+            redact_env(config.get('Env', []))),
             ('image_has_jit_entrypoint_and_normalizer',
              hashes.get('/usr/local/bin/mjobs-entrypoint.sh') ==
              'c8a48136c5ac1500f4f836ff8de98fcc2956b68b4d00bec70f5e00deeca82beb'
