@@ -52,5 +52,9 @@
     "Fresh exact-head DeepSeek review: NOT_RUN pending draft PR publication.",
     "Live provider and installed-deployment evidence: NOT_RUN; no real external submission, provider request, or secret was used."
   ],
-  "recorded_at_utc": "2026-12-21T19:49:00Z"
+  "recorded_at_utc": "2026-12-21T19:49:00Z",
+  "full_unit_validation": {
+    "command": "python -m pytest -q -p no:cacheprovider tests/unit",
+    "result": "PARTIAL: 11358 passed, 67 skipped, 2 xfailed, 14 failed, 10250 subtests passed; failures are unrelated environment mismatches: missing playwright._impl._transport/_connection (4 tests), installed RQ version is not 2.12 (10 tests)."
+  }
 }
