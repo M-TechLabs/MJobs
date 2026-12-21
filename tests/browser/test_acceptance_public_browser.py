@@ -280,10 +280,10 @@ class PublicBrowserListIsolationTests(unittest.TestCase):
             <label>Search jobs<input></label><label>Job title<input></label>
             <label>Sort<select id="sort" aria-label="Sort"><option>score</option><option>title</option></select></label>
             <div class="job-list"><button class="job-card" data-job-id="{job_id}">
-                <span class="eyebrow">{company}</span><span class="job-card-title">{job['title']}</span>
+                <span class="job-card-company">{company}</span><span class="job-card-title">{job['title']}</span>
                 <span role="group" aria-label="Job route provenance">remotive.com/api/remote-jobs
                     APPLICATION PROVIDER remotive</span></button></div>
-            <section class="job-detail" hidden><span class="eyebrow">{company}</span><h2>{job['title']}</h2>
+            <section class="job-detail" hidden><span class="job-detail-company">{company}</span><h2>{job['title']}</h2>
                 {job['location']} {job['remote_type']}
                 <div class="provenance">{endpoint}<a href="{raw['url']}">Source</a> SHA256 {snapshot['sha256']}</div>
             </section>

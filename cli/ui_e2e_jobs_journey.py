@@ -159,7 +159,7 @@ def canonical_posting_count_matches(list_count, postings):
     return len(set(identities)) == list_count and len(identities) == len(set(identities))
 
 
-def visible_posting_count_footer_matches(card, posting_count):
+def visible_posting_count_source_line_matches(card, posting_count):
     """Require one visible exact count item in the selected card's source line."""
     if (not isinstance(posting_count, int) or isinstance(posting_count, bool)
             or posting_count < 1):
@@ -548,7 +548,7 @@ def run_fixture_job_observations(page, request, profile_id, navigate, observe, *
     list_posting_count = job_a.get("posting_count")
     visible_count = python_card.count()
     footer_count_visible = (visible_count == 1
-                            and visible_posting_count_footer_matches(
+                            and visible_posting_count_source_line_matches(
                                 python_card, list_posting_count))
     count_visible = (canonical_posting_count_matches(list_posting_count, postings)
                      and footer_count_visible

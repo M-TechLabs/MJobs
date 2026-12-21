@@ -17,7 +17,7 @@ from cli.ui_e2e_jobs_journey import (
     fixture_us_remote_explanation,
     match_sort_matches_readback,
     open_job_detail_for_selected_card,
-    visible_posting_count_footer_matches,
+    visible_posting_count_source_line_matches,
 )
 
 
@@ -410,7 +410,7 @@ def test_duplicate_count_requires_distinct_source_posting_identities():
     assert not canonical_posting_count_matches(3, [*postings[:-1], {"source": "Employer"}])
 
 
-def test_visible_duplicate_count_must_be_one_exact_item_in_selected_card_footer():
+def test_visible_duplicate_count_must_be_one_exact_item_in_selected_card_source_line():
     class SourceLine:
         def __init__(self, text, visible=True):
             self.text = text
@@ -442,15 +442,15 @@ def test_visible_duplicate_count_must_be_one_exact_item_in_selected_card_footer(
             return self.card_text
 
     # The whole card can contain the expected wording outside its footer; it earns no credit.
-    wrong_footer = Card(SourceLine("1 posting"))
-    assert "2 postings" in wrong_footer.inner_text()
-    assert visible_posting_count_footer_matches(wrong_footer, 2) is False
-    assert visible_posting_count_footer_matches(
+    wrong_source_line = Card(SourceLine("1 posting"))
+    assert "2 postings" in wrong_source_line.inner_text()
+    assert visible_posting_count_source_line_matches(wrong_source_line, 2) is False
+    assert visible_posting_count_source_line_matches(
         Card(SourceLine("Manual capture · 2 postings · 2 postings")), 2) is False
-    assert visible_posting_count_footer_matches(Card(MissingSourceLine()), 2) is False
-    assert visible_posting_count_footer_matches(
+    assert visible_posting_count_source_line_matches(Card(MissingSourceLine()), 2) is False
+    assert visible_posting_count_source_line_matches(
         Card(SourceLine("Manual capture · 2 postings")), 2)
-    assert not visible_posting_count_footer_matches(
+    assert not visible_posting_count_source_line_matches(
         Card(SourceLine("Manual capture · 2 postings", visible=False)), 2)
 
 
