@@ -1,0 +1,104 @@
+# Local PR checks and hosted fallback
+
+B3 implements opt-in routing in `ci.yml` and `integration.yml`; job IDs and
+check names, including `CI / required`, are unchanged. No settings, approvals,
+secrets, pool provisioning, merge actions or external submissions are changed.
+B1 owns `infra/local-runner/pool/` and ephemeral runner qualification.
+
+## Guard matrix
+
+| Case | Runner / behavior |
+| --- | --- |
+| Default, either enable variable absent/false | Hosted `ubuntu-latest` |
+| Same-repository non-fork PR, both enable variables true | `self-hosted,linux,x64,mjobs-local-pr` |
+| `merge_group`, both enable variables true | Same local pool |
+| Fork PR, main push, schedule, normal manual dispatch | Hosted |
+| `force_hosted=true` | Hosted; exact branch and source SHA inputs mandatory |
+| `ready_for_review` | Does not cancel an in-progress validation |
+| Local job already started, assigned, or completed | No automatic replacement |
+| Changed PR head/base/merge source, missing original source metadata | Refuse before cancellation |
+| Cancellation pending, raced runner pickup, ambiguous dispatch | Stop; operator recovery required |
+
+Enable variables are `MJOBS_LOCAL_PR_ENABLED` and
+`MJOBS_LOCAL_PR_FALLBACK_ENABLED`; this change does **not** set either. Setting
+either false sends future ordinary jobs to hosted runners. The fallback variable
+also disables controller writes even when `--apply` is passed. The Python CLI
+without `--apply` is observe-only. An operator must qualify B1's single-job,
+ephemeral, isolated pool before enabling local routing. A runner label is not
+proof of ephemerality; workflow YAML cannot provision or prove ephemeral runners.
+Outside-contributor approval must stay ON. There is no `pull_request_target`.
+
+## API contract and source identity
+
+The trusted-main hosted watchdog is serialized (`cancel-in-progress: false`),
+with `contents: read`, `actions: write` (includes read), `pull-requests: read`.
+It uses only the existing job token. No PR source or PR artifact executes with
+the controller token. Normal check jobs retain their existing read permissions.
+
+1. `GET /repos/{owner}/{repo}/actions/runs?status=queued` and
+   `/actions/runs/{id}/jobs`; collections are paginated, capped at 1,000 rows,
+   and rejected rather than truncated at that cap. Only the first attempt of
+   the two allowlisted workflows, with wholly unstarted local jobs, qualifies.
+2. At least 180 seconds after run creation, resolve `/pulls/{number}` or the
+   main merge-queue branch. Resolve `/git/ref/heads/{encoded-branch}`. A PR must
+   be open, ready, same-repository, non-fork, and target main. Its merge commit
+   `/git/commits/{merge-sha}` must have the original run's base/head parents.
+   `run-name` captures the original `github.sha` as `local-pr-source:<sha>`;
+   the current merge source must equal that original source exactly.
+   `/contents/{workflow-path}?ref={sha}` must return matching workflow blob
+   identities for the original merge source and dispatch branch head; otherwise
+   the controller refuses to execute a different workflow definition.
+3. Query `/actions/workflows/{workflow}/runs?event=workflow_dispatch&head_sha=...`.
+   Any existing dispatch blocks another automatic attempt, including failed ones.
+4. Re-read run, PR/ref and jobs. `POST /actions/runs/{id}/cancel` once. Poll
+   read-only at most 30 seconds for `completed/cancelled`, then verify no job
+   acquired a runner or started and all jobs are cancelled. Recheck source.
+5. `POST /actions/workflows/{workflow}/dispatches` once, with the branch ref,
+   `force_hosted=true`, `expected_sha` (branch head), and `expected_source_sha`
+   (original PR merge tree or merge-group SHA). A dispatch that races branch
+   movement fails its first guard before checkout. Checkout binds the original
+   source; PRs continue testing the merge tree. Fallback runs all heavy checks
+   conservatively and the CI aggregate still requires sibling gates.
+
+The SHA concurrency group serializes each workflow, including fallback. The
+single controller plus cancel-confirm/readback is the no-overlap protocol;
+concurrency alone does not deduplicate sequential executions. A crash after
+cancellation or an uncertain dispatch is **not** automatically retried. Cancelled
+source runs are no longer candidates. Operators inspect the run and dispatch
+history before recovery. Existing or partially executed jobs are never replayed
+by this controller. This conservative boundary may require manual recovery when
+only some jobs obtained local runners.
+
+## Platform limits and qualification
+
+[GitHub dispatch](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
+accepts a branch or tag, not an atomic ref-plus-SHA compare-and-swap. Workflow
+files must be available for dispatch (normally merged into the default branch).
+The expected-head guard prevents shifted-head execution; it cannot make dispatch
+atomic or guarantee a green result on the old SHA after branch deletion/movement.
+Merge-queue synthetic branch dispatch must be live-qualified; rejection leaves
+the cancelled run requiring operator recovery. No ref creation is attempted.
+
+The scheduled interval is five minutes, with a three-minute age threshold;
+GitHub scheduling delays mean this is **not a three-minute SLA**. Queued runs
+whose initial scope job already started are deliberately excluded. Jobs lacking
+trustworthy `started_at`, runner assignment, cancellation or merge-source data
+must not be inferred safe from a dashboard.
+
+Live measurements: **NOT_MEASURED**. After independent review and B1/B2
+qualification, use one same-repository synthetic PR and one merge-group run:
+record source/ref/head, run/job IDs, queued timestamps, pickup timestamps, runner
+IDs and single-job teardown; withhold local pickup for a second pair, then record
+cancel request/confirmation and hosted dispatch/start/completion. Confirm stable
+required contexts and no overlapping execution. Negative controls: fork stays
+hosted, moved/deleted branch refuses, missing labels refuse, started-job race
+never dispatches, both disable switches send future work hosted. Inspect hosted
+versus self-hosted jobs separately for A1; local jobs do not consume its hosted
+counts. Do not fabricate timing or enable this feature before those gates.
+
+Local tests:
+
+```powershell
+H:\DEV\MJobs\.venv\Scripts\python.exe -m pytest -q tests/unit/test_local_pr_fallback.py tests/unit/test_public_ci_tools.py tests/unit/test_final_ci_integrity.py
+H:\DEV\MJobs\.venv\Scripts\python.exe -m tools.ci.check_repository
+```

@@ -1,4 +1,5 @@
 name: Integration - PostgreSQL and Redis
+run-name: local-pr-source:${{ inputs.expected_source_sha || github.sha }}
 on:
   pull_request:
     branches: [main]
@@ -8,6 +9,18 @@ on:
     - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
+      force_hosted:
+        description: Cancellation-confirmed exact-head hosted fallback
+        type: boolean
+        default: false
+      expected_source_sha:
+        description: Original PR merge tree or merge-group SHA
+        type: string
+        default: ''
+      expected_sha:
+        description: Required immutable branch head for force_hosted
+        type: string
+        default: ''
       shards:
         description: Full-suite shard count for manual benchmarking only
         type: choice
@@ -20,19 +33,33 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: integration-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: integration-${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
 jobs:
   changes:
     name: Scope / heavy jobs needed
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.scope.outputs.heavy }}
     steps:
+      - name: Guard fallback identity before executing source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          FORCE_HOSTED: ${{ inputs.force_hosted }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          if [ "$FORCE_HOSTED" = true ]; then
+            [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$EXPECTED_SHA" = "$RUN_SHA" ] || exit 1
+          elif [ -n "$EXPECTED_SHA$EXPECTED_SOURCE_SHA" ]; then
+            exit 1
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          ref: ${{ inputs.expected_source_sha || github.sha }}
           fetch-depth: 2
       # Documentation-only pull-request and merge-queue changes skip the heavy jobs through a
       # job-level `if`; the required aggregate still reports, so it never stays pending.
@@ -42,7 +69,7 @@ jobs:
     name: Integration / shard ${{ matrix.shard }}
     needs: changes
     if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -86,11 +113,25 @@ jobs:
       MJOBS_RETRY_POSTGRES_URL: postgresql+psycopg://mjobs:synthetic-test-only@127.0.0.1:5432/mjobs_retry_validation
       PGPASSWORD: synthetic-test-only
     steps:
+      - name: Guard fallback identity before executing source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          FORCE_HOSTED: ${{ inputs.force_hosted }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          if [ "$FORCE_HOSTED" = true ]; then
+            [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$EXPECTED_SHA" = "$RUN_SHA" ] || exit 1
+          elif [ -n "$EXPECTED_SHA$EXPECTED_SOURCE_SHA" ]; then
+            exit 1
+          fi
       # Integration tests verify git objects and refs (for example retained PR heads
       # and tree reverification), so the shard checkout needs full history, not depth 1.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          ref: ${{ inputs.expected_source_sha || github.sha }}
           fetch-depth: 0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
@@ -145,7 +186,7 @@ jobs:
     name: Integration / PostgreSQL and Redis
     needs: [changes, shard]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     env:
       RESULT: ${{ needs.shard.result }}
@@ -154,6 +195,19 @@ jobs:
       POSTGRES_TEMPLATE: ${{ inputs.postgres_template && '1' || '0' }}
       DRAFT: ${{ github.event.pull_request.draft }}
     steps:
+      - name: Guard fallback identity before executing source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          FORCE_HOSTED: ${{ inputs.force_hosted }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          if [ "$FORCE_HOSTED" = true ]; then
+            [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$EXPECTED_SHA" = "$RUN_SHA" ] || exit 1
+          elif [ -n "$EXPECTED_SHA$EXPECTED_SOURCE_SHA" ]; then
+            exit 1
+          fi
       - name: Require all integration shards to have passed
         run: |
           if [ "$DRAFT" = true ] && [ "$RESULT" = skipped ]; then
@@ -173,6 +227,7 @@ jobs:
         if: env.HEAVY == 'true' && env.DRAFT != 'true'
         with:
           persist-credentials: false
+          ref: ${{ inputs.expected_source_sha || github.sha }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         if: env.HEAVY == 'true' && env.DRAFT != 'true'
         with:

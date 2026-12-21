@@ -30,6 +30,45 @@ LOCAL_RUNNER_WORKFLOW_HASHES = {
     'local-runner-main-integration.yml': '72617a2aa1b3c7d4a92388d5cd7ff32592953544b56b0a93f2e3f8ba6cbb682b',
 }
 
+# B3 routing is intentionally separate from B1's reviewed pool workflow pins.
+LOCAL_PR_ROUTE = "${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '[\"self-hosted\",\"linux\",\"x64\",\"mjobs-local-pr\"]' || '[\"ubuntu-latest\"]') }}"
+LOCAL_PR_CHECKOUT = '${{ inputs.expected_source_sha || github.sha }}'
+LOCAL_PR_GUARD = '''if [ "$FORCE_HOSTED" = true ]; then
+  [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+  [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$EXPECTED_SHA" = "$RUN_SHA" ] || exit 1
+elif [ -n "$EXPECTED_SHA$EXPECTED_SOURCE_SHA" ]; then
+  exit 1
+fi'''
+
+
+def check_local_pr_job(file_name: str, job: dict, doc: dict) -> list[str]:
+    """A narrow exception, never a general self-hosted runner allowlist."""
+    errors = []
+    if doc.get('run-name') != 'local-pr-source:${{ inputs.expected_source_sha || github.sha }}':
+        errors.append(f'{file_name}: local PR source SHA must be captured in run metadata')
+    inputs = doc.get('on', {}).get('workflow_dispatch', {}).get('inputs', {})
+    if (inputs.get('force_hosted', {}).get('type') != 'boolean'
+            or inputs.get('force_hosted', {}).get('default') != 'false'
+            or inputs.get('expected_sha', {}).get('type') != 'string'
+            or inputs.get('expected_source_sha', {}).get('type') != 'string'):
+        errors.append(f'{file_name}: local PR dispatch must have typed fail-closed inputs')
+    steps = job.get('steps', [])
+    guard = steps[0] if steps else {}
+    if (guard.get('run', '').strip() != LOCAL_PR_GUARD
+            or guard.get('env') != {'EXPECTED_SHA': '${{ inputs.expected_sha }}',
+                                   'EXPECTED_SOURCE_SHA': '${{ inputs.expected_source_sha }}',
+                                   'FORCE_HOSTED': '${{ inputs.force_hosted }}',
+                                   'RUN_SHA': '${{ github.sha }}'}
+            or 'if' in guard or guard.get('continue-on-error') not in (None, 'false')):
+        errors.append(f'{file_name}: local PR fallback requires unconditional first SHA guard')
+    for step in steps:
+        if str(step.get('uses', '')).startswith('actions/checkout@'):
+            if step.get('with', {}).get('ref') != LOCAL_PR_CHECKOUT:
+                errors.append(f'{file_name}: local PR checkout must bind exact tested head')
+    if re.search(r'\bsecrets\.', json.dumps(job)):
+        errors.append(f'{file_name}: local PR jobs cannot add repository secrets')
+    return errors
+
 
 
 def check_markdown(root: Path, paths: list[str]) -> list[str]:
@@ -110,11 +149,24 @@ def check_workflows(root: Path) -> list[str]:
             errors.append(f'{path.name}: default token permissions must be contents: read')
         for name, job in doc.get('jobs', {}).items():
             runner = job.get('runs-on')
-            if not exact_local_runner and (not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
+            local_pr = path.name in {'ci.yml', 'integration.yml'} and runner == LOCAL_PR_ROUTE
+            if local_pr:
+                errors.extend(check_local_pr_job(path.name, job, doc))
+            if not exact_local_runner and not local_pr and (not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
             if not str(job.get('timeout-minutes', '')).isdigit():
                 errors.append(f'{path.name}/{name}: explicit timeout required')
             writes = {k for k, v in job.get('permissions', {}).items() if v == 'write'}
+            if path.name == 'local-pr-fallback-watch.yml':
+                if (names != {'schedule', 'workflow_dispatch'}
+                        or doc.get('concurrency') != {'group': 'local-pr-fallback-controller', 'cancel-in-progress': 'false'}
+                        or job.get('permissions') != {'contents': 'read', 'actions': 'write', 'pull-requests': 'read'}
+                        or re.search(r'\bsecrets\.', source)):
+                    errors.append(f'{path.name}: watchdog event, serialization or permission contract changed')
+                for step in job.get('steps', []):
+                    if (str(step.get('uses', '')).startswith('actions/checkout@')
+                            and step.get('with', {}).get('ref') != 'main'):
+                        errors.append(f'{path.name}: watchdog must execute trusted main only')
             if 'pull_request' in names and writes:
                 if (path.name, name) == COMMENT_ONLY_PR_JOB:
                     errors.extend(_comment_only_review_errors(path.name, name, job, writes))

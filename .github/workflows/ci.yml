@@ -1,4 +1,5 @@
 name: CI - fast
+run-name: local-pr-source:${{ inputs.expected_source_sha || github.sha }}
 on:
   pull_request:
     branches: [main]
@@ -7,22 +8,49 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      force_hosted:
+        description: Cancellation-confirmed exact-head hosted fallback
+        type: boolean
+        default: false
+      expected_source_sha:
+        description: Original PR merge tree or merge-group SHA
+        type: string
+        default: ''
+      expected_sha:
+        description: Required immutable branch head for force_hosted
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('fast-pr-{0}', github.event.pull_request.number) || format('fast-{0}', github.ref) }}
+  group: fast-${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
 jobs:
   changes:
     name: Scope / heavy jobs needed
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.scope.outputs.heavy }}
     steps:
+      - name: Guard fallback identity before executing source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          FORCE_HOSTED: ${{ inputs.force_hosted }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          if [ "$FORCE_HOSTED" = true ]; then
+            [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$EXPECTED_SHA" = "$RUN_SHA" ] || exit 1
+          elif [ -n "$EXPECTED_SHA$EXPECTED_SOURCE_SHA" ]; then
+            exit 1
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          ref: ${{ inputs.expected_source_sha || github.sha }}
           fetch-depth: 2
       - id: scope
         run: python -m tools.ci.changed_scope
@@ -30,12 +58,26 @@ jobs:
     name: Python / unit and integrity
     needs: changes
     if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     steps:
+      - name: Guard fallback identity before executing source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          FORCE_HOSTED: ${{ inputs.force_hosted }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          if [ "$FORCE_HOSTED" = true ]; then
+            [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$EXPECTED_SHA" = "$RUN_SHA" ] || exit 1
+          elif [ -n "$EXPECTED_SHA$EXPECTED_SOURCE_SHA" ]; then
+            exit 1
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          ref: ${{ inputs.expected_source_sha || github.sha }}
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
@@ -99,12 +141,26 @@ jobs:
     name: Web / Vitest and production build
     needs: changes
     if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     steps:
+      - name: Guard fallback identity before executing source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          FORCE_HOSTED: ${{ inputs.force_hosted }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          if [ "$FORCE_HOSTED" = true ]; then
+            [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$EXPECTED_SHA" = "$RUN_SHA" ] || exit 1
+          elif [ -n "$EXPECTED_SHA$EXPECTED_SOURCE_SHA" ]; then
+            exit 1
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          ref: ${{ inputs.expected_source_sha || github.sha }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
@@ -137,12 +193,26 @@ jobs:
       - run: npm run build --prefix apps/web
   repository:
     name: Repository / policy and docs
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     steps:
+      - name: Guard fallback identity before executing source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          FORCE_HOSTED: ${{ inputs.force_hosted }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          if [ "$FORCE_HOSTED" = true ]; then
+            [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$EXPECTED_SHA" = "$RUN_SHA" ] || exit 1
+          elif [ -n "$EXPECTED_SHA$EXPECTED_SOURCE_SHA" ]; then
+            exit 1
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          ref: ${{ inputs.expected_source_sha || github.sha }}
           fetch-depth: 2
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
@@ -168,7 +238,7 @@ jobs:
     name: CI / required
     needs: [changes, python, web, repository]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 75
     permissions:
       contents: read
@@ -180,9 +250,23 @@ jobs:
       IS_DRAFT: ${{ github.event.pull_request.draft }}
       HEAVY: ${{ needs.changes.outputs.heavy }}
     steps:
+      - name: Guard fallback identity before executing source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          FORCE_HOSTED: ${{ inputs.force_hosted }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          if [ "$FORCE_HOSTED" = true ]; then
+            [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$EXPECTED_SHA" = "$RUN_SHA" ] || exit 1
+          elif [ -n "$EXPECTED_SHA$EXPECTED_SOURCE_SHA" ]; then
+            exit 1
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          ref: ${{ inputs.expected_source_sha || github.sha }}
           fetch-depth: 2
       - name: Require every local gate to have actually succeeded
         run: |
@@ -202,9 +286,9 @@ jobs:
           PY
       - name: Compute changed scope for this exact head
         id: scope
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || inputs.force_hosted == true
         run: python -m tools.ci.changed_scope
       - name: Require sibling hosted gates (integration, Compose, dependencies, secret scan)
         # Pull-request and merge-queue runs only; post-merge main CI and security checks are verified by the deployment gate.
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group' || inputs.force_hosted == true
         run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --heavy "${{ steps.scope.outputs.heavy }}" --timeout-seconds 4200
