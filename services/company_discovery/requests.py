@@ -47,6 +47,8 @@ def _validate_blocked_ats_hint(hint):
     fields = {key: hint.get(key) for key in ('provider', 'tenant', 'host', 'candidate_url')}
     if any(not isinstance(value, str) or not value for value in fields.values()):
         raise ValueError('DISCOVERY_TRIGGER_INVALID')
+    # Keep this local so requests.py import order stays independent from
+    # the redirect probe's public-client dependency.
     from services.dedupe.route_redirects import blocked_ats_hint_from_url
     derived = blocked_ats_hint_from_url(fields['candidate_url'])
     if derived is None or derived != {**fields, 'verified': False}:

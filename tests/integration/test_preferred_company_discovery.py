@@ -59,6 +59,50 @@ class PreferredCompanyDiscoveryTests(unittest.TestCase):
         return self.client.put(self.url, json={
             'status': 'PREFERRED', 'request_id': request_id, 'job_id': self.job_id, **overrides})
 
+    def _add_source_backed_job(self, job_id, score):
+        with self.store.engine.begin() as connection:
+            job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == self.job_id)).mappings().one())
+            posting = dict(connection.execute(select(m.postings).where(
+                m.postings.c.job_id == self.job_id)).mappings().first())
+            snapshot = dict(connection.execute(select(m.posting_snapshots).where(
+                m.posting_snapshots.c.posting_id == posting['id'])).mappings().first())
+            candidate = dict(connection.execute(select(m.posting_value_candidates).where(
+                m.posting_value_candidates.c.posting_id == posting['id'])).mappings().first())
+            candidate_id = f'cand-{job_id}'
+            posting_id = f'post-{job_id}'
+            snapshot_id = f'snap-{job_id}'
+            job.update(
+                id=job_id,
+                requisition=f'req-{job_id}',
+                attributes={
+                    **job['attributes'],
+                    'source_resolution': {
+                        'selected_candidate_id': candidate_id,
+                        'authority': 'AGGREGATOR',
+                    },
+                },
+            )
+            connection.execute(m.jobs.insert().values(**job))
+            connection.execute(m.postings.insert().values(**{
+                **posting, 'id': posting_id, 'job_id': job_id,
+                'source_job_id': f'source-{job_id}',
+            }))
+            connection.execute(m.posting_snapshots.insert().values(**{
+                **snapshot, 'id': snapshot_id, 'posting_id': posting_id,
+                'sha256': '1' * 64,
+            }))
+            connection.execute(m.posting_value_candidates.insert().values(**{
+                **candidate, 'id': candidate_id, 'posting_id': posting_id,
+                'posting_snapshot_id': snapshot_id,
+            }))
+            profile = self.store.profile('fixture')
+            connection.execute(m.matches.insert().values(
+                id=f'match-{job_id}', job_id=job_id, profile_id=profile['id'],
+                profile_version=profile['version'], score=score,
+                missing=[], components={},
+            ))
+
     def test_known_low_match_preference_creates_durable_review_once(self):
         response = self.prefer()
         self.assertEqual(response.status_code, 200, response.text)
@@ -98,49 +142,7 @@ class PreferredCompanyDiscoveryTests(unittest.TestCase):
         self.assertEqual(len(list_discovery_requests(self.store)), 1)
 
     def test_preference_without_job_context_prefers_highest_current_match(self):
-        with self.store.engine.begin() as connection:
-            job = dict(connection.execute(select(m.jobs).where(
-                m.jobs.c.id == self.job_id)).mappings().one())
-            posting = dict(connection.execute(select(m.postings).where(
-                m.postings.c.job_id == self.job_id)).mappings().first())
-            snapshot = dict(connection.execute(select(m.posting_snapshots).where(
-                m.posting_snapshots.c.posting_id == posting['id'])).mappings().first())
-            candidate = dict(connection.execute(select(m.posting_value_candidates).where(
-                m.posting_value_candidates.c.posting_id == posting['id'])).mappings().first())
-            job.update(
-                id='job-high',
-                requisition='req-high',
-                attributes={
-                    **job['attributes'],
-                    'source_resolution': {
-                        'selected_candidate_id': 'cand-high',
-                        'authority': 'AGGREGATOR',
-                    },
-                },
-            )
-            connection.execute(m.jobs.insert().values(**job))
-            connection.execute(m.postings.insert().values(**{
-                **posting, 'id': 'post-high', 'job_id': 'job-high',
-                'source_job_id': 'source-high-1',
-            }))
-            connection.execute(m.posting_snapshots.insert().values(**{
-                **snapshot, 'id': 'snap-high', 'posting_id': 'post-high',
-                'sha256': '1' * 64,
-            }))
-            connection.execute(m.posting_value_candidates.insert().values(**{
-                **candidate, 'id': 'cand-high', 'posting_id': 'post-high',
-                'posting_snapshot_id': 'snap-high',
-            }))
-            profile = self.store.profile('fixture')
-            connection.execute(m.matches.insert().values(
-                id='match-high',
-                job_id='job-high',
-                profile_id=profile['id'],
-                profile_version=profile['version'],
-                score=99.0,
-                missing=[],
-                components={},
-            ))
+        self._add_source_backed_job('job-high', 99.0)
         response = self.client.put(
             f'/profiles/fixture/company-preferences/{self.company_id}',
             json={'status': 'PREFERRED', 'request_id': 'prefer-high-match'},
@@ -150,6 +152,62 @@ class PreferredCompanyDiscoveryTests(unittest.TestCase):
             self.assertEqual(connection.execute(
                 select(m.company_discovery_requests.c.trigger_job_id)
             ).scalar_one(), 'job-high')
+
+    def test_preference_without_job_context_breaks_equal_score_ties_by_job_id(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.matches).where(
+                m.matches.c.job_id == self.job_id,
+            ).values(score=50.0))
+        self._add_source_backed_job('tie-job', 50.0)
+        expected = min(self.job_id, 'tie-job')
+        response = self.client.put(
+            f'/profiles/fixture/company-preferences/{self.company_id}',
+            json={'status': 'PREFERRED', 'request_id': 'prefer-tie'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(
+                select(m.company_discovery_requests.c.trigger_job_id)
+            ).scalar_one(), expected)
+
+    def test_preference_without_job_context_skips_fictional_and_mismatched_candidates(self):
+        with self.store.engine.begin() as connection:
+            template = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == self.job_id)).mappings().one())
+            selected = template['attributes']['source_resolution']['selected_candidate_id']
+            profile = self.store.profile('fixture')
+            for job_id, attributes in (
+                ('fictional-job', {**template['attributes'], 'fictional': True}),
+                ('mismatch-job', {
+                    **template['attributes'],
+                    'fictional': False,
+                    'source_resolution': {
+                        'selected_candidate_id': selected,
+                        'authority': 'AGGREGATOR',
+                    },
+                }),
+            ):
+                connection.execute(m.jobs.insert().values(**{
+                    **template,
+                    'id': job_id,
+                    'requisition': f'req-{job_id}',
+                    'attributes': attributes,
+                }))
+                connection.execute(m.matches.insert().values(
+                    id=f'match-{job_id}', job_id=job_id,
+                    profile_id=profile['id'],
+                    profile_version=profile['version'], score=100.0,
+                    missing=[], components={},
+                ))
+        response = self.client.put(
+            f'/profiles/fixture/company-preferences/{self.company_id}',
+            json={'status': 'PREFERRED', 'request_id': 'prefer-skip-invalid'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(
+                select(m.company_discovery_requests.c.trigger_job_id)
+            ).scalar_one(), self.job_id)
 
     def test_preference_without_job_context_source_less_company_is_nonqueued(self):
         with self.store.engine.begin() as connection:
@@ -267,6 +325,20 @@ class PreferredCompanyDiscoveryTests(unittest.TestCase):
             request = connection.execute(select(m.company_discovery_requests)).mappings().one()
             self.assertEqual(request['trigger_job_id'], self.job_id)
             self.assertIsNone(request['highest_match_score'])
+
+    def test_discovery_failure_rolls_back_no_job_context_preference(self):
+        with patch('services.company_discovery.requests.record_discovery_request',
+                   side_effect=RuntimeError('Controlled transaction failure')):
+            response = self.client.put(
+                f'/profiles/fixture/company-preferences/{self.company_id}',
+                json={'status': 'PREFERRED', 'request_id': 'prefer-auto-fail'},
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            self.client.get(f'/profiles/fixture/company-preferences/{self.company_id}').json()['status'],
+            'NEUTRAL',
+        )
+        self.assertEqual(list_discovery_requests(self.store), [])
 
     def test_conflicting_replay_cannot_create_discovery(self):
         first = self.prefer(status='NEUTRAL')

@@ -154,6 +154,8 @@ _SHARED_TENANT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 _WORKDAY_TENANT_HOST_RE = re.compile(
     r"([a-z0-9][a-z0-9-]{0,79})(?:\.wd[0-9]+)?\.myworkdayjobs\.com"
 )
+_WORKDAY_NON_TENANT_PREFIXES = frozenset({"www", "api", "jobs"})
+_WORKDAY_REGION_LABEL_RE = re.compile(r"wd[0-9]+")
 
 
 def _has_control(value):
@@ -217,6 +219,8 @@ def _canonical_blocked_ats_hint(host, path):
             return None
         provider = "workday"
         tenant = match[1]
+        if tenant in _WORKDAY_NON_TENANT_PREFIXES or _WORKDAY_REGION_LABEL_RE.fullmatch(tenant):
+            return None
         candidate = urlunsplit(("https", host, path, "", ""))
     return {
         "provider": provider,

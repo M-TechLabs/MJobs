@@ -67,7 +67,32 @@ def _discovery_readback(connection, payload):
 
 
 def _representative_discovery_job(connection, company_id: str, profile: dict):
-    """Select one deterministic source-backed job for a company preference."""
+    """Select one deterministic source-backed job for a company preference.
+
+    Highest current-profile match score wins with job id as the stable
+    tie-break. Fictional fixtures are never selected. A selected candidate
+    must belong to this job's posting and to a source owned by this company.
+    """
+    candidate_jobs = {
+        row["id"]: row["job_id"]
+        for row in connection.execute(
+            select(m.posting_value_candidates.c.id, m.postings.c.job_id)
+            .select_from(
+                m.posting_value_candidates
+                .join(
+                    m.company_sources,
+                    m.company_sources.c.id == m.posting_value_candidates.c.company_source_id,
+                )
+                .join(
+                    m.postings,
+                    m.postings.c.id == m.posting_value_candidates.c.posting_id,
+                )
+            )
+            .where(m.company_sources.c.company_id == company_id)
+        ).mappings()
+    }
+    if not candidate_jobs:
+        return None
     rows = connection.execute(
         select(m.jobs.c.id, m.jobs.c.attributes, m.matches.c.score)
         .select_from(m.jobs.outerjoin(m.matches, and_(
@@ -92,16 +117,9 @@ def _representative_discovery_job(connection, company_id: str, profile: dict):
         selected = resolution.get("selected_candidate_id")
         if not isinstance(selected, str) or not selected:
             continue
-        candidate = connection.execute(
-            select(m.posting_value_candidates.c.id, m.company_sources.c.company_id)
-            .select_from(m.posting_value_candidates.join(
-                m.company_sources,
-                m.company_sources.c.id == m.posting_value_candidates.c.company_source_id,
-            ))
-            .where(m.posting_value_candidates.c.id == selected)
-        ).mappings().one_or_none()
-        if candidate is not None and candidate["company_id"] == company_id:
-            return row["id"]
+        if candidate_jobs.get(selected) != row["id"]:
+            continue
+        return row["id"]
     return None
 
 
