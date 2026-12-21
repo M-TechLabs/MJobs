@@ -48,17 +48,26 @@
     "lightweight_checks": "PASS at 2026-12-21T22:16:26Z: pinned-venv py_compile for the three changed Python files and git diff --check; no behavioral test was run."
   },
   "remaining": [
-    "Investigate the process-identity inventory/teardown race exposed by the focused Linux attempt or obtain an authorized stable Linux hosted shard0 validation; current attempt did not yield the intended RQ behavior verdict.",
-    "Request fresh exact-head review and hosted CI / required success before publication or merge."
+    "Resolve or obtain a stable authoritative Linux validation for the process-identity inventory and teardown race; the local attempt did not yield the intended RQ behavior verdict.",
+    "After A1 opens, publish the normal fix PR with exact final base/head/evidence, request fresh exact-head DeepSeek review, and await hosted Linux shard0/required checks; keep auto-merge off until the exact-head GO and eligible checks."
   ],
   "focused_validation": {
-    "recorded_at_utc": "2026-12-21T22:24:53Z",
+    "recorded_at_utc": "2026-12-21T22:26:09Z",
     "unit_command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/unit/test_rq_browser_timeout_fixture.py -k redelivery",
     "unit_result": "PASS: 3 passed, 25 deselected in 0.32s.",
     "linux_command": "docker run --rm --pull never --network container:<owned Redis container ID> --entrypoint python -v H:\\DEV\\MJobs-worktrees\\luna-rq-reconnect:/workspace:ro -w /workspace -e MJOBS_T11_REDIS_URL=redis://127.0.0.1:6379/14 -e PYTHONDONTWRITEBYTECODE=1 mjobs-main-integration:bf2ed4f -m pytest -q tests/integration/test_rq_ack_redis_reconnect_sustain_009.py::RqAckRedisReconnectRecoveryTests::test_proxy_disconnect_natural_expiry_reclaims_and_fences_stale_attempt",
     "linux_runtime": "Linux Docker image Python 3.12.16, RQ 2.12.0, pytest 9.0.3; disposable Redis redis:7 image sha256:c6eabf748fc7a61dbb5a705c78bcf3d6377b1127a97d0ce965c11c44ba46896f, DB 14, no published port; owned container 67eb1116c3c7ae7cfde0455fc44ea0a3008838e595dc633a3c6b112b451c69ea.",
     "linux_result": "FAIL/ERROR after 136.00s: test aborted during recovery worker registration with RuntimeError Process identity changed during descendant inventory at tests/integration/rq_workhorse_fixture.py:249; teardown also raised ValueError Execution <id> not found in Redis while fetching reclaimed execution metadata. No assertion verdict for the intended recovered operation was produced.",
     "cleanup": "PASS: exact owned Redis container ID force-removed with volumes; subsequent exact-ID inspect and name-filtered docker ps -a confirmed absence; disposable Redis DB had 0 keys after run.",
-    "interpretation": "The fix was not behaviorally validated by this attempt. The Linux run exposed a process identity inventory race/teardown error; do not count as pass or as confirmation of the original second-attempt failure. No rerun was attempted."
+    "interpretation": "The fix was not behaviorally validated by this attempt. The Linux run exposed a process identity inventory race/teardown error; do not count as pass or as confirmation of the original second-attempt failure. No rerun was attempted.",
+    "process_identity_analysis": "The exception comes from tests/integration/rq_workhorse_fixture.py:249, where descendants.live resolves an already captured PID but sees different process group/session/starttime and raises rather than trusting a replacement PID. This is an intentional fail-closed ownership check; the observed condition is consistent with PID reuse between descendant snapshots. It is not evidence that the timing fix failed or that this can only happen in the Docker image. The same test attempt also surfaced an independent teardown race: after RQ recovery, Job.get_executions returned a retained execution identifier whose Redis execution hash had already been deleted, producing ValueError. One attempt cannot establish whether PID turnover is container-specific or reproducible on hosted Linux; classify the target operation NOT_VALID and the fixture identity/teardown behavior as unresolved, not a platform waiver."
+  },
+  "pr_readiness": {
+    "status": "HELD_LOCAL_ONLY",
+    "branch": "MulattoTech/fix-rq-reconnect-timing-luna",
+    "base": "bf2ed4f93ef5b040f08a577190c4454e486a2c62",
+    "pre_evidence_head": "0a527c965a5e171a89fa2dabec4bfb6c561b44b5",
+    "evidence": "docs/evidence/2026-12-21-rq-reconnect-timing-diagnosis.json",
+    "next": "When live A1 is open, publish the normal fix PR with exact final base/head/evidence and state that the focused Linux attempt is NOT_VALID due to process-identity inventory and teardown errors; hosted Linux shard0 on the PR head is first authoritative validation. Request fresh exact-head DeepSeek review and leave auto-merge off."
   }
 }
