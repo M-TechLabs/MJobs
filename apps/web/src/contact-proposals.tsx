@@ -1,5 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { api } from './api';
+import { Icon } from './icons';
+import {
+  Button,
+  Dialog,
+  EmptyState,
+  ErrorState,
+  Field,
+  LedgerSection,
+  RecordCell,
+  RecordHeader,
+  RecordRow,
+  RecordTable,
+  SkeletonRows,
+  StatusChip,
+} from './ui/components';
+import './professional-contacts.css';
 
 export type ContactProposal = {
   id: string;
@@ -23,8 +39,41 @@ export type ContactProposal = {
   };
 };
 
+function isSafeReferenceUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:')
+      && !parsed.username && !parsed.password;
+  } catch { return false; }
+}
+
+function formatObservedTime(value: string): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function renderDispositionChip(disposition: string) {
+  if (disposition === 'AWAITING_USER_REVIEW') {
+    return <StatusChip variant="stale" icon="clock">Awaiting review</StatusChip>;
+  }
+  if (disposition === 'SAVED' || disposition === 'APPROVED' || disposition === 'USER_REVIEWED') {
+    return <StatusChip variant="current" icon="check">{disposition.replaceAll('_', ' ').toLowerCase()}</StatusChip>;
+  }
+  return <StatusChip variant="attribute">{disposition.replaceAll('_', ' ').toLowerCase()}</StatusChip>;
+}
+
 export function ContactProposals({profileId}: {profileId: string}) {
   const [proposals, setProposals] = useState<readonly ContactProposal[]>([]);
+  const [loading, setLoading] = useState(Boolean(profileId));
+  const [saving, setSaving] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
   const [companyId, setCompanyId] = useState('');
   const [companyPurpose, setCompanyPurpose] = useState('');
   const [jobId, setJobId] = useState('');
@@ -38,20 +87,57 @@ export function ContactProposals({profileId}: {profileId: string}) {
 
   async function reload() {
     if (!profileId) return;
-    const result = await api<{profile_id: string; proposals: readonly ContactProposal[]}>(
-      `/profiles/${encodeURIComponent(profileId)}/contact-proposals`);
-    if (result.profile_id !== profileId) throw new Error('The proposal readback did not match this profile.');
-    setProposals(result.proposals);
+    setLoading(true);
+    try {
+      const result = await api<{profile_id: string; proposals: readonly ContactProposal[]}>(
+        `/profiles/${encodeURIComponent(profileId)}/contact-proposals`);
+      if (result.profile_id !== profileId) throw new Error('The proposal readback did not match this profile.');
+      setProposals(result.proposals);
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
     setProposals([]);
     setError('');
-    if (profileId) void reload().catch(reason => setError(reason instanceof Error ? reason.message : 'Proposals could not be loaded.'));
+    setMessage('');
+    setDialogOpen(false);
+    if (profileId) {
+      void reload().catch(reason => {
+        setError(reason instanceof Error ? reason.message : 'Proposals could not be loaded.');
+        setLoading(false);
+      });
+    } else {
+      setLoading(false);
+    }
   }, [profileId]);
+
+  function openDialog() {
+    setError('');
+    setMessage('');
+    setDialogOpen(true);
+  }
+
+  function closeDialog() {
+    if (saving) return;
+    setDialogOpen(false);
+  }
+
+  function resetForm() {
+    setCompanyId('');
+    setCompanyPurpose('');
+    setJobId('');
+    setJobRole('');
+    setName('');
+    setRoleExcerpt('');
+    setSourceReference('');
+    setObservedAt('');
+  }
 
   async function submitEvidence(event: React.FormEvent) {
     event.preventDefault();
+    setSaving(true);
     setError('');
     setMessage('');
     try {
@@ -78,13 +164,18 @@ export function ContactProposals({profileId}: {profileId: string}) {
         }),
       });
       await reload();
+      resetForm();
+      setDialogOpen(false);
       setMessage('Evidence proposals saved. No contact or outreach action was performed.');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'The evidence proposal could not be saved.');
+    } finally {
+      setSaving(false);
     }
   }
 
   async function review(proposal: ContactProposal) {
+    setSaving(true);
     setError('');
     setMessage('');
     try {
@@ -100,34 +191,164 @@ export function ContactProposals({profileId}: {profileId: string}) {
       setMessage('User-reviewed candidate saved to the CRM without outreach.');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'The proposal could not be reviewed.');
+    } finally {
+      setSaving(false);
     }
   }
 
-  return <section className="panel" aria-label="Recruiter and hiring-manager proposals">
-    <h2>Evidence-bound contact proposals</h2>
-    <p className="muted">Only explicit user evidence is accepted. Missing or conflicting evidence requires review; saving never sends outreach.</p>
-    {error && <p className="error-text" role="alert">{error}</p>}
-    {message && <p role="status">{message}</p>}
-    <form onSubmit={submitEvidence}>
-      <label>Company ID<input value={companyId} onChange={event => setCompanyId(event.target.value)} required /></label>
-      <label>Company purpose<input value={companyPurpose} onChange={event => setCompanyPurpose(event.target.value)} required /></label>
-      <label>Job ID<input value={jobId} onChange={event => setJobId(event.target.value)} required /></label>
-      <label>Job role<input value={jobRole} onChange={event => setJobRole(event.target.value)} required /></label>
-      <label>Attributed name<input value={name} onChange={event => setName(event.target.value)} /></label>
-      <label>Role evidence<input value={roleExcerpt} onChange={event => setRoleExcerpt(event.target.value)} /></label>
-      <label>Source URL<input type="url" value={sourceReference} onChange={event => setSourceReference(event.target.value)} /></label>
-      <label>Observed time<input type="datetime-local" value={observedAt} onChange={event => setObservedAt(event.target.value)} /></label>
-      <button type="submit">Add evidence proposal</button>
-    </form>
-    {proposals.map(proposal => <article className="operation" key={proposal.id}>
-      <strong>{proposal.attributed_name || 'Name unavailable'}</strong>
-      <p>{proposal.role_excerpt || 'Role evidence unavailable'}</p>
-      <p>Disposition: {proposal.disposition}</p>
-      {proposal.source_reference && <p>Source: {proposal.source_reference}</p>}
-      {proposal.observed_at && <p>Observed: {proposal.observed_at}</p>}
-      {proposal.review_reasons?.length > 0 && <p>Review reasons: {proposal.review_reasons.join(', ')}</p>}
-      {proposal.disposition === 'AWAITING_USER_REVIEW' &&
-        <button type="button" onClick={() => void review(proposal)}>Review and save CRM candidate</button>}
-    </article>)}
-  </section>;
+  return (
+    <section className="contact-proposals-section" aria-label="Recruiter and hiring-manager proposals">
+      <LedgerSection
+        title="Evidence-bound contact proposals"
+        description="Only explicit user evidence is accepted. Missing or conflicting evidence requires review; saving never sends outreach."
+        action={
+          <Button type="button" variant="secondary" disabled={!profileId || saving} onClick={openDialog}>
+            <Icon name="plus" size={16}/>
+            <span>Add evidence proposal</span>
+          </Button>
+        }
+      >
+        {!dialogOpen && error && (
+          <ErrorState
+            title="Proposals could not be loaded"
+            problem={error}
+            recovery="Check local service availability and retry."
+            action={
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                disabled={saving}
+                onClick={() => {
+                  setError('');
+                  void reload().catch(reason => setError(reason instanceof Error ? reason.message : 'Proposals could not be loaded.'));
+                }}
+              >
+                Retry
+              </Button>
+            }
+          />
+        )}
+        {!dialogOpen && message && (
+          <div className="contacts-status-banner" role="status">
+            <Icon name="check" size={16}/>
+            <span>{message}</span>
+          </div>
+        )}
+
+        {loading ? (
+          <SkeletonRows count={2}/>
+        ) : proposals.length === 0 ? (
+          <EmptyState
+            title="No evidence proposals yet"
+            reason="Add explicit user evidence for a recruiter or hiring manager before saving a CRM candidate."
+            action={
+              <Button type="button" variant="secondary" disabled={!profileId || saving} onClick={openDialog}>
+                <Icon name="plus" size={16}/>
+                <span>Add evidence proposal</span>
+              </Button>
+            }
+          />
+        ) : (
+          <RecordTable label="Evidence-bound contact proposals">
+            <div className="proposal-table">
+              <RecordHeader columns={['Attributed contact', 'Role evidence', 'Disposition', 'Action']}/>
+              {proposals.map(proposal => (
+                <RecordRow key={proposal.id}>
+                  <RecordCell className="proposal-cell-primary">
+                    <div className="proposal-cell-stack">
+                      <strong>{proposal.attributed_name || 'Name unavailable'}</strong>
+                      {proposal.source_reference && (
+                        isSafeReferenceUrl(proposal.source_reference)
+                          ? <a href={proposal.source_reference} rel="noreferrer">{proposal.source_reference}</a>
+                          : <span>Invalid source reference</span>
+                      )}
+                      {proposal.observed_at && (
+                        <time dateTime={proposal.observed_at}>{formatObservedTime(proposal.observed_at)}</time>
+                      )}
+                    </div>
+                  </RecordCell>
+                  <RecordCell className="proposal-cell-evidence">
+                    <div className="proposal-cell-stack">
+                      <span>{proposal.role_excerpt || 'Role evidence unavailable'}</span>
+                      {proposal.review_reasons?.length > 0 && (
+                        <span>Review reasons: {proposal.review_reasons.join(', ')}</span>
+                      )}
+                    </div>
+                  </RecordCell>
+                  <RecordCell className="proposal-cell-disposition">
+                    {renderDispositionChip(proposal.disposition)}
+                  </RecordCell>
+                  <RecordCell className="proposal-cell-action">
+                    {proposal.disposition === 'AWAITING_USER_REVIEW' ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="small"
+                        disabled={saving}
+                        onClick={() => void review(proposal)}
+                      >
+                        Review and save CRM candidate
+                      </Button>
+                    ) : (
+                      <span className="contacts-muted-inline">Reviewed</span>
+                    )}
+                  </RecordCell>
+                </RecordRow>
+              ))}
+            </div>
+          </RecordTable>
+        )}
+      </LedgerSection>
+
+      <Dialog open={dialogOpen} title="Add evidence proposal" onClose={closeDialog}>
+        <form className="contacts-dialog-form" onSubmit={event => void submitEvidence(event)}>
+          {dialogOpen && error && (
+            <ErrorState
+              title="Proposal could not be saved"
+              problem={error}
+              recovery="Check the required scope fields and try again."
+            />
+          )}
+          <div className="contacts-dialog-grid">
+            <Field id="proposal-company-id" label="Company ID">
+              <input value={companyId} onChange={event => setCompanyId(event.target.value)} required disabled={saving}/>
+            </Field>
+            <Field id="proposal-company-purpose" label="Company purpose">
+              <input value={companyPurpose} onChange={event => setCompanyPurpose(event.target.value)} required disabled={saving}/>
+            </Field>
+            <Field id="proposal-job-id" label="Job ID">
+              <input value={jobId} onChange={event => setJobId(event.target.value)} required disabled={saving}/>
+            </Field>
+            <Field id="proposal-job-role" label="Job role">
+              <input value={jobRole} onChange={event => setJobRole(event.target.value)} required disabled={saving}/>
+            </Field>
+            <Field id="proposal-attributed-name" label="Attributed name">
+              <input value={name} onChange={event => setName(event.target.value)} disabled={saving}/>
+            </Field>
+            <Field id="proposal-role-evidence" label="Role evidence">
+              <input value={roleExcerpt} onChange={event => setRoleExcerpt(event.target.value)} disabled={saving}/>
+            </Field>
+            <Field id="proposal-source-url" label="Source URL">
+              <input type="url" value={sourceReference} onChange={event => setSourceReference(event.target.value)} disabled={saving}/>
+            </Field>
+            <Field id="proposal-observed-at" label="Observed time">
+              <input type="datetime-local" value={observedAt} onChange={event => setObservedAt(event.target.value)} disabled={saving}/>
+            </Field>
+          </div>
+          <p className="contacts-dialog-note">
+            Evidence proposals are stored locally for manual review. Saving never drafts or sends outreach.
+          </p>
+          <div className="contacts-dialog-actions">
+            <Button type="submit" variant="primary" loading={saving} disabled={saving}>
+              {saving ? 'Saving…' : 'Add evidence proposal'}
+            </Button>
+            <Button type="button" variant="secondary" disabled={saving} onClick={closeDialog}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+    </section>
+  );
 }
