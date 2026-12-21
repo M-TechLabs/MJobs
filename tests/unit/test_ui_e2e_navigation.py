@@ -69,3 +69,97 @@ def test_navigate_to_tab_does_not_toggle_open_workspace_tools_closed():
     disclosure.click.assert_not_called()
     workspace_navigation.get_by_role.assert_called_once_with("button", name="Profile", exact=True)
     workspace_button.click.assert_called_once_with()
+
+
+def test_navigate_to_tab_uses_mobile_more_menu_for_workspace_profile():
+    page = Mock()
+    page.viewport_size = {"width": 390, "height": 844}
+    main_navigation = Mock()
+    main_button = Mock()
+    main_button.count.return_value = 0
+    main_navigation.get_by_role.return_value = main_button
+    mobile_dialog = Mock()
+    mobile_profile = Mock()
+    mobile_dialog.locator.return_value = mobile_profile
+    page.get_by_role.side_effect = [main_navigation, mobile_dialog]
+    mobile_more = Mock()
+    mobile_more.count.return_value = 1
+    mobile_more.get_attribute.return_value = "false"
+    page.locator.return_value = mobile_more
+
+    navigate_to_tab(page, "Profile")
+
+    page.locator.assert_called_once_with("nav.mobile-bottom-nav button[aria-expanded]")
+    page.get_by_role.assert_has_calls([
+        call("navigation", name="Main navigation"),
+        call("dialog", name="More pages"),
+    ])
+    mobile_dialog.locator.assert_called_once_with(
+        'button.more-sheet-item[data-navigation-destination="Profile"]')
+    mobile_more.click.assert_called_once_with()
+    mobile_profile.click.assert_called_once_with()
+
+
+def test_navigate_to_tab_uses_open_mobile_more_menu_without_toggling_it():
+    page = Mock()
+    page.viewport_size = {"width": 390, "height": 844}
+    main_navigation = Mock()
+    main_button = Mock()
+    main_button.count.return_value = 0
+    main_navigation.get_by_role.return_value = main_button
+    mobile_dialog = Mock()
+    mobile_profile = Mock()
+    mobile_dialog.locator.return_value = mobile_profile
+    page.get_by_role.side_effect = [main_navigation, mobile_dialog]
+    mobile_more = Mock()
+    mobile_more.count.return_value = 1
+    mobile_more.get_attribute.return_value = "true"
+    page.locator.return_value = mobile_more
+
+    navigate_to_tab(page, "Profile")
+
+    mobile_more.get_attribute.assert_called_once_with("aria-expanded")
+    mobile_more.click.assert_not_called()
+    mobile_dialog.locator.assert_called_once_with(
+        'button.more-sheet-item[data-navigation-destination="Profile"]')
+    mobile_profile.click.assert_called_once_with()
+
+
+def test_navigate_to_tab_falls_back_when_mobile_more_menu_is_missing():
+    page, _, workspace_navigation, workspace_button, _, details = (
+        _page_for_workspace_tab(visible=True))
+    page.viewport_size = {"width": 390, "height": 844}
+    missing_mobile_more = Mock()
+    missing_mobile_more.count.return_value = 0
+    page.locator.side_effect = [missing_mobile_more, details]
+
+    navigate_to_tab(page, "Profile")
+
+    missing_mobile_more.click.assert_not_called()
+    workspace_navigation.get_by_role.assert_called_once_with("button", name="Profile", exact=True)
+    workspace_button.click.assert_called_once_with()
+    details.locator.assert_not_called()
+
+
+def test_navigate_to_tab_scopes_profile_destination_to_mobile_more_dialog():
+    page = Mock()
+    page.viewport_size = {"width": 390, "height": 844}
+    main_navigation = Mock()
+    main_button = Mock()
+    main_button.count.return_value = 0
+    main_navigation.get_by_role.return_value = main_button
+    mobile_dialog = Mock()
+    mobile_profile = Mock()
+    mobile_dialog.locator.return_value = mobile_profile
+    page.get_by_role.side_effect = [main_navigation, mobile_dialog]
+    mobile_more = Mock()
+    mobile_more.count.return_value = 1
+    mobile_more.get_attribute.return_value = "true"
+    page.locator.return_value = mobile_more
+
+    navigate_to_tab(page, "Profile")
+
+    page.locator.assert_called_once_with("nav.mobile-bottom-nav button[aria-expanded]")
+    mobile_dialog.locator.assert_called_once_with(
+        'button.more-sheet-item[data-navigation-destination="Profile"]')
+    mobile_profile.click.assert_called_once_with()

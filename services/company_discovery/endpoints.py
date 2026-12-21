@@ -12,13 +12,12 @@ from bs4 import BeautifulSoup
 
 _FEED_TYPES = {
     # JSON Feed is explicit; generic JSON remains parseable as JSON Feed but
-    # ranks below RSS/Atom unless its alternate title explicitly identifies jobs.
+    # ranks below RSS/Atom. A job-context title does not establish feed format.
     "application/feed+json": ("PUBLIC_JSON", 0),
     "application/rss+xml": ("RSS", 2),
     "application/atom+xml": ("RSS", 2),
     "application/json": ("PUBLIC_JSON", 3),
 }
-_JOB_FEED_TITLE = re.compile(r"\b(?:jobs?|careers?|vacancies|openings)\b", re.IGNORECASE)
 _MAX_FEED_BYTES = 2_000_000
 _MAX_JOBS = 1000
 _MAX_STRUCTURED_HTML_JOBS = 100
@@ -51,7 +50,7 @@ def _structured_https_origin(url):
     return origin[0], origin[1], None if origin[2] == 443 else origin[2]
 
 
-def machine_readable_job_endpoints(page_url, html):
+def machine_readable_job_endpoints(page_url, html, *, include_provenance=False):
     """Return supported alternate feeds, same-origin only and best format first."""
     origin = _origin(page_url)
     if origin is None:
@@ -68,9 +67,6 @@ def machine_readable_job_endpoints(page_url, html):
         candidate = _FEED_TYPES.get(media_type)
         if candidate is None:
             continue
-        if media_type == "application/json" and _JOB_FEED_TITLE.search(
-                str(link.get("title") or "")[:250]):
-            candidate = (candidate[0], 1)
         try:
             target = urljoin(page_url, str(link["href"]).strip())
         except ValueError:
@@ -83,11 +79,19 @@ def machine_readable_job_endpoints(page_url, html):
         if normalized_origin(target_origin) != normalized_origin(origin):
             continue
         existing = found.get(target)
-        if existing is None or candidate[1] < existing[1]:
-            found[target] = candidate
+        declaration = (*candidate, media_type)
+        if existing is None or (declaration[1], declaration[2]) < (existing[1], existing[2]):
+            found[target] = declaration
     return [
-        {"url": target, "strategy": strategy}
-        for target, (strategy, _) in sorted(
+        {"url": target, "strategy": strategy, **({"declaration": {
+            "page_url": page_url, "media_type": media_type,
+            "basis": "EXPLICIT_JSON_FEED" if media_type == "application/feed+json"
+                     else "RSS_ATOM" if strategy == "RSS" else "GENERIC_JSON",
+            # A format declaration is evidence of the advertised format, not
+            # proof that separate endpoint documentation has been reviewed.
+            "endpoint_documentation_verified": False,
+        }} if include_provenance else {})}
+        for target, (strategy, _, media_type) in sorted(
             found.items(), key=lambda item: (item[1][1], item[0])
         )
     ]

@@ -1131,10 +1131,10 @@ class CompanyDiscoveryTests(unittest.TestCase):
         self.assertEqual(result["endpoint"], origin + "/jobs.xml")
         self.assertEqual(result["jobs_enumerated"], 0)
         self.assertEqual(result["feed_errors"], [{
-            "feed_index": 1, "strategy": "PUBLIC_JSON", "error_code": "SOURCE_UNAVAILABLE",
+            "feed_index": 2, "strategy": "PUBLIC_JSON", "error_code": "SOURCE_UNAVAILABLE",
         }])
         self.assertEqual(client.urls, [
-            origin + "/", origin + "/careers", origin + "/jobs.json", origin + "/jobs.xml",
+            origin + "/", origin + "/careers", origin + "/jobs.xml", origin + "/jobs.json",
         ])
         with self.store.engine.connect() as connection:
             source = connection.execute(select(m.company_sources).where(
