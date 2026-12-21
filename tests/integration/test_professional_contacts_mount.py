@@ -103,6 +103,18 @@ def test_contact_links_history_export_and_deletion_are_profile_scoped(tmp_path, 
                 id="match-synthetic", job_id="job-synthetic", profile_id="fixture",
                 profile_version=profile_version, score=80.0, missing=[], components={},
             ))
+            connection.execute(m.companies.insert().values(
+                id="company-synthetic-2", name="Synthetic Second Employer", domain="second.example",
+            ))
+            connection.execute(m.jobs.insert().values(
+                id="job-synthetic-2", company_id="company-synthetic-2", requisition="req-synthetic-2",
+                title="Second Synthetic Role", description="Synthetic description", skills=[],
+                location="Remote", remote_type="REMOTE", attributes={},
+            ))
+            connection.execute(m.matches.insert().values(
+                id="match-synthetic-2", job_id="job-synthetic-2", profile_id="fixture",
+                profile_version=profile_version, score=70.0, missing=[], components={},
+            ))
 
         owner = "/profiles/fixture/professional-contacts"
         other = "/profiles/fixture-other/professional-contacts"
@@ -116,9 +128,13 @@ def test_contact_links_history_export_and_deletion_are_profile_scoped(tmp_path, 
             contact_id = created.json()["id"]
             contact = f"{owner}/{contact_id}"
 
-            for link_type, entity_id in (("company", "company-synthetic"), ("job", "job-synthetic")):
+            for link_type, entity_id, request_id in (
+                ("company", "company-synthetic", "link-company-1"),
+                ("company", "company-synthetic-2", "link-company-2"),
+                ("job", "job-synthetic", "link-job"),
+            ):
                 linked = client.post(f"{contact}/links", json={
-                    "type": link_type, "entity_id": entity_id, "request_id": f"link-{link_type}",
+                    "type": link_type, "entity_id": entity_id, "request_id": request_id,
                 })
                 assert linked.status_code == 200, linked.text
             assert client.post(f"{contact}/links", json={
@@ -140,6 +156,8 @@ def test_contact_links_history_export_and_deletion_are_profile_scoped(tmp_path, 
             assert changed.status_code == 200, changed.text
             assert changed.json()["revision"] == 2
             assert {item["type"] for item in changed.json()["links"]} == {"company", "job"}
+            assert {item["entity_id"] for item in changed.json()["links"]
+                    if item["type"] == "company"} == {"company-synthetic", "company-synthetic-2"}
             assert changed.json()["interactions"][0]["text"] == "Synthetic follow-up context"
             assert client.get(other).json()["contacts"] == []
 
