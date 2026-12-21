@@ -448,11 +448,11 @@ def test_seven_stage_contract_matrix_accounts_for_every_registered_adapter():
     stage_providers = {
         "ats_detection": registered - {"generic_html"},
         "navigation": registered,
-        "field_fill": set(),
+        "field_fill": {"recruitee"},
         "upload": set(FIXTURE_PROVIDERS),
         "question_handling": registered,
         "validation": set(VALIDATION_PROVIDERS),
-        "confirmation": set(),
+        "confirmation": {"recruitee"},
     }
     assert set(stage_providers) == {
         "ats_detection", "navigation", "field_fill", "upload",
@@ -477,7 +477,8 @@ def test_seven_stage_contract_matrix_accounts_for_every_registered_adapter():
             provider, {"provider": provider, "url": CANONICAL_ROUTES[provider]},
         ) is not None, ("navigation", provider)
 
-        # No built-in provider exposes automatic field filling or confirmation.
+        # Recruitee's actions are limited to owned fixtures; public capabilities
+        # remain disabled even when that fixture-only contract is available.
         assert not declared.get("autofill", False), ("field_fill", provider)
         assert not declared.get("live_form_interaction", False), ("field_fill", provider)
         assert not declared.get("confirmation", False), ("confirmation", provider)
@@ -504,6 +505,12 @@ def test_seven_stage_contract_matrix_accounts_for_every_registered_adapter():
         assert declared.get("mock_fixture_upload", False) is (
             provider in stage_providers["upload"]
         ), ("upload", provider)
+        assert declared.get("mock_fixture_field_fill", False) is (
+            provider in stage_providers["field_fill"]
+        ), ("field_fill", provider)
+        assert declared.get("mock_fixture_confirmation", False) is (
+            provider in stage_providers["confirmation"]
+        ), ("confirmation", provider)
         assert callable(getattr(adapter, "validate_page", None)) is (
             provider in stage_providers["validation"] or provider == "workday"
         ), ("validation", provider)

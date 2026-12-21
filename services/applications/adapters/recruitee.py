@@ -1,21 +1,27 @@
 """Review-first route and form metadata support for Recruitee postings.
 
 This adapter recognizes tenant-hosted public job routes and delegates form
-inspection to the shared value-free analyzer. It does not interact with forms,
-upload documents, or submit applications.
+inspection to the shared value-free analyzer. Field fill and confirmation
+inspection are limited to explicitly owned synthetic fixtures; it cannot
+interact with public forms, upload documents, or submit applications.
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
-from services.applications.form_analysis import count_page_selector
-from workers.operations import (
-    OperationCancelled, OperationControlUnavailable, OperationTimedOut,
+from services.applications.form_analysis import (
+    call_bounded_browser_operation,
+    count_page_selector,
 )
-
+from workers.operations import (
+    OperationCancelled,
+    OperationControlUnavailable,
+    OperationTimedOut,
+)
 
 _TENANT = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z", re.I)
 _JOB_SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,118}[a-z0-9])?\Z", re.I)
@@ -44,11 +50,102 @@ class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
+            "mock_fixture_field_fill": True,
+            "mock_fixture_confirmation": True,
             "mock_fixture_upload": False,
             "document_upload": False,
             "live_form_interaction": False,
             "submission": False,
         }
+
+    @staticmethod
+    def _require_owned_fixture_page(page):
+        """Restrict fixture actions to the exact local Recruitee fixture path."""
+        try:
+            parsed = urlsplit(page.url)
+            host = parsed.hostname
+            loopback = host == "localhost"
+            if host:
+                try:
+                    loopback = loopback or ipaddress.ip_address(host).is_loopback
+                except ValueError:
+                    pass
+        except (AttributeError, ValueError):
+            loopback = False
+            parsed = None
+        if (parsed is None or parsed.scheme != "http" or not loopback
+                or parsed.username is not None or parsed.password is not None
+                or parsed.query or parsed.fragment
+                or not re.fullmatch(r"/ats/native/recruitee/[A-Za-z0-9_-]{1,80}(?:/confirmation)?",
+                                    parsed.path)):
+            raise ValueError("RECRUITEE_OWNED_FIXTURE_REQUIRED")
+
+    def fill_mock_fixture_fields(self, page, analysis, approved_values, *, check=None):
+        """Fill only explicitly supplied standard controls on an owned fixture.
+
+        Public Recruitee pages remain read-only. The caller supplies the exact
+        reviewed values; this method accepts no custom questions, file controls,
+        ambiguous fields, or stale form analysis.
+        """
+        if check is not None:
+            check()
+        self._require_owned_fixture_page(page)
+        current = self.analyze_page(page, check=check)
+        if current != analysis or self.requires_human_review(current):
+            raise ValueError("RECRUITEE_FORM_REQUIRES_HUMAN_REVIEW")
+        fields = current.get("fields")
+        if not isinstance(approved_values, dict) or not approved_values:
+            raise ValueError("RECRUITEE_REVIEWED_VALUES_INVALID")
+        allowed = {}
+        for field in fields:
+            field_id = field.get("id")
+            if (field.get("tag") != "input"
+                    or field.get("input_type") not in {"text", "email", "tel"}
+                    or not isinstance(field_id, str)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", field_id)
+                    or field_id in allowed):
+                raise ValueError("RECRUITEE_REVIEWED_CONTROL_UNSUPPORTED")
+            allowed[field_id] = field
+        if set(approved_values) != set(allowed) or any(
+                not isinstance(value, str) or not value or len(value) > 2000
+                for value in approved_values.values()):
+            raise ValueError("RECRUITEE_REVIEWED_VALUES_INVALID")
+
+        for field_id in sorted(allowed):
+            if check is not None:
+                check()
+            control = page.locator(f'form input[id="{field_id}"]')
+            if count_page_selector(page, f'input[id="{field_id}"]', check=check,
+                                   scope_selector="form") != 1:
+                raise ValueError("RECRUITEE_REVIEW_STALE")
+            value = approved_values[field_id]
+            call_bounded_browser_operation(page, control, "fill", value, check=check)
+            actual = call_bounded_browser_operation(page, control, "input_value", check=check)
+            if actual != value:
+                raise ValueError("RECRUITEE_ANSWER_READBACK_MISMATCH")
+        validation = self.validate_page(page, current, check=check)
+        if validation.get("status") != "PASS":
+            raise ValueError("RECRUITEE_REQUIRED_FIELDS_INVALID")
+        return {"status": "FILLED", "field_count": len(allowed)}
+
+    def detect_mock_fixture_confirmation(self, page, *, check=None):
+        """Read an explicit synthetic receipt marker on an owned fixture page."""
+        if check is not None:
+            check()
+        self._require_owned_fixture_page(page)
+        selector = '[data-recruitee-fixture-confirmation="true"]'
+        matches = count_page_selector(page, selector, check=check)
+        if matches != 1:
+            return {"status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_UNAVAILABLE"}
+        marker = page.locator(selector)
+        visible = call_bounded_browser_operation(page, marker, "is_visible", check=check)
+        reference = call_bounded_browser_operation(
+            page, marker, "get_attribute", "data-confirmation-reference", check=check,
+        )
+        if (visible is not True or not isinstance(reference, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", reference)):
+            return {"status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_INVALID"}
+        return {"status": "CONFIRMED_FIXTURE", "reference": reference}
 
     def analyze_page(self, page, *, check=None) -> dict:
         """Use shared safe extraction and fail closed when challenge widgets exist."""
