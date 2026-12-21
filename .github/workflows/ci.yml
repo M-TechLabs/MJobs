@@ -2,7 +2,7 @@ name: CI - fast
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   merge_group:
   push:
     branches: [main]
@@ -11,7 +11,7 @@ permissions:
   contents: read
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('fast-pr-{0}', github.event.pull_request.number) || format('fast-{0}', github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
 jobs:
   changes:
     name: Scope / heavy jobs needed
@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.scope.outputs.heavy }}
+      audit_go: ${{ steps.scope.outputs.audit_go }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -29,7 +30,7 @@ jobs:
   python:
     name: Python / unit and integrity
     needs: changes
-    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.audit_go == 'true' && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -98,7 +99,7 @@ jobs:
   web:
     name: Web / Vitest and production build
     needs: changes
-    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.audit_go == 'true' && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -177,6 +178,7 @@ jobs:
       RESULTS: ${{ toJSON(needs) }}
       GH_TOKEN: ${{ github.token }}
       GATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      AUDIT_GO: ${{ needs.changes.outputs.audit_go }}
       IS_DRAFT: ${{ github.event.pull_request.draft }}
       HEAVY: ${{ needs.changes.outputs.heavy }}
     steps:
@@ -189,6 +191,8 @@ jobs:
           python - <<'PY'
           import json,os
           from tools.ci.changed_scope import fast_gate_skip_allowed
+          if os.environ['AUDIT_GO'] != 'true':
+              raise SystemExit('Independent exact-head audit GO required before heavy validation')
           results=json.loads(os.environ['RESULTS'])
           if set(results) != {'changes','python','web','repository'}:
               raise SystemExit('Required fast gate inventory mismatch')
@@ -206,5 +210,5 @@ jobs:
         run: python -m tools.ci.changed_scope
       - name: Require sibling hosted gates (integration, Compose, dependencies, secret scan)
         # Pull-request and merge-queue runs only; post-merge main CI and security checks are verified by the deployment gate.
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --heavy "${{ steps.scope.outputs.heavy }}" --timeout-seconds 4200

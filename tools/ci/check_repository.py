@@ -147,9 +147,7 @@ def _unconditional_failure_gate(item: object) -> bool:
 # pull-request/merge-queue scope (tools.ci.changed_scope) skips the heavy job, and a sibling
 # always-run aggregate job reports the stable required check name.
 SCOPE_JOB_CONDITION = "needs.changes.outputs.heavy == 'true'"
-FAST_SCOPE_JOB_CONDITION = ("(github.event_name != 'pull_request' && github.event_name != 'merge_group') || "
-                            "((github.event_name == 'pull_request' && github.event.pull_request.draft == false || "
-                            "github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')")
+FAST_SCOPE_JOB_CONDITION = ("github.event_name != 'pull_request' || (needs.changes.outputs.audit_go == 'true' && needs.changes.outputs.heavy == 'true')")
 HEAVY_SCOPE_JOB_CONDITION = FAST_SCOPE_JOB_CONDITION
 
 
@@ -434,7 +432,7 @@ def check_acceptance_dashboard_gate(root: Path) -> list[str]:
         return ['ci.yml: missing unique progress dashboard freshness command']
     dashboard_step = dashboard_steps[0]
     if dashboard_step.get('if') is not None or ' '.join(str(python_job.get('if', '')).split()) != FAST_SCOPE_JOB_CONDITION:
-        return ['ci.yml: progress dashboard freshness check must run for every non-draft heavy PR and every main/queue run']
+        return ['ci.yml: progress dashboard freshness check must run for every audited heavy PR and every main/queue run']
     if 'changes' not in (python_job.get('needs') if isinstance(python_job.get('needs'), list)
                          else [python_job.get('needs')]):
         return ['ci.yml: Python scope skip requires the exact-head changes job']
@@ -456,7 +454,7 @@ def check_fast_skip_contract(root: Path) -> list[str]:
     for name in ('python', 'web'):
         job = jobs.get(name, {})
         if ' '.join(str(job.get('if', '')).split()) != FAST_SCOPE_JOB_CONDITION:
-            errors.append(f'ci.yml: {name} may skip only draft or docs-only PR work')
+            errors.append(f'ci.yml: {name} may skip only unaudited or docs-only PR work')
         needs = job.get('needs') if isinstance(job.get('needs'), list) else [job.get('needs')]
         if 'changes' not in needs:
             errors.append(f'ci.yml: {name} skip must depend on the exact-head changes job')

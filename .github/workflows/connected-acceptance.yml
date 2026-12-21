@@ -3,7 +3,7 @@ name: Connected acceptance — synthetic
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   merge_group:
   workflow_dispatch:
   schedule:
@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: synthetic-acceptance-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
 
 jobs:
   changes:
@@ -23,19 +23,20 @@ jobs:
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.scope.outputs.heavy }}
+      audit_go: ${{ steps.scope.outputs.audit_go }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
           fetch-depth: 2
-      # Documentation-only pull-request and merge-queue changes skip the heavy jobs through a
+      # Audited documentation-only pull-request changes skip the heavy jobs through a
       # job-level `if`; the required aggregate still reports, so it never stays pending.
       - id: scope
         run: python -m tools.ci.changed_scope
   full-stack:
     name: Disposable Compose / mock end-to-end (run)
     needs: changes
-    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.audit_go == 'true' && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -149,13 +150,13 @@ jobs:
     env:
       HEAVY: ${{ needs.changes.outputs.heavy }}
       RESULT: ${{ needs.full-stack.result }}
-      DRAFT: ${{ github.event.pull_request.draft }}
+      AUDIT_GO: ${{ needs.changes.outputs.audit_go }}
     steps:
       - name: Require the end-to-end run to pass, or be skipped for documentation-only scope
         run: |
-          if [ "$DRAFT" = true ] && [ "$RESULT" = skipped ]; then
-            echo 'Draft PR: Compose acceptance is deferred until ready_for_review.'
-            exit 0
+          if [ "$AUDIT_GO" != true ]; then
+            echo "Independent exact-head audit GO required before heavy validation"
+            exit 1
           fi
           if [ "$HEAVY" = false ] && [ "$RESULT" = skipped ]; then
             echo 'Documentation-only change: Compose end-to-end legitimately skipped.'

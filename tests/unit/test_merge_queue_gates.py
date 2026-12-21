@@ -11,13 +11,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_docs_only_skips_heavy_jobs_only_for_pr_and_queue():
     assert not changed_scope.heavy_required('pull_request', ['docs/A.md', 'README.md'])
-    assert not changed_scope.heavy_required('merge_group', ['docs/x/y.json'])
+    assert changed_scope.heavy_required('merge_group', ['docs/x/y.json'])
     assert changed_scope.heavy_required('push', ['docs/A.md'])
     assert changed_scope.heavy_required('schedule', None)
 
 
 def test_fast_gate_skips_are_limited_to_draft_or_docs_only_python_web_jobs():
-    for draft, heavy, expected in ((True, True, True), (False, False, True),
+    for draft, heavy, expected in ((True, True, False), (False, False, True),
                                    (False, True, False)):
         for job in ('python', 'web'):
             assert changed_scope.fast_gate_skip_allowed(job, draft=draft, heavy=heavy) is expected
@@ -25,18 +25,29 @@ def test_fast_gate_skips_are_limited_to_draft_or_docs_only_python_web_jobs():
             assert not changed_scope.fast_gate_skip_allowed(job, draft=draft, heavy=heavy)
 
 
-def test_heavy_jobs_skip_drafts_and_docs_but_run_for_ready_code_and_code_queue_heads():
-    cases = (
-        ('pull_request', True, True, False),
-        ('pull_request', False, True, True),
-        ('pull_request', False, False, False),
-        ('merge_group', False, True, True),
-        ('merge_group', False, False, False),
-        ('push', False, False, True),
-    )
-    for event, draft, heavy, expected in cases:
-        assert changed_scope.heavy_job_should_run(event, draft=draft, heavy=heavy) is expected
-    assert not changed_scope.heavy_required('merge_group', ['docs/policy.md'])
+def test_audit_gate_matrix():
+    for event in ('pull_request', 'merge_group', 'push', 'schedule', 'workflow_dispatch'):
+        for draft in (True, False):
+            for heavy in (True, False):
+                for go in (True, False):
+                    assert changed_scope.heavy_job_should_run(
+                        event, draft=draft, heavy=heavy, audit_go=go
+                    ) == (event != 'pull_request' or (go and heavy))
+
+
+def test_audit_attestation_requires_exact_full_head_not_comment_or_generic_label():
+    sha = 'a' * 40
+    payload = {'pull_request': {'head': {'sha': sha}, 'labels': []}}
+    pr = payload['pull_request']
+    for label in ('audit-go', 'audit-go:' + 'b' * 40, 'audit-go:' + sha[:8]):
+        pr['labels'] = [{'name': label}]
+        assert not changed_scope.audit_go_present('pull_request', payload)
+    pr['labels'] = [{'name': 'audit-go:' + sha}]
+    assert changed_scope.audit_go_present('pull_request', payload)
+    pr['head']['sha'] = 'b' * 40
+    assert not changed_scope.audit_go_present('pull_request', payload)
+    assert changed_scope.audit_go_present('merge_group', {})
+    assert not changed_scope.audit_go_present('pull_request', {})
 
 
 def test_scope_fails_safe():
@@ -65,8 +76,12 @@ def test_sibling_verdicts():
 
 
 def test_scope_condition_is_only_accepted_on_heavy_jobs():
-    from tools.ci.check_repository import (FAST_SCOPE_JOB_CONDITION, HEAVY_SCOPE_JOB_CONDITION,
-                                           SCOPE_JOB_CONDITION, _enforced_job)
+    from tools.ci.check_repository import (
+        FAST_SCOPE_JOB_CONDITION,
+        HEAVY_SCOPE_JOB_CONDITION,
+        SCOPE_JOB_CONDITION,
+        _enforced_job,
+    )
     job = {'if': SCOPE_JOB_CONDITION, 'needs': 'changes'}
     assert _enforced_job(job, 'shard') and _enforced_job(job, 'full-stack')
     assert not _enforced_job(job, 'python') and not _enforced_job(job)
@@ -203,11 +218,11 @@ def test_cancel_in_progress_is_never_unconditional_for_push_or_queue_runs():
             continue
         cancel = str(concurrency.get('cancel-in-progress', '')).strip()
         if name == 'ci.yml':
-            assert cancel == "${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}"
+            assert cancel == "${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}"
             group = concurrency['group']
             assert "fast-pr-{0}" in group and "fast-{0}" in group
         else:
-            assert cancel in {'false', "${{ github.event_name == 'pull_request' }}"}, (name, cancel)
+            assert cancel in {"${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}", 'false', "${{ github.event_name == 'pull_request' }}"}, (name, cancel)
             if cancel == "${{ github.event_name == 'pull_request' }}":
                 group = str(concurrency.get('group', ''))
                 triggers = doc.get('on', {})
@@ -225,10 +240,10 @@ def test_ci_and_sibling_workflows_rerun_on_ready_for_review():
         assert 'ready_for_review' in docs[name]['on']['pull_request']['types'], name
     ci = docs['ci.yml']
     assert ci['jobs']['required']['if'] == 'always()'
-    assert "github.event.pull_request.draft == false" in ci['jobs']['python']['if']
+    assert "needs.changes.outputs.audit_go == 'true'" in ci['jobs']['python']['if']
     assert "needs.changes.outputs.heavy == 'true'" in ci['jobs']['web']['if']
-    assert 'github.event.pull_request.draft == false' in docs['integration.yml']['jobs']['shard']['if']
-    assert 'github.event.pull_request.draft == false' in docs['connected-acceptance.yml']['jobs']['full-stack']['if']
+    assert "needs.changes.outputs.audit_go == 'true'" in docs['integration.yml']['jobs']['shard']['if']
+    assert "needs.changes.outputs.audit_go == 'true'" in docs['connected-acceptance.yml']['jobs']['full-stack']['if']
     assert 'github.event.pull_request.draft == false' in docs['dependency-review.yml']['jobs']['review']['if']
     assert 'github.event.pull_request.draft == false' in docs['secret-scan.yml']['jobs']['scan']['if']
     integration_required = docs['integration.yml']['jobs']['required']
@@ -236,7 +251,7 @@ def test_ci_and_sibling_workflows_rerun_on_ready_for_review():
                   if step.get('uses', '').startswith(('actions/checkout@', 'actions/download-artifact@'))
                   or step.get('name', '').startswith('Reconcile every exact integration')]
     assert len(post_shard) == 3
-    assert all("env.DRAFT != 'true'" in step.get('if', '') for step in post_shard)
+    assert all("env.AUDIT_GO == 'true'" in step.get('if', '') for step in post_shard)
 
 
 def test_merge_group_uses_separate_non_cancelling_ci_group():
@@ -244,3 +259,56 @@ def test_merge_group_uses_separate_non_cancelling_ci_group():
     assert 'github.event_name == \'pull_request\'' in ci['cancel-in-progress']
     assert "format('fast-{0}', github.ref)" in ci['group']
     assert "format('fast-pr-{0}', github.event.pull_request.number)" in ci['group']
+
+
+def test_audit_gate_workflows_keep_hosted_readonly_and_required_fail_closed():
+    docs = dict(_workflows())
+    for name in ('ci.yml', 'integration.yml', 'connected-acceptance.yml'):
+        doc = docs[name]
+        assert {'labeled', 'unlabeled'} <= set(doc['on']['pull_request']['types'])
+        assert 'pull_request_target' not in doc['on']
+        assert doc['permissions'] == {'contents': 'read'}
+        for job in doc['jobs'].values():
+            assert job['runs-on'] == 'ubuntu-24.04'
+        required = doc['jobs']['required']
+        assert required['if'] == 'always()'
+        script = '\n'.join(step.get('run', '') for step in required['steps'])
+        assert 'Independent exact-head audit GO required' in script
+        assert required['env']['AUDIT_GO'] == '${{ needs.changes.outputs.audit_go }}'
+
+
+def test_required_script_rejects_unaudited_and_skipped_heavy_heads(monkeypatch):
+    import json
+
+    import pytest
+    steps = dict(_workflows())['ci.yml']['jobs']['required']['steps']
+    script = next(step['run'] for step in steps if 'fast_gate_skip_allowed' in step.get('run', ''))
+    script = script.split("python - <<'PY'\n", 1)[1].rsplit('PY', 1)[0]
+    results = {name: {'result': 'success'} for name in ('changes', 'python', 'web', 'repository')}
+    monkeypatch.setenv('RESULTS', json.dumps(results))
+    monkeypatch.setenv('IS_DRAFT', 'true')
+    monkeypatch.setenv('HEAVY', 'true')
+    monkeypatch.setenv('AUDIT_GO', 'false')
+    with pytest.raises(SystemExit, match='audit GO required'):
+        exec(script, {})  # noqa: S102 - execute the checked-in aggregate as the behavioral oracle
+    monkeypatch.setenv('AUDIT_GO', 'true')
+    exec(script, {})  # noqa: S102 - execute the checked-in aggregate as the behavioral oracle
+    results['python']['result'] = 'skipped'
+    monkeypatch.setenv('RESULTS', json.dumps(results))
+    with pytest.raises(SystemExit, match='failed, skipped or cancelled'):
+        exec(script, {})  # noqa: S102 - execute the checked-in aggregate as the behavioral oracle
+
+
+def test_scope_cli_outputs_head_bound_attestation(tmp_path, monkeypatch):
+    import json
+    event = tmp_path / 'event.json'
+    output = tmp_path / 'output'
+    sha = 'a' * 40
+    event.write_text(json.dumps({'pull_request': {'head': {'sha': sha},
+                     'labels': [{'name': 'audit-go:' + sha}]}}))
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'pull_request')
+    monkeypatch.setenv('GITHUB_EVENT_PATH', str(event))
+    monkeypatch.setenv('GITHUB_OUTPUT', str(output))
+    monkeypatch.setattr(changed_scope, 'changed_paths', lambda: ['services/test.py'])
+    assert changed_scope.main() == 0
+    assert output.read_text() == 'audit_go=true\nheavy=true\n'
