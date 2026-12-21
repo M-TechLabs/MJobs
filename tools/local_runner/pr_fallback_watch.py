@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
+from tools.ci.dispatch_admission import validate as validate_dispatch
+
 LABELS = frozenset({"self-hosted", "linux", "x64", "mjobs-local-pr"})
 WORKFLOWS = frozenset({".github/workflows/ci.yml", ".github/workflows/integration.yml"})
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -99,6 +101,13 @@ def target(api, base, repo, run):
         ref = head.get("ref", "")
         source_sha = pr.get("merge_commit_sha", "")
         original_base = prs[0].get("base", {}).get("sha", "")
+        try:
+            validate_dispatch(
+                pr, repository=repo, number=str(prs[0]["number"]),
+                head=sha, base=original_base, run_sha=sha,
+            )
+        except ValueError as exc:
+            raise Refused(str(exc)) from exc
         if not SHA.fullmatch(source_sha) or not SHA.fullmatch(original_base):
             raise Refused("Missing original merge-source identity")
         merge = api("GET", f"{base}/git/commits/{source_sha}")
@@ -226,6 +235,9 @@ def replace(api, repo, run, now, *, apply=False, enabled=False, sleep=time.sleep
                 "force_hosted": "true",
                 "expected_sha": sha,
                 "expected_source_sha": source_sha,
+                "trusted_base_sha": run["pull_requests"][0]["base"]["sha"],
+                "audit_go_head_sha": sha,
+                "pr_number": str(run["pull_requests"][0]["number"]),
             },
         },
     )

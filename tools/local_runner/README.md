@@ -1,8 +1,10 @@
 # Local PR checks and hosted fallback
 
-B3 implements opt-in routing in `ci.yml` and `integration.yml`; job IDs and
+B3 composed with item6 implements opt-in heavy-job routing in `ci.yml` and `integration.yml`; job IDs and
 check names, including `CI / required`, are unchanged. No settings, approvals,
 secrets, pool provisioning, merge actions or external submissions are changed.
+Only CI `python`/`web` and integration `shard` may route local; their job conditions and runner predicates require the direct `audit-go:<head SHA>` GitHub label. Enforcement uses item6 trusted-policy pinned to the PR or merge-group base, with isolated candidate data; protected-main dispatch preflight validates the authoritative PR/base/head/GO before selecting policy.
+
 B1 owns `infra/local-runner/pool/` and ephemeral runner qualification.
 
 ## Guard matrix
@@ -10,7 +12,8 @@ B1 owns `infra/local-runner/pool/` and ephemeral runner qualification.
 | Case | Runner / behavior |
 | --- | --- |
 | Default, either enable variable absent/false | Hosted `ubuntu-latest` |
-| Same-repository non-fork PR, both enable variables true | `self-hosted,linux,x64,mjobs-local-pr` |
+| Same-repository non-fork PR heavy jobs, exact-head GO and qualified pool plus both enable variables true | `self-hosted,linux,x64,mjobs-local-pr` |
+| Scope, policy, required aggregates and sibling gates | Always hosted with trusted base enforcement |
 | `merge_group`, regardless of enable variables or PR origin | Hosted; controller refuses replacement |
 | Fork PR, main push, schedule, normal manual dispatch | Hosted |
 | `force_hosted=true` | Hosted; exact branch and source SHA inputs mandatory |
@@ -18,6 +21,8 @@ B1 owns `infra/local-runner/pool/` and ephemeral runner qualification.
 | Local job already started, assigned, or completed | No automatic replacement |
 | Changed PR head/base/merge source, missing original source metadata | Refuse before cancellation |
 | Cancellation pending, raced runner pickup, ambiguous dispatch | Stop; operator recovery required |
+
+Pool qualification additionally requires `MJOBS_LOCAL_PR_POOL_QUALIFIED=true`; this is an operator attestation after actual qualification, not proof supplied by a label. No variable is set by this change.
 
 Enable variables are `MJOBS_LOCAL_PR_ENABLED` and
 `MJOBS_LOCAL_PR_FALLBACK_ENABLED`; this change does **not** set either. Setting
@@ -31,6 +36,10 @@ Merge groups can include maintainer-enqueued fork PRs, and their event payload
 does not establish the origin of every constituent PR. A same-repository queue
 branch is not a trust boundary: **all merge-group jobs stay hosted**, including
 same-repository-only groups. Their existing triggers and required checks remain.
+
+## Mixed-run refusal: fallback remains disabled
+
+The composed hosted scope/policy/required jobs make the existing whole-run `unstarted()` predicate false, including when heavy jobs queue after scope completes. Automatic fallback is therefore NOT OPERATIONAL in this composition. Keep routing/fallback disabled and qualification unset. Do not ignore hosted jobs or replay a partially executed run. A future heavy-only protocol requires separate review; this composition preserves safe refusal.
 
 ## API contract and source identity
 
@@ -60,7 +69,7 @@ the controller token. Normal check jobs retain their existing read permissions.
    acquired a runner or started and all jobs are cancelled. Recheck source.
 5. `POST /actions/workflows/{workflow}/dispatches` once, with the branch ref,
    `force_hosted=true`, `expected_sha` (branch head), and `expected_source_sha`
-   (original PR merge tree). A dispatch that races branch
+   (original PR merge tree), plus `trusted_base_sha`, `audit_go_head_sha`, and `pr_number`. The controller revalidates these against authoritative PR repository/base/head/GO data before cancellation and again after cancellation. Protected-main dispatch preflight also verifies the original merge source. A dispatch that races branch
    movement fails its first guard before checkout. Checkout binds the original
    source; PRs continue testing the merge tree. Fallback runs all heavy checks
    conservatively and the CI aggregate still requires sibling gates.
@@ -110,3 +119,7 @@ Local tests:
 H:\DEV\MJobs\.venv\Scripts\python.exe -m pytest -q tests/unit/test_local_pr_fallback.py tests/unit/test_public_ci_tools.py tests/unit/test_final_ci_integrity.py
 H:\DEV\MJobs\.venv\Scripts\python.exe -m tools.ci.check_repository
 ```
+
+## Composed evidence boundary
+
+See docs/maintainers/CI_COMPOSITION.md for workflow-definition trust prerequisites. Pinned scripts do not establish a protected workflow definition by themselves; activation remains held pending that platform qualification. Historical full B2 receipts for ff84393fe and 760c5bdb do not certify this composition or live main feb47545a. Full composed PG/Redis and hosted checks are NOT_RUN; fresh exact-head independent review is required. No variables, settings or secrets were changed.

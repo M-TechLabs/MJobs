@@ -249,3 +249,94 @@ python -m tools.verification.catalogue
 python -m tools.verification.agent_skills
 git diff --check
 ```
+
+
+## Heavy PR validation after independent audit GO
+
+The coordinator reserves labels named `audit-go:<40-character lowercase head SHA>`.
+Apply one only after checking an independent non-author DeepSeek Flash High GO
+for that exact current head, including limitations and unresolved review threads.
+The label attests that decision; it is not itself a review, approval, or merge
+permission. PR comments, generic `audit-go` labels, and labels for older heads do
+not enable heavy jobs. Repository collaborators can technically manage labels:
+this is a coordinator-controlled attestation convention, not a new authentication
+boundary or an independently authenticated reviewer identity.
+
+After the hosted budget admits the run, create the exact-head label if absent
+and apply it to the PR using the coordinator's ordinary authenticated GitHub
+client. An Actions job token applying a label does not reliably generate another
+workflow event; do not use that path. `labeled` runs CI, integration and Compose
+without another push. `unlabeled` recomputes the gate when GO is withdrawn. Remove
+the matching label on a superseding HOLD. Pushes invalidate older labels by SHA
+comparison; only synchronize cancels running validation. Avoid unrelated label
+churn during validation, since GitHub concurrency retains only one pending run.
+
+| Context | Python/Web, eight integration shards, Compose | Required result |
+| --- | --- | --- |
+| PR without exact-head GO | Deferred; hosted policy/scope/security checks remain | Blocked promptly, never a passing skipped-heavy aggregate |
+| PR with GO, code changed | Run hosted, including drafts | Pass only after executed gates succeed; drafts still need ready-only siblings |
+| PR with GO, documentation only | Existing docs-only skip | Existing aggregate checks still apply |
+| Merge group, including documentation only | Always full hosted | All heavy and required checks must succeed |
+| Main push, schedule | Existing full hosted behavior | Existing checks apply |
+| Manual dispatch | Explicit current PR/base/head/GO required; full hosted only after admission | Missing or stale identity fails closed |
+
+`CI / required`, `Integration / PostgreSQL and Redis`, and
+`Disposable Compose / mock end-to-end` retain their exact names. No protection,
+secret, write-token, or `pull_request_target` change is needed. Forks remain
+hosted even if a collaborator supplies GO. The label must NEVER authorize local
+runner access: the separate #1906 routing work must retain same-repository,
+non-fork checks and pool qualification, and merge groups must remain hosted.
+This change does not enable that pool or alter its container/proxy controls.
+
+
+Enforcement is evaluated in workflow expressions against event labels and the
+full PR head SHA, never a PR script's claimed audit output. Scope jobs check out
+the candidate into `candidate` only as Git diff data, and the event's pinned base
+SHA into sibling `trusted-policy`. `python -I` executes that base script over the
+candidate diff without importing candidate Python or honoring its PYTHONPATH.
+CI aggregate imports, sibling-check polling, and integration evidence verification
+execute from the base checkout. Integration aggregates additionally check out
+candidate test filenames/timing data, which the trusted reconciler reads without
+importing candidate Python. Hosted skip policy must match the trusted base exactly;
+changes to that policy need separate trusted-policy qualification. Candidate split
+algorithm changes can fail parity against base enforcement and need a separately
+reviewed compatibility plan; no candidate enforcement fallback is permitted.
+Merge-group heavy scope is forced true in the workflow, including when an older
+base policy would have exempted documentation. This relies on protected base
+history and review of workflow changes; it does not make PR-modified workflow
+YAML itself a trusted security boundary or grant labels local-runner authority.
+
+Before composing with #1906, rebase/reconcile its routing changes under the
+integration owner: retain these pinned enforcement checkouts, exact-head label
+expressions, and required names; scope/policy/aggregate stay hosted; only eligible
+same-repository non-fork PR heavy jobs may use the qualified local pool after GO.
+Forks and merge groups must remain hosted. Neither conflicting routing variant
+may merge before the combined exact head is reviewed and tested.
+
+Label removal triggers an aggregate rejection but does not cancel an in-flight
+run. A prior result can remain visible until the withdrawal run completes. The
+coordinator must turn off auto-merge when recording HOLD and withdrawing GO;
+do not rely on label removal alone as instantaneous revocation. No automated
+unarming, label mutation, or new write permission is introduced here.
+
+
+### Dispatch admission and B3 activation hold
+
+Manual dispatch is no longer an implicit GO. The three workflows require
+`trusted_base_sha`, `audit_go_head_sha`, and `pr_number`. A read-only preflight
+executes `dispatch_admission.py` from protected `main` in `dispatch-bootstrap`
+with Python isolated mode. It reads the authoritative PR API and requires an
+open same-repository non-fork PR, base branch main, exact current base SHA,
+exact head equal to the workflow dispatch SHA, and the exact-head audit label.
+Only validated outputs select `trusted-policy` at the original PR base SHA.
+`main` supplies bootstrap code only; it is not substituted as the policy base.
+The bootstrap must first exist on protected main; until then dispatch fails
+closed. No new secret or write permission is used (scope gets pull-requests read).
+
+This admits hosted manual validation of that PR head. It does not authorize
+B3 cancellation or replay of an earlier merge source. B3 must separately bind
+original run/workflow/source/merge identities and the same base/GO inputs before
+any cancellation, then revalidate them in its composed dispatch path. Current
+local routing/fallback must stay disabled until that composition is reviewed.
+See [CI composition contract](maintainers/CI_COMPOSITION.md) for the whole-run
+safe-refusal constraint, required negative controls and activation conditions.

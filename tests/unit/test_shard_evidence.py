@@ -217,10 +217,10 @@ def test_ci_matrix_preserves_documented_cap_and_required_gate():
     assert jobs["required"]["name"] == "Integration / PostgreSQL and Redis"
     assert jobs["required"]["needs"] == ["changes", "shard"]
     assert jobs["shard"]["if"] == HEAVY_SCOPE_JOB_CONDITION
-    assert heavy_job_should_run("pull_request", draft=False, heavy=True)
+    assert heavy_job_should_run("pull_request", draft=False, heavy=True, audit_go=True)
     assert not heavy_job_should_run("pull_request", draft=False, heavy=False)
-    assert heavy_job_should_run("merge_group", draft=False, heavy=True)
-    assert not heavy_job_should_run("merge_group", draft=False, heavy=False)
+    assert heavy_job_should_run("merge_group", draft=False, heavy=True, audit_go=True)
+    assert heavy_job_should_run("merge_group", draft=False, heavy=False)
     assert "tools.ci.shard_evidence" in jobs["required"]["steps"][-1]["run"]
     browser = yaml.load((ROOT/".github/workflows/browser-regression.yml").read_text(), Loader=yaml.BaseLoader)
     assert browser["jobs"]["reconcile"]["needs"] == "browser"

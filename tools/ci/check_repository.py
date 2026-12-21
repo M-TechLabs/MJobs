@@ -1,13 +1,15 @@
 """Read-only public workflow and curated-documentation checks."""
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
 import shlex
 import subprocess
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,7 +33,7 @@ LOCAL_RUNNER_WORKFLOW_HASHES = {
 }
 
 # B3 routing is intentionally separate from B1's reviewed pool workflow pins.
-LOCAL_PR_ROUTE = "${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && '[\"self-hosted\",\"linux\",\"x64\",\"mjobs-local-pr\"]' || '[\"ubuntu-latest\"]') }}"
+LOCAL_PR_ROUTE = '${{ fromJSON(vars.MJOBS_LOCAL_PR_POOL_QUALIFIED == \'true\' && vars.MJOBS_LOCAL_PR_ENABLED == \'true\' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == \'true\' && inputs.force_hosted != true && (github.event_name == \'pull_request\' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && contains(github.event.pull_request.labels.*.name, format(\'audit-go:{0}\', github.event.pull_request.head.sha))) && \'["self-hosted","linux","x64","mjobs-local-pr"]\' || \'["ubuntu-24.04"]\') }}'
 LOCAL_PR_CHECKOUT = '${{ inputs.expected_source_sha || github.sha }}'
 LOCAL_PR_GUARD = '''if [ "$FORCE_HOSTED" = true ]; then
   [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
@@ -62,9 +64,10 @@ def check_local_pr_job(file_name: str, job: dict, doc: dict) -> list[str]:
             or 'if' in guard or guard.get('continue-on-error') not in (None, 'false')):
         errors.append(f'{file_name}: local PR fallback requires unconditional first SHA guard')
     for step in steps:
-        if str(step.get('uses', '')).startswith('actions/checkout@'):
-            if step.get('with', {}).get('ref') != LOCAL_PR_CHECKOUT:
-                errors.append(f'{file_name}: local PR checkout must bind exact tested head')
+        if (str(step.get('uses', '')).startswith('actions/checkout@')
+                and step.get('with', {}).get('path') not in {'trusted-policy', 'dispatch-bootstrap'}
+                and step.get('with', {}).get('ref') != LOCAL_PR_CHECKOUT):
+            errors.append(f'{file_name}: local PR checkout must bind exact tested head')
     if re.search(r'\bsecrets\.', json.dumps(job)):
         errors.append(f'{file_name}: local PR jobs cannot add repository secrets')
     return errors
@@ -78,7 +81,7 @@ def check_markdown(root: Path, paths: list[str]) -> list[str]:
         if not path.is_file():
             errors.append(f'Missing documented entry point: {name}')
             continue
-        text = re.sub(r'```.*?```', '', path.read_text('utf-8'), flags=re.S)
+        text = re.sub(r'```.*?```', '', path.read_text('utf-8'), flags=re.DOTALL)
         for value in LINK.findall(text):
             value = value.split(' "', 1)[0].strip('<> ')
             parts = urlsplit(value)
@@ -149,8 +152,8 @@ def check_workflows(root: Path) -> list[str]:
             errors.append(f'{path.name}: default token permissions must be contents: read')
         for name, job in doc.get('jobs', {}).items():
             runner = job.get('runs-on')
-            local_pr = path.name in {'ci.yml', 'integration.yml'} and runner == LOCAL_PR_ROUTE
-            if local_pr:
+            local_pr = ((path.name == 'ci.yml' and name in {'python', 'web'}) or (path.name == 'integration.yml' and name == 'shard')) and runner == LOCAL_PR_ROUTE
+            if path.name in {'ci.yml', 'integration.yml'}:
                 errors.extend(check_local_pr_job(path.name, job, doc))
             if not exact_local_runner and not local_pr and (not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
@@ -184,9 +187,9 @@ def check_workflows(root: Path) -> list[str]:
                         errors.append(f'{path.name}/{name}: privileged review must not consume PR artifacts')
                     if action and action.startswith('actions/checkout@') and step.get('with', {}).get('ref') != 'main':
                         errors.append(f'{path.name}/{name}: workflow_run checkout must explicitly use trusted main')
-                if action and action.startswith('actions/checkout@'):
-                    if step.get('with', {}).get('persist-credentials') != 'false':
-                        errors.append(f'{path.name}/{name}: checkout must not persist credentials')
+                if (action and action.startswith('actions/checkout@')
+                        and step.get('with', {}).get('persist-credentials') != 'false'):
+                    errors.append(f'{path.name}/{name}: checkout must not persist credentials')
     return errors
 
 
@@ -199,9 +202,7 @@ def _unconditional_failure_gate(item: object) -> bool:
 # pull-request/merge-queue scope (tools.ci.changed_scope) skips the heavy job, and a sibling
 # always-run aggregate job reports the stable required check name.
 SCOPE_JOB_CONDITION = "needs.changes.outputs.heavy == 'true'"
-FAST_SCOPE_JOB_CONDITION = ("(github.event_name != 'pull_request' && github.event_name != 'merge_group') || "
-                            "((github.event_name == 'pull_request' && github.event.pull_request.draft == false || "
-                            "github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')")
+FAST_SCOPE_JOB_CONDITION = "(((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true')) && needs.changes.outputs.heavy == 'true'"
 HEAVY_SCOPE_JOB_CONDITION = FAST_SCOPE_JOB_CONDITION
 
 
@@ -352,9 +353,7 @@ def _boundary_arguments_allowed(marker: str, arguments: tuple[str, ...]) -> bool
                 return False
             index += 2
         elif any(token.startswith(option) and len(token) > len(option)
-                 for option in assignment_options):
-            index += 1
-        elif allow_positionals and not token.startswith('-'):
+                 for option in assignment_options) or allow_positionals and not token.startswith('-'):
             index += 1
         else:
             return False
@@ -486,7 +485,7 @@ def check_acceptance_dashboard_gate(root: Path) -> list[str]:
         return ['ci.yml: missing unique progress dashboard freshness command']
     dashboard_step = dashboard_steps[0]
     if dashboard_step.get('if') is not None or ' '.join(str(python_job.get('if', '')).split()) != FAST_SCOPE_JOB_CONDITION:
-        return ['ci.yml: progress dashboard freshness check must run for every non-draft heavy PR and every main/queue run']
+        return ['ci.yml: progress dashboard freshness check must run for every audited heavy PR and every main/queue run']
     if 'changes' not in (python_job.get('needs') if isinstance(python_job.get('needs'), list)
                          else [python_job.get('needs')]):
         return ['ci.yml: Python scope skip requires the exact-head changes job']
@@ -508,7 +507,7 @@ def check_fast_skip_contract(root: Path) -> list[str]:
     for name in ('python', 'web'):
         job = jobs.get(name, {})
         if ' '.join(str(job.get('if', '')).split()) != FAST_SCOPE_JOB_CONDITION:
-            errors.append(f'ci.yml: {name} may skip only draft or docs-only PR work')
+            errors.append(f'ci.yml: {name} may skip only unaudited or docs-only PR work')
         needs = job.get('needs') if isinstance(job.get('needs'), list) else [job.get('needs')]
         if 'changes' not in needs:
             errors.append(f'ci.yml: {name} skip must depend on the exact-head changes job')
@@ -533,6 +532,53 @@ def check_fast_skip_contract(root: Path) -> list[str]:
     return errors
 
 
+AUDIT_GO_EXPRESSION = "${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true') }}"
+SCOPE_AUDIT_GO_EXPRESSION = "${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.audit_go == 'true') }}"
+TRUSTED_POLICY_REF = "${{ github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.trusted_base_sha || github.event_name != 'workflow_dispatch' && (github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha) }}"
+REQUIRED_POLICY_REF = "${{ github.event_name == 'workflow_dispatch' && needs.changes.outputs.trusted_base_sha || github.event_name != 'workflow_dispatch' && (github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha) }}"
+
+
+def check_trusted_enforcement(root: Path) -> list[str]:
+    """Enforcement uses pinned base bytes; candidate files are diff inputs only."""
+    errors = []
+    for name in ('ci.yml', 'integration.yml', 'connected-acceptance.yml'):
+        doc = yaml.load((root / '.github/workflows' / name).read_text('utf-8'), Loader=yaml.BaseLoader)
+        jobs = doc['jobs']
+        changes = jobs['changes']
+        outputs = changes.get('outputs', {})
+        if outputs.get('audit_go') != SCOPE_AUDIT_GO_EXPRESSION:
+            errors.append(f'{name}: audit GO must come from the exact-head event expression')
+        if outputs.get('heavy') != "${{ github.event_name == 'merge_group' && 'true' || steps.scope.outputs.heavy }}":
+            errors.append(f'{name}: merge groups must always require heavy work')
+        steps = changes['steps']
+        trusted = [step for step in steps if step.get('with', {}).get('path') == 'trusted-policy']
+        expected = {'persist-credentials': 'false', 'ref': TRUSTED_POLICY_REF, 'path': 'trusted-policy'}
+        if len(trusted) != 1 or trusted[0].get('with') != expected:
+            errors.append(f'{name}: scope must checkout pinned trusted base policy')
+        runs = [step for step in steps if 'run' in step and step.get('id') != 'dispatch' and step.get('run', '').strip() != LOCAL_PR_GUARD]
+        if len(runs) != 1 or runs[0].get('working-directory') != 'candidate' or runs[0]['run'] != 'python -I ../trusted-policy/tools/ci/changed_scope.py':
+            errors.append(f'{name}: scope must execute isolated trusted script over candidate diff')
+        bootstrap = [step for step in steps if step.get('with', {}).get('path') == 'dispatch-bootstrap']
+        guard = [step for step in steps if step.get('id') == 'dispatch']
+        if (len(bootstrap) != 1 or bootstrap[0].get('with') !=
+                {'persist-credentials': 'false', 'ref': 'main', 'path': 'dispatch-bootstrap'}
+                or len(guard) != 1 or guard[0].get('run') != 'python -I dispatch-bootstrap/tools/ci/dispatch_admission.py'
+                or guard[0].get('if') != "github.event_name == 'workflow_dispatch'"):
+            errors.append(f'{name}: dispatch admission must execute protected main bootstrap')
+        expected = {**expected, 'ref': REQUIRED_POLICY_REF}
+        required = jobs['required']
+        if required.get('env', {}).get('AUDIT_GO') != AUDIT_GO_EXPRESSION:
+            errors.append(f'{name}: aggregate audit GO must not depend on candidate outputs')
+        for step in required['steps']:
+            if (str(step.get('uses', '')).startswith('actions/checkout@') and step.get('with') != expected
+                    and not (name == 'integration.yml' and step.get('with') ==
+                             {'persist-credentials': 'false', 'path': 'candidate', 'ref': LOCAL_PR_CHECKOUT})):
+                errors.append(f'{name}: aggregate must checkout only pinned trusted policy')
+            if 'tools.ci.' in step.get('run', '') and step.get('working-directory') != 'trusted-policy':
+                errors.append(f'{name}: aggregate enforcement must execute in trusted-policy')
+    return errors
+
+
 def check_private_paths(root: Path) -> list[str]:
     result = subprocess.run(['git', '-C', str(root), 'ls-files', '-z'], capture_output=True, check=True)
     errors = []
@@ -553,7 +599,7 @@ def main() -> int:
     ownership_current, ownership_message = check_index(root)
     errors = (check_markdown(root, DOCS) + check_workflows(root)
               + check_required_ci(root) + check_acceptance_dashboard_gate(root)
-              + check_fast_skip_contract(root)
+              + check_fast_skip_contract(root) + check_trusted_enforcement(root)
               + check_private_paths(root)
               + ([] if ownership_current else [ownership_message]))
     for error in errors:

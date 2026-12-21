@@ -1,5 +1,34 @@
 # B3 local PR checks - audit correction; fresh head review pending
 
+## Local item6 composition, 2026-12-21
+
+Branch `MulattoTech/b3-item6-composition` preserves B3 `4aa4c7f9f` and merges
+approved item6 `29e8a58a783dc5b4e533739e0b588a4b204bbc5b` without changing either
+parent branch or any remote. Only CI python/web and integration shard have the
+local predicate, requiring exact-head GO, both enable flags and explicit pool
+qualification. All enforcement/light/required jobs stay hosted with item6's
+trusted base policy; all merge groups are full-heavy hosted. Candidate checkouts
+are explicitly bound to the run/source SHA. Forced dispatch retains the original
+source and additionally binds authoritative PR number/base/head/GO, before and
+after cancellation and again in protected-main preflight.
+
+The mixed hosted/light and queued-local-heavy regression uses both composed
+workflow inventories and proves refusal without API writes. No whole-run guard
+was relaxed, so fallback remains nonoperational for these mixed runs. All local
+enable/qualification variables remain unset; activation is held. The platform
+workflow-definition trust prerequisite in CI_COMPOSITION.md remains unresolved
+until separately qualified; pinned scripts alone do not establish that boundary.
+
+Combined focused validation: 200 tests and 76 subtests pass; policy, catalogue,
+progress/dashboard, Actionlint (ShellCheck disabled), scoped Ruff including the
+whole checker, diff and secret scan pass. These are new composition checks,
+not a reuse of the historical full B2 receipts below. Full composed PG/Redis,
+live runner measurements and hosted combined-base checks are NOT_RUN or
+NOT_MEASURED; no heavy slot was requested or used. Fresh exact-head independent
+review remains required. Live main feb47545a includes #1859 changes outside this
+item6/bf2ed4f93-based composition; see CI_COMPOSITION.md for the base gap and
+seven-job pre-GO estimate, which excludes other sibling workflows.
+
 ## Complete correction gate PASS, 2026-12-21 23:01Z
 
 The coordinator subsequently required one complete B2 gate on the executable

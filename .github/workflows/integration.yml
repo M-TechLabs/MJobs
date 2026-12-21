@@ -3,7 +3,7 @@ run-name: local-pr-source:${{ inputs.expected_source_sha || github.sha }}
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   merge_group:
   schedule:
     - cron: '17 3 * * *'
@@ -21,6 +21,18 @@ on:
         description: Required immutable branch head for force_hosted
         type: string
         default: ''
+      trusted_base_sha:
+        description: Exact authoritative PR base SHA (required for dispatch admission)
+        type: string
+        required: true
+      audit_go_head_sha:
+        description: Exact PR head with coordinator audit GO (must equal dispatch SHA)
+        type: string
+        required: true
+      pr_number:
+        description: Same-repository PR whose current head/base/GO must match
+        type: string
+        required: true
       shards:
         description: Full-suite shard count for manual benchmarking only
         type: choice
@@ -33,15 +45,21 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && inputs.force_hosted == true && format('integration-fallback-{0}', inputs.expected_sha) || format('integration-{0}', github.event.pull_request.number || github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.force_hosted == true && format('integration-fallback-{0}', inputs.expected_sha) || (format('integration-{0}', github.event.pull_request.number || github.ref)) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
 jobs:
   changes:
     name: Scope / heavy jobs needed
-    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      heavy: ${{ steps.scope.outputs.heavy }}
+      trusted_base_sha: ${{ steps.dispatch.outputs.trusted_base_sha }}
+      dispatch_go: ${{ steps.dispatch.outputs.audit_go }}
+      heavy: ${{ github.event_name == 'merge_group' && 'true' || steps.scope.outputs.heavy }}
+      audit_go: ${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.audit_go == 'true') }}
     steps:
       - name: Guard fallback identity before executing source
         env:
@@ -56,20 +74,45 @@ jobs:
           elif [ -n "$EXPECTED_SHA$EXPECTED_SOURCE_SHA" ]; then
             exit 1
           fi
+      - name: Checkout protected dispatch bootstrap
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: main
+          path: dispatch-bootstrap
+      - name: Validate authoritative dispatch identity and GO
+        id: dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH_BASE_SHA: ${{ inputs.trusted_base_sha }}
+          DISPATCH_GO_HEAD: ${{ inputs.audit_go_head_sha }}
+          DISPATCH_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          DISPATCH_PR_NUMBER: ${{ inputs.pr_number }}
+        run: python -I dispatch-bootstrap/tools/ci/dispatch_admission.py
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
           ref: ${{ inputs.expected_source_sha || github.sha }}
           fetch-depth: 2
-      # Documentation-only pull-request and merge-queue changes skip the heavy jobs through a
+          path: candidate
+      - name: Checkout trusted enforcement policy
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.trusted_base_sha || github.event_name != 'workflow_dispatch' && (github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha) }}
+          path: trusted-policy
+      # Audited documentation-only pull-request changes skip the heavy jobs through a
       # job-level `if`; the required aggregate still reports, so it never stays pending.
       - id: scope
-        run: python -m tools.ci.changed_scope
+        working-directory: candidate
+        run: python -I ../trusted-policy/tools/ci/changed_scope.py
   shard:
     name: Integration / shard ${{ matrix.shard }}
     needs: changes
-    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
-    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
+    if: (((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true')) && needs.changes.outputs.heavy == 'true'
+    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_POOL_QUALIFIED == 'true' && vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -186,14 +229,14 @@ jobs:
     name: Integration / PostgreSQL and Redis
     needs: [changes, shard]
     if: always()
-    runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       RESULT: ${{ needs.shard.result }}
       HEAVY: ${{ needs.changes.outputs.heavy }}
       SHARD_COUNT: ${{ inputs.shards || '8' }}
       POSTGRES_TEMPLATE: ${{ inputs.postgres_template && '1' || '0' }}
-      DRAFT: ${{ github.event.pull_request.draft }}
+      AUDIT_GO: ${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true') }}
     steps:
       - name: Guard fallback identity before executing source
         env:
@@ -210,9 +253,9 @@ jobs:
           fi
       - name: Require all integration shards to have passed
         run: |
-          if [ "$DRAFT" = true ] && [ "$RESULT" = skipped ]; then
-            echo 'Draft PR: integration shards are deferred until ready_for_review.'
-            exit 0
+          if [ "$AUDIT_GO" != true ]; then
+            echo "Independent exact-head audit GO required before heavy validation"
+            exit 1
           fi
           if [ "$HEAVY" = false ] && [ "$RESULT" = skipped ]; then
             echo 'Documentation-only change: integration shards legitimately skipped.'
@@ -223,19 +266,38 @@ jobs:
             exit 1
           fi
           echo 'Every integration shard passed with isolated PostgreSQL and Redis.'
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        if: env.HEAVY == 'true' && env.DRAFT != 'true'
+      - name: Checkout trusted enforcement policy
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'workflow_dispatch' && needs.changes.outputs.trusted_base_sha || github.event_name != 'workflow_dispatch' && (github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha) }}
+          path: trusted-policy
+      - name: Checkout candidate inventory as data only
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: env.HEAVY == 'true' && env.AUDIT_GO == 'true'
         with:
           persist-credentials: false
           ref: ${{ inputs.expected_source_sha || github.sha }}
+          path: candidate
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: env.HEAVY == 'true' && env.DRAFT != 'true'
+        if: env.HEAVY == 'true' && env.AUDIT_GO == 'true'
         with:
           pattern: integration-results-*
           path: outputs/ci/matrix
       - name: Reconcile every exact integration test identity and requested template proof
-        if: env.HEAVY == 'true' && env.DRAFT != 'true'
+        working-directory: trusted-policy
+        if: env.HEAVY == 'true' && env.AUDIT_GO == 'true'
         run: |
-          proof=()
-          if [ "$POSTGRES_TEMPLATE" = 1 ]; then proof+=(--postgres-template); fi
-          python -m tools.ci.shard_evidence --suite integration --count "$SHARD_COUNT" --directory outputs/ci/matrix --hosted "${proof[@]}"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from tools.ci.shard_evidence import reconcile
+          candidate = Path('../candidate')
+          policy = Path('tools/ci/hosted_skip_contract.json')
+          if policy.read_bytes() != (candidate / policy).read_bytes():
+              raise SystemExit('Hosted skip policy changes require separate trusted-policy qualification')
+          total = reconcile(Path('../outputs/ci/matrix'), 'integration', int(os.environ['SHARD_COUNT']),
+                            postgres_template=os.environ['POSTGRES_TEMPLATE'] == '1',
+                            hosted=True, root=candidate)
+          print(f'Verified {total} exact test identities using trusted policy and candidate inventory')
+          PY

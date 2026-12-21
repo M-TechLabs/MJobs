@@ -163,7 +163,15 @@ def test_all_hosted_workflows_enforce_skip_contract():
         jobs=yaml.load((ROOT/".github/workflows"/workflow).read_text(encoding="utf-8"),Loader=yaml.BaseLoader)["jobs"]
         for command in commands:
             matching=[step["run"] for job in jobs.values() for step in job.get("steps",[]) if command in step.get("run","")]
-            assert len(matching)==1 and "--hosted" in matching[0]
+            assert len(matching) == 1
+            if workflow == "integration.yml" and command == "tools.ci.shard_evidence":
+                assert "hosted=True, root=candidate" in matching[0]
+                step = next(step for step in jobs["required"]["steps"]
+                            if command in step.get("run", ""))
+                assert step["working-directory"] == "trusted-policy"
+                assert "hosted_skip_contract.json" in matching[0]
+            else:
+                assert "--hosted" in matching[0]
 
 
 def test_cancel_sensitive_pr_workflows_rerun_when_draft_becomes_ready():

@@ -27,6 +27,8 @@ RUN = {
     "pull_requests": [{"number": 42, "base": {"sha": "b" * 40}}],
 }
 PR = {
+    "number": 42,
+    "labels": [{"name": "audit-go:" + SHA}],
     "merge_commit_sha": "c" * 40,
     "state": "open",
     "draft": False,
@@ -35,7 +37,7 @@ PR = {
         "ref": "feature/test",
         "sha": SHA,
     },
-    "base": {"ref": "main", "repo": {"full_name": REPO}},
+    "base": {"sha": "b" * 40, "ref": "main", "repo": {"full_name": REPO, "fork": False}},
 }
 JOB = {
     "id": 9,
@@ -114,6 +116,44 @@ def writes(api):
     return [call for call in api.calls if call[0] == "POST"]
 
 
+@pytest.mark.parametrize("scope_status", ["queued", "completed"])
+@pytest.mark.parametrize("workflow", ["ci.yml", "integration.yml"])
+def test_composed_mixed_run_refuses_without_writes(scope_status, workflow):
+    api = Fake()
+    root = Path(__file__).resolve().parents[2]
+    doc = yaml.load((root / ".github/workflows" / workflow).read_text(), Loader=yaml.BaseLoader)
+    light = [job for key, job in doc["jobs"].items() if key in {"changes", "repository", "required"}]
+    assert all(job["runs-on"] == "ubuntu-24.04" for job in light)
+    api.jobs = [dict(JOB, id=i, name=job["name"], labels=[job["runs-on"]], status=scope_status)
+                for i, job in enumerate(light, 1)] + [deepcopy(JOB)]
+    with pytest.raises(Refused, match="non-local"):
+        execute(api, apply=True, enabled=True)
+    assert not writes(api)
+
+
+@pytest.mark.parametrize("mutation", ["base", "number", "go", "base_fork"])
+@pytest.mark.parametrize("after_cancel", [False, True])
+def test_dispatch_binding_is_rechecked_before_and_after_cancel(mutation, after_cancel):
+    api = Fake()
+
+    def call(method, path, body=None):
+        if path == BASE + "/pulls/42" and (not after_cancel or api.cancelled):
+            if mutation == "base":
+                api.pr["base"]["sha"] = "d" * 40
+            elif mutation == "number":
+                api.pr["number"] = 43
+            elif mutation == "go":
+                api.pr["labels"] = [{"name": "audit-go:" + "d" * 40}]
+            else:
+                api.pr["base"]["repo"]["fork"] = True
+        return api(method, path, body)
+
+    with pytest.raises(Refused):
+        execute(call, apply=True, enabled=True)
+    assert len(writes(api)) == int(after_cancel)
+    assert not any(path.endswith("/dispatches") for _, path, _ in writes(api))
+
+
 def test_exact_api_order_and_payload():
     api = Fake()
     assert execute(api, apply=True, enabled=True)["result"] == "DISPATCHED"
@@ -128,6 +168,9 @@ def test_exact_api_order_and_payload():
                     "force_hosted": "true",
                     "expected_sha": SHA,
                     "expected_source_sha": "c" * 40,
+                    "trusted_base_sha": "b" * 40,
+                    "audit_go_head_sha": SHA,
+                    "pr_number": "42",
                 },
             },
         ),
@@ -190,7 +233,7 @@ def test_refuses_unsafe_candidates(mutation):
     if mutation == "runner_assigned":
         api.jobs[0]["runner_id"] = 99
     if mutation == "wrong_label":
-        api.jobs[0]["labels"] = ["ubuntu-latest"]
+        api.jobs[0]["labels"] = ["ubuntu-24.04"]
     if mutation == "duplicate":
         api.duplicates = [{"id": 456}]
     if mutation == "rerun":
@@ -261,7 +304,10 @@ def test_every_job_requires_nonfork_pr_before_local_routing(workflow):
         (root / ".github/workflows" / workflow).read_text(), Loader=yaml.BaseLoader
     )
     assert "merge_group" in doc["on"]  # Queue checks still run, on hosted runners.
-    for job in doc["jobs"].values():
+    for job_id, job in doc["jobs"].items():
+        if job_id not in ({"python", "web"} if workflow == "ci.yml" else {"shard"}):
+            assert job["runs-on"] == "ubuntu-24.04"
+            continue
         route = job["runs-on"]
         predicate, runners = route.split(' && \'["self-hosted"', 1)
         assert "merge_group" not in predicate
@@ -274,8 +320,12 @@ def test_every_job_requires_nonfork_pr_before_local_routing(workflow):
         assert "github.event.pull_request.head.repo.fork == false" in predicate
         assert "inputs.force_hosted != true" in predicate
         assert "vars.MJOBS_LOCAL_PR_ENABLED == 'true'" in predicate
+        assert "vars.MJOBS_LOCAL_PR_POOL_QUALIFIED == 'true'" in predicate
+        exact_go = "contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))"
+        assert exact_go in predicate
+        assert exact_go in job["if"]
         assert "vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true'" in predicate
-        assert "|| '[\"ubuntu-latest\"]'" in runners
+        assert "|| '[\"ubuntu-24.04\"]'" in runners
 
 
 @pytest.mark.parametrize("workflow", ["ci.yml", "integration.yml"])
@@ -342,7 +392,7 @@ def test_policy_rejects_weakened_routing(tmp_path, mutation):
         source = source.replace("checks: read", "checks: write")
     if mutation == "ready_cancel":
         source = source.replace(
-            "cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}",
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}",
             "cancel-in-progress: true",
         )
     directory = tmp_path / ".github/workflows"
