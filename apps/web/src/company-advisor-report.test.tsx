@@ -335,4 +335,25 @@ describe('Company advisor report in Company Sources', () => {
     expect(container.textContent).toContain('Existing manual note.');
     expect(container.textContent).toContain('Generated company summary remains visible.');
   });
+
+  it('renders advisor rows inside a RecordTable and places raw evidence basis codes behind disclosure', async () => {
+    apiMock.mockImplementation(async (path: string) => {
+      const url = apiPath(path);
+      return reportFor(
+        url.searchParams.get('start_date')!,
+        url.searchParams.get('end_date')!,
+        [phoneScreenCompany],
+      );
+    });
+    await act(async () => root.render(<CompanyAdvisorReport profileId="profile-1"/>));
+    await flush();
+    expect(getByRole(container, 'table', {name: 'Company advisor report summary'})).toBeTruthy();
+    const details = container.querySelector('details.company-advisor-basis') as HTMLDetailsElement | null;
+    expect(details).toBeTruthy();
+    expect(details!.open).toBe(false);
+    expect(details!.textContent).toContain('PERSISTED_APPLICATION_RECORDS');
+    expect(details!.textContent).toContain('USER_REPORTED_APPLICATION_PIPELINE_STATUS');
+    expect(container.querySelector('.company-advisor-window')?.textContent)
+      .toContain('persisted application records');
+  });
 });

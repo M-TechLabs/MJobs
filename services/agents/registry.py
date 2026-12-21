@@ -38,12 +38,13 @@ class AgentToolError(ValueError):
 class PageBudget:
     """Thread-safe host-owned permits for page fetches within one run."""
 
-    def __init__(self, maximum: int):
+    def __init__(self, maximum: int, *, on_consume=None):
         if type(maximum) is not int or maximum < 1:
             raise ValueError("Page budget must be a positive integer")
         self.maximum = maximum
         self._consumed = 0
         self._lock = Lock()
+        self._on_consume = on_consume
 
     @property
     def consumed(self) -> int:
@@ -55,7 +56,10 @@ class PageBudget:
             if self._consumed >= self.maximum:
                 raise AgentToolError("PAGE_BUDGET_EXHAUSTED")
             self._consumed += 1
-            return self._consumed
+            consumed = self._consumed
+        if self._on_consume is not None:
+            self._on_consume(consumed)
+        return consumed
 
 
 @dataclass(frozen=True)
