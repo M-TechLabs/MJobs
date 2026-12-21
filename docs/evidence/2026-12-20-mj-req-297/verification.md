@@ -2,13 +2,18 @@
 
 ## Local implementation
 
-The agent registry now classifies every `ToolCapability` exactly once as an
-allowed read scope, an allowed side-effect scope, or prohibited. Only
-`LOCAL_JOB_TRACKING_WRITE` and `MOCK_FIXTURE_ACTION` can authorize a registered
-side effect; `APPLICATION_READ`, unclassified declarations, and all prohibited
-capabilities fail registration before schema exposure. A new enum value without
-an explicit policy classification fails closed at import time. Allowed local
-writes still require the deterministic policy and human review gates.
+The agent registry applies a host-declared registration policy: every
+`ToolCapability` is classified exactly once as an allowed read scope, an
+allowed side-effect scope, or prohibited. Only `LOCAL_JOB_TRACKING_WRITE` and
+`MOCK_FIXTURE_ACTION` can be declared for registered side effects;
+`APPLICATION_READ`, unclassified declarations, and prohibited declarations fail
+registration before schema exposure. A new enum value without an explicit
+policy classification fails closed at import time. Allowed local writes still
+require the deterministic policy and human review gates.
+
+This is a registration policy over host-authored declarations, not a sandbox
+that verifies arbitrary handler behavior. The implementation and its tests do
+not claim to control manual operations outside the registered tool boundary.
 
 Tests cover the complete enum partition, each allowed side-effect scope, a
 side-effect tool declaring only `APPLICATION_READ`, prohibited renamed tools,
@@ -16,10 +21,12 @@ rejected schema exposure, and existing deterministic refusal boundaries.
 
 ## Exact source and validation
 
-The validated source commit is `8ef4fa9c1e0a6a0fb70ed5986f15dbc77c334a27`. This branch includes the latest
-`origin/main` commit `e39331a111b43dd5dcf5d53ba44c9c5d1a62364e`; GitHub still reports PR #1833 base ref
-`290a762863717e2f4707d427ce052d8245cb7648`. Commands below ran from the
-assigned worktree with the pinned Windows project interpreter.
+The capability implementation commit is `8ef4fa9c1e0a6a0fb70ed5986f15dbc77c334a27`. The exact PR candidate
+on which the listed test commands were executed was `2c80075b47c5462e80c6102a76ace5dec2654998`; it includes
+latest `origin/main` `e39331a111b43dd5dcf5d53ba44c9c5d1a62364e`. GitHub now reports PR #1833 base ref
+`e39331a111b43dd5dcf5d53ba44c9c5d1a62364e`. This verification-record-only follow-up does not change executable
+or test files. Commands ran from the assigned worktree with the pinned Windows
+project interpreter.
 
 Five-file targeted suite:
 
@@ -53,9 +60,9 @@ review remain separate pending gates.
 
 ## Runtime observation
 
-Live runtime refusal and audit observation: **NOT_RUN**. This is not a 1.0
-blocker under the current DoD. No live employer, real application submission,
-host mutation, hosted agent, or deployed runtime was used.
+Live runtime refusal and audit observation: **NOT_RUN**. This observation is not evidence for the local registration-policy result.
+No live employer, real application submission, host mutation, hosted agent, or
+deployed runtime was used.
 
 Manual operations outside the registered MJobs agent-tool boundary cannot be
 controlled by this application. Within that boundary, a side effect must use
