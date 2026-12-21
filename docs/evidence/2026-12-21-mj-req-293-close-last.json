@@ -1,0 +1,685 @@
+{
+  "requirement": "MJ-REQ-293",
+  "source_revision": "290a762863717e2f4707d427ce052d8245cb7648",
+  "started_at": "2026-12-21T18:22:01.663123+00:00",
+  "finished_at": "2026-12-21T18:22:03.935997+00:00",
+  "provider_mode": "LIVE_READ",
+  "tracked_issues": 140,
+  "result": "BLOCKED",
+  "closure_authorized": false,
+  "acceptance_proof": "NOT_EVALUATED",
+  "input_sha256": {
+    "planning/acceptance/MJ-REQ-293-scope.json": "a851dda7d303a78bcc22c45484c79b033337932f9f0591f6b04aac3d46a1ae01",
+    "planning/REQUIREMENT_INDEX.json": "a84a9ed3398286aeed8900aaba97caab08839f518251daa9421748b3ccfa2ea0",
+    "campaign_plan": "5e237992d63c6e8fae75f9b8c59cb9f62fb0322ae285b16732f4a279ed43e37b",
+    "tools/verification/dod_close_last.py": "3b393e5c3015b1776bc46fed3db051c322989c74808dac29ee66dc8d0500a49c",
+    "tests/unit/test_dod_close_last.py": "92e0277cfe53f1a93be2c2d55c072641de673260640dac77ef407838f18771a5",
+    "docs/runbooks/DOD_CLOSE_LAST.md": "98840c66d8cbc52f6308bb6ff15cfaf47d4454e473c5bc0bd0a4f76fc66d6f41"
+  },
+  "limitations": "Recorded PASS and closed issues are not evidence proof; exact-source acceptance, owner dispositions, independent review, CI and publication gates require separate review.",
+  "open_prerequisites": [
+    18,
+    19,
+    57,
+    65,
+    71,
+    75,
+    77,
+    78,
+    80,
+    85,
+    101,
+    105,
+    106,
+    108,
+    113,
+    121,
+    123,
+    124,
+    125,
+    126,
+    127,
+    128,
+    129,
+    131,
+    132,
+    133,
+    134,
+    135,
+    136,
+    138,
+    141,
+    143,
+    144,
+    148,
+    149,
+    150,
+    151,
+    153,
+    154,
+    193,
+    225,
+    232,
+    235,
+    295,
+    298,
+    300,
+    304,
+    305,
+    306,
+    307,
+    310,
+    311,
+    312,
+    313,
+    314,
+    315,
+    333,
+    346,
+    347,
+    348,
+    349,
+    350,
+    351,
+    352,
+    353,
+    354,
+    355,
+    357,
+    358,
+    359,
+    360,
+    361,
+    364,
+    379,
+    385,
+    391,
+    402,
+    405,
+    424,
+    456,
+    457,
+    458,
+    459,
+    460,
+    461,
+    462,
+    464,
+    465,
+    466,
+    468,
+    469,
+    470,
+    525,
+    526,
+    904,
+    905,
+    1080,
+    1082,
+    1095,
+    1660,
+    1793,
+    1840
+  ],
+  "recorded_nonpass_requirements": [
+    {
+      "issue": 379,
+      "requirement": "MJ-REF-009",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 385,
+      "requirement": "MJ-REF-015",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 391,
+      "requirement": "MJ-REF-021",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 392,
+      "requirement": "MJ-REF-022",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 402,
+      "requirement": "MJ-REF-032",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 403,
+      "requirement": "MJ-REF-033",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 405,
+      "requirement": "MJ-REF-035",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 424,
+      "requirement": "MJ-REF-041",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 456,
+      "requirement": "MJ-REF-045",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 457,
+      "requirement": "MJ-REF-046",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 458,
+      "requirement": "MJ-REF-047",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 459,
+      "requirement": "MJ-REF-048",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 460,
+      "requirement": "MJ-REF-049",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 461,
+      "requirement": "MJ-REF-050",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 462,
+      "requirement": "MJ-REF-051",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 464,
+      "requirement": "MJ-REF-053",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 465,
+      "requirement": "MJ-REF-054",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 466,
+      "requirement": "MJ-REF-055",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 468,
+      "requirement": "MJ-REF-057",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 469,
+      "requirement": "MJ-REF-058",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 470,
+      "requirement": "MJ-REF-059",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 5,
+      "requirement": "MJ-REQ-004",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 9,
+      "requirement": "MJ-REQ-008",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 18,
+      "requirement": "MJ-REQ-017",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 311,
+      "requirement": "MJ-REQ-017.F01",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 312,
+      "requirement": "MJ-REQ-017.F02",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 313,
+      "requirement": "MJ-REQ-017.F03",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 314,
+      "requirement": "MJ-REQ-017.F04",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 315,
+      "requirement": "MJ-REQ-017.F05",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 304,
+      "requirement": "MJ-REQ-017.S03",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 305,
+      "requirement": "MJ-REQ-017.S04",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 306,
+      "requirement": "MJ-REQ-017.S05",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 307,
+      "requirement": "MJ-REQ-017.S06",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 310,
+      "requirement": "MJ-REQ-017.S09",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 19,
+      "requirement": "MJ-REQ-018",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 55,
+      "requirement": "MJ-REQ-054",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 56,
+      "requirement": "MJ-REQ-055",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 57,
+      "requirement": "MJ-REQ-056",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 61,
+      "requirement": "MJ-REQ-060",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 333,
+      "requirement": "MJ-REQ-063.D16",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 65,
+      "requirement": "MJ-REQ-064",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 71,
+      "requirement": "MJ-REQ-070",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 75,
+      "requirement": "MJ-REQ-074",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 77,
+      "requirement": "MJ-REQ-076",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 78,
+      "requirement": "MJ-REQ-077",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 80,
+      "requirement": "MJ-REQ-079",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 85,
+      "requirement": "MJ-REQ-084",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 101,
+      "requirement": "MJ-REQ-100",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 105,
+      "requirement": "MJ-REQ-104",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 106,
+      "requirement": "MJ-REQ-105",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 108,
+      "requirement": "MJ-REQ-107",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 113,
+      "requirement": "MJ-REQ-112",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 114,
+      "requirement": "MJ-REQ-113",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 121,
+      "requirement": "MJ-REQ-120",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 123,
+      "requirement": "MJ-REQ-122",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 346,
+      "requirement": "MJ-REQ-122.A01",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 347,
+      "requirement": "MJ-REQ-122.A02",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 348,
+      "requirement": "MJ-REQ-122.A03",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 349,
+      "requirement": "MJ-REQ-122.A04",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 350,
+      "requirement": "MJ-REQ-122.A05",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 351,
+      "requirement": "MJ-REQ-122.A06",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 352,
+      "requirement": "MJ-REQ-122.A07",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 353,
+      "requirement": "MJ-REQ-122.A08",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 354,
+      "requirement": "MJ-REQ-122.A09",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 355,
+      "requirement": "MJ-REQ-122.A10",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 357,
+      "requirement": "MJ-REQ-122.L02",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 358,
+      "requirement": "MJ-REQ-122.L03",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 359,
+      "requirement": "MJ-REQ-122.L04",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 360,
+      "requirement": "MJ-REQ-122.L05",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 361,
+      "requirement": "MJ-REQ-122.L06",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 124,
+      "requirement": "MJ-REQ-123",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 125,
+      "requirement": "MJ-REQ-124",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 126,
+      "requirement": "MJ-REQ-125",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 127,
+      "requirement": "MJ-REQ-126",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 128,
+      "requirement": "MJ-REQ-127",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 129,
+      "requirement": "MJ-REQ-128",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 131,
+      "requirement": "MJ-REQ-130",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 132,
+      "requirement": "MJ-REQ-131",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 133,
+      "requirement": "MJ-REQ-132",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 134,
+      "requirement": "MJ-REQ-133",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 135,
+      "requirement": "MJ-REQ-134",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 136,
+      "requirement": "MJ-REQ-135",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 138,
+      "requirement": "MJ-REQ-137",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 141,
+      "requirement": "MJ-REQ-140",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 143,
+      "requirement": "MJ-REQ-142",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 144,
+      "requirement": "MJ-REQ-143",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 148,
+      "requirement": "MJ-REQ-147",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 149,
+      "requirement": "MJ-REQ-148",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 150,
+      "requirement": "MJ-REQ-149",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 151,
+      "requirement": "MJ-REQ-150",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 153,
+      "requirement": "MJ-REQ-152",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 154,
+      "requirement": "MJ-REQ-153",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 156,
+      "requirement": "MJ-REQ-155",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 172,
+      "requirement": "MJ-REQ-171",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 173,
+      "requirement": "MJ-REQ-172",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 193,
+      "requirement": "MJ-REQ-192",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 364,
+      "requirement": "MJ-REQ-204.N03",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 225,
+      "requirement": "MJ-REQ-224",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 232,
+      "requirement": "MJ-REQ-231",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 235,
+      "requirement": "MJ-REQ-234",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 295,
+      "requirement": "MJ-REQ-294",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 298,
+      "requirement": "MJ-REQ-297",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 299,
+      "requirement": "MJ-REQ-298",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 300,
+      "requirement": "MJ-REQ-299",
+      "status": "PARTIAL"
+    }
+  ],
+  "closed_issue_acceptance_discrepancies": [
+    392,
+    403,
+    5,
+    9,
+    55,
+    56,
+    61,
+    114,
+    156,
+    172,
+    173,
+    299
+  ],
+  "validation": [
+    {
+      "command": "python -m pytest -q tests/unit/test_dod_close_last.py tests/unit/test_acceptance_integrity.py",
+      "result": "135 passed, 3 skipped in 70.65s; before final report metadata-only change"
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_dod_close_last.py",
+      "result": "17 passed in 0.17s on final executable source"
+    },
+    {
+      "command": "python -m tools.verification.dod_close_last --plan <campaign-plan> --github",
+      "result": "exit 1, expected BLOCKED: 102 open prerequisites and 104 recorded non-PASS requirements"
+    },
+    {
+      "command": "python -m tools.verification.progress validate; python -m tools.verification.catalogue; python -m tools.verification.progress_dashboard --check; git diff --cached --check",
+      "result": "PASS; PASS; CURRENT; PASS"
+    }
+  ],
+  "not_run": [
+    "Whole-product acceptance and full browser/integration suites",
+    "Fresh independent DeepSeek review of this slice",
+    "Hosted CI for this local branch",
+    "Release/deployment/live provider observations"
+  ],
+  "decision": "No Closes #294 PR: umbrella prerequisites unmet. Keep issue open, no acceptance promotions. Local validator slice available for coordinator review; no push or auto-merge."
+}
