@@ -16,7 +16,7 @@ import { resolve } from 'node:path';
 import { ProfessionalContactOutcomeUncertainError } from './professional-contacts-client';
 import { ContactProposals } from './contact-proposals';
 
-const readCss = () => readFileSync(resolve(process.cwd(), 'src/professional-contacts.css'), 'utf8');
+const readCss = () => readFileSync(resolve(__dirname, 'professional-contacts.css'), 'utf8');
 
 function openAddContact(ui: ReturnType<typeof within>) {
   act(() => { fireEvent.click(ui.getAllByRole('button', {name: 'Add contact'})[0]); });
@@ -413,5 +413,174 @@ describe('ProfessionalContacts', () => {
     await act(async () => { proposalRoot.unmount(); });
     proposalHost.remove();
     vi.unstubAllGlobals();
+  });
+});
+
+describe('ContactProposals', () => {
+  const sampleProposal = {
+    id: 'prop-1',
+    profile_id: 'profile-A',
+    request_id: 'req-1',
+    expires_at: '2026-12-30T00:00:00Z',
+    reviewed_at: null,
+    crm_contact_id: null,
+    disposition: 'AWAITING_USER_REVIEW',
+    review_reasons: ['Missing email'],
+    attributed_name: 'Jordan Example',
+    role_excerpt: 'Hiring manager on fictional posting.',
+    source_reference: 'https://example.invalid/jobs/1',
+    observed_at: '2026-12-19T18:00:00Z',
+    scope: {
+      profile_id: 'profile-A',
+      company_id: 'cmp-1',
+      company_purpose: 'Hiring team review',
+      job_id: 'job-1',
+      job_role: 'Staff Engineer',
+    },
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function mountProposals(profileId = 'profile-A') {
+    if (root) {
+      const previousRoot = root;
+      await act(async () => previousRoot.unmount());
+    }
+    container?.remove();
+    container = document.createElement('div');
+    document.body.append(container);
+    const nextRoot = createRoot(container);
+    root = nextRoot;
+    await act(async () => { nextRoot.render(<ContactProposals profileId={profileId}/>); });
+    await flush();
+    return within(container);
+  }
+
+  it('shows only the load error without EmptyState or an enabled Add CTA, and recovers on Retry', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({detail: 'Proposal service offline'}), {
+        status: 503, headers: {'content-type': 'application/json'},
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({profile_id: 'profile-A', proposals: []}), {
+        status: 200, headers: {'content-type': 'application/json'},
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    const alert = ui.getByRole('alert');
+    expect(within(alert).getByRole('heading', {name: 'Proposals could not be loaded'})).toBeTruthy();
+    expect(ui.queryByRole('heading', {name: 'No evidence proposals yet'})).toBeNull();
+    const headerAdd = ui.getByRole('button', {name: 'Add evidence proposal'}) as HTMLButtonElement;
+    expect(headerAdd.disabled).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(within(alert).getByRole('button', {name: 'Retry'}));
+    });
+    await flush();
+    expect(ui.queryByRole('alert')).toBeNull();
+    expect(ui.getByRole('heading', {name: 'No evidence proposals yet'})).toBeTruthy();
+    expect((ui.getAllByRole('button', {name: 'Add evidence proposal'})[0] as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('keeps save errors scoped to the dialog and clears them on Cancel without leaking a load error', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        return new Response(JSON.stringify({detail: 'Invalid evidence scope'}), {
+          status: 422, headers: {'content-type': 'application/json'},
+        });
+      }
+      return new Response(JSON.stringify({profile_id: 'profile-A', proposals: []}), {
+        status: 200, headers: {'content-type': 'application/json'},
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    act(() => { fireEvent.click(ui.getAllByRole('button', {name: 'Add evidence proposal'})[0]); });
+    const dialog = container!.querySelector('dialog.ui-dialog') as HTMLDialogElement;
+    const modal = within(dialog);
+    fireEvent.change(modal.getByLabelText('Company ID'), {target: {value: 'cmp-1'}});
+    fireEvent.change(modal.getByLabelText('Company purpose'), {target: {value: 'Hiring'}});
+    fireEvent.change(modal.getByLabelText('Job ID'), {target: {value: 'job-1'}});
+    fireEvent.change(modal.getByLabelText('Job role'), {target: {value: 'Engineer'}});
+    await act(async () => {
+      fireEvent.submit(dialog.querySelector('form')!);
+    });
+    await flush();
+
+    expect(modal.getByRole('heading', {name: 'Proposal could not be saved'})).toBeTruthy();
+    expect(modal.getByText(/Invalid evidence scope/)).toBeTruthy();
+
+    act(() => { fireEvent.click(modal.getByRole('button', {name: 'Cancel'})); });
+    expect(dialog.hasAttribute('open')).toBe(false);
+    expect(ui.queryByRole('alert')).toBeNull();
+    expect(ui.queryByRole('heading', {name: 'Proposals could not be loaded'})).toBeNull();
+    expect(ui.queryByText(/Invalid evidence scope/)).toBeNull();
+    expect(ui.getByRole('heading', {name: 'No evidence proposals yet'})).toBeTruthy();
+  });
+
+  it('labels review failures accurately, keeps proposals visible, and dismisses cleanly', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.endsWith('/review')) {
+        return new Response(JSON.stringify({detail: 'Review conflict detected'}), {
+          status: 409, headers: {'content-type': 'application/json'},
+        });
+      }
+      return new Response(JSON.stringify({profile_id: 'profile-A', proposals: [sampleProposal]}), {
+        status: 200, headers: {'content-type': 'application/json'},
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    expect(ui.getByText('Jordan Example')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(ui.getByRole('button', {name: 'Review and save CRM candidate'}));
+    });
+    await flush();
+
+    const alert = ui.getByRole('alert');
+    expect(within(alert).getByRole('heading', {name: 'Proposal could not be reviewed'})).toBeTruthy();
+    expect(within(alert).getByText(/Review conflict detected/)).toBeTruthy();
+    expect(ui.queryByRole('heading', {name: 'Proposals could not be loaded'})).toBeNull();
+    expect(ui.getByText('Jordan Example')).toBeTruthy();
+
+    act(() => { fireEvent.click(within(alert).getByRole('button', {name: 'Dismiss'})); });
+    expect(ui.queryByRole('alert')).toBeNull();
+  });
+
+  it('reports readback failure after a successful review as a load error instead of a review error', async () => {
+    let getCount = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.endsWith('/review')) {
+        return new Response(JSON.stringify({ok: true}), {
+          status: 200, headers: {'content-type': 'application/json'},
+        });
+      }
+      getCount += 1;
+      if (getCount === 1) {
+        return new Response(JSON.stringify({profile_id: 'profile-A', proposals: [sampleProposal]}), {
+          status: 200, headers: {'content-type': 'application/json'},
+        });
+      }
+      return new Response(JSON.stringify({detail: 'Readback failed'}), {
+        status: 503, headers: {'content-type': 'application/json'},
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    await act(async () => {
+      fireEvent.click(ui.getByRole('button', {name: 'Review and save CRM candidate'}));
+    });
+    await flush();
+
+    const alert = ui.getByRole('alert');
+    expect(within(alert).getByRole('heading', {name: 'Proposals could not be loaded'})).toBeTruthy();
+    expect(ui.queryByRole('heading', {name: 'Proposal could not be reviewed'})).toBeNull();
+    expect(ui.queryByRole('heading', {name: 'No evidence proposals yet'})).toBeNull();
+    expect((ui.getByRole('button', {name: 'Add evidence proposal'}) as HTMLButtonElement).disabled).toBe(true);
   });
 });

@@ -71,6 +71,7 @@ function renderDispositionChip(disposition: string) {
 
 export function ContactProposals({profileId}: {profileId: string}) {
   const [proposals, setProposals] = useState<readonly ContactProposal[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(Boolean(profileId));
   const [saving, setSaving] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -83,44 +84,62 @@ export function ContactProposals({profileId}: {profileId: string}) {
   const [sourceReference, setSourceReference] = useState('');
   const [observedAt, setObservedAt] = useState('');
   const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [reviewError, setReviewError] = useState('');
 
-  async function reload() {
+  async function reload(isCurrent: () => boolean = () => true) {
     if (!profileId) return;
     setLoading(true);
+    setLoadError('');
     try {
       const result = await api<{profile_id: string; proposals: readonly ContactProposal[]}>(
         `/profiles/${encodeURIComponent(profileId)}/contact-proposals`);
       if (result.profile_id !== profileId) throw new Error('The proposal readback did not match this profile.');
-      setProposals(result.proposals);
+      if (isCurrent()) {
+        setProposals(result.proposals);
+        setLoaded(true);
+      }
+    } catch (reason) {
+      if (isCurrent()) {
+        setLoadError(reason instanceof Error ? reason.message : 'Proposals could not be loaded.');
+      }
+      throw reason;
     } finally {
-      setLoading(false);
+      if (isCurrent()) {
+        setLoading(false);
+      }
     }
   }
 
   useEffect(() => {
+    let active = true;
+    const isCurrent = () => active;
     setProposals([]);
-    setError('');
+    setLoaded(false);
+    setLoadError('');
+    setSaveError('');
+    setReviewError('');
     setMessage('');
     setDialogOpen(false);
     if (profileId) {
-      void reload().catch(reason => {
-        setError(reason instanceof Error ? reason.message : 'Proposals could not be loaded.');
-        setLoading(false);
-      });
+      void reload(isCurrent).catch(() => undefined);
     } else {
       setLoading(false);
     }
+    return () => { active = false; };
   }, [profileId]);
 
   function openDialog() {
-    setError('');
+    setSaveError('');
+    setReviewError('');
     setMessage('');
     setDialogOpen(true);
   }
 
   function closeDialog() {
     if (saving) return;
+    setSaveError('');
     setDialogOpen(false);
   }
 
@@ -138,7 +157,8 @@ export function ContactProposals({profileId}: {profileId: string}) {
   async function submitEvidence(event: React.FormEvent) {
     event.preventDefault();
     setSaving(true);
-    setError('');
+    setSaveError('');
+    setReviewError('');
     setMessage('');
     try {
       const evidence = [{
@@ -163,12 +183,19 @@ export function ContactProposals({profileId}: {profileId: string}) {
           request_id: crypto.randomUUID(),
         }),
       });
-      await reload();
-      resetForm();
-      setDialogOpen(false);
-      setMessage('Evidence proposals saved. No contact or outreach action was performed.');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'The evidence proposal could not be saved.');
+      setSaveError(reason instanceof Error ? reason.message : 'The evidence proposal could not be saved.');
+      setSaving(false);
+      return;
+    }
+    resetForm();
+    setSaveError('');
+    setDialogOpen(false);
+    try {
+      await reload();
+      setMessage('Evidence proposals saved. No contact or outreach action was performed.');
+    } catch {
+      setMessage('');
     } finally {
       setSaving(false);
     }
@@ -176,7 +203,7 @@ export function ContactProposals({profileId}: {profileId: string}) {
 
   async function review(proposal: ContactProposal) {
     setSaving(true);
-    setError('');
+    setReviewError('');
     setMessage('');
     try {
       await api(`/profiles/${encodeURIComponent(profileId)}/contact-proposals/${encodeURIComponent(proposal.id)}/review`, {
@@ -187,14 +214,22 @@ export function ContactProposals({profileId}: {profileId: string}) {
           request_id: crypto.randomUUID(),
         }),
       });
+    } catch (reason) {
+      setReviewError(reason instanceof Error ? reason.message : 'The proposal could not be reviewed.');
+      setSaving(false);
+      return;
+    }
+    try {
       await reload();
       setMessage('User-reviewed candidate saved to the CRM without outreach.');
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'The proposal could not be reviewed.');
+    } catch {
+      setMessage('');
     } finally {
       setSaving(false);
     }
   }
+
+  const canAddProposal = Boolean(profileId) && !loading && !saving && !loadError;
 
   return (
     <section className="contact-proposals-section" aria-label="Recruiter and hiring-manager proposals">
@@ -202,48 +237,62 @@ export function ContactProposals({profileId}: {profileId: string}) {
         title="Evidence-bound contact proposals"
         description="Only explicit user evidence is accepted. Missing or conflicting evidence requires review; saving never sends outreach."
         action={
-          <Button type="button" variant="secondary" disabled={!profileId || saving} onClick={openDialog}>
+          <Button type="button" variant="secondary" disabled={!canAddProposal} onClick={openDialog}>
             <Icon name="plus" size={16}/>
             <span>Add evidence proposal</span>
           </Button>
         }
       >
-        {!dialogOpen && error && (
+        {!dialogOpen && !loadError && reviewError && (
           <ErrorState
-            title="Proposals could not be loaded"
-            problem={error}
-            recovery="Check local service availability and retry."
+            title="Proposal could not be reviewed"
+            problem={reviewError}
+            recovery="Check local service availability and try reviewing the proposal again."
             action={
               <Button
                 type="button"
                 variant="secondary"
                 size="small"
                 disabled={saving}
-                onClick={() => {
-                  setError('');
-                  void reload().catch(reason => setError(reason instanceof Error ? reason.message : 'Proposals could not be loaded.'));
-                }}
+                onClick={() => setReviewError('')}
               >
-                Retry
+                Dismiss
               </Button>
             }
           />
         )}
-        {!dialogOpen && message && (
+        {!dialogOpen && !loadError && message && (
           <div className="contacts-status-banner" role="status">
             <Icon name="check" size={16}/>
             <span>{message}</span>
           </div>
         )}
 
-        {loading ? (
+        {!profileId ? null : loadError ? (
+          <ErrorState
+            title="Proposals could not be loaded"
+            problem={loadError}
+            recovery="Check local service availability and retry."
+            action={
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                disabled={saving || loading}
+                onClick={() => void reload().catch(() => undefined)}
+              >
+                Retry
+              </Button>
+            }
+          />
+        ) : loading ? (
           <SkeletonRows count={2}/>
-        ) : proposals.length === 0 ? (
+        ) : loaded && proposals.length === 0 ? (
           <EmptyState
             title="No evidence proposals yet"
             reason="Add explicit user evidence for a recruiter or hiring manager before saving a CRM candidate."
             action={
-              <Button type="button" variant="secondary" disabled={!profileId || saving} onClick={openDialog}>
+              <Button type="button" variant="secondary" disabled={!canAddProposal} onClick={openDialog}>
                 <Icon name="plus" size={16}/>
                 <span>Add evidence proposal</span>
               </Button>
@@ -303,10 +352,10 @@ export function ContactProposals({profileId}: {profileId: string}) {
 
       <Dialog open={dialogOpen} title="Add evidence proposal" onClose={closeDialog}>
         <form className="contacts-dialog-form" onSubmit={event => void submitEvidence(event)}>
-          {dialogOpen && error && (
+          {dialogOpen && saveError && (
             <ErrorState
               title="Proposal could not be saved"
-              problem={error}
+              problem={saveError}
               recovery="Check the required scope fields and try again."
             />
           )}
