@@ -87,6 +87,7 @@ function renderScreen(overrides: Partial<React.ComponentProps<typeof DocumentsSc
 }
 
 beforeEach(() => {
+  localStorage.clear();
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
     .IS_REACT_ACT_ENVIRONMENT = true;
   apiMock.mockReset().mockImplementation(async (path: string) => {
@@ -108,6 +109,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 describe('DocumentsScreen (Career Ledger)', () => {
@@ -138,6 +140,18 @@ describe('DocumentsScreen (Career Ledger)', () => {
     expect(summary?.textContent).toContain('Active in archive1');
     expect(summary?.textContent).toContain('Archived1');
     expect(summary?.textContent).toContain('Local only · unverified until reviewed');
+  });
+
+  it('switches the Documents surface to Spanish and remembers the locale', async () => {
+    await renderScreen();
+    const selector = host.querySelector<HTMLSelectElement>('select[aria-label="Language"]')!;
+    selector.value = 'es';
+    await act(async () => selector.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(host.textContent).toContain('Currículos y cartas de presentación');
+    expect(host.textContent).toContain('Archivos subidos');
+    expect(host.textContent).toContain('Solo local · sin verificar hasta su revisión');
+    expect(localStorage.getItem('mjobs.ui.locale')).toBe('es');
+    expect(host.querySelector('select[aria-label="Idioma"]')).not.toBeNull();
   });
 
   it('filters archive revisions between All, Active, and Archived', async () => {
