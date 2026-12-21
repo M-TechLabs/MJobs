@@ -155,6 +155,24 @@ class PreferredCompanyDiscoveryTests(unittest.TestCase):
         with self.store.engine.begin() as connection:
             connection.execute(m.companies.insert().values(
                 id='source-less-company', name='Source-less Employer', domain=''))
+            job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == self.job_id)).mappings().one())
+            job.update(
+                id='source-less-job',
+                company_id='source-less-company',
+                requisition='source-less-req',
+            )
+            connection.execute(m.jobs.insert().values(**job))
+            profile = self.store.profile('fixture')
+            connection.execute(m.matches.insert().values(
+                id='source-less-match',
+                job_id='source-less-job',
+                profile_id=profile['id'],
+                profile_version=profile['version'],
+                score=99.0,
+                missing=[],
+                components={},
+            ))
         response = self.client.put(
             '/profiles/fixture/company-preferences/source-less-company',
             json={'status': 'PREFERRED', 'request_id': 'prefer-source-less'},
@@ -167,6 +185,88 @@ class PreferredCompanyDiscoveryTests(unittest.TestCase):
             'reason': 'POLICY_OR_SOURCE_NOT_ELIGIBLE',
         })
         self.assertEqual(list_discovery_requests(self.store), [])
+
+    def test_preference_without_job_context_ignores_high_scoring_non_source_jobs(self):
+        with self.store.engine.begin() as connection:
+            template = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == self.job_id)).mappings().one())
+            profile = self.store.profile('fixture')
+            jobs = []
+            matches = []
+            for index in range(130):
+                jobs.append({
+                    **template,
+                    'id': f'non-source-job-{index}',
+                    'requisition': f'non-source-req-{index}',
+                    'attributes': {},
+                })
+                matches.append({
+                    'id': f'non-source-match-{index}',
+                    'job_id': f'non-source-job-{index}',
+                    'profile_id': profile['id'],
+                    'profile_version': profile['version'],
+                    'score': 100.0,
+                    'missing': [],
+                    'components': {},
+                })
+            connection.execute(m.jobs.insert(), jobs)
+            connection.execute(m.matches.insert(), matches)
+        response = self.client.put(
+            f'/profiles/fixture/company-preferences/{self.company_id}',
+            json={'status': 'PREFERRED', 'request_id': 'prefer-cap-starvation'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(
+                select(m.company_discovery_requests.c.trigger_job_id)
+            ).scalar_one(), self.job_id)
+
+    def test_preference_without_job_context_skips_non_mapping_source_resolution(self):
+        with self.store.engine.begin() as connection:
+            template = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == self.job_id)).mappings().one())
+            template.update(
+                id='legacy-source-resolution',
+                requisition='legacy-source-resolution-req',
+                attributes={**template['attributes'],
+                            'source_resolution': 'legacy-stringified-value'},
+            )
+            connection.execute(m.jobs.insert().values(**template))
+            profile = self.store.profile('fixture')
+            connection.execute(m.matches.insert().values(
+                id='legacy-resolution-match',
+                job_id='legacy-source-resolution',
+                profile_id=profile['id'],
+                profile_version=profile['version'],
+                score=100.0,
+                missing=[],
+                components={},
+            ))
+        response = self.client.put(
+            f'/profiles/fixture/company-preferences/{self.company_id}',
+            json={'status': 'PREFERRED', 'request_id': 'prefer-legacy-resolution'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(
+                select(m.company_discovery_requests.c.trigger_job_id)
+            ).scalar_one(), self.job_id)
+
+    def test_preference_without_job_context_ignores_stale_profile_match(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.matches).where(
+                m.matches.c.job_id == self.job_id,
+            ).values(profile_version='stale-profile-version'))
+        response = self.client.put(
+            f'/profiles/fixture/company-preferences/{self.company_id}',
+            json={'status': 'PREFERRED', 'request_id': 'prefer-stale-match'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['discovery']['status'], 'NEEDS_ORIGIN_REVIEW')
+        with self.store.engine.connect() as connection:
+            request = connection.execute(select(m.company_discovery_requests)).mappings().one()
+            self.assertEqual(request['trigger_job_id'], self.job_id)
+            self.assertIsNone(request['highest_match_score'])
 
     def test_conflicting_replay_cannot_create_discovery(self):
         first = self.prefer(status='NEUTRAL')

@@ -174,12 +174,15 @@ def _safe_blocked_path(path):
            or any(ord(char) < 32 or ord(char) == 127 for char in part)
            for part in parts):
         return None
+    if any(part == "" for part in parts[1:-1]):
+        return None
     return parts
 
 
 def _canonical_blocked_ats_hint(host, path):
     """Return the canonical unverified hint for one exact host/path, or None."""
-    if _safe_blocked_path(path) is None:
+    safe_parts = _safe_blocked_path(path)
+    if safe_parts is None:
         return None
     if host in ATS_HOSTS["greenhouse"]:
         match = _GREENHOUSE_BOARD_PATH_RE.fullmatch(path)
@@ -191,7 +194,7 @@ def _canonical_blocked_ats_hint(host, path):
         provider = "greenhouse"
         candidate = urlunsplit(("https", host, path, "", ""))
     elif host in _LEVER_HOSTS:
-        parts = path.split("/")
+        parts = safe_parts
         if (len(parts) not in (3, 4) or parts[0] != ""
                 or not _LEVER_SITE_RE.fullmatch(parts[1])
                 or not _LEVER_POSTING_RE.fullmatch(parts[2])
@@ -202,7 +205,7 @@ def _canonical_blocked_ats_hint(host, path):
         tenant = f"{_LEVER_HOSTS[host]}:{site}"
         candidate = f"https://{host}/{site}/{parts[2].casefold()}"
     elif host in _SHARED_TENANT_PATH_HOSTS:
-        parts = path.split("/")
+        parts = safe_parts
         if len(parts) < 2 or not _SHARED_TENANT_RE.fullmatch(parts[1]):
             return None
         provider = _SHARED_TENANT_PATH_HOSTS[host]
@@ -225,7 +228,11 @@ def _canonical_blocked_ats_hint(host, path):
 
 
 def blocked_ats_hint_from_url(candidate_url):
-    """Strictly validate a persisted candidate URL as one canonical hint."""
+    """Strictly validate a persisted candidate URL as one canonical hint.
+
+    Canonical candidate hints are rebuilt without an explicit :443 port or
+    query string, so the stricter netloc equality here matches persisted data.
+    """
     if not isinstance(candidate_url, str) or not candidate_url:
         return None
     parsed = _parse_url(candidate_url)

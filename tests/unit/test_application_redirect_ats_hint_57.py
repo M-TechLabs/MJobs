@@ -5,6 +5,7 @@ from unittest.mock import patch
 import httpx
 
 from services.company_discovery.public_client import PublicCompanyClient, PublicFetchError
+from services.company_discovery.requests import _validate_blocked_ats_hint
 from services.dedupe.route_redirects import (
     RouteRedirectProbeClient,
     blocked_ats_hint_from_url,
@@ -206,8 +207,10 @@ class BlockedAtsHint57Tests(unittest.TestCase):
             "https://jobs.lever.co/other/00000000-0000-0000-0000-000000000001/extra",
             "https://jobs.lever.co/other/00000000-0000-0000-0000-000000000001/../apply",
             "https://jobs.ashbyhq.com/",
+            "https://jobs.ashbyhq.com/acme//j",
             "https://jobs.ashbyhq.com/acme/../other",
             "https://jobs.ashbyhq.com.evil.invalid/acme",
+            "https://jobs.lever.co/acme",
             "https://apply.workable.com/acme%2fother/j/1",
             "https://jobs.smartrecruiters.com/acme#frag",
             "https://jobs.jobvite.com/acme/job/1\r\n",
@@ -247,6 +250,37 @@ class BlockedAtsHint57Tests(unittest.TestCase):
 
                 self.assertEqual(result, {"status": "BLOCKED", "reason": "REDIRECT_BLOCKED"})
                 self.assertNotIn("ats_hint", result)
+
+    def test_blocked_hint_validation_rejects_tampered_values(self):
+        good = {
+            "provider": "greenhouse",
+            "tenant": "acme",
+            "host": "boards.greenhouse.io",
+            "candidate_url": "https://boards.greenhouse.io/acme/jobs/42",
+            "verified": False,
+        }
+        self.assertEqual(_validate_blocked_ats_hint(good)["tenant"], "acme")
+        tampered = [
+            {**good, "provider": "lever"},
+            {**good, "tenant": "other"},
+            {**good, "host": "job-boards.greenhouse.io"},
+            {**good, "candidate_url": "https://boards.greenhouse.io/other/jobs/42"},
+            {**good, "candidate_url": "https://boards.greenhouse.io/acme/jobs/42?x=1"},
+            {**good, "candidate_url": "https://boards.greenhouse.io:443/acme/jobs/42"},
+            {**good, "verified": True},
+            {**good, "extra": True},
+            {
+                "provider": "lever",
+                "tenant": "global:acme",
+                "host": "jobs.lever.co",
+                "candidate_url": "https://jobs.lever.co/global:acme/00000000-0000-0000-0000-000000000001",
+                "verified": False,
+            },
+        ]
+        for hint in tampered:
+            with self.subTest(hint=hint):
+                with self.assertRaises(ValueError):
+                    _validate_blocked_ats_hint(hint)
 
     def test_opt_in_mode_exposes_sanitized_hints_for_structurally_qualified_providers(self):
         source = "https://board.example/redirect/1"

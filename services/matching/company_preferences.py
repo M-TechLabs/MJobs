@@ -81,13 +81,15 @@ def _representative_discovery_job(connection, company_id: str, profile: dict):
             m.matches.c.score.desc(),
             m.jobs.c.id,
         )
-        .limit(128)
-    ).mappings().all()
+    ).mappings()
     for row in rows:
         attributes = row["attributes"] if isinstance(row["attributes"], dict) else {}
         if attributes.get("fictional"):
             continue
-        selected = (attributes.get("source_resolution") or {}).get("selected_candidate_id")
+        resolution = attributes.get("source_resolution")
+        if not isinstance(resolution, Mapping):
+            continue
+        selected = resolution.get("selected_candidate_id")
         if not isinstance(selected, str) or not selected:
             continue
         candidate = connection.execute(
