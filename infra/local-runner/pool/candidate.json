@@ -6,7 +6,8 @@
   "memory_gib": 2,
   "pids_limit": 512,
   "job_ttl_seconds": 3600,
-  "runner_image_id": null,
+  "runner_image_id": "sha256:20700fe77dabb072a0cb49c723e54b9a26c2057c20416843063a72995445aaf2",
+  "source_sha": "e39331a111b43dd5dcf5d53ba44c9c5d1a62364e",
   "proxy_image_id": null,
   "contract_sha256": null
 }

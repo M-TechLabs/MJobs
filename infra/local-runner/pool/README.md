@@ -1,9 +1,10 @@
-# B1 pool admission and measurements — activation OFF
+# B1 pool admission, lifecycle core and measurements — activation OFF
 
-This is an implemented **read-only preflight and measurement slice**, not a
-standing runner pool. It performs no registration, container creation, workflow
-dispatch, routing changes, cleanup, credential reads or settings changes.
-There is deliberately no activation command until the dependencies below exist.
+This implements read-only preflight/measurement commands and a fixture-tested
+lifecycle core, not an activated standing runner pool. No live adapter or
+activation command exists yet. The core's adapter interfaces describe future
+registration/container/cleanup operations; tests use only in-memory fixtures.
+No workflow dispatch, routing, credentials or settings are changed.
 
 ## Commands
 
@@ -19,7 +20,8 @@ After coordinator direction at 18:49 UTC, preflight uses `candidate.json`:
 two slots at 1 CPU / 2 GiB, maximum four slots, 512 PIDs and one-hour job TTL.
 This is a candidate resource shape awaiting image qualification, not permission
 to lower an existing qualified workload's limits. Image/proxy/contract digest
-fields are null until their independent owner provides qualified immutable IDs.
+fields bind independent qualification; the corrected runner digest and exact
+source are now pinned, while proxy/combined-contract fields remain null.
 Tags and invalid bounds are refused; even pinned IDs remain unverified here.
 The tool always exits 2 for preflight: activation is blocked by environment or
 unimplemented qualification/lifecycle dependencies. `measure` exits 0 on success.
@@ -69,21 +71,34 @@ No B1 local job has run. Local timings and local-versus-hosted comparison are
 
 ## Blocking dependencies and ownership
 
-The coordinator supplied workload image
-`sha256:f7ac35ea95403fd99cda3f7f9ff9c05449bf8811199b11bfbf34337f7dd13453`,
-qualified only for source `4ba872985f6909bb7b431756099aa96b9e5c88b0`.
-It is **not a JIT runner**: no JIT entrypoint, npm or nested Docker contract.
-Current B1 base is `e39331a111b43dd5dcf5d53ba44c9c5d1a62364e`; that workload
-image is therefore not current-source qualification. Its owner alone controls
-image builds, scans and qualification. B1 does not rebuild or replace it.
+Coordinator correction at 19:00 UTC resolves the image dependency: the image
+**does consume stdin JIT** through fixtures-entrypoint -> mjobs-entrypoint ->
+normalize_jit -> runner/run.sh (ephemeral/disableUpdate). Earlier guidance that
+it was not a JIT image was incorrect and is superseded.
+
+`candidate.json` now pins local Docker image
+`sha256:20700fe77dabb072a0cb49c723e54b9a26c2057c20416843063a72995445aaf2`,
+tag `mjobs-main-integration:e39331a`, qualified for exact source
+`e39331a111b43dd5dcf5d53ba44c9c5d1a62364e` only. Receipt commit
+`32adae2f264751e192fbc4d64faaa41948cc0518` contains
+`docs/evidence/2026-12-21-runner-image-admission/README.md` in the image owner's
+branch. Local image inspection confirmed uid/gid `1001:1001`, entrypoint
+`/usr/local/bin/fixtures-entrypoint.sh`, source workdir and no declared volumes
+or exposed ports. B1 does not build or mutate images. Main advancement requires
+owner requalification before live use; this pin never authorizes stale source.
+
+The image has no Docker/nested builder and intentionally no npm. Existing heavy
+workflows cannot simply change runs-on and retain npm install/build or Docker
+steps; they need separately reviewed use of the baked exact-source assets.
 
 Needed before implementing/activating the complete pool:
 
-1. A separately qualified immutable JIT agent image: non-root, single-job exit,
-   JIT supplied only through stdin, read-only rootfs and explicitly bounded
-   writable tmpfs, no implicit image volumes, no host mounts/socket. The
-   qualification must state startup paths, toolchain, browser dependencies,
-   writable storage limits, and supported per-slot CPU/RAM limits.
+1. Qualified bounded writable runtime contract for the pinned image. Existing
+   qualification used writable containers; read-only-rootfs support is
+   **NOT_ESTABLISHED**. Do not hide baked `/var/lib/mjobs-runner` binaries with
+   tmpfs. The owner must specify startup preparation, runner work/diagnostics,
+   source `outputs/ci`, fixture storage, bounded tmpfs/disk and supported
+   CPU/RAM limits. JIT stays stdin-only; no host mounts/socket are permitted.
 2. Qualified per-job network isolation and egress proxy image/config. Each job
    needs a fresh isolated network, no access to other jobs, other host containers,
    Docker gateway, host/LAN/metadata addresses or arbitrary proxy destinations.
@@ -107,6 +122,33 @@ All existing workflows, required check names, protections and runner policy
 pins are unchanged. Policy/checker routing changes would be premature without
 an executable compatible runner and fallback contract.
 
+## Lifecycle core and its verification boundary
+
+`lifecycle.py` supports a single owner with two default slots (hard maximum
+four), per-job TTL, session stop, explicit refill and fresh lease identity for
+every job. Admission requires exact-source/image/proxy/receipt pins, fresh
+receipt expiry, affirmative writable/network qualification and an adapter
+capacity/ownership check. The trusted adapter must independently verify these
+claims; constructing a `Contract` object is not proof or authority.
+
+Operation order: durable intent -> per-job network -> stopped container -> JIT
+registration -> stdin start -> poll -> container removal -> runner removal ->
+network removal -> verified slot release. Adapter ID returns are journalled
+before the next operation. JIT is absent from lease records and repr output;
+its temporary Python reference is cleared after start (not a secure-memory
+erasure guarantee). Deadline expiry uses container-first cleanup. Ambiguous
+mutation, journal, poll or cleanup results quarantine the pool and halt further
+admission; the core never guesses resource identity, retries creation by name,
+or deletes an unrelated object. Restart with unfinished durable leases blocks
+replay for external recovery.
+
+The adapter protocol still needs real implementations for exclusive lifetime
+ownership, atomic durable journals, exact-ID cleanup/readback, resource and
+isolation enforcement, JIT transport, and live polling. No Docker/GitHub driver
+is wired up. Fixture tests prove state-machine order and failure handling only;
+they do not prove real isolation, crash recovery, JIT secret disposal, single-job
+runner behavior or live cleanup. Those integration checks remain `NOT_RUN`.
+
 ## Relationship to PR #1783 and handoff
 
 [Draft PR #1783](https://github.com/M-TechLabs/MJobs/pull/1783), exact reference
@@ -115,9 +157,18 @@ supervisor/Compose/entrypoint design. No code was copied from it and its branch,
 files and ownership were not modified. This independent directory does not
 replace or approve its activation. No dependency files were installed.
 
-B1 task `task_7fede1c8d9f0` owns only these diagnostic/configuration files in this slice.
-Full delivery remains **PARTIAL/BLOCKED_ENVIRONMENT**. The next action is for
-the coordinator to resolve JIT image and resource/network qualification; then
-implement the actual lifecycle and route only qualified workloads. Rollback
+B1 continuation task `task_6771f4cc7ae8` owns this pool directory. Full delivery
+remains **PARTIAL/BLOCKED_ENVIRONMENT**. The next action is to consume the
+writable-runtime and proxy qualification contracts, implement live adapters,
+and route only qualified workloads after local B2 validation and independent
+exact-head review. B2 PR #1898 remains held; no push/PR is authorized yet. Rollback
 of this slice is ordinary removal of this directory; no runtime exists to
 stop and no live runner was registered.
+
+Local checkpoint verification, 2026-12-21 19:05 UTC: 24 unittest tests passed;
+`tools.dev.prepush` passed diff/policy/secret scan in 11.2 seconds (automatic
+Python/web selection skipped these paths; tests ran separately). Preflight
+still reported `BLOCKED_ENVIRONMENT`, with 30 running containers and aggregate
+configured limits plus reserve exceeding Docker's allocation. PostgreSQL/Redis
+B2 integration, live adapters, network probes and independent review are
+`NOT_RUN`. No hosted job or registry operation was triggered by B1.

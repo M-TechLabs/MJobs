@@ -69,9 +69,11 @@ def configuration(path: Path) -> dict:
     """Strict candidate configuration; placeholders cannot admit a live job."""
     config = json.loads(path.read_text(encoding="utf-8"))
     expected = {"version", "slots", "max_slots", "cpus", "memory_gib", "pids_limit",
-                "job_ttl_seconds", "runner_image_id", "proxy_image_id", "contract_sha256"}
+                "job_ttl_seconds", "runner_image_id", "proxy_image_id", "contract_sha256", "source_sha"}
     if not isinstance(config, dict) or set(config) != expected or config["version"] != 1:
         raise ValueError("unexpected pool configuration schema")
+    if not isinstance(config["source_sha"], str) or not re.fullmatch(r"[0-9a-f]{40}", config["source_sha"]):
+        raise ValueError("exact qualified source SHA required")
     if (type(config["max_slots"]) is not int or not 2 <= config["max_slots"] <= 4
             or type(config["slots"]) is not int or not 2 <= config["slots"] <= config["max_slots"]):
         raise ValueError("invalid configured slot bounds")
@@ -169,7 +171,9 @@ def main() -> int:
                                   for key in ("runner_image_id", "proxy_image_id", "contract_sha256")}
         report.update({"activation": "OFF", "labels_required": LABELS,
                        "hosted_only_workflows": HOSTED_ONLY,
-                       "remaining_gates": ["qualified JIT runner image and entrypoint",
+                       "qualified_source_sha": config["source_sha"],
+                       "remaining_gates": ["exact current-main image readback before live use",
+                                           "qualified bounded writable runtime contract",
                                            "qualified per-job isolated egress",
                                            "operator-approved registration and lifecycle",
                                            "fresh independent exact-head review"]})
