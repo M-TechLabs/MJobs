@@ -83,6 +83,28 @@ class SourcePriorityRecomputeTests(unittest.TestCase):
         finally:
             reopened.engine.dispose()
 
+    def test_recent_refresh_audit_contributes_new_job_frequency(self):
+        src = self.source()
+        for index in range(5):
+            self.job(src, f'new{index}', seen='2026-12-17T00:00:00Z')
+        with self.store.engine.begin() as c:
+            c.execute(update(m.company_sources).where(
+                m.company_sources.c.id == src['id']).values(priority='LOW'))
+            self.store._audit(c, src['id'], 'COMPANY_SOURCE_REFRESHED', {
+                'company_source_id': src['id'], 'new_postings': 5,
+            })
+
+        result = self.run_priority()[0]
+
+        self.assertEqual(result['priority'], 'NORMAL')
+        with self.store.engine.connect() as c:
+            event = c.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == src['id'],
+                m.audit.c.action == 'COMPANY_SOURCE_PRIORITY_EVALUATED')).scalar_one()
+        signals = event['evidence']['signals']
+        self.assertEqual(signals['new_jobs_30d'], 5)
+        self.assertEqual(event['evidence']['points']['new_job_frequency'], 15)
+
     def test_user_pinned_is_sticky_and_unpinned_watched_sources_are_not_ranked(self):
         pinned, watched = self.source('pin'), self.source('watch')
         for src in (pinned, watched):
