@@ -22,9 +22,9 @@ rejected schema exposure, and existing deterministic refusal boundaries.
 ## Exact source and validation
 
 The capability implementation commit is `8ef4fa9c1e0a6a0fb70ed5986f15dbc77c334a27`. The exact PR candidate
-on which the listed test commands were executed was `2c80075b47c5462e80c6102a76ace5dec2654998`; it includes
-latest `origin/main` `e39331a111b43dd5dcf5d53ba44c9c5d1a62364e`. GitHub now reports PR #1833 base ref
-`e39331a111b43dd5dcf5d53ba44c9c5d1a62364e`. This verification-record-only follow-up does not change executable
+on which the listed test commands were executed was `67fc8282d448d0a51870b9ec915ca1884f34255e`; it includes
+latest `origin/main` `06d85745231007e36db9ad919a894a7090ffc37e`. GitHub now reports PR #1833 base ref
+`06d85745231007e36db9ad919a894a7090ffc37e`. This verification-record-only follow-up does not change executable
 or test files. Commands ran from the assigned worktree with the pinned Windows
 project interpreter.
 
