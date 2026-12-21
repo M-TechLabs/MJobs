@@ -1,13 +1,15 @@
 """Manual application pipeline status and notes in append-only audit history."""
 
+import logging
+
 from sqlalchemy import select
-from sqlalchemy.exc import NoResultFound
+from sqlalchemy.exc import NoResultFound, SQLAlchemyError
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.audit_history import snapshot_application_audit_payload
 
-
+_LOGGER = logging.getLogger(__name__)
 PIPELINE_STATUSES = {
     "SAVED", "READY", "APPLIED", "RECRUITER_CONTACT", "INTERVIEW",
     "TECHNICAL_INTERVIEW", "FINAL_INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN",
@@ -256,11 +258,13 @@ def set_application_pipeline_status(store, profile_id: str, application_id: str,
             ).where(m.applications.c.id == application_id,
                     m.applications.c.profile_id == profile_id)).scalar_one_or_none()
         if company_id is not None:
-            from services.company_discovery.source_priority import recompute_company_source_priorities
+            from services.company_discovery.source_priority import (
+                recompute_company_source_priorities,
+            )
             recompute_company_source_priorities(store, profile_id, company_id)
-    except Exception:
-        # Source priority is derived state and cannot invalidate tracker writes.
-        pass
+    except (SQLAlchemyError, LookupError, ValueError, TypeError, KeyError, RuntimeError) as failure:
+        _LOGGER.warning("Company source priority refresh after pipeline write failed (%s)",
+                        type(failure).__name__)
     return read_application_tracking(store, profile_id, application_id)
 
 

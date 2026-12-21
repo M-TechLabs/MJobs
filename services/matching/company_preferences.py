@@ -1,16 +1,18 @@
 """Profile-scoped, durable company preference decisions."""
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import SQLAlchemyError
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
 
-
+_LOGGER = logging.getLogger(__name__)
 COMPANY_PREFERENCE_STATUSES = frozenset({"BLACKLISTED", "PREFERRED", "NEUTRAL"})
 _ACTION = "COMPANY_PREFERENCE"
 
@@ -196,10 +198,13 @@ def set_company_preference(store, profile_id: str, company_id: str,
     # Ranking is advisory: a committed preference must remain successful even
     # if the derived source-priority refresh is temporarily unavailable.
     try:
-        from services.company_discovery.source_priority import recompute_company_source_priorities
+        from services.company_discovery.source_priority import (
+            recompute_company_source_priorities,
+        )
         recompute_company_source_priorities(store, profile_id, company_id)
-    except Exception:
-        pass
+    except (SQLAlchemyError, LookupError, ValueError, TypeError, KeyError, RuntimeError) as failure:
+        _LOGGER.warning("Company source priority refresh after preference write failed (%s)",
+                        type(failure).__name__)
     return {
         "profile_id": profile_id,
         "company_id": company_id,
