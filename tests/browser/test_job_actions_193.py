@@ -104,6 +104,8 @@ class JobActions193BrowserTests(unittest.TestCase):
                 company_path_segment = quote(job["company_id"], safe="~!*'()-._")
                 expected_preference_path = (
                     f"/profiles/fixture/company-preferences/{company_path_segment}")
+                expected_tracking_path = (
+                    f"/profiles/fixture/jobs/{job['id']}/tracking")
                 # The job page auto-previews alignment for the active profile, both before
                 # and after the profile switch. Admit only these two exact routes, bound to
                 # the one synthetic job, and no other profile, job, or query.
@@ -204,8 +206,32 @@ class JobActions193BrowserTests(unittest.TestCase):
                                     set(payload) == {"status", "request_id"} and
                                     payload.get("request_id") in negative_probe_request_ids
                                 )
+                                allowed_disposition_write = (
+                                    request.method == "PUT" and
+                                    request_parts.path == expected_tracking_path + "/disposition" and
+                                    not request_parts.query and not request_parts.fragment and
+                                    isinstance(payload, dict) and
+                                    set(payload) == {"disposition", "request_id"} and
+                                    payload.get("disposition") in {
+                                        "SAVED", "ACTIVE", "HIDDEN", "NOT_INTERESTED"} and
+                                    isinstance(payload.get("request_id"), str) and
+                                    bool(payload["request_id"].strip()) and
+                                    payload["request_id"] == payload["request_id"].strip()
+                                )
+                                allowed_job_note = (
+                                    request.method == "POST" and
+                                    request_parts.path == expected_tracking_path + "/notes" and
+                                    not request_parts.query and not request_parts.fragment and
+                                    isinstance(payload, dict) and
+                                    set(payload) == {"text", "request_id"} and
+                                    payload.get("text") == "Review the stated on-call rotation." and
+                                    isinstance(payload.get("request_id"), str) and
+                                    bool(payload["request_id"].strip()) and
+                                    payload["request_id"] == payload["request_id"].strip()
+                                )
                                 if not (allowed_preference_write or allowed_job_view or
-                                        allowed_conflict_probe):
+                                        allowed_conflict_probe or allowed_disposition_write or
+                                        allowed_job_note):
                                     unexpected_mutations.append(
                                         (request.method, request.url))
                                     route.abort()
@@ -239,6 +265,29 @@ class JobActions193BrowserTests(unittest.TestCase):
                         self.assertEqual(original_link.get_attribute("target"), "_blank")
                         self.assertIn(
                             "noreferrer", (original_link.get_attribute("rel") or "").split())
+
+                        tracking = page.get_by_role("region", name="Job tracking", exact=True)
+                        tracking.get_by_role("button", name="Save job", exact=True).click()
+                        expect(tracking).to_contain_text("Current status: SAVED")
+                        tracking.get_by_role("button", name="Hide job", exact=True).click()
+                        expect(tracking).to_contain_text("Current status: HIDDEN")
+                        tracking.get_by_role("button", name="Restore hidden job", exact=True).click()
+                        expect(tracking).to_contain_text("Current status: ACTIVE")
+                        tracking.get_by_role(
+                            "button", name="Not interested", exact=True).click()
+                        expect(tracking).to_contain_text("Current status: NOT_INTERESTED")
+                        note = "Review the stated on-call rotation."
+                        tracking.get_by_role("textbox", name="Job note", exact=True).fill(note)
+                        with page.expect_response(lambda response:
+                                response.request.method == "POST" and
+                                urlsplit(response.url).path == expected_tracking_path + "/notes") as saved_note:
+                            tracking.get_by_role("button", name="Add note", exact=True).click()
+                        self.assertEqual(saved_note.value.status, 201, saved_note.value.text())
+                        expect(tracking).to_contain_text(note)
+                        tracking_readback = page.request.get(origin + expected_tracking_path)
+                        self.assertEqual(tracking_readback.status, 200, tracking_readback.text())
+                        self.assertEqual(tracking_readback.json()["disposition"], "NOT_INTERESTED")
+                        self.assertEqual(tracking_readback.json()["notes"][0]["text"], note)
 
                         activity_before_original_open = _persisted_application_activity(store)
                         with page.expect_popup() as original_popup:
@@ -308,6 +357,10 @@ class JobActions193BrowserTests(unittest.TestCase):
                             has_text="Synthetic Profile-Scoped Role")
                         expect(other_card).to_have_count(1)
                         other_card.click()
+                        other_tracking = page.get_by_role(
+                            "region", name="Job tracking", exact=True)
+                        expect(other_tracking).to_contain_text("Current status: ACTIVE")
+                        expect(other_tracking).to_contain_text("No status changes or notes yet.")
                         other_preference = page.get_by_role(
                             "region", name="Company preference", exact=True)
                         expect(other_preference).to_contain_text(
