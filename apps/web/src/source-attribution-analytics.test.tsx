@@ -70,6 +70,38 @@ describe('source attribution analytics view', () => {
     expect(container.textContent).toContain('Unknown source · saved state PREPARED');
     expect(container.textContent).toContain('A saved state does not confirm external submission.');
     expect(container.textContent).not.toContain('secret-endpoint');
+    expect(container.querySelectorAll('.table-scroll').length).toBe(2);
+    expect(container.querySelector('.table-wrap')).toBeNull();
+  });
+
+  it('renders an empty state without a profile and a retryable error state on failure', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => { root!.render(<SourceAttributionAnalytics profileId="" />); });
+    expect(container.textContent).toContain('Select a profile to view its application route attribution.');
+
+    const fetcher = vi.fn<typeof fetch>()
+      .mockRejectedValueOnce(new Error('Network down'))
+      .mockResolvedValueOnce(Response.json(result));
+    vi.stubGlobal('fetch', fetcher);
+
+    await act(async () => {
+      root!.render(<SourceAttributionAnalytics profileId="profile / one" />);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Network down');
+    const retryBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent === 'Retry source attribution');
+    expect(retryBtn).toBeTruthy();
+
+    await act(async () => {
+      retryBtn!.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('Beta Board · VERIFIED_EMPLOYER');
   });
 
   it('keeps the current profile route when an aborted earlier read finishes late', async () => {

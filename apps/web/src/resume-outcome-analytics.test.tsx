@@ -109,6 +109,8 @@ describe('resume version outcome analytics', () => {
     expect(container.textContent).toContain('does not verify employer receipt or submission');
     expect(container.textContent).toMatch(/Outcome.{0,2} combines offer, rejection, and withdrawal reports\./);
     expect(container.textContent).not.toContain('private-variant-id');
+    expect(container.querySelectorAll('.table-scroll').length).toBe(1);
+    expect(container.querySelector('.table-wrap')).toBeNull();
   });
 
   it('applies inclusive UTC day bounds and reports empty samples without dividing by zero', async () => {
