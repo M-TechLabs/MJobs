@@ -1,5 +1,46 @@
 # B1 pool admission, lifecycle core and measurements — activation OFF
 
+## Current checkpoint — 2026-12-22, task_cbf9431e9246
+
+The coordinator narrowed this continuation to **guarded infrastructure and
+input binding only**, after confirming the fixed-CIDR/shared-ownership conflict.
+`launcher.py dry-run` verifies artifact binding and prints a non-executed runtime
+plan; `launcher.py preflight` additionally inspects both local immutable images.
+Both exit 2 with activation HOLD. Neither accepts credentials, registers runners,
+creates resources, starts a listener or dispatches work. Real driver wiring,
+single-job execution, stdout handling and remote cleanup remain NOT_RUN.
+
+`artifact-binding.json` derives the runner digest and recipe hashes from the
+merged PR #1899 receipt at `6be59ce2af3b50dfc075ccbc170a990e26661ea4`, and the
+proxy digest from the exact receipt at `c0a37bd649dd8571de22f5fff9f694ec8f803d26`.
+The latter evidence is a local Git object, absent from this main checkout;
+readback fails closed if that object is unavailable (including a shallow clone).
+Candidate `source_sha` identifies the merged recipe/evidence source, **not** a
+claim that the image contains current application main. The image tag suffix
+`e39331a` is not substituted for that recipe source. The four qualified recipe
+hashes match both that Git revision and current files. No image was rebuilt.
+`contract_sha256` hashes the exact binding manifest bytes, explicitly marked
+artifact-binding-only; it is **not a newly qualified combined pool contract**.
+
+`InputQualification` is the injection boundary for the final reviewed PR #1903
+API and trusted operator receipt. No code from its open branch is imported or
+copied. It is absent by default, reporting BLOCKED_DEPENDENCY even when artifact
+and local image readback match. Recipe equality alone does not prove the broader
+operator/workflow input rule, source delivery or runtime acceptance.
+
+`journal.py` supplies an exclusive ownership directory, flushed atomic lease
+records, strict non-secret schema, and quarantine on corruption/interrupted
+writes. Unfinished journals and abandoned locks require external reconciliation;
+the process cannot steal them or automatically retry remote mutations. Windows
+directory metadata power-loss durability remains unqualified; this is not yet a
+fully qualified crash-safe live adapter. The lock must reside in an operator-only
+local directory; ACL provisioning and protection against a malicious local writer
+are outside this implementation. No credentials may be placed there.
+
+See [the topology decision proposal](NETWORK_OWNERSHIP_PROPOSAL.md) and
+[this continuation's report](CONTINUATION_REPORT.md). Historical checkpoints
+below describe earlier states and do not override this activation HOLD.
+
 This implements read-only preflight/measurement commands and a fixture-tested
 lifecycle core, not an activated standing runner pool. No live adapter or
 activation command exists yet. The core's adapter interfaces describe future

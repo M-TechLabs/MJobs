@@ -1,0 +1,25 @@
+{
+  "activation": "HOLD",
+  "proxy_image_id": "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
+  "proxy_receipt": {
+    "commit": "c0a37bd649dd8571de22f5fff9f694ec8f803d26",
+    "path": "docs/evidence/2026-12-21-mjobs-main-integration-proxy-image/QUALIFICATION_RECEIPT.json",
+    "sha256": "318323f3cb173f6222221fd47e41ae8bb95ed76e259bb2468ae8f945cbae4bc0"
+  },
+  "proxy_scope": "shared-workload-pair",
+  "qualified_combined_pool_contract": false,
+  "recipe_hashes": {
+    "Dockerfile": "f069bc53a16a819572585a5f622171e32b978b66be2d64589cffbfeb515837d0",
+    "entrypoint.py": "7a0c2cb32a1c60c3c597f12db3e2c696f1bec3bf611cc353d3f767c4c711b66b",
+    "jit_config.py": "301133790b8f1c1945eafeba7ff013d944f181c643f0baf75688260c0f59a023",
+    "qualify.py": "b4bc23352de5f7a2861a1d6abc390bec7b82c2fd9487da32910440cca7b6ecb6"
+  },
+  "runner_image_id": "sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd",
+  "runner_receipt": {
+    "path": "docs/evidence/2026-12-21-jit-runner-image-qualification/qualification.json",
+    "sha256": "a0f335bbd7286d2c1e411baca588214222d52767c1c9d9028160ec88f4dcb27b"
+  },
+  "runner_source_commit": "6be59ce2af3b50dfc075ccbc170a990e26661ea4",
+  "schema_version": 1,
+  "scope": "artifact-binding-only"
+}

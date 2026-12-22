@@ -1,0 +1,96 @@
+# B1 guarded infrastructure and capacity continuation
+
+Task `task_cbf9431e9246`, dispatch `ctx_a268c7cd2ba0`, 2026-12-22 UTC.
+Base `18089cf5defcfce72183eac507e7a886337784bb`; branch
+`MulattoTech/b1-pool-live-launcher`. Coordinator decision
+`msg_4f0d378900f7` narrows implementation to independent input binding and
+guarded infrastructure pending the network decision. No live adapter activation,
+network/proxy creation, JIT registration, runner start or workflow dispatch.
+
+## Delivered and verified
+
+- Read-only launcher dry-run/preflight; immutable image metadata readback;
+  qualified recipe/evidence comparison; reviewed input-qualification injection
+  boundary that fails closed when unavailable; exact bounded runner create plan.
+- Exclusive journal ownership, atomic/flushed records, strict lease-only schema,
+  interrupted-write/corruption quarantine and refusal to steal abandoned locks.
+  Windows directory metadata power-loss durability is not qualified.
+- Candidate artifact pins derived from PR #1899's merged receipt and the proxy
+  owner's exact local evidence object. Binding-only hash is explicitly distinct
+  from a qualified combined pool contract. Broader PR #1903 input qualification
+  is BLOCKED_DEPENDENCY, with no import/copy from that open branch.
+- Design proposal in `NETWORK_OWNERSHIP_PROPOSAL.md` compares shared leases and
+  separately qualified per-job topology, including peer isolation and proxy cost.
+
+## Approved incumbent capacity change
+
+At 00:05:35 UTC, applied only `docker update --cpus --memory --memory-swap`
+by exact inspected ID to 28 existing containers. No stop/delete/restart/recreate,
+Docker/VM/daemon setting change or unrelated process termination occurred.
+Inventories/labels identified persistent services, no active test fixtures.
+Gitea runner process inventory showed its idle daemon stack, no job subprocess.
+Multiple CPU/RSS samples informed caps: Micro workers showed bursts around
+39–42% of one CPU and received 0.6 CPU ceilings; bounded existing service memory
+ceilings were preserved except two low-usage services (roughly 52/74 MiB RSS)
+reduced from 2 GiB to 1 GiB. Formerly unbounded memory received 512 MiB or 1 GiB
+ceilings, including 1 GiB for Grafana at approximately 458 MiB and Sprout at
+approximately 205 MiB. These samples are not a future peak-load guarantee.
+
+| Evidence | Before | After |
+| --- | --- | --- |
+| Running containers | 28 | 28 |
+| Sum configured CPU ceilings | 25.45, plus unbounded incumbents | 8.0, all bounded |
+| Sum configured memory ceilings | 29,494,345,728 B, plus unbounded incumbents | 32,715,571,200 B, all bounded |
+| Reserve plus incumbents CPU | 27.45 | 10.0 |
+| Reserve plus incumbents memory | 33,789,313,024 B | 37,010,538,496 B |
+| Add two pool slots | 2 CPU / 4,294,967,296 B | same |
+| VM allocation | 12 CPU / 42,061,246,464 B | unchanged |
+| Capacity result | BLOCKED_ENVIRONMENT | CAPACITY_ONLY_PASS |
+
+All exact IDs, StartedAt timestamps and RestartCount values were unchanged;
+all previously healthy containers remained healthy in immediate and delayed
+inspection. Containers without healthchecks were running; full service user
+flows were NOT_RUN. The observed pre-existing worker RestartCount=1 was preserved,
+not introduced by the update. Live container limits are not persisted into Compose
+files and can revert upon a later recreation; admission must always remeasure.
+
+Private receipts (never staged):
+`%TEMP%/mjobs-b1-capacity-task_cbf9431e9246/` contains before/after/delayed raw
+inspect JSON, before/second/after stats, proposed/applied caps by exact ID,
+update log, capacity summary and pinned preflight JSON. Raw inspect may contain
+service environment secrets and must remain local. Restoring prior limits is a
+separate operator action using those receipts; no rollback ran.
+
+`admission.py preflight` remains exit 2 by design: CAPACITY_ONLY_PASS,
+BLOCKED_DEPENDENCY, activation OFF, image/proxy/binding PINNED_NOT_VERIFIED.
+`launcher.py preflight` separately reports artifact_binding MATCH,
+image_readback MATCH, input_qualification BLOCKED_DEPENDENCY, activation HOLD.
+The two-slot CPU budget does not include a new proxy; activation needs additional
+reviewed allocation for that proxy and cannot infer four-slot headroom.
+
+## Verification and remaining gates
+
+Windows Python 3.12 environment `H:/DEV/MJobs/.venv/Scripts/python.exe`:
+
+- `-m unittest discover -s infra/local-runner/pool -p 'test_*.py' -q`:
+  45 passed, including absent input adapter, recipe/binding drift, image contract
+  mutation, exact runtime flags, exclusive journals and recovery quarantine.
+- `-m ruff check` on launcher/journal/test_launcher: PASS after import ordering
+  and explicit exception-type fixes; initial five lint findings were corrected.
+- `-m tools.dev.prepush --integration`: PASS, 18.1 seconds; repository policy,
+  secret scan (zero findings), diff check. Automatic Python/web target selection
+  SKIP; the pool's 45 tests ran explicitly. B2 PostgreSQL/Redis fixture
+  `mjobs-prepush-e962b560c896`: 16 passed plus 18 subtests in 5.44 seconds;
+  disposal confirmed. Fixture required 1.5 CPU / 768 MiB; it fitted with the
+  2 CPU / 4 GiB reserve because no B1 runner or proxy was active.
+
+The final documentation/lint edits do not change B2 integration code, targets,
+dependencies or fixture inputs. Pool tests reran after executable lint edits.
+Full application regression, live JIT/job/cleanup, all network isolation probes,
+trusted input receipt and fresh independent DeepSeek exact-head review remain
+NOT_RUN. No readiness or full live-launcher completion is claimed.
+
+Publish only after fresh hosted running+queued+15 <25 admission. No manual merge,
+auto-merge, settings, secrets, rulesets or routing change is authorized here.
+Coordinator receives exact commit and publication/audit status through worker_done.
+Work completed before the 03:45Z stop/04:00Z hard cutoff.
