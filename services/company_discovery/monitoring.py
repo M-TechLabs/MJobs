@@ -1017,28 +1017,14 @@ def _verify_career_ats_observation(page_detection, response, source, operation, 
     }
 
 
-def _career_ats_binding_changed(connection, source, detection):
-    """Detect a positively identified ATS provider or tenant change.
+def _lost_route_code(detection):
+    """Name why a reviewed route is gone, after that has already been decided.
 
-    A missing ATS signal is inconclusive. Positive authoritative board evidence
-    can request rediscovery, while a bound ATS must also match its provider and
-    any explicitly detected tenant. No evidence changes the enrolled source.
+    Monitored sources are employer feeds or pages with no ATS binding, so ATS
+    evidence alone never stops one whose route still works. On a lost route it
+    labels a probable ATS change for review; it enrolls and replaces nothing.
     """
-    if detection.status != 'MATCH' or not detection.authoritative_enrollment:
-        return False
-    if not source.get('ats_tenant_id'):
-        # Newly exposed, exact board-link evidence is reviewable rediscovery
-        # evidence; it does not authorize replacing a feed-backed source.
-        return True
-    tenant = connection.execute(select(m.company_ats_tenants).where(
-        m.company_ats_tenants.c.id == source['ats_tenant_id'])).mappings().one_or_none()
-    if (tenant is None or tenant['company_id'] != source['company_id']
-            or tenant['provider'] != source['provider']
-            or tenant['tenant_identifier'] != source['tenant']):
-        return False
-    return (detection.provider != tenant['provider']
-            or (detection.tenant is not None
-                and detection.tenant != tenant['tenant_identifier']))
+    return 'MONITOR_ATS_IDENTITY_CHANGED' if detection.status == 'MATCH' else 'MONITOR_FEED_CHANGED'
 
 
 def _verify_endpoint_ats_observation(page_detection, response, source, operation, spec):
@@ -1428,17 +1414,16 @@ def refresh_company_source(store, operation, check=None):
                 raise PublicFetchError('MONITOR_CAREER_URL_CHANGED')
             detected = detect_ats(str(careers.url), careers.text,
                 redirect_chain=[str(response.url) for response in getattr(careers, 'history', ())])
-            with store.engine.connect() as c:
-                if _career_ats_binding_changed(c, source, detected):
-                    raise PublicFetchError('MONITOR_ATS_IDENTITY_CHANGED')
             if source['collection_strategy'] == 'PUBLIC_HTML':
                 if source['endpoint'] != source['career_url']:
                     raise PublicFetchError('MONITOR_FEED_CHANGED')
                 feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
                 # A newly appeared higher-precedence endpoint or conflicting ATS
                 # never silently retargets an existing monitored source.
-                if feeds or detected.status != 'NO_MATCH':
+                if feeds:
                     raise PublicFetchError('MONITOR_FEED_CHANGED')
+                if detected.status != 'NO_MATCH':
+                    raise PublicFetchError(_lost_route_code(detected))
                 feed_attempted = True
                 media_type = (careers.headers.get('content-type') or '').split(';', 1)[0].strip().casefold()
                 if media_type not in {'text/html', 'application/xhtml+xml'}:
@@ -1453,7 +1438,7 @@ def refresh_company_source(store, operation, check=None):
                 feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
                 if not any(_url(feed['url'], 'ENDPOINT') == source['endpoint'] and
                            feed['strategy'] == source['collection_strategy'] for feed in feeds):
-                    raise PublicFetchError('MONITOR_FEED_CHANGED')
+                    raise PublicFetchError(_lost_route_code(detected))
                 feed_attempted = True
                 response = client.get(source['endpoint'])
                 available = True
