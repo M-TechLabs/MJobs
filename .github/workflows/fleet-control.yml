@@ -1,20 +1,22 @@
 name: Fleet control - Windows
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
     branches: [main]
     paths: ['tools/fleet_control/**', '.github/workflows/fleet-control.yml']
-    types: [opened, synchronize, reopened]
   push:
     branches: [main]
     paths: ['tools/fleet_control/**', '.github/workflows/fleet-control.yml']
+  merge_group:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: fleet-control-${{ github.event.pull_request.number || github.ref }}
+  group: fleet-control-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name != 'pull_request' && github.run_id || 'pr' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   regression:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))
     name: Fleet / Windows control regressions
     runs-on: windows-latest
     timeout-minutes: 10
