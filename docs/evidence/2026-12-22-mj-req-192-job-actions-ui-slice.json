@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-22T20:23:25Z",
+  "requirement_id": "MJ-REQ-192",
+  "issue": 193,
+  "result": "PARTIAL",
+  "base_main": "dba1378a4fd9e55f4306bb8b9ae6df8cf214d9b7",
+  "tested": {
+    "revision": "147c39e59499c1c9f28b28c9023509b55214b863",
+    "tree": "cf0598bee6acc8c7a54a0803bc4d0f9bbe4bfc97",
+    "source_sha256": {
+      "apps/web/src/job-application-actions.tsx": "55C6D4A8BFC59BA8EE0209A85EF41F7E328328B25D4A1E9377642A2EBC3B5369",
+      "apps/web/src/job-application-actions.test.tsx": "01A52BBE1F41FCD559E7ED2165CB5F9BB1FFCE10DE2A7A8C06AFDE3D2E19D5B1",
+      "apps/web/src/main.tsx": "AA72C00686962A89E8C4DC40E9BABEB678EEADD03A6BF35E353E6CD7EFD9DA31",
+      "apps/web/src/style.css": "9E7A66AA16E4D3FC27A7883AA3A3EFD0C6218CD54C1E03C336BFDF2732B40EF8",
+      "tests/browser/test_job_actions_193.py": "70488502968918683301D855029B15633734501E81F3C3E0EA143AA1FFB14614"
+    },
+    "runs": [
+      {
+        "command": "npm --prefix apps/web run typecheck && npm --prefix apps/web run lint && npm --prefix apps/web run build",
+        "result": "PASS",
+        "observed": "TypeScript typecheck passed; frontend lint passed (477 files); Vite production build passed (231 modules transformed, 464ms; chunk-size advisory >500 kB).",
+        "dependency_setup": "Temporary apps/web/node_modules NTFS junction to H:\\DEV\\MJobs\\apps\\web\\node_modules; junction and apps/web/dist removed after verification."
+      },
+      {
+        "command": "node apps/web/node_modules/vitest/vitest.mjs run src/job-application-actions.test.tsx src/main.characterization.test.ts src/design-tokens.test.ts src/company-preferences.test.tsx",
+        "result": "PASS",
+        "passed": 44,
+        "files": 4,
+        "failed": 0
+      },
+      {
+        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/browser/test_job_actions_193.py -q --tb=short",
+        "result": "PASS",
+        "passed": 4,
+        "subtests": 19,
+        "skipped": 0,
+        "failed": 0,
+        "note": "Includes Save/Hide/Restore/Not Interested/Add Note/Blacklist/409 conflict/Open Original profile-scoped oracle plus new route-aware quick-nav/doc-shortcut/Apply/Prepare/Direct/Selected/Distinct(3) oracle with synthetic POST /applications and /operations interceptors."
+      },
+      {
+        "command": "python -m tools.verification.catalogue && python -m tools.verification.progress validate && python -m tools.verification.progress_dashboard --check && git diff --check",
+        "result": "PASS"
+      },
+      {
+        "command": "Local Playwright visual, contrast, overflow, and keyboard focus audit (desktop 1280x800 light/dark, mobile 390x844 light)",
+        "result": "PASS",
+        "contrast_checked": 24,
+        "light_contrast_failures": 0,
+        "dark_contrast_failures": 0,
+        "desktop_horizontal_overflow": false,
+        "mobile_horizontal_overflow": false,
+        "focus_visible": "3px solid rgb(22, 93, 204) (#165DCC) verified via keyboard Tab",
+        "note": "Local before/after PNGs captured outside git in agent scratch directory; no PNGs committed."
+      },
+      {
+        "command": "gitleaks",
+        "result": "NOT_RUN",
+        "reason": "gitleaks binary unavailable in PATH; regex scan on git diff reported 0 hits."
+      }
+    ]
+  },
+  "scope": "Local SQLite persistence, loopback Chromium, and synthetic POST /applications + /operations interceptors for route-mode payloads. External submission remains OFF; no provider, external application, or deployment was used.",
+  "remaining": "MJ-REQ-192 remains PARTIAL pending hosted CI / required, independent DeepSeek exact-head audit, real end-to-end document generation worker execution (unmocked POST /applications with Redis/worker PDF render), full browser regression suite, and live acceptance evidence. Note: prior commit ec99f2e9a recorded the pre-rebase tracking-only proof (761d996f8).",
+  "cleanup": "Temporary apps/web/node_modules junction and generated apps/web/dist removed; working tree clean."
+}
