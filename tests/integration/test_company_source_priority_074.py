@@ -1,6 +1,6 @@
 """Persisted recompute of automatic company source priority (MJ-REQ-074)."""
 import copy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import unittest
@@ -232,6 +232,93 @@ class SourcePriorityRecomputeTests(unittest.TestCase):
                 reopened, 'fixture')}[src['id']], 'NORMAL')
             self.assertEqual({row['id']: row['priority'] for row in sources.list_company_source_view(
                 reopened, 'other')}[src['id']], 'DORMANT')
+        finally:
+            reopened.engine.dispose()
+
+    def application(self, job_id, app_id):
+        with self.store.engine.begin() as c:
+            upsert(c, m.routes, {'id': app_id + '-route', 'job_id': job_id, 'company_id': 'acme',
+                'provider': 'rss', 'tenant': 'acme', 'requisition': job_id,
+                'url': 'https://careers.example/' + job_id})
+            upsert(c, m.applications, {'id': app_id, 'job_id': job_id, 'route_id': app_id + '-route',
+                'profile_id': 'fixture', 'profile_version': self.version, 'state': 'CONFIRMED',
+                'target': 'LOCAL', 'fact_ids': [], 'trace': {}, 'document_version': 1,
+                'confirmation': None, 'created_at': '2026-12-01T00:00:00Z',
+                'submitted_at': '2026-12-01T00:00:00Z'})
+
+    def stored_priority(self, store, source):
+        with store.engine.connect() as c:
+            return c.execute(select(m.company_source_profile_priorities).where(
+                m.company_source_profile_priorities.c.profile_id == 'fixture',
+                m.company_source_profile_priorities.c.company_source_id == source['id'])).mappings().one()
+
+    def test_persisted_rows_supply_all_seven_signals(self):
+        src = self.source()
+        self.job(src, 'strong', score=90)
+        self.job(src, 'weak', score=30)
+        with self.store.engine.begin() as c:
+            self.store._audit(c, src['id'], 'COMPANY_SOURCE_REFRESHED', {
+                'company_source_id': src['id'], 'new_postings': 2})
+        self.application('strong', 'seven-app')
+        set_application_pipeline_status(self.store, 'fixture', 'seven-app', 'INTERVIEW', 'seven-interview')
+        set_company_preference(self.store, 'fixture', 'acme', 'PREFERRED', 'seven-preference')
+
+        result = self.run_priority()[0]
+
+        row = self.stored_priority(self.store, src)
+        self.assertEqual((result['priority'], row['priority'], row['reason']),
+                         ('HIGH', 'HIGH', 'USER_PREFERRED'))
+        self.assertEqual(row['evidence']['signals'], {
+            'jobs_total': 2, 'relevant_jobs': 1, 'average_match': 60.0, 'new_jobs_30d': 2,
+            'applications_submitted': 1, 'positive_outcomes': 1, 'interviews': 1, 'offers': 0,
+            'rejections': 0, 'preference': 'PREFERRED', 'days_since_last_seen': 3.0})
+        self.assertEqual(row['evidence']['points'], {
+            'relevant_jobs': 5, 'average_match': 5.0, 'new_job_frequency': 6,
+            'application_success': 5, 'interview_outcomes': 7, 'recency': 15})
+
+    def test_reviewed_email_outcome_recomputes_priority_through_api(self):
+        src = self.source()
+        recent = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        self.job(src, 'mailed', seen=recent)
+        self.application('mailed', 'mail-app')
+        recompute_source_priorities(self.store, 'fixture')
+        self.assertEqual(self.priority(src), 'LOW')
+        app = create_app(self.store, 'http://127.0.0.1:8090', self.root, operation_mode='FIXTURE')
+        base = '/profiles/fixture/applications/mail-app/email-status'
+        with TestClient(app) as client:
+            preview = client.post(base + '/preview', json={
+                'content': 'We are pleased to offer you the position.'})
+            self.assertEqual(preview.status_code, 200, preview.text)
+            self.assertEqual(preview.json()['suggested_status'], 'OFFER')
+            self.assertEqual(self.priority(src), 'LOW')  # a preview is not a reported outcome
+            applied = client.post(f"{base}/{preview.json()['preview_id']}/apply", json={
+                'request_id': 'mail-offer', 'status': 'OFFER', 'reviewed': True,
+                'expected_tracking_sequence': preview.json()['expected_tracking_sequence']})
+            self.assertEqual(applied.status_code, 200, applied.text)
+        self.assertEqual(self.priority(src), 'NORMAL')
+        self.assertEqual(self.stored_priority(self.store, src)['evidence']['signals']['offers'], 1)
+
+    def test_external_application_report_recomputes_priority_through_api(self):
+        src = self.source()
+        self.job(src, 'elsewhere', seen='2020-01-01T00:00:00Z')
+        with self.store.engine.begin() as c:
+            upsert(c, m.routes, {'id': 'elsewhere-route', 'job_id': 'elsewhere', 'company_id': 'acme',
+                'provider': 'rss', 'tenant': 'acme', 'requisition': 'elsewhere',
+                'url': 'https://careers.example/elsewhere'})
+        recompute_source_priorities(self.store, 'fixture')
+        self.assertEqual(self.priority(src), 'DORMANT')
+        app = create_app(self.store, 'http://127.0.0.1:8090', self.root, operation_mode='FIXTURE')
+        with TestClient(app) as client:
+            response = client.post('/applications/external', json={
+                'profile_id': 'fixture', 'request_id': 'applied-elsewhere', 'company': 'Acme',
+                'title': 'Engineer', 'source': 'MANUAL', 'applied_at': '2026-12-01T00:00:00Z',
+                'application_url': 'https://careers.example/elsewhere'})
+            self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(self.priority(src), 'LOW')
+        reopened = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
+        try:
+            row = self.stored_priority(reopened, src)
+            self.assertEqual((row['priority'], row['evidence']['signals']['applications_submitted']), ('LOW', 1))
         finally:
             reopened.engine.dispose()
 
