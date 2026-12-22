@@ -1,0 +1,5 @@
+exit=127
+stdout:
+
+stderr:
+/usr/local/bin/mjobs-entrypoint.sh: line 23: /var/lib/mjobs-runner/runner/run.sh: No such file or directory
