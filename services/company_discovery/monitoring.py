@@ -1027,6 +1027,19 @@ def _lost_route_code(detection):
     return 'MONITOR_ATS_IDENTITY_CHANGED' if detection.status == 'MATCH' else 'MONITOR_FEED_CHANGED'
 
 
+def _detect_career_ats(careers):
+    return detect_ats(str(careers.url), careers.text,
+        redirect_chain=[str(response.url) for response in getattr(careers, 'history', ())])
+
+
+def _lost_feed_code(careers):
+    """Label an already lost feed; unreadable ATS markup must not change that outcome."""
+    try:
+        return _lost_route_code(_detect_career_ats(careers))
+    except (ValueError, RecursionError):
+        return 'MONITOR_FEED_CHANGED'
+
+
 def _verify_endpoint_ats_observation(page_detection, response, source, operation, spec):
     """Project advice only from the dynamically requested public source endpoint."""
     return produce_verify_observation(
@@ -1412,12 +1425,11 @@ def refresh_company_source(store, operation, check=None):
             careers = client.get(source['career_url'])
             if _url(str(careers.url), 'CAREER_URL') != source['career_url']:
                 raise PublicFetchError('MONITOR_CAREER_URL_CHANGED')
-            detected = detect_ats(str(careers.url), careers.text,
-                redirect_chain=[str(response.url) for response in getattr(careers, 'history', ())])
             if source['collection_strategy'] == 'PUBLIC_HTML':
                 if source['endpoint'] != source['career_url']:
                     raise PublicFetchError('MONITOR_FEED_CHANGED')
                 feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
+                detected = _detect_career_ats(careers)
                 # A newly appeared higher-precedence endpoint or conflicting ATS
                 # never silently retargets an existing monitored source.
                 if feeds:
@@ -1438,7 +1450,7 @@ def refresh_company_source(store, operation, check=None):
                 feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
                 if not any(_url(feed['url'], 'ENDPOINT') == source['endpoint'] and
                            feed['strategy'] == source['collection_strategy'] for feed in feeds):
-                    raise PublicFetchError(_lost_route_code(detected))
+                    raise PublicFetchError(_lost_feed_code(careers))
                 feed_attempted = True
                 response = client.get(source['endpoint'])
                 available = True

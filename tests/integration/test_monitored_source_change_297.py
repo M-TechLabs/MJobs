@@ -231,6 +231,24 @@ class MonitoredSourceChangeIsolationTests(unittest.TestCase):
         self.assertIn("https://monitored.example/jobs-v1.json", requests)
         self.assertEqual(self.store.count("canonical_jobs"), 1)
 
+    def test_markup_ats_detection_cannot_read_does_not_stop_a_working_feed(self):
+        result, _ = self._refresh_primary({
+            "/careers": (
+                '<link rel="alternate" type="application/feed+json" href="/jobs-v1.json">'
+                '<form action="http://[broken"></form>'),
+            "/jobs-v1.json": self._feed("still-served-role"),
+            "/jobs/still-served-role": "<html>No structured identity</html>",
+        })
+
+        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(self._monitor(
+            self.store, self.primary_source["id"])["status"], "HEALTHY")
+
+    def test_markup_ats_detection_cannot_read_still_queues_a_lost_feed(self):
+        result, _ = self._refresh_primary({"/careers": '<form action="http://[broken"></form>'})
+
+        self._assert_queued_without_retargeting(result, "MONITOR_FEED_CHANGED")
+
     def test_lost_feed_with_a_new_ats_is_named_as_an_ats_change(self):
         # Workday exposes no exact board tenant, so this is not enrollment evidence.
         # It only names why an already lost route needs rediscovery.
