@@ -1,0 +1,29 @@
+{
+  "requirement": "MJ-REQ-074",
+  "issue": 75,
+  "status": "PARTIAL",
+  "branch": "MulattoTech/finish-75-refill-luna",
+  "head": "7bcc392711c391a3fa45959623f4565492ade41a",
+  "base": "dba1378a4fd9e55f4306bb8b9ae6df8cf214d9b7",
+  "criteria": {
+    "profile_specific_priority_persistence": "Covered by existing profile-priority migration and view implementation; this slice adds two-profile isolation regression.",
+    "automatic_recompute_after_preference_and_outcome_writes": "Covered by existing preference and pipeline status write hooks; this slice verifies API OFFER write recomputes only its profile.",
+    "api_durable_readback_and_restart": "API status update and profile-specific readback are verified after reopening the SQLite store."
+  },
+  "validation": {
+    "focused_command": "python -m pytest -q tests/integration/test_company_source_priority_074.py tests/integration/test_company_source_profile_priority_migration.py tests/unit/test_company_source_priority_074.py tests/unit/test_company_priority_signals.py",
+    "focused_result": "24 passed, 6 subtests passed in 8.80s",
+    "prepush_command": "python -m tools.dev.prepush --skip-web --budget-seconds 300",
+    "prepush_result": "diff-check, repository-policy, and secret-scan passed; broad tests/unit timed out at 289.2s",
+    "repository_policy": "PASS: python -m tools.ci.check_repository",
+    "catalogue": "PASS",
+    "progress_validation": "PASS",
+    "progress_dashboard": "CURRENT",
+    "commit_provenance": "PASS: python -m tools.verification.commit_provenance --commit HEAD"
+  },
+  "limits": [
+    "No hosted CI or independent exact-head review has run.",
+    "The focused suite passes; broad exact-head unit suite timed out in the bounded prepush run.",
+    "No live provider, deployment, merge, or release validation is claimed."
+  ]
+}
