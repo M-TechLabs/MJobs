@@ -476,6 +476,270 @@
   margin-top: var(--space-2);
 }
 
+/* Company intelligence workspace & generated context refinements (issue 391) */
+.company-workspace {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.company-workspace-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.company-workspace-header p {
+  margin: var(--space-1) 0 0;
+  max-width: 72ch;
+  font-size: var(--type-xs);
+}
+
+.company-workspace-loading {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.company-workspace-body {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.company-workspace-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin: 0;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.company-workspace-summary > div {
+  min-width: 0;
+}
+
+.company-workspace-summary dt {
+  margin: 0;
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-muted);
+}
+
+.company-workspace-summary dd {
+  margin: var(--space-1) 0 0;
+  font-size: var(--type-sm);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.company-workspace-summary code,
+.company-workspace-error-code code,
+.company-employer-statement code {
+  font-size: var(--type-xs);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.company-workspace-section {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.company-workspace-section h5 {
+  margin: 0;
+  font-size: var(--type-sm);
+  font-weight: var(--weight-title);
+  color: var(--color-text);
+}
+
+.company-workspace-section h6 {
+  margin: var(--space-3) 0 0;
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-muted);
+}
+
+.company-workspace-candidates {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.company-disclosure-body .company-workspace-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.company-workspace-item {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+  min-width: 0;
+}
+
+.company-workspace-item:last-child {
+  border-bottom: 0;
+}
+
+.company-workspace-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.company-workspace-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.company-workspace-meta {
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.company-workspace-meta a {
+  color: var(--color-link);
+}
+
+.company-workspace-error-code {
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-group);
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+  font-size: var(--type-xs);
+}
+
+.company-workspace-fit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+}
+
+.company-workspace-fit-grid > div {
+  min-width: 0;
+}
+
+.company-workspace-fit-grid dt {
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+.company-workspace-fit-grid dd {
+  margin: var(--space-1) 0 0;
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+}
+
+.company-workspace-missing {
+  margin: var(--space-1) 0 0;
+  font-size: var(--type-xs);
+  color: var(--color-warning);
+}
+
+.company-workspace-milestones {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  font-size: var(--type-xs);
+  color: var(--color-text);
+}
+
+.company-workspace-milestones li {
+  padding: 0;
+  border-bottom: 0;
+}
+
+.company-generated-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.company-generated-revisions {
+  display: grid;
+  gap: var(--space-4);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.company-generated-revision {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+  min-width: 0;
+}
+
+.company-generated-revision-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.company-generated-review {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.company-employer-statement {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-2) 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-group);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.company-employer-statement-heading {
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-warning);
+}
+
+.company-employer-statement blockquote {
+  margin: var(--space-1) 0;
+  padding: 0;
+  font-size: var(--type-sm);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.company-employer-statement .company-workspace-meta {
+  color: var(--color-warning);
+}
+
 /* Pagination */
 .company-sources-pagination {
   display: flex;
@@ -560,6 +824,30 @@
   .company-source-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-3);
+  }
+
+  .company-workspace-header {
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .company-workspace-header .ui-button {
+    width: 100%;
+  }
+
+  .company-workspace-summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  .company-workspace-item-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .company-generated-revision-head {
+    flex-direction: column;
+    align-items: flex-start;
   }
 
   .company-disclosure-body .source-monitoring dl {
