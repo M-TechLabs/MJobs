@@ -18,6 +18,7 @@ from packages.persistence.store import Store, upsert
 from services.company_discovery import company_context_refresh as refresh
 from services.company_discovery.aliases import record_company_alias
 from services.company_discovery.company_context import (
+    approved_company_context_for_job,
     list_company_contexts,
     review_company_context,
     save_company_context,
@@ -54,7 +55,7 @@ STATEMENT_KEYS = {
 
 
 def _jsonld_page(description, *, name="Acme",
-                 url="https://careers.acme.example/about"):
+                 url="https://careers.acme.example/about", body="Acme page"):
     organization = {
         "@type": "https://schema.org/Organization",
         "name": name,
@@ -68,7 +69,7 @@ def _jsonld_page(description, *, name="Acme",
     return (
         "<!doctype html><html><head>"
         '<script type="application/ld+json">' + payload + "</script>"
-        "</head><body>Acme page</body></html>"
+        "</head><body>" + body + "</body></html>"
     )
 
 
@@ -849,7 +850,22 @@ class CompanyContextRefreshTests(unittest.TestCase):
     def test_absent_statement_is_omitted_without_blocking_refresh(self):
         page = _jsonld_page(
             "Other Employer builds regional infrastructure.", name="Other Employer",
+            body="<p>Acme builds regional infrastructure.</p>",
         )
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_UNSUPPORTED"):
+            refresh.refresh_company_context(
+                self.store, self.source["id"], profile_id="fixture",
+                expected_profile_version=self.profile_version, expected_revision=0,
+                request_id="statement-absent-script-quote",
+                source_url="https://careers.acme.example/about",
+                summarize=self._summarize(
+                    summary="Other Employer builds regional infrastructure.",
+                    excerpt_text="Other Employer",
+                ),
+                client=self._client(page),
+            )
+        self.assertEqual(self.store.count("company_intelligence_revisions"), 0)
         called = []
         revision = refresh.refresh_company_context(
             self.store, self.source["id"], profile_id="fixture",
@@ -857,8 +873,6 @@ class CompanyContextRefreshTests(unittest.TestCase):
             request_id="statement-absent",
             source_url="https://careers.acme.example/about",
             summarize=self._summarize(
-                summary="Other Employer builds regional infrastructure.",
-                signals=["Regional infrastructure"],
                 called=called, excerpt_text="Other Employer",
             ),
             client=self._client(page),
@@ -876,6 +890,91 @@ class CompanyContextRefreshTests(unittest.TestCase):
             content_sha256=revision["content_sha256"],
         )
         self.assertTrue(approved["user_approved"])
+
+    def test_saved_revision_without_source_support_cannot_be_approved_or_used(self):
+        """A revision saved under the earlier substring rule must fail closed."""
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.jobs, {
+                "id": "job-acme", "company_id": "acme", "requisition": "REQ-1",
+                "title": "Systems Administrator", "description": "Synthetic.",
+                "skills": ["Python"], "location": "Remote",
+                "remote_type": "REMOTE", "attributes": {},
+            })
+            upsert(connection, m.postings, {
+                "id": "posting-acme", "job_id": "job-acme",
+                "source": "company-feed:" + self.source["id"],
+                "source_job_id": "REQ-1",
+                "source_url": "https://careers.acme.example/jobs.xml",
+                "application_url": "https://careers.acme.example/jobs/1",
+                "raw": {"id": "REQ-1"}, "fetched_at": "2026-12-20T00:00:00Z",
+            })
+
+        def context_for_job():
+            return approved_company_context_for_job(
+                self.store, "job-acme", "acme", "fixture",
+            )
+
+        def overwrite_with_unsupported_claim():
+            content = json.dumps({
+                "company_name": "Acme", "industry": "Regional infra",
+                "summary": "Acme builds regional infrastructure.",
+                "key_signals": ["Regional infrastructure"],
+            }, sort_keys=True, separators=(",", ":"))
+            digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+            with self.store.engine.begin() as connection:
+                connection.execute(m.company_intelligence_revisions.update().values(
+                    content=content, content_sha256=digest,
+                ))
+            return digest
+
+        first = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="legacy-unsupported",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(), client=self._client(),
+        )
+        self.assertEqual(first["source_support"], "SUPPORTED")
+        scope = {"profile_id": "fixture", "company_source_id": self.source["id"]}
+
+        def assert_excluded():
+            row = refresh.list_generated_company_contexts(
+                self.store, self.source["id"], profile_id="fixture",
+            )[0]
+            self.assertEqual(row["content_integrity"], "VALID")
+            self.assertEqual(row["source_snapshot_integrity"], "VALID")
+            self.assertEqual(row["source_support"], "UNSUPPORTED")
+            self.assertFalse(row["user_approved"])
+            self.assertIsNone(refresh.approved_generated_company_context(
+                self.store, self.source["id"], "fixture",
+            ))
+            self.assertEqual(context_for_job()["content_origin"], "USER_PROVIDED")
+
+        digest = overwrite_with_unsupported_claim()
+        assert_excluded()
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_UNSUPPORTED"):
+            refresh.review_generated_company_context(
+                self.store, first["id"], approved=True, content_sha256=digest, **scope,
+            )
+        self.assertEqual(self._revision_row(first["id"])["review_state"], "PENDING")
+
+        # Already approved before the rule tightened: kept in history, unused.
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_intelligence_revisions.update().values(
+                review_state="APPROVED", reviewed_at="2999-01-01T00:00:00Z",
+            ))
+        assert_excluded()
+
+        # Rejection stays available for an unsupported pending proposal.
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_intelligence_revisions.update().values(
+                review_state="PENDING", reviewed_at=None,
+            ))
+        rejected = refresh.review_generated_company_context(
+            self.store, first["id"], approved=False, content_sha256=digest, **scope,
+        )
+        self.assertEqual(rejected["review_state"], "REJECTED")
 
     def test_statement_provenance_tampering_blocks_integrity_and_approval(self):
         page = _jsonld_page("Acme builds regional infrastructure.")
@@ -977,6 +1076,20 @@ class CompanyContextRefreshTests(unittest.TestCase):
             self.store, "other", "Acme Holdings", verified=True,
             source="synthetic conflicting alias",
         )
+        visible = "<p>Acme builds regional infrastructure.</p>"
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_UNSUPPORTED"):
+            refresh.refresh_company_context(
+                self.store, self.source["id"], profile_id="fixture",
+                expected_profile_version=self.profile_version, expected_revision=1,
+                request_id="statement-alias-shared-script-quote",
+                source_url="https://careers.acme.example/about",
+                summarize=self._summarize(
+                    excerpt_text="Acme Holdings",
+                    summary="Acme Holdings builds regional infrastructure.",
+                ),
+                client=self._client(page),
+            )
         shared = refresh.refresh_company_context(
             self.store, self.source["id"], profile_id="fixture",
             expected_profile_version=self.profile_version, expected_revision=1,
@@ -984,10 +1097,11 @@ class CompanyContextRefreshTests(unittest.TestCase):
             source_url="https://careers.acme.example/about",
             summarize=self._summarize(
                 expect_statement=False, excerpt_text="Acme Holdings",
-                summary="Acme Holdings builds regional infrastructure.",
-                signals=["Regional infrastructure"],
             ),
-            client=self._client(page),
+            client=self._client(_jsonld_page(
+                "Acme Holdings builds regional infrastructure.",
+                name="Acme Holdings", body=visible,
+            )),
         )
         self.assertEqual(set(shared["source_snapshot"]), SNAPSHOT_KEYS)
         self.assertNotIn("employer_statement", shared["source_snapshot"])
@@ -998,6 +1112,7 @@ class CompanyContextRefreshTests(unittest.TestCase):
         )
         unverified_page = _jsonld_page(
             "Acme Labs builds regional infrastructure.", name="Acme Labs",
+            body=visible,
         )
         unverified = refresh.refresh_company_context(
             self.store, self.source["id"], profile_id="fixture",
@@ -1006,8 +1121,6 @@ class CompanyContextRefreshTests(unittest.TestCase):
             source_url="https://careers.acme.example/about",
             summarize=self._summarize(
                 expect_statement=False, excerpt_text="Acme Labs",
-                summary="Acme Labs builds regional infrastructure.",
-                signals=["Regional infrastructure"],
             ),
             client=self._client(unverified_page),
         )

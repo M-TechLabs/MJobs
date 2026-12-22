@@ -38,6 +38,7 @@ export type GeneratedCompanyContextRevision = {
   reviewed_at: string | null;
   created_at: string;
   profile_current?: boolean;
+  source_support?: 'SUPPORTED' | 'UNSUPPORTED';
 };
 
 type GeneratedContextSource = {
@@ -158,6 +159,8 @@ function parseRevision(
     created_at: value.created_at,
     ...(typeof value.profile_current === 'boolean'
       ? {profile_current: value.profile_current} : {}),
+    ...(value.source_support === 'SUPPORTED' || value.source_support === 'UNSUPPORTED'
+      ? {source_support: value.source_support} : {}),
   };
 }
 
@@ -224,6 +227,8 @@ const ERROR_MESSAGES: Record<string, string> = {
     'The first-party source returned invalid evidence. Existing approved generated context remains visible and unchanged.',
   COMPANY_CONTEXT_SUMMARY_INVALID:
     'The summarizer returned an invalid typed company summary. Existing approved generated context remains visible and unchanged.',
+  COMPANY_CONTEXT_SUMMARY_UNSUPPORTED:
+    'The summary used wording that is not in the source page, so it was not accepted. Existing approved generated context remains visible and unchanged.',
   COMPANY_CONTEXT_REVISION_STALE:
     'The generated revision changed. Reload the current profile and revisions before trying again.',
   COMPANY_CONTEXT_PROFILE_STALE:
@@ -515,7 +520,12 @@ export function GeneratedCompanyContextPanel({
               This revision was generated for profile version {revision.profile_version},
               which is not the current profile version.
             </p>}
-            {revision.review_state === 'APPROVED' && <p role="status">
+            {revision.source_support === 'UNSUPPORTED' && <p role="status">
+              This summary did not pass the source check, so it cannot be approved and is
+              left out of cover letters. Refresh generated context to create a new proposal.
+            </p>}
+            {revision.review_state === 'APPROVED'
+              && revision.source_support !== 'UNSUPPORTED' && <p role="status">
               Reviewed and approved. {revision.reviewed_at
                 ? `Reviewed ${formatTimestamp(revision.reviewed_at)}.` : ''}
               Approval is recorded for this generated revision only and does not change the
@@ -535,7 +545,8 @@ export function GeneratedCompanyContextPanel({
               </label>
               <button type="button"
                 disabled={busy || reviewing !== '' || !acknowledged[revision.id]
-                  || revision.identity_status !== 'VERIFIED'}
+                  || revision.identity_status !== 'VERIFIED'
+                  || revision.source_support === 'UNSUPPORTED'}
                 onClick={() => void reviewRevision(revision, true)}>
                 Approve generated context
               </button>

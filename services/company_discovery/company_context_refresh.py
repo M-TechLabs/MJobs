@@ -15,8 +15,11 @@ import hashlib
 import html
 import json
 import math
+import re
 import unicodedata
 
+from bs4 import BeautifulSoup
+from bs4.element import NavigableString
 from sqlalchemy import func, select
 
 from packages.persistence import models as m
@@ -44,6 +47,7 @@ from services.company_discovery.public_client import (
     PublicCompanyClient,
     PublicFetchError,
 )
+from services.discovery.sources.structured_text import _BLOCK_TAGS, _HIDDEN_STYLE
 from services.normalization.jobs import normalize_company_name
 
 
@@ -58,6 +62,14 @@ _SNAPSHOT_KEYS = frozenset({
     "text_excerpt",
 })
 _STATEMENT_SNAPSHOT_KEY = "employer_statement"
+_SUPPORT_BOUNDARY_TAGS = tuple(sorted(_BLOCK_TAGS | {
+    "body", "br", "button", "caption", "head", "html", "label", "li", "option",
+    "summary", "title",
+}))
+_UNPARSED_MARKUP = re.compile(r"<[A-Za-z!/?]")
+# Punctuation that keeps two word characters in one token: hyphens, soft hyphen,
+# decimal/thousands separators, and apostrophes.
+_WORD_CONNECTORS = frozenset("-\u2010\u00ad.,'\u2019")
 
 
 def _canonical_bytes(value):
@@ -144,27 +156,107 @@ def _normalize_support_text(value):
     return " ".join(unicodedata.normalize("NFKC", html.unescape(value)).casefold().split())
 
 
+def _visible_excerpt_blocks(excerpt, *, truncated):
+    """Return the visible text blocks of a captured page excerpt.
+
+    Markup, attributes, comments, scripts and hidden elements are not source
+    statements.  Blocks stay separate so a quote cannot be assembled from two
+    unrelated headings, list items or table cells.
+    """
+    if truncated:
+        # The final token may be only the first part of a longer source word.
+        excerpt = re.sub(r"\S+\Z", "", excerpt)
+    try:
+        document = BeautifulSoup(excerpt, "html.parser")
+        for element in document(("script", "style", "noscript", "template")):
+            element.decompose()
+        for element in list(document.find_all(True)):
+            if element.decomposed:
+                continue
+            aria_hidden = element.get("aria-hidden")
+            style = element.get("style")
+            if (element.has_attr("hidden")
+                    or (isinstance(aria_hidden, str)
+                        and aria_hidden.strip().casefold() == "true")
+                    or (isinstance(style, str) and _HIDDEN_STYLE.search(style))):
+                element.decompose()
+        for element in list(document.find_all(_SUPPORT_BOUNDARY_TAGS)):
+            element.insert_before(NavigableString("\x00"))
+            element.insert_after(NavigableString("\x00"))
+        parts = []
+        for node in document.strings:
+            # html.parser returns an unterminated tag or comment as text.
+            if _UNPARSED_MARKUP.match(node.lstrip()):
+                break
+            parts.append(str(node))
+    except Exception:
+        return []
+    return "".join(parts).split("\x00")
+
+
+def _is_word_character(value):
+    return value.isalnum() or value == "_" or unicodedata.category(value)[0] == "M"
+
+
+def _continues_token(source, edge, step):
+    """Whether the text just beyond a match edge belongs to the same token."""
+    outside = edge + step
+    if not 0 <= outside < len(source):
+        return False
+    if _is_word_character(source[outside]):
+        return True
+    beyond = outside + step
+    return (source[outside] in _WORD_CONNECTORS
+            and _is_word_character(source[edge])
+            and 0 <= beyond < len(source)
+            and _is_word_character(source[beyond]))
+
+
+def _quotes_whole_words(claim, source):
+    start = source.find(claim)
+    while start >= 0:
+        if (not _continues_token(source, start, -1)
+                and not _continues_token(source, start + len(claim) - 1, 1)):
+            return True
+        start = source.find(claim, start + 1)
+    return False
+
+
 def _summary_has_source_support(result, source_snapshot):
-    """Require each generated factual field to quote the captured source."""
+    """Require each generated factual field to quote whole, visible source words."""
     if not isinstance(source_snapshot, dict):
         return False
     evidence = []
     excerpt = source_snapshot.get("text_excerpt")
-    if isinstance(excerpt, str) and excerpt.strip():
-        evidence.append(_normalize_support_text(excerpt))
+    if isinstance(excerpt, str):
+        length = source_snapshot.get("text_length")
+        evidence.extend(_visible_excerpt_blocks(
+            excerpt,
+            truncated=type(length) is int and length > len(excerpt),
+        ))
     statement = source_snapshot.get(_STATEMENT_SNAPSHOT_KEY)
     if isinstance(statement, dict):
         quote = statement.get("statement")
-        if isinstance(quote, str) and quote.strip():
-            evidence.append(_normalize_support_text(quote))
-    if not evidence:
-        return False
+        if isinstance(quote, str):
+            evidence.append(quote)
+    evidence = [value for value in map(_normalize_support_text, evidence) if value]
     claims = [result.industry, result.summary, *result.key_signals]
     for claim in claims:
         normalized = _normalize_support_text(claim)
-        if not normalized or not any(normalized in source for source in evidence):
+        if (not any(map(str.isalnum, normalized))
+                or not any(_quotes_whole_words(normalized, source)
+                           for source in evidence)):
             return False
     return True
+
+
+def _stored_summary_has_source_support(row):
+    """Re-run the support check on a saved revision before it is trusted."""
+    try:
+        result = parse_structured_output(row.get("content"), CompanySummaryResult)
+    except (StructuredOutputError, TypeError, ValueError):
+        return False
+    return _summary_has_source_support(result, row.get("source_snapshot"))
 
 
 def _summary_result(raw, source_snapshot):
@@ -381,6 +473,9 @@ def _display(connection, row, *, replayed=False):
     snapshot_integrity = _snapshot_integrity(result)
     result["content_integrity"] = "VALID" if integrity else "MISMATCH"
     result["source_snapshot_integrity"] = "VALID" if snapshot_integrity else "MISMATCH"
+    supported = bool(integrity and snapshot_integrity
+                     and _stored_summary_has_source_support(result))
+    result["source_support"] = "SUPPORTED" if supported else "UNSUPPORTED"
     proof = _identity_for_source_url(
         connection, row["company_source_id"], row["source_url"], row["company_id"],
     )
@@ -395,7 +490,7 @@ def _display(connection, row, *, replayed=False):
     profile_version = connection.execute(select(m.profiles.c.version).where(
         m.profiles.c.id == row["profile_id"])).scalar_one_or_none()
     result["profile_current"] = profile_version == row["profile_version"]
-    if (not current or not integrity or not snapshot_integrity
+    if (not current or not integrity or not snapshot_integrity or not supported
             or not result["profile_current"]):
         result["user_approved"] = False
     result["replayed"] = bool(replayed)
@@ -642,6 +737,8 @@ def review_generated_company_context(store, revision_id, *, approved,
                 return _display(connection, row)
             raise ValueError("COMPANY_CONTEXT_REVIEW_CONFLICT")
         if approved:
+            if not _stored_summary_has_source_support(row):
+                raise ValueError("COMPANY_CONTEXT_SUMMARY_UNSUPPORTED")
             proof = _identity_for_source_url(
                 connection, row["company_source_id"], row["source_url"],
                 row["company_id"],
