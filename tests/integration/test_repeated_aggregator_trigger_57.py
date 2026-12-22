@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
@@ -361,9 +361,20 @@ class RepeatedAggregatorTrigger57Tests(unittest.TestCase):
         for index in range(70):
             record_company_alias(self.store, f"cap-{index:03d}", "Shared Large Brand",
                                  "BRAND", "synthetic", ["synthetic"], verified=True)
+        statements = []
+
+        def record(_connection, _cursor, statement, *_):
+            statements.append(statement)
+
         with self.store.engine.connect() as connection:
+            event.listen(connection, "before_cursor_execute", record)
             bounded = rule.employer_cluster(connection, "cap-000")
         self.assertEqual(len(bounded), rule.MAX_CLUSTER_COMPANIES)
+        # The database, not Python, bounds each neighbor fetch.
+        self.assertTrue(statements)
+        for statement in statements:
+            self.assertIn("ORDER BY", statement)
+            self.assertIn("LIMIT", statement)
         self.assertEqual(
             bounded, sorted(f"cap-{index:03d}" for index in range(rule.MAX_CLUSTER_COMPANIES)))
 

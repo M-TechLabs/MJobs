@@ -670,15 +670,12 @@ def execute_operation(operation_id, *, registry_module=None,
                     )
                     with store.engine.connect() as authority_connection:
                         validate_typed_route_dispatch(authority_connection, operation)
-                        validate_source_broken_dispatch(authority_connection, store, operation)
+                        source_broken_dispatch = validate_source_broken_dispatch(
+                            authority_connection, store, operation)
                 except ValueError as error:
                     raise PublicFetchError(str(error)) from None
                 typed_route_dispatch = any(key in params for key in (
                     "verified_route_intent_id", "verified_route_intent_fingerprint",
-                ))
-                source_broken_dispatch = any(key in params for key in (
-                    "source_broken_id", "source_broken_collector_id",
-                    "source_broken_failure_kind", "source_broken_fingerprint",
                 ))
                 fixture_native = "fixture_native_acquisition" in params
                 if fixture_native and (operation_mode != "FIXTURE" or not params.get("discovery_request_id")):
@@ -735,7 +732,8 @@ def execute_operation(operation_id, *, registry_module=None,
                             return authorize_source_broken_rediscovery(
                                 store, operation, connection=connection,
                             )
-                        enrollment_guard.source_broken_rediscovery = True
+                        enrollment_guard.source_broken_collector_id = (
+                            params["source_broken_collector_id"])
                         discovery_kwargs["enrollment_guard"] = enrollment_guard
                     result = discover_company_source(store, params["candidate"], client, **discovery_kwargs)
                 finally:

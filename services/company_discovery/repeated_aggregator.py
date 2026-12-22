@@ -57,19 +57,22 @@ def employer_cluster(connection, company_id):
             aliases.c.company_id.in_(frontier), aliases.c.verified.is_(True))
         shared_domains = select(domains.c.domain).where(
             domains.c.company_id.in_(frontier), domains.c.verified.is_(True))
-        alias_neighbors = connection.execute(select(aliases.c.company_id).where(
+        # Each query is ordered and limited, so a heavily shared alias or
+        # domain cannot materialize more than the cluster can still accept.
+        remaining = MAX_CLUSTER_COMPANIES - len(cluster)
+        alias_neighbors = connection.execute(select(aliases.c.company_id).distinct().where(
             aliases.c.verified.is_(True),
             aliases.c.normalized_alias.in_(shared_aliases),
-            ~aliases.c.company_id.in_(sorted(cluster)))).scalars().all()
-        domain_neighbors = connection.execute(select(domains.c.company_id).where(
+            ~aliases.c.company_id.in_(sorted(cluster))
+        ).order_by(aliases.c.company_id).limit(remaining)).scalars().all()
+        domain_neighbors = connection.execute(select(domains.c.company_id).distinct().where(
             domains.c.verified.is_(True),
             domains.c.domain.in_(shared_domains),
-            ~domains.c.company_id.in_(sorted(cluster)))).scalars().all()
-        next_frontier = sorted((set(alias_neighbors) | set(domain_neighbors)) - cluster)
+            ~domains.c.company_id.in_(sorted(cluster))
+        ).order_by(domains.c.company_id).limit(remaining)).scalars().all()
+        next_frontier = sorted(set(alias_neighbors) | set(domain_neighbors))[:remaining]
         if not next_frontier:
             break
-        remaining = MAX_CLUSTER_COMPANIES - len(cluster)
-        next_frontier = next_frontier[:remaining]
         cluster.update(next_frontier)
         frontier = next_frontier
     return sorted(cluster)

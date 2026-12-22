@@ -18,6 +18,7 @@ from packages.persistence.store import Store, upsert
 from services.company_discovery.domains import record_company_domain
 from services.company_discovery.public_client import PublicCompanyClient, PublicFetchError
 from services.company_discovery.source_failure import (
+    SourceBrokenAuthorizationError,
     authorize_source_broken_rediscovery,
     queue_broken_source_rediscovery,
     validate_source_broken_dispatch,
@@ -326,6 +327,126 @@ class FirstPartySourceFailure57Tests(unittest.TestCase):
                 m.operations.c.id == operation["id"])).mappings().one())
         self.assertEqual(row["state"], "BLOCKED")
         self.assertEqual(row["error"], "DISCOVERY_AUTHORIZATION_CHANGED")
+
+    def _set_params(self, operation_id, params):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation_id,
+            ).values(params=params, state="QUEUED", error=None))
+
+    def _assert_blocked_before_client(self, operation_id):
+        with patch.dict(os.environ, self.env), patch(
+                "workers.tasks.PublicCompanyClient",
+                side_effect=AssertionError("refused operation created a client")) as client:
+            result = execute_operation(operation_id)
+        client.assert_not_called()
+        self.assertEqual(result["status"], "BLOCKED", result)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.operations.c.error).where(
+                m.operations.c.id == operation_id)).scalar_one(),
+                "DISCOVERY_AUTHORIZATION_CHANGED")
+
+    def test_stripped_or_partial_markers_are_refused_before_client_creation(self):
+        self._fail("SOURCE_HTTP_404")
+        operation = self._operations()[0]
+        original = operation["params"]
+        markers = sorted(key for key in original if key.startswith("source_broken_"))
+        self.assertEqual(len(markers), 4)
+        unmarked = {key: value for key, value in original.items() if key not in markers}
+        cases = {
+            "all-stripped": unmarked,
+            "stripped-and-relabelled": {**unmarked, "trigger_reason": "USER_SAVED_COMPANY"},
+            "stripped-with-monitoring": {**unmarked, "monitoring_source_id": "foreign"},
+            **{f"without-{marker}": {key: value for key, value in original.items()
+                                     if key != marker} for marker in markers},
+        }
+        for case, params in cases.items():
+            with self.subTest(case=case):
+                self._set_params(operation["id"], params)
+                self._assert_blocked_before_client(operation["id"])
+        # Without the ledger row, the content-derived id still refuses it.
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.delete().where(
+                m.audit.c.action == "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED"))
+        self._set_params(operation["id"], unmarked)
+        self._assert_blocked_before_client(operation["id"])
+
+    def test_unmarked_broken_reason_is_admitted_only_as_an_unmodified_explicit_request(self):
+        queued = queue_company_discovery(
+            self.store, self.candidate, REASON, profile_id="fixture", public=True,
+        )
+        operation = next(item for item in self._operations()
+                         if item["id"] == queued["operation_id"])
+        with self.store.engine.connect() as connection:
+            self.assertFalse(validate_source_broken_dispatch(
+                connection, self.store, operation))
+        # The same params under any other id have no verified state at all.
+        for changed in (
+            {**operation, "id": "0" * 64},
+            {**operation, "params": {**operation["params"], "profile_id": "other"}},
+        ):
+            with self.store.engine.connect() as connection:
+                with self.assertRaisesRegex(ValueError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+                    validate_source_broken_dispatch(connection, self.store, changed)
+
+    def _bound_guard(self):
+        def guard(_connection):
+            raise AssertionError("the fetch fails before any import")
+        guard.source_broken_collector_id = self.collector["id"]
+        return guard
+
+    def _release_backoff(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.job_sources).where(
+                m.job_sources.c.id == self.collector["id"],
+            ).values(last_attempt="2000-01-01T00:00:00+00:00", backoff_until=None))
+
+    def test_only_local_authorization_failure_preserves_health_during_rediscovery(self):
+        self._fail("SOURCE_HTTP_404")
+        before = self._collector()
+        with patch.object(Greenhouse, "_get", side_effect=SourceBrokenAuthorizationError(
+                "DISCOVERY_AUTHORIZATION_CHANGED")):
+            with self.assertRaises(SourceBrokenAuthorizationError):
+                collect_source(self.store, self.collector["id"], "fixture",
+                               import_guard=self._bound_guard())
+        after = self._collector()
+        for key in ("health_status", "consecutive_failures", "last_error",
+                    "last_failure_kind", "backoff_until"):
+            self.assertEqual(after[key], before[key], key)
+
+        for code in ("PUBLIC_DNS_FAILED", "COMPANY_DISCOVERY_ROBOTS_BLOCKED",
+                     "COMPANY_DISCOVERY_REDIRECT_BLOCKED"):
+            with self.subTest(code=code):
+                self._release_backoff()
+                failures = self._collector()["consecutive_failures"]
+                with patch.object(Greenhouse, "_get", side_effect=PublicFetchError(code)):
+                    with self.assertRaises(Exception):
+                        collect_source(self.store, self.collector["id"], "fixture",
+                                       import_guard=self._bound_guard())
+                failed = self._collector()
+                self.assertEqual(failed["health_status"], "FAILED")
+                self.assertEqual(failed["consecutive_failures"], failures + 1)
+                self.assertIsNotNone(failed["backoff_until"])
+
+    def test_backoff_bypass_applies_only_to_the_named_collector(self):
+        other = configure_source(self.store, "othertenant")
+        for field, value, code in (
+            ("backoff_until", "2999-01-01T00:00:00+00:00", "SOURCE_BACKOFF"),
+            ("last_attempt", "2999-01-01T00:00:00+00:00", "SOURCE_COOLDOWN"),
+        ):
+            with self.subTest(code=code):
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.job_sources).where(
+                        m.job_sources.c.id == other,
+                    ).values(backoff_until=None, last_attempt=None))
+                    connection.execute(update(m.job_sources).where(
+                        m.job_sources.c.id == other).values(**{field: value}))
+                with patch.object(Greenhouse, "_get",
+                                  side_effect=AssertionError("unexpected fetch")) as fetch:
+                    with self.assertRaisesRegex(SourceError, code):
+                        collect_source(self.store, other, "fixture",
+                                       import_guard=self._bound_guard())
+                fetch.assert_not_called()
 
     def test_disabled_company_discovery_policy_refuses_queued_operation(self):
         self._fail("SOURCE_HTTP_404")

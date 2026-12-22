@@ -54,6 +54,11 @@ _CONFLICTING_KEYS = (
     "aggregator_bootstrap",
 )
 _FAILURE_KINDS = frozenset({"STRUCTURAL", "RETRYABLE"})
+_QUEUED_ACTION = "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED"
+
+
+class SourceBrokenAuthorizationError(PublicFetchError):
+    """Local revocation of a broken-source rediscovery, never a provider failure."""
 
 
 def classify_collection_failure(failure, operation_category):
@@ -273,7 +278,7 @@ def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kin
             store, "COMPANY_DISCOVER", bound["company_id"], params,
             connection=connection, task_key=task_key,
         )
-        store._audit(connection, bound["id"], "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED", {
+        store._audit(connection, bound["id"], _QUEUED_ACTION, {
             "company_source_id": bound["id"],
             "company_id": bound["company_id"],
             "collector_source_id": collector_id,
@@ -385,16 +390,41 @@ def _validate_authorization(connection, store, operation):
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
 
 
+def _requires_source_broken_authority(connection, operation, params):
+    """Decide from durable state as well as params, which can lose markers.
+
+    Monitoring rediscovery carries its own authority. Any other
+    KNOWN_SOURCE_BROKEN operation is unmarked only when it is still the exact
+    explicit request its content-derived id was computed from.
+    """
+    if any(key in params for key in _MARKER_KEYS):
+        return True
+    operation_id = operation.get("id")
+    if connection.execute(select(m.audit.c.id).where(
+            m.audit.c.action == _QUEUED_ACTION,
+            m.audit.c.payload["operation_id"].as_string() == operation_id,
+    ).limit(1)).first() is not None:
+        return True
+    return (params.get("trigger_reason") == "KNOWN_SOURCE_BROKEN"
+            and not params.get("monitoring_source_id")
+            and operation_id != identity(
+                "COMPANY_DISCOVER", operation.get("entity_id"), params))
+
+
 def validate_source_broken_dispatch(connection, store, operation):
-    """Reject malformed or mixed typed markers before worker client creation."""
+    """Reject missing, partial or mixed markers before worker client creation.
+
+    Returns True when the operation runs under broken-source authority.
+    """
     if not isinstance(operation, dict) or operation.get("kind") != "COMPANY_DISCOVER":
-        return
+        return False
     params = operation.get("params")
     if not isinstance(params, dict):
-        return
-    if not any(key in params for key in _MARKER_KEYS):
-        return
+        return False
+    if not _requires_source_broken_authority(connection, operation, params):
+        return False
     _validate_authorization(connection, store, operation)
+    return True
 
 
 def authorize_source_broken_rediscovery(store, operation, *, connection=None):
@@ -404,4 +434,4 @@ def authorize_source_broken_rediscovery(store, operation, *, connection=None):
               else store.engine.connect()) as active:
             _validate_authorization(active, store, operation)
     except ValueError as failure:
-        raise PublicFetchError(str(failure)) from None
+        raise SourceBrokenAuthorizationError(str(failure)) from None

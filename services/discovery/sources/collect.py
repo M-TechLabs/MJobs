@@ -773,10 +773,9 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 raise SourceError("COMPANY_SOURCE_DISABLED")
             if not source["enabled"]:
                 raise SourceError("SOURCE_DISABLED")
-            source_broken_rediscovery = bool(
-                import_guard and getattr(import_guard, "source_broken_rediscovery", False)
-            )
-            if not source_broken_rediscovery:
+            # Only the exact broken collector named by a validated rediscovery
+            # skips its own backoff; every other source keeps its policy.
+            if getattr(import_guard, "source_broken_collector_id", None) != source_id:
                 if source["backoff_until"] and source["backoff_until"] > timestamp:
                     raise SourceError("SOURCE_BACKOFF")
                 if source["last_attempt"] and datetime.fromisoformat(source["last_attempt"]) + timedelta(seconds=source["poll_interval"]) > datetime.now(timezone.utc):
@@ -1206,16 +1205,13 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 } if collection_result is not None else None)}
     except Exception as failure:
         from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
-        from services.company_discovery.public_client import PublicFetchError
+        from services.company_discovery.source_failure import SourceBrokenAuthorizationError
         if isinstance(failure, AgentToolError) and failure.code == "PAGE_BUDGET_EXHAUSTED":
             failure = SourceCollectionContractError(failure.code)
-        local_authorization_failure = bool(
-            import_guard and getattr(import_guard, "source_broken_rediscovery", False)
-            and isinstance(failure, PublicFetchError)
-        )
-        if authority_rejected or local_authorization_failure or isinstance(
+        # Other public-fetch failures stay on the provider-failure path below.
+        if authority_rejected or isinstance(
                 failure, (OperationCancelled, OperationControlUnavailable, OperationTimedOut,
-                          SourceCollectionContractError)):
+                          SourceCollectionContractError, SourceBrokenAuthorizationError)):
             # A local authority revocation or budget stop is not a provider failure.
             # Restore the last observed health and failure metadata instead of
             # poisoning source availability or imposing provider backoff.
