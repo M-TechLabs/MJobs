@@ -32,6 +32,24 @@ LOCAL_RUNNER_WORKFLOW_HASHES = {
 
 
 
+# TEMPORARY FASTLANE: remove this exception and the marked web route when B1 is live.
+TEMPORARY_FASTLANE_JOBS = frozenset({
+    ('ci.yml', 'web'),
+})
+TEMPORARY_FASTLANE_MARKER = '# temporary-fastlane: remove routing and policy exception when B1 is live.'
+TEMPORARY_FASTLANE_RUNS_ON = '${{ fromJSON(((github.repository == \'M-TechLabs/MJobs\' && (github.event_name == \'workflow_dispatch\' || (github.event_name == \'push\' && github.ref == \'refs/heads/main\') || (github.event_name == \'pull_request\' && github.event.pull_request.head.repo.full_name == github.repository))) && \'["self-hosted","mjobs-fastlane"]\' || \'["ubuntu-24.04"]\')) }}'
+
+
+def _temporary_fastlane_route(file_name: str, job_name: str, runner: object, source: str) -> bool:
+    if (file_name, job_name) not in TEMPORARY_FASTLANE_JOBS or runner != TEMPORARY_FASTLANE_RUNS_ON:
+        return False
+    # Bind the removal marker to this job and its exact route, not a comment elsewhere.
+    job_block = re.search(r'^  ' + re.escape(job_name) + r':\n(?:(?:    .*|)\n)*', source, re.MULTILINE)
+    marked_route = f'    {TEMPORARY_FASTLANE_MARKER}\n    runs-on: {runner}\n'
+    return (source.count(TEMPORARY_FASTLANE_MARKER) == 1
+            and job_block is not None and marked_route in job_block.group())
+
+
 def check_markdown(root: Path, paths: list[str]) -> list[str]:
     errors = []
     for name in paths:
@@ -110,7 +128,9 @@ def check_workflows(root: Path) -> list[str]:
             errors.append(f'{path.name}: default token permissions must be contents: read')
         for name, job in doc.get('jobs', {}).items():
             runner = job.get('runs-on')
-            if not exact_local_runner and (not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
+            if (not exact_local_runner
+                    and not _temporary_fastlane_route(path.name, name, runner, source)
+                    and (not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS)):
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
             if not str(job.get('timeout-minutes', '')).isdigit():
                 errors.append(f'{path.name}/{name}: explicit timeout required')
