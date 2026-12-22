@@ -35,8 +35,6 @@ FIXTURE_AGGREGATOR_BOOTSTRAP = 'fixture-aggregator-bootstrap-v1'
 AGGREGATOR_BOOTSTRAP_HINT_SCHEMA = 'AGGREGATOR_BOOTSTRAP_HINT_V1'
 AGGREGATOR_NATIVE_BOOTSTRAP_SCHEMA = 'AGGREGATOR_NATIVE_BOOTSTRAP_V1'
 _INTERNAL_ATS_HINT_TOKEN = object()
-_GREENHOUSE_HINT_HOSTS = {'boards.greenhouse.io', 'job-boards.greenhouse.io'}
-_GREENHOUSE_HINT_PATH_RE = re.compile(r'/([A-Za-z0-9][A-Za-z0-9_-]{0,79})(?:/jobs/[0-9]+)?/?')
 
 
 def _validate_blocked_ats_hint(hint):
@@ -44,33 +42,18 @@ def _validate_blocked_ats_hint(hint):
         raise ValueError('DISCOVERY_TRIGGER_INVALID')
     if set(hint) != {'provider', 'tenant', 'host', 'candidate_url', 'verified'}:
         raise ValueError('DISCOVERY_TRIGGER_INVALID')
-    if hint.get('provider') != 'greenhouse' or hint.get('verified') is not False:
+    if hint.get('verified') is not False:
         raise ValueError('DISCOVERY_TRIGGER_INVALID')
-    host = hint.get('host')
-    tenant = hint.get('tenant')
-    candidate_url = hint.get('candidate_url')
-    if (not isinstance(host, str) or host not in _GREENHOUSE_HINT_HOSTS
-            or not isinstance(tenant, str)
-            or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,79}', tenant)
-            or tenant == 'embed'):
+    fields = {key: hint.get(key) for key in ('provider', 'tenant', 'host', 'candidate_url')}
+    if any(not isinstance(value, str) or not value for value in fields.values()):
         raise ValueError('DISCOVERY_TRIGGER_INVALID')
-    parsed = _parse_url(candidate_url)
-    if parsed is None:
+    # Keep this local so requests.py import order stays independent from
+    # the redirect probe's public-client dependency.
+    from services.dedupe.route_redirects import blocked_ats_hint_from_url
+    derived = blocked_ats_hint_from_url(fields['candidate_url'])
+    if derived is None or derived != {**fields, 'verified': False}:
         raise ValueError('DISCOVERY_TRIGGER_INVALID')
-    value, parsed_host, port = parsed
-    if (parsed_host != host or port != 443 or value.netloc != host
-            or value.query or value.fragment):
-        raise ValueError('DISCOVERY_TRIGGER_INVALID')
-    match = _GREENHOUSE_HINT_PATH_RE.fullmatch(value.path)
-    if not match or match[1].casefold() != tenant:
-        raise ValueError('DISCOVERY_TRIGGER_INVALID')
-    return {
-        'provider': 'greenhouse',
-        'tenant': tenant,
-        'host': host,
-        'candidate_url': candidate_url,
-        'verified': False,
-    }
+    return derived
 
 
 def _audit(connection, request, action, **payload):

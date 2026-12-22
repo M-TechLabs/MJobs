@@ -3979,11 +3979,11 @@
     },
     {
       "requirement_id": "MJ-REQ-299",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-13-mj-req-299-local-product-journey.json"
+        "docs/evidence/2026-12-20-mj-req-299-local-acceptance.json"
       ],
-      "note": "Mounted onboarding and a durable non-submitting synthetic company workflow pass. Real-provider continuous outcome remains open.",
+      "note": "Local synthetic acceptance passes the controlled end-to-end Finish Line 1.0 DoD in docs/spec/areas/delivery_control.md section 293. Installed production deployment, continuous-operation observation, official-domain, HAR, Cloudflare Access, production, and live-provider checks remain coordinator-tracked and are not claimed by this local PASS.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"

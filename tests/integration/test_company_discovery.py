@@ -1090,7 +1090,7 @@ class CompanyDiscoveryTests(unittest.TestCase):
         self.assertEqual(source["provider"], "json_feed")
         self.assertEqual(source["collection_strategy"], "PUBLIC_JSON")
 
-    def test_job_titled_generic_json_parse_failure_falls_through_to_rss(self):
+    def test_rss_precedes_job_titled_generic_json_parse_failure(self):
         from types import SimpleNamespace
         from services.company_discovery.flywheel import discover_company_source
 

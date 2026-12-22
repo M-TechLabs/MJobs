@@ -39,14 +39,28 @@ Then enter the created worktree:
 cd <worktree-path>
 ```
 
-## 2. Run fast pre-push validation
+## 2. Run local pre-push validation (CI-fast plus Docker PostgreSQL/Redis)
+
+The full pre-push gate runs the fast local CI checks **and** PostgreSQL/Redis
+integration tests against a fresh, bounded disposable Docker fixture. Run it
+from the repository or worktree root before every push:
 
 ```powershell
-python tools/dev/prepush.py
+# Equivalent full commands (use whichever is available on your workstation):
+make prepush
+python tools/dev/prepush.py --integration
 ```
 
-One command prints the runtime budget, each step result and the verdict; the
-exit code is the verdict (`0` pass, non-zero fail). Steps:
+`make prepush` invokes `$(PYTHON) tools/dev/prepush.py --integration`; pass
+`PYTHON=<interpreter>` when the project Python is not the default `python`, and
+pass extra flags through `PREPUSH_ARGS` (for example
+`make prepush PYTHON=.venv/Scripts/python.exe PREPUSH_ARGS="--budget-seconds 1800 --python-timeout-seconds 1800"`).
+The fast-only subset for quick iteration is `make prepush-fast` or
+`python tools/dev/prepush.py`.
+
+One command prints the runtime budget, each step result and a final summary;
+the exit code is the verdict (`0` pass, `1` failure, `2` usage error,
+`3` cleanup could not be proven / manual review required). Steps:
 
 1. `diff-check` — `git diff --check HEAD` and `git diff --check <base>...HEAD`.
 2. `repository-policy` — `python -m tools.ci.check_repository`.
@@ -61,32 +75,138 @@ exit code is the verdict (`0` pass, non-zero fail). Steps:
    web lint and typecheck for JS/TS changes, scoped Vitest files when a changed
    source/test maps to one, otherwise the web test script. Skipped when there
    are no web changes.
+6. `docker-integration` (with `--integration`) — starts a disposable local
+   Docker fixture with **PostgreSQL 17 and Redis 7** (two containers) and runs
+   the core cross-platform PostgreSQL/Redis integration tests:
+   `tests/integration/test_operation_concurrency_postgres.py`,
+   `tests/integration/test_application_state_machine_postgres.py`,
+   `tests/integration/test_durable_ai_dispatch.py` and
+   `tests/integration/test_fleet_t11_rq_recovery.py::FleetT11RqRecoveryTests`.
+   Use `--integration-target <PATH>` (repeatable) to add more allowlisted
+   `tests/integration/test_*.py` targets (optionally `file::Class::test`) to the
+   same fixture run, for example:
+
+   ```powershell
+   python tools/dev/prepush.py --integration `
+     --integration-target tests/integration/test_operation_concurrency_postgres.py::PostgreSQLConcurrencyTests
+   ```
+
+### Docker fixture safety and resource bounds
+
+The `docker-integration` step is implemented in
+[`tools/dev/prepush.py`](../../tools/dev/prepush.py) and follows the repository
+[ephemeral fixture rules](../runbooks/EPHEMERAL_FIXTURES.md):
+
+- It validates the reviewed `postgres:17` / `redis:7` pins in
+  [`compose.yml`](../../compose.yml) and the reviewed local image digests before
+  starting anything. It **never pulls or builds images** and never installs
+  packages; missing/mismatched local images fail clearly before container
+  creation. Project dependencies must already be installed in the pinned
+  project environment. Pin parsing handles CRLF checkouts, quoted values and
+  inline comments.
+- It creates one uniquely named `mjobs-prepush-<12 hex>` bridge network and two
+  containers (PostgreSQL 512 MiB / 1 CPU / 256 pids; Redis 256 MiB / 0.5 CPU /
+  128 pids). All resources carry an ownership token, project, expiry and
+  service label. Containers use `--restart no`, `--pull never`, tmpfs data
+  directories (256 MiB PostgreSQL data, 128 MiB Redis data; no volumes),
+  `no-new-privileges`, and loopback-only random host ports
+  (`127.0.0.1::5432`, `127.0.0.1::6379`) outside the MJobs live ports.
+- A fresh synthetic PostgreSQL password is generated per run and passed only
+  through the environment of the PostgreSQL create and `psql` exec Docker calls
+  (not other Docker `ps`/`inspect`/`rm` calls, not the watchdog, never Docker
+  arguments and never printed); fixture URLs and outputs are redacted before
+  display. The container is fresh, so Redis databases `14` and `15` and the
+  disposable `mjobs_test*` databases are empty and isolated. Redis is
+  intentionally passwordless because repository integration tests reject
+  credentials in Redis URLs; it is confined to the unique bridge network and
+  loopback-only publish for the short fixture lifetime. Treat that as an
+  accepted local-loopback trust boundary for synthetic data only and do not run
+  it on a shared untrusted multi-user host.
+- The Docker CLI and detached watchdog receive only benign OS values plus the
+  explicit Docker connection allowlist (`DOCKER_HOST`, `DOCKER_CONTEXT`,
+  `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH`, `DOCKER_CONFIG`). `DOCKER_AUTH_CONFIG`
+  (registry credential payload) and every other inherited `DOCKER_*` variable
+  are dropped; the integration test subprocess receives no `DOCKER_*` variables
+  at all.
+- The integration test subprocess receives an allowlisted environment containing
+  only benign OS values plus the generated `MJOBS_*_POSTGRES_URL` /
+  `MJOBS_*_REDIS*` fixture endpoints and `MJOBS_OPERATION_MODE=FIXTURE`.
+  Inherited agent tokens (`GH_TOKEN`, `GITHUB_TOKEN`, `DEEPSEEK_API_KEY`,
+  `ORCA_*`, provider keys), proxy variables, and inherited database/Redis
+  targets are **not** passed to Docker or the tests.
+- Normal completion, nonzero test failure, timeout or interruption always
+  verifies ownership labels and removes only the exact token-labelled
+  containers and network (`docker rm --force --volumes`, `docker network rm`),
+  then re-lists to prove removal. It never prunes and never touches live
+  `mjobs-micro`, `mjobs`, `mjobs-personal`, unlabelled or other fixtures.
+  Failure to prove cleanup prints `MANUAL_REVIEW_REQUIRED` with the exact
+  project/container/network IDs and returns exit code `3`; do not prune.
+- A detached watchdog carries a one-hour TTL lease (extended past
+  `--integration-timeout-seconds + 300s` when that is larger, avoiding a TTL
+  race on maximum timeouts) and reaps only an expired, token-verified
+  `mjobs-prepush-*` fixture if the foreground process dies. Each run first
+  sweeps only expired, validly labelled prepush fixtures.
+- Docker unavailable or permission denied makes the step **FAIL** with a clear
+  message (it is `NOT_RUN`, never a pass). The integration subprocess has its
+  own timeout via `--integration-timeout-seconds` (default 600 seconds) in
+  addition to the fast-step `--budget-seconds` (default 900 seconds / 15
+  minutes). Heavy scoped suites can raise the total budget or the per-phase
+  timeout (`--python-timeout-seconds`, `--web-timeout-seconds`); a timeout or
+  exhausted budget reports the exact failing command, phase and flag to raise.
 
 Useful options:
 
 ```powershell
 python tools/dev/prepush.py --base origin/main
 python tools/dev/prepush.py --skip-web
-python tools/dev/prepush.py --dry-run --budget-seconds 240
+python tools/dev/prepush.py --dry-run --budget-seconds 900
+python tools/dev/prepush.py --integration --dry-run
+python tools/dev/prepush.py --integration --integration-timeout-seconds 600
+# Heavy scoped Python suite (for example workflow/checker regression tests):
+python tools/dev/prepush.py --integration --python-timeout-seconds 1800
+python tools/dev/prepush.py --integration --budget-seconds 1800 --python-timeout-seconds 1800
 ```
 
 - `--base <rev>` changes the comparison base (default `origin/main`).
 - `--skip-web` skips web lint/typecheck/Vitest.
-- `--dry-run` prints the planned steps without running any command.
-- `--budget-seconds` sets the total runtime budget (default 240 seconds).
+- `--dry-run` prints the planned steps without running any command or Docker.
+- `--budget-seconds` sets the fast-step runtime budget (default 900 seconds /
+  15 minutes).
+- `--python-timeout-seconds` optionally overrides the `python-tests` phase
+  timeout; when larger than `--budget-seconds`, it extends the fast budget to
+  match (useful for large scoped Python suites).
+- `--web-timeout-seconds` optionally overrides the `web` phase timeout; when
+  larger than `--budget-seconds`, it extends the fast budget to match.
+- `--integration` enables the disposable PostgreSQL/Redis Docker integration
+  step.
+- `--integration-target <PATH>` adds a validated extra integration target
+  (requires `--integration`).
+- `--integration-timeout-seconds` bounds the Docker integration test command
+  (default 600 seconds, maximum 3600).
 
 The tool fails clearly if the base ref is unavailable; fetch `origin` first or
 pass an available `--base`. It is intentionally small and deterministic, prints
-no secrets, and does not modify the repository or push anything.
+no secrets, and does not modify the repository or push anything. The final
+lines (`Revision`, `Base`, `Steps`, `PREPUSH`) are a concise summary to record
+in the PR body together with the exact command you ran.
 
-## 3. Run prepush plus local review
+Run the tool's own guard/command-construction tests with:
+
+```powershell
+python -m pytest -q tests/unit/test_dev_prepush.py
+```
+
+## 3. Run fast prepush plus local review
 
 ```powershell
 python tools/dev/worktree_helper.py review --base origin/main
 ```
 
-`review` runs the same prepush checks first and stops if they fail. When they
-pass, it prints a deterministic local review packet: commits ahead of base,
+`review` runs the fast prepush checks (the Docker integration step is not run by
+`worktree_helper.py review`; run `make prepush` or
+`python tools/dev/prepush.py --integration` for the full B2 gate) and stops if
+they fail. When they pass, it prints a deterministic local review packet:
+commits ahead of base,
 diffstat, changed-path count, working-tree state, unresolved conflict-marker
 check, and commit provenance validation for commits in the range
 (`python -m tools.verification.commit_provenance`). It also prints a reminder
@@ -129,6 +249,12 @@ Verify provenance and the diff before publishing:
 python -m tools.verification.commit_provenance --commit HEAD
 git diff --check
 ```
+
+Record the exact pre-push evidence in the PR body: the command used
+(`make prepush` or `python tools/dev/prepush.py --integration`), the tested
+revision/base, the `Steps:` line, the Docker integration result (for example
+`16 passed, 18 subtests passed`) and any `NOT_RUN`/blocked items. Never report a
+skipped or unavailable check as passed.
 
 Open a draft PR with the helper:
 
@@ -178,7 +304,9 @@ work.
 
 ## Limitations
 
-- Prepush runs fast local gates only. It does not replace the full hosted
+- With `--integration`, prepush runs the fast local gates plus a bounded
+  PostgreSQL 17 / Redis 7 integration subset in a disposable Docker fixture. It
+  does not replace the full hosted
   **CI / required** check, the complete unit inventory, coverage gates,
   provider/task matrix, site build, dependency review, or the hosted Gitleaks
   secret scan (which remains authoritative for history).
@@ -187,10 +315,17 @@ work.
   full secret-detection engine.
 - Web checks are scoped where feasible; lint/typecheck are package-wide scripts
   and run only when web JS/TS files change. `--skip-web` explicitly skips them.
-- Compose-dependent integration tests, PostgreSQL/Redis integration, browser
-  and E2E checks, connected acceptance and the guarded fixture stack
-  (`python -m tools.dev_fixture_guard run ...`) are not run by prepush. Run the
-  affected checks separately as described in `docs/USER_TESTING.md`.
+- The Docker integration step runs the core cross-platform PostgreSQL/Redis
+  targets plus any explicitly passed `--integration-target` paths; it does not
+  run all integration shards (the full hosted integration matrix has ~691 test
+  files and browser/Playwright/Compose-stack suites), browser and E2E checks,
+  connected acceptance, or the full guarded Compose fixture stack
+  (`python -m tools.dev_fixture_guard run ...`). Run affected extras through
+  `--integration-target` or separately as described in `docs/USER_TESTING.md`.
+- The integration step requires a reachable local Docker daemon with the
+  reviewed `postgres:17` and `redis:7` images already present locally; it never
+  pulls images or installs packages. If Docker or an image is unavailable, the
+  step fails honestly as `NOT_RUN` rather than passing.
 - To run the hosted-CI disposable Compose mock end-to-end check locally, use
   `python -m tools.dev.compose_smoke --yes` as documented in
   `docs/dev/COMPOSE_SMOKE.md`. It requires a reachable local Docker daemon with

@@ -251,7 +251,7 @@ class JobDetailLiteral188BrowserTests(unittest.TestCase):
                             card.click()
                             detail = page.locator(".job-detail")
                             expect(detail.get_by_role("heading", name=TITLE, exact=True)).to_be_visible()
-                            expect(detail.locator("span.eyebrow")).to_have_text(COMPANY)
+                            expect(detail.locator("span.job-detail-company")).to_have_text(COMPANY)
                             self.assertTrue(detail_payloads, "Mounted /jobs/{id} API readback was not captured")
                             job_payload = detail_payloads[-1]
                             self.assertEqual(job_payload["id"], JOB_ID)

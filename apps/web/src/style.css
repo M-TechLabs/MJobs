@@ -394,6 +394,78 @@ main:focus{outline:none}
   .setup-strip.is-expanded li>div+div button{min-height:var(--height-control-touch)}
 }
 
+/* Career Ledger Diagnostics screen (#1849): quiet summary strip, ruled workflow ledger, progressive failure detail. */
+.diagnostics-view .page-header{margin-top:var(--space-2);margin-bottom:var(--space-5)}
+.diagnostics-view .page-header h2{margin:0;font-size:var(--type-detail-heading);line-height:var(--line-heading);letter-spacing:-.015em}
+.diagnostics-view .page-header-action{flex:0 0 auto}
+.diagnostics-header-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.diagnostics-scope-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-4);margin:0 0 var(--space-3);padding:var(--space-3) 0;border-top:1px solid var(--color-border);border-bottom:1px solid var(--color-border)}
+.diagnostics-scope-strip>div{display:grid;gap:2px;min-width:0}
+.diagnostics-scope-strip dt{font-size:var(--type-xs);font-weight:var(--weight-label);color:var(--color-muted)}
+.diagnostics-scope-strip dd{margin:0;font-size:var(--type-sm);font-weight:var(--weight-label);color:var(--color-text);overflow-wrap:anywhere}
+.diagnostics-scope-strip dd.is-degraded{color:var(--color-danger)}
+.diagnostics-retention-note{margin:0 0 var(--space-6);font-size:var(--type-xs);max-width:78ch}
+.diagnostics-callout{margin:0 0 var(--space-6)}
+.diagnostics-loading{display:grid;gap:var(--space-2);margin:0 0 var(--space-6)}
+.diagnostics-loading p{margin:0;font-size:var(--type-sm)}
+.diagnostics-status-note{margin:0 0 var(--space-4);font-size:var(--type-xs)}
+.diagnostics-note{margin:var(--space-3) 0 0;font-size:var(--type-sm)}
+.diagnostics-categories{display:grid;gap:var(--space-6)}
+.diagnostics-category{min-width:0;padding-top:var(--space-4);border-top:1px solid var(--color-border)}
+.diagnostics-category:first-child{padding-top:0;border-top:0}
+.diagnostics-category-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-4);margin:0 0 var(--space-3)}
+.diagnostics-category-head h3{margin:0;font-size:var(--type-detail);font-weight:var(--weight-title);color:var(--color-text)}
+.diagnostics-category-head p{margin:2px 0 0;font-size:var(--type-xs);max-width:70ch}
+.diagnostics-view .record-table .record-row{padding-left:var(--space-3);padding-right:var(--space-3);align-items:center}
+.diagnostics-view .record-table .record-row:not(.record-header){padding-block:var(--space-3)}
+.diagnostics-view .record-table .diagnostics-failure-row{align-items:flex-start}
+/* Lock header and body column tracks together so labels stay aligned above values. */
+.diagnostics-summary-table .record-row>.record-cell:nth-child(1){flex:2 1 0}
+.diagnostics-summary-table .record-row>.record-cell:nth-child(2){flex:0 0 72px;justify-content:flex-end}
+.diagnostics-summary-table .record-row>.record-cell:nth-child(3){flex:0 0 156px}
+.diagnostics-summary-table .record-row>.record-cell:nth-child(4){flex:1.6 1 0}
+.diagnostics-operations-table .record-row>.record-cell:nth-child(1){flex:1.3 1 0}
+.diagnostics-operations-table .record-row>.record-cell:nth-child(2){flex:1.3 1 0}
+.diagnostics-operations-table .record-row>.record-cell:nth-child(3){flex:1.1 1 0}
+.diagnostics-operations-table .record-row>.record-cell:nth-child(4){flex:1.3 1 0;justify-content:flex-end}
+.diagnostics-sources-table .record-row>.record-cell:nth-child(1){flex:1.3 1 0}
+.diagnostics-sources-table .record-row>.record-cell:nth-child(2){flex:0 0 128px}
+.diagnostics-sources-table .record-row>.record-cell:nth-child(3){flex:1.3 1 0}
+.diagnostics-sources-table .record-row>.record-cell:nth-child(4){flex:1.1 1 0}
+.diagnostics-ats-table .record-row>.record-cell:nth-child(1){flex:1.2 1 0}
+.diagnostics-ats-table .record-row>.record-cell:nth-child(2){flex:2 1 0}
+.diagnostics-view .diagnostics-summary-row .diagnostics-cell-notes,.diagnostics-view .diagnostics-failure-row .diagnostics-cell-code{font-size:var(--type-sm);overflow-wrap:anywhere}
+.diagnostics-row-copy,.diagnostics-source-title,.diagnostics-code-meta{display:grid;gap:2px;min-width:0}
+.diagnostics-row-copy strong,.diagnostics-source-title strong{font-size:var(--type-sm);font-weight:var(--weight-label);color:var(--color-text)}
+.diagnostics-row-copy span,.diagnostics-source-title span,.diagnostics-code-meta span{font-size:var(--type-xs)}
+.diagnostics-row-title{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0}
+.diagnostics-row-title strong{font-size:var(--type-sm);font-weight:var(--weight-label);color:var(--color-text);overflow-wrap:anywhere}
+.diagnostics-code{font-size:var(--type-xs);color:var(--color-text);overflow-wrap:anywhere}
+.diagnostics-details{min-width:0;width:100%}
+.diagnostics-details summary{cursor:pointer;font-size:var(--type-sm);font-weight:var(--weight-control);color:var(--color-link)}
+.diagnostics-details dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--space-1) var(--space-3);margin:var(--space-2) 0 0;font-size:var(--type-xs)}
+.diagnostics-details dt{color:var(--color-muted);font-weight:var(--weight-label)}
+.diagnostics-details dd{margin:0;color:var(--color-text);overflow-wrap:anywhere}
+.diagnostics-row-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--space-2)}
+.diagnostics-muted-meta{font-size:var(--type-xs)}
+.diagnostics-embedded-requests{margin-top:var(--space-4)}
+@media(max-width:780px){
+  .diagnostics-view .page-header{flex-direction:column;gap:var(--space-3)}
+  .diagnostics-view .page-header-action,.diagnostics-header-actions{width:100%}
+  .diagnostics-header-actions .ui-button{flex:1 1 auto;min-height:var(--height-control-touch)}
+  .diagnostics-scope-strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3)}
+  .diagnostics-category-head{flex-direction:column;gap:var(--space-2)}
+  .diagnostics-view .record-table .record-row{align-items:flex-start;gap:var(--space-2) var(--space-3)}
+  .diagnostics-summary-table .record-row>.record-cell:nth-child(n),
+  .diagnostics-operations-table .record-row>.record-cell:nth-child(n),
+  .diagnostics-sources-table .record-row>.record-cell:nth-child(n),
+  .diagnostics-ats-table .record-row>.record-cell:nth-child(n){flex:1 1 100%;justify-content:flex-start}
+  .diagnostics-summary-table .diagnostics-summary-row>.record-cell:nth-child(2){flex:0 0 auto}
+  .diagnostics-summary-table .diagnostics-summary-row>.record-cell:nth-child(3){flex:1 1 auto}
+  .diagnostics-row-actions{justify-content:flex-start;width:100%}
+  .diagnostics-row-actions .ui-button{min-height:var(--height-control-touch)}
+}
+
 /* Career Ledger Pipeline screen (#1850): compact ruled readiness ledger and application history rows. */
 .pipeline-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .pipeline-screen{display:grid;gap:var(--space-6)}
@@ -942,4 +1014,113 @@ details[open]>summary .sources-disclosure-chevron{transform:rotate(180deg)}
   .ai-credential-actions,.ai-action-group,.ai-evaluation-review{flex-direction:column;align-items:stretch}
   .ai-credential-actions .ui-button,.ai-evaluation-review .ui-button,.ai-settings-screen [aria-label="Durable AI evaluations"]>button{width:100%}
   .ai-fallback-task{min-width:0;width:100%}
+}
+
+/* Career Ledger Jobs list and detail screen (#1840): SplitView, ruled rows, progressive filters, calm detail sections. */
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.jobs-screen{display:grid;gap:var(--space-5);min-width:0}
+.jobs-screen .page-header{margin:var(--space-2) 0 0;align-items:flex-end}
+.jobs-screen .page-header h2{margin:0;font-size:var(--type-detail-heading);line-height:var(--line-heading);letter-spacing:-.015em}
+.jobs-screen .page-header p{margin:var(--space-1) 0 0;font-size:var(--type-sm);color:var(--color-muted)}
+.jobs-header-actions{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center}
+.jobs-receipt-strip,.jobs-status-banner{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3);margin:0;padding:var(--space-3) var(--space-4);border-top:1px solid var(--color-border);border-bottom:1px solid var(--color-border);background:var(--color-surface);font-size:var(--type-sm)}
+.jobs-receipt-strip p{margin:0}
+.jobs-capture-panel{display:grid;gap:var(--space-4);padding:var(--space-5);border:1px solid var(--color-border);border-radius:var(--radius-group);background:var(--color-surface)}
+.jobs-capture-head h3{margin:0;font-size:var(--type-section)}
+.jobs-capture-head p{margin:var(--space-1) 0 0}
+.jobs-capture-actions{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+
+/* Progressive disclosure filter bar */
+.jobs-filters-shell,.jobs-filters-shell.filters{margin:0;border:0;border-top:1px solid var(--color-border);border-bottom:1px solid var(--color-border);border-radius:0;background:transparent;padding:var(--space-3) 0;display:grid;gap:var(--space-4)}
+.jobs-filters-primary{display:grid;grid-template-columns:minmax(160px,1fr) minmax(200px,1.5fr) minmax(135px,.85fr) minmax(145px,.9fr) auto;gap:var(--space-3);align-items:end}
+.jobs-filter-slot{min-width:0}
+.jobs-filter-slot label{display:grid;gap:6px;margin:0;font-size:var(--type-xs);font-weight:var(--weight-label);color:var(--color-muted)}
+.jobs-filters-actions{display:flex;align-items:center;gap:var(--space-2);padding-bottom:1px;white-space:nowrap}
+.jobs-filters-trigger{display:inline-flex;align-items:center;gap:var(--space-2);min-height:var(--height-control)}
+.jobs-filters-visibility-strip{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3)}
+.jobs-filters-advanced{border-top:1px solid var(--color-border);padding-top:var(--space-4);display:grid;gap:var(--space-4)}
+.jobs-filters-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-4);align-items:start}
+.jobs-filters-grid label{display:grid;gap:6px;margin:0;font-size:var(--type-xs);font-weight:var(--weight-label);color:var(--color-muted);align-content:start}
+.jobs-filters-grid .field-hint{font-weight:var(--weight-body);line-height:1.35}
+.jobs-filters-grid>small,.jobs-filters-grid>p{grid-column:1 / -1;margin:0;font-size:var(--type-xs);line-height:1.4;color:var(--color-muted);max-width:95ch}
+.jobs-filters-note{grid-column:1 / -1;margin:0;font-size:var(--type-xs);max-width:85ch}
+.jobs-filters-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3);padding-top:var(--space-2);border-top:1px solid var(--color-border)}
+.jobs-filters-toggles{display:flex;flex-wrap:wrap;gap:var(--space-4)}
+.jobs-filters-toggles .consent{display:flex;align-items:center;min-width:0;margin:0;font-size:var(--type-sm);font-weight:var(--weight-body);color:var(--color-text)}
+.jobs-filters-sheet-body{display:grid;gap:var(--space-5)}
+.jobs-filters-sheet-group{display:grid;gap:var(--space-3)}
+.jobs-filters-sheet-group label{display:grid;gap:6px;margin:0;font-size:var(--type-sm);font-weight:var(--weight-label);color:var(--color-text)}
+.jobs-filters-sheet-toggles{display:grid;gap:var(--space-3);padding-top:var(--space-3);border-top:1px solid var(--color-border)}
+.jobs-filters-sheet-toggles .consent{margin:0;font-size:var(--type-sm);color:var(--color-text)}
+.jobs-filters-sheet-footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--space-2);padding-top:var(--space-3);border-top:1px solid var(--color-border)}
+
+/* Bulk actions strip (shown only when 1+ jobs selected) */
+.jobs-screen .bulk-actions{margin:0;padding:var(--space-3) var(--space-4);border:1px solid var(--color-accent);border-radius:var(--radius-group);background:var(--color-selection);color:var(--color-selection-text)}
+
+/* SplitView list & detail */
+.split-view.job-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(var(--layout-detail-min),1.1fr);gap:var(--space-6);align-items:start}
+.jobs-ledger-header{display:flex;justify-content:space-between;align-items:center;gap:var(--space-3);padding:var(--space-2) var(--space-4) var(--space-2) calc(var(--space-3) + var(--space-2) + 17px + var(--space-6));border-top:1px solid var(--color-border);border-bottom:1px solid var(--color-border);font-size:var(--type-xs);font-weight:var(--weight-label);color:var(--color-muted)}
+.split-view-detail.job-detail>.empty-state{border:0;background:transparent;padding:var(--space-10) var(--space-4)}
+.jobs-screen .job-list{display:grid;gap:0;border-bottom:0;background:var(--color-surface)}
+.split-view-detail.job-detail{position:sticky;top:var(--space-4);min-width:0;max-height:calc(100vh - var(--topbar-height));overflow:auto;overscroll-behavior:contain;padding:var(--space-6);border:1px solid var(--color-border);border-radius:var(--radius-group);background:var(--color-surface);box-shadow:none}
+.job-detail-company{display:block;font-size:var(--type-sm);font-weight:var(--weight-label);color:var(--color-muted);margin:0 0 var(--space-1)}
+.split-view-detail.job-detail>h2{margin:0;font-size:var(--type-detail-heading);line-height:var(--line-heading);letter-spacing:-.015em;color:var(--color-text);overflow-wrap:anywhere}
+.job-detail-meta{margin:var(--space-1) 0 var(--space-3);font-size:var(--type-sm);color:var(--color-muted);overflow-wrap:anywhere}
+.job-detail-chips{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:0 0 var(--space-4)}
+.job-detail-section,.split-view-detail.job-detail .panel{margin:0;padding:var(--space-5) 0;border:0;border-top:1px solid var(--color-border);border-radius:0;background:transparent;box-shadow:none;min-width:0;overflow-wrap:anywhere}
+.job-detail-section h3,.split-view-detail.job-detail .panel h3,.split-view-detail.job-detail .panel h2{margin:0 0 var(--space-2);font-size:var(--type-section);line-height:1.3;color:var(--color-text)}
+.job-detail-section h4,.split-view-detail.job-detail .panel h4{margin:var(--space-4) 0 var(--space-2);font-size:var(--type-sm);font-weight:var(--weight-label);color:var(--color-text)}
+.job-detail-subgroup{margin-top:var(--space-3)}
+.job-detail-skill-list,.job-detail-requirement-list{display:grid;gap:var(--space-2);margin:0;padding-left:var(--space-5);font-size:var(--type-sm);color:var(--color-text)}
+.job-detail-skill-list + .job-detail-requirement-list{margin-top:var(--space-3);padding-top:var(--space-3);border-top:1px solid var(--color-border)}
+.job-detail-action-row,.job-application-action-row{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:var(--space-3) 0}
+.job-detail-note-form{display:grid;gap:var(--space-2);margin-top:var(--space-4);justify-items:start}
+.job-detail-note-form label{width:100%}
+.split-view-detail.job-detail .big-score{display:block;font-size:var(--type-detail-heading);font-weight:var(--weight-title);color:var(--color-accent);margin:0 0 var(--space-1)}
+.split-view-detail.job-detail .job-risk-signals,.split-view-detail.job-detail .job-risk-signals li,.split-view-detail.job-detail .job-risk-signals p{overflow-wrap:anywhere;word-break:break-word;min-width:0}
+.split-view-detail.job-detail .description{margin:0;padding:0;background:transparent;border:0;font-size:var(--type-sm);line-height:var(--line-body);color:var(--color-text);max-width:75ch;overflow-wrap:anywhere}
+.split-view-detail.job-detail .provenance{border:1px solid var(--color-border);border-radius:var(--radius-row);background:var(--color-bg);padding:var(--space-3);margin:0 0 var(--space-2)}
+
+/* Pagination */
+.jobs-pagination{display:grid;gap:var(--space-3);padding:var(--space-4) 0;border-top:1px solid var(--color-border)}
+.jobs-pagination-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3)}
+.jobs-pagination-controls p{margin:0;font-size:var(--type-sm);color:var(--color-muted)}
+.jobs-pagination-loading{padding:var(--space-2) 0}
+
+/* Secondary tools below SplitView */
+.jobs-secondary-tools{display:grid;gap:var(--space-4);margin-top:var(--space-4);padding-top:var(--space-5);border-top:1px solid var(--color-border)}
+.jobs-save-search{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--space-3)}
+.jobs-save-search label{flex:1 1 240px;max-width:360px;margin:0;font-size:var(--type-xs);font-weight:var(--weight-label);color:var(--color-muted)}
+.jobs-disclosure{border-top:1px solid var(--color-border);padding:var(--space-3) 0}
+.jobs-disclosure summary{cursor:pointer;font-size:var(--type-sm);font-weight:var(--weight-label);color:var(--color-text);padding:var(--space-1) 0}
+.jobs-disclosure summary:focus-visible{outline:3px solid var(--color-focus);outline-offset:2px}
+.jobs-disclosure .panel{border:0;border-radius:0;padding:var(--space-4) 0 0;margin:0;background:transparent;box-shadow:none}
+.jobs-secondary-tools .panel{margin:0;border:1px solid var(--color-border);border-radius:var(--radius-group);background:var(--color-surface);box-shadow:none}
+
+@media(max-width:1280px){
+  .jobs-filters-primary{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .jobs-filters-actions{grid-column:1 / -1;justify-content:flex-end}
+  .jobs-filters-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .jobs-ledger-header{display:none}
+}
+@media(max-width:1100px){
+  .split-view.job-grid{grid-template-columns:minmax(0,1fr)}
+  .split-view-detail.job-detail{position:static;max-height:none}
+  .jobs-filters-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:780px){
+  .jobs-screen .page-header{flex-direction:column;align-items:stretch;gap:var(--space-3)}
+  .jobs-header-actions{width:100%}
+  .jobs-header-actions .ui-button{flex:1 1 auto;min-height:var(--height-control-touch)}
+  .jobs-filters-shell.is-mobile .jobs-filters-primary{grid-template-columns:minmax(0,1fr) auto;align-items:end}
+  .jobs-filters-trigger{min-height:var(--height-control-touch)}
+  .jobs-filters-grid{grid-template-columns:minmax(0,1fr)}
+  .jobs-ledger-header{display:none}
+  .split-view-detail.job-detail{padding:var(--space-4)}
+  .job-application-action-row .ui-button,.job-detail-action-row .ui-button{flex:1 1 auto;min-height:var(--height-control-touch)}
+  .jobs-pagination-controls{flex-direction:column;align-items:stretch;text-align:center}
+  .jobs-pagination-controls .ui-button{min-height:var(--height-control-touch)}
+  .jobs-save-search{flex-direction:column;align-items:stretch}
+  .jobs-save-search label{max-width:none}
+  .jobs-save-search .ui-button{min-height:var(--height-control-touch)}
 }
