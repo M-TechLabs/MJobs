@@ -1,5 +1,47 @@
 # B3 local PR checks - audit correction; fresh head review pending
 
+## Complete composed gate PASS, 2026-12-22 00:03Z
+
+The approved full B2 gate passed on clean composed source
+`c1c578314557abcf5de2472a0f168e400ab959f2`, with diff base
+`29e8a58a783dc5b4e533739e0b588a4b204bbc5b`, from 2026-12-21 23:43:08Z
+to 2026-12-22 00:03:06Z. This supersedes the initial composition's full-gate
+NOT_RUN state below; the older B3 receipts do not certify this composition.
+
+```powershell
+H:\DEV\MJobs\.venv\Scripts\python.exe -u tools/dev/prepush.py --base 29e8a58a783dc5b4e533739e0b588a4b204bbc5b --integration --budget-seconds 3600 --python-timeout-seconds 3600
+```
+
+- **PASS** overall, 1197.2s; diff 0.1s, policy 0.5s, secret scan 6.2s
+  (4,916 working-tree files and 1,501 branch-diff lines).
+- **PASS** full unit phase, 1181.0s: JUnit 21,849 entries including subtests,
+  zero failures/errors, 69 skipped entries including two expected failures;
+  XML duration 1176.646s. Only a JUnit output option was added, with no filtering.
+- **PASS** bounded PostgreSQL 17 / Redis 7 integration, four targets:
+  16 passed and 18 subtests passed in 4.09s; phase 9.4s.
+- **SKIP** web: no changed web files.
+- Fixture `mjobs-prepush-c782f7de2a99` disposed; exact project-label queries
+  confirmed zero containers and networks at 00:03:19Z. Slot-2 was released.
+
+Admission used the coordinator's two-slot policy: CPU 66.0%, free RAM 22.4972GB,
+slot-2 owned by B3; #75 subsequently used slot-1. Of 22 process samples from
+23:43:42Z to 00:02:25Z, 12 included outside-slot processes. Identified commands
+were focused source-adapter cancellation/socket-budget integration tests; two
+transient processes exited before their commands could be inspected. No third
+full gate was identified, but these samples do not prove isolation or absence
+of load effects. The complete gate passed without a retry.
+
+The receipt-only follow-up changes this handoff alone; executable and test
+source remains exactly `c1c578314`. Its full suite includes the item6/base
+#1896/#1895 changes missing from older B3 receipts. Live-main `feb47545a`/#1859
+remains outside this local tree, requiring fresh combined-base hosted checks.
+Fresh independent review must bind the final documentation head. Remote PR
+#1906 remains draft at `ff1ea18c3`, with its body untouched and auto-merge off;
+publication remains coordinator/budget-gated. Local routing/fallback stay
+disabled and unqualified; live measurements remain NOT_MEASURED. The workflow
+definition trust prerequisite remains an activation HOLD. No new heavy gate
+is needed for this documentation-only receipt.
+
 ## Local item6 composition, 2026-12-21
 
 Branch `MulattoTech/b3-item6-composition` preserves B3 `4aa4c7f9f` and merges
@@ -22,9 +64,10 @@ until separately qualified; pinned scripts alone do not establish that boundary.
 Combined focused validation: 200 tests and 76 subtests pass; policy, catalogue,
 progress/dashboard, Actionlint (ShellCheck disabled), scoped Ruff including the
 whole checker, diff and secret scan pass. These are new composition checks,
-not a reuse of the historical full B2 receipts below. Full composed PG/Redis,
-live runner measurements and hosted combined-base checks are NOT_RUN or
-NOT_MEASURED; no heavy slot was requested or used. Fresh exact-head independent
+not a reuse of the historical full B2 receipts below. At this initial checkpoint,
+full composed PG/Redis was NOT_RUN; the subsequent receipt above supersedes it.
+Live runner measurements and hosted combined-base checks remain NOT_MEASURED
+and NOT_RUN respectively. Fresh exact-head independent
 review remains required. Live main feb47545a includes #1859 changes outside this
 item6/bf2ed4f93-based composition; see CI_COMPOSITION.md for the base gap and
 seven-job pre-GO estimate, which excludes other sibling workflows.
