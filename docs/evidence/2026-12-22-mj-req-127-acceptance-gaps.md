@@ -23,8 +23,10 @@ message. A real database write failure logged a traceback with parameters hidden
 (`hide_parameters=True`), with neither token nor ciphertext. The change is
 defense in depth, matching the boundary that provider-key routes already have.
 
-Before the change, the seven Gmail failure tests failed because the exception
-escaped the app. The other six new tests passed without a production change.
+The two new test files now hold 14 tests. Against the base
+`gmail_verification.py`, seven fail because the exception escapes the app: six
+unexpected-failure cases and the database write failure. Seven pass: one Gmail
+lifecycle, one validation status, three SMTP and two browser.
 
 ## Results
 
@@ -58,8 +60,31 @@ that Starlette's base `HTTPException` should pass through. Both are changed, wit
 assertions for the log line and for a 422 validation response. The table above
 is for `9bc70e915`. After this change only focused checks were rerun, on
 Windows: the new secret-category tests, the Gmail API, migration and unit tests,
-and the email provider tests. The PostgreSQL, Linux, browser and frontend runs
-were not repeated, under a coordinator hold on heavy local gates.
+and the email provider tests. The PostgreSQL, Linux, browser, frontend and
+secret-scan runs were not repeated, under a coordinator hold on heavy local
+gates. The last commit that changes product or test code is `689db13dc`; later
+commits change only this document and the handoff.
+
+That focused run (66 passed) selected, under `tests/`:
+`integration/test_mj_req_127_secret_category_logs.py`,
+`integration/test_gmail_verification_api.py`,
+`integration/test_gmail_verification_migration.py`,
+`unit/test_gmail_verification.py`, `unit/test_verification_assistant.py` and
+`unit/test_email_provider.py`.
+
+## Independent audit of `ef7e352bf`
+
+DeepSeek Flash High gave a comment-only GO for the draft PARTIAL slice at
+`ef7e352bffd78d5abc090cd4ba2cd2ec515b56cf`
+([comment](https://github.com/M-TechLabs/MJobs/pull/1915#issuecomment-7966903724)).
+It applies to that head only. It reported 61 focused tests passed, 20 more
+privacy and validation tests passed with 12 skipped, the seven base failures
+reproduced, and validators and commit provenance PASS. It did not run the secret
+scan, Linux, PostgreSQL, full Windows, frontend or hosted heavy jobs.
+
+Required before the PR leaves draft, on the final head: hosted `CI / required`
+with the heavy jobs running, and the affected Linux, PostgreSQL, browser,
+frontend and secret-scan checks. All are NOT_RUN on that head.
 
 ## Known failure, present on the base commit
 
@@ -94,7 +119,7 @@ normal logs. Use server-side secrets and appropriate file permissions."
   enforcing could refuse existing operator setups.
 - The log tests exercise the paths above. They are not proof about every log
   site, proxy or third-party process.
-- Hosted CI and an independent exact-head audit for this branch.
+- The final-head gates above, and a fresh independent audit of any new head.
 
 ## Suite list
 
