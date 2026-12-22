@@ -1,8 +1,8 @@
 """Review-first capability boundary for Greenhouse application routes.
 
 This adapter identifies normalized public job routes and extracts only the
-existing form analyzer's allowlisted DOM metadata. Document selection is limited
-to verified synthetic files on loopback fixtures; public ATS forms are never
+existing form analyzer's allowlisted DOM metadata. Document selection and receipt
+recognition are limited to synthetic loopback fixtures; public ATS forms are never
 interacted with or submitted.
 """
 from __future__ import annotations
@@ -28,6 +28,27 @@ _GREENHOUSE_HOSTS = {"boards.greenhouse.io", "job-boards.greenhouse.io"}
 _TENANT = re.compile(r"[a-z0-9][a-z0-9_-]{0,79}\Z", re.I | re.ASCII)
 _REQUISITION = re.compile(r"[0-9]{1,20}\Z")
 _DOCUMENT_UPLOAD_FIELD_IDS = ("resume_upload", "cover_letter_upload")
+_NATIVE_FIXTURE_PROVIDERS = frozenset({"greenhouse", "lever", "ashby"})
+_RECEIPT_REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z", re.ASCII)
+
+
+def _loopback_http_url(page):
+    """Return the parsed page URL only for a credential-free loopback HTTP page."""
+    try:
+        parsed = urlsplit(page.url)
+        host = parsed.hostname
+        is_loopback = isinstance(host, str) and host.casefold() == "localhost"
+        if host:
+            try:
+                is_loopback = is_loopback or ipaddress.ip_address(host).is_loopback
+            except ValueError:
+                pass
+    except (AttributeError, ValueError):
+        return None
+    if (parsed.scheme.casefold() != "http" or not is_loopback
+            or parsed.username is not None or parsed.password is not None):
+        return None
+    return parsed
 
 
 class GreenhouseApplicationAdapter:
@@ -41,6 +62,8 @@ class GreenhouseApplicationAdapter:
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
+            "mock_fixture_field_fill": True,
+            "mock_fixture_confirmation": True,
             "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,
@@ -148,20 +171,7 @@ class GreenhouseApplicationAdapter:
         """
         if check is not None:
             check()
-        parsed = None
-        try:
-            parsed = urlsplit(page.url)
-            host = parsed.hostname
-            is_loopback = isinstance(host, str) and host.casefold() == "localhost"
-            if host:
-                try:
-                    is_loopback = is_loopback or ipaddress.ip_address(host).is_loopback
-                except ValueError:
-                    pass
-        except (AttributeError, ValueError):
-            is_loopback = False
-        if (parsed is None or parsed.scheme.casefold() != "http" or not is_loopback
-                or parsed.username is not None or parsed.password is not None):
+        if _loopback_http_url(page) is None:
             raise ValueError("GREENHOUSE_FIXTURE_ORIGIN_REQUIRED")
 
         current = self.analyze_page(page, check=check)
@@ -227,6 +237,32 @@ class GreenhouseApplicationAdapter:
         if check is not None:
             check()
         return manifest
+
+    def detect_mock_fixture_confirmation(self, page, *, check=None):
+        """Recognize one visible synthetic receipt on an owned native fixture page.
+
+        Read-only, and not submission evidence: the worker still matches the
+        server receipt before it records a confirmation.
+        """
+        if check is not None:
+            check()
+        parsed = _loopback_http_url(page)
+        if (self.provider not in _NATIVE_FIXTURE_PROVIDERS or parsed is None
+                or parsed.query or parsed.fragment
+                or not re.fullmatch(rf"/ats/native/{self.provider}/[AB]/submit", parsed.path)):
+            raise ValueError(f"{self.provider.upper()}_OWNED_FIXTURE_REQUIRED")
+        selector = "[data-confirmation]"
+        if count_page_selector(page, selector, check=check) != 1:
+            return {"status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_UNAVAILABLE"}
+        marker = page.locator(selector)
+        visible = call_bounded_browser_operation(page, marker, "is_visible", check=check)
+        reference = call_bounded_browser_operation(
+            page, marker, "get_attribute", "data-confirmation", check=check,
+        )
+        if (visible is not True or not isinstance(reference, str)
+                or not _RECEIPT_REFERENCE.fullmatch(reference)):
+            return {"status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_INVALID"}
+        return {"status": "CONFIRMED_FIXTURE", "reference": reference}
 
     @staticmethod
     def requires_human_review(analysis) -> bool:

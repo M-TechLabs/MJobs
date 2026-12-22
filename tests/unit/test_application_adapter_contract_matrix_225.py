@@ -448,11 +448,11 @@ def test_seven_stage_contract_matrix_accounts_for_every_registered_adapter():
     stage_providers = {
         "ats_detection": registered - {"generic_html"},
         "navigation": registered,
-        "field_fill": {"recruitee"},
+        "field_fill": FIXTURE_PROVIDERS | {"recruitee"},
         "upload": set(FIXTURE_PROVIDERS),
         "question_handling": registered,
         "validation": set(VALIDATION_PROVIDERS),
-        "confirmation": {"recruitee"},
+        "confirmation": FIXTURE_PROVIDERS | {"recruitee"},
     }
     assert set(stage_providers) == {
         "ats_detection", "navigation", "field_fill", "upload",
@@ -477,7 +477,7 @@ def test_seven_stage_contract_matrix_accounts_for_every_registered_adapter():
             provider, {"provider": provider, "url": CANONICAL_ROUTES[provider]},
         ) is not None, ("navigation", provider)
 
-        # Recruitee's actions are limited to owned fixtures; public capabilities
+        # Fill and confirmation are limited to owned fixtures; public capabilities
         # remain disabled even when that fixture-only contract is available.
         assert not declared.get("autofill", False), ("field_fill", provider)
         assert not declared.get("live_form_interaction", False), ("field_fill", provider)
