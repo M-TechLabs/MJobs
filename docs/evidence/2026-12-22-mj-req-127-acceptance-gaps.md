@@ -13,7 +13,8 @@ acceptance records are unchanged.
 - `apps/api/gmail_verification.py`: an unexpected exception in a Gmail route now
   becomes `503 GMAIL_CREDENTIAL_STORE_UNAVAILABLE`. Before, it was a 500 whose
   original exception the server logged. Known `GMAIL_*` responses, request
-  validation and cancellation are unchanged.
+  validation and cancellation are unchanged. The failure logs
+  `GMAIL_ROUTE_FAILED type=<exception class>` and no exception text.
 - Two new test files for Gmail token and SMTP password log privacy, and a real
   Chromium session-cookie lifecycle.
 
@@ -48,6 +49,17 @@ were PostgreSQL, POSIX-only, or symlink creation unavailable on that host.
 The Linux container used the existing local image `mjobs-main-integration:bf2ed4f`
 with `git archive HEAD` piped in and no mounts. Dependency manifests are
 unchanged between that image's commit and the base.
+
+## Follow-up after the first-pass review
+
+The automated review of head `8b69ac659` (the tested source commit plus
+evidence and handoff only) noted that the new 503 left no server-side signal and
+that Starlette's base `HTTPException` should pass through. Both are changed, with
+assertions for the log line and for a 422 validation response. The table above
+is for `9bc70e915`. After this change only focused checks were rerun, on
+Windows: the new secret-category tests, the Gmail API, migration and unit tests,
+and the email provider tests. The PostgreSQL, Linux, browser and frontend runs
+were not repeated, under a coordinator hold on heavy local gates.
 
 ## Known failure, present on the base commit
 

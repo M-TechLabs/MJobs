@@ -93,12 +93,19 @@ def test_unexpected_gmail_failure_is_fixed_and_carries_no_exception_text(
     assert response.json() == {"detail": {"code": "GMAIL_CREDENTIAL_STORE_UNAVAILABLE"}}
     assert api.store.encrypted_gmail_refresh_token("fixture") == before
     records = _records(caplog)
+    assert "GMAIL_ROUTE_FAILED type=RuntimeError" in records
     for canary in _canaries(source):
         assert canary not in records
     if operation != "delete":
         # Failed delete may already have revoked the grant; the others fail closed
         # before any provider egress.
         assert api.requests == []
+
+
+def test_invalid_gmail_input_keeps_its_validation_status(gmail_api):
+    api, source = gmail_api
+    response = api.client.put(_BASE, json={"refresh_token": source._TOKEN, "extra": True})
+    assert response.status_code == 422
 
 
 def test_database_write_failure_logs_no_token_or_ciphertext(caplog, gmail_api):

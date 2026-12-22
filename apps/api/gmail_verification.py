@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -11,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy.exc import NoResultFound
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from services.credentials.vault import CredentialCipher, CredentialConfigurationError
 from services.mailbox.gmail_verification import (
@@ -19,6 +21,7 @@ from services.mailbox.gmail_verification import (
 
 
 _CIPHER_PROVIDER = "gmail-readonly-mailbox"
+_LOG = logging.getLogger(__name__)
 
 
 class GmailCredentialInput(BaseModel):
@@ -56,9 +59,11 @@ class _PrivateErrorRoute(APIRoute):
         async def private_handler(request):
             try:
                 return await handler(request)
-            except (HTTPException, RequestValidationError):
+            except (StarletteHTTPException, RequestValidationError):
                 raise
-            except Exception:  # noqa: BLE001 - deliberate privacy boundary
+            except Exception as error:  # noqa: BLE001 - deliberate privacy boundary
+                # Operators need a signal. Log the class only, never its text.
+                _LOG.warning("GMAIL_ROUTE_FAILED type=%s", type(error).__name__)
                 raise HTTPException(503, {"code": "GMAIL_CREDENTIAL_STORE_UNAVAILABLE"}) from None
 
         return private_handler
