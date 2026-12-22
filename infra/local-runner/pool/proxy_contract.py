@@ -10,9 +10,24 @@ import json
 from copy import deepcopy
 
 IMAGE = "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3"
+SHARED_DECISION = {
+    "id": "dylan-2026-12-22T00:38Z",
+    "owner": "pr1893-main-pair",
+    "scope": "shared-workload-pair",
+    "repository": "M-TechLabs/MJobs",
+    "peer_access_accepted": True,
+    "forks_hosted": True,
+    "ephemeral_one_job": True,
+    "approved_slots": 2,
+    "daemon_reserve_cpus": 1.5,
+    "shared_proxy_cpus": 0.5,
+    "shared_proxy_memory_bytes": 268435456,
+    "activation_authorized": False,
+}
 REFERENCE = {
     "scope": "shared-workload-pair",
     "live_apply": False,
+    "standing_pool_decision": deepcopy(SHARED_DECISION),
     "source_sha": "e39331a111b43dd5dcf5d53ba44c9c5d1a62364e",
     "evidence_commit": "3e01c7013e6f8f6cefe2914120d4164353a84230",
     "reference_provenance": {
@@ -27,7 +42,7 @@ REFERENCE = {
                             "policy.default_deny", "policy.deny_raw_ip",
                             "policy.deny_private_reserved_destinations_before_dial",
                             "policy.strip_proxy_authorization_and_hop_headers"],
-        "operator_status": "DESIGN_REFERENCE_ACTIVATION_HOLD_NOT_PROVEN_BY_ARTIFACT_RECEIPT",
+        "operator_status": "DYLAN_SHARED_PAIR_DECISION_ACCEPTED_ACTIVATION_HOLD",
     },
     "image_id": IMAGE,
     "config_digest": "sha256:3131379f4ce584c048fb80ee72a9e39545028b08c74dab7e498c23b7a0e28642",
@@ -95,6 +110,7 @@ def validate(proposal: dict, *, occupied_subnets=()) -> dict:
             raise ValueError("shared proxy subnet overlaps an occupied network")
     return {"status": "REFERENCE_MATCH_LIVE_APPLY_HELD", "scope": REFERENCE["scope"],
             "image_id": IMAGE, "per_job_lifecycle_compatible": False,
+            "shared_pool_scope_approved": True, "activation_authorized": False,
             "attribution": REFERENCE["attribution"]}
 
 

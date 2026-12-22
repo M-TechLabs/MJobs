@@ -6,11 +6,13 @@ credentials. A successful capacity check is not image/isolation qualification.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import re
 import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+
+from proxy_contract import SHARED_DECISION
 
 GIB = 1024 ** 3
 LABELS = ["self-hosted", "linux", "x64", "mjobs-local-pr", "mjobs-local-pool"]
@@ -26,7 +28,10 @@ def capacity(info: dict, containers: list[dict], *, slots: int = 2,
 
     An unlimited incumbent fails closed: observed RSS/CPU samples are not a
     resource reservation. Memory is the cgroup total, including tmpfs pages.
-    Two CPUs and four GiB remain reserved for the daemon and other work.
+    Dylan approved 1.5 daemon CPUs, four GiB reserve and one 0.5 CPU/256 MiB
+    shared proxy. Never exclude a running container by name or label: if the
+    proxy is already in the inventory this conservatively counts it twice until
+    an independently verified exact-ID ownership adapter accounts for it.
     """
     if type(slots) is not int or not 2 <= slots <= 4:
         raise ValueError("pool size must be 2 through 4")
@@ -36,7 +41,7 @@ def capacity(info: dict, containers: list[dict], *, slots: int = 2,
     errors = []
     if info.get("OSType") != "linux" or info.get("Architecture") not in {"x86_64", "amd64"}:
         errors.append("Docker must be linux/amd64")
-    reserved_cpu = 2.0
+    reserved_cpu = SHARED_DECISION["daemon_reserve_cpus"]
     reserved_memory = 4 * GIB
     running = 0
     for container in containers:
@@ -54,8 +59,8 @@ def capacity(info: dict, containers: list[dict], *, slots: int = 2,
         reserved_memory += max(0, memory_limit)
     total_cpu = info.get("NCPU", 0)
     total_memory = info.get("MemTotal", 0)
-    requested_cpu = slots * cpus
-    requested_memory = int(slots * memory_gib * GIB)
+    requested_cpu = slots * cpus + SHARED_DECISION["shared_proxy_cpus"]
+    requested_memory = int(slots * memory_gib * GIB) + SHARED_DECISION["shared_proxy_memory_bytes"]
     if requested_cpu + reserved_cpu > total_cpu:
         errors.append("pool plus reservations exceeds Docker CPU allocation")
     if requested_memory + reserved_memory > total_memory:
@@ -64,6 +69,11 @@ def capacity(info: dict, containers: list[dict], *, slots: int = 2,
             "slots": slots, "max_slots": 4, "docker_cpus": total_cpu,
             "docker_memory_bytes": total_memory, "existing_running_containers": running,
             "requested_cpus": requested_cpu, "requested_memory_bytes": requested_memory,
+            "runner_cpus": slots * cpus, "runner_memory_bytes": int(slots * memory_gib * GIB),
+            "daemon_reserve_cpus": SHARED_DECISION["daemon_reserve_cpus"],
+            "shared_proxy_cpus": SHARED_DECISION["shared_proxy_cpus"],
+            "shared_proxy_memory_bytes": SHARED_DECISION["shared_proxy_memory_bytes"],
+            "slot_decision": "APPROVED_TWO_SLOTS" if slots == 2 else "NEW_DECISION_REQUIRED",
             "reserved_cpus": reserved_cpu, "reserved_memory_bytes": reserved_memory,
             "errors": sorted(set(errors))}
 
@@ -72,9 +82,13 @@ def configuration(path: Path) -> dict:
     """Strict candidate configuration; placeholders cannot admit a live job."""
     config = json.loads(path.read_text(encoding="utf-8"))
     expected = {"version", "slots", "max_slots", "cpus", "memory_gib", "pids_limit",
-                "job_ttl_seconds", "runner_image_id", "proxy_image_id", "contract_sha256", "source_sha"}
-    if not isinstance(config, dict) or set(config) != expected or config["version"] != 1:
+                "job_ttl_seconds", "runner_image_id", "proxy_image_id", "contract_sha256", "source_sha",
+                "shared_pair_decision"}
+    if not isinstance(config, dict) or set(config) != expected or config["version"] != 2:
         raise ValueError("unexpected pool configuration schema")
+    if (json.dumps(config["shared_pair_decision"], sort_keys=True, allow_nan=False)
+            != json.dumps(SHARED_DECISION, sort_keys=True) or config["slots"] != 2):
+        raise ValueError("explicit two-slot shared-pair decision required")
     if (config["source_sha"] is not None
             and (not isinstance(config["source_sha"], str)
                  or not re.fullmatch(r"[0-9a-f]{40}", config["source_sha"]))):
@@ -101,7 +115,7 @@ def configuration(path: Path) -> dict:
 
 
 def stamp(value: str) -> datetime:
-    result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    result = datetime.fromisoformat(value)
     if result.tzinfo is None:
         raise ValueError("timestamp must include timezone")
     return result
@@ -184,7 +198,7 @@ def main() -> int:
                        "remaining_gates": ["artifact binding and local image readback via launcher preflight",
                                            "reviewed PR1903 input adapter and trusted operator receipt",
                                            "qualified bounded writable runtime contract",
-                                           "approved shared-network ownership and job attribution",
+                                           "trusted shared-pair ownership, operator release and job attribution receipts",
                                            "operator-approved registration and lifecycle",
                                            "fresh independent exact-head review"]})
     else:
@@ -194,7 +208,7 @@ def main() -> int:
         run = read_json(["gh", "api", endpoint])
         pages = read_json(["gh", "api", "--paginate", "--slurp", endpoint + "/jobs?filter=latest&per_page=100"])
         report = timing(run, [job for page in pages for job in page["jobs"]])
-    report["observed_at"] = datetime.now(timezone.utc).isoformat()
+    report["observed_at"] = datetime.now(UTC).isoformat()
     print(json.dumps(report, indent=2))
     # No candidate can authorize activation: image/network/lifecycle gates are external.
     return 2 if args.command == "preflight" else 0

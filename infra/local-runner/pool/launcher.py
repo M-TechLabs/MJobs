@@ -15,7 +15,7 @@ from typing import Protocol
 
 from admission import configuration, read_json
 from lifecycle import Held
-from proxy_contract import IMAGE, reference
+from proxy_contract import IMAGE, SHARED_DECISION, reference
 
 ROOT = Path(__file__).resolve().parents[3]
 POOL = Path(__file__).resolve().parent
@@ -79,7 +79,9 @@ def verify_binding(config: dict, *, root=ROOT, pool=POOL) -> dict:
             or binding["runner_source_commit"] != config["source_sha"]
             or binding["runner_image_id"] != config["runner_image_id"]
             or binding["proxy_image_id"] != config["proxy_image_id"]
-            or binding["proxy_image_id"] != IMAGE):
+            or binding["proxy_image_id"] != IMAGE
+            or json.dumps(binding["shared_pair_decision"], sort_keys=True, allow_nan=False)
+            != json.dumps(SHARED_DECISION, sort_keys=True)):
         raise Held("artifact binding mismatch")
     evidence = binding["runner_receipt"]
     receipt_raw = evidence_bytes(root, evidence["path"])
@@ -161,8 +163,10 @@ def plan(*, qualification: InputQualification | None = None, readback=False) -> 
             "input_qualification": input_status, "slots": config["slots"],
             "max_slots": config["max_slots"], "source_sha": config["source_sha"],
             "network_scope": binding["proxy_scope"],
+            "shared_pair_decision": dict(SHARED_DECISION),
+            "ownership_receipt": "REQUIRED_NOT_SUPPLIED",
             "remaining_gates": ["reviewed PR1903 qualification adapter and trusted operator receipt",
-                                "Dylan network ownership decision and isolation qualification",
+                                "trusted shared-pair ownership and job attribution receipts; network qualification",
                                 "fresh independent exact-head audit and operator activation release"],
             "runner_create_plan_example": runner_arguments(config, network_id="0" * 64,
                                                            lease_key="0" * 32)}

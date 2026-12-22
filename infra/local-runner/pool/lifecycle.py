@@ -8,10 +8,13 @@ by name or guess which resource to delete. Recovery requires external review.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import math
 import re
+from dataclasses import asdict, dataclass, field
 from typing import Protocol
+
+from proxy_contract import IMAGE as PROXY_IMAGE
+from proxy_contract import SHARED_DECISION
 
 
 class Held(RuntimeError):
@@ -20,6 +23,39 @@ class Held(RuntimeError):
 
 def finite(value):
     return type(value) in (int, float) and math.isfinite(value)
+
+
+@dataclass(frozen=True)
+class SharedPair:
+    """Exact identities from a trusted operator release, not discovered by name.
+
+    The adapter must authenticate receipts and read back owner labels, membership,
+    source/run attribution, route labels and runner-group restrictions under its
+    lifetime lock. Constructing this object is not approval or proof.
+    """
+    generation: str
+    network_id: str
+    egress_network_id: str
+    proxy_container_id: str
+    ownership_receipt_sha256: str
+    operator_release_sha256: str
+    runner_group_id: int
+    decision_id: str = ""
+    owner: str = ""
+    peer_access_accepted: bool = False
+
+    def validate(self):
+        if (self.decision_id != SHARED_DECISION["id"] or self.owner != SHARED_DECISION["owner"]
+                or self.peer_access_accepted is not True
+                or type(self.runner_group_id) is not int or self.runner_group_id <= 0):
+            raise Held("shared-pair decision and restricted runner group required")
+        for value, size in ((self.generation, 32), (self.network_id, 64),
+                            (self.egress_network_id, 64), (self.proxy_container_id, 64),
+                            (self.ownership_receipt_sha256, 64), (self.operator_release_sha256, 64)):
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{" + str(size) + "}", value):
+                raise Held("exact shared-pair identities and release receipts required")
+        if len({self.network_id, self.egress_network_id, self.proxy_container_id}) != 3:
+            raise Held("shared resource identities must be distinct")
 
 
 @dataclass(frozen=True)
@@ -33,6 +69,7 @@ class Contract:
     network_qualified: bool = False
     network_scope: str = "unqualified"
     runtime_kind: str = "unqualified"
+    shared_pair: SharedPair | None = None
 
     def validate(self, now: float, main_sha: str):
         if (self.runtime_kind != "ephemeral-jit-readonly" or self.image_id ==
@@ -50,8 +87,12 @@ class Contract:
             raise Held("stale source or admission receipt")
         if self.writable_qualified is not True or self.network_qualified is not True:
             raise Held("writable and network contracts are not qualified")
-        if self.network_scope != "per-job":
-            raise Held("per-job lifecycle cannot own or clean up shared proxy resources")
+        if self.network_scope == "shared-workload-pair":
+            if not isinstance(self.shared_pair, SharedPair) or self.proxy_id != PROXY_IMAGE:
+                raise Held("qualified shared pair and operator receipt required")
+            self.shared_pair.validate()
+        elif self.network_scope != "per-job":
+            raise Held("unsupported network ownership scope")
 
 
 @dataclass
@@ -63,6 +104,8 @@ class Lease:
     container_id: str | None = None
     runner_id: str | None = None
     result: int | None = None
+    shared_pair: dict | None = None
+    job_receipt_sha256: str | None = None
 
 
 @dataclass
@@ -84,6 +127,27 @@ class Adapter(Protocol):
         """Recheck VM capacity, ownership and contract under an admission lock."""
     def network(self, lease: Lease, contract: Contract) -> str:
         """Create a fresh per-job network/proxy using the qualified contract."""
+    def acquire_shared(self, lease: Lease, contract: Contract, active: int) -> SharedPair:
+        """Authenticate receipt/release and acquire a durable shared reference.
+
+        Verify exact pair IDs, owner/generation, isolated attachments and same-repo
+        non-fork operator/GitHub/Zoomies attribution; compare authoritative refcount
+        with active, then journal this lease before returning. No resource creation
+        or adoption by name. Any ambiguity must fail, preserving the intent.
+        """
+    def release_shared(self, lease: Lease, pair: SharedPair, remaining: int) -> bool:
+        """After exact runner/container absence, durably release only this lease.
+
+        Compare exact ownership and authoritative remaining references; never
+        delete shared networks/proxy, even at zero. Controller teardown is separate
+        operator-owned work. Unknown membership/count/ownership must quarantine.
+        """
+    def check_shared(self, lease: Lease, pair: SharedPair, active: int) -> bool:
+        """Verify locked ownership, membership and authoritative refs before poll.
+
+        Receipt expiry prevents new admission, not cleanup of proven owned jobs.
+        A changed generation or unexpected member/refcount must fail closed.
+        """
     def container(self, lease: Lease, contract: Contract) -> str:
         """Create stopped non-root container with bounded resources and no host mounts."""
     def jit(self, lease: Lease, contract: Contract) -> Jit:
@@ -106,6 +170,8 @@ class Pool:
         if not finite(stop_at):
             raise Held("finite session stop required")
         self.adapter, self.contract = adapter, contract
+        if contract.network_scope == "shared-workload-pair" and slots != SHARED_DECISION["approved_slots"]:
+            raise Held("new capacity decision required beyond two shared slots")
         self.slots, self.ttl, self.stop_at = slots, ttl, stop_at
         try:
             recovered = adapter.recover()
@@ -113,24 +179,34 @@ class Pool:
             if len(self.leases) != len(recovered):
                 raise Held("duplicate lease journal")
             self.blocked = any(lease.phase != "removed" for lease in recovered)
-        except Exception:
+        except Exception:  # noqa: BLE001 - sanitize arbitrary adapter failures; quarantine, never log secrets
             raise Held("pool ownership or recovery unavailable") from None
 
     def _save(self, lease: Lease, phase: str):
         lease.phase = phase
         self.adapter.save(lease)
 
-    def launch(self, key: str, *, now: float, main_sha: str) -> Lease:
+    def launch(self, key: str, *, now: float, main_sha: str,
+               job_repository: str | None = None, from_fork: bool | None = None,
+               job_receipt_sha256: str | None = None) -> Lease:
         if (not finite(now) or not isinstance(key, str) or self.blocked or now >= self.stop_at or key in self.leases
                 or not re.fullmatch(r"[0-9a-f]{32}", key)):
             raise Held("launch is held, duplicate, expired or has invalid lease identity")
         self.contract.validate(now, main_sha)
+        shared = self.contract.network_scope == "shared-workload-pair"
+        if shared and (job_repository != SHARED_DECISION["repository"] or from_fork is not False):
+            raise Held("shared runners require verified same-repository non-fork jobs")
+        if shared and (not isinstance(job_receipt_sha256, str)
+                       or not re.fullmatch(r"[0-9a-f]{64}", job_receipt_sha256)):
+            raise Held("operator GitHub Zoomies job attribution receipt required")
+        if shared and any(lease.job_receipt_sha256 == job_receipt_sha256 for lease in self.leases.values()):
+            raise Held("job attribution receipt already consumed")
         active = sum(lease.phase != "removed" for lease in self.leases.values())
         if active >= self.slots:
             raise Held("pool slot ceiling reached")
         try:
             admitted = self.adapter.admit(self.contract, active)
-        except Exception:
+        except Exception:  # noqa: BLE001 - sanitize arbitrary adapter failures; quarantine, never log secrets
             raise Held("resource or isolation admission unavailable") from None
         if admitted is not True:
             raise Held("resource or isolation admission refused")
@@ -138,8 +214,17 @@ class Pool:
         self.leases[key] = lease
         jit = None
         try:
-            self._save(lease, "creating-network")
-            lease.network_id = self.adapter.network(lease, self.contract)
+            if shared:
+                lease.shared_pair = asdict(self.contract.shared_pair)
+                lease.job_receipt_sha256 = job_receipt_sha256
+                self._save(lease, "acquiring-shared")
+                pair = self.adapter.acquire_shared(lease, self.contract, active)
+                if pair != self.contract.shared_pair:
+                    raise Held("shared ownership readback mismatch")
+                lease.network_id = pair.network_id
+            else:
+                self._save(lease, "creating-network")
+                lease.network_id = self.adapter.network(lease, self.contract)
             self._id(lease.network_id)
             self._save(lease, "creating-container")
             lease.container_id = self.adapter.container(lease, self.contract)
@@ -153,13 +238,13 @@ class Pool:
             self._save(lease, "starting")
             self.adapter.start_stdin(lease, jit.config)
             self._save(lease, "running")
-        except Exception:
+        except Exception:  # noqa: BLE001 - sanitize arbitrary adapter failures; quarantine, never log secrets
             self.blocked = True
             # A failed mutation may have succeeded remotely; leave durable intent
             # and known IDs for review. No automatic retry or prefix-based cleanup.
             try:
                 self._save(lease, "quarantined")
-            except Exception:
+            except Exception:  # noqa: BLE001, S110 - preserve original quarantine; never log adapter secrets
                 pass
             raise Held("ambiguous lifecycle operation; external recovery required") from None
         finally:
@@ -180,6 +265,16 @@ class Pool:
             if lease.phase != "running":
                 continue
             try:
+                shared = self.contract.network_scope == "shared-workload-pair"
+                if (lease.shared_pair is not None) != shared:
+                    raise Held("lease ownership scope changed")
+                if shared:
+                    pair = self.contract.shared_pair
+                    active = sum(item.phase != "removed" for item in self.leases.values())
+                    if (pair is None or lease.shared_pair != asdict(pair)
+                            or lease.network_id != pair.network_id or not lease.job_receipt_sha256
+                            or self.adapter.check_shared(lease, pair, active) is not True):
+                        raise Held("shared pair ownership or membership ambiguous")
                 result = self.adapter.poll(lease)
                 if result is None and now < lease.deadline:
                     continue
@@ -189,15 +284,24 @@ class Pool:
                 self._save(lease, "removing")
                 # Kill/remove a timed-out container before unregistering its runner
                 # or removing its egress resources. Never release a dirty slot.
-                for kind in ("container", "runner", "network"):
+                for kind in (("container", "runner") if shared else ("container", "runner", "network")):
                     resource = getattr(lease, kind + "_id")
                     if self.adapter.remove(kind, resource, lease) is not True:
                         raise Held("cleanup could not be verified")
+                if shared:
+                    pair = self.contract.shared_pair
+                    if (pair is None or lease.shared_pair != asdict(pair)
+                            or lease.network_id != pair.network_id):
+                        raise Held("shared lease ownership mismatch")
+                    remaining = sum(item.phase != "removed" for item in self.leases.values()) - 1
+                    self._save(lease, "releasing-shared")
+                    if self.adapter.release_shared(lease, pair, remaining) is not True:
+                        raise Held("shared reference release ambiguous")
                 self._save(lease, "removed")
-            except Exception:
+            except Exception:  # noqa: BLE001 - sanitize arbitrary adapter failures; quarantine, never log secrets
                 self.blocked = True
                 try:
                     self._save(lease, "quarantined")
-                except Exception:
+                except Exception:  # noqa: BLE001, S110 - preserve original quarantine; never log adapter secrets
                     pass
                 raise Held("poll or cleanup ambiguous; external recovery required") from None

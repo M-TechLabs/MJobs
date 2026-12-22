@@ -1,3 +1,45 @@
+# Current shared decision continuation - task_031e758f8b32
+
+Dylan's 00:38Z decision supersedes the earlier unresolved topology and 2 CPU
+reserve discussion below. Shared pair pr1893-main-pair is selected, peer access
+accepted for same-repository one-job ephemeral runners, forks hosted. Candidate
+schema 2 and binding manifest record decision dylan-2026-12-22T00:38Z; receipt
+and both image digests remain unchanged. New binding SHA-256:
+c86a8342418dc2c7473b64749f916afbc3e9b76f225a50207c291b9453847fb1.
+
+Capacity now includes the shared proxy explicitly: 8 existing + 2 runners + 0.5
+proxy + 1.5 daemon reserve = 12 CPU. Memory is 32,715,571,200 existing + 4 GiB
+runners + 256 MiB proxy + 4 GiB reserve = 41,573,941,248 <= 42,061,246,464 bytes.
+Read-only preflight at 00:44:16Z found the same 28 running incumbents and returned
+CAPACITY_ONLY_PASS / BLOCKED_DEPENDENCY / activation OFF. No container limits,
+settings or live resources were changed. Four slots require a new decision.
+
+Shared lifecycle requires exact pair IDs, generation, ownership/operator release
+receipts, restricted group, job attribution and explicit peer-boundary acceptance.
+Durable acquisition intent precedes reference acquisition; membership/refcount
+readback precedes polling; runner/container cleanup precedes reference release.
+No shared network/proxy deletion is exposed; any mismatch or ambiguous operation
+quarantines refill. The extended journal fields reject old records for external
+reconciliation. Legacy per-job fixture behavior remains but is not the standing
+candidate. The CLI remains read-only; actual trusted receipt validation and live
+Docker/GitHub adapters are not enabled by fixture tests.
+
+The pending PR1903 adapter/trusted receipt, fresh new-head audit, operator release
+and live qualification remain gates; the earlier GO applies only to 5357221f.
+The window is extended to 13:45Z fresh-task cutoff / 14:00Z hard stop December 22.
+No heavy fixture test is rerun here; prior B2 receipts below are historical.
+Focused verification: 67 tests run, 66 passed and one Windows real-symlink test
+skipped; deterministic link refusal executes. New cases cover two shared leases,
+reference release ordering, fork/unknown-source refusal, ownership/receipt drift,
+duplicate attribution, membership/refcount mismatch, acquisition/release ambiguity,
+timeout, restart quarantine and four-slot refusal. Scoped lint, policy and diff
+checks passed. Two unchanged legacy test files retain import-order lint findings.
+At 00:46:05Z publication was blocked: 20 running + 4 queued + expected 15 = 39,
+and old-head branch CI/Integration runs were active. No push, labels, auto-merge
+or merge action was taken; new-head independent review is requested separately.
+
+---
+
 # B1 guarded infrastructure and capacity continuation
 
 Task `task_cbf9431e9246`, dispatch `ctx_a268c7cd2ba0`, 2026-12-22 UTC.

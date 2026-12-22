@@ -22,5 +22,19 @@
   },
   "runner_source_commit": "6be59ce2af3b50dfc075ccbc170a990e26661ea4",
   "schema_version": 1,
-  "scope": "artifact-binding-only"
+  "scope": "artifact-binding-only",
+  "shared_pair_decision": {
+    "activation_authorized": false,
+    "approved_slots": 2,
+    "daemon_reserve_cpus": 1.5,
+    "ephemeral_one_job": true,
+    "forks_hosted": true,
+    "id": "dylan-2026-12-22T00:38Z",
+    "owner": "pr1893-main-pair",
+    "peer_access_accepted": true,
+    "repository": "M-TechLabs/MJobs",
+    "scope": "shared-workload-pair",
+    "shared_proxy_cpus": 0.5,
+    "shared_proxy_memory_bytes": 268435456
+  }
 }

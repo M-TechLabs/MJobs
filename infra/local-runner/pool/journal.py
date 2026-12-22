@@ -10,9 +10,9 @@ import re
 from dataclasses import asdict
 from pathlib import Path
 
-from lifecycle import Held, Lease
+from lifecycle import Held, Lease, SharedPair
 
-PHASES = {"intent", "creating-network", "creating-container", "registering", "starting",
+PHASES = {"intent", "creating-network", "acquiring-shared", "releasing-shared", "creating-container", "registering", "starting",
           "running", "removing", "removed", "quarantined"}
 
 
@@ -31,6 +31,14 @@ def validate(record):
         if value is not None and (not isinstance(value, str)
                                  or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value)):
             raise Held("invalid journal identity")
+    if record["shared_pair"] is not None:
+        if (not isinstance(record["shared_pair"], dict)
+                or set(record["shared_pair"]) != set(SharedPair.__dataclass_fields__)):
+            raise Held("invalid shared ownership journal")
+        SharedPair(**record["shared_pair"]).validate()
+        if (not isinstance(record["job_receipt_sha256"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", record["job_receipt_sha256"])):
+            raise Held("shared job attribution receipt missing")
     return Lease(**record)
 
 

@@ -1,9 +1,9 @@
 """Synthetic admission and measurement tests; no Docker/GitHub mutations."""
 import importlib.util
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("pool_admission", Path(__file__).with_name("admission.py"))
 admission = importlib.util.module_from_spec(spec)
@@ -11,6 +11,47 @@ spec.loader.exec_module(admission)
 
 
 class AdmissionTests(unittest.TestCase):
+    def test_approved_reserve_and_proxy_fit_incumbent_envelope(self):
+        info = self.info(12)
+        info["MemTotal"] = 42061246464
+        containers = [{"State": {"Running": True}, "HostConfig": {
+            "NanoCpus": 8_000_000_000, "Memory": 32715571200}}]
+        result = admission.capacity(info, containers)
+        self.assertEqual(result["status"], "CAPACITY_ONLY_PASS")
+        self.assertEqual(result["reserved_cpus"], 9.5)
+        self.assertEqual(result["requested_cpus"], 2.5)
+        self.assertEqual(result["shared_proxy_memory_bytes"], 268435456)
+        self.assertEqual(result["reserved_memory_bytes"] + result["requested_memory_bytes"], 41573941248)
+        containers[0]["HostConfig"]["NanoCpus"] += 1
+        self.assertEqual(admission.capacity(info, containers)["status"], "BLOCKED_ENVIRONMENT")
+
+    def test_four_slots_and_existing_proxy_are_not_silently_discounted(self):
+        containers = [{"State": {"Running": True}, "HostConfig": {
+            "NanoCpus": 8_000_000_000, "Memory": admission.GIB}}]
+        report = admission.capacity(self.info(12), containers, slots=4)
+        self.assertEqual(report["status"], "BLOCKED_ENVIRONMENT")
+        self.assertEqual(report["slot_decision"], "NEW_DECISION_REQUIRED")
+        containers.append({"Name": "mjobs-main-integration-proxy", "State": {"Running": True},
+                           "HostConfig": {"NanoCpus": 500_000_000, "Memory": 268435456}})
+        self.assertEqual(admission.capacity(self.info(12), containers)["status"], "BLOCKED_ENVIRONMENT")
+
+    def test_candidate_cannot_waive_peer_boundary_proxy_budget_or_slot_decision(self):
+        baseline = admission.configuration(Path(__file__).with_name("candidate.json"))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "candidate.json"
+            for key, value in (("peer_access_accepted", False), ("forks_hosted", False),
+                               ("daemon_reserve_cpus", 1), ("shared_proxy_cpus", 0),
+                               ("shared_proxy_memory_bytes", 0), ("activation_authorized", True)):
+                changed = json.loads(json.dumps(baseline))
+                changed["shared_pair_decision"][key] = value
+                path.write_text(json.dumps(changed), encoding="utf-8")
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    admission.configuration(path)
+            baseline["slots"] = 4
+            path.write_text(json.dumps(baseline), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                admission.configuration(path)
+
     def info(self, cpus=16, gib=63):
         return {"OSType": "linux", "Architecture": "x86_64", "NCPU": cpus,
                 "MemTotal": gib * admission.GIB}

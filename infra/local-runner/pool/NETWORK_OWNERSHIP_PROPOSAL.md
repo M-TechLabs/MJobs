@@ -1,66 +1,79 @@
-# Standing pool network ownership decision — design only
+# Standing pool shared-pair decision - 2026-12-22 00:38Z
 
-Activation HOLD; Dylan's choice and fresh independent review are required.
-No networks, proxies or runners were created for this proposal.
+Dylan selected shared pair `pr1893-main-pair`: internal `10.254.90.0/28`,
+egress `10.254.90.16/28`, qualified proxy image `sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3`.
+He explicitly accepts that runners on this bridge may reach each other. Only
+same-repository, one-job ephemeral JIT runners may use it; forks remain hosted.
+This is a topology decision, not operator activation release. Activation HOLD
+persists for the reviewed input adapter/trusted receipt, live qualification,
+operator release and fresh exact-head audit. No resources were created here.
 
-| Decision | Shared pair with controller leases | Separately qualified per-job topology |
-| --- | --- | --- |
-| Existing evidence | Matches the shared-workload-pair reference, subject to exact runtime readback | Not qualified by current reference |
-| CIDRs | One internal 10.254.90.0/28 and egress 10.254.90.16/28 | Needs distinct non-overlapping subnets per concurrent slot and new proxy source-CIDR qualification; fixed pair cannot be reused concurrently |
-| Resource cost | One additional 0.5 CPU / 256 MiB proxy | One proxy per slot: additional 1 CPU / 512 MiB for two slots |
-| Peer boundary | Runners share bridge: peer communication is not prevented by destination allowlisting | Separate runner bridges can remove direct runner peers; requires executed isolation tests |
-| Teardown | Remove runner only, then release its lease; shared resources remain controller-owned | Remove runner, verify registration absent, remove exact owned proxy and both networks |
+## Shared lease ownership
 
-Proposed ownership: retain existing qualified operator label
-`io.mjobs.zoomies.pilot=pr1893-main-pair` for the shared reference. Never relabel,
-adopt or delete that live pair merely because its name matches. A future new
-pool-owned generation would need separately reviewed labels binding controller
-instance, pool generation, qualification receipt hash and expiry; runner labels
-add a fresh random lease ID. Durable receipts bind those labels to exact Docker
-IDs, GitHub runner ID, repository/group, approved route labels, and operator
-release. IDs plus recorded ownership/readback are necessary for deletion;
-labels alone are insufficient authority.
+The existing owner label is `io.mjobs.zoomies.pilot=pr1893-main-pair`. Names and
+labels alone never authorize adoption or deletion. `SharedPair` binds a fresh
+generation, exact internal/egress/proxy Docker IDs, ownership receipt hash,
+operator release hash, restricted runner group and the explicit decision/peer
+acceptance. Every lease additionally records its operator/GitHub/Zoomies job
+attribution receipt hash; duplicate receipt reuse is rejected. The adapter must
+authenticate these receipts and read back exact ownership, route labels, group
+restrictions and same-repository non-fork assignment. Caller-supplied fields
+and hash syntax alone do not prove those facts; no live adapter is enabled.
 
-Shared variant: one controller holds lifetime ownership and serializes lease
-creation, capacity admission, membership checks and refcounts under a durable
-lock. Each lease records operator release, GitHub job/run/attempt and Zoomies
-assignment receipt. A runner must have exactly the internal network attachment;
-only the proxy may also join egress. An unexpected member, missing attribution,
-expired release, lost lock, controller restart or readback discrepancy quarantines
-admission. Never delete the shared proxy/network while a lease is active or its
-state is ambiguous. Crashed-controller recovery reconciles exact runner/container
-IDs and authoritative job receipts before any cleanup or ownership transfer.
+One controller holds lifetime ownership under an exclusive durable lock and
+serializes admission, membership checks and reference updates. The core records
+shared identities and attribution before `acquire_shared`; the adapter compares
+its authoritative refcount with the active count before durably acquiring the
+lease. Two slots attach only to the same internal network; the proxy alone may
+also join egress. `check_shared` must verify exact identity, generation, members
+and reference count before polling. Unknown membership or ambiguous operations
+quarantine the pool and halt refill; restart with unfinished leases blocks replay.
 
-Per-job variant: use an approved subnet allocator, policy/source-CIDR revision
-and image requalification before creating anything. The current lifecycle
-`Adapter` stores only one network ID and has no proxy resource ID or cleanup
-operation; implementing this variant requires extending that protocol, durable
-lease schema and ordered teardown tests for the proxy and both networks. Persist intent before every
-network/proxy/container/registration mutation and the returned ID before the next
-operation. An uncertain response quarantines the slot and pool; do not retry by
-name. TTL cleanup stops/removes the exact owned runner container first, verifies
-GitHub registration removal (including already-gone ephemeral runners), removes
-the owned proxy, then verifies empty owned networks before deletion. Verify zero
-lease leftovers before reuse. Fresh lease identities prevent replay.
+Cleanup order is owned runner container removal/readback, exact GitHub runner
+registration removal/readback, durable `release_shared` with the expected remaining
+refcount, then durable lease completion. The lifecycle never removes the shared
+proxy or networks, even when refcount reaches zero. Controller teardown requires
+separate operator authority and proven empty membership. Interrupted release or
+journal failure preserves quarantine; never guess or retry resource creation.
+Existing journal records lacking the extended shared fields fail closed for
+external reconciliation rather than being silently rewritten or replayed.
 
-Recommendation: retain HOLD until the required peer-isolation semantics are
-decided. A shared pair may only be selected with an explicit acceptance of its
-peer-access boundary, or newly qualified enforcement that prevents peer traffic.
-The current per-job lifecycle must continue rejecting shared scope; the proposal
-does not authorize changing that validation. If no-other-job access is mandatory,
-prefer separately qualified isolated topology, with reviewed source-CIDR policy.
+## Approved capacity
 
-Not proven: runner-to-runner isolation, host/LAN/metadata/DNS negative suite,
-live GitHub group restrictions, single-job completion/unregistration, stdout
-credential safety, power-loss recovery, job resource peaks and source-delivery
-parity. Operator/GitHub/Zoomies receipts provide attribution, not network isolation.
+Dylan lowered daemon CPU reserve to 1.5 and explicitly budgets one shared proxy
+at 0.5 CPU / 256 MiB. With unchanged incumbent limits:
 
-The current capacity-only PASS covers two runner slots, not an additional proxy.
-Existing ceilings total exactly 8 CPUs; adding even the shared 0.5 CPU proxy plus
-the 2 CPU reserve and 2 CPU runners exceeds the 12 CPU VM. Activation therefore
-requires a fresh capacity allocation including proxy cost; do not hide that cost
-inside the daemon reserve. Four slots also require a new capacity decision.
+- CPU: 8 existing + 2 runner slots + 0.5 proxy + 1.5 reserve = 12 of 12 CPUs.
+- Memory: 32,715,571,200 existing + 4,294,967,296 runners + 268,435,456 proxy
+  + 4,294,967,296 reserve = 41,573,941,248 of 42,061,246,464 bytes.
+- Remaining memory headroom is 487,305,216 bytes; this is limit accounting, not
+  a measured full-job peak or evidence of runtime safety under maximum load.
 
-The runner receipt also records that `nodejs.org` is absent from the proxy
-allowlist. The image pre-seeds Node 24.24.0; a live setup-node cache hit and jobs
-requiring other downloads remain unproven. Do not widen the allowlist implicitly.
+Preflight counts every running incumbent and also reserves the proxy separately.
+If the proxy is already running, this deliberately double-counts it until an
+independently verified exact-ID ownership adapter can account for it once; no
+container is discounted by name/label. Two slots are the approved candidate;
+configuration and shared lifecycle reject scaling beyond two without a new
+decision. The generic capacity calculator can diagnose four slots but cannot
+authorize them. No incumbent limits or host settings changed in this follow-up.
+
+## Deferred work and remaining boundaries
+
+Per-job topology is deferred, not built. It would require distinct nonoverlapping
+subnets, source-CIDR/policy and image requalification, plus additional per-job
+proxy/network identities and teardown operations. The legacy per-job fixture
+path is retained for compatibility; the standing-pool candidate selects shared
+scope only. Peer isolation is explicitly not claimed for the selected bridge.
+
+Host/LAN/metadata/DNS negative qualification, live group restrictions, single-job
+completion/unregistration, stdout credential safety, power-loss recovery, job
+peaks and source-delivery parity remain unproven. The artifact receipt does not
+prove operator ownership; those references remain separated in proxy_contract.
+`nodejs.org` is absent from the allowlist; the image pre-seeds Node 24.24.0, and a
+live setup-node cache hit and jobs needing other downloads remain unproven.
+
+Once the local pool is live and B3/#1906 is merged, Dylan permits qualified
+same-repo PR and merge_group checks (including required checks) to run locally;
+forks remain hosted. This change does not enable routing or alter workflows.
+The session window is extended: no fresh task admission after 13:45Z and hard
+stop 14:00Z on 2026-12-22. Those times do not grant activation authority.

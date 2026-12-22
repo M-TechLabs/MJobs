@@ -1,6 +1,22 @@
 # B1 pool admission, lifecycle core and measurements — activation OFF
 
-## Current checkpoint — 2026-12-22, task_cbf9431e9246
+## Shared-pair decision update - 2026-12-22 00:38Z
+
+Dylan selected `pr1893-main-pair` and accepted same-repository runner peer access
+on the shared bridge; forks remain hosted and every runner is one-job ephemeral.
+Candidate schema 2 binds this decision. The fixture-tested lifecycle acquires,
+checks and releases shared references with exact ownership/release/job receipts;
+it never deletes the shared pair. Live activation remains HOLD for the trusted
+input adapter/receipts, operator release, live qualification and fresh audit.
+
+Capacity now reserves 1.5 daemon CPUs plus an explicit 0.5 CPU / 256 MiB proxy.
+Existing 8 CPUs + two runner CPUs + proxy + reserve = 12 CPUs. Total memory is
+41,573,941,248 bytes of 42,061,246,464; four slots need a new capacity decision.
+No incumbent limit changed in this update. See the decision document for refcount,
+quarantine and conservative already-running-proxy accounting. The extended
+window stops fresh task admission at 13:45Z and all work at 14:00Z on December 22.
+
+## Earlier guarded-infrastructure checkpoint — 2026-12-22, task_cbf9431e9246
 
 The coordinator narrowed this continuation to **guarded infrastructure and
 input binding only**, after confirming the fixed-CIDR/shared-ownership conflict.
@@ -65,7 +81,8 @@ H:\DEV\MJobs\.venv\Scripts\python.exe infra/local-runner/pool/proxy_contract.py
 ```
 
 After coordinator direction at 18:49 UTC, preflight uses `candidate.json`:
-two slots at 1 CPU / 2 GiB, maximum four slots, 512 PIDs and one-hour job TTL.
+two approved slots at 1 CPU / 2 GiB, a four-slot structural ceiling requiring a
+new decision, 512 PIDs and one-hour job TTL.
 This is a candidate resource shape awaiting image qualification, not permission
 to lower an existing qualified workload's limits. Image/proxy/contract digest
 fields bind independent qualification. Runner/source/proxy/combined-contract
@@ -74,7 +91,8 @@ review and combined-contract qualification remain outstanding.
 Tags and invalid bounds are refused; even pinned IDs remain unverified here.
 The tool always exits 2 for preflight: activation is blocked by environment or
 unimplemented qualification/lifecycle dependencies. `measure` exits 0 on success.
-It reserves two CPUs and four GiB in addition to all running container limits.
+It reserves 1.5 daemon CPUs and four GiB in addition to all running container
+limits, plus one explicitly accounted 0.5 CPU / 256 MiB shared proxy.
 Unbounded existing containers block admission; current CPU/RSS samples cannot
 prove reserved headroom. The two-inventory race check detects starts/stops,
 but cannot detect concurrent resource-limit updates or guarantee future capacity.
@@ -151,7 +169,8 @@ socket/daemon. It cannot supply nested builds. Existing heavy workflows cannot
 simply change runs-on and retain npm install/build or Docker steps; their runtime
 dependencies need separate review. Connected/release Docker work stays hosted.
 
-Needed before implementing/activating the complete pool:
+Historical prerequisites below: PR #1899 has since merged and Dylan selected the
+shared model; current remaining activation gates are listed above. Earlier list:
 
 1. Approved/merged dedicated image PR #1899, its final exact digest and qualified
    writable/runtime contract. Do not adapt the old integration image by mounting
@@ -208,11 +227,12 @@ It does not inspect the live network inventory or prove runtime policy itself.
 
 Attribution stays with the shared operator label plus the operator/GitHub/
 Zoomies runner-to-job receipts. No per-job proxy receipt interface exists.
-`Contract.network_scope` makes this explicit: the present per-job lifecycle
-rejects `shared-workload-pair` before invoking any resource adapter. An approved
-shared-resource lease model (or separately qualified per-job variant) is needed
-before those interfaces can be connected. The original no-other-job/container
-access requirement is not proven by proxy destination filtering alone.
+`Contract.network_scope` now accepts shared-workload-pair only with the explicit
+Dylan decision and validated shared ownership/release fields. The core refuses
+forks/unknown repository attribution and duplicate job receipt reuse. Receipts
+must be authenticated by the trusted adapter; constructing a dataclass is not
+proof. The accepted shared bridge permits peer access; per-job proxy topology
+is deferred and no peer-isolation claim is made.
 
 ## Lifecycle core and its verification boundary
 
@@ -223,9 +243,10 @@ receipt expiry, affirmative writable/network qualification and an adapter
 capacity/ownership check. The trusted adapter must independently verify these
 claims; constructing a `Contract` object is not proof or authority.
 
-Operation order: durable intent -> per-job network -> stopped container -> JIT
-registration -> stdin start -> poll -> container removal -> runner removal ->
-network removal -> verified slot release. Adapter ID returns are journalled
+Shared operation order: durable intent and pair/job receipts -> shared lease
+acquisition -> stopped container -> JIT registration -> stdin start -> membership
+check/poll -> container removal -> runner removal -> shared reference release ->
+verified slot release. Shared networks/proxy are never deleted by this lifecycle. Adapter ID returns are journalled
 before the next operation. JIT is absent from lease records and repr output;
 its temporary Python reference is cleared after start (not a secure-memory
 erasure guarantee). Deadline expiry uses container-first cleanup. Ambiguous
