@@ -190,6 +190,21 @@ def test_input_receipt_for_another_runner_image_is_refused():
         gates.activation_contract(**bundle(input_receipt=received))
 
 
+def test_superseded_proxy_is_refused_even_with_consistent_receipts(monkeypatch):
+    old = "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3"
+    assert old in gates.SUPERSEDED_PROXY_IMAGES
+    owned = ownership(proxy_image_id=old)
+    received = inputs(proxy_image_sha256=old)
+    qualified = qualification(owned, proxy_image_id=old)
+    values = bundle(ownership=owned, qualification=qualified, input_receipt=received,
+                    release=release(owned, qualified, received, proxy_image_id=old),
+                    proxy_image_id=old)
+    with pytest.raises(gates.ReceiptRefused, match="superseded proxy"):
+        gates.activation_contract(**values)
+    monkeypatch.setattr(gates, "SUPERSEDED_PROXY_IMAGES", frozenset())
+    assert gates.activation_contract(**values)
+
+
 def test_release_is_consumed_once(tmp_path):
     gates.consume_release(tmp_path, "a" * 64, "7" * 64)
     with pytest.raises(gates.ReceiptRefused, match="already consumed"):

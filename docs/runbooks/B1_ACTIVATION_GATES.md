@@ -4,18 +4,48 @@
 `tools.local_runner.activation_receipts`. No runner was registered, no
 container started and no setting changed while preparing it.
 
-Snapshot 2026-12-22T20:22Z. `main` `dba1378a4`; PR #1907 head `2318ac538`;
-PR #1903 pushed `721e95c6c`, local unpushed `9b7773c67`. Recheck before use.
+Snapshot 2026-12-22T20:50Z. `main` `dba1378a4`; PR #1907 head `bc4da2af0`;
+PR #1903 pushed `721e95c6c`, local unpushed `5aa6abefe`. Container and runner
+observations are from 20:22Z. Recheck before use.
+
+## Open dependency: fixed egress proxy image
+
+Reported by Claude on 2026-12-22 at 20:50Z, not reproduced here: the qualified
+proxy (`mjobs-main-integration-proxy:qual-e393-20261221-cidr10-254-90`, locally
+`sha256:6bb2d7bd…`) denies `productionresultssa0`, `5`, `10` and
+`19.blob.core.windows.net` with `dns_too_many_answers` and likely caused
+`upload-artifact` `ECONNRESET`. The fast-lane owner (`ctx_945d0581bcc8`) is
+fixing the proxy's DNS answer limit, with every address still checked against
+`deny_cidrs`. B1 uses the same image. No allowlist widening or bypass.
+
+B1 waits for the new digest, its full requalification evidence (including the
+`productionresultssa0`–`19` probe and saved proxy logs) and an independent audit.
+Then, on the pool branch:
+
+- `proxy_contract.py`: `IMAGE`, `config_digest`, `binary_sha256`.
+- `launcher.py` `verify_proxy_receipt`: expected status and scope strings, if the
+  new receipt's differ.
+- `evidence/proxy-qualification.json`, then `artifact-binding.json` (image and
+  receipt digest) and `candidate.json` (`proxy_image_id`, `contract_sha256`).
+- Rerun the JIT runner's proxy and launch checks
+  (`egress_allowlist_proxy_qualified`, `egress_proxy_env_inherited_by_runner`)
+  and re-pin the runner receipt digest.
+- Any shared pair and its ownership, input, qualification and release receipts
+  must be new. None has been issued.
+
+`activation_receipts` refuses the superseded digest outright. It holds no
+expected replacement; the new digest arrives through the reviewed binding.
 
 ## Matrix
 
 | Gate | Requirement | Current evidence | Checkable without activation | Needs live window / approval | State |
 | --- | --- | --- | --- | --- | --- |
-| Artifact pins | Runner and proxy images match reviewed receipts | Runner `sha256:b6b4cf9a…`, receipt `a0f335bb…`; proxy `sha256:6bb2d7bd…`, receipt `5349fc82…`; binding `c86a8342…`; both images present locally | #1907 `launcher.py preflight` | Fresh exact-head audit of `2318ac538` | Partial: artifacts only |
+| Artifact pins | Runner and proxy images match reviewed receipts | Runner `sha256:b6b4cf9a…`, receipt `a0f335bb…`; proxy `sha256:6bb2d7bd…`, receipt `5349fc82…`; binding `c86a8342…` | #1907 `launcher.py preflight` | Fresh exact-head audit of `bc4da2af0` | **Blocked**: proxy superseded |
+| Proxy image | Proxy reaches the artifact-storage hosts with deny checks intact | None for a fixed image | Fixed image's probe and tests | New digest, full requalification, independent audit | **Waiting** |
 | Input qualification | Trusted PASS receipt, independent approval, current-main comparison | #1903 comparison code and tests. No PASS receipt. External `MainIntegrationPolicy.json` has all three image pins `null`; `snapshot()` refuses it | Comparison and refusals | Full qualification by the operator; owner approval | **Blocked** (see #1903 interface) |
 | Shared-pair ownership | Exact IDs, generation, owner label, group | Format and verifier added here. No receipt | Schema, approval and pin refusals | Pair must exist and be read back by exact ID | **Missing** |
 | Operator release | Single-use, time-boxed, bound to pins and the other receipts | Format, verifier and nonce burn added here. The #1893 coordinator receipt covers the main-integration pair only, not B1 | Schema, window, binding, replay | Dylan approves each release | **Missing** |
-| Job attribution | The job GitHub assigned is same-repo and ran on this lease's runner | Verifier added here over REST run/job objects. No adapter | Refusal cases | A real assigned job | **Missing** |
+| Job attribution | The job GitHub assigned is same-repo and ran on this lease's runner | Verifier added here over REST run/job objects; #1907 attributes after assignment. No live adapter | Refusal cases | A real assigned job | **Missing** |
 | Job admission on the runner | A fork or `merge_group` job cannot run steps | Neither pool image sets `ACTIONS_RUNNER_HOOK_JOB_STARTED` | Guard unit tests | Rebuild, requalify, re-pin, live rejection | **Missing** |
 | Live JIT | stdin only, single use | Local synthetic contracts only (#1899) | Synthetic fixture | JIT credential from Dylan; bounded window | NOT_RUN |
 | Registration | Exact ID/name/labels/group; removed by ID | No live adapter | Fixture state machine | Bounded window | NOT_RUN |
@@ -23,7 +53,7 @@ PR #1903 pushed `721e95c6c`, local unpushed `9b7773c67`. Recheck before use.
 | Isolation | No host/LAN/metadata/DNS route; proxy only; read-only, non-root, no mounts | Image and proxy qualified separately (#1899 evidence) | Argument plan | Bounded window with negative probes | NOT_RUN |
 | Capacity (2 slots) | All containers bounded; total within 12 CPU and VM memory | 29 running, 6.0 CPU; `mjobs-dashboard-tailnet-gateway` has no CPU cap. Planned 10.0 CPU, 41,641,050,112 of 42,061,250,560 B | Read-only preflight | Dylan decides the gateway | **Blocked** |
 | Fast lane drained | Zero fast-lane runners and containers | 0 repo runners, 0 matching containers at snapshot | Live readback | Re-read immediately before activation | Holds now; not durable |
-| Independent review and release | Non-author GO on exact head, then operator release | Earlier #1907 GO does not transfer to `2318ac538` | Review | Coordinator and Dylan | Pending |
+| Independent review and release | Non-author GO on exact head, then operator release | Earlier #1907 GO does not transfer to `bc4da2af0` | Review | Coordinator and Dylan | Pending |
 
 ## What the verifier does
 
@@ -54,21 +84,15 @@ control, not a security boundary.
 
 ### PR #1907 (pool)
 
-1. `InputQualification.verify` receives `config["source_sha"]`, the image recipe
-   commit `6be59ce2`. `compare_qualification` needs freshly authenticated current
-   `main`. Change the parameter to `current_main_sha` and check it in the result;
-   otherwise an old commit can report `INPUTS_MATCH`.
-2. `launch()` requires `job_receipt_sha256` before the runner is registered.
-   GitHub assigns a job only after a JIT runner is online, and may assign any
-   queued job with matching labels. `job_repository`/`from_fork` cannot constrain
-   that. Make the lease field nullable, attribute in `tick()` through the adapter
-   (`attribute_job`), refuse `removed` without attribution for a job that ran,
-   and quarantine on refusal.
-3. `Contract.validate` requires `writable_qualified` and `network_qualified`,
-   which only a live run can establish. Add a one-lease qualification path bound
-   to a `live-qualification` release, or document the window as operator-driven.
-4. The live adapter should build `Contract`/`SharedPair` from
-   `activation_contract` and call `consume_release` before the first mutation.
+`bc4da2af0` (unreviewed here) takes `current_main_sha` for input comparison,
+attributes jobs after assignment, keeps the qualification window operator-driven
+and calls `activation_contract` and `consume_release` through `prepare_pool`.
+Remaining:
+
+1. `prepare_pool` imports this receipt module, which is not on `main`; it fails
+   closed until this branch is reviewed and merged.
+2. No live adapter or qualification window harness exists.
+3. Re-pin the proxy image and evidence as listed above.
 
 ### PR #1903 (input qualification)
 
@@ -112,6 +136,7 @@ unverified. Then rebuild, requalify, and re-pin the digest and recipe hashes.
 
 ## Order
 
-Gateway decision → #1907 and image changes reviewed and merged → #1903 B1
+Gateway decision → fixed proxy audited and re-pinned → #1907, this verifier and
+image changes reviewed and merged → #1903 B1
 profile → input qualification → drain fast lane → `live-qualification` release →
 window → `activation` release.

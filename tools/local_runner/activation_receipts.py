@@ -30,6 +30,10 @@ EVENTS = frozenset({"push", "pull_request", "workflow_dispatch"})
 MAX_RELEASE_SECONDS = 1800
 MAX_CONTRACT_SECONDS = 600
 MAX_RECEIPT_BYTES = 65536
+# Denies the artifact-storage hosts with dns_too_many_answers (2026-12-22).
+SUPERSEDED_PROXY_IMAGES = frozenset({
+    "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
+})
 
 OWNERSHIP = "b1-shared-pair-ownership"
 RELEASE = "b1-operator-release"
@@ -158,6 +162,7 @@ def _approved(receipt: object, approval: object, kind: str, keys: frozenset) -> 
 
 def verify_ownership(receipt: object, approval: object, *, proxy_image_id: str) -> str:
     """Return the digest of an approved shared-pair identity record."""
+    _refuse(proxy_image_id in SUPERSEDED_PROXY_IMAGES, "superseded proxy image; requalify")
     actual = _approved(receipt, approval, OWNERSHIP, _OWNERSHIP_KEYS)
     _refuse(receipt["decision_id"] != DECISION_ID or receipt["owner"] != PAIR_OWNER
             or receipt["repository"] != REPOSITORY, "shared-pair decision mismatch")
