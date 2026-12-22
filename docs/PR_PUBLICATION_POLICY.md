@@ -67,11 +67,14 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    reasoning effort `high`; the workflow passes `vars.DEEPSEEK_REVIEW_MODEL`, and when
    it is unset or empty the script fails clearly with a non-zero exit instead of using
    an unverified fallback. Changing repository variables is owner-only and is never
-   done by the workflow or a worker. A missing `DEEPSEEK_API_KEY` is a clean skip. The workflow uses one
-   workflow-level concurrency group (`deepseek-first-pass-review-global`,
-   `cancel-in-progress: false`) shared by all PR runs, so GitHub keeps at most one
-   running and one pending review and a PR burst is serialized rather than running in
-   parallel (an older pending run is replaced by a newer one). Each run makes one
+   done by the workflow or a worker. A missing `DEEPSEEK_API_KEY` is a clean skip. The workflow uses a
+   per-PR concurrency group (`deepseek-first-pass-review-<PR number>`) with
+   cancellation enabled for superseded PR runs. It runs only after the coordinator
+   issues the exact-head `audit-go:<full SHA>` label; labeled/unlabeled events
+   reevaluate that gate. This replaces the former global serial group. It provides
+   no cross-PR provider semaphore: the coordinator must bound GO issuance to the
+   hosted-job budget and provider capacity, and must not issue concurrent GO labels
+   beyond those limits. Each run makes one
    review call with bounded retries: default 3 attempts, exponential backoff with jitter
    from a 2-second base capped at 30 seconds, `Retry-After` honored when present, and a
    420-second total DeepSeek time cap (configurable by environment for tests). Only HTTP
@@ -86,8 +89,8 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    are exhausted the script still posts
    one sanitized failure comment stating the sanitized cause (status code,
    empty/unreadable content or truncation), then exits non-zero so the job fails
-   instead of reporting a misleading green check. It keeps the same comment-only
-   permissions and triggers.
+   instead of reporting a misleading green check. It keeps comment-only
+   permissions; independent review must establish the initial GO separately.
 
 ## Read-only preflight and classification
 
