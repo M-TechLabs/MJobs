@@ -573,7 +573,8 @@ class PublicCITests(unittest.TestCase):
         folder.mkdir(parents=True)
         guard = ('github.event.pull_request.head.repo.full_name == github.repository && '
                  'github.event.pull_request.head.repo.fork == false && '
-                 "github.event.pull_request.user.type != 'Bot'")
+                 "github.event.pull_request.user.type != 'Bot' && "
+                 "contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))")
         template = (
             'on: pull_request\npermissions: {{contents: read}}\n'
             'jobs:\n  review:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n'
