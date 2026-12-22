@@ -822,20 +822,26 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                                              "Connect must still be pending at public cancellation")
                             started = time.monotonic()
                             if hold_cancel_write_lock:
-                                locker = sqlite3.connect(root / "source.db", timeout=30,
-                                                         isolation_level=None,
-                                                         check_same_thread=False)
-                                locker.execute("PRAGMA busy_timeout=30000")
-                                locker.execute("BEGIN IMMEDIATE")
-                                with store.engine.connect() as configured:
-                                    configured.exec_driver_sql("PRAGMA busy_timeout=30000")
                                 from sqlalchemy import event as sqlalchemy_event
-                                sqlalchemy_event.listen(store.engine, "connect",
-                                    lambda dbapi, _record: dbapi.execute("PRAGMA busy_timeout=30000"))
-                                pool = ThreadPoolExecutor(max_workers=1)
-                                pending_response = pool.submit(
-                                    client.post, f"/operations/{identifier}/cancel")
+                                locker = None
+                                pool = None
+                                pending_response = None
+                                listener_registered = False
+                                busy_timeout_listener = lambda dbapi, _record: dbapi.execute(
+                                    "PRAGMA busy_timeout=30000")
                                 try:
+                                    sqlalchemy_event.listen(store.engine, "connect", busy_timeout_listener)
+                                    listener_registered = True
+                                    locker = sqlite3.connect(root / "source.db", timeout=30,
+                                                             isolation_level=None,
+                                                             check_same_thread=False)
+                                    locker.execute("PRAGMA busy_timeout=30000")
+                                    locker.execute("BEGIN IMMEDIATE")
+                                    with store.engine.connect() as configured:
+                                        configured.exec_driver_sql("PRAGMA busy_timeout=30000")
+                                    pool = ThreadPoolExecutor(max_workers=1)
+                                    pending_response = pool.submit(
+                                        client.post, f"/operations/{identifier}/cancel")
                                     self.assertTrue(cancel_entered.wait(2),
                                         "cancel handler did not enter while the SQLite writer lock was held")
                                     self.assertFalse(pending_response.done(),
@@ -856,9 +862,20 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                                     self.assertFalse(row["cancel_requested"])
                                     self.assertEqual(audit_count, [])
                                 finally:
-                                    locker.execute("ROLLBACK")
-                                    locker.close()
-                                    pool.shutdown(wait=True)
+                                    if locker is not None:
+                                        if locker.in_transaction:
+                                            locker.execute("ROLLBACK")
+                                        locker.close()
+                                    if listener_registered:
+                                        sqlalchemy_event.remove(store.engine, "connect", busy_timeout_listener)
+                                    if pending_response is not None and pool is not None:
+                                        try:
+                                            pending_response.result(timeout=5)
+                                        finally:
+                                            if pending_response.done():
+                                                pool.shutdown(wait=True)
+                                            else:
+                                                pool.shutdown(wait=False, cancel_futures=True)
                                 response = pending_response.result(timeout=5)
                             else:
                                 response = client.post(f"/operations/{identifier}/cancel")
@@ -882,7 +899,7 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                                              f"Expected one public cancellation call, got {len(cancel_calls)}")
                             cancel_call = cancel_calls[0]
                             # Keep one immutable admission timestamp, including
-                            # durable cancellation in both strict .35s oracles.
+                            # durable cancellation in the explicit store bound.
                             # TestClient/AnyIO dispatch is separately bounded as
                             # fixture readiness, not claimed as HTTP latency.
                             cancel_started_at = cancel_call["entered_at"]
