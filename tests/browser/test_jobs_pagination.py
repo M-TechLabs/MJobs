@@ -199,7 +199,7 @@ class JobsPaginationBrowserTests(unittest.TestCase):
                 self.assertNotIn("cursor", changed_query)
                 expect(page.get_by_role("button", name="Previous jobs", exact=True)).to_have_count(0)
                 expect(page.get_by_text("Page 1 · showing 2 jobs", exact=True)).to_be_visible()
-                expect(page.get_by_text("0 jobs selected", exact=True)).to_be_visible()
+                expect(page.get_by_role("button", name="Save selected jobs", exact=True)).to_have_count(0)
                 current_page_ids = [job["id"] for job in changed_scope.value.json()["jobs"]]
                 stale_route, stale_url = held_cursor_routes[0]
                 stale_response = stale_route.fetch(url=stale_url)
@@ -207,6 +207,6 @@ class JobsPaginationBrowserTests(unittest.TestCase):
                 expect(cards).to_have_count(len(current_page_ids))
                 self.assertEqual(cards.evaluate_all("nodes => nodes.map(n => n.dataset.jobId)"),
                                  current_page_ids)
-                expect(page.get_by_text("0 jobs selected", exact=True)).to_be_visible()
+                expect(page.get_by_role("button", name="Save selected jobs", exact=True)).to_have_count(0)
                 self.assertEqual(len(cursors), 8)
                 self.assertEqual(external, [])

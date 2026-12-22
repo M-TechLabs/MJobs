@@ -502,7 +502,7 @@ def run(base_url: str, baseline: dict, public_artifact: dict, *,
                 card = page.locator(f'.job-list button.job-card[data-job-id="{job_id}"]')
                 expect(card).to_have_count(1)
                 expect(card).to_be_visible()
-                expect(card.locator(".eyebrow")).to_have_text(company)
+                expect(card.locator(".job-card-company")).to_have_text(company)
                 expect(card.locator(".job-card-title")).to_have_text(title)
                 provenance = card.get_by_label("Job route provenance", exact=True)
                 expect(provenance).to_be_visible()
@@ -539,7 +539,7 @@ def run(base_url: str, baseline: dict, public_artifact: dict, *,
                                                    receipt["provider"])
                 detail = page.locator("section.job-detail")
                 expect(detail.locator("h2").first).to_have_text(title)
-                expect(detail.locator(".eyebrow").first).to_have_text(company)
+                expect(detail.locator(".job-detail-company").first).to_have_text(company)
                 location_text = str(job.get("location") or "")
                 remote_type = str(job.get("remote_type") or "")
                 detail_text = detail.inner_text()
@@ -574,9 +574,9 @@ def run(base_url: str, baseline: dict, public_artifact: dict, *,
                 check_map = {
                     "active_profile_matches": profile_select.input_value() == profile_id,
                     "job_card_title_visible": card.locator(".job-card-title").text_content() == title,
-                    "job_card_company_visible": card.locator(".eyebrow").text_content() == company,
+                    "job_card_company_visible": card.locator(".job-card-company").text_content() == company,
                     "job_detail_title_visible": detail.locator("h2").first.text_content() == title,
-                    "job_detail_company_visible": detail.locator(".eyebrow").first.text_content() == company,
+                    "job_detail_company_visible": detail.locator(".job-detail-company").first.text_content() == company,
                     "source_provider_visible": source_visible,
                     "application_provider_visible": provider_visible,
                     "canonical_job_id_bound_to_selected_detail_readback": selected_job.get("id") == job_id,

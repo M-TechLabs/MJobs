@@ -404,14 +404,14 @@
         "MJ-REQ-077",
         "MJ-REQ-083"
       ],
-      "sha256": "808827114912e51c248f888af463e9ee6309cbc39a082a886b1526d232422dc5"
+      "sha256": "85184a0287243a1c774e66ff14fc7eebcf53fa8d153e1754305ce3f6ec8f0490"
     },
     {
       "path": "services/dedupe/AREA.md",
       "title": "AREA — services/dedupe",
       "summary": "Owns deterministic duplicate-candidate evidence and later merge/review policy.",
       "requirements": [],
-      "sha256": "943caced335ab7bd238e7e8e7e15457e891bd3a47acfe9deb497242b01c3da4a"
+      "sha256": "c0744f5271f3c37afebc5192d092620209b8de10a0ee7f39ec1d3caf63516903"
     },
     {
       "path": "services/discovery/AREA.md",
