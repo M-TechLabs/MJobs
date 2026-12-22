@@ -3,6 +3,7 @@ import unittest
 from dataclasses import asdict, replace
 
 from journal import validate
+from lifecycle import Held
 from proxy_contract import IMAGE, SHARED_DECISION
 from test_lifecycle import FixtureAdapter, core
 
@@ -12,6 +13,11 @@ class SharedFixture(FixtureAdapter):
         super().__init__()
         self.references = set()
         self.release_counts = []
+        self.attribution = "assigned"
+
+    def attribute_job(self, lease):
+        self.event("attribute-job")
+        return lease.key * 2 if self.attribution == "assigned" else self.attribution
 
     def acquire_shared(self, lease, contract, active):
         self.event("acquire-shared")
@@ -47,8 +53,7 @@ class SharedLifecycleTests(unittest.TestCase):
         self.pool = core.Pool(self.backend, self.contract, stop_at=1000)
 
     def launch(self, key="a" * 32, **overrides):
-        args = {"now": 100, "main_sha": "2" * 40, "job_repository": "M-TechLabs/MJobs",
-                "from_fork": False, "job_receipt_sha256": key * 2}
+        args = {"now": 100, "main_sha": "2" * 40}
         args.update(overrides)
         return self.pool.launch(key, **args)
 
@@ -76,19 +81,58 @@ class SharedLifecycleTests(unittest.TestCase):
                 self.launch()
         self.assertEqual(self.backend.calls, [])
 
-    def test_fork_other_repository_and_missing_attribution_refused(self):
-        for change in ({"from_fork": True}, {"from_fork": None}, {"from_fork": 0},
-                       {"job_repository": "other/repo"}, {"job_repository": None},
-                       {"job_receipt_sha256": None}):
-            with self.subTest(change=change), self.assertRaises(core.Held):
-                self.launch(**change)
-        self.assertEqual(self.backend.calls, [])
+    def test_assignment_is_nullable_until_runner_online(self):
+        self.backend.attribution = None
+        lease = self.launch()
+        self.assertIsNone(lease.job_receipt_sha256)
+        self.assertEqual(asdict(validate(asdict(lease))), asdict(lease))
+        self.pool.tick(now=101)
+        self.assertEqual(lease.phase, "running")
+        self.backend.attribution = "assigned"
+        self.pool.tick(now=102)
+        self.assertEqual(lease.job_receipt_sha256, "a" * 64)
+        self.assertLess(self.backend.calls.index("stdin"), self.backend.calls.index("attribute-job"))
 
-    def test_duplicate_job_receipt_cannot_admit(self):
+    def test_missing_attribution_at_exit_or_timeout_quarantines(self):
+        for result, now in ((0, 101), (None, 1000)):
+            with self.subTest(result=result):
+                self.setUp()
+                self.backend.attribution = None
+                lease = self.launch()
+                self.backend.exit = result
+                with self.assertRaises(core.Held):
+                    self.pool.tick(now=now)
+                self.assertEqual(lease.phase, "quarantined")
+                self.assertNotIn("remove-container", self.backend.calls)
+                self.assertTrue(self.backend.references)
+                lease.phase = "removed"
+                with self.assertRaises(Held):
+                    validate(asdict(lease))
+
+    def test_adapter_refusal_quarantines_before_poll(self):
         self.launch()
+        self.backend.failure = "attribute-job"
         with self.assertRaises(core.Held):
-            self.launch("b" * 32, job_receipt_sha256="a" * 64)
-        self.assertEqual(len(self.backend.references), 1)
+            self.pool.tick(now=101)
+        self.assertTrue(self.pool.blocked)
+        self.assertNotIn("poll", self.backend.calls)
+
+    def test_duplicate_or_changed_attribution_quarantines(self):
+        self.launch()
+        self.launch("b" * 32)
+        self.backend.attribution = "a" * 64
+        with self.assertRaises(core.Held):
+            self.pool.tick(now=101)
+        self.assertTrue(self.pool.blocked)
+        for value in (None, "c" * 64, "invalid"):
+            with self.subTest(value=value):
+                self.setUp()
+                self.launch()
+                self.pool.tick(now=101)
+                self.backend.attribution = value
+                with self.assertRaises(core.Held):
+                    self.pool.tick(now=102)
+                self.assertTrue(self.pool.blocked)
 
     def test_acquire_ambiguity_quarantines_intent(self):
         self.backend.failure = "acquire-shared"

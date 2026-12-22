@@ -22,7 +22,7 @@ POOL = Path(__file__).resolve().parent
 
 
 class InputQualification(Protocol):
-    def verify(self, *, root: Path, source_sha: str, binding: dict) -> dict:
+    def verify(self, *, root: Path, current_main_sha: str, binding: dict) -> dict:
         """Verify trusted operator receipt and current inputs; no activation.
 
         Implement only after PR #1903's final reviewed API is integrated. The
@@ -138,14 +138,20 @@ def runner_arguments(config: dict, *, network_id: str, lease_key: str) -> list[s
     return args
 
 
-def plan(*, qualification: InputQualification | None = None, readback=False) -> dict:
+def plan(*, qualification: InputQualification | None = None, current_main_sha: str | None = None,
+         readback=False) -> dict:
     config = configuration(POOL / "candidate.json")
     binding = verify_binding(config)
     input_status = "BLOCKED_DEPENDENCY"
     if qualification is not None:
-        result = qualification.verify(root=ROOT, source_sha=config["source_sha"], binding=binding)
+        # Caller must authenticate current main immediately before comparison;
+        # the historical image-recipe source is never a substitute.
+        if not isinstance(current_main_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", current_main_sha):
+            raise Held("authenticated current main required")
+        result = qualification.verify(root=ROOT, current_main_sha=current_main_sha, binding=binding)
         if (result.get("status") != "INPUTS_MATCH"
-                or result.get("activation") != "NOT_AUTHORIZED"):
+                or result.get("activation") != "NOT_AUTHORIZED"
+                or result.get("current_main_sha") != current_main_sha):
             raise Held("input qualification refused")
         input_status = "INPUTS_MATCH"
     if readback:
@@ -161,6 +167,7 @@ def plan(*, qualification: InputQualification | None = None, readback=False) -> 
     return {"activation": "HOLD", "artifact_binding": "MATCH",
             "image_readback": "MATCH" if readback else "NOT_RUN",
             "input_qualification": input_status, "slots": config["slots"],
+            "current_main_sha": current_main_sha,
             "max_slots": config["max_slots"], "source_sha": config["source_sha"],
             "network_scope": binding["proxy_scope"],
             "shared_pair_decision": dict(SHARED_DECISION),

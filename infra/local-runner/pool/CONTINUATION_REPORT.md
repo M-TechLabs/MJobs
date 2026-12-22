@@ -1,3 +1,28 @@
+# Activation interface remediation — task_605cb4f557e3, 2026-12-22
+
+Local-only follow-up to published 2318ac538; activation HOLD, no push or heavy
+gates. See `ACTIVATION_INTEGRATION.md` for current interfaces and remaining work.
+Qualification now consumes caller-authenticated current main and checks the
+result echo. Shared launch no longer pretends a job is assigned before JIT
+registration: nullable journal attribution is obtained and persisted by tick,
+with mismatch, duplicate, refusal or unattributed completion quarantining the
+pool. Release composition constructs the exact contracts and consumes the nonce
+before journal recovery. It is not a live Docker/GitHub adapter.
+
+Qualification remains an explicitly operator-driven window; production contract
+checks are unchanged. The separately owned receipt verifier, live adapters and
+baked guarded image rebuild/qualification/re-pin remain outstanding. Existing
+image recipe/pins were not changed and must not be represented as guard-qualified.
+Light validation: 77 tests run, 76 passed and one Windows symlink skip; touched
+Python ruff and repository policy PASS. No live operations or heavy fixtures.
+
+The gateway/fixture capacity blockers below are historical: read-only receipt
+`H:/DEV/MJobs-campaign/handoffs/B1-capacity-task_61160e031c61.json` observed capacity
+only PASS at 20:31:47Z with 29 containers, 10.05 projected CPU and 41,641,050,112 B.
+That observation is not a fresh reservation or activation approval.
+
+---
+
 # Resume reconciliation — task_f97ab0d3ed96, 2026-12-22
 
 This section supersedes the historical capacity/window statements below. The

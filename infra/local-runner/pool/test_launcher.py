@@ -70,8 +70,18 @@ class LauncherTests(unittest.TestCase):
     def test_injected_qualification_is_not_activation(self):
         class Fixture:
             def verify(self, **kwargs):
-                return {"status": "INPUTS_MATCH", "activation": "NOT_AUTHORIZED"}
-        self.assertEqual(launcher.plan(qualification=Fixture())["activation"], "HOLD")
+                return {"status": "INPUTS_MATCH", "activation": "NOT_AUTHORIZED",
+                        "current_main_sha": kwargs["current_main_sha"]}
+        self.assertEqual(launcher.plan(qualification=Fixture(), current_main_sha="a" * 40)["activation"], "HOLD")
+
+    def test_current_main_required_and_echo_must_match(self):
+        class Fixture:
+            def verify(self, **kwargs):
+                return {"status": "INPUTS_MATCH", "activation": "NOT_AUTHORIZED",
+                        "current_main_sha": "b" * 40}
+        for value in (None, "bad", "a" * 40):
+            with self.subTest(value=value), self.assertRaises(Held):
+                launcher.plan(qualification=Fixture(), current_main_sha=value)
 
     def test_qualification_failure_does_not_read_docker(self):
         class Fixture:
@@ -79,7 +89,7 @@ class LauncherTests(unittest.TestCase):
                 return {"status": "PASS", "activation": "ON"}
         with patch.object(launcher, "read_json") as read:
             with self.assertRaises(Held):
-                launcher.plan(qualification=Fixture(), readback=True)
+                launcher.plan(qualification=Fixture(), current_main_sha="a" * 40, readback=True)
             read.assert_not_called()
 
     def test_recipe_drift_refuses(self):

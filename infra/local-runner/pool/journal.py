@@ -36,8 +36,10 @@ def validate(record):
                 or set(record["shared_pair"]) != set(SharedPair.__dataclass_fields__)):
             raise Held("invalid shared ownership journal")
         SharedPair(**record["shared_pair"]).validate()
-        if (not isinstance(record["job_receipt_sha256"], str)
-                or not re.fullmatch(r"[0-9a-f]{64}", record["job_receipt_sha256"])):
+        receipt = record["job_receipt_sha256"]
+        if ((receipt is not None and (not isinstance(receipt, str)
+                                     or not re.fullmatch(r"[0-9a-f]{64}", receipt)))
+                or (record["phase"] in {"removing", "releasing-shared", "removed"} and receipt is None)):
             raise Held("shared job attribution receipt missing")
     return Lease(**record)
 

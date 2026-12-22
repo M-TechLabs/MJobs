@@ -130,8 +130,9 @@ class Adapter(Protocol):
     def acquire_shared(self, lease: Lease, contract: Contract, active: int) -> SharedPair:
         """Authenticate receipt/release and acquire a durable shared reference.
 
-        Verify exact pair IDs, owner/generation, isolated attachments and same-repo
-        non-fork operator/GitHub/Zoomies attribution; compare authoritative refcount
+        Verify exact pair IDs, owner/generation, isolated attachments and operator
+        runner restrictions; actual job attribution follows assignment in tick.
+        Compare authoritative refcount
         with active, then journal this lease before returning. No resource creation
         or adoption by name. Any ambiguity must fail, preserving the intent.
         """
@@ -156,6 +157,14 @@ class Adapter(Protocol):
         """Attach stdin only; no JIT argv, env, disk, diagnostics or logs."""
     def poll(self, lease: Lease) -> int | None:
         """Return container exit status, or None while the single job runs."""
+    def attribute_job(self, lease: Lease) -> str | None:
+        """Authenticate assigned job against exact runner ID and live GitHub data.
+
+        Return a receipt digest only after same-repository non-fork event checks;
+        None means no assignment yet. Refuse unknown, forbidden or ambiguous
+        assignment. This observer cannot replace the baked job-start admission
+        guard: no job steps may depend on controller polling for authorization.
+        """
     def remove(self, kind: str, resource_id: str, lease: Lease) -> bool:
         """Verify ID/lease ownership, remove, then verify absence; false on ambiguity."""
 
@@ -186,21 +195,12 @@ class Pool:
         lease.phase = phase
         self.adapter.save(lease)
 
-    def launch(self, key: str, *, now: float, main_sha: str,
-               job_repository: str | None = None, from_fork: bool | None = None,
-               job_receipt_sha256: str | None = None) -> Lease:
+    def launch(self, key: str, *, now: float, main_sha: str) -> Lease:
         if (not finite(now) or not isinstance(key, str) or self.blocked or now >= self.stop_at or key in self.leases
                 or not re.fullmatch(r"[0-9a-f]{32}", key)):
             raise Held("launch is held, duplicate, expired or has invalid lease identity")
         self.contract.validate(now, main_sha)
         shared = self.contract.network_scope == "shared-workload-pair"
-        if shared and (job_repository != SHARED_DECISION["repository"] or from_fork is not False):
-            raise Held("shared runners require verified same-repository non-fork jobs")
-        if shared and (not isinstance(job_receipt_sha256, str)
-                       or not re.fullmatch(r"[0-9a-f]{64}", job_receipt_sha256)):
-            raise Held("operator GitHub Zoomies job attribution receipt required")
-        if shared and any(lease.job_receipt_sha256 == job_receipt_sha256 for lease in self.leases.values()):
-            raise Held("job attribution receipt already consumed")
         active = sum(lease.phase != "removed" for lease in self.leases.values())
         if active >= self.slots:
             raise Held("pool slot ceiling reached")
@@ -216,7 +216,6 @@ class Pool:
         try:
             if shared:
                 lease.shared_pair = asdict(self.contract.shared_pair)
-                lease.job_receipt_sha256 = job_receipt_sha256
                 self._save(lease, "acquiring-shared")
                 pair = self.adapter.acquire_shared(lease, self.contract, active)
                 if pair != self.contract.shared_pair:
@@ -272,14 +271,28 @@ class Pool:
                     pair = self.contract.shared_pair
                     active = sum(item.phase != "removed" for item in self.leases.values())
                     if (pair is None or lease.shared_pair != asdict(pair)
-                            or lease.network_id != pair.network_id or not lease.job_receipt_sha256
+                            or lease.network_id != pair.network_id
                             or self.adapter.check_shared(lease, pair, active) is not True):
                         raise Held("shared pair ownership or membership ambiguous")
+                    receipt = self.adapter.attribute_job(lease)
+                    if receipt is not None:
+                        if (not isinstance(receipt, str) or not re.fullmatch(r"[0-9a-f]{64}", receipt)
+                                or lease.job_receipt_sha256 not in (None, receipt)
+                                or any(other.key != lease.key and other.job_receipt_sha256 == receipt
+                                       for other in self.leases.values())):
+                            raise Held("job attribution changed, invalid or already consumed")
+                        if lease.job_receipt_sha256 is None:
+                            lease.job_receipt_sha256 = receipt
+                            self._save(lease, "running")
+                    elif lease.job_receipt_sha256 is not None:
+                        raise Held("previous job attribution unavailable")
                 result = self.adapter.poll(lease)
                 if result is None and now < lease.deadline:
                     continue
                 if result is not None and type(result) is not int:
                     raise Held("invalid exit status")
+                if shared and lease.job_receipt_sha256 is None:
+                    raise Held("completion or timeout without verified attribution")
                 lease.result = 124 if result is None else result
                 self._save(lease, "removing")
                 # Kill/remove a timed-out container before unregistering its runner
