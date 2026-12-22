@@ -1,8 +1,10 @@
 """Fixture verification; default suite never starts containers or registers runners."""
 import json
+import shutil
 import tempfile
 import unittest
 from copy import deepcopy
+from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,6 +14,52 @@ from lifecycle import Held, Lease
 
 
 class LauncherTests(unittest.TestCase):
+    def test_exported_checkout_needs_no_local_git_objects(self):
+        # An exported merged tree (or shallow clone) has all required evidence;
+        # no source-worktree refs, Git object alternates or Docker are needed.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pool = root / "infra/local-runner/pool"
+            shutil.copytree(launcher.POOL, pool, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(launcher.ROOT / "infra/local-runner/jit-runner",
+                            root / "infra/local-runner/jit-runner")
+            source = launcher.ROOT / "docs/evidence/2026-12-21-jit-runner-image-qualification/qualification.json"
+            target = root / source.relative_to(launcher.ROOT)
+            target.parent.mkdir(parents=True)
+            shutil.copyfile(source, target)
+            config = launcher.configuration(pool / "candidate.json")
+            with patch.object(launcher.subprocess, "run", side_effect=AssertionError("no Git or Docker")):
+                self.assertEqual(launcher.verify_binding(config, root=root, pool=pool)["activation"], "HOLD")
+
+    def test_missing_evidence_refuses(self):
+        original = Path.read_bytes
+        for name in ("qualification.json", "proxy-qualification.json"):
+            def missing(path, name=name):
+                if path.name == name:
+                    raise FileNotFoundError
+                return original(path)
+            with self.subTest(name=name), patch.object(Path, "read_bytes", missing), self.assertRaises(Held):
+                launcher.plan()
+
+    def test_proxy_receipt_qualification_fields_required(self):
+        receipt = json.loads((launcher.POOL / "evidence/proxy-qualification.json").read_bytes())
+        for key, value in (("status", "PASS"), ("scope", "per-job"), ("remaining_holds", []),
+                           ("config_digest", "sha256:" + "0" * 64), ("binary_sha256", "0" * 64)):
+            changed = deepcopy(receipt)
+            target = changed["proxy_image"] if key in {"config_digest", "binary_sha256"} else changed
+            target[key] = value
+            with self.subTest(key=key), self.assertRaises(Held):
+                launcher.verify_proxy_receipt(changed, launcher.IMAGE)
+
+    def test_preflight_readback_failure_refuses(self):
+        for result in ([], [{"Id": "wrong", "Config": {}}]):
+            with (self.subTest(result=result), patch.object(launcher, "read_json", return_value=result),
+                  self.assertRaises((Held, KeyError))):
+                launcher.plan(readback=True)
+        with (patch.object(launcher, "read_json", side_effect=RuntimeError("unavailable")),
+              self.assertRaises(RuntimeError)):
+            launcher.plan(readback=True)
+
     def test_current_evidence_and_absent_adapter_hold(self):
         report = launcher.plan()
         self.assertEqual(report["artifact_binding"], "MATCH")
@@ -123,6 +171,54 @@ class JournalTests(unittest.TestCase):
         (self.path / ("a" * 32 + ".json")).write_text(json.dumps(record))
         with self.assertRaises(Held):
             self.journal.recover()
+
+    def test_quarantined_instance_cannot_save_or_release_lock(self):
+        self.path.mkdir()
+        target = self.path / ("a" * 32 + ".json")
+        target.write_text("invalid")
+        with self.assertRaises(Held):
+            self.journal.recover()
+        self.assertFalse(self.journal.owned)
+        with self.assertRaises(Held):
+            self.journal.save(self.lease)
+        self.journal.close()
+        self.assertTrue((self.path / "owner.lock").exists())
+        self.assertEqual(target.read_text(), "invalid")
+        with self.assertRaises(Held):
+            self.journal.recover()
+
+    def test_wrong_filename_quarantines(self):
+        self.path.mkdir()
+        (self.path / ("b" * 32 + ".json")).write_text(json.dumps(asdict(self.lease)))
+        with self.assertRaises(Held):
+            self.journal.recover()
+        self.assertFalse(self.journal.owned)
+
+    def test_symlink_entry_refused(self):
+        self.path.mkdir()
+        outside = Path(self.temp.name) / "outside.json"
+        outside.write_text(json.dumps(asdict(self.lease)))
+        link = self.path / (self.lease.key + ".json")
+        try:
+            link.symlink_to(outside)
+        except OSError:
+            self.skipTest("host does not permit symlink creation")
+        with self.assertRaises(Held):
+            self.journal.recover()
+        self.assertFalse(self.journal.owned)
+        self.assertEqual(json.loads(outside.read_text()), asdict(self.lease))
+
+    def test_link_detection_quarantines_without_opening_entry(self):
+        self.path.mkdir()
+        target = self.path / (self.lease.key + ".json")
+        target.write_text(json.dumps(asdict(self.lease)))
+        original = Path.is_symlink
+        def linked(path):
+            return path == target or original(path)
+        with patch.object(Path, "is_symlink", linked), self.assertRaises(Held):
+            self.journal.recover()
+        self.assertFalse(self.journal.owned)
+        self.assertTrue(self.journal.quarantined)
 
 
 if __name__ == "__main__":

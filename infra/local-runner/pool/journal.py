@@ -50,9 +50,10 @@ class Journal:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.owned = False
+        self.quarantined = False
 
     def recover(self):
-        if self.owned:
+        if self.owned or self.quarantined:
             raise Held("journal already acquired")
         if any(part.is_symlink() for part in (self.path, *self.path.parents)):
             raise Held("journal links forbidden")
@@ -61,10 +62,9 @@ class Journal:
             (self.path / "owner.lock").mkdir(mode=0o700)
         except FileExistsError:
             raise Held("journal owned or abandoned; external recovery required") from None
-        self.owned = True
-        sync_directory(self.path)
         records = []
         try:
+            sync_directory(self.path)
             for path in self.path.iterdir():
                 if path.name == "owner.lock":
                     continue
@@ -78,7 +78,10 @@ class Journal:
                 records.append(lease)
         except (Held, OSError, ValueError, TypeError, KeyError):
             # Keep the lock as a visible quarantine marker after failed recovery.
+            self.owned = False
+            self.quarantined = True
             raise Held("journal recovery quarantined") from None
+        self.owned = True
         return records
 
     def save(self, lease):

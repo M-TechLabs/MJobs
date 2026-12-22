@@ -2,9 +2,10 @@
   "activation": "HOLD",
   "proxy_image_id": "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
   "proxy_receipt": {
-    "commit": "c0a37bd649dd8571de22f5fff9f694ec8f803d26",
-    "path": "docs/evidence/2026-12-21-mjobs-main-integration-proxy-image/QUALIFICATION_RECEIPT.json",
-    "sha256": "318323f3cb173f6222221fd47e41ae8bb95ed76e259bb2468ae8f945cbae4bc0"
+    "path": "infra/local-runner/pool/evidence/proxy-qualification.json",
+    "provenance_commit": "3e01c7013e6f8f6cefe2914120d4164353a84230",
+    "provenance_path": "docs/evidence/2026-12-21-mjobs-main-integration-proxy-image/QUALIFICATION_RECEIPT.json",
+    "sha256": "5349fc8255077916fc99e6e16528ed3108e9c90023521c03ee18ed90187493f8"
   },
   "proxy_scope": "shared-workload-pair",
   "qualified_combined_pool_contract": false,

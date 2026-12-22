@@ -1,19 +1,34 @@
 """Qualified shared-pair proxy reference, not live-apply authority.
 
-Source: c0a37bd649dd8571de22f5fff9f694ec8f803d26, docs/evidence/
-2026-12-21-mjobs-main-integration-proxy-image/QUALIFICATION_RECEIPT.json.
+Artifact evidence: evidence/proxy-qualification.json, exact sanitized receipt
+from 3e01c7013e6f8f6cefe2914120d4164353a84230. Operator topology/names/labels
+are a separate design reference from the merged pool contract, not receipt facts.
 This module validates/prints local proposals. It creates no Docker resources.
 """
-from copy import deepcopy
 import ipaddress
 import json
+from copy import deepcopy
 
 IMAGE = "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3"
 REFERENCE = {
     "scope": "shared-workload-pair",
     "live_apply": False,
     "source_sha": "e39331a111b43dd5dcf5d53ba44c9c5d1a62364e",
-    "evidence_commit": "c0a37bd649dd8571de22f5fff9f694ec8f803d26",
+    "evidence_commit": "3e01c7013e6f8f6cefe2914120d4164353a84230",
+    "reference_provenance": {
+        "artifact_receipt": "infra/local-runner/pool/evidence/proxy-qualification.json",
+        "receipt_backed_fields": ["image_id", "config_digest", "binary_sha256", "subnets",
+                                  "policy.port", "policy.listen", "policy.max_connections",
+                                  "policy.source_cidrs", "policy.domains_and_subdomains", "policy.exact_domains"],
+        "operator_contract_source": "18089cf5defcfce72183eac507e7a886337784bb:infra/local-runner/pool/proxy_contract.py",
+        "runtime_source": "6be59ce2af3b50dfc075ccbc170a990e26661ea4:infra/local-runner/jit-runner/README.md",
+        "operator_fields": ["container_name", "owner_labels", "runner_network", "egress_network",
+                            "runner_networks", "runner_proxy_environment", "runtime", "attribution",
+                            "policy.default_deny", "policy.deny_raw_ip",
+                            "policy.deny_private_reserved_destinations_before_dial",
+                            "policy.strip_proxy_authorization_and_hop_headers"],
+        "operator_status": "DESIGN_REFERENCE_ACTIVATION_HOLD_NOT_PROVEN_BY_ARTIFACT_RECEIPT",
+    },
     "image_id": IMAGE,
     "config_digest": "sha256:3131379f4ce584c048fb80ee72a9e39545028b08c74dab7e498c23b7a0e28642",
     "binary_sha256": "d0691cf4f819d67893e9f66f644e1843a93c0e8e3d83ccdc03626328671c2dc9",

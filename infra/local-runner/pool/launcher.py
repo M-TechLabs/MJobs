@@ -35,14 +35,36 @@ def digest(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def git_blob(root: Path, commit: str, path: str) -> bytes:
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        raise Held("full source commit required")
-    result = subprocess.run(["git", "-C", str(root), "show", f"{commit}:{path}"],
-                            capture_output=True, timeout=30, check=False)
-    if result.returncode:
-        raise Held("immutable evidence unavailable")
-    return result.stdout
+def evidence_bytes(root: Path, path: str) -> bytes:
+    allowed = {"docs/evidence/2026-12-21-jit-runner-image-qualification/qualification.json",
+               "infra/local-runner/pool/evidence/proxy-qualification.json"}
+    if path not in allowed:
+        raise Held("unexpected evidence path")
+    parts = Path(path).parts
+    if any(root.joinpath(*parts[:index]).is_symlink() for index in range(1, len(parts) + 1)):
+        raise Held("evidence links forbidden")
+    try:
+        return (root / path).read_bytes()
+    except OSError:
+        raise Held("committed evidence unavailable") from None
+
+
+def verify_proxy_receipt(receipt: dict, image_id: str):
+    """Validate artifact qualification, never infer operator runtime ownership."""
+    ref = reference()
+    scope = ("isolated new main-integration isolation/egress proxy image build and qualification "
+             "with replacement CIDRs 10.254.90.0/28 and 10.254.90.16/28; "
+             "staged policy/manifest and live resources unchanged by this task")
+    shared_hold = ("Shared-pair proxy contract only; no per-job proxy container/label/receipt "
+                   "interface is qualified, B1 should keep adapters until coordinator approves any per-job variant.")
+    image = receipt["proxy_image"]
+    if (receipt["status"] != "PASS_PROXY_IMAGE_QUALIFIED_CIDR_10_254_90_WITH_HOLDS"
+            or receipt["scope"] != scope or shared_hold not in receipt["remaining_holds"]
+            or image["image_id"] != image_id or image["config_digest"] != ref["config_digest"]
+            or image["binary_sha256"] != ref["binary_sha256"]
+            or receipt["cidrs"]["internal_runner_ingress"] != ref["runner_network"]["subnet"]
+            or receipt["cidrs"]["egress"] != ref["egress_network"]["subnet"]):
+        raise Held("proxy qualification mismatch")
 
 
 def verify_binding(config: dict, *, root=ROOT, pool=POOL) -> dict:
@@ -60,7 +82,7 @@ def verify_binding(config: dict, *, root=ROOT, pool=POOL) -> dict:
             or binding["proxy_image_id"] != IMAGE):
         raise Held("artifact binding mismatch")
     evidence = binding["runner_receipt"]
-    receipt_raw = git_blob(root, config["source_sha"], evidence["path"])
+    receipt_raw = evidence_bytes(root, evidence["path"])
     if digest(receipt_raw) != evidence["sha256"]:
         raise Held("runner evidence mismatch")
     receipt = json.loads(receipt_raw)
@@ -74,15 +96,13 @@ def verify_binding(config: dict, *, root=ROOT, pool=POOL) -> dict:
     for name, expected in binding["recipe_hashes"].items():
         path = "infra/local-runner/jit-runner/" + name
         current = root / path
-        if (current.is_symlink() or digest(current.read_bytes()) != expected
-                or digest(git_blob(root, config["source_sha"], path)) != expected):
+        if current.is_symlink() or digest(current.read_bytes()) != expected:
             raise Held("qualified image inputs changed; requalify")
     proxy = binding["proxy_receipt"]
-    proxy_raw = git_blob(root, proxy["commit"], proxy["path"])
+    proxy_raw = evidence_bytes(root, proxy["path"])
     if digest(proxy_raw) != proxy["sha256"]:
         raise Held("proxy evidence mismatch")
-    if json.loads(proxy_raw)["proxy_image"]["image_id"] != config["proxy_image_id"]:
-        raise Held("proxy image binding mismatch")
+    verify_proxy_receipt(json.loads(proxy_raw), config["proxy_image_id"])
     return binding
 
 

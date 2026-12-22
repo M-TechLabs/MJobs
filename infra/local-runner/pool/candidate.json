@@ -9,5 +9,5 @@
   "runner_image_id": "sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd",
   "source_sha": "6be59ce2af3b50dfc075ccbc170a990e26661ea4",
   "proxy_image_id": "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
-  "contract_sha256": "e7c9556e4cee479adbc2b0675716a1cdbc12378a943a049dfc0c94623416ed37"
+  "contract_sha256": "5fe70508c19b0bf35baf00739e362f8af5a21ce9c1962a8184a57bd6db2ee3a9"
 }

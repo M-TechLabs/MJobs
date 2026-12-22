@@ -16,7 +16,7 @@ network/proxy creation, JIT registration, runner start or workflow dispatch.
   interrupted-write/corruption quarantine and refusal to steal abandoned locks.
   Windows directory metadata power-loss durability is not qualified.
 - Candidate artifact pins derived from PR #1899's merged receipt and the proxy
-  owner's exact local evidence object. Binding-only hash is explicitly distinct
+  owner's sanitized receipt copied byte-for-byte onto this branch. Binding-only hash is explicitly distinct
   from a qualified combined pool contract. Broader PR #1903 input qualification
   is BLOCKED_DEPENDENCY, with no import/copy from that open branch.
 - Design proposal in `NETWORK_OWNERSHIP_PROPOSAL.md` compares shared leases and
@@ -29,8 +29,8 @@ by exact inspected ID to 28 existing containers. No stop/delete/restart/recreate
 Docker/VM/daemon setting change or unrelated process termination occurred.
 Inventories/labels identified persistent services, no active test fixtures.
 Gitea runner process inventory showed its idle daemon stack, no job subprocess.
-Multiple CPU/RSS samples informed caps: Micro workers showed bursts around
-39–42% of one CPU and received 0.6 CPU ceilings; bounded existing service memory
+Multiple CPU/RSS samples informed caps: saved first-sample stats show 41–42%
+of one CPU on two Micro workers, which received 0.6 CPU ceilings; bounded service memory
 ceilings were preserved except two low-usage services (roughly 52/74 MiB RSS)
 reduced from 2 GiB to 1 GiB. Formerly unbounded memory received 512 MiB or 1 GiB
 ceilings, including 1 GiB for Grafana at approximately 458 MiB and Sprout at
@@ -50,8 +50,9 @@ approximately 205 MiB. These samples are not a future peak-load guarantee.
 All exact IDs, StartedAt timestamps and RestartCount values were unchanged;
 all previously healthy containers remained healthy in immediate and delayed
 inspection. Containers without healthchecks were running; full service user
-flows were NOT_RUN. The observed pre-existing worker RestartCount=1 was preserved,
-not introduced by the update. Live container limits are not persisted into Compose
+flows were NOT_RUN. Seven pre-existing worker RestartCount=1 values were preserved, not introduced
+by the update. `--memory-swap` was normalized equal to the explicit memory limit
+on all 28 incumbents (no additional swap allowance). Live container limits are not persisted into Compose
 files and can revert upon a later recreation; admission must always remeasure.
 
 Private receipts (never staged):
@@ -94,3 +95,37 @@ Publish only after fresh hosted running+queued+15 <25 admission. No manual merge
 auto-merge, settings, secrets, rulesets or routing change is authorized here.
 Coordinator receives exact commit and publication/audit status through worker_done.
 Work completed before the 03:45Z stop/04:00Z hard cutoff.
+
+## Independent audit remediation — task_a8b3150a0ca4
+
+The initial audit of 2967a5a62 returned HOLD. This follow-up embeds the exact
+sanitized proxy receipt from 3e01c7013e6f8f6cefe2914120d4164353a84230, SHA-256
+5349fc8255077916fc99e6e16528ed3108e9c90023521c03ee18ed90187493f8. No upstream
+proxy branch publication or merge is implied. The copied receipt is sanitized
+with local paths replaced by placeholders; no credential fields or secret values
+were introduced. Source evidence remains historical, not a new live qualification.
+
+Candidate binding SHA-256 is
+5fe70508c19b0bf35baf00739e362f8af5a21ce9c1962a8184a57bd6db2ee3a9. Runner and proxy
+image IDs are unchanged. Checkout receipt/recipe hashes now suffice without local
+Git objects, including exported and shallow merged trees. Proxy status, exact
+qualification scope/shared-only hold, config digest, binary hash and CIDRs are
+validated separately from operator design fields. The broader PR1903 adapter
+is unchanged and unavailable; activation remains HOLD.
+
+Quarantined journal recovery revokes in-process ownership and blocks subsequent
+save/recovery while retaining the lock for external reconciliation. Added tests
+cover export reproducibility, missing evidence, mutated proxy qualification,
+preflight readback failure, quarantine write denial, wrong filenames and links.
+Real symlink creation is denied on this Windows host: that test is SKIP; a
+separate deterministic link-detection rejection test executes on every host.
+Focused follow-up suite: 53 tests run, 52 passed and one real-symlink test skipped.
+Ruff and repository policy passed; read-only launcher preflight reported artifact
+binding MATCH and image readback MATCH, with input qualification still blocked.
+
+The 18.1-second prepush integration run (16 tests + 18 subtests) above is
+historical evidence, not rerun by the independent audit or this remediation.
+No fixture/container/network was created in this follow-up. Tests, lint, policy,
+secret scan, diff and provenance are rerun for the new head and reported in the
+coordinator handoff. Publication remains blocked by the stated hosted budget and
+audit HOLD; fresh exact-head independent review is required.

@@ -32,7 +32,10 @@ state is ambiguous. Crashed-controller recovery reconciles exact runner/containe
 IDs and authoritative job receipts before any cleanup or ownership transfer.
 
 Per-job variant: use an approved subnet allocator, policy/source-CIDR revision
-and image requalification before creating anything. Persist intent before every
+and image requalification before creating anything. The current lifecycle
+`Adapter` stores only one network ID and has no proxy resource ID or cleanup
+operation; implementing this variant requires extending that protocol, durable
+lease schema and ordered teardown tests for the proxy and both networks. Persist intent before every
 network/proxy/container/registration mutation and the returned ID before the next
 operation. An uncertain response quarantines the slot and pool; do not retry by
 name. TTL cleanup stops/removes the exact owned runner container first, verifies
@@ -57,3 +60,7 @@ Existing ceilings total exactly 8 CPUs; adding even the shared 0.5 CPU proxy plu
 the 2 CPU reserve and 2 CPU runners exceeds the 12 CPU VM. Activation therefore
 requires a fresh capacity allocation including proxy cost; do not hide that cost
 inside the daemon reserve. Four slots also require a new capacity decision.
+
+The runner receipt also records that `nodejs.org` is absent from the proxy
+allowlist. The image pre-seeds Node 24.24.0; a live setup-node cache hit and jobs
+requiring other downloads remain unproven. Do not widen the allowlist implicitly.

@@ -1,0 +1,224 @@
+{
+  "schema_version": 1,
+  "status": "PASS_PROXY_IMAGE_QUALIFIED_CIDR_10_254_90_WITH_HOLDS",
+  "revision": 2,
+  "scope": "isolated new main-integration isolation/egress proxy image build and qualification with replacement CIDRs 10.254.90.0/28 and 10.254.90.16/28; staged policy/manifest and live resources unchanged by this task",
+  "owner": {
+    "worker": "deepseek-proxy-image/dsh",
+    "agent": "dsh",
+    "model": "deepseek-account/deepseek-flash",
+    "effort": "high"
+  },
+  "authorization": {
+    "date_utc": "2026-12-21",
+    "ends_at": "2026-12-22T04:00:00Z",
+    "stop_at": "2026-12-22T03:45:00Z"
+  },
+  "base": {
+    "mjobs_main_commit": "e39331a111b43dd5dcf5d53ba44c9c5d1a62364e",
+    "worktree_branch": "MulattoTech/proxy-image-qual-e393",
+    "worktree_path": "<LOCAL_WORKTREE>",
+    "evidence_commit": null,
+    "evidence_location": "docs/evidence/2026-12-21-mjobs-main-integration-proxy-image (local commit only, not pushed)"
+  },
+  "evidence_fix": {
+    "kind": "evidence-only local follow-up on top of c0a37bd649dd8571de22f5fff9f694ec8f803d26; no image rebuild, Docker run, live mutation, push or apply",
+    "manifest_basis": "SHA-256 of committed LF blobs verified with git show HEAD:<path>; 62/62 listed evidence files match; no stale pre-commit copies",
+    "hash_basis": "committed LF blobs",
+    "line_endings": "owned evidence text files normalized to LF; path-scoped .gitattributes text eol=lf covers evidence tree",
+    "path_sanitization": "raw local Windows/user/worktree/qualification paths replaced with stable placeholders <LOCAL_WORKTREE> and <LOCAL_QUALIFICATION_WORKDIR>; committed-tree path/username scan clean",
+    "image_unchanged": true,
+    "image_digest_unchanged": "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
+    "timings_unchanged_from_lf_timing_logs": true
+  },
+  "cidrs": {
+    "internal_runner_ingress": "10.254.90.0/28",
+    "egress": "10.254.90.16/28",
+    "forbidden_old_cidr": "172.31.0.0/16",
+    "proxy_runner_cidrs": ["10.254.90.0/28"],
+    "synthetic_public_destination": "93.184.216.10",
+    "old_cidr_historical_images": [
+      "577a2d98b6d97cec2e8fc6ad8162e311eb7f546f25b7ce6d83225819ca74a8b9",
+      "8b363d14d46fd71f2667b8e063b2b81fe43f41b0e5e25ff33b08f7e65c579dc9"
+    ]
+  },
+  "proxy_image": {
+    "tag": "mjobs-main-integration-proxy:qual-e393-20261221-cidr10-254-90",
+    "image_id": "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
+    "repo_digest": "mjobs-main-integration-proxy@sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3",
+    "config_digest": "sha256:3131379f4ce584c048fb80ee72a9e39545028b08c74dab7e498c23b7a0e28642",
+    "created": "2026-12-21T19:06:44.576007531Z",
+    "size_bytes": 16430086,
+    "platform": "linux/amd64",
+    "user": "1002:1002",
+    "entrypoint": "/mjobs-egress-proxy",
+    "cmd": "",
+    "exposed_ports_count": 0,
+    "environment": ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"],
+    "labels": {
+      "io.mjobs.policy": "connect-allowlist-e393-20261221-cidr10-254-90",
+      "io.mjobs.workload": "mjobs-main-integration",
+      "org.opencontainers.image.title": "mjobs-main-integration-egress-proxy",
+      "org.opencontainers.image.version": "e393-proxy-qual-20261221-cidr10-254-90"
+    },
+    "binary_sha256": "d0691cf4f819d67893e9f66f644e1843a93c0e8e3d83ccdc03626328671c2dc9",
+    "binary_bytes": 7118972,
+    "binary_mode": "0555",
+    "binary_buildinfo": {
+      "toolchain": "go1.27.5",
+      "trimpath": true,
+      "cgo_enabled": 0,
+      "goos": "linux",
+      "goarch": "amd64",
+      "module": "mjobs-main-integration-proxy (devel)",
+      "external_modules": []
+    },
+    "saved_image_tar_sha256": "2790dbdcd8168311a9287eba267bdeb633e89de2413d49cc14328d9937618687",
+    "saved_image_tar_bytes_present_in_isolated_dir_only": true,
+    "layer_ancestry": {
+      "base_layers_count": 12,
+      "new_layers_count": 13,
+      "base_plus_one_new_layer_match": true,
+      "new_binary_layer_diff_id": "sha256:ffae86039ccd80b1b9e7073daff2f93c25a822b259c1d65609042bb525a5fe0b",
+      "new_binary_layer_saved_blob": "sha256:f8c6b1b1768967423bf74a9e64a99c6fe03a114818b70529e7732034bae405e4"
+    }
+  },
+  "base_pins": {
+    "builder": "golang@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d",
+    "runtime": "gcr.io/distroless/static-debian12@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab",
+    "go_modules": "none (standard library only; GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local CGO_ENABLED=0)",
+    "apt_apk_npm_fetches": 0,
+    "squid_present": false
+  },
+  "source_hashes": {
+    "manifest_sha256": "7915038fa6730f8fec3b2e278cf4565c107d474ce8262d8df40fa3391dffcf66",
+    "Dockerfile": "7c994a1c26c4aeafb6d99fa9f9ba721f95b806b883de82ccd48ec2a06af027ef",
+    "go.mod": "7bdef6d866154dcf8546d2875aa55d407fac9895ebd80e64cc0835102ae05e68",
+    "main.go": "a7c9558a900a2d3989e02584008ada060aa6c840afd3bd36cc655a6f251929ac",
+    "main_test.go": "945c7cc8f56b3964ab3af3683d5cc57ab380e7b6730c392e42bf53a65ef34bc9",
+    "policy.json": "04520fc6c9c6ec2c37b18522f6683f40cf81235deb0216a18aee971d71c2af38",
+    "test_helper_source": "test-context/main.go",
+    "test_helper_binary_sha256": "d0d16db46a779c99845f0c33760975913166311c9ff8752b1421e08479f3ffd8"
+  },
+  "proxy_policy": {
+    "listen": ":3128",
+    "runner_cidrs": ["10.254.90.0/28"],
+    "allowed_port": 443,
+    "allowed_domains": [
+      { "domain": "github.com", "subdomains": true },
+      { "domain": "githubusercontent.com", "subdomains": true },
+      { "domain": "blob.core.windows.net", "subdomains": true },
+      { "domain": "registry.npmjs.org", "subdomains": false },
+      { "domain": "pypi.org", "subdomains": false },
+      { "domain": "files.pythonhosted.org", "subdomains": false }
+    ],
+    "deny_cidrs_mirror_historical": true,
+    "max_connections": 128,
+    "external_ports_published": false,
+    "docker_socket": false,
+    "secrets": false
+  },
+  "historical_proxy": {
+    "tag": "mjobs-runner-pilot-proxy:lean-20261220",
+    "digest": "sha256:be569d488e5f28c07c79127cac4090f646bcd96b6028e0181c7902a85414ee9b",
+    "recipe": "Ubuntu 24.04 + unpinned apt-get squid ca-certificates + COPY squid.conf; not reusable under new policy",
+    "squid_conf_sha256": "4adc6f214a94a56402d9d1ea9b0f777ada0d3c0bae615d2b2180c3b0f66c8c3a",
+    "squid_runner_net_acl": "172.30.240.0/24",
+    "new_main_integration_network_subnets": ["10.254.90.0/28", "10.254.90.16/28"],
+    "policy_admission_result": "forbidden historical digest in controller, runner and proxy roles; not in allowlist"
+  },
+  "tests": {
+    "go_unit": {
+      "result": "PASS",
+      "tests_passed": 9,
+      "log": "logs/go-test-unit.log",
+      "log_sha256": "02ac2b02b4dd3dcd5da8cd412a2771e1224ecc41b1bb43ce654dac631aa55fee",
+      "command": "gofmt -l . && go vet ./... && go test -count=1 -v ./...",
+      "network": "none",
+      "elapsed_seconds": 19.888
+    },
+    "container_isolation": {
+      "result": "PASS",
+      "runtime_networks": ["10.254.90.0/28", "10.254.90.16/28"],
+      "synthetic_sources": {"runner": "10.254.90.10", "non_runner_egress": "10.254.90.17"},
+      "allow": "8/8 PASS",
+      "deny": "9/9 PASS",
+      "private_destination_deny": "3/3 PASS",
+      "source_deny": "2/2 PASS across runtime egress network 10.254.90.16/28 and shared-netns source 10.254.90.17",
+      "runtime_inspect": "all safety checks True",
+      "cleanup": {
+        "remaining_labeled_containers": 0,
+        "remaining_labeled_networks": 0
+      },
+      "log": "logs/container-tests.log",
+      "log_sha256": "9eea636055b0871d0c873d2addeeba71faf089dc49b5d84877c5e4a0fdb7a11e",
+      "elapsed_seconds": 20.647
+    },
+    "policy_refusal_and_proposed_pin": {
+      "result": "PASS",
+      "historical_proxy_refused_all_roles": true,
+      "proposed_policy_errors": [],
+      "proposed_proxy_approval_errors": [],
+      "staged_files_unchanged_during_test": true,
+      "staged_policy_sha256_observed": "b6a33aea0519906efbe71e8761554bf8fc4b2abdaa80dab44df178c6290fc741",
+      "staged_lib_sha256_observed": "0bde3a0aade1603bdbc6c53386338afb981df25f8ea09f45556f706c34d18348",
+      "staged_manifest_sha256_observed": "f7b6c7d7c53ba0e89f4b37efe2c4ab46cd9cb16c41d0966d0ff6aefad1ca8905",
+      "staged_manifest_entries_matching": 10,
+      "staged_manifest_entries_mismatched": 8,
+      "staged_manifest_sha256_final_observed": "c39216b04c0345eec2c651609963a4789a7de43728f432b54eee3155a2fc2b26",
+      "staged_manifest_mismatches_final_observed": 0,
+      "staged_operator_updated_externally": true,
+      "log": "logs/policy-refusal-test.log",
+      "log_sha256": "9ed46e151c47d6203758cebf83220a6c3f0d85347edf68a9a0d251ca1f994d46",
+      "elapsed_seconds": 0.764
+    }
+  },
+  "timings_seconds": {
+    "final_proxy_image_build": 22.199,
+    "test_helper_build_prior_unchanged": 22.715,
+    "go_unit_tests": 19.888,
+    "container_isolation_tests": 20.647,
+    "policy_refusal_tests": 0.764
+  },
+  "build_deviation": {
+    "recorded_for_reviewer": false,
+    "detail": "This CIDR-replacement build used DOCKER_BUILDKIT=0 --pull=false --network none with local pinned bases only; no external fetch occurred. The prior revision 1's discarded BuildKit frontend-fetch event is retained in commit 15cdc08 history only."
+  },
+  "live_resources": {
+    "our_added_images": ["mjobs-main-integration-proxy:qual-e393-20261221-cidr10-254-90"],
+    "our_leftover_containers": 0,
+    "our_leftover_networks": 0,
+    "live_controller_unchanged": true,
+    "live_controller": "mjobs-runner-ops-zoomies-1",
+    "live_controller_image": "sha256:f9ff62757645d3b3ab0c81ff10595d13e91f83e68ee06c7956be40441e3de14d",
+    "live_controller_started_at": "2026-12-21T17:02:51.866802967Z",
+    "live_controller_restart_policy": "unless-stopped",
+    "preserved_services_running": ["mtech-gitea", "mtech-gitea-runner-linux", "mjobs-runner-ops-grafana-1", "mjobs-runner-ops-prometheus-1"],
+    "existing_historical_proxy_untouched": true,
+    "old_cidr_local_proxy_image_retained_historical": "sha256:8b363d14d46fd71f2667b8e063b2b81fe43f41b0e5e25ff33b08f7e65c579dc9",
+    "concurrent_unrelated_docker_activity_observed": true,
+    "evidence": ["evidence/live-resources-diff.txt", "evidence/live-controller-after.txt", "evidence/live-preserved-services-after.txt", "evidence/test-leftovers.txt"]
+  },
+  "proposed_policy": {
+    "image_pins": {
+      "controller_image_sha256": null,
+      "runner_image_sha256": null,
+      "proxy_image_sha256": "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3"
+    },
+    "proxy_image_allowlist": [
+      "sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3"
+    ],
+    "historical_forbidden_proxy_images_unchanged": [
+      "sha256:be569d488e5f28c07c79127cac4090f646bcd96b6028e0181c7902a85414ee9b"
+    ],
+    "applied_to_staged_policy": false
+  },
+  "remaining_holds": [
+    "Staged operator directory was updated externally to 10.254.90.0/28 and 10.254.90.16/28 during this window; its MANIFEST.sha256 was stale at test time (10 matching / 8 mismatched) and was refreshed externally before final check to c39216b04c0345eec2c651609963a4789a7de43728f432b54eee3155a2fc2b26 with 0 mismatches. This task did not modify the operator directory; operator owner still must review the refreshed staged policy/manifest; proposed proxy pin/allowlist validated only in an in-memory copy.",
+    "No live apply/push/registration/dispatch/live runner; live Docker networks, Babytracker (172.31.0.0/16), controller, services, runner evidence and staged manifest untouched; new CIDRs non-overlapping and used only in isolated tests.",
+    "Image local-only (not pushed to registry); registry publication would be separate reviewed action.",
+    "Implementation acceptance: historical Squid recipe used unpinned apt packages; replacement static Go allow-list proxy mirrors historical policy adapted to 10.254.90.0/28.",
+    "Controller/runner qualification receipts remain separate; all three exact digests must be qualified before final pin review.",
+    "Shared-pair proxy contract only; no per-job proxy container/label/receipt interface is qualified, B1 should keep adapters until coordinator approves any per-job variant."
+  ]
+}

@@ -12,9 +12,15 @@ single-job execution, stdout handling and remote cleanup remain NOT_RUN.
 
 `artifact-binding.json` derives the runner digest and recipe hashes from the
 merged PR #1899 receipt at `6be59ce2af3b50dfc075ccbc170a990e26661ea4`, and the
-proxy digest from the exact receipt at `c0a37bd649dd8571de22f5fff9f694ec8f803d26`.
-The latter evidence is a local Git object, absent from this main checkout;
-readback fails closed if that object is unavailable (including a shallow clone).
+proxy digest from the sanitized receipt at `3e01c7013e6f8f6cefe2914120d4164353a84230`.
+Its exact bytes are now committed at `evidence/proxy-qualification.json` (SHA-256
+`5349fc8255077916fc99e6e16528ed3108e9c90023521c03ee18ed90187493f8`).
+The original proxy branch remains unpublished; this authorized evidence copy
+removes the local-object dependency without claiming that branch was merged.
+Verification hashes checkout evidence and recipe bytes against the pinned
+receipts; source commits record provenance, not a requirement for local Git
+objects. An exported or shallow merged checkout can reproduce the binding.
+Missing or changed evidence still fails closed.
 Candidate `source_sha` identifies the merged recipe/evidence source, **not** a
 claim that the image contains current application main. The image tag suffix
 `e39331a` is not substituted for that recipe source. The four qualified recipe
@@ -63,7 +69,8 @@ two slots at 1 CPU / 2 GiB, maximum four slots, 512 PIDs and one-hour job TTL.
 This is a candidate resource shape awaiting image qualification, not permission
 to lower an existing qualified workload's limits. Image/proxy/contract digest
 fields bind independent qualification. Runner/source/proxy/combined-contract
-pins are null pending the dedicated image dependency and activation review.
+pins now identify the qualified artifacts and binding-only manifest; activation
+review and combined-contract qualification remain outstanding.
 Tags and invalid bounds are refused; even pinned IDs remain unverified here.
 The tool always exits 2 for preflight: activation is blocked by environment or
 unimplemented qualification/lifecycle dependencies. `measure` exits 0 on success.
@@ -128,7 +135,8 @@ start test containers. This artifact may remain a writable integration/workload
 image, not this pool's read-only JIT runner. Both configuration admission and
 the lifecycle core explicitly reject its digest, even with positive flags.
 
-`candidate.json` now clears runner/source pins. The replacement dependency is
+The historical candidate cleared runner/source pins; the current candidate
+pins the merged dedicated recipe/evidence source as described above. The replacement dependency is
 [PR #1899](https://github.com/M-TechLabs/MJobs/pull/1899), dedicated ephemeral JIT
 runner: supplied local contract uses read-only rootfs and tmpfs
 `/var/lib/mjobs-jit` (1024m), `/tmp` (64m), `/run` (16m), stdin-only JIT and one
@@ -175,18 +183,24 @@ an executable compatible runner and fallback contract.
 ## Qualified shared proxy reference — live apply held
 
 `proxy_contract.py` records and validates the exact shared contract from evidence
-commit `c0a37bd649dd8571de22f5fff9f694ec8f803d26`, path
-`docs/evidence/2026-12-21-mjobs-main-integration-proxy-image/QUALIFICATION_RECEIPT.json`.
+sanitized evidence commit `3e01c7013e6f8f6cefe2914120d4164353a84230`, copied
+byte-for-byte into `evidence/proxy-qualification.json` on this branch.
 Proxy image `sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3`
 was inspected locally: uid/gid 1002:1002, `/mjobs-egress-proxy`, no Cmd, declared
 ports or volumes. This is an immutable reference, **not an applied pool pin**:
-candidate `proxy_image_id` and combined `contract_sha256` remain null.
+candidate `proxy_image_id` is pinned and `contract_sha256` identifies the
+artifact-binding manifest, not a qualified combined runtime contract.
 
-The reference includes exact shared names, owner label
+Separately from the artifact receipt, the merged operator design reference
+(`18089cf5:infra/local-runner/pool/proxy_contract.py`) includes shared names and owner label
 `io.mjobs.zoomies.pilot=pr1893-main-pair`, internal ingress `10.254.90.0/28`,
 egress `10.254.90.16/28`, internal-only runner attachment, exact four workload
 proxy environment keys, read-only non-root proxy limits (0.5 CPU, 256 MiB,
-256 PIDs), and the qualified allowlist. Validation rejects any proposal change,
+256 PIDs), and the qualified allowlist. Runtime sizing is also documented in merged PR
+#1899 `jit-runner/README.md`; names, owner labels and runtime sizing are not
+asserted by the artifact receipt. `reference_provenance` explicitly separates
+these design fields from receipt-backed fields, and activation remains HOLD.
+Validation rejects any proposal change,
 including mutable tags, host mounts, extra runner networks, changed CIDRs,
 policy widening, live-apply flags or fabricated per-job proxy identities. It
 also rejects overlapping supplied incumbent subnets without adopting them.
