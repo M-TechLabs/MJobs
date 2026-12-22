@@ -26,6 +26,7 @@ AGGREGATOR_PROVIDERS = frozenset({"wwr", "remoteok", "remotive", "arbeitnow", "u
 WINDOW_DAYS = 30
 MIN_DISTINCT_AGGREGATORS = 2
 MIN_DISTINCT_POSTINGS = 3
+MAX_CLUSTER_COMPANIES = 64
 
 
 def _cutoff(timestamp):
@@ -34,17 +35,36 @@ def _cutoff(timestamp):
 
 
 def employer_cluster(connection, company_id):
-    """The company id plus ids provably the same employer (verified alias/domain)."""
+    """The company id plus ids provably the same employer (verified alias/domain).
+
+    Verified alias and domain links are followed transitively so an employer
+    whose per-aggregator company rows are connected through a chain of verified
+    evidence still forms one cluster. Expansion is bounded to
+    MAX_CLUSTER_COMPANIES deterministic ids; unverified rows never bridge.
+    """
     cluster = {company_id}
+    frontier = [company_id]
     aliases, domains = m.company_aliases, m.company_domains
-    own = select(aliases.c.normalized_alias).where(
-        aliases.c.company_id == company_id, aliases.c.verified.is_(True))
-    cluster.update(connection.execute(select(aliases.c.company_id).where(
-        aliases.c.verified.is_(True), aliases.c.normalized_alias.in_(own))).scalars())
-    own_domains = select(domains.c.domain).where(
-        domains.c.company_id == company_id, domains.c.verified.is_(True))
-    cluster.update(connection.execute(select(domains.c.company_id).where(
-        domains.c.verified.is_(True), domains.c.domain.in_(own_domains))).scalars())
+    while frontier and len(cluster) < MAX_CLUSTER_COMPANIES:
+        shared_aliases = select(aliases.c.normalized_alias).where(
+            aliases.c.company_id.in_(frontier), aliases.c.verified.is_(True))
+        shared_domains = select(domains.c.domain).where(
+            domains.c.company_id.in_(frontier), domains.c.verified.is_(True))
+        alias_neighbors = connection.execute(select(aliases.c.company_id).where(
+            aliases.c.verified.is_(True),
+            aliases.c.normalized_alias.in_(shared_aliases),
+            ~aliases.c.company_id.in_(sorted(cluster)))).scalars().all()
+        domain_neighbors = connection.execute(select(domains.c.company_id).where(
+            domains.c.verified.is_(True),
+            domains.c.domain.in_(shared_domains),
+            ~domains.c.company_id.in_(sorted(cluster)))).scalars().all()
+        next_frontier = sorted((set(alias_neighbors) | set(domain_neighbors)) - cluster)
+        if not next_frontier:
+            break
+        remaining = MAX_CLUSTER_COMPANIES - len(cluster)
+        next_frontier = next_frontier[:remaining]
+        cluster.update(next_frontier)
+        frontier = next_frontier
     return sorted(cluster)
 
 

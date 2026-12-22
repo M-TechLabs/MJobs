@@ -1278,6 +1278,21 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     "error_category": operation_category,
                     "provider": source["provider"],
                 })
+        if (bound is not None and profile_id is not None
+                and source["provider"] in {"greenhouse", "lever"}):
+            from services.company_discovery.source_failure import (
+                classify_collection_failure, queue_broken_source_rediscovery,
+            )
+            failure_kind = classify_collection_failure(failure, operation_category)
+            if failure_kind is not None:
+                try:
+                    queue_broken_source_rediscovery(
+                        store, source_id, profile_id, failure_kind,
+                    )
+                except Exception:
+                    # The configured-source failure remains authoritative even
+                    # if the bounded trigger could not be persisted.
+                    _LOGGER.warning("company_source_broken_trigger_failed")
         if public_failure is failure:
             raise
         deferred_public_failure = public_failure
