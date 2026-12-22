@@ -3,16 +3,18 @@
   "requirement": "MJ-REQ-056",
   "issue": 57,
   "title": "Company Discovery Triggers — transitive verified aggregator clusters and first-party collector failure rediscovery",
-  "recorded_at": "2026-12-22T23:30:00Z",
+  "recorded_at": "2026-12-22T20:45:00Z",
   "status": "PARTIAL",
   "base_revision": "dba1378a4fd9e55f4306bb8b9ae6df8cf214d9b7",
-  "tested_revision": "0b8ae02a696ddb165a01c13902665cfbdc888e70",
+  "tested_revision": "67087adde5d536662f9b746d61d91ec4a1b8d6a5",
   "branch": "MulattoTech/finish-57-triggers-remaining",
   "pull_request": "https://github.com/M-TechLabs/MJobs/pull/1913",
-  "evidence_snapshot_note": "Source revision 0b8ae02a6 passed all listed local suites and repository checks. This evidence file is a docs-only delta on top of that tested revision; no source or test path changed after the stated results.",
+  "evidence_snapshot_note": "Source revision 67087adde passed all listed local suites and repository checks after remediating the HOLD: backoff/cooldown bypass and phase-aware authorization for the exact running broken-source operation, persisted sanitized last_failure_kind, strategy/active-operation guards, positive mocked end-to-end completion/health/replay tests, and bounded cluster hop cap. This evidence file is a docs-only delta on top of that tested revision; no source or test path changed after the stated results.",
   "implemented_slice": {
-    "summary": "REPEATED_AGGREGATOR_APPEARANCE now follows verified alias/domain links transitively (bounded cluster of 64 deterministic ids) while still refusing unverified or name-only identity. Configured first-party Greenhouse/Lever collectors bound to one verified employer source queue one bounded profile-scoped KNOWN_SOURCE_BROKEN rediscovery after a structural break or three consecutive retryable failures, with read/write revalidation of binding, origin, policy and current broken state before any egress or enrollment. Added focused coverage for manual/source-less explicit preference nonqueued outcomes.",
+    "summary": "REPEATED_AGGREGATOR_APPEARANCE now follows verified alias/domain links transitively (bounded to 64 deterministic ids and 8 hops) while still refusing unverified or name-only identity. Enabled first-party Greenhouse/Lever API collectors bound to exactly one enabled automatically-discovered verified company source queue one bounded profile-scoped KNOWN_SOURCE_BROKEN rediscovery after a structural break or three consecutive retryable failures. The exact running operation may pass its own backoff/cooldown, COLLECTING, and post-success recovered phases while binding, verified origin, profile policy/version, persisted last_failure_kind, candidate/resolution and fingerprint drift still fail closed; local authorization failure restores collector health. Added positive mocked end-to-end completion, health/replay, poisoning, no-egress, strategy, active-operation and cluster-cap tests plus manual/source-less explicit preference nonqueued coverage.",
     "files": [
+      "packages/persistence/models.py",
+      "migrations/versions/20261222sf01_source_last_failure_kind.py",
       "services/company_discovery/repeated_aggregator.py",
       "services/company_discovery/source_failure.py",
       "services/discovery/sources/collect.py",
@@ -34,7 +36,7 @@
     },
     {
       "criterion": "a known company source breaks",
-      "producer": "Reviewed recurring company-feed monitoring queues KNOWN_SOURCE_BROKEN as before; configured Greenhouse/Lever collectors bound to one verified employer source now also queue one bounded profile-scoped KNOWN_SOURCE_BROKEN rediscovery on structural failure or three consecutive retryable failures, revalidated by the worker before egress/enrollment.",
+      "producer": "Reviewed recurring company-feed monitoring queues KNOWN_SOURCE_BROKEN as before; enabled Greenhouse/Lever API collectors bound to exactly one enabled automatically-discovered verified employer source now also queue one bounded profile-scoped KNOWN_SOURCE_BROKEN rediscovery on structural failure or three consecutive retryable failures, executed with phase-aware revalidation and restored health.",
       "evidence": "tests/integration/test_first_party_source_failure_57.py; tests/integration/test_company_source_monitoring.py"
     },
     {
@@ -66,22 +68,38 @@
     },
     {
       "command": "python -m pytest -q tests/integration/test_first_party_source_failure_57.py tests/integration/test_repeated_aggregator_trigger_57.py tests/integration/test_preferred_company_discovery.py",
-      "result": "45 passed"
+      "result": "52 passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_migration_graph.py tests/integration/test_company_sources_migration.py tests/integration/test_company_source_monitoring_migration.py tests/integration/test_greenhouse_autodiscovery.py tests/integration/test_lever_autodiscovery.py tests/integration/test_source_collection_error_categories.py tests/integration/test_company_source_monitoring.py",
+      "result": "57 passed, 14 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_company_discovery.py tests/integration/test_company_saves_57.py tests/integration/test_route_save_discovery_providers_57.py tests/integration/test_company_discovery_trigger_matrix_054.py tests/integration/test_company_discovery_policy.py",
+      "result": "91 passed, 32 skipped (PostgreSQL-only), 75 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_acceptance_source_containment.py tests/unit/test_collection_completion_403.py tests/unit/test_company_discovery_worker.py tests/integration/test_acceptance_native_employer.py tests/integration/test_acceptance_public_employer.py tests/integration/test_company_redirect_discovery_57.py tests/integration/test_reviewed_employer_route_save.py",
+      "result": "141 passed, 1 skipped (PostgreSQL-only), 77 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_ats_migration_retention.py tests/integration/test_verified_ats_migration_78.py tests/integration/test_company_workspace.py tests/integration/test_source_quality.py tests/integration/test_source_retry_after_persistence.py",
+      "result": "51 passed, 29 subtests passed"
     },
     {
       "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; python -m tools.verification.reference_provenance; git diff --check",
       "result": "catalogue PASS; progress journal PASS; dashboard CURRENT; repository policy PASS (0 errors); reference provenance PASS; diff-check clean"
     },
     {
-      "command": "python -m tools.verification.commit_provenance --commit 0b8ae02a6; tools.dev.prepush.scan_secrets(root, origin/main)",
-      "result": "commit provenance PASS (7 source files); secret scan 0 findings over 4944 files and 884 branch-diff lines"
+      "command": "python -m tools.verification.commit_provenance --commit 67087adde; tools.dev.prepush.scan_secrets(root, origin/main)",
+      "result": "commit provenance PASS (8 source files); secret scan result recorded after push of final head; earlier scan 0 findings over 4945 files and 971 branch-diff lines"
     }
   ],
   "remaining_criteria_and_blockers": [
     "NEW_ATS_TENANT approval/collection for Ashby, Workable, SmartRecruiters, Jobvite and Workday remains refused with VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED; no new provider collectors or enrollment were added in this safe slice (only Greenhouse/Lever bounded collectors exist).",
-    "Legacy or unbound configured first-party collectors without an enabled, automatically discovered, verified bound company source still only update health/backoff; there is no employer/profile binding against which to safely queue rediscovery.",
+    "Legacy or unbound configured first-party collectors without exactly one enabled, automatically discovered, verified bound company source still only update health/backoff; there is no employer/profile binding against which to safely queue rediscovery. The persisted last_failure_kind column requires the new Alembic revision 20261222sf01 to be applied on PostgreSQL deployments; PostgreSQL migration execution was NOT_RUN locally.",
     "Unverified name-only cross-aggregator identity remains intentionally excluded under the identity contract; coordinator sign-off is still needed to treat the safe identity-backed transitive verified-cluster scope as accepted for the checklist item.",
     "Manual/source-less job capture retains the explicit nonqueued outcome; tests confirm the preference is preserved without inventing posting-candidate lineage.",
-    "Process gates remain: push/draft PR done, hosted CI / required on exact head, PostgreSQL/Redis integration, independent non-author DeepSeek GO on exact head, and coordinator integration/issue closure. No merge, auto-arm, settings or secrets changes were made."
+    "Process gates remain: push/draft PR done, fresh hosted CI / required and PostgreSQL/Redis integration on the new exact head, fresh independent non-author DeepSeek GO on the new exact head, and coordinator integration/issue closure. No merge, auto-arm, settings or secrets changes were made."
   ]
 }
