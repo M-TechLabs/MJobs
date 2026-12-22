@@ -1,27 +1,35 @@
 {
   "schema_version": 1,
   "task_id": "MJ-REQ-127",
-  "objective": "Verify credential lifecycle log privacy using synthetic fixtures",
-  "owner": "Codex gpt-6-astra high task_f5a177564197",
-  "branch": "MulattoTech/finish-128-refill-astra",
-  "head_sha": "69988fe53f54321e5cfe89670628053f9f180f4c",
+  "objective": "Close locally reachable MJ-REQ-127 credential-storage acceptance gaps",
+  "owner": "Claude claude-sonnet-5-6 task_d4b5c02c4a97",
+  "branch": "MulattoTech/finish-128-acceptance-gaps",
+  "head_sha": "9bc70e915bcdea754dc36f7f073d8cb2d2bae2d0",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "Publish authorized PARTIAL draft with Refs #128 under live gate; coordinator requests fresh exact-head DeepSeek security/code audit; auto-merge OFF",
-  "created_at": "2026-12-21T18:18:17.705968+00:00",
+  "next_action": "Coordinator requests independent exact-head DeepSeek security audit of the follow-up draft PR; keep Refs #128 and auto-merge OFF",
+  "created_at": "2026-12-22T20:31:26.306390+00:00",
   "requirements": [
     "MJ-REQ-127"
   ],
   "tests": [
     {
-      "command": "102 tests and 75 subtests; guarded PostgreSQL 23 tests and 18 subtests plus 16 profile-routing tests; Ruff, py_compile, catalogue, progress, dashboard, reference provenance, diff check",
+      "command": "Linux container credential suite 424 passed; guarded PostgreSQL 47 passed; frontend build; secret scan; validators",
       "result": "PASS"
     },
     {
-      "command": "POSIX-only and unavailable symlink checks; real Chromium ACL lifecycle; frontend build; independent DeepSeek audit",
+      "command": "Hosted CI and independent audit for this branch",
       "result": "NOT_RUN"
     }
   ],
   "blockers": [
-    "Full acceptance not established; draft publication authorized, platform/browser checks and independent security audit pending; auto-merge OFF"
+    "Windows named-profile metadata test fails on base too; Windows DACL policy for token files and .env undecided"
+  ],
+  "transfer_history": [
+    {
+      "from_owner": "Codex gpt-6-astra high task_f5a177564197",
+      "to_owner": "Claude claude-sonnet-5-6 task_d4b5c02c4a97",
+      "reason": "PR #1895 merged; prior claim released to coordinator, which dispatched the follow-up",
+      "transferred_at": "2026-12-22T20:31:26.150764+00:00"
+    }
   ]
 }
