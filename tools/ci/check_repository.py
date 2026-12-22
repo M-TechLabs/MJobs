@@ -148,7 +148,7 @@ def _unconditional_failure_gate(item: object) -> bool:
 # Reviewed conditions: PR draft/docs scoping and direct exact-head audit membership.
 # Merge groups never use PR scope exceptions; their aggregates require execution.
 SCOPE_JOB_CONDITION = "needs.changes.outputs.heavy == 'true'"
-FAST_SCOPE_JOB_CONDITION = "github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')"
+FAST_SCOPE_JOB_CONDITION = "(github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')"
 HEAVY_SCOPE_JOB_CONDITION = (
     "github.event_name != 'pull_request' || (" + AUDIT_GO
     + " && github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')")

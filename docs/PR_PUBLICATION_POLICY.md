@@ -221,7 +221,11 @@ runs cannot supersede each other through a shared concurrency group.
 This item68 change overlaps PR #1906's item6 trusted-gate workflow edits. The
 integration owner must reconcile or supersede duplicate gating before either merges;
 #1906 and its B3 runner routing are not source inputs to this change. Local routing
-and activation remain unchanged. Publication requires fresh independent exact-head
+and activation remain unchanged. Apply fast-checks before the separate PR #1909
+web-only fastlane route; this change retains the existing fast-job conditions so
+the route can compose without a workflow conflict. Merge-group scope always emits
+heavy=true, including documentation-only groups. PR #1909 owns its runner policy
+exception and routing qualification; neither is included here. Publication requires fresh independent exact-head
 review, no active branch run and running + queued + expected hosted work below 25;
 auto-merge remains off and initial PR labels remain empty.
 

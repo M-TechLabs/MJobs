@@ -490,8 +490,9 @@ class PublicCITests(unittest.TestCase):
         (folder / 'ci.yml').write_text(
             "jobs:\n  changes:\n    outputs:\n      heavy: true\n"
             "  python:\n    needs: changes\n"
-            "    if: github.event_name != 'pull_request' || "
-            "(github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')\n"
+            "    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || "
+            "((github.event_name == 'pull_request' && github.event.pull_request.draft == false || "
+            "github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')\n"
             "    steps:\n" + ''.join(steps), encoding='utf-8'
         )
 

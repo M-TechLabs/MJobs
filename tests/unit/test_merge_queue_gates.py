@@ -261,6 +261,24 @@ def _condition(expression, *, event='pull_request', labels=(), head='a' * 40,
     return eval(expression.replace('&&', ' and ').replace('||', ' or '), {'__builtins__': {}}, {})
 
 
+def _runner_labels(runner, *, event, fork=False):
+    """Offline expression oracle for event-specific runner isolation assertions."""
+    import json
+    if not runner.startswith('${{'):
+        return {runner}
+    expression = runner[3:-2].strip()
+    values = {
+        'github.event.pull_request.head.repo.full_name': repr('outside/fork' if fork else 'M-TechLabs/MJobs'),
+        'github.repository': repr('M-TechLabs/MJobs'),
+        'github.event_name': repr(event),
+        'github.ref': repr('refs/heads/main'),
+    }
+    for token, value in values.items():
+        expression = expression.replace(token, value)
+    return set(eval(expression.replace('&&', ' and ').replace('||', ' or '),
+                    {'__builtins__': {}, 'fromJSON': json.loads}, {}))
+
+
 def test_exact_head_labels_and_inventory():
     docs = dict(_workflows())
     light = {'ci.yml', 'secret-scan.yml', 'dependency-review.yml'}
@@ -286,9 +304,13 @@ def test_exact_head_labels_and_inventory():
     for name, doc in docs.items():
         if 'merge_group' not in doc['on']:
             continue
-        for job in doc['jobs'].values():
-            assert _condition(job.get('if', 'True'), event='merge_group', heavy=False), name
-            assert job['runs-on'] in {'ubuntu-24.04', 'windows-latest'}
+        for job_id, job in doc['jobs'].items():
+            # The scope job must emit true even for a documentation-only merge group.
+            queue_heavy = changed_scope.heavy_required('merge_group', ['docs/policy.md'])
+            assert queue_heavy
+            assert _condition(job.get('if', 'True'), event='merge_group', heavy=queue_heavy if name == 'ci.yml' and job_id in {'python', 'web'} else False), name
+            assert _runner_labels(job['runs-on'], event='merge_group') <= {'ubuntu-24.04', 'windows-latest'}
+            assert _runner_labels(job['runs-on'], event='pull_request', fork=True) <= {'ubuntu-24.04', 'windows-latest'}
         assert 'github.run_id' in doc['concurrency']['group']
         assert not _condition(doc['concurrency']['cancel-in-progress'][3:-2], event='merge_group')
 
