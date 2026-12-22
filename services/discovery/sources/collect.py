@@ -773,10 +773,14 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 raise SourceError("COMPANY_SOURCE_DISABLED")
             if not source["enabled"]:
                 raise SourceError("SOURCE_DISABLED")
-            if source["backoff_until"] and source["backoff_until"] > timestamp:
-                raise SourceError("SOURCE_BACKOFF")
-            if source["last_attempt"] and datetime.fromisoformat(source["last_attempt"]) + timedelta(seconds=source["poll_interval"]) > datetime.now(timezone.utc):
-                raise SourceError("SOURCE_COOLDOWN")
+            source_broken_rediscovery = bool(
+                import_guard and getattr(import_guard, "source_broken_rediscovery", False)
+            )
+            if not source_broken_rediscovery:
+                if source["backoff_until"] and source["backoff_until"] > timestamp:
+                    raise SourceError("SOURCE_BACKOFF")
+                if source["last_attempt"] and datetime.fromisoformat(source["last_attempt"]) + timedelta(seconds=source["poll_interval"]) > datetime.now(timezone.utc):
+                    raise SourceError("SOURCE_COOLDOWN")
             adapter = source_adapter(
                 source, transport=transport, check=check, registry=registry,
             )
@@ -1109,6 +1113,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
             success_values = {
                 **({"name": batch.source_company.name} if batch.source_company else {}),
                 "last_success": timestamp, "consecutive_failures": 0, "last_error": None,
+                "last_failure_kind": None,
                 "backoff_until": None, "health_status": "PARTIAL" if rejected else "HEALTHY",
                 "jobs_seen": len(normalized),
             }
@@ -1201,9 +1206,14 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 } if collection_result is not None else None)}
     except Exception as failure:
         from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
+        from services.company_discovery.public_client import PublicFetchError
         if isinstance(failure, AgentToolError) and failure.code == "PAGE_BUDGET_EXHAUSTED":
             failure = SourceCollectionContractError(failure.code)
-        if authority_rejected or isinstance(
+        local_authorization_failure = bool(
+            import_guard and getattr(import_guard, "source_broken_rediscovery", False)
+            and isinstance(failure, PublicFetchError)
+        )
+        if authority_rejected or local_authorization_failure or isinstance(
                 failure, (OperationCancelled, OperationControlUnavailable, OperationTimedOut,
                           SourceCollectionContractError)):
             # A local authority revocation or budget stop is not a provider failure.
@@ -1218,6 +1228,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     health_status=source["health_status"],
                     consecutive_failures=source["consecutive_failures"],
                     last_error=source["last_error"],
+                    last_failure_kind=source.get("last_failure_kind"),
                     backoff_until=source["backoff_until"],
                 ))
             if authority_rejected and isinstance(failure, SourceError):
@@ -1261,6 +1272,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
             backoff = datetime.now(timezone.utc) + timedelta(seconds=seconds)
         except OverflowError:
             backoff = datetime.max.replace(tzinfo=timezone.utc)
+        from services.company_discovery.source_failure import classify_collection_failure
+        failure_kind = classify_collection_failure(failure, operation_category)
         with store.engine.begin() as connection:
             record_observation(connection, configured_source_id=source_id, observed_at=now(),
                 source_endpoint=observed_endpoint,
@@ -1271,6 +1284,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 consecutive_failures=m.job_sources.c.consecutive_failures + 1,
                 health_status="RATE_LIMITED" if operation_category == "RATE_LIMITED" else "FAILED",
                 last_error=source_health_error,
+                last_failure_kind=failure_kind,
                 backoff_until=backoff.isoformat(),
                 **({"enabled": False} if disabled else {})))
             if operation_category is not None:
@@ -1280,19 +1294,19 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 })
         if (bound is not None and profile_id is not None
                 and source["provider"] in {"greenhouse", "lever"}):
-            from services.company_discovery.source_failure import (
-                classify_collection_failure, queue_broken_source_rediscovery,
-            )
-            failure_kind = classify_collection_failure(failure, operation_category)
+            from services.company_discovery.source_failure import queue_broken_source_rediscovery
             if failure_kind is not None:
                 try:
                     queue_broken_source_rediscovery(
                         store, source_id, profile_id, failure_kind,
                     )
-                except Exception:
+                except Exception as trigger_failure:
                     # The configured-source failure remains authoritative even
                     # if the bounded trigger could not be persisted.
-                    _LOGGER.warning("company_source_broken_trigger_failed")
+                    _LOGGER.warning(
+                        "company_source_broken_trigger_failed:%s",
+                        f"{type(trigger_failure).__module__}.{type(trigger_failure).__name__}",
+                    )
         if public_failure is failure:
             raise
         deferred_public_failure = public_failure

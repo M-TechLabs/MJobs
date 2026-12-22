@@ -27,6 +27,7 @@ WINDOW_DAYS = 30
 MIN_DISTINCT_AGGREGATORS = 2
 MIN_DISTINCT_POSTINGS = 3
 MAX_CLUSTER_COMPANIES = 64
+MAX_CLUSTER_HOPS = 8
 
 
 def _cutoff(timestamp):
@@ -40,12 +41,18 @@ def employer_cluster(connection, company_id):
     Verified alias and domain links are followed transitively so an employer
     whose per-aggregator company rows are connected through a chain of verified
     evidence still forms one cluster. Expansion is bounded to
-    MAX_CLUSTER_COMPANIES deterministic ids; unverified rows never bridge.
+    MAX_CLUSTER_COMPANIES deterministic ids and MAX_CLUSTER_HOPS hops. If a
+    larger verified cluster exists, the bounded result is a deterministic
+    subset: it can only undercount evidence, never include unverified members
+    or overstate identity. Unverified rows never bridge.
     """
     cluster = {company_id}
     frontier = [company_id]
     aliases, domains = m.company_aliases, m.company_domains
-    while frontier and len(cluster) < MAX_CLUSTER_COMPANIES:
+    hops = 0
+    while (frontier and len(cluster) < MAX_CLUSTER_COMPANIES
+           and hops < MAX_CLUSTER_HOPS):
+        hops += 1
         shared_aliases = select(aliases.c.normalized_alias).where(
             aliases.c.company_id.in_(frontier), aliases.c.verified.is_(True))
         shared_domains = select(domains.c.domain).where(

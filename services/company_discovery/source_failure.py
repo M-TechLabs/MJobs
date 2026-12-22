@@ -111,8 +111,6 @@ def _fingerprint(bound, collector, profile, candidate, resolution, failure_kind)
         "provider": bound["provider"],
         "tenant": bound["tenant"],
         "career_url": bound["career_url"],
-        "source_last_success": bound["last_success"],
-        "collector_last_success": collector["last_success"],
         "profile_id": profile["id"],
         "profile_version": profile["version"],
         "candidate": candidate,
@@ -135,8 +133,12 @@ def _verified_employer_resolution(store, connection, company, bound, *, lock):
     return resolved
 
 
-def _stored_failure_matches(collector, failure_kind):
-    if collector["health_status"] not in {"FAILED", "RATE_LIMITED"}:
+def _stored_failure_matches(collector, failure_kind, *, allow_collecting=False):
+    status = collector["health_status"]
+    if status not in {"FAILED", "RATE_LIMITED"} and not (
+            allow_collecting and status == "COLLECTING"):
+        return False
+    if collector["last_failure_kind"] != failure_kind:
         return False
     failures = int(collector["consecutive_failures"] or 0)
     if failures < 1:
@@ -149,11 +151,33 @@ def _stored_failure_matches(collector, failure_kind):
     if failure_kind != "STRUCTURAL":
         return False
     # Some provider errors (for example SOURCE_HTTP_404) are sanitized to a
-    # fixed boundary failure before persistence; the raw classification was
-    # checked by the caller, and current source health still proves a failure.
-    if code is None:
-        return collector["health_status"] == "FAILED"
-    return isinstance(code, str) and code in STRUCTURAL_FAILURES
+    # fixed boundary failure before persistence; last_failure_kind is the
+    # sanitized structural classification recorded by the failure handler.
+    return code is None or (isinstance(code, str) and code in STRUCTURAL_FAILURES)
+
+
+def _running_broken_operation(connection, operation, params):
+    """Prove the claimed operation itself owns the current COLLECTING attempt."""
+    operation_id = operation.get("id")
+    attempt = operation.get("attempt_count")
+    if (not isinstance(operation_id, str) or not operation_id
+            or type(attempt) is not int or attempt < 1):
+        return False
+    current = connection.execute(select(
+        m.operations.c.kind, m.operations.c.entity_id, m.operations.c.state,
+        m.operations.c.attempt_count, m.operations.c.params,
+    ).where(m.operations.c.id == operation_id)).mappings().one_or_none()
+    if (current is None or current["kind"] != "COMPANY_DISCOVER"
+            or current["entity_id"] != operation.get("entity_id")
+            or current["state"] != "RUNNING"
+            or current["attempt_count"] != attempt):
+        return False
+    stored = current["params"] if isinstance(current["params"], dict) else {}
+    return (
+        stored.get("trigger_reason") == "KNOWN_SOURCE_BROKEN"
+        and stored.get("source_broken_id") == params["source_broken_id"]
+        and stored.get("source_broken_fingerprint") == params["source_broken_fingerprint"]
+    )
 
 
 def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kind):
@@ -172,6 +196,8 @@ def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kin
         if collector is None or not collector["enabled"]:
             return None
         if collector["provider"] not in FIRST_PARTY_PROVIDERS:
+            return None
+        if collector["strategy"] != "API":
             return None
         if not _stored_failure_matches(collector, failure_kind):
             return None
@@ -225,14 +251,13 @@ def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kin
             "source_broken_failure_kind": failure_kind,
             "source_broken_fingerprint": fingerprint,
         }
-        # One active KNOWN_SOURCE_BROKEN operation per company, and one
-        # deterministic operation per (source, profile version, last success)
-        # failure episode. Replays never rewrite an existing operation row.
+        # One active COMPANY_DISCOVER operation per company (from any trigger),
+        # and one deterministic operation per (source, profile version, last
+        # success) failure episode. Replays never rewrite an existing row.
         active = connection.execute(select(m.operations.c.id).where(
             m.operations.c.kind == "COMPANY_DISCOVER",
             m.operations.c.entity_id == bound["company_id"],
             m.operations.c.state.in_(("QUEUED", "RUNNING")),
-            m.operations.c.params["trigger_reason"].as_string() == "KNOWN_SOURCE_BROKEN",
         ).limit(1)).scalar_one_or_none()
         if active is not None:
             return None
@@ -317,7 +342,21 @@ def _validate_authorization(connection, store, operation):
         _url(bound["career_url"], "CAREER_URL")
     except ValueError:
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED") from None
-    if not _stored_failure_matches(collector, failure_kind):
+    running = (
+        _running_broken_operation(connection, operation, params)
+        if collector["health_status"] in {"COLLECTING", "HEALTHY", "PARTIAL"}
+        else False
+    )
+    allow_collecting = collector["health_status"] == "COLLECTING" and running
+    recovered_for_operation = (
+        running and collector["health_status"] in {"HEALTHY", "PARTIAL"}
+        and collector["last_success"] is not None
+        and int(collector["consecutive_failures"] or 0) == 0
+        and collector["last_error"] is None
+        and collector["last_failure_kind"] is None
+    )
+    if not recovered_for_operation and not _stored_failure_matches(
+            collector, failure_kind, allow_collecting=allow_collecting):
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
     profile_id = params.get("profile_id")
     if not isinstance(profile_id, str) or not profile_id:

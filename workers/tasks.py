@@ -735,6 +735,7 @@ def execute_operation(operation_id, *, registry_module=None,
                             return authorize_source_broken_rediscovery(
                                 store, operation, connection=connection,
                             )
+                        enrollment_guard.source_broken_rediscovery = True
                         discovery_kwargs["enrollment_guard"] = enrollment_guard
                     result = discover_company_source(store, params["candidate"], client, **discovery_kwargs)
                 finally:

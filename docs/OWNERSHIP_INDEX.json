@@ -404,7 +404,7 @@
         "MJ-REQ-077",
         "MJ-REQ-083"
       ],
-      "sha256": "15f2704bc926a70a40e2f9bcc481e4c0e7991010123d04f88c7e7015794dd981"
+      "sha256": "14625dc37a10fd99302a5d8fb42f4364187eb0b0604db9b70823655d64c66637"
     },
     {
       "path": "services/dedupe/AREA.md",
@@ -434,7 +434,7 @@
         "MJ-REQ-017.F06",
         "MJ-REQ-017.F07"
       ],
-      "sha256": "9b28311c736c908f679b5810be847a710a479bab5b70b9af7d187e41a541ce6e"
+      "sha256": "2436049d6fdbe065cbbd238b501a13d55e41950c5560227dece6e06a901697e9"
     },
     {
       "path": "services/documents/AREA.md",

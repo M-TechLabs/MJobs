@@ -338,6 +338,35 @@ class RepeatedAggregatorTrigger57Tests(unittest.TestCase):
         self.assertIsNone(fired[0]["operation_id"])
         self.assertEqual(self._operations(), [])
 
+    def test_verified_cluster_expansion_is_bounded_by_hops_and_company_cap(self):
+        with self.store.engine.begin() as connection:
+            for index in range(10):
+                upsert(connection, m.companies, {
+                    "id": f"hop-{index}", "name": f"Hop {index}", "domain": "",
+                })
+        for index in range(9):
+            for company_id in (f"hop-{index}", f"hop-{index + 1}"):
+                record_company_alias(self.store, company_id, f"Bridge {index}", "BRAND",
+                                     "synthetic", ["synthetic"], verified=True)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(
+                rule.employer_cluster(connection, "hop-0"),
+                [f"hop-{index}" for index in range(rule.MAX_CLUSTER_HOPS + 1)],
+            )
+        with self.store.engine.begin() as connection:
+            for index in range(70):
+                upsert(connection, m.companies, {
+                    "id": f"cap-{index:03d}", "name": f"Cap {index}", "domain": "",
+                })
+        for index in range(70):
+            record_company_alias(self.store, f"cap-{index:03d}", "Shared Large Brand",
+                                 "BRAND", "synthetic", ["synthetic"], verified=True)
+        with self.store.engine.connect() as connection:
+            bounded = rule.employer_cluster(connection, "cap-000")
+        self.assertEqual(len(bounded), rule.MAX_CLUSTER_COMPANIES)
+        self.assertEqual(
+            bounded, sorted(f"cap-{index:03d}" for index in range(rule.MAX_CLUSTER_COMPANIES)))
+
 
 if __name__ == "__main__":
     unittest.main()

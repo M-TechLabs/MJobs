@@ -4,6 +4,7 @@ Synthetic fixtures and mocked transports only; no live network request occurs.
 """
 import copy
 import os
+import socket
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +19,7 @@ from services.company_discovery.domains import record_company_domain
 from services.company_discovery.public_client import PublicCompanyClient, PublicFetchError
 from services.company_discovery.source_failure import (
     authorize_source_broken_rediscovery,
+    queue_broken_source_rediscovery,
     validate_source_broken_dispatch,
 )
 from services.company_discovery.triggers import queue_company_discovery
@@ -26,6 +28,7 @@ from services.discovery.sources.collect import collect_source, configure_source
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.greenhouse import Greenhouse
 from tests.integration.test_spine import PROFILE
+from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
 
 
@@ -175,6 +178,7 @@ class FirstPartySourceFailure57Tests(unittest.TestCase):
             "verified_route_intent_id", "verified_route_intent_fingerprint",
         ):
             self.assertNotIn(forbidden, params)
+        self.assertEqual(self._collector()["last_failure_kind"], "STRUCTURAL")
         audits = self._audits("COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED")
         self.assertEqual(len(audits), 1)
         self.assertEqual(audits[0]["entity_id"], self.bound["id"])
@@ -326,13 +330,26 @@ class FirstPartySourceFailure57Tests(unittest.TestCase):
     def test_disabled_company_discovery_policy_refuses_queued_operation(self):
         self._fail("SOURCE_HTTP_404")
         operation = self._operations()[0]
-        profile = self.store.profile("fixture")
-        profile["preferences"]["company_discovery"] = {
-            "company_discovery_enabled": False,
-        }
-        self.store.save_profile(
-            profile, expected_version=profile["version"], require_expected_version=True,
-        )
+        version = operation["params"]["profile_version"]
+        self.assertEqual(self.store.profile("fixture")["version"], version)
+        # Disable the policy in the exact current version snapshot so the
+        # version check passes and the policy-enabled branch is exercised.
+        with self.store.engine.begin() as connection:
+            row = dict(connection.execute(select(m.profile_versions).where(
+                m.profile_versions.c.profile_id == "fixture",
+                m.profile_versions.c.version == version,
+            )).mappings().one())
+            contact = copy.deepcopy(row["contact"])
+            contact["preferences"]["company_discovery"] = {
+                "company_discovery_enabled": False,
+            }
+            connection.execute(update(m.profile_versions).where(
+                m.profile_versions.c.id == row["id"],
+            ).values(contact=contact))
+        current = self.store.profile("fixture")
+        self.assertEqual(current["version"], version)
+        self.assertFalse(
+            current["preferences"]["company_discovery"]["company_discovery_enabled"])
         with self.assertRaisesRegex(PublicFetchError, "DISCOVERY_AUTHORIZATION_CHANGED"):
             authorize_source_broken_rediscovery(self.store, operation)
         with patch.dict(os.environ, self.env), patch.object(
@@ -340,6 +357,154 @@ class FirstPartySourceFailure57Tests(unittest.TestCase):
                 side_effect=AssertionError("disabled policy attempted egress")):
             result = execute_operation(operation["id"])
         self.assertEqual(result["status"], "BLOCKED", result)
+
+    def _execute(self, operation_id):
+        with patch.dict(os.environ, self.env), patch.object(
+                PublicCompanyClient, "_request_once",
+                lambda client, url, deadline: self._page(client, url, deadline),
+        ), patch.object(
+                Greenhouse, "_get",
+                lambda adapter, suffix, params=None: self._board(adapter, suffix, params)):
+            return execute_operation(operation_id)
+
+    def test_structural_failure_rediscovery_executes_completes_and_restores_health(self):
+        self._fail("SOURCE_HTTP_404")
+        operation = self._operations()[0]
+        before = self._collector()
+        self.assertEqual(before["health_status"], "FAILED")
+        self.assertIsNotNone(before["backoff_until"])
+        self.assertEqual(before["consecutive_failures"], 1)
+        result = self._execute(operation["id"])
+        self.assertEqual(result["status"], "COMPLETED", result)
+        with self.store.engine.connect() as connection:
+            row = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation["id"])).mappings().one())
+        self.assertEqual(row["state"], "COMPLETED")
+        after = self._collector()
+        self.assertEqual(after["health_status"], "HEALTHY")
+        self.assertEqual(after["consecutive_failures"], 0)
+        self.assertIsNone(after["last_error"])
+        self.assertIsNone(after["last_failure_kind"])
+        self.assertIsNone(after["backoff_until"])
+        self.assertNotEqual(after["last_success"], before["last_success"])
+        self.assertEqual(len(self._operations()), 1)
+        # Replaying the terminal operation is refused without new work.
+        with patch.dict(os.environ, self.env), patch.object(
+                PublicCompanyClient, "_request_once",
+                side_effect=AssertionError("replay attempted egress")):
+            replay = execute_operation(operation["id"])
+        self.assertEqual(replay["status"], "ALREADY_CLAIMED_OR_CAPACITY")
+        self.assertEqual([item["id"] for item in self._operations()], [operation["id"]])
+        self.assertEqual(self._collector()["health_status"], "HEALTHY")
+        # A later failure is a new episode and queues exactly one new operation.
+        self._fail("SOURCE_HTTP_404")
+        later = self._operations()
+        self.assertEqual(len(later), 2)
+        self.assertNotEqual(later[0]["id"], later[1]["id"])
+
+    def test_retryable_failure_rediscovery_executes_to_completion(self):
+        self._fail("SOURCE_HTTP_503", times=3)
+        operation = self._operations()[0]
+        self.assertEqual(
+            operation["params"]["source_broken_failure_kind"], "RETRYABLE")
+        before = self._collector()
+        self.assertEqual(before["backoff_until"] is not None, True)
+        result = self._execute(operation["id"])
+        self.assertEqual(result["status"], "COMPLETED", result)
+        after = self._collector()
+        self.assertEqual(after["health_status"], "HEALTHY")
+        self.assertEqual(after["consecutive_failures"], 0)
+        self.assertIsNone(after["last_error"])
+        self.assertIsNone(after["last_failure_kind"])
+        self.assertIsNone(after["backoff_until"])
+
+    def test_failed_rediscovery_authorization_does_not_poison_collector_health(self):
+        self._fail("SOURCE_HTTP_404")
+        operation = self._operations()[0]
+        before = self._collector()
+
+        def revoke_during_fetch(adapter, suffix, params=None):
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.company_domains).values(verified=False))
+            return self._board(adapter, suffix, params)
+
+        try:
+            with patch.dict(os.environ, self.env), patch.object(
+                    PublicCompanyClient, "_request_once",
+                    lambda client, url, deadline: self._page(client, url, deadline),
+            ), patch.object(Greenhouse, "_get", revoke_during_fetch):
+                result = execute_operation(operation["id"])
+            self.assertNotEqual(result["status"], "COMPLETED", result)
+            after = self._collector()
+            for key in ("health_status", "consecutive_failures", "last_error",
+                        "last_failure_kind", "backoff_until"):
+                self.assertEqual(after[key], before[key], key)
+        finally:
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.company_domains).values(verified=True))
+
+    def test_unverified_domain_refuses_without_network_and_queue_honors_strategy(self):
+        self._fail("SOURCE_HTTP_404")
+        operation = self._operations()[0]
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_domains).values(verified=False))
+        try:
+            with patch.object(PublicCompanyClient, "_request_once",
+                              side_effect=AssertionError("unexpected egress")), \
+                    patch.object(socket, "create_connection",
+                                 side_effect=AssertionError("unexpected socket")):
+                with self.assertRaisesRegex(
+                        PublicFetchError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+                    authorize_source_broken_rediscovery(self.store, operation)
+                self.assertIsNone(queue_broken_source_rediscovery(
+                    self.store, self.collector["id"], "fixture", "STRUCTURAL"))
+        finally:
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.company_domains).values(verified=True))
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.params["trigger_reason"].as_string() == REASON,
+            ).values(state="CANCELLED", cancel_requested=True))
+            connection.execute(update(m.job_sources).where(
+                m.job_sources.c.id == self.collector["id"],
+            ).values(
+                strategy="FEED", health_status="FAILED", consecutive_failures=1,
+                last_error=None, last_failure_kind="STRUCTURAL",
+            ))
+        self.assertIsNone(queue_broken_source_rediscovery(
+            self.store, self.collector["id"], "fixture", "STRUCTURAL"))
+        self.assertEqual(len(self._operations()), 1)  # only the cancelled prior op
+
+    def test_active_other_trigger_operation_blocks_duplicate_broken_source_queue(self):
+        enqueue_operation(self.store, "COMPANY_DISCOVER", "canonical-employer", {
+            "candidate": self.candidate,
+            "fetch_mode": "PUBLIC_HTTPS",
+            "trigger_reason": "USER_SAVED_COMPANY",
+            "profile_id": "fixture",
+        })
+        self._fail("SOURCE_HTTP_404")
+        self.assertEqual(self._operations(), [])
+        audits = self._audits("COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED")
+        self.assertEqual(audits, [])
+
+    def test_trigger_persistence_failure_preserves_original_collection_error(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.job_sources).where(
+                m.job_sources.c.id == self.collector["id"],
+            ).values(last_attempt="2000-01-01T00:00:00+00:00", backoff_until=None))
+        with patch(
+                "services.company_discovery.source_failure.queue_broken_source_rediscovery",
+                side_effect=RuntimeError("private trigger text"),
+        ), patch.object(Greenhouse, "_get", side_effect=SourceError("SOURCE_HTTP_404")):
+            with self.assertRaises(Exception) as raised:
+                collect_source(self.store, self.collector["id"], "fixture")
+        self.assertNotIn("private trigger text", repr(raised.exception))
+        self.assertIn("SOURCE_COLLECTION_FAILED", str(raised.exception))
+        collector = self._collector()
+        self.assertEqual(collector["health_status"], "FAILED")
+        self.assertEqual(collector["consecutive_failures"], 1)
+        self.assertEqual(collector["last_failure_kind"], "STRUCTURAL")
+        self.assertEqual(self._operations(), [])
 
 
 if __name__ == "__main__":
