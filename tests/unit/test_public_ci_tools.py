@@ -490,9 +490,8 @@ class PublicCITests(unittest.TestCase):
         (folder / 'ci.yml').write_text(
             "jobs:\n  changes:\n    outputs:\n      heavy: true\n"
             "  python:\n    needs: changes\n"
-            "    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || "
-            "((github.event_name == 'pull_request' && github.event.pull_request.draft == false || "
-            "github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')\n"
+            "    if: github.event_name != 'pull_request' || "
+            "(github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')\n"
             "    steps:\n" + ''.join(steps), encoding='utf-8'
         )
 
@@ -573,7 +572,8 @@ class PublicCITests(unittest.TestCase):
         folder.mkdir(parents=True)
         guard = ('github.event.pull_request.head.repo.full_name == github.repository && '
                  'github.event.pull_request.head.repo.fork == false && '
-                 "github.event.pull_request.user.type != 'Bot'")
+                 "github.event.pull_request.user.type != 'Bot' && "
+                 "contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))")
         template = (
             'on: pull_request\npermissions: {{contents: read}}\n'
             'jobs:\n  review:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n'
