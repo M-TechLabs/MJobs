@@ -79,3 +79,72 @@ class RecruiteeControlledFillConfirmation225Tests(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "^RECRUITEE_OWNED_FIXTURE_REQUIRED$"):
             adapter.detect_mock_fixture_confirmation(PublicPage())
+
+    def test_stale_reviewed_form_is_rejected_before_any_value_is_filled(self):
+        adapter = RecruiteeApplicationAdapter()
+        form = '''<!doctype html><html><body><form>
+          <input id="full_name" name="full_name" aria-label="Full name" required>
+          <input id="email" name="email" aria-label="Email" type="email" required>
+        </form></body></html>'''
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+
+                def serve_fixture(route):
+                    if route.request.url != "http://127.0.0.1:8766/ats/native/recruitee/stale":
+                        raise AssertionError("fixture attempted a non-owned browser request")
+                    route.fulfill(status=200, content_type="text/html", body=form)
+
+                page.route("**/*", serve_fixture)
+                page.goto("http://127.0.0.1:8766/ats/native/recruitee/stale")
+                analysis = adapter.analyze_page(page)
+                self.assertFalse(adapter.requires_human_review(analysis))
+
+                # A changed form invalidates the review snapshot before filling.
+                page.locator("#email").evaluate(
+                    "element => element.setAttribute('aria-label', 'Custom question')",
+                )
+                with self.assertRaisesRegex(
+                        ValueError, "^RECRUITEE_FORM_REQUIRES_HUMAN_REVIEW$"):
+                    adapter.fill_mock_fixture_fields(page, analysis, {
+                        "full_name": "Synthetic Applicant",
+                        "email": "synthetic@example.invalid",
+                    })
+                self.assertEqual(page.locator("#full_name").input_value(), "")
+                self.assertEqual(page.locator("#email").input_value(), "")
+            finally:
+                browser.close()
+
+    def test_fixture_confirmation_is_unknown_when_marker_is_missing_or_invalid(self):
+        adapter = RecruiteeApplicationAdapter()
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                fixture = "http://127.0.0.1:8766/ats/native/recruitee/receipt"
+                body = {"html": "<!doctype html><html><body><p>Still processing.</p></body></html>"}
+
+                def serve_fixture(route):
+                    if route.request.url != fixture:
+                        raise AssertionError("fixture attempted a non-owned browser request")
+                    route.fulfill(status=200, content_type="text/html", body=body["html"])
+
+                page.route("**/*", serve_fixture)
+                page.goto(fixture)
+                self.assertEqual(adapter.detect_mock_fixture_confirmation(page), {
+                    "status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_UNAVAILABLE",
+                })
+
+                body["html"] = '''<!doctype html><html><body>
+                  <p data-recruitee-fixture-confirmation="true"
+                     data-confirmation-reference="https://public.example/receipt">Received</p>
+                </body></html>'''
+                page.reload()
+                self.assertEqual(adapter.detect_mock_fixture_confirmation(page), {
+                    "status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_INVALID",
+                })
+            finally:
+                browser.close()
