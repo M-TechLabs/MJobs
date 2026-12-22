@@ -194,12 +194,15 @@ class CompanyIntelligenceWorkspaceConnectedTests(unittest.TestCase):
                                 page.wait_for_timeout(150)
                                 panel.screenshot(path=str(out / "workspace-panel-desktop-dark.png"))
                                 page.evaluate("document.documentElement.dataset.theme = 'light'")
-                                page.set_viewport_size({"width": 390, "height": 844})
-                                page.wait_for_timeout(150)
+
+                            page.set_viewport_size({"width": 390, "height": 844})
+                            page.wait_for_timeout(150)
+                            overflow = page.evaluate(
+                                "document.documentElement.scrollWidth > window.innerWidth + 1")
+                            self.assertFalse(overflow, "Horizontal overflow on mobile viewport")
+
+                            if screenshot_dir:
                                 panel.scroll_into_view_if_needed()
-                                overflow = page.evaluate(
-                                    "document.documentElement.scrollWidth > window.innerWidth + 1")
-                                self.assertFalse(overflow, "Horizontal overflow on mobile viewport")
                                 panel.screenshot(path=str(out / "workspace-panel-mobile-light.png"))
                         finally:
                             browser.close()
