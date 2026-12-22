@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "task_id": "MJ-REF-051",
+  "objective": "Issue 462: evidence-bound resume compatibility profiles and scoring",
+  "owner": "claude-sonnet-5-6",
+  "branch": "MulattoTech/finish-462-luna",
+  "head_sha": "cf1a0866569b98f278f7dd775305e808ebb28f0e",
+  "routing_state": "PARTIALLY_BLOCKED",
+  "next_action": "Independent audit of cf1a08665, then push and draft PR (Refs #462) when the coordinator permits",
+  "created_at": "2026-12-22T21:07:34.531660+00:00",
+  "requirements": [],
+  "tests": [
+    {
+      "command": "pytest ATS and resume extraction: 60 passed",
+      "result": "PASS"
+    },
+    {
+      "command": "vitest ATS and documents screen: 12 passed; web typecheck, lint, build",
+      "result": "PASS"
+    },
+    {
+      "command": "PG/Redis, browser, Compose, hosted CI",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "Provider-specific rules need verified vendor evidence and an employer/tenant applicability resolver (MJ-REQ-112 PARTIAL)"
+  ]
+}
