@@ -888,7 +888,7 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
                     m.audit.c.entity_id == profile_id,
                     m.audit.c.action.in_(("COMPANY_DISCOVERED", "COMPANY_SOURCE_ENROLLED")),
                     m.audit.c.payload["company_id"].as_string().in_(company_ids),
-                )).scalars())
+                ).distinct()).scalars())
         domains = {}
         for domain in c.execute(select(m.company_domains).where(
                 m.company_domains.c.company_id.in_(company_ids), m.company_domains.c.verified.is_(True))
