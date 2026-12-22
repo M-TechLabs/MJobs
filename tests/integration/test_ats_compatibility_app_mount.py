@@ -13,7 +13,10 @@ from sqlalchemy import create_engine, inspect
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store
-from services.documents.ats_compatibility_registry import register_ats_compatibility_profile
+from services.documents.ats_compatibility_registry import (
+    BUILTIN_PROFILE_ID,
+    register_ats_compatibility_profile,
+)
 from services.documents.uploads import save_resume
 from tests.integration.test_ats_resume_compatibility_462_api import (
     SYNTHETIC_RESUME,
@@ -90,6 +93,19 @@ class AtsCompatibilityAppMountTests(unittest.TestCase):
             hashlib.sha256(upload_path.read_bytes()).hexdigest(),
             self.resume["sha256"],
         )
+
+        builtin = self.client.get(
+            "/profiles/fixture/ats-resume-compatibility/evaluation",
+            params={
+                "revision_id": self.resume["revision_id"],
+                "ats_profile_id": BUILTIN_PROFILE_ID,
+                "as_of": "2026-12-23",
+            },
+        )
+        self.assertEqual(builtin.status_code, 200, builtin.text)
+        self.assertEqual(builtin.json()["score"], 100)
+        self.assertIsNone(builtin.json()["provider"])
+        self.assertEqual(self.store.workspace_status(), before)
 
         missing = self.client.get(
             "/profiles/fixture/ats-resume-compatibility/evaluation",

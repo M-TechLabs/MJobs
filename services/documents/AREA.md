@@ -192,14 +192,20 @@ read-only profile-scoped GET routes under
 `/profiles/{profile_id}/ats-resume-compatibility/` for registered profile
 readback and selected-document evaluation, plus a Documents-screen panel. Profiles
 are application-owned configuration registered through
-`services.documents.ats_compatibility_registry.register_ats_compatibility_profile`;
+`services.documents.ats_compatibility_registry.register_ats_compatibility_profile`.
+One built-in generic profile (`mjobs-builtin-local-parser-1`) is served from code,
+not stored: it describes only MJobs's own local parser, its ID and version are
+reserved, and it is the generic fallback when no generic profile is registered;
 the pure evaluator remains fail-closed UNKNOWN for stale, not-yet-effective,
 malformed, mismatched-evidence or unsupported-provider selections. Responses show
 local format/parser signals with evidence references, applicability, confidence,
 limitations and the unchanged original document SHA-256; they never produce a
 numeric employer hiring score and never mutate resume bytes or career facts. The
-prerequisite MJ-REQ-112 remains PARTIAL, no vendor-specific rules are asserted,
-and canonical profile registration/seeding remains an explicit application step.
+optional numeric value is the share of generic local format/parse signals
+observed; it is withheld when an applicable signal is UNKNOWN, and a parser
+resource-limit refusal counts as NOT_OBSERVED. The prerequisite MJ-REQ-112
+remains PARTIAL, no vendor-specific rules are asserted, and there is no
+registration route or UI for additional profiles.
 Tests: unit.test_ats_resume_compatibility_462,
 integration.test_ats_resume_compatibility_462_api,
 integration.test_ats_compatibility_app_mount, and

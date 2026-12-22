@@ -415,8 +415,10 @@ export function AtsResumeCompatibility(props: {
           && evaluation.input_sha256_after === evaluation.document_sha256
           ? 'Original document hash unchanged after read-only evaluation.'
           : 'Original document hash changed; do not trust this result.'}</p>
-        <p className="muted">This is a local format and parse compatibility score, not an
+        <p className="muted">These are local format and parse observations, not an
           employer hiring score. Evaluation does not modify your resume document.</p>
+        {evaluation.score === null
+          && <p>No compatibility score is reported for this result.</p>}
         {evaluation.score !== null && evaluation.scoring_explanation && <section
           aria-label="Local compatibility score">
           <h4>Local format and parse compatibility: {evaluation.score}%</h4>

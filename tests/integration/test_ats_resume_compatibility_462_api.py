@@ -1,8 +1,10 @@
 """Durable registry, read-only API and negative controls for MJ-REF-051."""
 import hashlib
+from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -16,9 +18,13 @@ from packages.persistence.ats_compatibility import (
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.documents.ats_compatibility_registry import (
+    BUILTIN_PROFILE_ID,
+    BUILTIN_PROFILE_VERSION,
+    AtsCompatibilityRegistry,
     AtsCompatibilityRegistryError,
     register_ats_compatibility_profile,
 )
+from services.documents.ats_resume_compatibility import _FORMATS, MAX_DOCUMENT_BYTES
 from services.documents.uploads import read_resume, save_resume
 from tests.integration.test_spine import PROFILE
 
@@ -96,6 +102,147 @@ def compatibility_profile(
         "rules": rules,
     }
     return profile, evidence_content
+
+
+def synthetic_docx(text):
+    stream = BytesIO()
+    with ZipFile(stream, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            f"<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>",
+        )
+    return stream.getvalue()
+
+
+def synthetic_pdf(text):
+    content = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode("ascii")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
+    ]
+    data = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(data))
+        data += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    xref = len(data)
+    data += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    data += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    data += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objects) + 1, xref)
+    return bytes(data)
+
+
+class AtsCompatibilityBuiltInProfileTests(unittest.TestCase):
+    """A workspace where nothing was registered, as in a real installation."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix="mjobs-ats-builtin-")
+        self.root = Path(self.directory.name)
+        self.store = Store(f"sqlite:///{(self.root / 'builtin.sqlite').as_posix()}")
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        self.store.save_profile(PROFILE)
+        app = FastAPI()
+        app.include_router(create_ats_resume_compatibility_router(self.store, self.root))
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        self.client.close()
+        self.store.engine.dispose()
+        self.directory.cleanup()
+
+    def get(self, route, **params):
+        response = self.client.get(
+            f"/profiles/fixture/ats-resume-compatibility/{route}", params=params)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_builtin_profile_is_listed_with_evidence_without_writing_rows(self):
+        before = self.store.workspace_status()
+        listed = self.get("profiles", as_of="2026-12-23")["profiles"]
+        self.assertEqual([item["ats_profile_id"] for item in listed], [BUILTIN_PROFILE_ID])
+        profile = listed[0]
+        self.assertIsNone(profile["provider"])
+        self.assertEqual(profile["applicability"], "GENERIC_LOCAL_ONLY")
+        self.assertEqual(profile["version"], BUILTIN_PROFILE_VERSION)
+        self.assertEqual(profile["validity"], "EFFECTIVE")
+        self.assertEqual({rule["scope"] for rule in profile["rules"]}, {"GENERIC"})
+        resolved = AtsCompatibilityRegistry(self.store).resolve_profile(BUILTIN_PROFILE_ID)
+        contract = resolved["evidence_content"]["mjobs-local-parser-contract"]
+        self.assertEqual(profile["evidence"][0]["sha256"], hashlib.sha256(contract).hexdigest())
+        # The contract text must stay true of the parser it describes.
+        self.assertEqual(_FORMATS, {"pdf", "docx", "txt"})
+        self.assertEqual(MAX_DOCUMENT_BYTES, 10 * 1024 * 1024)
+        self.assertIn(b"PDF, DOCX and UTF-8 TXT files of at most 10 MiB", contract)
+        self.assertIn(b"not evidence about how any applicant tracking system", contract)
+        self.assertEqual(self.store.workspace_status(), before)
+
+    def test_synthetic_documents_are_scored_and_left_unchanged(self):
+        cases = (
+            ("resume.txt", "text/plain", b"Synthetic resume text\n", 100),
+            ("resume.pdf", "application/pdf", synthetic_pdf("Synthetic resume text"), 100),
+            ("resume.docx",
+             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+             synthetic_docx("Synthetic resume text"), 100),
+            ("blank.pdf", "application/pdf", synthetic_pdf(""), 50),
+        )
+        for filename, media_type, content, score in cases:
+            with self.subTest(filename=filename):
+                stored = save_resume(
+                    self.store, self.root, "fixture", filename, media_type, content)
+                result = self.get(
+                    "evaluation", resume_id=stored["id"],
+                    ats_profile_id=BUILTIN_PROFILE_ID, as_of="2026-12-23")
+                self.assertEqual(result["score"], score, result["signals"])
+                self.assertIsNone(result["provider"])
+                self.assertEqual(result["document_sha256"], hashlib.sha256(content).hexdigest())
+                self.assertTrue(result["document_unchanged"])
+                _, after = read_resume(self.store, self.root, "fixture", stored["id"])
+                self.assertEqual(after, content)
+
+    def test_builtin_profile_before_its_effective_date_reports_no_score(self):
+        stored = save_resume(
+            self.store, self.root, "fixture", "resume.txt", "text/plain", SYNTHETIC_RESUME)
+        result = self.get(
+            "evaluation", resume_id=stored["id"], ats_provider="greenhouse",
+            as_of="2026-12-21")
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["reason"], "PROFILE_NOT_YET_EFFECTIVE")
+        self.assertEqual(result["signals"], [])
+        self.assertIsNone(result["score"])
+
+    def test_builtin_identity_cannot_be_registered_over(self):
+        profile, content = compatibility_profile(version=BUILTIN_PROFILE_VERSION)
+        with self.assertRaises(AtsCompatibilityRegistryError) as version_taken:
+            register_ats_compatibility_profile(
+                self.store, profile_id="shadow", profile=profile, evidence_content=content)
+        profile, content = compatibility_profile()
+        with self.assertRaises(AtsCompatibilityRegistryError) as id_taken:
+            register_ats_compatibility_profile(
+                self.store, profile_id=BUILTIN_PROFILE_ID, profile=profile,
+                evidence_content=content)
+        self.assertEqual(version_taken.exception.status_code, 409)
+        self.assertEqual(id_taken.exception.status_code, 409)
+        self.assertEqual(self.store.count("ats_compatibility_profiles"), 0)
+
+    def test_versions_with_equal_effective_date_are_ordered_numerically(self):
+        for version in ("1.10.0", "1.9.0"):
+            profile, content = compatibility_profile(provider="ashby", version=version)
+            register_ats_compatibility_profile(
+                self.store, profile_id=f"ashby-{version}", profile=profile,
+                evidence_content=content)
+        stored = save_resume(
+            self.store, self.root, "fixture", "resume.txt", "text/plain", SYNTHETIC_RESUME)
+        result = self.get(
+            "evaluation", resume_id=stored["id"], ats_provider="ashby", as_of="2026-12-23")
+        self.assertEqual(result["profile"]["version"], "1.10.0")
 
 
 class AtsCompatibilityApiTests(unittest.TestCase):
@@ -193,7 +340,8 @@ class AtsCompatibilityApiTests(unittest.TestCase):
         self.assertEqual(body["owner_profile_id"], "fixture")
         self.assertEqual(body["as_of"], "2026-12-18")
         ids = [item["ats_profile_id"] for item in body["profiles"]]
-        self.assertEqual(ids, ["generic-v1", "ashby-v1", "ashby-v2", "greenhouse-v1"])
+        self.assertEqual(
+            ids, ["generic-v1", "ashby-v1", "ashby-v2", "greenhouse-v1", BUILTIN_PROFILE_ID])
         ashby_v2 = next(item for item in body["profiles"] if item["ats_profile_id"] == "ashby-v2")
         self.assertEqual(ashby_v2["validity"], "EFFECTIVE")
         self.assertEqual(ashby_v2["version"], "1.1.0")
@@ -284,7 +432,7 @@ class AtsCompatibilityApiTests(unittest.TestCase):
         self.assertEqual(result["document_sha256"], self.empty_resume["sha256"])
         self.assertEqual(result["input_sha256_after"], self.empty_resume["sha256"])
 
-    def test_provider_fallback_generic_and_no_profile_remaining_unknown(self):
+    def test_provider_fallback_prefers_registered_generic_then_builtin(self):
         fallback = self.evaluate(
             resume_id=self.txt_resume["id"], ats_provider="lever", as_of="2026-12-18"
         )
@@ -297,19 +445,21 @@ class AtsCompatibilityApiTests(unittest.TestCase):
         self.assertEqual([item["scope"] for item in body["signals"]],
                          ["GENERIC", "GENERIC"])
 
-        # With no provider-scoped or generic profile registered, provider remains UNKNOWN.
+        # With no generic profile registered, only the built-in local parser profile
+        # applies. The requested provider stays UNKNOWN.
         with self.store.engine.begin() as connection:
             connection.execute(ats_compatibility_profiles.delete().where(
                 ats_compatibility_profiles.c.id == "generic-v1"))
-        missing = self.evaluate(
-            resume_id=self.txt_resume["id"], ats_provider="lever", as_of="2026-12-18"
+        builtin = self.evaluate(
+            resume_id=self.txt_resume["id"], ats_provider="lever", as_of="2026-12-23"
         )
-        self.assertEqual(missing.status_code, 200, missing.text)
-        self.assertEqual(missing.json()["status"], "UNKNOWN")
-        self.assertEqual(missing.json()["reason"], "NO_REGISTERED_COMPATIBILITY_PROFILE")
-        self.assertIsNone(missing.json()["provider"])
-        self.assertIsNone(missing.json()["score"])
-        self.assertEqual(missing.json()["document_sha256"], self.txt_resume["sha256"])
+        self.assertEqual(builtin.status_code, 200, builtin.text)
+        self.assertEqual(builtin.json()["ats_profile_id"], BUILTIN_PROFILE_ID)
+        self.assertEqual(builtin.json()["profile_scope"], "GENERIC_FALLBACK")
+        self.assertIsNone(builtin.json()["provider"])
+        self.assertIn("No provider-scoped compatibility profile",
+                      builtin.json()["limitations"][-1])
+        self.assertEqual(builtin.json()["document_sha256"], self.txt_resume["sha256"])
 
     def test_unknown_provider_and_missing_explicit_profile_are_unknown(self):
         unknown = self.evaluate(

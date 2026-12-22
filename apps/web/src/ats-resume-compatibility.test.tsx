@@ -243,6 +243,9 @@ describe('ATS resume compatibility panel', () => {
         requested_ats_provider: 'imaginary_ats',
         profile_scope: 'UNKNOWN_PROVIDER',
         limitations: ['The selected ATS provider is not in the supported provider catalog.'],
+        score: null,
+        score_kind: null,
+        scoring_explanation: null,
       });
     });
     await renderConnected();
@@ -257,6 +260,8 @@ describe('ATS resume compatibility panel', () => {
       'No evaluable compatibility signals are available; the result remains UNKNOWN.',
     );
     expect(container.querySelectorAll('[data-signal-id]').length).toBe(0);
+    expect(container.textContent).toContain('No compatibility score is reported for this result.');
+    expect(container.textContent).not.toContain('Local format and parse compatibility:');
   });
 
   it('rejects a mismatched document hash readback and shows no result', async () => {

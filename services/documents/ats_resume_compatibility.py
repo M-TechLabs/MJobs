@@ -184,12 +184,17 @@ def evaluate_ats_resume_compatibility(
     # this package. A caller-supplied detector object cannot fill that gap.
     provider_verified = False
     # These raw caller hints are intentionally not consumed as verified records.
+    parser_refused = False
     try:
         if type(document_format) is str and len(document_format) <= 8 and document_format.casefold() in _FORMATS:
             from services.career_profile.extraction import extract_resume_text
             parser_result = extract_resume_text(document_bytes, document_format.casefold())
         else:
             parser_result = {"status": "UNKNOWN"}
+    except ValueError:
+        # The parser raises this for its size, page and archive limits. That is
+        # a local refusal to read these bytes, not a missing observation.
+        parser_result, parser_refused = {"status": "UNKNOWN"}, True
     except Exception:
         parser_result = {"status": "UNKNOWN"}
 
@@ -206,7 +211,9 @@ def evaluate_ats_resume_compatibility(
             else:
                 reason = "DOCUMENT_FORMAT_MISSING"
         elif rule["evaluator"] == "LOCAL_PARSER_TEXT_AVAILABLE":
-            if parser_result.get("status") == "READY_FOR_REVIEW":
+            if parser_refused:
+                status, reason = "NOT_OBSERVED", "LOCAL_TEXT_EXTRACTION_LIMIT_EXCEEDED"
+            elif parser_result.get("status") == "READY_FOR_REVIEW":
                 status, reason = "OBSERVED", "LOCAL_TEXT_EXTRACTION_REPORTED_READY"
             elif parser_result.get("status") in {"UNREADABLE", "NEEDS_OCR"}:
                 status, reason = "NOT_OBSERVED", "LOCAL_TEXT_EXTRACTION_NOT_READY"
@@ -238,6 +245,11 @@ def evaluate_ats_resume_compatibility(
         and signal["status"] in {"OBSERVED", "NOT_OBSERVED"}
         and signal["confidence"] > 0
     ]
+    # An applicable rule that could not be observed makes the share unrepresentative:
+    # a format match alone must not read as a fully compatible parse.
+    if any(signal["applicability"] == "APPLICABLE" and signal["status"] == "UNKNOWN"
+           and signal["confidence"] > 0 for signal in signals):
+        scored_signals = []
     total_weight = sum(signal["confidence"] for signal in scored_signals)
     score = (
         round(100 * sum(

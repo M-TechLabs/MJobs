@@ -2,6 +2,7 @@
 from copy import deepcopy
 import hashlib
 import unittest
+from unittest.mock import patch
 
 from services.documents.ats_resume_compatibility import (
     MAX_DOCUMENT_BYTES,
@@ -171,6 +172,22 @@ class AtsResumeCompatibility462Tests(unittest.TestCase):
         self.assertEqual(oversized_doc["reason"], "DOCUMENT_SIZE_OUT_OF_BOUNDS")
         self.assertEqual(oversized_rules["reason"], "PROFILE_EVIDENCE_MISMATCH_OR_INVALID")
         self.assertEqual(oversized_source["reason"], "TRUSTED_PROFILE_RECORD_INVALID")
+
+    def test_parser_limit_refusal_is_not_observed_rather_than_ignored(self):
+        result = self.evaluate(b"x" * 300_001)
+        self.assertEqual(result["signals"][1]["status"], "NOT_OBSERVED")
+        self.assertEqual(result["signals"][1]["reason"], "LOCAL_TEXT_EXTRACTION_LIMIT_EXCEEDED")
+        self.assertEqual(result["score"], 50)
+
+    def test_unobservable_parser_withholds_score_instead_of_scoring_format_alone(self):
+        with patch("services.career_profile.extraction.extract_resume_text",
+                   side_effect=RuntimeError("synthetic parser outage")):
+            result = self.evaluate()
+        self.assertEqual(result["status"], "AVAILABLE")
+        self.assertEqual([item["status"] for item in result["signals"]], ["OBSERVED", "UNKNOWN"])
+        self.assertIsNone(result["score"])
+        self.assertIsNone(result["score_kind"])
+        self.assertIsNone(result["scoring_explanation"])
 
     def test_profile_records_are_not_mutated(self):
         selected = profile()
