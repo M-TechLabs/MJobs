@@ -21,6 +21,30 @@ rejected schema exposure, and existing deterministic refusal boundaries.
 
 ## Exact source and validation
 
+### Local base refresh at 2026-12-22 20:55 UTC
+
+Merged main `76d927eb3d792ecc97b15ebdc501daddd99067ba` into local
+`31e6a10d8a07a747099efccb9da096873ad94489` without conflicts, producing
+`2ba02c915234b839e47c1f3d49d053aff7db393f`. Incoming changes affect only
+`tests/integration/test_source_http_socket_budget.py` and
+`tests/unit/test_sqlite_shared_budget_admission.py`. Guard code, all services
+and the previously tested guard/broader/policy selectors are unchanged.
+
+The five-file command below plus `tests/unit/test_sensitive_answer_policy.py`
+was executed together on the identical precommit merged tree: **56 passed,
+97 subtests passed in 9.43s**. Earlier separate counts 48/77 and 8/20 remain
+historical records; the broader 128/114 suite was not rerun in this light-only
+refresh. Its unchanged source evidence remains recorded below. No heavy
+local gates, incoming unrelated test suites or hosted checks were run.
+
+Planning regeneration produced no content changes: dashboard CURRENT,
+catalogue and progress PASS, original 283/50/33 and reference 38/11/10.
+Merge provenance and diff checks PASS. This subsequent evidence, queue and
+handoff update is documentation-only. Publication remains held; fresh
+exact-head hosted CI and independent DeepSeek audit are required after push.
+
+### Earlier full scoped revalidation
+
 Revalidated on Windows on 2026-12-22 at approximately 20:24-20:27 UTC.
 The tested merged source is `f5490df7621f45d1695748d7889a85510a11e813`,
 combining PR head `26c91140c2e6d644def244035c4b1752b65bffe9` with verified
