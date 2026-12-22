@@ -32,12 +32,12 @@ LOCAL_RUNNER_WORKFLOW_HASHES = {
 
 
 
-# TEMPORARY FASTLANE: remove this exception and both marked routes when B1 is live.
+# TEMPORARY FASTLANE: remove this exception and the marked web route when B1 is live.
 TEMPORARY_FASTLANE_JOBS = frozenset({
-    ('integration.yml', 'shard'), ('connected-acceptance.yml', 'full-stack'),
+    ('ci.yml', 'web'),
 })
 TEMPORARY_FASTLANE_MARKER = '# temporary-fastlane: remove routing and policy exception when B1 is live.'
-TEMPORARY_FASTLANE_RUNS_ON = '${{ fromJSON(((github.repository == \'M-TechLabs/MJobs\' && (github.event_name == \'merge_group\' || (github.event_name == \'push\' && github.ref == \'refs/heads/main\') || (github.event_name == \'pull_request\' && github.event.pull_request.head.repo.full_name == github.repository))) && \'["self-hosted","mjobs-fastlane"]\' || \'["ubuntu-24.04"]\')) }}'
+TEMPORARY_FASTLANE_RUNS_ON = '${{ fromJSON(((github.repository == \'M-TechLabs/MJobs\' && (github.event_name == \'workflow_dispatch\' || (github.event_name == \'push\' && github.ref == \'refs/heads/main\') || (github.event_name == \'pull_request\' && github.event.pull_request.head.repo.full_name == github.repository))) && \'["self-hosted","mjobs-fastlane"]\' || \'["ubuntu-24.04"]\')) }}'
 
 
 def _temporary_fastlane_route(file_name: str, job_name: str, runner: object, source: str) -> bool:
@@ -46,7 +46,8 @@ def _temporary_fastlane_route(file_name: str, job_name: str, runner: object, sou
     # Bind the removal marker to this job and its exact route, not a comment elsewhere.
     job_block = re.search(r'^  ' + re.escape(job_name) + r':\n(?:(?:    .*|)\n)*', source, re.MULTILINE)
     marked_route = f'    {TEMPORARY_FASTLANE_MARKER}\n    runs-on: {runner}\n'
-    return job_block is not None and marked_route in job_block.group()
+    return (source.count(TEMPORARY_FASTLANE_MARKER) == 1
+            and job_block is not None and marked_route in job_block.group())
 
 
 def check_markdown(root: Path, paths: list[str]) -> list[str]:

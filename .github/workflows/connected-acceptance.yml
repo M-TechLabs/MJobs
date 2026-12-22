@@ -36,8 +36,7 @@ jobs:
     name: Disposable Compose / mock end-to-end (run)
     needs: changes
     if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
-    # temporary-fastlane: remove routing and policy exception when B1 is live.
-    runs-on: ${{ fromJSON(((github.repository == 'M-TechLabs/MJobs' && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && '["self-hosted","mjobs-fastlane"]' || '["ubuntu-24.04"]')) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       MJOBS_OPERATION_MODE: FIXTURE

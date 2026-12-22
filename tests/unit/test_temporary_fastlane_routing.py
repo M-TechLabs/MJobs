@@ -1,4 +1,4 @@
-"""Temporary routing is exact, marked, and confined to the two heavy jobs."""
+"""Temporary routing is exact, marked, and confined to the web job."""
 import json
 from pathlib import Path
 
@@ -8,7 +8,7 @@ import yaml
 from tools.ci import check_repository as policy
 
 ROOT = Path(__file__).resolve().parents[2]
-ROUTES = (("integration.yml", "shard"), ("connected-acceptance.yml", "full-stack"))
+ROUTES = (("ci.yml", "web"),)
 
 
 def _workflow(name):
@@ -33,7 +33,7 @@ def test_actual_expression_routes_only_authorized_contexts(filename, job, reposi
     actual = eval(body.replace("&&", " and ").replace("||", " or "),
                   {"__builtins__": {}, "fromJSON": json.loads})
     trusted = repository == "M-TechLabs/MJobs" and (
-        event == "merge_group" or (event == "push" and ref == "refs/heads/main")
+        event == "workflow_dispatch" or (event == "push" and ref == "refs/heads/main")
         or (event == "pull_request" and head_repo == repository))
     assert actual == (["self-hosted", "mjobs-fastlane"] if trusted else ["ubuntu-24.04"])
 
@@ -41,13 +41,22 @@ def test_actual_expression_routes_only_authorized_contexts(filename, job, reposi
 @pytest.mark.parametrize("filename,job", ROUTES)
 @pytest.mark.parametrize("mutation", ["other-job", "other-file", "literal", "no-guard", "wrong-label",
                                      "other-event", "other-ref", "missing-marker", "moved-marker",
-                                     "retired-exception"])
+                                     "retired-exception", "merge-group", "duplicate-marker",
+                                     "old-integration", "old-connected"])
 def test_policy_rejects_broadened_or_unmarked_routes(tmp_path, monkeypatch, filename, job, mutation):
     source = (ROOT / ".github/workflows" / filename).read_text("utf-8")
     if mutation == "other-job":
         source = source.replace(f"  {job}:\n", "  unrelated:\n")
     elif mutation == "other-file":
         filename = "unrelated.yml"
+    elif mutation in {"old-integration", "old-connected"}:
+        filename, old_job = (("integration.yml", "shard") if mutation == "old-integration"
+                             else ("connected-acceptance.yml", "full-stack"))
+        source = source.replace(f"  {job}:\n", f"  {old_job}:\n")
+    elif mutation == "merge-group":
+        source = source.replace("github.event_name == 'workflow_dispatch'", "github.event_name == 'merge_group'")
+    elif mutation == "duplicate-marker":
+        source = policy.TEMPORARY_FASTLANE_MARKER + "\n" + source
     elif mutation == "literal":
         source = source.replace(policy.TEMPORARY_FASTLANE_RUNS_ON, '[self-hosted, personal]')
     elif mutation == "no-guard":
@@ -55,7 +64,7 @@ def test_policy_rejects_broadened_or_unmarked_routes(tmp_path, monkeypatch, file
     elif mutation == "wrong-label":
         source = source.replace('"mjobs-fastlane"', '"personal"')
     elif mutation == "other-event":
-        source = source.replace("github.event_name == 'merge_group'", "github.event_name == 'schedule'")
+        source = source.replace("github.event_name == 'workflow_dispatch'", "github.event_name == 'schedule'")
     elif mutation == "other-ref":
         source = source.replace("github.ref == 'refs/heads/main'", "github.ref == 'refs/heads/feature'")
     elif mutation in {"missing-marker", "moved-marker"}:
@@ -70,7 +79,7 @@ def test_policy_rejects_broadened_or_unmarked_routes(tmp_path, monkeypatch, file
     assert any("public CI must not use a personal runner" in e for e in policy.check_workflows(tmp_path))
 
 
-def test_only_two_heavy_routes_and_stable_hosted_gates():
+def test_only_web_route_and_stable_hosted_gates():
     for filename, heavy in ROUTES:
         jobs = _workflow(filename)["jobs"]
         for job_id, job in jobs.items():
@@ -81,4 +90,6 @@ def test_only_two_heavy_routes_and_stable_hosted_gates():
         gate = _workflow(filename)["jobs"]["required"]
         assert gate["name"] == expected
         assert gate["runs-on"] == "ubuntu-24.04"
+    for filename in ("integration.yml", "connected-acceptance.yml"):
+        assert all(job["runs-on"] == "ubuntu-24.04" for job in _workflow(filename)["jobs"].values())
     assert not policy.check_workflows(ROOT)
