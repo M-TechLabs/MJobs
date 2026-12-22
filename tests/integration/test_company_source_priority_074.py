@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
@@ -291,10 +292,18 @@ class SourcePriorityRecomputeTests(unittest.TestCase):
             self.assertEqual(preview.status_code, 200, preview.text)
             self.assertEqual(preview.json()['suggested_status'], 'OFFER')
             self.assertEqual(self.priority(src), 'LOW')  # a preview is not a reported outcome
-            applied = client.post(f"{base}/{preview.json()['preview_id']}/apply", json={
+            apply_url = f"{base}/{preview.json()['preview_id']}/apply"
+            payload = {
                 'request_id': 'mail-offer', 'status': 'OFFER', 'reviewed': True,
-                'expected_tracking_sequence': preview.json()['expected_tracking_sequence']})
+                'expected_tracking_sequence': preview.json()['expected_tracking_sequence']}
+            with patch(
+                    'services.company_discovery.source_priority.recompute_application_company_source_priorities',
+                    side_effect=RuntimeError('temporary refresh failure')):
+                applied = client.post(apply_url, json=payload)
             self.assertEqual(applied.status_code, 200, applied.text)
+            self.assertEqual(self.priority(src), 'LOW')
+            replayed = client.post(apply_url, json=payload)
+            self.assertEqual(replayed.status_code, 200, replayed.text)
         self.assertEqual(self.priority(src), 'NORMAL')
         self.assertEqual(self.stored_priority(self.store, src)['evidence']['signals']['offers'], 1)
 
@@ -309,11 +318,18 @@ class SourcePriorityRecomputeTests(unittest.TestCase):
         self.assertEqual(self.priority(src), 'DORMANT')
         app = create_app(self.store, 'http://127.0.0.1:8090', self.root, operation_mode='FIXTURE')
         with TestClient(app) as client:
-            response = client.post('/applications/external', json={
+            payload = {
                 'profile_id': 'fixture', 'request_id': 'applied-elsewhere', 'company': 'Acme',
                 'title': 'Engineer', 'source': 'MANUAL', 'applied_at': '2026-12-01T00:00:00Z',
-                'application_url': 'https://careers.example/elsewhere'})
+                'application_url': 'https://careers.example/elsewhere'}
+            with patch(
+                    'services.company_discovery.source_priority.recompute_application_company_source_priorities',
+                    side_effect=RuntimeError('temporary refresh failure')):
+                response = client.post('/applications/external', json=payload)
             self.assertEqual(response.status_code, 201, response.text)
+            self.assertEqual(self.priority(src), 'DORMANT')
+            replayed = client.post('/applications/external', json=payload)
+            self.assertEqual(replayed.status_code, 200, replayed.text)
         self.assertEqual(self.priority(src), 'LOW')
         reopened = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         try:
