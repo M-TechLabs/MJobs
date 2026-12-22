@@ -16,24 +16,84 @@
     "GeneratedCompanyContextPanel Career Ledger primitives, attributed employer_statement provenance display (not independently verified), server-reported integrity mismatch approval guard, and additional refusal messages",
     "Unconditional 390x844 mobile horizontal-overflow assertion in tests/browser/test_company_intelligence_workspace_connected_391.py"
   ],
-  "integrity_note": "GeneratedCompanyContextPanel validates employer_statement field shapes, HTTPS canonical_url, and response_sha256 match against source_snapshot.response_sha256. It checks statement_sha256 format (64 lowercase hex) and trusts server-reported content_integrity/source_snapshot_integrity values without recomputing SHA-256 client-side.",
+  "integrity_note": "GeneratedCompanyContextPanel validates employer_statement field shapes, HTTPS canonical_url, and response_sha256 match against source_snapshot.response_sha256. It checks statement_sha256 format (64 lowercase hex) and trusts server-reported content_integrity/source_snapshot_integrity values; it does not recompute statement_sha256, content_sha256, or source_snapshot_sha256 client-side.",
   "screenshots": {
     "readme": "docs/design/screenshots/391/README.md",
+    "capture_method": "Playwright locator.screenshot() element crops inside desktop (1365x1000) or mobile (390x844) browser viewports; not full-viewport captures.",
+    "mobile_overlay_note": "Tall mobile element crops include clipped fixed mobile header/bottom-nav chrome overlay artifacts from the app shell. Horizontal overflow at 390x844 is verified unconditionally via document.documentElement.scrollWidth <= window.innerWidth + 1.",
     "before": [
-      "docs/design/screenshots/391/before/source-card-desktop-light.png",
-      "docs/design/screenshots/391/before/source-card-desktop-dark.png",
-      "docs/design/screenshots/391/before/source-card-mobile-light.png"
+      {
+        "path": "docs/design/screenshots/391/before/source-card-desktop-light.png",
+        "width": 1031,
+        "height": 2227,
+        "bytes": 166948,
+        "capture_type": "element_crop",
+        "viewport_context": "1365x1000"
+      },
+      {
+        "path": "docs/design/screenshots/391/before/source-card-desktop-dark.png",
+        "width": 1031,
+        "height": 2228,
+        "bytes": 166879,
+        "capture_type": "element_crop",
+        "viewport_context": "1365x1000"
+      },
+      {
+        "path": "docs/design/screenshots/391/before/source-card-mobile-light.png",
+        "width": 318,
+        "height": 3628,
+        "bytes": 161815,
+        "capture_type": "element_crop",
+        "viewport_context": "390x844",
+        "overlay_note": "Contains clipped fixed mobile header/bottom-nav overlay artifact from element-crop stitching."
+      }
     ],
     "after": [
-      "docs/design/screenshots/391/after/workspace-desktop-light.png",
-      "docs/design/screenshots/391/after/workspace-desktop-dark.png",
-      "docs/design/screenshots/391/after/workspace-mobile-light.png",
-      "docs/design/screenshots/391/after/generated-context-desktop-light.png",
-      "docs/design/screenshots/391/after/generated-context-desktop-dark.png"
+      {
+        "path": "docs/design/screenshots/391/after/workspace-desktop-light.png",
+        "width": 1031,
+        "height": 1414,
+        "bytes": 89248,
+        "capture_type": "element_crop",
+        "viewport_context": "1365x1000"
+      },
+      {
+        "path": "docs/design/screenshots/391/after/workspace-desktop-dark.png",
+        "width": 1031,
+        "height": 1414,
+        "bytes": 89848,
+        "capture_type": "element_crop",
+        "viewport_context": "1365x1000"
+      },
+      {
+        "path": "docs/design/screenshots/391/after/workspace-mobile-light.png",
+        "width": 318,
+        "height": 1978,
+        "bytes": 87355,
+        "capture_type": "element_crop",
+        "viewport_context": "390x844",
+        "overlay_note": "Contains clipped fixed mobile header/bottom-nav overlay artifact from element-crop stitching."
+      },
+      {
+        "path": "docs/design/screenshots/391/after/generated-context-desktop-light.png",
+        "width": 1031,
+        "height": 1047,
+        "bytes": 96665,
+        "capture_type": "element_crop",
+        "viewport_context": "1365x1000"
+      },
+      {
+        "path": "docs/design/screenshots/391/after/generated-context-desktop-dark.png",
+        "width": 1031,
+        "height": 1047,
+        "bytes": 97291,
+        "capture_type": "element_crop",
+        "viewport_context": "1365x1000"
+      }
     ]
   },
   "contrast_summary": {
-    "method": "Live Chromium getComputedStyle foreground vs composited ancestor background",
+    "method": "Live Chromium getComputedStyle foreground vs composited ancestor background (1365x1000 viewport)",
     "sampled_elements_per_theme": 12,
     "light_min_ratio": 5.76,
     "light_max_ratio": 15.55,
@@ -43,14 +103,15 @@
     "all_sampled_pass_aa": true
   },
   "checks": {
-    "web_typecheck": "PASS (2638dd0a2; no app code changed in follow-up)",
-    "web_lint": "PASS (479 files at 2638dd0a2; no app code changed in follow-up)",
+    "web_typecheck": "PASS (2638dd0a2 and 379d2a627; no app code changed in follow-ups)",
+    "web_lint": "PASS (479 files at 2638dd0a2; no app code changed in follow-ups)",
     "web_build": "PASS (dist/assets/index-BQ_5HBZd.js, 370ms at 2638dd0a2)",
     "focused_vitest": "PASS (5 files, 41 tests; company-generated-context.test.tsx adds +4 runtime tests: 2 it blocks + 2 it.each rows)",
-    "browser_workspace_connected_without_screenshot_env": "PASS (includes unconditional 390x844 mobile horizontal-overflow assertion)",
+    "browser_workspace_connected_without_screenshot_env": "PASS (5.17s at 379d2a627; includes unconditional 390x844 mobile horizontal-overflow assertion)",
     "tools_ci_secret_scan": "NOT_RUN (gitleaks binary unavailable locally; runs in hosted CI)",
     "postgres_redis_connected_workspace_acceptance": "NOT_RUN (SQLite isolated fixture only in this slice)",
     "live_deployment_acceptance": "NOT_RUN",
+    "hosted_ci_required_on_new_head": "NOT_RUN (awaiting push once hosted budget admits)",
     "independent_audit_on_new_head": "PENDING"
   }
 }

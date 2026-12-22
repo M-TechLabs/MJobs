@@ -1,37 +1,38 @@
 # #391 [MJ-REF-021] Company intelligence workspace screenshots
 
-Before-and-after captures for PR #1911 (`MulattoTech/finish-391-luna`). All data is fictional (`Synthetic Workspace Systems`, `workspace-synthetic.example`, `Alex Fixture`). No real resume, job application, account, token, or personal data appears in any image.
+Before-and-after **element-crop** captures for PR #1911 (`MulattoTech/finish-391-luna`). All data is fictional (`Synthetic Workspace Systems`, `workspace-synthetic.example`, `Alex Fixture`). No real resume, job application, account, token, or personal data appears in any image.
 
 ## Sources
 
 - **Before (`before/`)**: built from `dba1378a4` (`origin/main` before PR #1911).
-- **After (`after/`)**: built from branch `MulattoTech/finish-391-luna` containing `2638dd0a2c36d5b307fccb967d2ccd06e1ad4803` (rendering unchanged in the follow-up audit-fix commit; only the browser test overflow guard, screenshot archive, and sanitized evidence JSON were added).
+- **After (`after/`)**: built from branch `MulattoTech/finish-391-luna` containing `2638dd0a2c36d5b307fccb967d2ccd06e1ad4803` (rendering unchanged in follow-up commits, which only make the browser test overflow check unconditional and add this archive + sanitized evidence JSON).
 
-## Capture environment
+## Capture method and viewport context
 
-- Isolated FastAPI `create_app` serving built `apps/web/dist` on loopback `http://127.0.0.1:<ephemeral>/` with an isolated temporary SQLite database (`PERSONAL` mode) and in-process synthetic first-party fetch + structured-output provider fakes.
-- All non-loopback browser requests were aborted.
-- Headless Chromium (device scale 1). Desktop: `1365×1000` (light and dark themes). Mobile: `390×844` (light theme; `scrollWidth <= innerWidth + 1` verified unconditionally in `tests/browser/test_company_intelligence_workspace_connected_391.py`).
+- Isolated FastAPI `create_app` serving built `apps/web/dist` on loopback `http://127.0.0.1:<ephemeral>/` with an isolated temporary SQLite database (`PERSONAL` mode) and in-process synthetic first-party fetch + structured-output provider fakes. All non-loopback browser requests were aborted.
+- Headless Chromium (device scale 1) using Playwright **`locator.screenshot()` element crops** (not full-viewport screenshots).
+  - Desktop crops were captured while the browser viewport was `1365×1000` (light and dark themes); resulting PNGs reflect each element's rendered bounding box (`1031px` wide).
+  - Mobile crops were captured while the browser viewport was `390×844` (light theme); resulting PNGs reflect each element's rendered bounding box (`318px` wide). Because the app shell uses a fixed mobile header and bottom navigation bar, tall element crops (`source-card-mobile-light.png` and `workspace-mobile-light.png`) include clipped fixed-chrome overlay artifacts stitched across the element. Horizontal overflow at `390×844` is verified separately and unconditionally in `tests/browser/test_company_intelligence_workspace_connected_391.py` (`document.documentElement.scrollWidth <= window.innerWidth + 1`).
 
-## Files
+## Files (exact PNG dimensions)
 
-| Folder | Image | Description |
-|---|---|---|
-| `before/` | `source-card-desktop-light.png` | Enrolled company source card at `dba1378a4` (1365×1000, light): no company intelligence workspace disclosure; legacy generated-context controls and no `employer_statement` provenance block. |
-| `before/` | `source-card-desktop-dark.png` | Same card at `dba1378a4` (1365×1000, dark). |
-| `before/` | `source-card-mobile-light.png` | Same card at `dba1378a4` (390×844, light). |
-| `after/` | `workspace-desktop-light.png` | New read-only `CompanyIntelligenceWorkspace` panel expanded (1365×1000, light): snapshot metadata, verified vs. unverified candidate domains, source health, relevant job fit breakdown + missing requirement, application milestone, discovery evidence, and notes snapshot. |
-| `after/` | `workspace-desktop-dark.png` | Same workspace panel (1365×1000, dark). |
-| `after/` | `workspace-mobile-light.png` | Same workspace panel (390×844, light; zero horizontal overflow). |
-| `after/` | `generated-context-desktop-light.png` | Upgraded `GeneratedCompanyContextPanel` (1365×1000, light): Career Ledger buttons/chips, aligned review checkbox, and attributed `employer_statement` block labeled `(not independently verified)`. |
-| `after/` | `generated-context-desktop-dark.png` | Same generated-context panel (1365×1000, dark). |
+| Folder | Image | Dimensions (px) | Bytes | Capture type | Description |
+|---|---|---:|---:|---|---|
+| `before/` | `source-card-desktop-light.png` | `1031×2227` | 166948 | element crop (`1365×1000` viewport) | Enrolled `.company-source-card` at `dba1378a4` (light): no company intelligence workspace disclosure; legacy generated-context controls and no `employer_statement` provenance block. |
+| `before/` | `source-card-desktop-dark.png` | `1031×2228` | 166879 | element crop (`1365×1000` viewport) | Same `.company-source-card` element crop at `dba1378a4` (dark). |
+| `before/` | `source-card-mobile-light.png` | `318×3628` | 161815 | element crop (`390×844` viewport) | Same `.company-source-card` element crop at `dba1378a4` (light); includes clipped fixed mobile header/bottom-nav overlay artifact. |
+| `after/` | `workspace-desktop-light.png` | `1031×1414` | 89248 | element crop (`1365×1000` viewport) | `CompanyIntelligenceWorkspace` region expanded (light): snapshot metadata, verified vs. unverified candidate domains, source health, relevant job fit breakdown + missing requirement, application milestone, discovery evidence, and notes snapshot. |
+| `after/` | `workspace-desktop-dark.png` | `1031×1414` | 89848 | element crop (`1365×1000` viewport) | Same `CompanyIntelligenceWorkspace` element crop (dark). |
+| `after/` | `workspace-mobile-light.png` | `318×1978` | 87355 | element crop (`390×844` viewport) | Same `CompanyIntelligenceWorkspace` element crop (light); includes clipped fixed mobile header/bottom-nav overlay artifact. |
+| `after/` | `generated-context-desktop-light.png` | `1031×1047` | 96665 | element crop (`1365×1000` viewport) | `GeneratedCompanyContextPanel` region (light): Career Ledger buttons/chips, aligned review checkbox, and attributed `employer_statement` block labeled `(not independently verified)`. |
+| `after/` | `generated-context-desktop-dark.png` | `1031×1047` | 97291 | element crop (`1365×1000` viewport) | Same `GeneratedCompanyContextPanel` element crop (dark). |
 
 ## Measured live WCAG contrast ratios (Chromium `getComputedStyle`)
 
-All measured elements pass WCAG 2.1 AA (`>= 4.5:1` normal text):
+Sampled from the live rendered `after/` DOM in a `1365×1000` viewport. All 12 sampled elements per theme pass WCAG 2.1 AA (`>= 4.5:1` normal text):
 
 | Element | Light FG / BG | Light ratio | Dark FG / BG | Dark ratio |
-|---|---|---|---|---|
+|---|---|---:|---|---:|
 | Workspace heading (`h4`, 14px) | `rgb(22,38,46)` / `rgb(242,244,243)` | 14.07:1 | `rgb(232,240,237)` / `rgb(16,28,32)` | 14.99:1 |
 | Workspace body note (12px) | `rgb(79,97,104)` / `rgb(242,244,243)` | 5.86:1 | `rgb(179,195,191)` / `rgb(16,28,32)` | 9.49:1 |
 | Verified chip (12px) | `rgb(20,92,78)` / `rgb(227,241,236)` | 6.76:1 | `rgb(118,208,177)` / `rgb(36,66,58)` | 5.97:1 |
