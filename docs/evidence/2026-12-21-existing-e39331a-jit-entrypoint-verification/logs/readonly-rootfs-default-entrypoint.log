@@ -1,0 +1,7 @@
+exit=0
+stdout:
+Exiting runner...
+
+stderr:
+cp: cannot create regular file '/var/lib/mjobs-runner/runner/run-helper.sh': Read-only file system
+/var/lib/mjobs-runner/runner/run.sh: line 18: /var/lib/mjobs-runner/runner/run-helper.sh: No such file or directory

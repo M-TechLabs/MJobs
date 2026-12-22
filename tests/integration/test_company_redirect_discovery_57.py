@@ -290,6 +290,86 @@ class CompanyRedirectDiscovery57Tests(unittest.TestCase):
         self.assertIsNone(data["discovery_request"])
         self.assertEqual(self._counts(), {"requests": 0, "operations": 0, "tenants": 1, "routes": 1})
 
+    def test_blocked_redirect_hints_record_review_only_request_for_qualified_providers(self):
+        cases = (
+            ("lever", "https://jobs.lever.co/newco/00000000-0000-0000-0000-000000000042?utm=1",
+             "global:newco"),
+            ("ashby", "https://jobs.ashbyhq.com/newco/job?utm=1", "newco"),
+            ("workable", "https://apply.workable.com/newco/j/1", "newco"),
+            ("smartrecruiters", "https://jobs.smartrecruiters.com/newco/1", "newco"),
+            ("jobvite", "https://jobs.jobvite.com/newco/job/1", "newco"),
+            ("workday", "https://newco.wd5.myworkdayjobs.com/en-US/External", "newco"),
+        )
+        for provider, target, tenant in cases:
+            with self.subTest(provider=provider):
+                with self.store.engine.begin() as connection:
+                    connection.execute(m.company_discovery_requests.delete())
+
+                def request_once(client, url, deadline, _target=target):
+                    return httpx.Response(
+                        302,
+                        headers={"location": _target},
+                        request=httpx.Request("GET", url),
+                    )
+
+                with patch.object(RouteRedirectProbeClient, "_load_robots"), \
+                        patch.object(RouteRedirectProbeClient, "_request_once", request_once), \
+                        patch("services.company_discovery.public_client.MIN_REQUEST_INTERVAL", 0):
+                    first = self.client.post(
+                        self.endpoint,
+                        json={"expected_profile_version": self.profile["version"]},
+                    )
+                    second = self.client.post(
+                        self.endpoint,
+                        json={"expected_profile_version": self.profile["version"]},
+                    )
+
+                self.assertEqual(first.status_code, 200, first.text)
+                data = first.json()
+                self.assertEqual(data["status"], "BLOCKED")
+                self.assertEqual(data["reason"], "REDIRECT_BLOCKED")
+                self.assertEqual(data["ats_hint"], {
+                    "provider": provider,
+                    "tenant": tenant,
+                    "verified": False,
+                })
+                self.assertNotIn("candidate_url", data)
+                self.assertNotIn("host", data["ats_hint"])
+                self.assertEqual(data["discovery_request"]["state"], "NEEDS_ORIGIN_REVIEW")
+                self.assertEqual(sorted(data["discovery_request"]["reasons"]),
+                                 ["HIGH_MATCH_JOB", "MATCH_ELIGIBLE_JOB", "NEW_ATS_TENANT"])
+                self.assertEqual(second.json()["discovery_request"], data["discovery_request"])
+                serialized = repr(data)
+                self.assertNotIn("utm", serialized)
+                self.assertEqual(
+                    self._counts(),
+                    {"requests": 1, "operations": 0, "tenants": 0, "routes": 1},
+                )
+
+        # A provider without structural tenant qualification still yields no hint.
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_discovery_requests.delete())
+
+        def icims_redirect(client, url, deadline):
+            return httpx.Response(
+                302,
+                headers={"location": "https://jobs.icims.com/newco/jobs/42"},
+                request=httpx.Request("GET", url),
+            )
+
+        with patch.object(RouteRedirectProbeClient, "_load_robots"), \
+                patch.object(RouteRedirectProbeClient, "_request_once", icims_redirect), \
+                patch("services.company_discovery.public_client.MIN_REQUEST_INTERVAL", 0):
+            response = self.client.post(
+                self.endpoint,
+                json={"expected_profile_version": self.profile["version"]},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "BLOCKED")
+        self.assertNotIn("ats_hint", response.json())
+        self.assertIsNone(response.json()["discovery_request"])
+        self.assertEqual(self._counts(), {"requests": 0, "operations": 0, "tenants": 0, "routes": 1})
+
     def test_existing_reviewed_or_foreign_requests_are_not_overwritten_or_downgraded(self):
         with self.store.engine.begin() as connection:
             upsert(connection, m.company_discovery_requests, {

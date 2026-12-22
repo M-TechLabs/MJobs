@@ -1,0 +1,14 @@
+69c48449925c748c8def9b951ecd317351e8f191e4cf6d1238edacb996c1534f  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/verify_existing_jit.py
+602e2f58d05c7797a84e9a9c2bd613c3d1b56d671c77241d70968d5153c6b7cd  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/README.md
+6fd886c7742ed13af70900d4876dcbd1b68681c732f2a630d716c4ca93b1c70e  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/verification.json
+2030644bf1f749cad0c6ff842b867036a56c77c8332ea0f13db24efc1be2eb24  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/logs/cleanup.log
+9a61484d39237f919fd4d100b904778b70facd7d3f13d7b68bcbab44367d41a8  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/logs/fixture-only-readonly.log
+4d12416347bc061d2f3efcc434dddafaaf70b7deb4bbc079ec8cf7966d297e80  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/logs/image-inspection.json
+1a79ff3762986b601e70b25fe824d9c64532bc9cd2b63ab8dd307e81fe7796bb  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/logs/normalize-behavior.json
+08840eba08da5cf7e935ce3658364be1b5ad7ec2cfc8df1f7c3946f918c41801  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/logs/proxy-egress.json
+665c78ba9596ddd0c8bc3a780d657002621a104ce249ec95e1e0cbe72d6061d5  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/logs/readonly-rootfs-default-entrypoint.log
+665c78ba9596ddd0c8bc3a780d657002621a104ce249ec95e1e0cbe72d6061d5  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/logs/readonly-rootfs-direct.log
+74991b244a4ad427713f69b4f8b8103724b55c00ae242fab6b13aeacb9ff6a5d  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/logs/tmpfs-over-runner.log
+f91ffe31402956fa38436f740b565e0f834a9086f3665a6036906bf5942f5855  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/logs/verification.log
+3fc655771df0c65aa77ccde3c978b7f9fe8857a0e44590cba9280f3cd784e8d4  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/logs/writable-running-inspection.json
+90c7933206f38f93b04727872568ba97020e4fce6c0796ee28d4c04f0472125f  docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/logs/writable-running-output.log

@@ -306,6 +306,45 @@ class CompanyContextRefreshTests(unittest.TestCase):
         finally:
             reopened.engine.dispose()
 
+    def test_unsupported_summary_claim_is_rejected_before_revision_persistence(self):
+        before = self._rows()
+        summarize = self._summarize(
+            summary="Acme builds regional infrastructure. Acme leads Antarctic fusion.",
+            signals=["Regional infrastructure", "Antarctic fusion"],
+        )
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_UNSUPPORTED"):
+            refresh.refresh_company_context(
+                self.store, self.source["id"], profile_id="fixture",
+                expected_profile_version=self.profile_version, expected_revision=0,
+                request_id="unsupported-antarctic-fusion-probe",
+                source_url="https://careers.acme.example/about",
+                summarize=summarize, client=self._client(),
+            )
+        self.assertEqual(self._rows(), before)
+        self.assertEqual(self.store.count("company_intelligence_revisions"), 0)
+
+    def test_summary_exact_source_quotes_pass_support_check(self):
+        revision = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="supported-source-quotes",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(), client=self._client(),
+        )
+        self.assertEqual(revision["content_status"], "SOURCE_GROUNDED")
+        self.assertEqual(self.store.count("company_intelligence_revisions"), 1)
+
+    def test_missing_source_evidence_fails_closed(self):
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_UNSUPPORTED"):
+            refresh._summary_result({
+                "company_name": "Acme",
+                "industry": "Regional infrastructure",
+                "summary": "Acme builds regional infrastructure.",
+                "key_signals": ["Regional infrastructure"],
+            }, {"text_excerpt": ""})
+
     def test_successful_refresh_stays_unapproved_and_preserves_history_and_fences(self):
         requests = []
         called = []
@@ -425,9 +464,10 @@ class CompanyContextRefreshTests(unittest.TestCase):
             source_url="https://careers.acme.example/about",
             summarize=self._summarize(
                 summary="Acme expands regional infrastructure.",
-                signals=["Regional expansion"],
+                signals=["Regional infrastructure"],
+                excerpt_text="Acme expands regional infrastructure",
             ),
-            client=self._client(),
+            client=self._client("Acme expands regional infrastructure."),
         )
         self.assertEqual(second["revision"], 2)
         self.assertEqual(second["content_origin"], "GENERATED")
@@ -817,6 +857,8 @@ class CompanyContextRefreshTests(unittest.TestCase):
             request_id="statement-absent",
             source_url="https://careers.acme.example/about",
             summarize=self._summarize(
+                summary="Other Employer builds regional infrastructure.",
+                signals=["Regional infrastructure"],
                 called=called, excerpt_text="Other Employer",
             ),
             client=self._client(page),
@@ -842,7 +884,9 @@ class CompanyContextRefreshTests(unittest.TestCase):
             expected_profile_version=self.profile_version, expected_revision=0,
             request_id="statement-tamper",
             source_url="https://careers.acme.example/about",
-            summarize=self._summarize(expect_statement=True),
+            summarize=self._summarize(
+                expect_statement=True,
+            ),
             client=self._client(page),
         )
         accepted = refresh.review_generated_company_context(
@@ -914,7 +958,10 @@ class CompanyContextRefreshTests(unittest.TestCase):
             expected_profile_version=self.profile_version, expected_revision=0,
             request_id="statement-alias-unique",
             source_url="https://careers.acme.example/about",
-            summarize=self._summarize(expect_statement=True),
+            summarize=self._summarize(
+                summary="Acme Holdings builds regional infrastructure.",
+                signals=["Regional infrastructure"], expect_statement=True,
+            ),
             client=self._client(page),
         )
         self.assertEqual(
@@ -937,6 +984,8 @@ class CompanyContextRefreshTests(unittest.TestCase):
             source_url="https://careers.acme.example/about",
             summarize=self._summarize(
                 expect_statement=False, excerpt_text="Acme Holdings",
+                summary="Acme Holdings builds regional infrastructure.",
+                signals=["Regional infrastructure"],
             ),
             client=self._client(page),
         )
@@ -957,6 +1006,8 @@ class CompanyContextRefreshTests(unittest.TestCase):
             source_url="https://careers.acme.example/about",
             summarize=self._summarize(
                 expect_statement=False, excerpt_text="Acme Labs",
+                summary="Acme Labs builds regional infrastructure.",
+                signals=["Regional infrastructure"],
             ),
             client=self._client(unverified_page),
         )
