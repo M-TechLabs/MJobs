@@ -7,6 +7,8 @@ from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy.exc import NoResultFound
 
@@ -40,6 +42,28 @@ def _cipher() -> CredentialCipher:
         raise HTTPException(503, {"code": "GMAIL_CREDENTIAL_STORE_UNAVAILABLE"}) from None
 
 
+class _PrivateErrorRoute(APIRoute):
+    """Replace unexpected failures so their text cannot reach server tracebacks.
+
+    These routes hold mailbox tokens and the OAuth client secret. The app's
+    catch-all handler hides a response body, but the server still logs the
+    original exception. BaseException is excluded so cancellation propagates.
+    """
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def private_handler(request):
+            try:
+                return await handler(request)
+            except (HTTPException, RequestValidationError):
+                raise
+            except Exception:  # noqa: BLE001 - deliberate privacy boundary
+                raise HTTPException(503, {"code": "GMAIL_CREDENTIAL_STORE_UNAVAILABLE"}) from None
+
+        return private_handler
+
+
 def _domain(value: str) -> str | None:
     if not isinstance(value, str) or not value or len(value) > 1024 or any(
         ord(character) < 33 or ord(character) >= 127 for character in value
@@ -64,7 +88,7 @@ def _domain(value: str) -> str | None:
 
 
 def create_gmail_verification_router(store, *, client_factory=None) -> APIRouter:
-    router = APIRouter()
+    router = APIRouter(route_class=_PrivateErrorRoute)
     if client_factory is None:
         import httpx
         client_factory = httpx.Client
