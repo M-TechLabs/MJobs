@@ -241,7 +241,7 @@ class FactReviewBrowserTests(unittest.TestCase):
                         job_card.click()
                         detail = page.locator('.job-detail')
                         expect(detail.get_by_role('heading', name=job['title'], exact=True)).to_be_visible()
-                        expect(detail.locator(':scope > .eyebrow')).to_have_text(job['company'])
+                        expect(detail.locator(':scope > .job-detail-company')).to_have_text(job['company'])
                         with page.expect_response(lambda r: r.url == origin+'/applications' and r.request.method == 'POST') as response:
                             page.get_by_role('button', name="Prepare Application", exact=True).click()
                         operation = response.value.json()

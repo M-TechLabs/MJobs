@@ -1,0 +1,30 @@
+{
+  "uid": 1001,
+  "gid": 1001,
+  "groups": [
+    1001
+  ],
+  "env_jit_keys": [],
+  "docker_sock": false,
+  "root_readable": false,
+  "legacy_entrypoint_present": false,
+  "legacy_normalize_present": false,
+  "runtime_config_files": {
+    "/var/lib/mjobs-runner/runner/.runner": false,
+    "/var/lib/mjobs-runner/runner/.credentials": false,
+    "/var/lib/mjobs-runner/runner/.credentials_rsaparams": false,
+    "/var/lib/mjobs-runner/runner/_work": false,
+    "/var/lib/mjobs-runner/runner/_diag": false
+  },
+  "jit_dir_entries": [],
+  "sudo_present": false,
+  "manifest": "image_schema=1\nubuntu_base=ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18\npython=Python 3.12.3\nnode=v24.24.0\nnpm=11.21.3\nactions_runner=2.339.1\nactions_runner_sha256=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f\nnode_linux_x64_sha256=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17\n--- python_requirements ---\nalembic==1.20.0\nannotated-doc==0.0.5\nannotated-types==0.8.0\nanyio==4.15.1\nast_serialize==0.13.1\nbeautifulsoup4==4.15.0\ncertifi==2026.10.18\ncffi==2.1.1\ncharset-normalizer==3.5.1\nclick==8.5.0\ncoverage==7.17.1\ncroniter==6.2.4\ncryptography==50.0.2\nfastapi==0.142.1\ngreenlet==3.5.6\nh11==0.16.0\nhttpcore==1.0.9\nhttpcore2==2.13.1\nhttpx==0.28.1\nhttpx2==2.13.1\nidna==3.20\niniconfig==2.3.1\nlibrt==0.16.0\nlxml==6.1.3\nMako==1.4.3\nMarkdown==3.9\nMarkupSafe==3.0.3\nmypy==2.4.0\nmypy_extensions==1.1.0\nopentelemetry-api==1.45.2\npackaging==26.4\npathspec==1.1.1\npillow==13.0.0\nplaywright==1.63.0\npluggy==1.7.0\npsycopg==3.3.6\npsycopg-binary==3.3.6\npycparser==3.0\npydantic==2.13.5\npydantic_core==2.46.5\npyee==13.0.1\nPygments==2.21.0\npypdf==6.21.4\npytest==9.0.3\npython-dateutil==2.9.0.post0\npython-docx==1.2.0\npython-multipart==0.0.32\nPyYAML==6.0.3\nredis==8.1.0\nreportlab==5.0.1\nrq==2.12.0\nruff==0.17.2\nsix==1.17.0\nsoupsieve==4.0\nSQLAlchemy==2.1.1\nstarlette==1.7.0\ntruststore==0.10.4\ntyping-inspection==0.4.4\ntyping_extensions==4.16.0\ntzdata==2026.4\nuvicorn==0.54.0\nwebsockets==17.2\n--- apt_manifest ---\napt=2.8.4ubuntu0.1\nbase-files=13ubuntu10.5\nbase-passwd=3.6.3build1\nbash=5.2.21-2ubuntu4\nbsdutils=1:2.39.3-9ubuntu6.7\nca-certificates=20261130ubuntu0.24.04.1\ncoreutils=9.4-3ubuntu6.3\ncurl=8.5.0-2ubuntu10.17\ndash=0.5.12-6ubuntu5\ndebconf=1.5.86ubuntu1\ndebianutils=5.17build1\ndiffutils=1:3.10-1ubuntu0.1\ndpkg=1.22.6ubuntu6.6\ne2fsprogs=1.47.0-2.4~exp1ubuntu4.1\nfindutils=4.9.0-5build1\ngcc-14-base=14.2.0-4ubuntu2~24.04.2\ngit-man=1:2.43.0-1ubuntu7.5\ngit=1:2.43.0-1ubuntu7.5\ngpgv=2.4.4-2ubuntu17.7\ngrep=3.11-4build1\ngzip=1.12-1ubuntu3.2\nhost",
+  "entrypoint_sha256": "7a0c2cb32a1c60c3c597f12db3e2c696f1bec3bf611cc353d3f767c4c711b66b",
+  "jit_config_sha256": "301133790b8f1c1945eafeba7ff013d944f181c643f0baf75688260c0f59a023",
+  "runner_listener_sha256": "73b6a2795e74e051cd8e4956c742fd820012eff7d3253d4fa1a459f4d2653335",
+  "node_version": "v24.24.0",
+  "npm_version": "11.21.3",
+  "python_version": "Python 3.12.3",
+  "venv_python_version": "Python 3.12.3",
+  "secret_findings": []
+}

@@ -100,7 +100,7 @@
     "Durable privacy-safe application step trace and annual USD salary search filters integrated on tested local main source 7f8f76f8d33eb1dc1f4fce91e86e1f6139ccbe56; scoped issues #140/MJ-REQ-139 and #190/MJ-REQ-189 remain PARTIAL.",
     "MJ-REQ-104 bounded ITSM semantic match with explicit per-job review and durable export provenance; PARTIAL acceptance only.",
     "MJ-REQ-128 read-only safe metadata analysis for synthetic mock application forms; ambiguous rendered context fails closed; PARTIAL acceptance only.",
-    "MJ-REQ-100 bounded company-context workflow: source-identity binding, explicit content-hash review, labeled unverified context and immutable per-job letter history; PARTIAL only.",
+    "MJ-REQ-100 / issue #101 remains OPEN/PARTIAL. PR #1892 integrated the reviewed generated-employer-context implementation. Draft PR #1897 (Refs #101) contains the combined saved/reopened letter assertions from source 61907c8335b91c46e23ae2d62e9adfb3299eaad3 and the deterministic exact-source quote guard/prompt update committed at 0cb3d7224f0b8efb329ce0ee0dd676f085ec68ff. The guard requires generated industry, summary and key signals to occur as normalized contiguous quotes in the captured source excerpt or provenance-checked employer statement; unsupported, mixed and missing-evidence results fail before persistence. Evidence: docs/evidence/2026-12-21-mj-req-100-local-acceptance.md. Focused local tests: 38 passed, 11 subtests; independent operator reproduced the affected integration files at 24 passed, 11 subtests. Catalogue, progress, dashboard, JSON, diff, commit provenance and public repository policy checks pass. On code head 0cb3d7224f0b8efb329ce0ee0dd676f085ec68ff, CI / required, disposable Compose and automatic first-pass review passed; independent exact-head audit held only because evidence/planning still described the pre-guard slice. This documentation/planning follow-up reconciles those records; its new head needs fresh hosted checks and independent audit. No canonical acceptance was promoted; live provider/deployment remain NOT_RUN and external submission remains OFF.",
     "Connected #190/MJ-REQ-189 application-capability Jobs facet integrated at 08715b516dd8fe9d109102b969f4f77eacd311cd: exact persisted route/current adapter knowledge, pre-LIMIT filtering, profile-scoped save/restore/clear; evidence docs/evidence/2026-10-08-application-capability-search-filter.json.",
     "Profile-scoped dynamic ATS form review with dependent choices, optional sections, repeatable rows, and browser-tab recovery; employer writes remain disabled.",
     "MJ-REQ-240 / issue #241 company preferences PASS: durable profile-scoped BLACKLISTED/PREFERRED/NEUTRAL state, pre-limit job exclusion with explicit recovery override, and explainable application-priority company factor; evidence docs/evidence/2026-10-09-company-preferences.json.",
@@ -285,7 +285,8 @@
     "MJ-REQ-124 private Windows restore and Linux admission prerequisite verified Evidence docs/evidence/2026-12-14-mj-req-124-private-restore-prerequisite.json.",
     "MJ-REQ-124 scoped local form preparation preference verified across persistence, restore and browser Evidence docs/evidence/2026-12-14-mj-req-124-local-form-preparation.json.",
     "MJ-REQ-234 ordinary RemoteOK source reads qualified against the shared HTTP client Evidence docs/evidence/2026-12-14-mj-req-234-remoteok-shared-client.json.",
-    "MJ-REQ-064 scoped typed Verify advisory and matching authority controls verified Evidence docs/evidence/2026-12-14-mj-req-064-verify-typed-advisory.json."
+    "MJ-REQ-064 scoped typed Verify advisory and matching authority controls verified Evidence docs/evidence/2026-12-14-mj-req-064-verify-typed-advisory.json.",
+    "PR #1896 (DRAFT, Refs #294, auto-merge OFF) adds the read-only close-last validator and 140-issue scope manifest; tested producer 3a6479f9a96c9d9a553106076d9db444c96510c4. Regenerated raw CLI evidence from committed LF inputs: docs/evidence/2026-12-21-mj-req-293-close-last.json. Preflight remains BLOCKED: 102 open prerequisites, 104 recorded non-PASS requirements and 12 closed-issue acceptance discrepancies. No canonical acceptance promotion or closure; fresh independent exact-head DeepSeek audit and hosted checks remain required."
   ],
   "blocked_capabilities": [],
   "active_requirements": [
@@ -4920,25 +4921,32 @@
   },
   "active_development_issue": {
     "numbers": [
-      201
+      300
     ],
     "requirement_ids": [
-      "MJ-REQ-200"
+      "MJ-REQ-299"
     ],
-    "status": "FEATURE_SLICE_VERIFIED_REVIEW_PENDING",
-    "title": "[MJ-REQ-200] Dashboard Metrics",
-    "branch": "orchestrator/dashboard-metrics/mj-req-200-dashboard-metrics",
-    "base_commit": "6b12b477e8a80b2e191418d55126435ed5896d38",
-    "started_at": "2026-12-06T15:38:37Z",
-    "scope": "Profile-scoped dashboard read model and UI for the eleven MJ-REQ-200 metrics.",
-    "acceptance_state": "The eleven-metric API and Dashboard view passed focused automated checks. Canonical acceptance remains PARTIAL pending independent review and hosted gates; the full unit suite has unrelated host-sensitive failures.",
-    "verified_at": "2026-12-06T21:50:57Z",
+    "status": "LOCAL_ACCEPTANCE_PASS_PENDING_REVIEW",
+    "title": "[MJ-REQ-299] Product Outcome",
+    "branch": "MulattoTech/finish-300-impl",
+    "base_commit": "e39331a111b43dd5dcf5d53ba44c9c5d1a62364e",
+    "started_at": "2026-12-20T07:47:00Z",
+    "scope": "Synthetic end-to-end product journey and employer-monitoring scheduler recovery across SQLite/API process reopen.",
+    "source_revision": "13fca0e1210561fb3e21f6d1124959323f643967",
+    "merged_main": "e39331a111b43dd5dcf5d53ba44c9c5d1a62364e",
+    "pr_number": 1859,
+    "pr_url": "https://github.com/M-TechLabs/MJobs/pull/1859",
+    "publication_state": "PUBLISHED_HEAD_0b225b8ed66f38dcb1b7dd97da7953b616139c06; EVIDENCE_REFRESHED; FRESH_INDEPENDENT_REVIEW_PENDING; HOSTED_CI_PENDING; AUTO_MERGE_OFF",
+    "evidence": "docs/evidence/2026-12-20-mj-req-299-local-acceptance.json",
+    "acceptance_state": "PASS under the 2026-12-20 local Definition of Done. The synthetic journey covers first-run onboarding, resume fact review, search/discovery, employer enrollment and openings, deduplication, matching, truthful documents, review-only application preparation, guarded Docker mock confirmation, durable readback, and employer scheduler/worker refresh after restart. Installed production deployment, continuous-operation observation, official-domain validation, HAR, authenticated Cloudflare Access, production observations, and live provider checks remain coordinator checklist items and do not block local 1.0 acceptance.",
+    "verified_at": "2026-12-21T20:52:00Z",
     "validation": [
-      "PASS: tests/integration/test_dashboard_metrics_api.py (3 passed, including the old-posting refetch regression)",
-      "PASS: Dashboard Metrics UI Vitest (7 passed) and full web Vitest suite (1305 passed)",
-      "PASS: npm --prefix apps/web run build (typecheck and Vite build)",
-      "PASS: catalogue, progress validate, progress_dashboard --check, git diff --check",
-      "LIMITED: tests/unit excluding test_host_release_deploy.py: 6553 passed, 68 skipped, 26 failed, 2 errors; failures in host-sensitive subprocess, Windows environment-size, and protected-config setup tests."
+      "PASS: source revision 13fca0e1210561fb3e21f6d1124959323f643967 (tree 70951cde2ca09350fa71dc83f4d013f06e04e363): focused local synthetic suites, 260 passed, 55 subtests, 3 skipped.",
+      "PASS: first-run onboarding browser, 1 passed; frontend lint and TypeScript/Vite production build passed.",
+      "PASS: guarded disposable PostgreSQL/Redis/mock ATS E2E reached synthetic confirmation with external submission disabled and cleanup verified.",
+      "PASS: final evidence/planning tree focused acceptance, reconciler, catalogue, and product-outcome checks: 149 passed, 3 skipped, 3 subtests; catalogue, progress, dashboard, provenance, and git diff --check passed.",
+      "PENDING: hosted checks on PR #1859 head 0b225b8ed66f38dcb1b7dd97da7953b616139c06 and fresh independent exact-head DeepSeek review; auto-merge is off.",
+      "NOT_RUN_LIVE: installed production deployment, continuous-operation observation, official-domain validation, HAR, authenticated Cloudflare Access, production observations, and live provider checks."
     ]
   },
   "historical_control_snapshots": [
@@ -6540,7 +6548,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-20T20:05:11Z",
+  "updated_at": "2026-12-21T18:54:50Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [
