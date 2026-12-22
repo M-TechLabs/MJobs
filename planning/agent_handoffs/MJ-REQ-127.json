@@ -4,20 +4,20 @@
   "objective": "Close locally reachable MJ-REQ-127 credential-storage acceptance gaps",
   "owner": "Claude claude-sonnet-5-6 task_d4b5c02c4a97",
   "branch": "MulattoTech/finish-128-acceptance-gaps",
-  "head_sha": "9bc70e915bcdea754dc36f7f073d8cb2d2bae2d0",
+  "head_sha": "689db13dcb97a329d9b827232800e1c47a146099",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "Coordinator requests independent exact-head DeepSeek security audit of the follow-up draft PR; keep Refs #128 and auto-merge OFF",
-  "created_at": "2026-12-22T20:31:26.306390+00:00",
+  "next_action": "Coordinator requests independent exact-head DeepSeek security audit of draft PR 1915; keep Refs only and auto-merge OFF",
+  "created_at": "2026-12-22T20:34:37.346860+00:00",
   "requirements": [
     "MJ-REQ-127"
   ],
   "tests": [
     {
-      "command": "Linux container credential suite 424 passed; guarded PostgreSQL 47 passed; frontend build; secret scan; validators",
+      "command": "Commit 9bc70e915: Linux 424, PostgreSQL 47, frontend build, secret scan. Follow-up source commit: focused Gmail and email tests 66 passed",
       "result": "PASS"
     },
     {
-      "command": "Hosted CI and independent audit for this branch",
+      "command": "PostgreSQL, Linux, browser and frontend reruns after follow-up; hosted heavy jobs; independent audit",
       "result": "NOT_RUN"
     }
   ],
