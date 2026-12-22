@@ -95,6 +95,51 @@ export function saveMockInterviewSession(
   return sessions;
 }
 
+/** The stored record is gone (deleted or expired) or already stopped, so a caller's copy of it is out of date. */
+export class MockInterviewSessionClosed extends Error {
+  constructor(readonly reason: 'missing' | 'stopped') {
+    super(reason === 'missing' ? 'Interview session is no longer stored.' : 'Interview session is already stopped.');
+    this.name = 'MockInterviewSessionClosed';
+  }
+}
+
+export function findMockInterviewSession(
+  profileId: string, jobId: string, sessionId: string, storage: SessionStorage = window.localStorage,
+): MockInterviewSession | null {
+  return loadMockInterviewSessions(profileId, jobId, storage).find(row => row.id === sessionId) ?? null;
+}
+
+// ISO timestamps are clamped forward so a device clock stepping backwards cannot make typed text unsaveable.
+function notBefore(value: string, floor: string) {
+  return Date.parse(value) < Date.parse(floor) ? floor : value;
+}
+
+/** Replaces only the changed questions' answers; an empty text removes that answer. */
+export function withResponseChanges(session: MockInterviewSession, changes: readonly InterviewResponse[]): MockInterviewSession {
+  const responses = changes.reduce((rows, change) => [
+    ...rows.filter(row => row.questionId !== change.questionId),
+    ...(change.text.length ? [{...change, updatedAt: notBefore(change.updatedAt, session.startedAt)}] : []),
+  ], session.responses);
+  return {...session, responses};
+}
+
+/**
+ * Applies this caller's own changes to the current stored record rather than overwriting it with a snapshot, so
+ * an older tab cannot restore a deleted or expired session, reopen a stopped one, or drop another tab's answers.
+ */
+export function updateMockInterviewSession(
+  profileId: string, jobId: string, sessionId: string, changes: readonly InterviewResponse[], stopAt: string | null,
+  storage: SessionStorage = window.localStorage,
+): MockInterviewSession[] {
+  const current = findMockInterviewSession(profileId, jobId, sessionId, storage);
+  if (!current) throw new MockInterviewSessionClosed('missing');
+  if (current.stoppedAt !== null) throw new MockInterviewSessionClosed('stopped');
+  const updated = withResponseChanges(current, changes);
+  const stoppedAt = stopAt === null ? null
+    : updated.responses.reduce((latest, row) => notBefore(latest, row.updatedAt), notBefore(stopAt, updated.startedAt));
+  return saveMockInterviewSession({...updated, stoppedAt}, storage);
+}
+
 export function deleteMockInterviewSession(
   profileId: string, jobId: string, sessionId: string, storage: SessionStorage = window.localStorage,
 ): MockInterviewSession[] {
