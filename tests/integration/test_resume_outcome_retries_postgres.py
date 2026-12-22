@@ -130,7 +130,7 @@ class ResumeOutcomeRetryPostgresTests(unittest.TestCase):
                 events.c.binding_id == self.binding["id"])).mappings().all()
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["kind"], "INTERVIEW")
-            self.assertEqual(rows[0]["observed_at"], "2026-11-03T00:00:00+00:00")
+            self.assertEqual(rows[0]["observed_at"], "2026-11-03T00:00:00.000000+00:00")
             self.assertEqual(rows[0]["request_id"], "retry")
             for original in (self.binding, self.other_binding):
                 self.assertEqual(dict(connection.execute(select(bindings).where(

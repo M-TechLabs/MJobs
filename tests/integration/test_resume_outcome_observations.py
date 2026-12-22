@@ -12,6 +12,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import delete, inspect, select, text, update
 
 from packages.persistence import models as m
+from packages.persistence.resume_outcomes import bindings, events
 from packages.persistence.store import Store
 from services.tracking.resume_outcomes import (
     analyze_resume_outcomes,
@@ -48,11 +49,11 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
             self.resume_document()["id"], "2026-11-01T10:00:00+00:00", request_id,
         )
 
-    def second_application_resume_document(self):
+    def second_application_resume_document(self, label="second"):
         """Copy one immutable resume artifact into a distinct application scope."""
-        second_application_id = "resume-outcome-second-application"
-        second_job_id = "resume-outcome-second-job"
-        second_document_id = "resume-outcome-second-document"
+        second_application_id = f"resume-outcome-{label}-application"
+        second_job_id = f"resume-outcome-{label}-job"
+        second_document_id = f"resume-outcome-{label}-document"
         base_document_id = self.resume_document()["id"]
         with self.store.engine.begin() as connection:
             application = dict(connection.execute(select(m.applications).where(
@@ -60,7 +61,7 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
             job = dict(connection.execute(select(m.jobs).where(
                 m.jobs.c.id == application["job_id"])).mappings().one())
             job["id"] = second_job_id
-            job["requisition"] = f"{job['requisition']}-second"
+            job["requisition"] = f"{job['requisition']}-{label}"
             connection.execute(m.jobs.insert().values(**job))
 
             application["id"] = second_application_id
@@ -134,9 +135,8 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
             "response": 0, "screen": 0, "interview": 1, "outcome": 1,
         })
         self.assertEqual(before["totals"]["counts"], before["versions"][0]["counts"])
-        self.assertEqual(before["totals"]["rates"], {
-            "response": 1.0, "screen": 1.0, "interview": 0.0, "outcome": 0.0,
-        })
+        self.assertEqual(before["totals"]["rates"],
+                         {"response": None, "screen": None, "interview": None, "outcome": None})
         self.assertEqual(before["interpretation"], "OBSERVATIONAL")
         self.assertEqual(before["warnings"], ["SELECTION_BIAS", "SPARSE_SAMPLE"])
         self.assertEqual(before["versions"][0]["warnings"], ["SPARSE_SAMPLE"])
@@ -187,6 +187,63 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
             self.store, "fixture", until="2026-11-02T10:00:00Z",
         )
         self.assertEqual(before["totals"]["counts"]["response"], 0)
+
+    def test_rates_need_a_minimum_sample_and_at_least_one_report(self):
+        self.bind()
+        record_observed_outcome(self.store, "fixture", self.application_id,
+                                "RESPONSE", "2026-11-02T10:00:00+00:00", "response")
+        for number in range(2, 6):
+            sparse = analyze_resume_outcomes(self.store, "fixture")
+            self.assertIsNone(sparse["totals"]["rates"]["response"])
+            self.assertIsNone(sparse["versions"][0]["rates"]["response"])
+            application_id, document_id = self.second_application_resume_document(str(number))
+            report_submitted_resume_version(
+                self.store, "fixture", application_id, document_id,
+                "2026-11-01T10:00:00+00:00", f"bind-{number}")
+
+        eligible = analyze_resume_outcomes(self.store, "fixture")
+        self.assertEqual(eligible["sample_size"], 5)
+        self.assertEqual(eligible["minimum_rate_sample_size"], 5)
+        self.assertEqual(eligible["warnings"], ["SELECTION_BIAS"])
+        for metrics in (eligible["totals"], eligible["versions"][0]):
+            self.assertEqual(metrics["rates"], {
+                "response": 0.2, "screen": None, "interview": None, "outcome": None,
+            })
+
+    def test_future_observations_are_rejected_without_history(self):
+        base = f"/profiles/fixture/applications/{self.application_id}/resume-outcomes"
+        future = "2999-01-01T00:00:00+00:00"
+        rejected = self.client.post(base + "/binding", json={
+            "document_id": self.resume_document()["id"],
+            "reported_at": future, "request_id": "future-binding"})
+        self.assertEqual(rejected.status_code, 422)
+        self.assertEqual(analyze_resume_outcomes(self.store, "fixture")["sample_size"], 0)
+
+        self.bind()
+        rejected = self.client.post(base + "/events", json={
+            "kind": "OFFER", "observed_at": future, "request_id": "future-offer"})
+        self.assertEqual(rejected.status_code, 422)
+        self.assertEqual(analyze_resume_outcomes(self.store, "fixture")
+                         ["totals"]["counts"]["outcome"], 0)
+
+    def test_rows_stored_without_microseconds_still_replay_and_meet_inclusive_bounds(self):
+        bound = self.bind()
+        observed = record_observed_outcome(self.store, "fixture", self.application_id,
+                                           "RESPONSE", "2026-11-02T10:00:00+00:00", "legacy")
+        with self.store.engine.begin() as connection:
+            connection.execute(update(bindings).values(reported_at="2026-11-01T10:00:00+00:00"))
+            connection.execute(update(events).values(observed_at="2026-11-02T10:00:00+00:00"))
+
+        self.assertEqual(self.bind()["document_id"], bound["document_id"])
+        self.assertEqual(record_observed_outcome(
+            self.store, "fixture", self.application_id, "RESPONSE",
+            "2026-11-02T10:00:00Z", "legacy"), observed)
+        exact = analyze_resume_outcomes(self.store, "fixture",
+                                        "2026-11-01T10:00:00Z", "2026-11-02T10:00:00Z")
+        self.assertEqual(exact["sample_size"], 1)
+        self.assertEqual(exact["totals"]["counts"]["response"], 1)
+        at_event = analyze_resume_outcomes(self.store, "fixture", since="2026-11-01T10:00:00Z")
+        self.assertEqual(at_event["sample_size"], 1)
 
     def test_foreign_profile_and_nonresume_document_cannot_be_bound_or_read(self):
         with self.store.engine.connect() as connection:
@@ -241,8 +298,7 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
         self.assertEqual(zero_outcomes["totals"]["counts"], empty.json()["totals"]["counts"])
         self.assertEqual(zero_outcomes["totals"]["unknown"],
                          {"response": 1, "screen": 1, "interview": 1, "outcome": 1})
-        self.assertEqual(zero_outcomes["totals"]["rates"],
-                         {"response": 0.0, "screen": 0.0, "interview": 0.0, "outcome": 0.0})
+        self.assertEqual(zero_outcomes["totals"]["rates"], empty.json()["totals"]["rates"])
         self.assertNotEqual(zero_outcomes, empty.json())
 
     def test_windows_exclude_other_submissions_and_late_outcomes(self):

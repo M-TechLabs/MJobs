@@ -184,9 +184,10 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                     expect(cells).to_have_count(6)
                     expect(cells.nth(0)).to_have_text(str(resume["version"]))
                     expect(cells.nth(1)).to_have_text("1")
-                    expect(cells.nth(2)).to_have_text("1 / 0 unknown · 100.0%")
+                    expect(cells.nth(2)).to_have_text("1 observed · 0 unknown · rate withheld")
                     for index in (3, 4, 5):
-                        expect(cells.nth(index)).to_have_text("0 / 1 unknown · 0.0%")
+                        expect(cells.nth(index)).to_have_text(
+                            "0 observed · 1 unknown · rate withheld")
                     expect(analytics).to_contain_text("All comparisons are observational")
                     expect(analytics).to_contain_text(
                         "does not verify employer receipt or submission")

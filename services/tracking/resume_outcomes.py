@@ -5,7 +5,7 @@ is an explicit report of the document used, not proof of employer receipt.
 """
 
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
@@ -16,6 +16,7 @@ from packages.persistence.store import identity, now
 OUTCOME_KINDS = frozenset({"RESPONSE", "SCREEN", "INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN"})
 _CATEGORIES = ("response", "screen", "interview", "outcome")
 _SPARSE_MINIMUM = 5
+_CLOCK_SKEW = timedelta(minutes=5)
 _TEXT_SHA256 = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
 
 
@@ -36,6 +37,23 @@ def _utc(value: str) -> str:
     # precision and UTC offset make equivalent UTC spellings sort identically
     # and keep inclusive microsecond window bounds reliable.
     return parsed.isoformat(timespec="microseconds")
+
+
+def _reject_future(value: str) -> None:
+    """A milestone that has not happened yet is not an observation."""
+    if value > (datetime.now(timezone.utc) + _CLOCK_SKEW).isoformat(timespec="microseconds"):
+        raise ValueError("Observation time cannot be in the future")
+
+
+def _observed_rates(counts: dict, sample_size: int) -> dict:
+    """Share of the sample with a reported milestone, which is only a lower bound.
+
+    Unreported milestones are unknown rather than negative, so a sparse sample or
+    a category without any report has no rate.
+    """
+    return {category: (counts[category] / sample_size
+                       if sample_size >= _SPARSE_MINIMUM and counts[category] else None)
+            for category in _CATEGORIES}
 
 
 def _request(value: str) -> str:
@@ -82,8 +100,9 @@ def report_submitted_resume_version(store, profile_id: str, application_id: str,
         existing = connection.execute(select(bindings).where(
             bindings.c.id == binding_id)).mappings().one_or_none()
         if existing is not None:
+            # Rows written before fixed precision keep their original spelling.
             if (existing["document_id"] != document_id
-                    or existing["reported_at"] != reported_at
+                    or _utc(existing["reported_at"]) != reported_at
                     or existing["request_id"] != request_id):
                 raise ResumeOutcomeConflict("Reported resume version is already bound")
             return _public_binding(existing)
@@ -93,6 +112,7 @@ def report_submitted_resume_version(store, profile_id: str, application_id: str,
             m.documents.c.kind == "resume")).mappings().one_or_none()
         if document is None:
             raise ValueError("Choose a prepared resume document for this application")
+        _reject_future(reported_at)
         values = {
             "id": binding_id, "profile_id": profile_id,
             "application_id": application_id, "document_id": document_id,
@@ -126,9 +146,10 @@ def record_observed_outcome(store, profile_id: str, application_id: str,
             raise LookupError("Reported resume version is unavailable for this profile")
         existing = connection.execute(select(events).where(events.c.id == event_id)).mappings().one_or_none()
         if existing is not None:
-            if existing["kind"] != kind or existing["observed_at"] != observed_at:
+            if existing["kind"] != kind or _utc(existing["observed_at"]) != observed_at:
                 raise ResumeOutcomeConflict("Outcome request identifier was already used for different content")
         else:
+            _reject_future(observed_at)
             connection.execute(events.insert().values(
                 id=event_id, binding_id=binding_id, kind=kind,
                 observed_at=observed_at, request_id=request_id, created_at=now()))
@@ -145,18 +166,19 @@ def analyze_resume_outcomes(store, profile_id: str, since: str | None = None,
     if since is not None and until is not None and since > until:
         raise ValueError("Time window starts after it ends")
     store.profile(profile_id)
+
+    def in_window(stored: str) -> bool:
+        # Compare canonical spellings: older rows omit zero microseconds, which
+        # would sort them before an equal bound if the database compared text.
+        value = _utc(stored)
+        return (since is None or value >= since) and (until is None or value <= until)
+
     with store.read_snapshot() as connection:
-        condition = [bindings.c.profile_id == profile_id]
-        if since is not None:
-            condition.append(bindings.c.reported_at >= since)
-        if until is not None:
-            condition.append(bindings.c.reported_at <= until)
-        selected = list(connection.execute(select(bindings).where(*condition)).mappings())
-        event_rows = list(connection.execute(select(events).where(
-            events.c.binding_id.in_([row["id"] for row in selected]),
-            *((events.c.observed_at >= since,) if since is not None else ()),
-            *((events.c.observed_at <= until,) if until is not None else ()),
-        )).mappings()) if selected else []
+        selected = [row for row in connection.execute(select(bindings).where(
+            bindings.c.profile_id == profile_id)).mappings() if in_window(row["reported_at"])]
+        event_rows = [row for row in connection.execute(select(events).where(
+            events.c.binding_id.in_([row["id"] for row in selected]))).mappings()
+            if in_window(row["observed_at"])] if selected else []
 
     observed = {row["id"]: set() for row in selected}
     for row in event_rows:
@@ -188,8 +210,7 @@ def analyze_resume_outcomes(store, profile_id: str, since: str | None = None,
         item["document_versions"] = sorted(item["document_versions"])
         item["unknown"] = {category: item["sample_size"] - item["counts"][category]
                            for category in _CATEGORIES}
-        item["rates"] = {category: item["counts"][category] / item["sample_size"]
-                         for category in _CATEGORIES}
+        item["rates"] = _observed_rates(item["counts"], item["sample_size"])
         item["warnings"] = ([] if item["variant_identity"] == "TEXT_SHA256"
                              else ["VARIANT_IDENTITY_UNAVAILABLE"])
         if item["sample_size"] < _SPARSE_MINIMUM:
@@ -199,11 +220,10 @@ def analyze_resume_outcomes(store, profile_id: str, since: str | None = None,
                           for category in _CATEGORIES}}
     totals["unknown"] = {category: len(selected) - totals["counts"][category]
                          for category in _CATEGORIES}
-    totals["rates"] = {category: (totals["counts"][category] / len(selected)
-                                  if selected else None)
-                       for category in _CATEGORIES}
+    totals["rates"] = _observed_rates(totals["counts"], len(selected))
     return {"profile_id": profile_id, "since": since, "until": until,
             "sample_size": len(selected), "interpretation": "OBSERVATIONAL",
+            "minimum_rate_sample_size": _SPARSE_MINIMUM,
             "warnings": ["SELECTION_BIAS", *(["SPARSE_SAMPLE"]
                         if len(selected) < _SPARSE_MINIMUM else [])],
             "totals": totals, "versions": versions}
