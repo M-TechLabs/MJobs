@@ -1,4 +1,5 @@
 import React from 'react';
+import { Icon } from './icons';
 import type { SearchHistoryRecord } from './search-history-panel';
 
 export type SearchReceiptLookup =
@@ -74,10 +75,13 @@ export function SavedSearchJobsEmptyState({
 }) {
   const kind = savedSearchEmptyStateKind(enabledSourceCount, lookup, sourcesLoaded);
   const receipt = lookup.status === 'ready' ? lookup.receipt : null;
-  return <section className="empty" aria-label={`Empty jobs for ${searchName}`}>
+  return <section className="empty-state" aria-label={`Empty jobs for ${searchName}`}>
+    <Icon name="documents" size={22}/>
     <h2>No jobs in {searchName} yet.</h2>
     <p role={kind === 'loading' || kind === 'unknown' ? 'status' : undefined}>{emptyStateText(kind, receipt)}</p>
-    <button type="button" onClick={onManageSources}>Manage sources</button>{' '}
-    <button type="button" onClick={onCaptureJob}>Capture a job</button>
+    <div className="empty-state-actions">
+      <button type="button" onClick={onManageSources}>Manage sources</button>
+      <button type="button" onClick={onCaptureJob}>Capture a job</button>
+    </div>
   </section>;
 }

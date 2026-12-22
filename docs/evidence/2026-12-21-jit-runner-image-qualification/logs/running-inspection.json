@@ -1,0 +1,94 @@
+{
+  "cmdlines": {
+    "1": "/usr/bin/python3.12 -I -B /opt/mjobs/jit/entrypoint.py",
+    "7": "/var/lib/mjobs-jit/runner/bin/Runner.Listener run"
+  },
+  "listener_cmdlines": [
+    "/var/lib/mjobs-jit/runner/bin/Runner.Listener run"
+  ],
+  "entrypoint_cmdlines": [
+    "/usr/bin/python3.12 -I -B /opt/mjobs/jit/entrypoint.py"
+  ],
+  "shell_daemon_cmdlines": [],
+  "wrapper_env_has_marker": false,
+  "wrapper_env_has_jit_var": false,
+  "wrapper_cmdline_has_marker": false,
+  "listener_cmdline_has_marker": false,
+  "listener_env_proxy_vars": [],
+  "diag_file_count": 1,
+  "runner_final_settings": {
+    "AgentId": "1",
+    "AgentName": "synthetic-jit-runner",
+    "PoolId": "1",
+    "PoolName": null,
+    "ServerUrl": "https://127.0.0.1:9/",
+    "Ephemeral": true,
+    "DisableUpdate": true,
+    "WorkFolder": "_work"
+  },
+  "runner_final_ephemeral": true,
+  "runner_final_disableupdate": true,
+  "runner_final_workfolder": "_work",
+  "config_modes": {
+    ".runner": "0o600",
+    ".credentials": "0o600",
+    ".credentials_rsaparams": "0o600"
+  },
+  "credentials_has_marker": true,
+  "runtime_mount_tmpfs": true,
+  "rootfs_write_denied": true,
+  "runtime_du_kb": "83368\t/var/lib/mjobs-jit",
+  "runtime_df": "Filesystem     1024-blocks  Used Available Capacity Mounted on\ntmpfs              1048576 83368    965208       8% /var/lib/mjobs-jit",
+  "runner_tool_cache": "/var/lib/mjobs-jit/toolcache",
+  "node_toolcache_entries": [
+    ".complete",
+    "bin",
+    "include",
+    "lib",
+    "share"
+  ],
+  "node_toolcache_complete": true,
+  "node_toolcache_node_version": "v24.24.0",
+  "node_toolcache_npm_version": "11.21.3",
+  "raw_token_in_diag": false,
+  "marker_in_diag": false,
+  "diag_removing_env_line": true,
+  "diag_env_arg_masked_line": true,
+  "host": {
+    "readonly_rootfs": true,
+    "network_mode": "none",
+    "cap_drop": [
+      "ALL"
+    ],
+    "security_opt": [
+      "no-new-privileges:true"
+    ],
+    "pids_limit": 512,
+    "memory": 2147483648,
+    "nano_cpus": 1000000000,
+    "user": "1001:1001",
+    "mount_types": [],
+    "tmpfs_keys": [
+      "/run",
+      "/tmp",
+      "/var/lib/mjobs-jit"
+    ],
+    "bind_count": 0,
+    "volumes_from": 0
+  },
+  "docker_stats": {
+    "MemUsage": "117.9MiB / 2GiB",
+    "MemPerc": "5.76%",
+    "CPUPerc": "0.13%",
+    "PIDs": "11"
+  },
+  "raw_token_in_container_output": false,
+  "marker_in_container_output": false,
+  "stop": {
+    "client_exit": 143,
+    "elapsed_s": 0.24,
+    "leaked": false,
+    "stdout": "",
+    "stderr": "2026-12-21 19:35:53Z: Runner connect error: Connection refused (127.0.0.1:9). Retrying until reconnected.\n"
+  }
+}

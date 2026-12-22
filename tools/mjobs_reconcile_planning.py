@@ -37,6 +37,26 @@ def load(name: str) -> dict:
 def save(path: Path, data: dict) -> None:
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
+def validate_reference_classification_overrides(
+    reference: dict, expected_reference: set[str], *, valid_areas: set[str] | None = None,
+) -> dict:
+    """Validate the single classification contract used by index and audit tools."""
+    overrides = reference.get("classification_overrides", {})
+    if not isinstance(overrides, dict):
+        raise ValueError("Reference classification overrides must be an object")
+    if set(overrides) - expected_reference:
+        raise ValueError("Unknown reference classification override")
+    for identifier, override in overrides.items():
+        if (not isinstance(override, dict)
+                or set(override) != {"owner_area", "priority"}
+                or not isinstance(override.get("owner_area"), str)
+                or not override["owner_area"].strip()
+                or override.get("priority") not in {f"P{i}" for i in range(7)}):
+            raise ValueError(f"Invalid reference classification override: {identifier}")
+        if valid_areas is not None and override["owner_area"] not in valid_areas:
+            raise ValueError(f"Invalid reference override area: {identifier}")
+    return overrides
+
 def compile_index() -> dict:
     seeds = [json.loads(line) for line in (PLAN / "ISSUE_SEED.jsonl").read_text(
         encoding="utf-8-sig").splitlines() if line.strip()]
@@ -61,14 +81,9 @@ def compile_index() -> dict:
             or reference.get("reference_gap_count") != 59
             or reference.get("original_catalogue_count") != 366):
         raise ValueError("Reference catalogue/map/result coverage mismatch")
-    classification_overrides = reference.get("classification_overrides", {})
-    if not isinstance(classification_overrides, dict) or not set(classification_overrides) <= expected_reference:
-        raise ValueError("Invalid reference classification overrides")
-    for identifier, override in classification_overrides.items():
-        if (not isinstance(override, dict) or set(override) != {"owner_area", "priority"}
-                or not isinstance(override["owner_area"], str) or not override["owner_area"].strip()
-                or override["priority"] not in {f"P{i}" for i in range(7)}):
-            raise ValueError(f"Invalid reference classification override: {identifier}")
+    valid_areas = {path.stem for path in (ROOT / "docs/spec/areas").glob("*.md")}
+    classification_overrides = validate_reference_classification_overrides(
+        reference, expected_reference, valid_areas=valid_areas)
     for identifier, entry in {**by_id, **reference["result_by_id"]}.items():
         _validate_result(identifier, entry)
     for identifier, number in {**issue_map["issues"], **ref_issue_map["issues"]}.items():

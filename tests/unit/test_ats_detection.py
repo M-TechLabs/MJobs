@@ -277,6 +277,16 @@ class ATSDetectionTests(unittest.TestCase):
         self.assertIn("REDIRECT_HOSTNAME", result.evidence)
         self.assertIn("URL_STRUCTURE", result.evidence)
 
+    def test_same_origin_workday_route_structure_is_not_enough_to_identify_ats(self):
+        result = detect_ats(
+            "https://careers.acme.example/wday/cxs/acme/External/jobs",
+        )
+
+        self.assertEqual(result.status, "NO_MATCH")
+        self.assertIsNone(result.provider)
+        self.assertEqual(result.evidence, ())
+        self.assertFalse(result.authoritative_enrollment)
+
     def test_conflicting_vendor_signals_require_review(self):
         result = detect_ats(
             "https://jobs.lever.co/acme",
