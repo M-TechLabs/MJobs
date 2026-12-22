@@ -29,7 +29,7 @@ from starlette.datastructures import MutableHeaders
 from packages.persistence import models as m
 from packages.persistence.store import ProfileVersionConflict, Store, identity, now
 from packages.domain.operation_mode import parse_operation_mode, operation_mode_from_env
-from packages.domain.profile import ContactDetails, JobPreferences
+from packages.domain.profile import LEGAL_DECLARATION_FIELDS, ContactDetails, JobPreferences
 from apps.api.automation_global_switches import (
     create_automation_global_switches_router,
     require_company_discovery_profile,
@@ -1728,6 +1728,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if ('preferences' in payload
                 and 'automation_switches' not in value.preferences.model_fields_set):
             payload['preferences'].pop('automation_switches')
+        if 'preferences' in payload:
+            for field in LEGAL_DECLARATION_FIELDS:
+                if field not in value.preferences.model_fields_set:
+                    payload['preferences'].pop(field)
         try:
             version = store.save_profile(payload, expected_version=value.expected_version,
                                          require_expected_version=True)

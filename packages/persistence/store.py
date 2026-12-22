@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
 
 from packages.domain.safety import Fact
-from packages.domain.profile import ContactDetails, JobPreferences
+from packages.domain.profile import ContactDetails, JobPreferences, LEGAL_DECLARATION_FIELDS
 from packages.domain.operation_mode import WorkspaceModeError, parse_operation_mode
 from packages.persistence import models as m
 from services.normalization.jobs import canonical_job_view, raw_posting_view
@@ -244,6 +244,12 @@ class Store:
                 **incoming_preferences,
                 'automation_switches': previous_preferences['automation_switches'],
             }
+        # A client that does not know the legal declarations must not erase them.
+        # Withdrawal is explicit: send an empty string.
+        preserved = {field: previous_preferences[field] for field in LEGAL_DECLARATION_FIELDS
+                     if field not in incoming_preferences and field in previous_preferences}
+        if preserved:
+            incoming_preferences = {**incoming_preferences, **preserved}
         incoming_discovery = incoming_preferences.get('company_discovery', {})
         previous_discovery = previous_preferences.get('company_discovery') or {}
         if ('lever_employer_verification' not in incoming_discovery
@@ -388,9 +394,11 @@ class Store:
             "confidence": row["confidence"],
         } for row in profile.get("facts", [])]
         facts.sort(key=lambda row: row["id"])
-        # Document exclusions and local preparation do not affect job relevance.
+        # Document exclusions, local preparation and legal declarations do not
+        # affect job relevance.
+        ignored = {"avoid_terms", "form_preparation_enabled", *LEGAL_DECLARATION_FIELDS}
         preferences = {key: value for key, value in profile.get("preferences", {}).items()
-                      if key not in {"avoid_terms", "form_preparation_enabled"}}
+                      if key not in ignored}
         return {"facts": facts, "preferences": preferences}
 
     def profile(self, profile_id, version=None, connection=None):

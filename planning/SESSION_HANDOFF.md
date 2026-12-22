@@ -1182,3 +1182,8 @@ Current PR source head `ae649a8d05a513bb886d93d2fdcc125e7dce5762` is based on `o
 Exact-source local verification on `ae649a8d`: `C:\Tools\Dev\MJobs\.venv\Scripts\python.exe -m pytest tests/unit/test_role_lenses.py tests/unit/test_role_lens_document_generation.py tests/unit/test_secret_scan_sustain_176.py -q` — 13 passed, 9 subtests; `C:\Tools\Dev\MJobs\.venv\Scripts\python.exe -m tools.verification.commit_provenance --commit HEAD` — PASS; `git diff --check` — PASS. Current `gh pr checks 1154` reports all 20 hosted checks passing, including Security / secret scan, CI / required, integration shards 0–7 and PostgreSQL/Redis, Python, Web, and Compose. Earlier failures in runs `47718838810`, `47722226895`, and the first attempt of `47722537638` were superseded by passing checks on this head.
 
 The live PR queue is above its soft cap (83 development PRs, 16 drafts); #1154 is already counted, and this is a bounded update to that existing PR, not a new PR. Independent Batch E review `https://github.com/MulattoTech/MJobs/pull/1154#pullrequestreview-6213421877` is `COMMENTED` on old SHA `22cb628005a33dfb11bd602337a20130af8e98c8`; current-head independent review remains NOT_RUN and requested through the orchestrator. Canonical MJ-REF-001 remains PARTIAL; shared acceptance matrices/index remain untouched. Preserve the ACTIVE native goal until focused checks and independent review pass. No ephemeral AO review runner was triggered.
+
+## 2026-12-22 — #108 / MJ-REQ-107 legal declaration controls (local, PARTIAL)
+
+Branch `MulattoTech/finish-108-luna`: unpushed, no PR. Details, executed checks, open checklist and NOT_RUN gaps are in
+`docs/evidence/2026-12-22-mj-req-107-legal-declarations.md`. Next: connected browser save/reload check and independent review.

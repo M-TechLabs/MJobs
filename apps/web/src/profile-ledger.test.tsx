@@ -301,3 +301,44 @@ describe('ProfileLedger (Career Ledger #1851)', () => {
     }
   });
 });
+
+describe('MJ-REQ-107 legal declarations', () => {
+  const declarations = [
+    ['profile-criminal-history', 'criminal_history_attestation'],
+    ['profile-minimum-age', 'minimum_age_attestation'],
+    ['profile-conflicts', 'conflict_of_interest_disclosure'],
+    ['profile-legal-certifications', 'legal_certifications'],
+    ['profile-non-compete', 'non_compete_obligations'],
+  ] as const;
+
+  it('starts every declaration blank', () => {
+    const host = document.createElement('div');
+    host.innerHTML = renderToStaticMarkup(<ProfileLedger {...makeProps()} />);
+    for (const [id] of declarations) {
+      expect(host.querySelector<HTMLInputElement>(`#${id}`)?.value).toBe('');
+      expect(host.querySelector(`label[for="${id}"]`)).not.toBeNull();
+    }
+  });
+
+  it('reports only what the user types, to the matching preference', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const onPreferenceChange = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => { root.render(<ProfileLedger {...makeProps({ onPreferenceChange })} />); });
+    expect(onPreferenceChange).not.toHaveBeenCalled();
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    for (const [id, key] of declarations) {
+      const input = host.querySelector<HTMLInputElement>(`#${id}`)!;
+      await act(async () => {
+        setValue.call(input, 'Typed by the user');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(onPreferenceChange).toHaveBeenLastCalledWith(key, 'Typed by the user');
+    }
+    expect(onPreferenceChange).toHaveBeenCalledTimes(declarations.length);
+    await act(async () => { root.unmount(); });
+    host.remove();
+  });
+});
