@@ -195,7 +195,7 @@ class JobDecisionBriefApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertEqual(self._snapshot(), before)
-        self.assertEqual(body["schema_version"], 2)
+        self.assertEqual(body["schema_version"], 3)
         self.assertEqual(body["title"], "Systems Engineer")
         self.assertEqual(body["scope"]["job_id"], "job-1")
         self.assertEqual(body["scope"]["profile_id"], "fixture")
@@ -241,6 +241,25 @@ class JobDecisionBriefApiTests(unittest.TestCase):
         ))
         self.assertNotIn("alex@example.test", response.text)
         self.assertNotIn("fixture_question", response.text)
+
+    def test_persisted_decision_support_cites_skills_and_flags_truncation(self):
+        self._seed_job(
+            "job-support",
+            description="\n".join(f"Maintain service {index}." for index in range(13)),
+        )
+        body = self.client.get(self._url("job-support")).json()
+        support = body["decision_support"]
+        self.assertEqual(support["state"], "ASSESSED")
+        self.assertEqual(
+            [(row["skill"], row["profile_evidence_refs"]) for row in support["fit"]],
+            [("Python", ["career_facts:python"]), ("SQL", ["career_facts:sql"])],
+        )
+        self.assertEqual([row["skill"] for row in support["gaps"]], ["Docker"])
+        self.assertIn("RESPONSIBILITIES_TRUNCATED", body["unknowns"])
+        self.assertIn("READ_FULL_DESCRIPTION",
+                      [row["code"] for row in support["next_actions"]])
+        self.assertEqual(body["summary"]["method"], "DETERMINISTIC_EXTRACTIVE")
+        self.assertEqual(body["summary"]["omitted"]["responsibility"], 10)
 
     def test_prompt_injection_is_data_and_conflicting_salary_is_not_selected(self):
         self._seed_job(

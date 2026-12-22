@@ -1,0 +1,48 @@
+# MJ-REF-053 (Refs #464): summary and decision support slice
+
+Status: **PARTIAL**. #464 stays open. No acceptance record is changed.
+Base: `76d927eb3d792ecc97b15ebdc501daddd99067ba`. Synthetic fixtures only; no
+live provider call, container, browser run or external submission.
+
+## What changed
+
+The existing read-only route
+`GET /profiles/{profile_id}/jobs/{job_id}/decision-brief` now returns schema
+version 3:
+
+- `summary`: whole statements copied from the hash-checked description, at most
+  three per section, with omitted and unclassified counts.
+- `decision_support`: fit and gaps for the posting's structured skill lists,
+  each citing the job field and approved profile facts; unassessed free-text
+  requirements; risks; advisory next actions. It reports
+  `INSUFFICIENT_EVIDENCE` without structured requirements or approved facts.
+- `unknowns` now names sections that lost rows to the 12-row cap.
+
+`summarize_job_description` also accepts an injected `AITaskRouter`. The
+provider returns statement numbers and sections only. No route injects one, so
+the route performs no provider call.
+
+## Acceptance checklist
+
+| Criterion | State | Evidence and gap |
+| --- | --- | --- |
+| Concise brief: responsibilities, requirements, compensation, risks, unknowns, match rationale | PARTIAL | All fields are returned and tested. `match_rationale` stays UNKNOWN for current match rows, which lack source lineage and scoring contributions. |
+| Separate source facts from inferences; cite snapshot evidence for pursue/skip reasons | PARTIAL | `decision_effect` on each fit/gap cites job and profile evidence. Only structured skills are assessed, not education, experience years, location or pay preference. |
+| Retain brief versions; no unsupported salary or qualification claims | PARTIAL | Content hashes change with source and profile. No brief table or historical readback exists. Unsupported-claim cases are tested. |
+
+## Test strategy coverage
+
+- Run: missing and conflicting compensation, prompt injection, denied,
+  conflicting and unapproved profile facts, invalid provider output, mocked
+  Ollama transport, persisted API readback on disposable SQLite.
+- NOT_RUN: browser readback (no UI on main), full unit suite, PostgreSQL/Redis,
+  Compose, hosted CI, live provider inference.
+
+## Limitations
+
+- Statements are split on sentence punctuation and line breaks. A quote does
+  not carry its list heading, and an abbreviation can split a sentence.
+- Sections are chosen by English cue words or by the provider and are labelled
+  as inferences.
+- The unmounted web panel on `MulattoTech/finish-464-jd-summarizer-next` does
+  not render the new fields.
