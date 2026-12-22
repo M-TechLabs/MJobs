@@ -35,6 +35,10 @@ from services.discovery.sources.remotive import Remotive, SourceError
 from tests.unit.test_ai_tls_handshake import tls_contexts
 
 
+_CONNECT_DEADLINE_ASSERTION_SECONDS = 1.1
+_CONNECT_DEADLINE_OBSERVATION_SLACK_SECONDS = 0.4
+
+
 def peer_closed_within(connection, timeout):
     """Observe peer EOF/reset without charging a fixture thread's scheduling."""
     deadline = time.monotonic() + timeout
@@ -753,10 +757,16 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
                                                  f"Cancelled worker did not finish bounded cleanup during {mode}")
                             else:
                                 if mode == "connect-stall":
-                                    self.assertTrue(connect_exited.wait(1.1),
+                                    # The worker records its exit timestamp before
+                                    # signaling; only the observer wait gets slack.
+                                    self.assertTrue(connect_exited.wait(
+                                        _CONNECT_DEADLINE_ASSERTION_SECONDS
+                                        + _CONNECT_DEADLINE_OBSERVATION_SLACK_SECONDS),
                                                     "TCP connect transport ignored the operation deadline")
-                                    transport_elapsed = connect_exit["at"] - started
-                                    self.assertLess(transport_elapsed, 1.1,
+                                    transport_elapsed = (connect_exit["at"]
+                                                        - phases["deadline_configured_at"])
+                                    self.assertLess(transport_elapsed,
+                                                    _CONNECT_DEADLINE_ASSERTION_SECONDS,
                                                     f"TCP connect transport exceeded the operation deadline: "
                                                     f"{transport_elapsed:.3f}s; exit={connect_exit}")
                                     self.assertEqual(connect_exit["fileno"], -1,
@@ -956,6 +966,12 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
 
     def test_worker_deadline_during_real_tcp_connect_stall(self):
         self.run_source("connect-stall", unwind_delay=.8)
+
+    def test_connect_deadline_elapsed_ignores_pre_budget_worker_delay(self):
+        # This deterministic 1.24s delay precedes the worker's timeout callback.
+        # Anchoring transport elapsed to fixture/thread start would fail even
+        # though the transport honors its full deadline after budget start.
+        self.run_source("connect-stall", worker_entry_delay=1.24)
 
     def test_public_cancel_during_real_tls_handshake_stall(self):
         self.run_source("tls-stall", cancel=True, worker_budget=30)
