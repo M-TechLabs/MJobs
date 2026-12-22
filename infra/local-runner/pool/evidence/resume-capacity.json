@@ -1,0 +1,56 @@
+{
+  "status": "BLOCKED_ENVIRONMENT",
+  "slots": 2,
+  "max_slots": 4,
+  "docker_cpus": 12,
+  "docker_memory_bytes": 42061250560,
+  "existing_running_containers": 29,
+  "requested_cpus": 2.5,
+  "requested_memory_bytes": 4563402752,
+  "runner_cpus": 2,
+  "runner_memory_bytes": 4294967296,
+  "daemon_reserve_cpus": 1.5,
+  "shared_proxy_cpus": 0.5,
+  "shared_proxy_memory_bytes": 268435456,
+  "shared_proxy_accounting": "ADDITIONAL_RESERVATION",
+  "ownership_qualification": "NOT_VERIFIED",
+  "slot_decision": "APPROVED_TWO_SLOTS",
+  "reserved_cpus": 7.499999999999999,
+  "reserved_memory_bytes": 37077647360,
+  "errors": [
+    "existing running container has unbounded CPU or memory"
+  ],
+  "capacity_status": "BLOCKED_ENVIRONMENT",
+  "dependencies": {
+    "runner_image_id": "PINNED_NOT_VERIFIED",
+    "proxy_image_id": "PINNED_NOT_VERIFIED",
+    "contract_sha256": "PINNED_NOT_VERIFIED"
+  },
+  "activation": "OFF",
+  "labels_required": [
+    "self-hosted",
+    "linux",
+    "x64",
+    "mjobs-local-pr",
+    "mjobs-local-pool"
+  ],
+  "hosted_only_workflows": [
+    "connected-acceptance.yml",
+    "release.yml"
+  ],
+  "candidate_source_sha": "6be59ce2af3b50dfc075ccbc170a990e26661ea4",
+  "remaining_gates": [
+    "artifact binding and local image readback via launcher preflight",
+    "fast lane drained and torn down; no simultaneous B1 activation",
+    "reviewed PR1903 input adapter and trusted operator receipt",
+    "qualified bounded writable runtime contract",
+    "trusted shared-pair ownership, operator release and job attribution receipts",
+    "operator-approved registration and lifecycle",
+    "fresh independent exact-head review"
+  ],
+  "observed_at": "2026-12-22T14:16:47.1343-06:00",
+  "observed_source_commit": "4cbb342334c1370efbb30406ccf8ddc139ad5230",
+  "executable_sha256": "c56e731c59f47beb6eea840dbbafc66f42be07dda8eb466cbb121604d72fba97",
+  "directive_memory_ceiling_bytes": 42061246464,
+  "incumbent_mutations_performed": false
+}

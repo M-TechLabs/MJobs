@@ -166,6 +166,7 @@ def plan(*, qualification: InputQualification | None = None, readback=False) -> 
             "shared_pair_decision": dict(SHARED_DECISION),
             "ownership_receipt": "REQUIRED_NOT_SUPPLIED",
             "remaining_gates": ["reviewed PR1903 qualification adapter and trusted operator receipt",
+                                "fresh bounded capacity receipt and fast lane drain/teardown before B1 activation",
                                 "trusted shared-pair ownership and job attribution receipts; network qualification",
                                 "fresh independent exact-head audit and operator activation release"],
             "runner_create_plan_example": runner_arguments(config, network_id="0" * 64,

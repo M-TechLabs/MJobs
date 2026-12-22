@@ -11,6 +11,55 @@ spec.loader.exec_module(admission)
 
 
 class AdmissionTests(unittest.TestCase):
+    def proxy(self):
+        return {"Id": "a" * 64, "Image": admission.IMAGE,
+                "State": {"Running": True},
+                "Config": {"Labels": admission.reference()["owner_labels"]},
+                "HostConfig": {"NanoCpus": 500_000_000, "Memory": 268435456,
+                               "MemorySwap": 268435456}}
+
+    def test_exact_proxy_accounted_once_without_removing_incumbent(self):
+        incumbent = {"State": {"Running": True}, "HostConfig": {
+            "NanoCpus": 8_000_000_000, "Memory": admission.GIB}}
+        containers = [incumbent, self.proxy()]
+        self.assertEqual(admission.capacity(self.info(12), containers)["status"], "BLOCKED_ENVIRONMENT")
+        report = admission.capacity(self.info(12), containers, shared_proxy_id="a" * 64)
+        self.assertEqual(report["status"], "CAPACITY_ONLY_PASS")
+        self.assertEqual(report["reserved_cpus"], 10)
+        self.assertEqual(report["requested_cpus"], 2)
+        self.assertEqual(report["requested_memory_bytes"], 4 * admission.GIB)
+        self.assertEqual(report["existing_running_containers"], 2)
+        self.assertEqual(report["ownership_qualification"], "NOT_VERIFIED")
+
+    def test_proxy_accounting_rejects_missing_duplicate_stopped_or_changed_identity(self):
+        cases = [[], [self.proxy(), self.proxy()]]
+        for key, value in (("Id", "b" * 64), ("Image", "sha256:" + "b" * 64),
+                           ("State", {"Running": False}), ("Config", {"Labels": {}}),
+                           ("HostConfig", {"NanoCpus": 0, "Memory": 268435456})):
+            cases.append([dict(self.proxy(), **{key: value})])
+        for containers in cases:
+            with self.subTest(containers=containers):
+                report = admission.capacity(self.info(), containers, shared_proxy_id="a" * 64)
+                self.assertEqual(report["status"], "BLOCKED_ENVIRONMENT")
+                self.assertEqual(report["requested_cpus"], 2.5)
+        for value in ("a" * 12, "proxy-name", True):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                admission.capacity(self.info(), [self.proxy()], shared_proxy_id=value)
+
+    def test_proxy_discount_never_waives_unbounded_incumbent_or_four_slot_decision(self):
+        containers = [self.proxy(), {"State": {"Running": True}, "HostConfig": {}}]
+        report = admission.capacity(self.info(), containers, shared_proxy_id="a" * 64, slots=4)
+        self.assertEqual(report["status"], "BLOCKED_ENVIRONMENT")
+        self.assertEqual(report["slot_decision"], "NEW_DECISION_REQUIRED")
+
+    def test_resume_budget_is_not_pass_with_unbounded_gateway(self):
+        containers = [{"State": {"Running": True}, "HostConfig": {
+            "NanoCpus": 6_000_000_000, "Memory": 32715571200}}]
+        report = admission.capacity(self.info(12), containers)
+        self.assertEqual(report["requested_cpus"] + report["reserved_cpus"], 10)
+        containers.append({"State": {"Running": True}, "HostConfig": {"Memory": 67108864}})
+        self.assertEqual(admission.capacity(self.info(12), containers)["status"], "BLOCKED_ENVIRONMENT")
+
     def test_approved_reserve_and_proxy_fit_incumbent_envelope(self):
         info = self.info(12)
         info["MemTotal"] = 42061246464

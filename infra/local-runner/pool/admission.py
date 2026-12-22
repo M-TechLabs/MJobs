@@ -12,7 +12,7 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
-from proxy_contract import SHARED_DECISION
+from proxy_contract import IMAGE, SHARED_DECISION, reference
 
 GIB = 1024 ** 3
 LABELS = ["self-hosted", "linux", "x64", "mjobs-local-pr", "mjobs-local-pool"]
@@ -23,15 +23,18 @@ INCOMPATIBLE_RUNNER_IMAGE = "sha256:20700fe77dabb072a0cb49c723e54b9a26c2057c2041
 
 
 def capacity(info: dict, containers: list[dict], *, slots: int = 2,
-             cpus: float = 1, memory_gib: float = 2) -> dict:
+             cpus: float = 1, memory_gib: float = 2,
+             shared_proxy_id: str | None = None) -> dict:
     """Budget against the Docker VM, including every existing running container.
 
     An unlimited incumbent fails closed: observed RSS/CPU samples are not a
     resource reservation. Memory is the cgroup total, including tmpfs pages.
     Dylan approved 1.5 daemon CPUs, four GiB reserve and one 0.5 CPU/256 MiB
-    shared proxy. Never exclude a running container by name or label: if the
-    proxy is already in the inventory this conservatively counts it twice until
-    an independently verified exact-ID ownership adapter accounts for it.
+    shared proxy. An optional exact ID accounts for an already-running proxy
+    once, only after image, owner label and resource readback match. This is
+    arithmetic, not authenticated ownership or network qualification. The live
+    CLI does not accept this input until a trusted ownership adapter is reviewed.
+    Every incumbent remains in reservations, including the matched proxy.
     """
     if type(slots) is not int or not 2 <= slots <= 4:
         raise ValueError("pool size must be 2 through 4")
@@ -39,6 +42,24 @@ def capacity(info: dict, containers: list[dict], *, slots: int = 2,
             or not 0 < cpus <= 2 or not 0 < memory_gib <= 3):
         raise ValueError("invalid per-slot resource limits")
     errors = []
+    proxy_accounted = False
+    if shared_proxy_id is not None:
+        if not isinstance(shared_proxy_id, str) or not re.fullmatch(r"[0-9a-f]{64}", shared_proxy_id):
+            raise ValueError("full shared proxy container ID required")
+        matches = [c for c in containers if c.get("Id") == shared_proxy_id]
+        if len(matches) == 1:
+            proxy = matches[0]
+            host = proxy.get("HostConfig", {})
+            labels = proxy.get("Config", {}).get("Labels") or {}
+            proxy_accounted = (
+                proxy.get("State", {}).get("Running") is True
+                and proxy.get("Image") == IMAGE
+                and all(labels.get(k) == v for k, v in reference()["owner_labels"].items())
+                and host.get("NanoCpus") == 500_000_000
+                and host.get("Memory") == SHARED_DECISION["shared_proxy_memory_bytes"]
+                and host.get("MemorySwap") == SHARED_DECISION["shared_proxy_memory_bytes"])
+        if not proxy_accounted:
+            errors.append("shared proxy exact-ID resource readback mismatch")
     if info.get("OSType") != "linux" or info.get("Architecture") not in {"x86_64", "amd64"}:
         errors.append("Docker must be linux/amd64")
     reserved_cpu = SHARED_DECISION["daemon_reserve_cpus"]
@@ -61,6 +82,9 @@ def capacity(info: dict, containers: list[dict], *, slots: int = 2,
     total_memory = info.get("MemTotal", 0)
     requested_cpu = slots * cpus + SHARED_DECISION["shared_proxy_cpus"]
     requested_memory = int(slots * memory_gib * GIB) + SHARED_DECISION["shared_proxy_memory_bytes"]
+    if proxy_accounted:
+        requested_cpu -= SHARED_DECISION["shared_proxy_cpus"]
+        requested_memory -= SHARED_DECISION["shared_proxy_memory_bytes"]
     if requested_cpu + reserved_cpu > total_cpu:
         errors.append("pool plus reservations exceeds Docker CPU allocation")
     if requested_memory + reserved_memory > total_memory:
@@ -73,6 +97,8 @@ def capacity(info: dict, containers: list[dict], *, slots: int = 2,
             "daemon_reserve_cpus": SHARED_DECISION["daemon_reserve_cpus"],
             "shared_proxy_cpus": SHARED_DECISION["shared_proxy_cpus"],
             "shared_proxy_memory_bytes": SHARED_DECISION["shared_proxy_memory_bytes"],
+            "shared_proxy_accounting": "IN_EXISTING_RESERVATIONS" if proxy_accounted else "ADDITIONAL_RESERVATION",
+            "ownership_qualification": "NOT_VERIFIED",
             "slot_decision": "APPROVED_TWO_SLOTS" if slots == 2 else "NEW_DECISION_REQUIRED",
             "reserved_cpus": reserved_cpu, "reserved_memory_bytes": reserved_memory,
             "errors": sorted(set(errors))}
@@ -196,6 +222,7 @@ def main() -> int:
                        "hosted_only_workflows": HOSTED_ONLY,
                        "candidate_source_sha": config["source_sha"],
                        "remaining_gates": ["artifact binding and local image readback via launcher preflight",
+                                           "fast lane drained and torn down; no simultaneous B1 activation",
                                            "reviewed PR1903 input adapter and trusted operator receipt",
                                            "qualified bounded writable runtime contract",
                                            "trusted shared-pair ownership, operator release and job attribution receipts",

@@ -1,4 +1,64 @@
-# Current shared decision continuation - task_031e758f8b32
+# Resume reconciliation — task_f97ab0d3ed96, 2026-12-22
+
+This section supersedes the historical capacity/window statements below. The
+resume directive and its fast-lane CORRECTION were read in full. Activation is
+**HOLD**, auto-merge remains off, and no live resource or setting was changed.
+
+Read-only Docker inspection at about 20:15Z found 29 running containers: the 28
+bounded incumbents total **6.0 CPU / 32,715,571,200 B**, plus the dashboard tailnet
+gateway at **unbounded CPU / 67,108,864 B**. The earlier 8.0 CPU receipt is historical.
+The directive reports 22 caps lowered with 28/28 preserved; this task did not
+repeat that operation or independently certify its before/after preservation.
+No qualified shared proxy image was present among running containers, so the
+additional proxy reservation is appropriate for this observation.
+
+Bounded arithmetic is 6.0 incumbents + 2 runners + 0.5 shared proxy + 1.5 reserve
+= **10.0 CPU**, but the uncapped gateway prevents a capacity PASS. Memory including
+the gateway, runners, proxy and 4 GiB reserve is **41,641,050,112 B**, below the
+directive ceiling **42,061,246,464 B**. Docker reports 42,061,250,560 B (4 KiB more);
+the comparison here retains the lower directive ceiling. Idle usage does not
+bound the gateway's CPU. Dylan must resolve this separately; no cap was changed.
+Sanitized current preflight is `evidence/resume-capacity.json`, bound to the
+admission source SHA-256. Its exit 2 is intentional: BLOCKED_ENVIRONMENT / OFF.
+
+Capacity now offers an exact-ID accounting seam for a running shared proxy.
+It requires a unique full container ID, running state, pinned image, owner-label
+readback, and exact CPU/memory/swap limits. Every incumbent stays in reservations;
+only the additional proxy reservation is removed. This proves arithmetic only,
+not authentic ownership, topology, isolation or operator release. No CLI input
+enables this seam: the trusted live adapter remains unimplemented pending receipt
+qualification. Names and labels alone never authorize a discount.
+
+| Activation gate | Current status and owner action |
+| --- | --- |
+| Bounded capacity | BLOCKED_ENVIRONMENT: unbounded gateway; Dylan decision required |
+| Fast-lane exclusion | HOLD: unprivileged fast lane is being rebuilt separately; drain and tear it down before B1, combined budget about 14 CPU |
+| Artifact binding and local immutable image readback | MATCH from read-only launcher preflight; not runtime qualification |
+| PR #1903 input adapter | BLOCKED_DEPENDENCY: open at 721e95c6c4b5501725f0fcb1d858b8b36886d839 when checked; separately owned |
+| Trusted input/operator receipt | REQUIRED_NOT_SUPPLIED; adapter must authenticate inputs, not just recipe hashes |
+| Shared pair ownership/release/job attribution | REQUIRED_NOT_SUPPLIED; exact IDs, generation, restricted group and per-job receipts still needed |
+| Live JIT, registration, job, cleanup, isolation | NOT_RUN; explicit Dylan approval and independent preactivation qualification needed |
+| Windows power-loss journal durability | NOT_QUALIFIED; unchanged limitation |
+| Four slots | NEW_DECISION_REQUIRED even if arithmetic fits; only two are approved |
+| Independent review | Fresh exact-head review required; old-head GO does not transfer |
+
+Coordinator notified via msg_417dacf9c972 of the gateway blocker and exact #1903
+interface dependency. No separately owned files were changed. GitHub reported
+zero registered runners; no B1 runner names or local job run ID exist to report.
+Current main dba1378a4fd9e55f4306bb8b9ae6df8cf214d9b7 has no incoming pool changes;
+PR is mergeable, so no unnecessary base merge/rebase was performed.
+
+Focused Windows Python 3.12 verification: 71 tests run, 70 passed, one Windows
+real-symlink test skipped; deterministic link-refusal test passed. Scoped ruff
+passed. Non-integration prepush passed policy, secret scan and diff; automatic
+Python/web selection skipped these paths, so the focused suite ran explicitly.
+Live fixtures, full regression and new-head hosted checks are NOT_RUN locally.
+Publication requires running <18, queued <=15 and no active branch run, then one
+non-force push; review, required checks and activation remain separate gates.
+
+---
+
+# Historical shared decision continuation - task_031e758f8b32
 
 Dylan's 00:38Z decision supersedes the earlier unresolved topology and 2 CPU
 reserve discussion below. Shared pair pr1893-main-pair is selected, peer access
