@@ -4,25 +4,25 @@
   "objective": "Close locally reachable MJ-REQ-127 credential-storage acceptance gaps",
   "owner": "Claude claude-sonnet-5-6 task_d4b5c02c4a97",
   "branch": "MulattoTech/finish-128-acceptance-gaps",
-  "head_sha": "689db13dcb97a329d9b827232800e1c47a146099",
+  "head_sha": "8f5d8ada92a25caca7ab017cf7cf64474109bdcb",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "Coordinator requests independent exact-head DeepSeek security audit of draft PR 1915; keep Refs only and auto-merge OFF",
-  "created_at": "2026-12-22T20:34:37.346860+00:00",
+  "next_action": "Push queued until hosted budget admits and coordinator confirms, then request re-audit. Last product or test commit is 689db13dc; head_sha and later commits are docs or handoff only, so the PR head is newer than head_sha. Keep draft, Refs only, auto-merge OFF",
+  "created_at": "2026-12-22T20:42:22.019334+00:00",
   "requirements": [
     "MJ-REQ-127"
   ],
   "tests": [
     {
-      "command": "Commit 9bc70e915: Linux 424, PostgreSQL 47, frontend build, secret scan. Follow-up source commit: focused Gmail and email tests 66 passed",
+      "command": "Commit 9bc70e915: Linux 424, PostgreSQL 47, frontend build, secret scan. Commit 689db13dc: focused Gmail and email tests 66 passed on Windows. Independent audit GO with conditions applies to ef7e352bf only",
       "result": "PASS"
     },
     {
-      "command": "PostgreSQL, Linux, browser and frontend reruns after follow-up; hosted heavy jobs; independent audit",
+      "command": "Final-head hosted heavy jobs, Linux, PostgreSQL, browser, frontend and secret scan; re-audit of the new head",
       "result": "NOT_RUN"
     }
   ],
   "blockers": [
-    "Windows named-profile metadata test fails on base too; Windows DACL policy for token files and .env undecided"
+    "Heavy local gates held by coordinator; Windows named-profile metadata test fails on base too; Windows DACL policy for token files and .env is an open owner decision"
   ],
   "transfer_history": [
     {
