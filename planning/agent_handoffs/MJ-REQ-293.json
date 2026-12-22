@@ -1,27 +1,56 @@
 {
   "schema_version": 1,
   "task_id": "MJ-REQ-293",
-  "objective": "Record merged PR 1896 and refreshed close-last preflight, Refs 294",
+  "objective": "Record merged PR 1896 and refreshed close-last preflight in draft PR 1910, Refs 294",
   "owner": "refill-astra-294",
   "branch": "MulattoTech/finish-294-refill-astra",
-  "head_sha": "dba1378a4fd9e55f4306bb8b9ae6df8cf214d9b7",
+  "head_sha": "7a301c5a5737158abb92a220cdbf4946bc961e06",
+  "base_sha": "dba1378a4fd9e55f4306bb8b9ae6df8cf214d9b7",
+  "head_sha_note": "head_sha is the audited PR head. The commit carrying this file is its child because a commit cannot name itself, so freshness reports STALE_ANCESTOR_LOCAL_ADVANCED until the next checkpoint.",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "Independent review of the post-merge note correction; umbrella 294 stays open until every tracked prerequisite is closed and reconciled",
-  "created_at": "2026-12-22T20:20:19.053490+00:00",
+  "next_action": "Push the correction when hosted capacity admits, then get a fresh exact-head audit; keep draft, auto-merge off and umbrella 294 open",
+  "created_at": "2026-12-22T20:30:25.194680+00:00",
   "requirements": [
     "MJ-REQ-293"
   ],
   "tests": [
     {
-      "command": "pytest tests/unit/test_dod_close_last.py tests/unit/test_acceptance_integrity.py on dba1378a4: 136 passed, 3 skipped; catalogue, progress validate and dashboard check PASS",
-      "result": "PASS"
+      "command": "python -m pytest -q tests/unit/test_dod_close_last.py tests/unit/test_acceptance_integrity.py on base dba1378a4fd9e55f4306bb8b9ae6df8cf214d9b7: 136 passed, 3 skipped",
+      "result": "PASS",
+      "revision": "dba1378a4fd9e55f4306bb8b9ae6df8cf214d9b7",
+      "passed": 136,
+      "skipped": 3
     },
     {
-      "command": "Full unit, integration, browser and release acceptance; independent review of this correction",
+      "command": "python -m pytest -q tests/unit/test_dod_close_last.py tests/unit/test_acceptance_integrity.py on head 7a301c5a5737158abb92a220cdbf4946bc961e06: 136 passed, 3 skipped",
+      "result": "PASS",
+      "revision": "7a301c5a5737158abb92a220cdbf4946bc961e06",
+      "passed": 136,
+      "skipped": 3
+    },
+    {
+      "command": "Skipped on both runs, not passes: 3 symlink cases at tests/unit/test_acceptance_integrity.py:328 (Windows symlink privilege unavailable)",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "catalogue, progress validate, progress_dashboard --check, commit_provenance --commit HEAD and git diff --check on head 7a301c5a5737158abb92a220cdbf4946bc961e06",
+      "result": "PASS",
+      "revision": "7a301c5a5737158abb92a220cdbf4946bc961e06"
+    },
+    {
+      "command": "gitleaks 8.30.1 over dba1378a4fd9e55f4306bb8b9ae6df8cf214d9b7..7a301c5a5737158abb92a220cdbf4946bc961e06",
+      "result": "PASS",
+      "revision": "7a301c5a5737158abb92a220cdbf4946bc961e06"
+    },
+    {
+      "command": "Full unit, integration, browser, web build and release acceptance",
       "result": "NOT_RUN"
     }
   ],
   "blockers": [
-    "100 open prerequisites; 103 recorded non-PASS requirements; 12 closed-issue acceptance discrepancies"
+    "99 open prerequisites",
+    "#905 closed NOT_PLANNED; owner disposition review required",
+    "103 recorded non-PASS requirements (61 PARTIAL, 42 NOT_RUN)",
+    "12 closed-issue acceptance discrepancies"
   ]
 }

@@ -5299,10 +5299,11 @@
           "merged_at": "2026-12-21T21:56:12Z",
           "closes_issue_on_merge": false,
           "auto_merge": false,
-          "scope": "PR #1896 (Refs #294) merged through the merge queue after an independent DeepSeek GO on 067291df8846ac5fd1c30f2e8de7817eda3cabd7. It adds the read-only close-last validator and 140-issue scope manifest only. A live preflight on main dba1378a4fd9e55f4306bb8b9ae6df8cf214d9b7 (2026-12-22T20:17:58Z) is BLOCKED: 100 open prerequisites, 103 recorded non-PASS requirements (61 PARTIAL, 42 NOT_RUN) and 12 closed-issue acceptance discrepancies. #294 remains open; no canonical acceptance promotion or closure.",
+          "scope": "PR #1896 (Refs #294) merged through the merge queue after an independent DeepSeek GO on 067291df8846ac5fd1c30f2e8de7817eda3cabd7. It adds the read-only close-last validator and 140-issue scope manifest only. A live preflight at 2026-12-22T20:30:22Z (source 7a301c5a5737158abb92a220cdbf4946bc961e06) has 99 open prerequisites, #905 closed NOT_PLANNED awaiting owner disposition, 103 recorded non-PASS requirements (61 PARTIAL, 42 NOT_RUN) and 12 closed-issue acceptance discrepancies. #294 remains OPEN and the close-last preflight is BLOCKED. REQUIREMENT_INDEX records MJ-REQ-293 as PASS (scoped local acceptance); this slice does not change it, and it is not closure authority.",
           "validation": [
             "docs/evidence/2026-12-21-mj-req-293-close-last.json",
-            "docs/evidence/2026-12-22-mj-req-293-close-last.json"
+            "docs/evidence/2026-12-22-mj-req-293-close-last.json",
+            "docs/evidence/2026-12-22-mj-req-293-close-last-after-905.json"
           ]
         }
       ]
