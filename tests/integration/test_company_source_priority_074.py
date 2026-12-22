@@ -193,6 +193,48 @@ class SourcePriorityRecomputeTests(unittest.TestCase):
         finally:
             reopened.engine.dispose()
 
+    def test_profile_scoped_priority_and_api_outcome_survive_reopen(self):
+        self.store.save_profile({**PROFILE, 'id': 'other', 'name': 'Other Profile',
+                                 'email': 'other@example.invalid'})
+        src = self.source('profile-scoped')
+        self.job(src, 'outcome-job')
+        with self.store.engine.begin() as c:
+            upsert(c, m.routes, {'id': 'outcome-route', 'job_id': 'outcome-job', 'company_id': 'acme',
+                'provider': 'rss', 'tenant': 'acme', 'requisition': 'outcome-job',
+                'url': 'https://careers.example/outcome-job'})
+            upsert(c, m.applications, {'id': 'outcome-app', 'job_id': 'outcome-job',
+                'route_id': 'outcome-route', 'profile_id': 'fixture', 'profile_version': self.version,
+                'state': 'CONFIRMED', 'target': 'LOCAL', 'fact_ids': [], 'trace': {},
+                'document_version': 1, 'confirmation': None,
+                'created_at': '2026-12-01T00:00:00Z', 'submitted_at': '2026-12-01T00:00:00Z'})
+
+        set_company_preference(self.store, 'other', 'acme', 'BLACKLISTED', 'other-blacklist')
+        self.run_priority()
+        self.assertEqual(self.priority(src), 'LOW')
+        self.assertEqual({row['id']: row['priority'] for row in sources.list_company_source_view(
+            self.store, 'other')}[src['id']], 'DORMANT')
+
+        app = create_app(self.store, 'http://127.0.0.1:8090', self.root, operation_mode='FIXTURE')
+        with TestClient(app) as client:
+            response = client.put(
+                '/profiles/fixture/applications/outcome-app/tracking/status',
+                json={'status': 'OFFER', 'request_id': 'api-offer'},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual({row['id']: row['priority'] for row in sources.list_company_source_view(
+                self.store, 'fixture')}[src['id']], 'NORMAL')
+            self.assertEqual({row['id']: row['priority'] for row in sources.list_company_source_view(
+                self.store, 'other')}[src['id']], 'DORMANT')
+
+        reopened = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
+        try:
+            self.assertEqual({row['id']: row['priority'] for row in sources.list_company_source_view(
+                reopened, 'fixture')}[src['id']], 'NORMAL')
+            self.assertEqual({row['id']: row['priority'] for row in sources.list_company_source_view(
+                reopened, 'other')}[src['id']], 'DORMANT')
+        finally:
+            reopened.engine.dispose()
+
     def test_relevance_threshold_boundary(self):
         src = self.source()
         self.job(src, 'edge', score=RELEVANT_MATCH_MINIMUM - 0.01)
