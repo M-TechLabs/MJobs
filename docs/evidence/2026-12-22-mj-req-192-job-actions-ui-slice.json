@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "recorded_at_utc": "2026-12-22T20:23:25Z",
+  "recorded_at_utc": "2026-12-22T20:33:53Z",
   "requirement_id": "MJ-REQ-192",
   "issue": 193,
   "result": "PARTIAL",
@@ -8,11 +8,12 @@
   "tested": {
     "revision": "147c39e59499c1c9f28b28c9023509b55214b863",
     "tree": "cf0598bee6acc8c7a54a0803bc4d0f9bbe4bfc97",
+    "source_sha256_basis": "raw canonical LF git blob bytes at tested.revision (git show <revision>:<path>)",
     "source_sha256": {
-      "apps/web/src/job-application-actions.tsx": "55C6D4A8BFC59BA8EE0209A85EF41F7E328328B25D4A1E9377642A2EBC3B5369",
-      "apps/web/src/job-application-actions.test.tsx": "01A52BBE1F41FCD559E7ED2165CB5F9BB1FFCE10DE2A7A8C06AFDE3D2E19D5B1",
-      "apps/web/src/main.tsx": "AA72C00686962A89E8C4DC40E9BABEB678EEADD03A6BF35E353E6CD7EFD9DA31",
-      "apps/web/src/style.css": "9E7A66AA16E4D3FC27A7883AA3A3EFD0C6218CD54C1E03C336BFDF2732B40EF8",
+      "apps/web/src/job-application-actions.tsx": "17560D9BB0B12B8D875496EAEE0C42E7025D22C2C13A3F620982F0D7BF8864C6",
+      "apps/web/src/job-application-actions.test.tsx": "4F95C19185DD53BB15B4FC3D9F2784B216E6032D3564E5EE6BA9C2CDED573D42",
+      "apps/web/src/main.tsx": "7B16B27ADEBF85908E781AC47EC2D4C9EFAB92DBC5F3B4F99232A495BE6271D3",
+      "apps/web/src/style.css": "D45A38D513DB0DC4B7B44CC188E05D2DF930215C3C4679A99E856AC6552E6750",
       "tests/browser/test_job_actions_193.py": "70488502968918683301D855029B15633734501E81F3C3E0EA143AA1FFB14614"
     },
     "runs": [
@@ -43,15 +44,19 @@
         "result": "PASS"
       },
       {
-        "command": "Local Playwright visual, contrast, overflow, and keyboard focus audit (desktop 1280x800 light/dark, mobile 390x844 light)",
+        "command": "Local Playwright visual, contrast, overflow, and keyboard focus audit (desktop 1280x800 light/dark, mobile 390x844 light/dark)",
         "result": "PASS",
-        "contrast_checked": 24,
+        "artifacts_dir": "docs/design/screenshots/193/",
+        "contrast_report": "docs/design/screenshots/193/contrast-audit.json",
+        "contrast_checked_per_cell": 24,
+        "contrast_checked_total": 96,
         "light_contrast_failures": 0,
         "dark_contrast_failures": 0,
         "desktop_horizontal_overflow": false,
         "mobile_horizontal_overflow": false,
-        "focus_visible": "3px solid rgb(22, 93, 204) (#165DCC) verified via keyboard Tab",
-        "note": "Local before/after PNGs captured outside git in agent scratch directory; no PNGs committed."
+        "focus_visible_light": "3px solid rgb(22, 93, 204) (#165DCC) verified via keyboard Tab",
+        "focus_visible_dark": "3px solid rgb(167, 217, 204) (#A7D9CC) verified via keyboard Tab",
+        "note": "Comparable before (dba1378a4) and after (147c39e59) desktop 1280x800 and mobile 390x844 light/dark PNGs committed under docs/design/screenshots/193/."
       },
       {
         "command": "gitleaks",
@@ -60,7 +65,8 @@
       }
     ]
   },
+  "planning_files_note": "planning/IMPLEMENTATION_STATE.json and planning/PR_QUEUE.json intentionally left untouched in this worker PR per single-writer shared planning policy in AGENTS.md / docs/AI_AGENT_CONTINUITY.md; coordinator may apply any tracking update separately.",
   "scope": "Local SQLite persistence, loopback Chromium, and synthetic POST /applications + /operations interceptors for route-mode payloads. External submission remains OFF; no provider, external application, or deployment was used.",
   "remaining": "MJ-REQ-192 remains PARTIAL pending hosted CI / required, independent DeepSeek exact-head audit, real end-to-end document generation worker execution (unmocked POST /applications with Redis/worker PDF render), full browser regression suite, and live acceptance evidence. Note: prior commit ec99f2e9a recorded the pre-rebase tracking-only proof (761d996f8).",
-  "cleanup": "Temporary apps/web/node_modules junction and generated apps/web/dist removed; working tree clean."
+  "cleanup": "Temporary apps/web/node_modules junction, temporary detached before-worktree, and generated apps/web/dist removed; working tree clean."
 }
