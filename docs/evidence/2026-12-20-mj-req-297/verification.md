@@ -21,12 +21,24 @@ rejected schema exposure, and existing deterministic refusal boundaries.
 
 ## Exact source and validation
 
-The capability implementation commit is `8ef4fa9c1e0a6a0fb70ed5986f15dbc77c334a27`. The exact PR candidate
-on which the listed test commands were executed was `67fc8282d448d0a51870b9ec915ca1884f34255e`; it includes
-latest `origin/main` `06d85745231007e36db9ad919a894a7090ffc37e`. GitHub now reports PR #1833 base ref
-`06d85745231007e36db9ad919a894a7090ffc37e`. This verification-record-only follow-up does not change executable
-or test files. Commands ran from the assigned worktree with the pinned Windows
-project interpreter.
+Revalidated on Windows on 2026-12-22 at approximately 20:24-20:27 UTC.
+The tested merged source is `f5490df7621f45d1695748d7889a85510a11e813`,
+combining PR head `26c91140c2e6d644def244035c4b1752b65bffe9` with verified
+main `dba1378a4fd9e55f4306bb8b9ae6df8cf214d9b7`. The merge was conflict-free.
+The guard implementation and focused guard tests are byte-identical to
+`26c91140`; no capability classification or review gate was weakened.
+The five-file suite ran on the identical precommit source tree; the broader
+and policy suites were rerun on committed `f5490df76` with the interpreter below.
+This evidence/queue/handoff follow-up changes no executable or test inputs.
+
+Historical lineage: implementation `8ef4fa9c1e0a6a0fb70ed5986f15dbc77c334a27`
+was included in tested candidate `67fc8282d448d0a51870b9ec915ca1884f34255e`
+with then-base `06d85745231007e36db9ad919a894a7090ffc37e`.
+The delta from `67fc8282` to `26c91140` changed only this evidence file and
+text in CAPABILITY_MATRIX, IMPLEMENTATION_STATE and PR_QUEUE; it did not
+change executable code or tests. Those revisions are historical, not the
+current base or fresh acceptance evidence. Earlier 44/69 and 106/91 counts
+were historical results superseded by the executed commands below.
 
 Five-file targeted suite:
 
@@ -52,11 +64,26 @@ H:\DEV\MJobs\.venv\Scripts\python.exe -m pytest tests/unit/test_sensitive_answer
 
 Result: **8 passed, 20 subtests passed**.
 
-The compact index was regenerated from the acceptance matrices. Catalogue,
-`progress validate`, dashboard `--check`, source commit provenance, and
-`git diff --check` all PASS on this updated source/evidence tree; the dashboard
-reports CURRENT. Hosted `CI / required` and the fresh exact-head independent
-review remain separate pending gates.
+`python tools/mjobs_reconcile_planning.py --apply` and
+`python -m tools.verification.progress_dashboard --write` regenerated the
+index, card and dashboard without promoting any acceptance state. Original
+requirements: 283 PASS / 50 PARTIAL / 33 NOT_RUN. Reference items remain
+separate: 38 PASS / 11 PARTIAL / 10 NOT_RUN. Combined index: 321 / 61 / 43.
+
+Catalogue, `progress validate`, `reference_provenance`, source commit
+provenance and `git diff --check` PASS; dashboard `--check` reports CURRENT.
+The Linux-only `python -m tools.ci.secret_scan` cannot run on this Windows
+host. The Windows Gitleaks 8.30.1 archive was verified against its release
+checksum (SHA256 `d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e`).
+`gitleaks.exe git . --log-opts=origin/main..HEAD --redact --no-banner
+--report-format json --report-path <temporary-redacted-report>
+--gitleaks-ignore-path .gitleaksignore` passed with no leaks.
+
+Publication is queued for the coordinator's hosted-budget admission; the
+remote PR remains at `26c91140` until an admitted non-force push. Hosted
+`CI / required` and fresh independent DeepSeek review are NOT_RUN for the
+new head. Old green checks do not certify it. Auto-merge stays off and labels
+are unchanged. Merge queue is active; no manual merge is authorized.
 
 ## Runtime observation
 
