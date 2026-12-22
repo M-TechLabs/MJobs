@@ -33,8 +33,17 @@ of load effects. The complete gate passed without a retry.
 
 The receipt-only follow-up changes this handoff alone; executable and test
 source remains exactly `c1c578314`. Its full suite includes the item6/base
-#1896/#1895 changes missing from older B3 receipts. Live-main `feb47545a`/#1859
-remains outside this local tree, requiring fresh combined-base hosted checks.
+#1896/#1895 changes missing from older B3 receipts. The corrected origin/main
+readback on 2026-12-22 is `18089cf5defcfce72183eac507e7a886337784bb`, including
+#1859 (`feb47545a`) and #1899 (dedicated JIT runner image). Both are unrelated
+to the 14-file composition, with zero path overlap. #1899 changed 31 files,
+including `tests/unit/test_jit_runner_image.py`; its added/changed tests are
+outside the local `c1c578314` full-gate receipt. #1899 had already merged before
+that gate and the prior report, so the earlier `feb47545a` annotation was stale.
+`git merge-tree --write-tree 18089cf5d ffce432ce` completed cleanly with tree
+`cfdd1628c4bdc4ee83df7e34410c304b7813d20c`. This is conflict evidence, not test
+coverage. Fresh combined-live-base hosted checks after normal PR publication
+remain required before integration.
 Fresh independent review must bind the final documentation head. Remote PR
 #1906 remains draft at `ff1ea18c3`, with its body untouched and auto-merge off;
 publication remains coordinator/budget-gated. Local routing/fallback stay
@@ -68,9 +77,11 @@ not a reuse of the historical full B2 receipts below. At this initial checkpoint
 full composed PG/Redis was NOT_RUN; the subsequent receipt above supersedes it.
 Live runner measurements and hosted combined-base checks remain NOT_MEASURED
 and NOT_RUN respectively. Fresh exact-head independent
-review remains required. Live main feb47545a includes #1859 changes outside this
-item6/bf2ed4f93-based composition; see CI_COMPOSITION.md for the base gap and
-seven-job pre-GO estimate, which excludes other sibling workflows.
+review remains required. Corrected live-main readback `18089cf5d` includes both
+#1859 and #1899 outside this item6/bf2ed4f93-based composition; #1899 tests are
+not covered by the local receipt. See the corrected base-gap evidence above
+and CI_COMPOSITION.md for the seven-job pre-GO estimate, which excludes other
+sibling workflows.
 
 ## Complete correction gate PASS, 2026-12-21 23:01Z
 
