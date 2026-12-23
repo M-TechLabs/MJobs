@@ -4,20 +4,16 @@
   "objective": "Prove company-source page work is bounded at thousands of sources (#232, PARTIAL, Refs only)",
   "owner": "claude-luna-232",
   "branch": "MulattoTech/finish-232-luna",
-  "head_sha": "363b126bdfac747c0c344d9a5a9a00f3b0cd90ca",
+  "head_sha": "30e0584ba75dc1403e441345cd7e71b712cb8d9d",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "After #75 lands, merge main, rerun scale and view tests, then PostgreSQL run and large-volume timing including the audit_events full scan, before any push",
-  "created_at": "2026-12-22T21:19:59.919834+00:00",
+  "next_action": "Before any push: PostgreSQL run and large-volume timing; both audit_events full scans need an index migration (unassigned); unpaginated GET /company-sources/view remains a legacy contract pinned by tests",
+  "created_at": "2026-12-23T13:53:57.758062+00:00",
   "requirements": [
     "MJ-REQ-231"
   ],
   "tests": [
     {
-      "command": "SQLite view-related tests 504 passed 25 skipped 432 subtests at 363b126bd content",
-      "result": "PASS"
-    },
-    {
-      "command": "catalogue, progress validate, dashboard check, repository policy, ownership index, diff check, provenance",
+      "command": "SQLite company_context, source_view_pagination, source_view_scale_232, company_context_refresh 45 passed at 30e0584ba75dc1403e441345cd7e71b712cb8d9d; unit -k company_source 39 passed; catalogue, progress validate, dashboard check PASS",
       "result": "PASS"
     },
     {
@@ -26,6 +22,6 @@
     }
   ],
   "blockers": [
-    "audit_events has no index for the page history or profile-company lookups; publication waits for drain and #75"
+    "audit_events has no index for the page history or profile-company lookups; both full scans remain; publication waits for an index migration and drain"
   ]
 }
