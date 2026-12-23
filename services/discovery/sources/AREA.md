@@ -77,6 +77,27 @@ host does not establish employer or ATS authority. The exact public-access scope
 two-request limits, manual routes and qualification state are documented in
 docs/sources/USAJOBS.md.
 
+## Built In blocked evaluation — MJ-REQ-017.S09
+
+No `builtin` source is registered. No first-party documented public
+unauthenticated outbound jobs API or feed contract was found. Built In's
+Community Terms of Use (May 23, 2025), section 3 clause (f), prohibit accessing,
+using, or copying any portion of the Site or Services through bots, spiders,
+scrapers, web crawlers, indexing agents, or other automated devices or
+mechanisms. The Business Terms of Use (updated April 15, 2026) are a Premium
+Employer contract with no public jobs API/feed grant, and the standard job-sync
+instructions describe an inbound employer/ATS feed TO Built In. The 2026-12-06
+check recorded robots.txt HTTP 403; on 2026-12-23 ten bounded unauthenticated
+GETs across four public policy URLs returned HTTP 200, but robots.txt is
+crawler guidance only and does not grant collection rights. No jobs/API
+endpoint was requested and no failure retries, alternate headers, browser
+emulation, proxies, session state, or circumvention were attempted. All
+capabilities remain unsupported and undeclared. Deterministic fixtures live in
+`tests/fixtures/builtin_source_assessment.json` and
+`tests/unit/test_builtin_source.py`; the full blocker and re-evaluation condition
+are documented in `docs/sources/BUILTIN.md` and
+`docs/evidence/2026-12-23-mj-req-017-s09-builtin-evaluation.json`.
+
 ## Explicit source controls during collection
 
 Configured Greenhouse/Lever collectors reject disabled linked company sources before
