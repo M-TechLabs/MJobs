@@ -823,9 +823,19 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     }
   }
 
-  function evaluateLocalFeedback(session: MockInterviewSession, evidence?: LocalInterviewTranscriptEvidence) {
+  // The stored record plus this tab's unsaved answers; a stopped record takes no more of them.
+  function withUnsavedChanges(stored: MockInterviewSession) {
+    return stored.stoppedAt ? stored
+      : withResponseChanges(stored, [...(unsavedChanges.current.get(stored.id)?.values() ?? [])]);
+  }
+
+  function evaluateLocalFeedback(shown: MockInterviewSession, evidence?: LocalInterviewTranscriptEvidence) {
     try {
-      if (!storedSession(session.id)) { closeStaleSession(session.id, 'missing'); return; }
+      // Score the stored answers: feedback on a stale copy would replace newer feedback and be dropped on reload.
+      const stored = storedSession(shown.id);
+      if (!stored) { closeStaleSession(shown.id, 'missing'); return; }
+      if (stored.stoppedAt && !shown.stoppedAt) { closeStaleSession(shown.id, 'stopped'); return; }
+      const session = withUnsavedChanges(stored);
       const result = evaluateSessionInterviewFeedback(session, evidence);
       if (result.sessionId !== session.id || !result.sessionVersion) {
         throw new Error('This session cannot be evaluated because its identifiers are invalid.');
@@ -841,6 +851,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
         throw new Error('Local interview feedback could not be verified after saving.');
       }
       setFeedbackHistory(saved);
+      setSessions(current => current.map(item => item.id === session.id ? session : item));
       setError('');
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save local interview feedback.');
@@ -880,8 +891,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     try {
       const stored = storedSession(session.id);
       if (!stored) { closeStaleSession(session.id, 'missing'); return; }
-      exported = stored.stoppedAt ? stored
-        : withResponseChanges(stored, [...(unsavedChanges.current.get(session.id)?.values() ?? [])]);
+      exported = withUnsavedChanges(stored);
     } catch { /* Keep the on-screen copy so private text can still be recovered. */ }
     const blob = new Blob([JSON.stringify(exported, null, 2)], {type: 'application/json'});
     const url = URL.createObjectURL(blob);

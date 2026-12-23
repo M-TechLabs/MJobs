@@ -1076,7 +1076,7 @@ describe('a stale second tab never writes over the stored record (synthetic medi
       first: mounts[0].container,
       second: mounts[1].container,
       async close() {
-        for (const {root, container} of mounts) { await act(async () => root.unmount()); container.remove(); }
+        for (const {root, container} of mounts.splice(0)) { await act(async () => root.unmount()); container.remove(); }
       },
     };
   }
@@ -1182,5 +1182,37 @@ describe('a stale second tab never writes over the stored record (synthetic medi
       expect(store.rows.size).toBe(0);
       expect(statusText(tabs.second).some(text => text.includes('Saving audio'))).toBe(false);
     } finally { await tabs.close(); mic.restore(); }
+  });
+
+  it('evaluates the stored answers in a stale tab, so the feedback survives a restart', async () => {
+    const tabs = await openTwoTabs();
+    const restarted = document.createElement('div'); document.body.append(restarted);
+    const root = createRoot(restarted);
+    try {
+      await answer(tabs.second, 'Describe a challenge.', 'Older answer.');
+      await answer(tabs.first, 'Describe a challenge.', 'Newer answer from the first tab.');
+      await click(tabs.first, 'Evaluate local feedback');
+      await click(tabs.second, 'Evaluate local feedback');
+      await tabs.close();
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]}
+        sessionStorage={localStorage} fetcher={scopedFetcher('profile', 'job', pack)}/>));
+      await waitFor(() => getByRole(restarted, 'button', {name: 'Delete local feedback'}));
+      expect((getByRole(restarted, 'textbox') as HTMLTextAreaElement).value).toBe('Newer answer from the first tab.');
+    } finally { await tabs.close(); await act(async () => root.unmount()); restarted.remove(); }
+  });
+
+  it('closes a stale tab instead of evaluating over a session stopped elsewhere', async () => {
+    const tabs = await openTwoTabs();
+    try {
+      await answer(tabs.second, 'Describe a challenge.', 'Draft.');
+      await answer(tabs.first, 'Describe a challenge.', 'Final answer.');
+      await click(tabs.first, 'Stop practice session');
+      await click(tabs.second, 'Evaluate local feedback');
+      expect(alertText(tabs.second)).toContain('already stopped');
+      expect(queryByRole(tabs.second, 'button', {name: 'Stop practice session'})).toBeNull();
+      expect(localStorage.getItem('mjobs.mock-interview-feedback.v1:profile:job')).toBeNull();
+      await click(tabs.second, 'Evaluate local feedback');
+      expect(getByRole(tabs.second, 'button', {name: 'Delete local feedback'})).toBeTruthy();
+    } finally { await tabs.close(); }
   });
 });
