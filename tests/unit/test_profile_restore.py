@@ -419,6 +419,7 @@ class ProfileRestoreTests(unittest.TestCase):
             "generated_documents": 1, "jobs": 1, "applications": 1,
             "search_profiles": 1, "ai_task_settings": 0,
             "company_discovery_history": 0,
+            "resume_outcome_bindings": 0, "resume_outcome_events": 0,
         })
         self.assertIn("IMPORTED_FACTS_REQUIRE_REVIEW", result["warnings"])
         self.assertIn("SEARCH_PROFILES_DISABLED", result["warnings"])
