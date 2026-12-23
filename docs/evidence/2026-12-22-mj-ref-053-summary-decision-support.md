@@ -51,4 +51,8 @@ the route performs no provider call.
 - The panel renders summary highlights (with an inference label on section
   headings), fit with profile evidence refs, unevidenced gaps, conflicting gaps
   under their own heading, and next actions. It has not been browser-checked.
-  Only schema-3 fields are rendered; `decision_effect` is returned but not shown.
+  The panel renders every schema-3 field: summary method, omitted and
+  unclassified counts, requirement strength (labelled as inferred when derived
+  from wording), decision effect per row, limitations, unassessed free-text
+  requirements, flagged conditions and next-action evidence refs. Effect labels
+  such as "supports skipping" are a wording choice still open for product review.

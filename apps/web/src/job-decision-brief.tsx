@@ -23,6 +23,7 @@ type SummaryHighlight = {
   attribution: string;
   section_attribution?: string;
 };
+// Backend section values are lowercase: requirement, responsibility, risk.
 type SkillRow = {
   skill: string;
   strength?: string;
@@ -30,6 +31,8 @@ type SkillRow = {
   status: string;
   profile_evidence_refs?: string[];
   decision_effect?: string;
+  attribution?: string;
+  strength_attribution?: string;
 };
 type DecisionSupport = {
   state: string;
@@ -40,6 +43,38 @@ type DecisionSupport = {
   risks?: { text?: string; code: string; evidence_refs: string[]; attribution: string }[];
   next_actions?: { code: string; action: string; evidence_refs: string[] }[];
 };
+
+function humanize(code: string): string {
+  return code.replaceAll('_', ' ').toLowerCase();
+}
+
+function effectLabel(effect: string): string {
+  const labels: Record<string, string> = {
+    SUPPORTS_PURSUE: 'supports pursuing',
+    SUPPORTS_SKIP: 'supports skipping',
+    NEEDS_REVIEW: 'needs review',
+    NEUTRAL: 'neutral',
+  };
+  return labels[effect] ?? humanize(effect);
+}
+
+function limitationLabel(code: string): string {
+  const labels: Record<string, string> = {
+    STRUCTURED_REQUIREMENTS_MISSING: 'The posting has no structured skill list.',
+    APPROVED_PROFILE_FACTS_MISSING: 'No approved profile facts are available to compare.',
+  };
+  return labels[code] ?? `Limitation: ${humanize(code)}.`;
+}
+
+function summaryMethodLabel(method: string): string {
+  if (method === 'AI_SELECTED_QUOTES') return 'AI-selected quotes from the saved description';
+  if (method === 'DETERMINISTIC_EXTRACTIVE') return 'rule-based extract of the saved description';
+  return humanize(method);
+}
+
+function summaryOmittedCount(summary: { omitted?: Record<string, number> }): number {
+  return Object.values(summary.omitted ?? {}).reduce((total, count) => total + count, 0);
+}
 export type JobDecisionBriefData = {
   schema_version: number;
   scope: { job_id: string; profile_id: string; profile_version: string; source_version: string };
@@ -61,6 +96,8 @@ export type JobDecisionBriefData = {
     state: string;
     reason?: string | null;
     highlights: SummaryHighlight[];
+    omitted?: Record<string, number>;
+    unclassified_statements?: number;
   };
   decision_support?: DecisionSupport;
   unknowns: string[];
@@ -154,7 +191,9 @@ export function JobDecisionBrief({
                   <li key={`${row.evidence_ref}-${index}`}>
                     {row.text}
                     {row.strength
-                      ? ` — ${row.strength.toLowerCase().replaceAll('_', ' ')}`
+                      ? ` — ${row.strength.toLowerCase().replaceAll('_', ' ')}${
+                          row.strength_attribution === 'INFERENCE' ? ' (inferred from wording)' : ''
+                        }`
                       : ''}{' '}
                     <small className="muted">Source: {row.evidence_ref}</small>
                   </li>
@@ -226,6 +265,10 @@ export function JobDecisionBrief({
           {brief.summary && (
             <section className="job-detail-subgroup" aria-label="Description summary">
               <h4>Description summary</h4>
+              <p className="muted">
+                Method: {summaryMethodLabel(brief.summary.method)}. Quotes are copied from the saved
+                description.
+              </p>
               {brief.summary.highlights.length ? (
                 <ul>
                   {brief.summary.highlights.map((row, index) => (
@@ -239,7 +282,22 @@ export function JobDecisionBrief({
                   ))}
                 </ul>
               ) : (
-                <p className="muted">No summary highlights could be verified from the saved description.</p>
+                <p className="muted">
+                  No summary highlights could be verified from the saved description
+                  {brief.summary.reason ? ` (${humanize(brief.summary.reason)})` : ''}.
+                </p>
+              )}
+              {summaryOmittedCount(brief.summary) > 0 && (
+                <p className="muted">
+                  {summaryOmittedCount(brief.summary)} statement(s) are not shown because they are
+                  longer than the display limit or exceed the per-section cap.
+                </p>
+              )}
+              {(brief.summary.unclassified_statements ?? 0) > 0 && (
+                <p className="muted">
+                  {brief.summary.unclassified_statements} statement(s) did not match a section and
+                  are not shown.
+                </p>
               )}
             </section>
           )}
@@ -247,10 +305,16 @@ export function JobDecisionBrief({
             <section className="job-detail-subgroup" aria-label="Fit and gaps">
               <h4>Fit and gaps</h4>
               {brief.decision_support.state === 'INSUFFICIENT_EVIDENCE' && (
-                <p className="muted">
-                  Fit cannot be assessed: the posting has no structured skill list or no approved
-                  profile facts are available.
-                </p>
+                <p className="muted">Fit cannot be assessed from the saved sources.</p>
+              )}
+              {(brief.decision_support.limitations ?? []).length > 0 && (
+                <ul aria-label="Assessment limitations">
+                  {(brief.decision_support.limitations ?? []).map((code) => (
+                    <li key={code} className="muted">
+                      {limitationLabel(code)}
+                    </li>
+                  ))}
+                </ul>
               )}
               {(brief.decision_support.fit ?? []).length > 0 && (
                 <>
@@ -265,6 +329,12 @@ export function JobDecisionBrief({
                             <small className="muted">
                               Profile evidence: {row.profile_evidence_refs?.join(', ')}
                             </small>
+                          </>
+                        )}
+                        {row.decision_effect && (
+                          <>
+                            {' '}
+                            <small className="muted">Effect: {effectLabel(row.decision_effect)}</small>
                           </>
                         )}
                       </li>
@@ -283,6 +353,12 @@ export function JobDecisionBrief({
                       .map((row, index) => (
                         <li key={`gap-${row.job_evidence_ref}-${index}`}>
                           {row.skill} <small className="muted">Job source: {row.job_evidence_ref}</small>
+                          {row.decision_effect && (
+                            <>
+                              {' '}
+                              <small className="muted">Effect: {effectLabel(row.decision_effect)}</small>
+                            </>
+                          )}
                         </li>
                       ))}
                   </ul>
@@ -307,8 +383,45 @@ export function JobDecisionBrief({
                               </small>
                             </>
                           )}
+                          {row.decision_effect && (
+                            <>
+                              {' '}
+                              <small className="muted">Effect: {effectLabel(row.decision_effect)}</small>
+                            </>
+                          )}
                         </li>
                       ))}
+                  </ul>
+                </>
+              )}
+              {(brief.decision_support.unassessed_requirements ?? []).length > 0 && (
+                <>
+                  <h4>Free-text requirements not assessed automatically</h4>
+                  <ul>
+                    {(brief.decision_support.unassessed_requirements ?? []).map((row, index) => (
+                      <li key={`unassessed-${row.evidence_ref}-${index}`}>
+                        {row.text} <small className="muted">Source: {row.evidence_ref}</small>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {(brief.decision_support.risks ?? []).length > 0 && (
+                <>
+                  <h4>Flagged conditions</h4>
+                  <ul>
+                    {(brief.decision_support.risks ?? []).map((row, index) => (
+                      <li key={`flag-${row.code}-${index}`}>
+                        {row.text ?? humanize(row.code)}
+                        {row.attribution === 'INFERENCE' ? ' (inferred)' : ''}
+                        {row.evidence_refs.length > 0 && (
+                          <>
+                            {' '}
+                            <small className="muted">Source: {row.evidence_refs.join(', ')}</small>
+                          </>
+                        )}
+                      </li>
+                    ))}
                   </ul>
                 </>
               )}
@@ -317,7 +430,15 @@ export function JobDecisionBrief({
                   <h4>Next actions</h4>
                   <ul>
                     {(brief.decision_support.next_actions ?? []).map((row, index) => (
-                      <li key={`action-${row.code}-${index}`}>{row.action}</li>
+                      <li key={`action-${row.code}-${index}`}>
+                        {row.action}
+                        {row.evidence_refs.length > 0 && (
+                          <>
+                            {' '}
+                            <small className="muted">Evidence: {row.evidence_refs.join(', ')}</small>
+                          </>
+                        )}
+                      </li>
                     ))}
                   </ul>
                 </>

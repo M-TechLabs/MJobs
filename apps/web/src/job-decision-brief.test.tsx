@@ -135,7 +135,7 @@ describe('job decision brief', () => {
         state: 'READY',
         highlights: [
           {
-            section: 'RESPONSIBILITIES',
+            section: 'responsibility',
             text: 'Maintain production systems.',
             evidence_ref: '/description_revision/description',
             attribution: 'SOURCE_FACT',
@@ -199,7 +199,7 @@ describe('job decision brief', () => {
         state: 'READY',
         highlights: [
           {
-            section: 'RISKS',
+            section: 'risk',
             text: 'Must already be authorized to work.',
             evidence_ref: '/description_revision/description',
             attribution: 'SOURCE_FACT',
@@ -259,5 +259,90 @@ describe('job decision brief', () => {
     expect(notEvidencedBlock).not.toContain('Go');
     const summary = getByRole(container, 'region', { name: 'Description summary' }).textContent ?? '';
     expect(summary).toContain('section label is an inference');
+  });
+
+  it('labels inferred requirement strength and shows every backend decision field', async () => {
+    const load = vi.fn().mockResolvedValue({
+      ...brief,
+      schema_version: 3,
+      requirements: [
+        {
+          text: 'Experience with on-call rotations',
+          evidence_ref: '/description_revision/description',
+          attribution: 'SOURCE_FACT',
+          strength: 'REQUIRED',
+          strength_attribution: 'INFERENCE',
+        },
+      ],
+      summary: {
+        method: 'DETERMINISTIC_EXTRACTIVE',
+        state: 'READY',
+        reason: null,
+        highlights: [],
+        omitted: { requirement: 0, responsibility: 1, risk: 0 },
+        unclassified_statements: 2,
+      },
+      decision_support: {
+        state: 'INSUFFICIENT_EVIDENCE',
+        limitations: ['APPROVED_PROFILE_FACTS_MISSING', 'STRUCTURED_REQUIREMENTS_MISSING'],
+        fit: [],
+        gaps: [
+          {
+            skill: 'Python',
+            strength: 'REQUIRED',
+            job_evidence_ref: '/canonical_job/attributes/required_skills/0',
+            status: 'NOT_EVIDENCED_IN_APPROVED_PROFILE',
+            profile_evidence_refs: [],
+            decision_effect: 'SUPPORTS_SKIP',
+          },
+        ],
+        unassessed_requirements: [
+          {
+            text: 'Experience with on-call rotations',
+            evidence_ref: '/description_revision/description',
+            attribution: 'SOURCE_FACT',
+          },
+        ],
+        risks: [
+          {
+            code: 'COMPENSATION_UNKNOWN',
+            evidence_refs: ['/compensation/minimum'],
+            attribution: 'INFERENCE',
+          },
+        ],
+        next_actions: [
+          {
+            code: 'CONFIRM_COMPENSATION',
+            action: 'Confirm pay with the employer; the captured posting does not state it.',
+            evidence_refs: [],
+          },
+          {
+            code: 'READ_FULL_DESCRIPTION',
+            action: 'Read the full posting; parts of it were not assessed automatically.',
+            evidence_refs: ['/description_revision/description'],
+          },
+        ],
+      },
+    });
+    await act(async () =>
+      root.render(<JobDecisionBrief profileId="profile-1" jobId="job-1" load={load} />),
+    );
+
+    expect(getByRole(container, 'region', { name: 'Requirements' }).textContent).toContain(
+      'required (inferred from wording)',
+    );
+    const summary = getByRole(container, 'region', { name: 'Description summary' }).textContent ?? '';
+    expect(summary).toContain('rule-based extract');
+    expect(summary).toContain('1 statement(s) are not shown');
+    expect(summary).toContain('2 statement(s) did not match a section');
+    const support = getByRole(container, 'region', { name: 'Fit and gaps' }).textContent ?? '';
+    expect(support).toContain('The posting has no structured skill list.');
+    expect(support).toContain('No approved profile facts are available to compare.');
+    expect(support).toContain('Effect: supports skipping');
+    expect(support).toContain('Free-text requirements not assessed automatically');
+    expect(support).toContain('Experience with on-call rotations');
+    expect(support).toContain('compensation unknown (inferred)');
+    expect(support).toContain('Source: /compensation/minimum');
+    expect(support).toContain('Evidence: /description_revision/description');
   });
 });
