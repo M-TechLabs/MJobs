@@ -30,7 +30,7 @@ ROUTED_RUNS_ON = (
     "${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && "
     """fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}""")
 ROUTED_WORKFLOWS = frozenset({
-    'ai-task-settings-acceptance.yml', 'browser-regression.yml', 'ci.yml', 'codespaces.yml',
+    'ai-task-settings-acceptance.yml', 'browser-regression.yml', 'ci.yml',
     'connected-acceptance.yml', 'dependency-review.yml', 'integration.yml',
     'scoring-acceptance.yml', 'secret-scan.yml',
 })
