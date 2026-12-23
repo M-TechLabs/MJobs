@@ -4,6 +4,7 @@ from __future__ import annotations
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -156,6 +157,35 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
         artifact = self._get().json()["artifacts"]["draft_answers"]
         self.assertTrue(artifact["answers"][0]["review_required"])
         self.assertIn("sensitive_review", artifact["states"])
+
+    def _with_tracking(self, history):
+        return patch(
+            "services.tracking.follow_up_drafts.list_application_tracking",
+            side_effect=lambda store, profile, ids: {app_id: {"history": history} for app_id in ids})
+
+    def test_follow_up_is_missing_without_a_user_reported_applied_status(self):
+        with self._with_tracking([]):
+            artifact = self._get().json()["artifacts"]["follow_up"]
+        self.assertEqual(artifact["state"], "missing")
+
+    def test_user_reported_applied_status_binds_content_addressed_follow_up(self):
+        history = [{"type": "status", "status": "APPLIED", "attribution": "USER_REPORTED",
+                    "timestamp": "2026-12-01T00:00:00+00:00", "sequence": 3}]
+        with self._with_tracking(history):
+            first = self._get().json()
+            second = self._get().json()
+        artifact = first["artifacts"]["follow_up"]
+        self.assertEqual(len(artifact["artifact_id"]), 64)
+        self.assertEqual(artifact["version"], 3)
+        # Drafts are never verified, so the artifact always needs review.
+        self.assertEqual(artifact["state"], "review_required")
+        self.assertIn("pending_fact", artifact["states"])
+        self.assertIs(first["submission_authorized"], False)
+        self.assertIs(first["send_authorized"], False)
+        # Identity is deterministic across reads and excludes the body text.
+        self.assertEqual(second["artifacts"]["follow_up"]["artifact_id"], artifact["artifact_id"])
+        self.assertEqual(second["manifest_id"], first["manifest_id"])
+        self.assertNotIn("Following up", str(first))
 
     def test_foreign_profile_or_unknown_application_is_404(self):
         self.assertEqual(self._get(profile="other-profile").status_code, 404)
