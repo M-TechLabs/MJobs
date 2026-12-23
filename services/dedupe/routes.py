@@ -596,13 +596,20 @@ def _destination_label(option):
     for alias in [option["preferred_route"], *option["aliases"]]:
         identity = _qualified_ats_identity(alias)
         if identity is not None:
+            label = (
+                f"{identity['provider']} · {identity['tenant']} · "
+                f"{identity['requisition']}"
+            )
+            if identity.get("host"):
+                label += f" ({identity['host']})"
             return {
                 "kind": "VERIFIED_ATS",
                 "company_id": identity["company_id"],
                 "provider": identity["provider"],
                 "tenant": identity["tenant"],
                 "requisition": identity["requisition"],
-                "label": f"{identity['provider']} · {identity['tenant']} · {identity['requisition']}",
+                **({"host": identity["host"]} if identity.get("host") else {}),
+                "label": label,
             }
     preferred = option["preferred_route"]
     authority = preferred.get("authority") or route_authority(preferred)
@@ -711,11 +718,9 @@ def application_destination_explanation(routes, postings):
             }),
             "source_listing_count": len(posting_ids),
             "source_posting_ids": posting_ids,
-            "route_choice_count": 1,
-            "primary_for_application": index == 0,
+            "resolution_basis": basis,
             "explanation": (
-                f"{len(posting_ids)} source listing(s) resolve to this destination via {basis}; "
-                "one route choice is recorded for this destination."
+                f"{len(posting_ids)} source listing(s) resolve to this destination via {basis}."
             ),
         })
 
@@ -727,15 +732,13 @@ def application_destination_explanation(routes, postings):
         label = destinations[0]["destination"]["label"]
         summary = (
             f"{source_listing_count} source listing(s) resolved to 1 application destination "
-            f"({label}); one application is prepared for that destination."
+            f"({label}); preparation records one application bound to that destination."
         )
     else:
-        primary_label = destinations[0]["destination"]["label"]
         summary = (
             f"{source_listing_count} source listing(s) resolved to {destination_count} distinct "
-            f"application destinations; one application is prepared for this job, bound to the "
-            f"first resolved destination ({primary_label}), and {destination_count} route "
-            "choices are recorded."
+            "application destinations; preparation records one application bound to the selected "
+            "route, with one route choice per selected destination option."
         )
     if unmatched:
         summary += (
@@ -744,16 +747,113 @@ def application_destination_explanation(routes, postings):
         )
     return {
         "schema_version": 1,
-        "application_count": 1 if destinations else 0,
         "destination_count": destination_count,
-        "route_choice_count": destination_count,
-        "primary_destination_key": (
-            destinations[0]["destination_key"] if destinations else None
-        ),
         "source_listing_count": source_listing_count,
         "unmatched_source_listing_count": unmatched,
         "destinations": destinations,
         "source_listings": listings,
+        "explanation": summary,
+    }
+
+
+def application_route_explanation(routes, postings, route_choices, selected_route_id):
+    """Explain one persisted application using its route choices and bound route."""
+    base = application_destination_explanation(routes, postings)
+    choices = []
+    for choice in route_choices or []:
+        if not isinstance(choice, Mapping):
+            continue
+        entry = {
+            "route_id": choice.get("route_id"),
+            "underlying_key": choice.get("underlying_key"),
+            "requested_mode": choice.get("requested_mode"),
+            "state": choice.get("state"),
+        }
+        choices.append(entry)
+    modes = sorted({
+        str(choice["requested_mode"]) for choice in choices
+        if isinstance(choice.get("requested_mode"), str) and choice["requested_mode"]
+    })
+    selected_route_id = (
+        selected_route_id if isinstance(selected_route_id, str) and selected_route_id else None
+    )
+    choices_by_destination = {}
+    for choice in choices:
+        for index, destination in enumerate(base["destinations"]):
+            if (choice.get("underlying_key") == destination["destination_key"]
+                    or choice.get("route_id") in destination["route_ids"]):
+                choices_by_destination.setdefault(index, []).append(choice)
+                break
+
+    selected_indexes = []
+    for index, destination in enumerate(base["destinations"]):
+        destination_choices = choices_by_destination.get(index, [])
+        selected = bool(selected_route_id) and (
+            selected_route_id in destination["route_ids"]
+            or any(choice.get("route_id") == selected_route_id
+                   for choice in destination_choices)
+        )
+        if selected:
+            selected_indexes.append(index)
+        destination["persisted_route_choice_count"] = len(destination_choices)
+        destination["persisted_route_choices"] = destination_choices
+        destination["selected_for_application"] = selected
+        destination["primary_for_application"] = selected
+        destination["explanation"] = (
+            f"{destination['source_listing_count']} source listing(s) resolve to this "
+            f"destination via {destination['resolution_basis']}; "
+            f"{len(destination_choices)} persisted route choice(s) map to this destination."
+        )
+
+    primary_destination_key = (
+        base["destinations"][selected_indexes[0]]["destination_key"]
+        if len(selected_indexes) == 1 else None
+    )
+    if len(selected_indexes) == 1:
+        destination = base["destinations"][selected_indexes[0]]
+        mode_suffix = f" in {modes[0]} mode" if len(modes) == 1 else ""
+        if base["destination_count"] == 1:
+            summary = (
+                f"{base['source_listing_count']} source listing(s) resolved to 1 application "
+                f"destination ({destination['destination']['label']}); the persisted "
+                f"application is bound to the selected route "
+                f"({destination['destination']['label']}) with {len(choices)} persisted route "
+                f"choice(s){mode_suffix}."
+            )
+        else:
+            summary = (
+                f"{base['source_listing_count']} source listing(s) resolved to "
+                f"{base['destination_count']} distinct application destinations; the persisted "
+                f"application is bound to the selected route "
+                f"({destination['destination']['label']}) with {len(choices)} persisted route "
+                f"choice(s){mode_suffix}."
+            )
+    elif len(selected_indexes) > 1:
+        summary = (
+            "The selected application route maps to more than one resolved destination; "
+            "no primary destination claim is made."
+        )
+    else:
+        summary = (
+            "The persisted application route is not present in the current resolved "
+            "destinations; no primary destination claim is made."
+        )
+    if base["unmatched_source_listing_count"]:
+        summary += (
+            f" {base['unmatched_source_listing_count']} source listing(s) could not be "
+            "matched to a saved route and are not counted toward a destination."
+        )
+    return {
+        **base,
+        "explanation_scope": "PERSISTED_APPLICATION_ROUTE_CHOICES",
+        "application_count": 1,
+        "route_choice_count": len(choices),
+        "route_choices": choices,
+        "requested_modes": modes,
+        "requested_mode": modes[0] if len(modes) == 1 else None,
+        "selected_route_id": selected_route_id,
+        "selected_route_known": len(selected_indexes) == 1,
+        "primary_destination_key": primary_destination_key,
         "explanation": summary,
     }
 

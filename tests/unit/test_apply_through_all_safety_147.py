@@ -4,6 +4,7 @@ import unittest
 
 from services.dedupe.routes import (
     application_destination_explanation,
+    application_route_explanation,
     canonical_ats_identity,
     canonical_destination_key,
     distinct_route_options,
@@ -87,10 +88,12 @@ class ApplyThroughAllSafety147Tests(unittest.TestCase):
             },
         ]
         explanation = application_destination_explanation(routes, postings)
-        self.assertEqual(explanation["application_count"], 1)
         self.assertEqual(explanation["destination_count"], 1)
         self.assertEqual(explanation["source_listing_count"], 4)
         self.assertEqual(explanation["unmatched_source_listing_count"], 0)
+        self.assertNotIn("application_count", explanation)
+        self.assertNotIn("route_choice_count", explanation)
+        self.assertNotIn("primary_destination_key", explanation)
         self.assertEqual(
             explanation["destinations"][0]["destination"],
             {
@@ -106,15 +109,12 @@ class ApplyThroughAllSafety147Tests(unittest.TestCase):
             explanation["destinations"][0]["source_posting_ids"],
             ["listing-company", "listing-dice", "listing-hiring", "listing-remote"],
         )
-        self.assertEqual(explanation["route_choice_count"], 1)
-        self.assertEqual(explanation["destinations"][0]["route_choice_count"], 1)
-        self.assertIs(
-            explanation["destinations"][0]["primary_for_application"], True,
-        )
         self.assertEqual(
-            explanation["primary_destination_key"],
-            "ats:company-a:greenhouse:acme:123",
+            explanation["destinations"][0]["resolution_basis"],
+            "verified ATS identity (provider, tenant and requisition)",
         )
+        self.assertNotIn("route_choice_count", explanation["destinations"][0])
+        self.assertNotIn("primary_for_application", explanation["destinations"][0])
         self.assertEqual(
             {row["destination_key"] for row in explanation["source_listings"]},
             {"ats:company-a:greenhouse:acme:123"},
@@ -122,6 +122,10 @@ class ApplyThroughAllSafety147Tests(unittest.TestCase):
         self.assertIn("4 source listing(s) resolved to 1 application destination",
                       explanation["explanation"])
         self.assertIn("greenhouse · acme · 123", explanation["explanation"])
+        self.assertIn(
+            "preparation records one application bound to that destination",
+            explanation["explanation"],
+        )
 
     def test_lever_tracking_aliases_collapse_through_canonical_identity(self):
         routes = [
@@ -185,13 +189,9 @@ class ApplyThroughAllSafety147Tests(unittest.TestCase):
             "source_job_id": "mystery-1",
             "application_url": "https://mystery.example/listing/1",
         }])
-        self.assertEqual(explanation["application_count"], 1)
         self.assertEqual(explanation["destination_count"], 5)
-        self.assertEqual(explanation["route_choice_count"], 5)
-        self.assertEqual(
-            explanation["primary_destination_key"],
-            "ats:company-a:ashby:acme:123",
-        )
+        self.assertNotIn("primary_destination_key", explanation)
+        self.assertNotIn("route_choice_count", explanation)
         self.assertEqual(explanation["unmatched_source_listing_count"], 1)
         self.assertIsNone(explanation["source_listings"][0]["destination_key"])
         self.assertEqual(
@@ -200,10 +200,14 @@ class ApplyThroughAllSafety147Tests(unittest.TestCase):
         )
         self.assertIn("could not be matched to a saved route", explanation["explanation"])
         self.assertIn(
-            "one application is prepared for this job",
+            "one application bound to the selected route",
             explanation["explanation"],
         )
-        self.assertIn("5 route choices are recorded", explanation["explanation"])
+        self.assertIn(
+            "one route choice per selected destination option",
+            explanation["explanation"],
+        )
+        self.assertNotIn("first resolved destination", explanation["explanation"])
         self.assertNotIn("prepared per destination", explanation["explanation"])
 
     def test_unrelated_posting_url_stays_unmatched_with_one_saved_route(self):
@@ -218,7 +222,6 @@ class ApplyThroughAllSafety147Tests(unittest.TestCase):
             "application_url": "https://unrelated.example/jobs/999",
         }])
         self.assertEqual(explanation["destination_count"], 1)
-        self.assertEqual(explanation["application_count"], 1)
         self.assertEqual(explanation["unmatched_source_listing_count"], 1)
         self.assertEqual(
             explanation["destinations"][0]["source_listing_count"], 0,
@@ -268,6 +271,76 @@ class ApplyThroughAllSafety147Tests(unittest.TestCase):
             canonical_ats_identity(same_cluster_variant),
             first_identity,
         )
+        workday_explanation = application_destination_explanation([first], [])
+        self.assertEqual(
+            workday_explanation["destinations"][0]["destination"]["host"],
+            "acme.wd1.myworkdayjobs.com",
+        )
+        self.assertIn(
+            "(acme.wd1.myworkdayjobs.com)",
+            workday_explanation["destinations"][0]["destination"]["label"],
+        )
+
+    def test_application_route_explanation_uses_persisted_choice_not_option_order(self):
+        routes = [
+            verified_route(
+                "route-probeeng", requisition="opaque-122",
+                url="https://boards.greenhouse.io/acme/jobs/122",
+            ),
+            verified_route(
+                "route-ops", requisition="opaque-223",
+                url="https://boards.greenhouse.io/acme/jobs/223",
+            ),
+        ]
+        choices = [{
+            "route_id": "route-ops",
+            "underlying_key": "ats:company-a:greenhouse:acme:223",
+            "requested_mode": "THIS_ROUTE",
+            "state": "PLANNED",
+        }]
+        explanation = application_route_explanation(
+            routes, [], choices, "route-ops",
+        )
+        self.assertEqual(explanation["application_count"], 1)
+        self.assertEqual(explanation["route_choice_count"], 1)
+        self.assertEqual(explanation["requested_mode"], "THIS_ROUTE")
+        self.assertEqual(explanation["requested_modes"], ["THIS_ROUTE"])
+        self.assertEqual(explanation["selected_route_id"], "route-ops")
+        self.assertIs(explanation["selected_route_known"], True)
+        self.assertEqual(
+            explanation["primary_destination_key"],
+            "ats:company-a:greenhouse:acme:223",
+        )
+        by_key = {
+            destination["destination_key"]: destination
+            for destination in explanation["destinations"]
+        }
+        probeeng = by_key["ats:company-a:greenhouse:acme:122"]
+        ops = by_key["ats:company-a:greenhouse:acme:223"]
+        self.assertIs(probeeng["primary_for_application"], False)
+        self.assertIs(probeeng["selected_for_application"], False)
+        self.assertEqual(probeeng["persisted_route_choice_count"], 0)
+        self.assertIs(ops["primary_for_application"], True)
+        self.assertIs(ops["selected_for_application"], True)
+        self.assertEqual(ops["persisted_route_choice_count"], 1)
+        self.assertEqual(ops["persisted_route_choices"], choices)
+        self.assertIn("bound to the selected route", explanation["explanation"])
+        self.assertIn("greenhouse · acme · 223", explanation["explanation"])
+        self.assertIn("1 persisted route choice(s) in THIS_ROUTE mode",
+                      explanation["explanation"])
+        self.assertNotIn("first resolved destination", explanation["explanation"])
+
+        unknown = application_route_explanation(
+            routes, [], choices, "route-missing",
+        )
+        self.assertIsNone(unknown["primary_destination_key"])
+        self.assertIs(unknown["selected_route_known"], False)
+        self.assertTrue(all(
+            destination["primary_for_application"] is False
+            for destination in unknown["destinations"]
+        ))
+        self.assertIn("no primary destination claim is made",
+                      unknown["explanation"])
 
     def test_malformed_route_url_does_not_gain_verified_identity(self):
         malformed = verified_route(

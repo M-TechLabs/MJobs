@@ -58,6 +58,7 @@ from services.documents.answers import (
 )
 from services.dedupe.reviews import list_duplicate_reviews, record_review_decision
 from services.dedupe.routes import (application_destination_explanation,
+                                    application_route_explanation,
                                     load_job_routes, list_route_choices, plan_application_routes,
                                     project_route_canonical_ats_identity,
                                     project_route_plan_canonical_ats_identity,
@@ -3181,16 +3182,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     select(m.postings).where(m.postings.c.job_id == data["job_id"])
                     .order_by(m.postings.c.id)
                 ).mappings()]
-            explanation = application_destination_explanation(routes, postings)
-            for destination in explanation["destinations"]:
-                destination["selected_for_application"] = (
-                    destination["destination_key"] == next(
-                        (choice["underlying_key"] for choice in data["route_choices"]
-                         if choice["route_id"] == data.get("route_id")), None
-                    )
-                    or data.get("route_id") in destination["route_ids"]
-                )
-            data["route_explanation"] = explanation
+            data["route_explanation"] = application_route_explanation(
+                routes, postings, data["route_choices"], data.get("route_id"),
+            )
         return data
 
     @app.get("/profiles/{profile_id}/applications/{application_id}/documents")
