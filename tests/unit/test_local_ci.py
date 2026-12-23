@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
+import zipfile
 
 from tools.dev import local_ci
 
@@ -102,6 +103,8 @@ class LocalCiSafetyTests(unittest.TestCase):
         self.assertIn("--pull=false", joined)
         self.assertIn("--container-options --cpus=2 --memory=4g", joined)
         self.assertIn("--matrix shard:2", joined)
+        self.assertIn("--no-cache-server", joined)
+        self.assertIn("--rm", joined)
         self.assertNotIn("docker.sock", joined)
         self.assertNotIn("/var/run/docker", joined)
 
@@ -204,6 +207,32 @@ class LocalCiStagingTests(unittest.TestCase):
             self.assertEqual((staged / "tracked.txt").read_text("utf-8"), "changed")
             self.assertEqual((staged / "new.txt").read_text("utf-8"), "new")
             self.assertFalse((staged / "deleted.txt").exists())
+
+
+class LocalCiArtifactTests(unittest.TestCase):
+    def test_collects_junit_counts_from_act_artifact_zip(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            archive = directory / "1" / "unit-results" / "unit-results.zip"
+            archive.parent.mkdir(parents=True)
+            xml = (
+                '<?xml version="1.0"?><testsuites><testsuite tests="3">'
+                '<testcase name="a"/><testcase name="b"><skipped/></testcase>'
+                '<testcase name="c"><failure/></testcase></testsuite></testsuites>'
+            )
+            with zipfile.ZipFile(archive, "w") as package:
+                package.writestr("unit.xml", xml)
+            report = local_ci.RunReport(
+                job="python", workflow="ci.yml", job_id="python", engine="act",
+                head="a" * 40, branch="test", base="a" * 40, image="image", started_at="now",
+            )
+            counts = local_ci._collect_junit_counts(directory, report)
+        self.assertEqual(
+            counts,
+            {"1/unit-results/unit-results.zip!unit.xml":
+             {"tests": 3, "failures": 1, "errors": 0, "skipped": 1}},
+        )
+        self.assertIn("1/unit-results/unit-results.zip", report.artifacts)
 
 
 if __name__ == "__main__":
