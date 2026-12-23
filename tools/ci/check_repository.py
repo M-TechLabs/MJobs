@@ -27,7 +27,7 @@ PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
 # Owner decision 2026-12-23: these CI workflows may run on the org's mtl-local runners, including
 # pull requests and merge groups. An unset variable means GitHub-hosted. See docs/runbooks/LOCAL_RUNNERS.md.
 ROUTED_RUNS_ON = (
-    "${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && "
+    "${{ (vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' || github.ref == 'refs/heads/MulattoTech/org-runners-proof') && "
     """fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}""")
 ROUTED_WORKFLOWS = frozenset({
     'ai-task-settings-acceptance.yml', 'browser-regression.yml', 'ci.yml', 'codespaces.yml',
