@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from tools.ci import changed_scope, sibling_gates
-from tools.ci.check_repository import ROUTED_RUNS_ON, ROUTED_WORKFLOWS
+from tools.ci.check_repository import ROUTED_JOBS, ROUTED_RUNS_ON
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -274,7 +274,7 @@ def _runner_labels(runner, *, event, fork=False, variable=''):
         'github.repository': repr('M-TechLabs/MJobs'),
         'github.event_name': repr(event),
         'github.ref': repr('refs/heads/main'),
-        'vars.MJOBS_LINUX_RUNS_ON': repr(variable),
+        'vars.MJOBS_PYTHON_RUNS_ON': repr(variable),
     }
     for token, value in values.items():
         expression = expression.replace(token, value)
@@ -288,16 +288,27 @@ LOCAL_LABELS = {'self-hosted', 'linux', 'x64', 'mtl-local'}
 
 def _routed_jobs():
     return [(name, job_id, job) for name, doc in _workflows() for job_id, job in doc['jobs'].items()
-            if 'MJOBS_LINUX_RUNS_ON' in job['runs-on']]
+            if 'vars.' in job['runs-on']]
 
 
-@pytest.mark.parametrize('event', ['pull_request', 'merge_group', 'push', 'schedule'])
-def test_configured_variable_selects_local_runners(event):
+def test_only_the_python_unit_job_is_routed():
     jobs = _routed_jobs()
-    assert {name for name, _, _ in jobs} == ROUTED_WORKFLOWS
-    for name, job_id, job in jobs:
-        assert job['runs-on'] == ROUTED_RUNS_ON, (name, job_id)
-        assert _runner_labels(job['runs-on'], event=event, variable='mtl-local') == LOCAL_LABELS
+    assert {(name, job_id) for name, job_id, _ in jobs} == ROUTED_JOBS == {('ci.yml', 'python')}
+    assert jobs[0][2]['runs-on'] == ROUTED_RUNS_ON
+    assert jobs[0][2]['name'] == 'Python / unit and integrity'
+
+
+def test_configured_variable_selects_local_runners_for_same_repository_pull_requests():
+    assert _runner_labels(ROUTED_RUNS_ON, event='pull_request', variable='mtl-local') == LOCAL_LABELS
+
+
+def test_fork_pull_requests_never_reach_local_runners():
+    assert _runner_labels(ROUTED_RUNS_ON, event='pull_request', fork=True, variable='mtl-local') == {'ubuntu-24.04'}
+
+
+@pytest.mark.parametrize('event', ['merge_group', 'push', 'schedule', 'workflow_dispatch'])
+def test_other_events_stay_hosted(event):
+    assert _runner_labels(ROUTED_RUNS_ON, event=event, variable='mtl-local') == {'ubuntu-24.04'}
 
 
 @pytest.mark.parametrize('variable', [
@@ -305,31 +316,16 @@ def test_configured_variable_selects_local_runners(event):
     '["self-hosted","linux","x64","mtl-local"]',
 ])
 def test_unset_or_unknown_variable_stays_hosted(variable):
-    for name, job_id, job in _routed_jobs():
-        for event in ('pull_request', 'merge_group'):
-            assert _runner_labels(job['runs-on'], event=event, variable=variable) == {'ubuntu-24.04'}, (name, job_id)
+    for event in ('pull_request', 'merge_group'):
+        assert _runner_labels(ROUTED_RUNS_ON, event=event, variable=variable) == {'ubuntu-24.04'}
 
 
-@pytest.mark.parametrize('event', ['pull_request', 'merge_group', 'schedule', 'workflow_dispatch'])
-def test_integration_shards_stay_hosted_when_local_is_configured(event):
-    jobs = dict(_workflows())['integration.yml']['jobs']
-    assert jobs['shard']['name'] == 'Integration / shard ${{ matrix.shard }}'
-    assert _runner_labels(jobs['shard']['runs-on'], event=event, variable='mtl-local') == {'ubuntu-24.04'}
-    for job_id in ('changes', 'required'):
-        assert _runner_labels(jobs[job_id]['runs-on'], event=event, variable='mtl-local') == LOCAL_LABELS
-
-
-@pytest.mark.parametrize('workflow, job_id', [
-    ('connected-acceptance.yml', 'full-stack'), ('codespaces.yml', 'devcontainer-smoke')])
-def test_nested_docker_web_test_jobs_stay_hosted(workflow, job_id):
-    job = dict(_workflows())[workflow]['jobs'][job_id]
-    assert _runner_labels(job['runs-on'], event='merge_group', variable='mtl-local') == {'ubuntu-24.04'}
-
-
-def test_required_fast_gate_stays_hosted():
+def test_required_gate_is_hosted_and_outlasts_the_queue_wait():
     job = dict(_workflows())['ci.yml']['jobs']['required']
     assert job['name'] == 'CI / required'
-    assert _runner_labels(job['runs-on'], event='merge_group', variable='mtl-local') == {'ubuntu-24.04'}
+    assert job['runs-on'] == 'ubuntu-24.04'
+    assert job['timeout-minutes'] == '115'
+    assert '--timeout-seconds 6600' in job['steps'][-1]['run']
 
 
 def test_exact_head_labels_and_inventory():
