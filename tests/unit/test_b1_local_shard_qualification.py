@@ -10,7 +10,7 @@ import sys
 import pytest
 import yaml
 
-from tools.ci.check_repository import LOCAL_RUNNER_WORKFLOW_HASHES, ROUTED_RUNS_ON, check_workflows
+from tools.ci.check_repository import LOCAL_RUNNER_WORKFLOW_HASHES, check_workflows
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = ROOT / '.github/workflows/b1-local-shard-qualification.yml'
@@ -109,8 +109,8 @@ def test_required_integration_routes_default_to_hosted_and_names_are_unchanged()
         (ROOT / '.github/workflows/integration.yml').read_text('utf-8'),
         Loader=yaml.BaseLoader,
     )
-    # Owner decision 2026-12-23: routed by repository variable, hosted unless it is exactly mtl-local.
-    assert doc['jobs']['shard']['runs-on'] == ROUTED_RUNS_ON
+    # Owner decision 2026-12-23: integration shards stay hosted whatever MJOBS_LINUX_RUNS_ON says.
+    assert doc['jobs']['shard']['runs-on'] == 'ubuntu-24.04'
     assert doc['jobs']['shard']['name'] == 'Integration / shard ${{ matrix.shard }}'
     assert doc['jobs']['required']['name'] == 'Integration / PostgreSQL and Redis'
 

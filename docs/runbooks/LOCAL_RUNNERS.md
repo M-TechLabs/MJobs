@@ -11,7 +11,7 @@ Only the value `mtl-local` selects the local runners; unset or any other value m
 `ops/local-runners/watchdog.ps1` sets `mtl-local` while at least one `mtl-local` runner is online,
 and `hosted` otherwise.
 
-Stays hosted: `CI / required` (it waits for sibling checks and would hold a local runner while they
+Stays hosted: the integration shards (owner decision 2026-12-23; they are slow on this host), `CI / required` (it waits for sibling checks and would hold a local runner while they
 queue), Windows jobs (`fleet-control.yml`), release, Pages, deployment candidate, DeepSeek review,
 verification comment and PR triage workflows.
 
