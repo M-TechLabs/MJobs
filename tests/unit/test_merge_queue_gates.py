@@ -272,11 +272,14 @@ def _runner_labels(runner, *, event, fork=False):
         'github.repository': repr('M-TechLabs/MJobs'),
         'github.event_name': repr(event),
         'github.ref': repr('refs/heads/main'),
+        # Unset repository variable: the oracle asserts the hosted fallback.
+        'vars.MJOBS_LINUX_RUNS_ON': repr(''),
     }
     for token, value in values.items():
         expression = expression.replace(token, value)
-    return set(eval(expression.replace('&&', ' and ').replace('||', ' or '),
-                    {'__builtins__': {}, 'fromJSON': json.loads}, {}))
+    labels = eval(expression.replace('&&', ' and ').replace('||', ' or '),
+                  {'__builtins__': {}, 'fromJSON': json.loads}, {})
+    return {labels} if isinstance(labels, str) else set(labels)
 
 
 def test_exact_head_labels_and_inventory():

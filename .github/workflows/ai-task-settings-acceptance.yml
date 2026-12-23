@@ -30,7 +30,7 @@ jobs:
   settings:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))
     name: Seven independent task settings / API + Chromium
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.MJOBS_LINUX_RUNS_ON || '"ubuntu-24.04"') }}
     timeout-minutes: 20
     env:
       MJOBS_OPERATION_MODE: FIXTURE
