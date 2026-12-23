@@ -1,0 +1,444 @@
+"""Concrete host adapters for the B1 supervisor contracts.
+
+These objects do not start a pilot themselves. Callers must provide already
+approved Documents to ``run_window``; this module has no entry point.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+
+from tools.local_runner import pilot_gates as gates
+from tools.local_runner import pilot_supervisor as pilot
+from tools.local_runner.activation_receipts import ReceiptRefused
+
+REPOSITORY = "M-TechLabs/MJobs"
+API = f"repos/{REPOSITORY}"
+MAX_JSON = 8 * 1024 * 1024
+MAX_RAW = 32 * 1024 * 1024
+_ID = re.compile(r"[0-9a-f]{64}\Z")
+_IMAGE = re.compile(r"sha256:[0-9a-f]{64}\Z")
+
+
+def _refuse(condition: bool, message: str) -> None:
+    if condition:
+        raise ReceiptRefused(message)
+
+
+class _DockerCli:
+    def __init__(self, run=subprocess.run, popen=subprocess.Popen):
+        self._run, self._popen = run, popen
+
+    def call(self, operation: str, args: list[str], *, timeout=60, data=b"", check=True):
+        try:
+            result = self._run(["docker", *args], input=data, capture_output=True,
+                               timeout=timeout, check=False)
+        except (OSError, subprocess.SubprocessError):
+            raise ReceiptRefused(f"Docker {operation} unavailable") from None
+        if check and result.returncode:
+            raise ReceiptRefused(f"Docker {operation} failed")
+        return result
+
+    def json(self, operation: str, args: list[str]):
+        try:
+            return json.loads(self.call(operation, args).stdout)
+        except (ValueError, RecursionError):
+            raise ReceiptRefused(f"Docker {operation} returned malformed data") from None
+
+
+class Docker(_DockerCli):
+    """Docker CLI implementation of ``pilot_supervisor.Docker``."""
+    def _container(self, ident):
+        _refuse(not isinstance(ident, str) or not _ID.fullmatch(ident), "exact container ID required")
+        rows = self.json("container inspect", ["inspect", "--type", "container", ident])
+        _refuse(not isinstance(rows, list) or len(rows) != 1 or rows[0].get("Id") != ident,
+                "container inspect mismatch")
+        return rows[0]
+
+    def inspect_container(self, container_id):
+        return self._container(container_id)
+
+    def inspect_network(self, network_id):
+        _refuse(not isinstance(network_id, str) or not _ID.fullmatch(network_id), "exact network ID required")
+        rows = self.json("network inspect", ["network", "inspect", network_id])
+        _refuse(not isinstance(rows, list) or len(rows) != 1 or rows[0].get("Id") != network_id,
+                "network inspect mismatch")
+        return rows[0]
+
+    def capacity(self):
+        info = self.json("capacity", ["info", "--format", "{{json .}}"])
+        ids = self.call("inventory", ["ps", "-q", "--no-trunc"]).stdout.decode("ascii").split()
+        _refuse(any(not _ID.fullmatch(x) for x in ids), "container inventory malformed")
+        rows = self.json("inventory inspect", ["inspect", *ids]) if ids else []
+        verify = self.call("inventory", ["ps", "-q", "--no-trunc"]).stdout.decode("ascii").split()
+        _refuse(sorted(ids) != sorted(verify) or not isinstance(rows, list) or len(rows) != len(ids),
+                "container inventory changed")
+        cpus = info.get("NCPU")
+        memory = info.get("MemTotal")
+        _refuse(type(cpus) is not int or type(memory) is not int, "Docker capacity malformed")
+        try:
+            import psutil
+            host_cpu = psutil.cpu_percent(interval=0.1)
+            free_memory = psutil.virtual_memory().available
+        except (ImportError, OSError, RuntimeError):
+            # Missing host telemetry fails closed rather than inventing capacity.
+            host_cpu, free_memory = float("inf"), 0
+        return {"containers": rows, "cpus": cpus, "memory": memory,
+                "host_cpu_percent": host_cpu, "free_memory": free_memory}
+
+    def fast_lane_containers(self):
+        raw = self.call("fast-lane inventory", ["ps", "-a", "-q", "--no-trunc",
+                          "--filter", "label=io.mjobs.runner.lane=fast"]).stdout
+        try:
+            rows = raw.decode("ascii").split()
+        except UnicodeDecodeError:
+            raise ReceiptRefused("Docker inventory malformed") from None
+        _refuse(any(not _ID.fullmatch(item) for item in rows), "Docker inventory malformed")
+        return len(set(rows))
+
+    def image_id(self, image_id):
+        _refuse(not isinstance(image_id, str) or not _IMAGE.fullmatch(image_id), "immutable image ID required")
+        rows = self.json("image inspect", ["image", "inspect", image_id])
+        _refuse(not isinstance(rows, list) or len(rows) != 1 or rows[0].get("Id") != image_id,
+                "Docker image readback mismatch")
+        return rows[0]["Id"]
+
+    def create_container(self, *, role, name, image_id, network_id, labels):
+        _refuse(role not in pilot.ROLES or not _IMAGE.fullmatch(image_id), "container plan refused")
+        _refuse(not _ID.fullmatch(network_id) or not isinstance(name, str)
+                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name), "container identity refused")
+        command, cpu, memory = pilot.ROLES[role]
+        argv = ["create", "--pull=never", "--name", name, "--network", network_id,
+                "--read-only", "--restart=no", "--user", "1001:1001", "--entrypoint",
+                pilot.ENTRYPOINT[0], "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+                "--cpus", str(cpu / 1_000_000_000), "--memory", str(memory), "--memory-swap", str(memory),
+                "--pids-limit", "512", "--log-driver", "none", "--interactive"]
+        for key, value in sorted(labels.items()):
+            argv += ["--label", f"{key}={value}"]
+        argv += [image_id, *pilot.ENTRYPOINT[1:], command]
+        result = self.call("create", argv)
+        ident = result.stdout.decode("ascii", "strict").strip()
+        _refuse(not _ID.fullmatch(ident), "Docker create returned malformed ID")
+        return ident
+
+    def _start(self, ident, payload):
+        _refuse(not _ID.fullmatch(ident), "exact container ID required")
+        try:
+            p = self._popen(["docker", "start", "--attach", "--interactive", ident],
+                            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            p.stdin.write(payload)
+            p.stdin.close()
+        except (OSError, ValueError, AttributeError):
+            raise ReceiptRefused("Docker stdin handoff failed") from None
+
+    def start_listener(self, container_id, stdin):
+        self._start(container_id, stdin.reveal().encode("ascii"))
+
+    def start_executor(self, container_id, stdin):
+        _refuse(not isinstance(stdin, bytes) or len(stdin) > pilot.MAX_REQUEST_BYTES, "executor request refused")
+        self._start(container_id, stdin)
+
+    def container_state(self, container_id):
+        row = self._container(container_id)
+        state = row.get("State") or {}
+        return {"Id": row["Id"], "Running": state.get("Running"),
+                "ExitCode": state.get("ExitCode"), "OOMKilled": state.get("OOMKilled")}
+
+    def observe_checkout(self, container_id):
+        # The supervisor validates the returned observation against the lease.
+        raw = self.copy_file(container_id, "/evidence/checkout.json", 1024 * 1024)
+        try:
+            value = json.loads(raw)
+        except (ValueError, RecursionError):
+            raise ReceiptRefused("checkout observation malformed") from None
+        _refuse(not isinstance(value, dict), "checkout observation malformed")
+        return value
+
+    def copy_file(self, container_id, path, max_bytes):
+        _refuse(not _ID.fullmatch(container_id) or not isinstance(path, str)
+                or not path.startswith("/") or "\0" in path or type(max_bytes) is not int
+                or not 0 < max_bytes <= pilot.MAX_OUTCOME_BYTES, "file read refused")
+        script = ("import base64,os,stat,sys; p=sys.argv[1]; limit=int(sys.argv[2]); "
+                  "fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW); s=os.fstat(fd); "
+                  "assert stat.S_ISREG(s.st_mode) and s.st_size<=limit; "
+                  "data=os.read(fd,limit+1); os.close(fd); assert len(data)<=limit; "
+                  "sys.stdout.write(base64.b64encode(data).decode('ascii'))")
+        result = self.call("file read", ["exec", container_id, "python", "-I", "-c", script,
+                                         path, str(max_bytes)])
+        try:
+            data = base64.b64decode(result.stdout, validate=True)
+        except ValueError:
+            raise ReceiptRefused("container file read malformed") from None
+        _refuse(len(data) > max_bytes, "container file exceeds bound")
+        return data
+
+    def saved_log_sha256(self, container_id):
+        import hashlib
+        _refuse(not _ID.fullmatch(container_id), "exact container ID required")
+        result = self.call("saved log read", ["logs", container_id])
+        return hashlib.sha256(result.stdout + result.stderr).hexdigest()
+
+    def remove_container(self, container_id):
+        _refuse(not _ID.fullmatch(container_id), "exact container ID required")
+        self.call("remove", ["rm", "-f", container_id])
+
+    def container_exists(self, container_id):
+        _refuse(not _ID.fullmatch(container_id), "exact container ID required")
+        return self.call("container presence", ["ps", "-a", "-q", "--no-trunc", "--filter",
+                      "id=" + container_id], check=False).stdout.decode("ascii", "ignore").strip() == container_id
+
+
+class RootWriter:
+    """Create/read bounded regular files as root inside an exact listener."""
+    def __init__(self, run=subprocess.run):
+        self._run = run
+
+    def _read(self, file):
+        _refuse(not _ID.fullmatch(file.container_id), "exact listener ID required")
+        # File paths are fixed protocol constants; the script uses argv, never shell text.
+        _refuse(file.path not in (pilot.ADMISSION_PATH, pilot.RESULT_PATH), "root file path refused")
+        script = ("import base64,os,stat,sys; p=sys.argv[1]; fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW); "
+                  "s=os.fstat(fd); assert stat.S_ISREG(s.st_mode) and (s.st_uid,s.st_gid,stat.S_IMODE(s.st_mode))==(0,0,0o444); "
+                  "data=os.read(fd,4097); os.close(fd); assert len(data)<=4096; "
+                  "sys.stdout.write(base64.b64encode(data).decode('ascii'))")
+        argv = ["docker", "exec", "--user", "0", "-i", file.container_id,
+                "python", "-I", "-c", script, file.path]
+        try:
+            result = self._run(argv, input=b"", capture_output=True, timeout=30, check=False)
+        except (OSError, subprocess.SubprocessError):
+            raise ReceiptRefused("root file operation unavailable") from None
+        _refuse(result.returncode != 0 or len(result.stdout) > pilot.MAX_RECORD_BYTES * 2,
+                "root file operation failed")
+        return result.stdout
+
+    def create(self, file):
+        _refuse(not isinstance(file, pilot.RootFile), "root file contract refused")
+        # Content goes through stdin; no record bytes enter argv or the environment.
+        script = ("import os,stat,sys; p=sys.argv[1]; d=os.path.dirname(p); os.makedirs(d,mode=0o755,exist_ok=True); "
+                  "fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o444); "
+                  "os.fchown(fd,0,0); os.fchmod(fd,0o444); "
+                  "data=sys.stdin.buffer.read(4097); assert 0<len(data)<=4096; "
+                  "assert os.write(fd,data)==len(data); "
+                  "os.fsync(fd); os.close(fd); s=os.stat(p,follow_symlinks=False); "
+                  "assert stat.S_ISREG(s.st_mode) and (s.st_uid,s.st_gid,stat.S_IMODE(s.st_mode))==(0,0,0o444)")
+        argv = ["docker", "exec", "--user", "0", "-i", file.container_id,
+                "python", "-I", "-c", script, file.path]
+        try:
+            result = self._run(argv, input=file.content, capture_output=True, timeout=30, check=False)
+        except (OSError, subprocess.SubprocessError):
+            raise ReceiptRefused("root file create unavailable") from None
+        _refuse(result.returncode != 0, "root file create failed")
+
+    def read(self, container_id, path):
+        file = pilot.RootFile(container_id, path, b"x")
+        raw = self._read(file)
+        try:
+            content = base64.b64decode(raw, validate=True)
+        except ValueError:
+            raise ReceiptRefused("root file read malformed") from None
+        return pilot.RootFile(container_id, path, content)
+
+
+class GitHub:
+    """Bounded gh API caller. Mutating methods exist only for explicit supervisor calls."""
+    def __init__(self, run=subprocess.run):
+        self._run = run
+
+    def _call(self, operation, path, *, method="GET", body=None, raw=False, limit=MAX_JSON):
+        argv = ["gh", "api", "--hostname", "github.com", "--method", method, path]
+        payload = b""
+        if body is not None:
+            argv += ["--input", "-"]
+            payload = json.dumps(body, allow_nan=False, separators=(",", ":")).encode()
+        scrub = {"GH_DEBUG", "DEBUG", "GH_HOST", "GH_REPO"}
+        env = {k: v for k, v in os.environ.items() if k.upper() not in scrub}
+        try:
+            result = self._run(argv, input=payload, capture_output=True, timeout=60,
+                               env=env, check=False)
+        except (OSError, subprocess.SubprocessError):
+            raise ReceiptRefused(f"GitHub {operation} unavailable") from None
+        _refuse(result.returncode != 0 or len(result.stdout) > limit, f"GitHub {operation} failed")
+        if raw:
+            return result.stdout
+        try:
+            return json.loads(result.stdout) if result.stdout.strip() else None
+        except (ValueError, RecursionError):
+            raise ReceiptRefused(f"GitHub {operation} returned malformed data") from None
+
+    def _pages(self, operation, path, field):
+        found = []
+        sep = "&" if "?" in path else "?"
+        for page in range(1, 6):
+            body = self._call(operation, f"{path}{sep}per_page=100&page={page}")
+            _refuse(not isinstance(body, dict) or not isinstance(body.get(field), list)
+                    or type(body.get("total_count")) is not int, f"GitHub {operation} malformed")
+            found.extend(body[field])
+            if len(found) >= body["total_count"]:
+                return found
+            if not body[field]:
+                break
+        raise ReceiptRefused(f"GitHub {operation} listing incomplete")
+
+    def main_sha(self):
+        row = self._call("main read", f"{API}/git/ref/heads/main")
+        sha = row.get("object", {}).get("sha") if isinstance(row, dict) else None
+        _refuse(not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha), "GitHub main read malformed")
+        return sha
+
+    def _runners(self):
+        return self._pages("runner list", f"{API}/actions/runners", "runners")
+
+    def fast_lane_runners(self):
+        count = 0
+        for runner in self._runners():
+            labels = runner.get("labels") or []
+            names = [item if isinstance(item, str) else item.get("name", "")
+                     for item in labels if isinstance(item, (str, dict))]
+            if "fast" in runner.get("name", "").lower() or any("fast" in item.lower() for item in names):
+                count += 1
+        return count
+
+    def pilot_runners(self):
+        return sum(1 for x in self._runners() if "b1-pilot" in (x.get("labels") or []))
+
+    def run(self, run_id):
+        _refuse(type(run_id) is not int or run_id <= 0, "run ID refused")
+        return self._call("run read", f"{API}/actions/runs/{run_id}")
+
+    def file_at(self, path, ref):
+        _refuse(path != gates.WORKFLOW_PATH or not re.fullmatch(r"[0-9a-f]{40}", ref), "workflow ref refused")
+        encoded = "/".join(__import__("urllib.parse", fromlist=["quote"]).quote(p, safe="") for p in path.split("/"))
+        body = self._call("workflow read", f"{API}/contents/{encoded}?ref={ref}")
+        try:
+            data = base64.b64decode(body["content"], validate=False)
+        except (KeyError, TypeError, ValueError):
+            raise ReceiptRefused("GitHub workflow read malformed") from None
+        return data
+
+    def generate_jitconfig(self, *, name, runner_group_id, labels):
+        _refuse(not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name) or type(runner_group_id) is not int
+                or runner_group_id <= 0 or not isinstance(labels, list), "runner registration refused")
+        body = self._call("JIT registration", f"{API}/actions/runners/generate-jitconfig", method="POST",
+                          body={"name": name, "runner_group_id": runner_group_id,
+                                "labels": labels, "work_folder": "_work"})
+        try:
+            rid, secret = body["runner"]["id"], body["encoded_jit_config"]
+        except (KeyError, TypeError):
+            raise ReceiptRefused("GitHub JIT response malformed") from None
+        _refuse(type(rid) is not int or rid <= 0 or body["runner"].get("name") != name
+                or not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9+/=]{16,65536}", secret),
+                "GitHub JIT response malformed")
+        return rid, pilot.Secret(secret)
+
+    def runner(self, runner_id):
+        _refuse(type(runner_id) is not int or runner_id <= 0, "runner ID refused")
+        return self._call("runner read", f"{API}/actions/runners/{runner_id}")
+
+    def jobs(self, run_id, run_attempt):
+        _refuse(type(run_id) is not int or run_id <= 0 or type(run_attempt) is not int or run_attempt <= 0,
+                "job identity refused")
+        return self._pages("job list", f"{API}/actions/runs/{run_id}/attempts/{run_attempt}/jobs", "jobs")
+
+    def artifacts(self, run_id, name):
+        _refuse(type(run_id) is not int or run_id <= 0 or not isinstance(name, str), "artifact query refused")
+        return {"artifacts": [x for x in self._pages("artifact list", f"{API}/actions/runs/{run_id}/artifacts", "artifacts")
+                              if x.get("name") == name]}
+
+    def download_artifact(self, artifact_id, max_bytes):
+        _refuse(type(artifact_id) is not int or artifact_id <= 0 or type(max_bytes) is not int
+                or not 0 < max_bytes <= MAX_RAW, "artifact download refused")
+        return self._call("artifact download", f"{API}/actions/artifacts/{artifact_id}/zip", raw=True, limit=max_bytes)
+
+    def job_log_sha256(self, job_id):
+        import hashlib
+        _refuse(type(job_id) is not int or job_id <= 0, "job ID refused")
+        return hashlib.sha256(self._call("job log read", f"{API}/actions/jobs/{job_id}/logs", raw=True, limit=MAX_RAW)).hexdigest()
+
+    def delete_runner(self, runner_id):
+        _refuse(type(runner_id) is not int or runner_id <= 0, "runner ID refused")
+        self._call("runner delete", f"{API}/actions/runners/{runner_id}", method="DELETE")
+
+    def runner_status(self, runner_id):
+        _refuse(type(runner_id) is not int or runner_id <= 0, "runner ID refused")
+        argv = ["gh", "api", "--hostname", "github.com", "--include", "--method", "GET",
+                f"{API}/actions/runners/{runner_id}"]
+        scrub = {"GH_DEBUG", "DEBUG", "GH_HOST", "GH_REPO"}
+        env = {k: v for k, v in os.environ.items() if k.upper() not in scrub}
+        try:
+            result = self._run(argv, input=b"", capture_output=True, timeout=60,
+                               env=env, check=False)
+        except (OSError, subprocess.SubprocessError):
+            raise ReceiptRefused("GitHub runner status unavailable") from None
+        match = re.search(rb"(?im)^HTTP/\d(?:\.\d)?\s+(\d{3})\b", result.stdout[:8192])
+        _refuse(match is None, "GitHub runner status malformed")
+        status = int(match.group(1))
+        _refuse(status not in (200, 404), "GitHub runner status refused")
+        _refuse((status == 200) != (result.returncode == 0), "GitHub runner status inconsistent")
+        return status
+
+
+class Journal:
+    """Append-only, fsynced JSONL lease journal, stored outside the checkout."""
+    def __init__(self, path: Path):
+        requested = Path(path)
+        _refuse(not requested.is_absolute(), "journal path must be absolute")
+        self.path = requested.resolve()
+        repository = Path.cwd().resolve()
+        _refuse(self.path == repository or self.path.is_relative_to(repository), "journal must be outside repository")
+        junction = getattr(os.path, "isjunction", None)
+        _refuse(any(part.is_symlink() or bool(junction and junction(part))
+                    for part in (requested, *requested.parents)), "journal linked path refused")
+
+    def _read(self):
+        if not self.path.exists():
+            return []
+        _refuse(self.path.is_symlink() or not self.path.is_file(), "journal path refused")
+        try:
+            raw = self.path.read_bytes()
+            _refuse(len(raw) > 16 * 1024 * 1024, "journal too large")
+            if raw and not raw.endswith(b"\n"):
+                raise ValueError
+            rows = [json.loads(line) for line in raw.splitlines()]
+        except (OSError, ValueError, RecursionError):
+            raise ReceiptRefused("journal unreadable or corrupt") from None
+        _refuse(any(not isinstance(x, dict) or not isinstance(x.get("event"), str) for x in rows), "journal row malformed")
+        return rows
+
+    def unresolved(self):
+        opened = set()
+        for row in self._read():
+            generation = row.get("generation")
+            _refuse(not isinstance(generation, str), "journal generation missing")
+            if row["event"] == "opened":
+                _refuse(generation in opened, "duplicate open journal generation")
+                opened.add(generation)
+            elif row["event"] == "closed":
+                _refuse(generation not in opened, "journal close without open")
+                opened.remove(generation)
+        return bool(opened)
+
+    def append(self, event):
+        _refuse(not isinstance(event, dict) or not isinstance(event.get("event"), str), "journal event refused")
+        try:
+            data = json.dumps(event, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("ascii") + b"\n"
+            _refuse(len(data) > 8192, "journal event too large")
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            _refuse(self.path.is_symlink(), "journal path refused")
+            with self.path.open("ab", buffering=0) as handle:
+                handle.write(data)
+                os.fsync(handle.fileno())
+        except (OSError, TypeError, ValueError):
+            raise ReceiptRefused("journal append failed") from None
+
+
+class Clock:
+    def now(self):
+        return time.time()
+
+    def sleep(self, seconds):
+        time.sleep(seconds)
