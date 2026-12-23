@@ -323,7 +323,7 @@ def test_every_job_requires_nonfork_pr_before_local_routing(workflow):
         assert "vars.MJOBS_LOCAL_PR_POOL_QUALIFIED == 'true'" in predicate
         exact_go = "contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))"
         assert exact_go in predicate
-        assert exact_go in job["if"]
+        # Pre-GO CI-fast jobs stay on hosted runners (main policy); only the routed runner needs GO.
         assert "vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true'" in predicate
         assert "|| '[\"ubuntu-24.04\"]'" in runners
 
@@ -392,7 +392,7 @@ def test_policy_rejects_weakened_routing(tmp_path, mutation):
         source = source.replace("checks: read", "checks: write")
     if mutation == "ready_cancel":
         source = source.replace(
-            "cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}",
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
             "cancel-in-progress: true",
         )
     directory = tmp_path / ".github/workflows"

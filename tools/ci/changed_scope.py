@@ -28,13 +28,17 @@ def heavy_required(event: str, paths: list[str] | None) -> bool:
 
 
 def fast_gate_skip_allowed(job: str, *, draft: bool, heavy: bool) -> bool:
-    """After GO, only docs-only PR heads may skip expensive fast jobs."""
-    return job in {'python', 'web'} and not heavy
+    """Only draft or docs-only PR heads may skip fast jobs; queue callers force heavy=True."""
+    return job in {'python', 'web'} and (draft or not heavy)
 
 
 def heavy_job_should_run(event: str, *, draft: bool, heavy: bool, audit_go: bool = False) -> bool:
-    """PR and dispatch heavy work needs GO; merge groups and other runs are full."""
-    return event not in {'pull_request', 'workflow_dispatch'} or (audit_go and heavy)
+    """PR and dispatch heavy work needs exact-head GO; merge groups and pushes always run."""
+    if event == 'pull_request':
+        return audit_go and heavy and not draft
+    if event == 'workflow_dispatch':
+        return audit_go and heavy
+    return True
 
 
 def changed_paths() -> list[str] | None:

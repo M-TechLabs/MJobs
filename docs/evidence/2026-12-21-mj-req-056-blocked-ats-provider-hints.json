@@ -1,0 +1,179 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REQ-056",
+  "issue": 57,
+  "title": "Company Discovery Triggers — blocked-redirect ATS hints and preferred-company context",
+  "recorded_at": "2026-12-21T22:08:00Z",
+  "status": "PARTIAL",
+  "base_revision": "290a762863717e2f4707d427ce052d8245cb7648",
+  "tested_revision": "1b5e9d4208366f484df4fb8ac5caeb68eab73c72",
+  "branch": "MulattoTech/finish-57-refill-dsh",
+  "pull_request": "https://github.com/M-TechLabs/MJobs/pull/1900",
+  "evidence_snapshot_note": "Clean head 1b5e9d420 (source revision d9d979f0d) passed the complete B2 local gate: CI-fast prepush PASS 1188.8s, Docker PostgreSQL 37 passed/7 subtests, Docker Redis 1 passed. This final evidence update is a docs-only delta; source paths are identical to 1b5e9d420.",
+  "implemented_slice": {
+    "summary": "Review-only NEW_ATS_TENANT blocked-redirect hints generalized from Greenhouse to all structurally tenant-qualified providers; preferred-company decisions without a job context deterministically resolve a source-backed job or stay explicitly nonqueued; first-pass review hardening for path/selection edge cases.",
+    "files": [
+      "services/dedupe/route_redirects.py",
+      "services/company_discovery/requests.py",
+      "services/matching/company_preferences.py",
+      "services/company_discovery/AREA.md",
+      "services/dedupe/AREA.md",
+      "docs/OWNERSHIP_INDEX.json",
+      "apps/web/src/application-route-discovery.tsx",
+      "apps/web/src/application-route-discovery.test.tsx",
+      "tests/unit/test_application_redirect_ats_hint_57.py",
+      "tests/integration/test_company_redirect_discovery_57.py",
+      "tests/integration/test_preferred_company_discovery.py"
+    ],
+    "slices": [
+      {
+        "commit": "db1db27fa19ca63b9ede7346ef1f27d1a39b30e1",
+        "summary": "Blocked application redirects derive review-only NEW_ATS_TENANT hints for Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Jobvite and Workday canonical tenant URLs. Denied destinations are never fetched and hints grant no authority. Web receipt validation/copy accepts the expanded provider/tenant shapes."
+      },
+      {
+        "commit": "92c3d1fb4c9367f813877e95f5d70c213d27e575",
+        "summary": "PREFERRED company decisions without explicit job_id deterministically select one current-profile highest-scoring source-backed canonical job for the company and record USER_PREFERRED_COMPANY; no eligible source-backed job preserves the preference with explicit NOT_QUEUED."
+      },
+      {
+        "commit": "51d6c1c577cf916ff96a24ac1b92b654616bf372",
+        "summary": "Removed the pre-eligibility 128-row cap from representative job selection, guarded non-mapping source_resolution values, rejected interior empty ATS hint path segments, and added regression coverage for tampered hints, cap starvation, source-less companies with jobs, stale-profile matches, and legacy resolution shapes."
+      },
+      {
+        "commit": "8e1c832d2fe585848985c16d07ecf1cf56d28e78",
+        "summary": "Excluded non-tenant Workday host prefixes from blocked hints, batched candidate-to-posting ownership validation for preferred-company selection (fictional jobs excluded, deterministic job-id tie-break), documented adjacent AREA behavior, and added regression coverage including rollback on discovery failure, tie-break, fictional and mismatched-candidate skips, and Workday non-tenant hosts."
+      },
+      {
+        "commit": "d9d979f0d8a687d5539b2d25dd562760eb70eff9",
+        "summary": "Implemented the bounded representative-job scan: ordered company jobs are read in 64-row pages with one candidate-ownership lookup per page, preserving anti-starvation without materializing all candidates/jobs; clarified AREA wording that stale/unmatched-profile source-backed jobs are eligible NULL-score fallbacks ordered after matched jobs; added regression tests for paging past 130 ineligible source-backed rows and jobs existing with no source."
+      }
+    ],
+    "safety": "No live network requests, no live external submissions, no authority, settings, secrets, or policy relaxation; explicit review remains required."
+  },
+  "trigger_acceptance_mapping": [
+    {
+      "criterion": "a previously unseen company appears",
+      "producer": "Configured-source intake and aggregator bootstrap record PREVIOUSLY_UNSEEN_COMPANY requests.",
+      "evidence": "tests/integration/test_company_discovery_trigger_matrix_054.py; tests/integration/test_company_discovery.py"
+    },
+    {
+      "criterion": "a high-match job appears",
+      "producer": "Configured-source intake and rescoring record HIGH_MATCH_JOB requests.",
+      "evidence": "tests/integration/test_company_discovery_trigger_matrix_054.py; tests/integration/test_company_discovery_policy.py"
+    },
+    {
+      "criterion": "the user saves a company",
+      "producer": "Profile-scoped save company service records USER_SAVED_COMPANY intent.",
+      "evidence": "tests/integration/test_company_saves_57.py"
+    },
+    {
+      "criterion": "the user marks a company preferred",
+      "producer": "Preferred-company decision records USER_PREFERRED_COMPANY with explicit job context or deterministic source-backed job selection; source-less/manual jobs keep an explicit nonqueued outcome.",
+      "evidence": "tests/integration/test_preferred_company_discovery.py; tests/integration/test_company_discovery_policy.py"
+    },
+    {
+      "criterion": "the user manually adds a company",
+      "producer": "Add Company API/UI records USER_ADDED_COMPANY.",
+      "evidence": "tests/integration/test_public_company_discovery.py; tests/integration/test_company_discovery.py"
+    },
+    {
+      "criterion": "an application redirect exposes a new ATS tenant",
+      "producer": "Blocked redirects expose review-only NEW_ATS_TENANT hints for Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Jobvite and Workday; verified route saves persist reviewed NEW_ATS_TENANT intents.",
+      "evidence": "tests/unit/test_application_redirect_ats_hint_57.py; tests/integration/test_company_redirect_discovery_57.py; tests/integration/test_reviewed_employer_route_save.py; tests/integration/test_route_save_discovery_providers_57.py; apps/web/src/application-route-discovery.test.tsx"
+    },
+    {
+      "criterion": "a company repeatedly appears on aggregators",
+      "producer": "Automatic REPEATED_AGGREGATOR_APPEARANCE producer over persisted lineage with verified alias/domain clustering.",
+      "evidence": "tests/integration/test_repeated_aggregator_trigger_57.py"
+    },
+    {
+      "criterion": "a known company source breaks",
+      "producer": "Reviewed recurring company sources queue KNOWN_SOURCE_BROKEN rediscovery on structural change or repeated retryable failures.",
+      "evidence": "tests/integration/test_company_source_monitoring.py"
+    }
+  ],
+  "executed_validation": [
+    {
+      "command": "python -m pytest -q tests/integration/test_preferred_company_discovery.py tests/unit/test_application_redirect_ats_hint_57.py tests/unit/test_company_preferences.py tests/integration/test_company_redirect_discovery_57.py (on d9d979f0d)",
+      "result": "45 passed, 74 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_company_preferences_api.py tests/unit/test_company_priority_signals.py tests/integration/test_company_discovery_policy.py (on d9d979f0d)",
+      "result": "34 passed, 32 skipped (PostgreSQL-only), 25 subtests passed"
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 30 --max-fixtures 2 -- python -m pytest -q tests/integration/test_reviewed_employer_route_save_postgres.py tests/integration/test_discovery_request_candidate_refresh_postgres.py tests/integration/test_monitored_rediscovery_postgres.py tests/integration/test_company_source_controls_postgres.py tests/integration/test_greenhouse_autodiscovery_postgres.py tests/integration/test_lever_autodiscovery_postgres.py (on d9d979f0d)",
+      "result": "37 passed, 7 subtests passed in 70.38s; disposable PostgreSQL fixture mjobs-fixture-8c7afd0388cf disposed"
+    },
+    {
+      "command": "bounded disposable redis:7 Docker container on loopback ephemeral port; MJOBS_AI_REDIS_TEST_URL=redis://127.0.0.1:<ephemeral-port>/15 python -m pytest -q tests/integration/test_durable_ai_dispatch.py (on d9d979f0d)",
+      "result": "1 passed in 2.07s; container removed and verified absent"
+    },
+    {
+      "command": "python tools/dev/prepush.py --base 290a762863717e2f4707d427ce052d8245cb7648 --budget-seconds 3600 (on clean head 1b5e9d420; source d9d979f0d)",
+      "result": "PASS: diff-check 0.1s; repository-policy 0.8s; secret-scan 6.1s (4888 files, 1108 branch-diff lines); python-tests broad tests/unit PASS 1175.5s; web lint/typecheck + scoped Vitest PASS 6.2s; total 1188.8s. Run held the coordinator-granted #57 exclusive full-gate lock (removed after completion); an earlier prepush attempt was interrupted by the B3 lock and replaced by this full pass."
+    },
+    {
+      "command": "python tools/dev/prepush.py --base 290a762863717e2f4707d427ce052d8245cb7648 --budget-seconds 5400 (on 8e1c832d2)",
+      "result": "PASS: diff-check 0.1s; repository-policy 0.8s; secret-scan 7.5s (4888 files, 939 branch-diff lines); python-tests broad tests/unit PASS 1355.9s; web lint/typecheck + scoped Vitest PASS 8.7s; total 1373.0s. An earlier full run on the same head hit one load-sensitive flake in untouched tests/unit/test_source_http_admission_bounds_004.py (1 failed, 11373 passed); that file passed 36/36 twice in isolation and the full rerun passed."
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 30 --max-fixtures 2 -- python -m pytest -q tests/integration/test_reviewed_employer_route_save_postgres.py tests/integration/test_discovery_request_candidate_refresh_postgres.py tests/integration/test_monitored_rediscovery_postgres.py tests/integration/test_company_source_controls_postgres.py tests/integration/test_greenhouse_autodiscovery_postgres.py tests/integration/test_lever_autodiscovery_postgres.py (on 8e1c832d2)",
+      "result": "37 passed, 7 subtests passed in 89.74s; disposable PostgreSQL fixture disposed"
+    },
+    {
+      "command": "bounded disposable redis:7 Docker container on loopback ephemeral port; MJOBS_AI_REDIS_TEST_URL=redis://127.0.0.1:<ephemeral-port>/15 python -m pytest -q tests/integration/test_durable_ai_dispatch.py (on 8e1c832d2)",
+      "result": "1 passed in 2.82s; container removed and verified absent"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_preferred_company_discovery.py tests/unit/test_application_redirect_ats_hint_57.py tests/unit/test_company_preferences.py tests/integration/test_company_redirect_discovery_57.py (on 8e1c832d2)",
+      "result": "43 passed, 74 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_company_discovery_policy.py tests/integration/test_company_preferences_api.py tests/unit/test_company_priority_signals.py tests/integration/test_company_discovery_trigger_matrix_054.py tests/unit/test_direct_employer_route_redirects.py (on 8e1c832d2)",
+      "result": "54 passed, 32 skipped (PostgreSQL-only), 60 subtests passed"
+    },
+    {
+      "command": "python tools/dev/prepush.py --base 290a762863717e2f4707d427ce052d8245cb7648 --budget-seconds 5400 (on 51d6c1c57)",
+      "result": "PASS: diff-check 0.1s; repository-policy 0.8s; secret-scan 9.8s (4888 files, 823 branch-diff lines); python-tests broad tests/unit PASS 1594.5s; web lint/typecheck + scoped Vitest PASS 7.5s; total 1612.8s"
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 30 --max-fixtures 2 -- python -m pytest -q tests/integration/test_reviewed_employer_route_save_postgres.py tests/integration/test_discovery_request_candidate_refresh_postgres.py tests/integration/test_monitored_rediscovery_postgres.py tests/integration/test_company_source_controls_postgres.py tests/integration/test_greenhouse_autodiscovery_postgres.py tests/integration/test_lever_autodiscovery_postgres.py",
+      "result": "37 passed, 7 subtests passed in 84.93s; disposable PostgreSQL fixture disposed"
+    },
+    {
+      "command": "bounded disposable redis:7 Docker container on loopback ephemeral port; MJOBS_AI_REDIS_TEST_URL=redis://127.0.0.1:<ephemeral-port>/15 python -m pytest -q tests/integration/test_durable_ai_dispatch.py",
+      "result": "1 passed in 2.55s; container removed and verified absent"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_preferred_company_discovery.py tests/unit/test_application_redirect_ats_hint_57.py tests/unit/test_company_preferences.py tests/integration/test_company_redirect_discovery_57.py",
+      "result": "40 passed, 70 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_application_redirect_ats_hint_57.py tests/integration/test_company_redirect_discovery_57.py tests/integration/test_company_discovery_origin_review_55.py tests/integration/test_route_save_discovery_providers_57.py tests/integration/test_company_discovery_trigger_matrix_054.py tests/integration/test_repeated_aggregator_trigger_57.py",
+      "result": "55 passed, 101 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_reviewed_employer_route_save.py tests/integration/test_company_discovery_policy.py tests/integration/test_company_discovery.py tests/integration/test_public_company_discovery.py tests/integration/test_company_saves_57.py tests/integration/test_preferred_company_discovery.py tests/unit/test_application_routes.py tests/unit/test_direct_employer_route_redirects.py tests/integration/test_company_source_monitoring.py",
+      "result": "207 passed, 33 skipped (PostgreSQL-only), 96 subtests passed"
+    },
+    {
+      "command": "node node_modules/vitest/vitest.mjs run src/application-route-discovery.test.tsx",
+      "result": "27 passed"
+    },
+    {
+      "command": "npm run lint; npm run build (tsc --noEmit && vite build)",
+      "result": "PASS (475 files lint; typecheck/build PASS)"
+    },
+    {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; python -m tools.verification.commit_provenance --commit HEAD; git diff --check",
+      "result": "PASS/CURRENT/clean"
+    }
+  ],
+  "remaining_criteria_and_blockers": [
+    "Cross-provider repeated-aggregator identity linking remains limited to verified alias/domain clusters; unverified name-only cross-aggregator appearances intentionally do not count under the company identity contract and are recorded open in services/company_discovery/AREA.md.",
+    "Approval and collection for NEW_ATS_TENANT intents on Ashby, Workable, SmartRecruiters, Jobvite and Workday remain refused with VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED because only Greenhouse/Lever bounded collectors exist (PR #1810 residual).",
+    "Configured first-party collector failures (job_sources/collect_source) update source health and backoff but do not queue KNOWN_SOURCE_BROKEN; only reviewed recurring company sources (company_source_monitoring) do.",
+    "Manual/source-less job capture has no posting candidate lineage and preferred decisions without any eligible source-backed job context keep the documented nonqueued outcome; automatic triggers remain scoped to sourced jobs.",
+    "Bounded representative-job query optimization and AREA stale/unmatched-fallback wording are implemented in d9d979f0d; other non-blocking first-pass suggestions remain optional follow-up. Pending process gates: push final head and update PR body/issue checklist under open live A1, exact-head hosted CI / required and PostgreSQL/Redis integration, fresh exact-head independent DeepSeek GO, and coordinator integration/issue closure."
+  ]
+}

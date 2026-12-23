@@ -7,6 +7,7 @@ import re
 
 from tools.verification.pr_queue import validate_policy
 from tools.ci.provider_task_matrix import MATRIX, MatrixError, _object, validate_matrix
+from tools.mjobs_reconcile_planning import validate_reference_classification_overrides
 
 
 def validate_provider_task_matrix(root: Path) -> list[str]:
@@ -142,6 +143,12 @@ def validate_catalogue(root: Path) -> list[str]:
             if not isinstance(features, dict):
                 errors.append("Commercial feature records must be an object")
                 features = {}
+            valid_areas = {path.stem for path in (root / "docs/spec/areas").glob("*.md")}
+            try:
+                validate_reference_classification_overrides(
+                    matrix, expected, valid_areas=valid_areas)
+            except ValueError as error:
+                errors.append(str(error))
             commercial = {identifier for identifier in expected if int(identifier[-3:]) >= 43}
             area_root = root / "docs/spec/areas"
             for identifier in sorted(commercial):

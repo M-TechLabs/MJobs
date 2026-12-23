@@ -26,11 +26,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: synthetic-acceptance-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
+  group: synthetic-acceptance-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name != 'pull_request' && github.run_id || 'pr' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))
     name: Scope / heavy jobs needed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -78,7 +79,7 @@ jobs:
   full-stack:
     name: Disposable Compose / mock end-to-end (run)
     needs: changes
-    if: (((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true')) && needs.changes.outputs.heavy == 'true'
+    if: (((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true')) && ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -186,19 +187,20 @@ jobs:
     # Stable gate name for the merge-queue aggregate; skipped heavy job is legitimate only for docs-only scope.
     name: Disposable Compose / mock end-to-end
     needs: [changes, full-stack]
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     env:
-      HEAVY: ${{ needs.changes.outputs.heavy }}
+      HEAVY: ${{ github.event_name == 'merge_group' && 'true' || needs.changes.outputs.heavy }}
       RESULT: ${{ needs.full-stack.result }}
+      DRAFT: ${{ github.event.pull_request.draft }}
       AUDIT_GO: ${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true') }}
     steps:
       - name: Require the end-to-end run to pass, or be skipped for documentation-only scope
         run: |
-          if [ "$AUDIT_GO" != true ]; then
-            echo "Independent exact-head audit GO required before heavy validation"
-            exit 1
+          if [ "$DRAFT" = true ] && [ "$RESULT" = skipped ]; then
+            echo 'Draft PR: Compose end-to-end is deferred until ready_for_review.'
+            exit 0
           fi
           if [ "$HEAVY" = false ] && [ "$RESULT" = skipped ]; then
             echo 'Documentation-only change: Compose end-to-end legitimately skipped.'

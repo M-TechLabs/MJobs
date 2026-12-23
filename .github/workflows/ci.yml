@@ -36,8 +36,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && inputs.force_hosted == true && format('fast-fallback-{0}', inputs.expected_sha) || (github.event_name == 'pull_request' && format('fast-pr-{0}', github.event.pull_request.number) || format('fast-{0}', github.ref)) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.force_hosted == true && format('fast-fallback-{0}', inputs.expected_sha) || (github.event_name == 'pull_request' && format('fast-pr-{0}', github.event.pull_request.number) || format('fast-{0}-{1}', github.ref, github.run_id)) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   changes:
     name: Scope / heavy jobs needed
@@ -100,7 +100,7 @@ jobs:
   python:
     name: Python / unit and integrity
     needs: changes
-    if: (((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true')) && needs.changes.outputs.heavy == 'true'
+    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
     runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_POOL_QUALIFIED == 'true' && vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 20
     steps:
@@ -183,7 +183,7 @@ jobs:
   web:
     name: Web / Vitest and production build
     needs: changes
-    if: (((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true')) && needs.changes.outputs.heavy == 'true'
+    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
     runs-on: ${{ fromJSON(vars.MJOBS_LOCAL_PR_POOL_QUALIFIED == 'true' && vars.MJOBS_LOCAL_PR_ENABLED == 'true' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' && inputs.force_hosted != true && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))) && '["self-hosted","linux","x64","mjobs-local-pr"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 20
     steps:
@@ -277,7 +277,8 @@ jobs:
   required:
     # The single check to require in the ruleset. It passes only when the local
     # gates succeeded and every sibling hosted gate for the exact head succeeded
-    # or was legitimately skipped (documentation-only change).
+    # or was explicitly deferred on a PR (pre-GO or documentation-only).
+    # Merge groups require full execution and never accept heavy deferral.
     name: CI / required
     needs: [changes, python, web, repository]
     if: always()
@@ -287,12 +288,13 @@ jobs:
       contents: read
       checks: read
     env:
+      DEFER_HEAVY: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
       RESULTS: ${{ toJSON(needs) }}
       GH_TOKEN: ${{ github.token }}
       GATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       AUDIT_GO: ${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))) || (github.event_name == 'workflow_dispatch' && needs.changes.outputs.dispatch_go == 'true') }}
       IS_DRAFT: ${{ github.event.pull_request.draft }}
-      HEAVY: ${{ needs.changes.outputs.heavy }}
+      HEAVY: ${{ github.event_name == 'merge_group' && 'true' || needs.changes.outputs.heavy }}
     steps:
       - name: Guard fallback identity before executing source
         env:
@@ -337,6 +339,6 @@ jobs:
           PY
       - name: Require sibling hosted gates (integration, Compose, dependencies, secret scan)
         # Pull-request and merge-queue runs only; post-merge main CI and security checks are verified by the deployment gate.
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'
         working-directory: trusted-policy
-        run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --heavy "$HEAVY" --timeout-seconds 4200
+        run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --heavy "$HEAVY" --defer-heavy "$DEFER_HEAVY" --timeout-seconds 4200
