@@ -16,7 +16,13 @@ type MatchFactor = {
   profile_fact_ref?: string;
   attribution?: string;
 };
-type SummaryHighlight = { section: string; text: string; evidence_ref: string; attribution: string };
+type SummaryHighlight = {
+  section: string;
+  text: string;
+  evidence_ref: string;
+  attribution: string;
+  section_attribution?: string;
+};
 type SkillRow = {
   skill: string;
   strength?: string;
@@ -225,7 +231,10 @@ export function JobDecisionBrief({
                   {brief.summary.highlights.map((row, index) => (
                     <li key={`${row.evidence_ref}-${index}`}>
                       <strong>{row.section.replaceAll('_', ' ').toLowerCase()}</strong>: {row.text}{' '}
-                      <small className="muted">Source: {row.evidence_ref}</small>
+                      <small className="muted">
+                        Source: {row.evidence_ref}
+                        {row.section_attribution === 'INFERENCE' ? ' · section label is an inference' : ''}
+                      </small>
                     </li>
                   ))}
                 </ul>
@@ -250,20 +259,56 @@ export function JobDecisionBrief({
                     {(brief.decision_support.fit ?? []).map((row, index) => (
                       <li key={`fit-${row.job_evidence_ref}-${index}`}>
                         {row.skill} <small className="muted">Job source: {row.job_evidence_ref}</small>
+                        {(row.profile_evidence_refs ?? []).length > 0 && (
+                          <>
+                            {' '}
+                            <small className="muted">
+                              Profile evidence: {row.profile_evidence_refs?.join(', ')}
+                            </small>
+                          </>
+                        )}
                       </li>
                     ))}
                   </ul>
                 </>
               )}
-              {(brief.decision_support.gaps ?? []).length > 0 && (
+              {(brief.decision_support.gaps ?? []).some(
+                (row) => row.status === 'NOT_EVIDENCED_IN_APPROVED_PROFILE',
+              ) && (
                 <>
                   <p>Not evidenced in approved profile facts (this is not a judgement that you lack the skill):</p>
                   <ul>
-                    {(brief.decision_support.gaps ?? []).map((row, index) => (
-                      <li key={`gap-${row.job_evidence_ref}-${index}`}>
-                        {row.skill} <small className="muted">Job source: {row.job_evidence_ref}</small>
-                      </li>
-                    ))}
+                    {(brief.decision_support.gaps ?? [])
+                      .filter((row) => row.status === 'NOT_EVIDENCED_IN_APPROVED_PROFILE')
+                      .map((row, index) => (
+                        <li key={`gap-${row.job_evidence_ref}-${index}`}>
+                          {row.skill} <small className="muted">Job source: {row.job_evidence_ref}</small>
+                        </li>
+                      ))}
+                  </ul>
+                </>
+              )}
+              {(brief.decision_support.gaps ?? []).some(
+                (row) => row.status === 'CONFLICTING_PROFILE_EVIDENCE',
+              ) && (
+                <>
+                  <p>Conflicting approved profile facts (review these before deciding; no skill is assumed):</p>
+                  <ul>
+                    {(brief.decision_support.gaps ?? [])
+                      .filter((row) => row.status === 'CONFLICTING_PROFILE_EVIDENCE')
+                      .map((row, index) => (
+                        <li key={`conflict-${row.job_evidence_ref}-${index}`}>
+                          {row.skill} <small className="muted">Job source: {row.job_evidence_ref}</small>
+                          {(row.profile_evidence_refs ?? []).length > 0 && (
+                            <>
+                              {' '}
+                              <small className="muted">
+                                Profile evidence: {row.profile_evidence_refs?.join(', ')}
+                              </small>
+                            </>
+                          )}
+                        </li>
+                      ))}
                   </ul>
                 </>
               )}

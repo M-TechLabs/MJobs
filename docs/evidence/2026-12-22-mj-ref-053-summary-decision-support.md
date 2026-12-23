@@ -1,7 +1,9 @@
 # MJ-REF-053 (Refs #464): summary and decision support slice
 
 Status: **PARTIAL**. #464 stays open. No acceptance record is changed.
-Base: `76d927eb3d792ecc97b15ebdc501daddd99067ba`. Synthetic fixtures only; no
+Base of the backend commit: `76d927eb3d792ecc97b15ebdc501daddd99067ba`; the
+consolidated branch `MulattoTech/mj-ref-053-brief-consolidation` was rebased onto
+`origin/main` 433f74926 by cherry-pick. Synthetic fixtures only; no
 live provider call, container, browser run or external submission.
 
 ## What changed
@@ -35,7 +37,9 @@ the route performs no provider call.
 - Run: missing and conflicting compensation, prompt injection, denied,
   conflicting and unapproved profile facts, invalid provider output, mocked
   Ollama transport, persisted API readback on disposable SQLite.
-- NOT_RUN: browser readback (no UI on main), full unit suite, PostgreSQL/Redis,
+- Web: vitest for the brief panel (profile evidence, conflict and inference
+  labels, summary and fit/gap sections) and `tsc --noEmit` pass on the branch.
+- NOT_RUN: browser readback of the panel, full unit suite, PostgreSQL/Redis,
   Compose, hosted CI, live provider inference.
 
 ## Limitations
@@ -44,5 +48,7 @@ the route performs no provider call.
   not carry its list heading, and an abbreviation can split a sentence.
 - Sections are chosen by English cue words or by the provider and are labelled
   as inferences.
-- The unmounted web panel on `MulattoTech/finish-464-jd-summarizer-next` does
-  not render the new fields.
+- The panel renders summary highlights (with an inference label on section
+  headings), fit with profile evidence refs, unevidenced gaps, conflicting gaps
+  under their own heading, and next actions. It has not been browser-checked.
+  Only schema-3 fields are rendered; `decision_effect` is returned but not shown.

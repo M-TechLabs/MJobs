@@ -189,4 +189,75 @@ describe('job decision brief', () => {
     expect(fit).toContain('Terraform');
     expect(fit).toContain('Check these skills against your records');
   });
+
+  it('cites profile evidence, separates conflicting facts, and labels section inference', async () => {
+    const load = vi.fn().mockResolvedValue({
+      ...brief,
+      schema_version: 3,
+      summary: {
+        method: 'DETERMINISTIC_EXTRACTIVE',
+        state: 'READY',
+        highlights: [
+          {
+            section: 'RISKS',
+            text: 'Must already be authorized to work.',
+            evidence_ref: '/description_revision/description',
+            attribution: 'SOURCE_FACT',
+            section_attribution: 'INFERENCE',
+          },
+        ],
+      },
+      decision_support: {
+        state: 'ASSESSED',
+        fit: [
+          {
+            skill: 'Python',
+            strength: 'REQUIRED',
+            job_evidence_ref: '/canonical_job/attributes/required_skills/0',
+            status: 'EVIDENCED_IN_APPROVED_PROFILE',
+            profile_evidence_refs: ['career_facts:python'],
+            decision_effect: 'SUPPORTS_PURSUE',
+          },
+        ],
+        gaps: [
+          {
+            skill: 'Go',
+            strength: 'REQUIRED',
+            job_evidence_ref: '/canonical_job/attributes/required_skills/1',
+            status: 'CONFLICTING_PROFILE_EVIDENCE',
+            profile_evidence_refs: ['career_facts:go-a', 'career_facts:go-b'],
+            decision_effect: 'NEEDS_REVIEW',
+          },
+          {
+            skill: 'Terraform',
+            strength: 'PREFERRED',
+            job_evidence_ref: '/canonical_job/attributes/preferred_skills/0',
+            status: 'NOT_EVIDENCED_IN_APPROVED_PROFILE',
+            profile_evidence_refs: [],
+            decision_effect: 'NEUTRAL',
+          },
+        ],
+        next_actions: [],
+      },
+    });
+    await act(async () =>
+      root.render(<JobDecisionBrief profileId="profile-1" jobId="job-1" load={load} />),
+    );
+
+    const support = getByRole(container, 'region', { name: 'Fit and gaps' }).textContent ?? '';
+    expect(support).toContain('Profile evidence: career_facts:python');
+    const conflictIndex = support.indexOf('Conflicting approved profile facts');
+    const notEvidencedIndex = support.indexOf('Not evidenced in approved profile facts');
+    expect(conflictIndex).toBeGreaterThan(-1);
+    expect(notEvidencedIndex).toBeGreaterThan(-1);
+    const notEvidencedBlock = support.slice(notEvidencedIndex, conflictIndex);
+    const conflictBlock = support.slice(conflictIndex);
+    expect(conflictBlock).toContain('Go');
+    expect(conflictBlock).toContain('Profile evidence: career_facts:go-a, career_facts:go-b');
+    expect(conflictBlock).not.toContain('Terraform');
+    expect(notEvidencedBlock).toContain('Terraform');
+    expect(notEvidencedBlock).not.toContain('Go');
+    const summary = getByRole(container, 'region', { name: 'Description summary' }).textContent ?? '';
+    expect(summary).toContain('section label is an inference');
+  });
 });
