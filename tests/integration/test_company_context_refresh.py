@@ -325,6 +325,25 @@ class CompanyContextRefreshTests(unittest.TestCase):
         self.assertEqual(self._rows(), before)
         self.assertEqual(self.store.count("company_intelligence_revisions"), 0)
 
+    def test_generated_name_of_another_employer_is_refused_before_persistence(self):
+        before = self._rows()
+        summarize = lambda payload: {
+            "company_name": "Globex",
+            "industry": "Regional infrastructure",
+            "summary": "Acme builds regional infrastructure.",
+            "key_signals": ["Regional infrastructure"],
+        }
+        with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            refresh.refresh_company_context(
+                self.store, self.source["id"], profile_id="fixture",
+                expected_profile_version=self.profile_version, expected_revision=0,
+                request_id="other-employer-name-probe",
+                source_url="https://careers.acme.example/about",
+                summarize=summarize, client=self._client(),
+            )
+        self.assertEqual(self._rows(), before)
+        self.assertEqual(self.store.count("company_intelligence_revisions"), 0)
+
     def test_summary_exact_source_quotes_pass_support_check(self):
         revision = refresh.refresh_company_context(
             self.store, self.source["id"], profile_id="fixture",

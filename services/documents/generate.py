@@ -24,7 +24,10 @@ from services.applications.knowledge import application_adapter_knowledge
 from services.documents import tailor
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.artifacts import atomic_generate, publish_directory
-from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter, require_verified_company, with_verified_company_identity
+from services.documents.cover_letter import (
+    COMPANY_UNVERIFIED_MESSAGE, COVER_LETTER_TEMPLATE, build_cover_letter, with_verified_company_identity,
+)
+COVER_LETTER_COMPANY_UNVERIFIED_CODE = "COVER_LETTER_COMPANY_UNVERIFIED"
 from services.documents.errors import PreparationError
 from services.documents.failure_status import DOCUMENT_GENERATION_FAILED, validate_generated_outputs
 from services.documents.history import application_documents
@@ -650,12 +653,18 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             )
         saved_preparation_config["resolved_route_id"] = route["id"]
         from services.company_discovery.company_context import company_identity_verified
-        require_verified_company(company_identity_verified(
-            connection, job_id, job["company_id"]))
-        cover_letter_paragraphs, cover_letter_context = build_cover_letter(
-            profile, with_verified_company_identity(job), profile["facts"], cover_letter_style, cover_letter_length,
-            selected_stories=selected_stories)
-        if role_lens:
+        # Cover letters are blocked for unverified companies; the resume and
+        # other non-letter artifacts are still prepared, without a letter.
+        letter_blocked = not company_identity_verified(connection, job_id, job["company_id"])
+        if letter_blocked and reviewed_cover_letter_document_id is not None:
+            raise PreparationError(COVER_LETTER_COMPANY_UNVERIFIED_CODE, COMPANY_UNVERIFIED_MESSAGE)
+        if letter_blocked:
+            cover_letter_paragraphs, cover_letter_context = None, None
+        else:
+            cover_letter_paragraphs, cover_letter_context = build_cover_letter(
+                profile, with_verified_company_identity(job), profile["facts"], cover_letter_style, cover_letter_length,
+                selected_stories=selected_stories)
+        if role_lens and cover_letter_context is not None:
             cover_letter_context["role_lens"] = role_lens
             cover_letter_context["job_snapshot"]["role_lens"] = role_lens
         prior = connection.execute(select(m.applications).where(m.applications.c.job_id == job_id, m.applications.c.profile_id == profile_id).with_for_update()).mappings().one_or_none()
@@ -739,9 +748,13 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             prior_letter=connection.execute(select(m.documents).where(m.documents.c.application_id==prior['id'],
                 m.documents.c.version==prior['document_version'],m.documents.c.kind=='cover-letter')).mappings().one_or_none()
             prior_letter_context = (prior_letter['generation_context'] or {}) if prior_letter else {}
-            same_letter=bool(prior_letter and prior_letter['template']==COVER_LETTER_TEMPLATE
-                and {key:value for key,value in prior_letter_context.items()
-                     if key not in {'claim_validation', 'prompt_provenance'}} == cover_letter_context)
+            if letter_blocked:
+                # A blocked preparation writes no letter; reuse only if none existed.
+                same_letter = prior_letter is None
+            else:
+                same_letter=bool(prior_letter and prior_letter['template']==COVER_LETTER_TEMPLATE
+                    and {key:value for key,value in prior_letter_context.items()
+                         if key not in {'claim_validation', 'prompt_provenance'}} == cover_letter_context)
             if same_route and reviewed_cover_letter is None and prior["profile_version"] == profile["version"] and same_mode and same_target and same_selection and same_rephrases and same_ai_proposal and same_page_fit and same_resume_stories and same_letter and prior['state'] != 'REVIEW_REQUIRED':
                 persist_route_choices(connection, prior["id"], route_plan)
                 return prior["id"]
@@ -880,17 +893,21 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             context = context or {'mode': 'APPROVED_FACTS'}
             context['ai_proposal'] = ai_proposal
         resume_provenance = capture_document('resume', resume_template, resume_model)
-        letter_provenance = capture_document('cover_letter', COVER_LETTER_TEMPLATE,
-                                             'deterministic-job-evidence-v1')
+        letter_provenance = None if letter_blocked else capture_document(
+            'cover_letter', COVER_LETTER_TEMPLATE, 'deterministic-job-evidence-v1')
         kinds = compose_paragraphs(profile, job, ordered_rows, texts, resume_template)
         resume_story_paragraphs, resume_story_headings = story_selection.resume_story_paragraphs(
             selected_resume_stories)
         resume_story_offset = len(kinds['resume'])
         kinds['resume'].extend(resume_story_paragraphs)
-        kinds['cover-letter'] = cover_letter_paragraphs
+        if cover_letter_paragraphs is not None:
+            kinds['cover-letter'] = cover_letter_paragraphs
+        else:
+            kinds.pop('cover-letter', None)
         if reviewed_cover_letter is not None:
-            del kinds['cover-letter']
-        expected_kinds = {'resume'} if reviewed_cover_letter is not None else {'resume', 'cover-letter'}
+            kinds.pop('cover-letter', None)
+        expected_kinds = ({'resume'} if reviewed_cover_letter is not None or letter_blocked
+                          else {'resume', 'cover-letter'})
         if set(kinds) != expected_kinds:
             raise PreparationError('UNSUPPORTED_CLAIM', 'The generated document set has no complete validation contract')
 
@@ -1096,7 +1113,10 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                  **({'jd_quality_audit': r['generation_context']['jd_quality_audit']}
                     if r['kind'] == 'resume' else {})}
                 for r in current_records]})
+        omitted_documents = ([{"kind": "cover-letter", "code": COVER_LETTER_COMPANY_UNVERIFIED_CODE,
+                               "reason": COMPANY_UNVERIFIED_MESSAGE}] if letter_blocked else [])
         prepared_payload = {"fact_ids": fact_ids, "profile_version": profile["version"],
+            "omitted_documents": omitted_documents,
             "document_version": revision, "route_ids": selected_route_ids,
             "route_mode": route_plan["mode"],
             "preparation_config": saved_preparation_config,
