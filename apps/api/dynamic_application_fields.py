@@ -144,6 +144,9 @@ def _fields(report: Mapping) -> list[dict] | None:
         if item.get("condition") is not None:
             condition = item["condition"]
             if (not isinstance(condition, Mapping) or set(condition) != {"question_id", "equals"}
+                    or dependent_on is None
+                    or not isinstance(condition.get("question_id"), str)
+                    or not _IDENTIFIER.fullmatch(condition["question_id"])
                     or condition.get("question_id") != dependent_on
                     or not isinstance(condition.get("equals"), str)
                     or len(condition["equals"]) > _MAX_TEXT):
@@ -166,7 +169,10 @@ def _fields(report: Mapping) -> list[dict] | None:
                         or any(not isinstance(value, str) or not value.strip()
                                or len(value) > _MAX_TEXT for value in options)):
                     return None
-                by_value[" ".join(parent_value.split())] = [" ".join(value.split()) for value in options]
+                normalized_parent = " ".join(parent_value.split())
+                if not normalized_parent or normalized_parent in by_value:
+                    return None
+                by_value[normalized_parent] = [" ".join(value.split()) for value in options]
             field["options_by"] = by_value
         if section_id is not None:
             field["section_id"] = section_id
@@ -177,9 +183,16 @@ def _fields(report: Mapping) -> list[dict] | None:
                 "repeatable_max_rows": max_rows,
             })
         fields.append(field)
-    if any(field["depends_on"] is not None and field["depends_on"] not in seen
-           for field in fields):
-        return None
+    fields_by_id = {field["id"]: field for field in fields}
+    for field in fields:
+        parent = field["depends_on"]
+        if parent is None:
+            continue
+        parent_field = fields_by_id.get(parent)
+        if (parent == field["id"] or parent_field is None
+                or field["type"] not in {"select", "choice"}
+                or parent_field["type"] not in {"select", "choice"}):
+            return None
     parents = {field["id"]: field["depends_on"] for field in fields}
     visiting = set()
     visited = set()

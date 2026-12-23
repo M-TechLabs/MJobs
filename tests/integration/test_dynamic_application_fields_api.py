@@ -204,6 +204,52 @@ class DynamicApplicationFieldsApiTests(unittest.TestCase):
         self.assertEqual(response.json()["fields"], [])
         self.assertNotIn("PRIVATE_ANSWER", response.text)
 
+    def test_condition_and_dependency_types_must_be_consistent(self):
+        def row(field_id, kind, **extra):
+            return {
+                "question_id": field_id, "kind": kind, "label": field_id.title(),
+                "required": False, "visible": True, "dependent_on": None,
+                "choices": [], "repeatable": False,
+                "type_explicit": True, "sensitivity": "STANDARD", "ambiguous": False,
+                "supported": True, "manual_review_required": False,
+                **extra,
+            }
+
+        country = row("country", "select", choices=["United States", "Canada"])
+        region = row(
+            "region", "select", dependent_on="country",
+            choices=["Oklahoma", "Texas"],
+            condition={"question_id": "country", "equals": "United States"},
+        )
+        self._persist_fields(mappings=[country, region])
+        valid = self.client.get(self.url)
+        self.assertEqual(valid.status_code, 200, valid.text)
+        self.assertNotEqual(valid.json().get("status"), "REVIEW_REQUIRED")
+
+        malformed = [
+            [row("region", "select", condition={"question_id": None, "equals": "United States"})],
+            [country, row("region", "select", dependent_on="country", choices=["Oklahoma"],
+                          condition={"question_id": "missing", "equals": "United States"})],
+            [country, row("region", "select", dependent_on="country", choices=["Oklahoma"],
+                          condition={"question_id": "country", "equals": "United States"},
+                          options_by={"question_id": "country", "choices": {
+                              " United States ": ["Oklahoma"], "United States": ["Texas"]}})],
+            [country, row("region", "select", dependent_on="country", choices=["Oklahoma"],
+                          condition={"question_id": "country", "equals": "United States"},
+                          options_by={"question_id": "country", "choices": {
+                              "   ": ["Oklahoma"]}})],
+            [row("country", "text"), row("region", "select", dependent_on="country",
+                                         choices=["Oklahoma"])],
+            [country, row("region", "text", dependent_on="country")],
+        ]
+        for mappings in malformed:
+            with self.subTest(mappings=mappings):
+                self._persist_fields(mappings=mappings)
+                response = self.client.get(self.url)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["status"], "REVIEW_REQUIRED")
+                self.assertEqual(response.json()["fields"], [])
+
     def test_cyclic_field_dependencies_fail_closed(self):
         self._persist_fields(mappings=[
             {
