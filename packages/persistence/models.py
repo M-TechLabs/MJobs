@@ -972,6 +972,26 @@ Index("ix_app_automation_mode_scope_revision",
       application_automation_mode_changes.c.profile_id,
       application_automation_mode_changes.c.application_id,
       application_automation_mode_changes.c.revision)
+application_kit_manifests = table(
+    "application_kit_manifests",
+    Column("application_id", ForeignKey("applications.id", ondelete="CASCADE"), nullable=False),
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("manifest_version", Integer, nullable=False),
+    Column("manifest_id", String(64), nullable=False),
+    Column("profile_version", String(64), nullable=False),
+    Column("job_id", ForeignKey("canonical_jobs.id"), nullable=False),
+    Column("job_fingerprint", String(64), nullable=False),
+    Column("manifest", JSON, nullable=False),
+    Column("created_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("application_id", "manifest_version",
+                         name="uq_application_kit_manifest_version"),
+        CheckConstraint("manifest_version >= 1",
+                        name="ck_application_kit_manifest_version_positive"),
+        CheckConstraint("length(manifest_id) = 64",
+                        name="ck_application_kit_manifest_identity_length"),
+    ),
+)
 contact_proposals = table(
     "contact_proposals",
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE",

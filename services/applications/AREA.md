@@ -66,3 +66,19 @@ not prove this adapter's upload or the full seven-dimension application-adapter
 requirement. Restoring live DOM inspection requires a renderer-independent
 operation deadline and the preserved privacy/deadline regressions; delegating to
 a parent locator timeout does not establish that bound.
+
+## Reviewable Application Kit manifest (MJ-REF-054)
+
+`GET /profiles/{profile_id}/applications/{application_id}/application-kit-manifest`
+is a read-only preview of selected resume/cover-letter documents, the latest
+reviewed answer export, and an eligible follow-up draft. `POST` on the same path
+persists an immutable versioned manifest; identical retries reuse the latest
+version and concurrent preparation serializes through the profile/application
+lock without duplicating rows. Persisted versions are read through
+`/application-kit-manifests/latest` and `/application-kit-manifests/{version}`.
+Manifests bind the exact profile version, job snapshot fingerprint, artifact
+IDs/versions, source-fact fingerprints, and review states; sensitive answer
+values are never stored. Preparation only reports missing, unsupported, stale,
+pending-fact, or sensitive items for review and always returns
+`submission_authorized: false` and `send_authorized: false`. It never generates
+documents, sends, submits, or changes application state.
