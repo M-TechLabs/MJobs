@@ -75,3 +75,97 @@ def test_versioned_contacts_mount_scope_and_downgrade_protection(tmp_path, monke
         assert store.profile("fixture")["id"] == "fixture"
     finally:
         store.engine.dispose()
+
+
+def test_contact_links_history_export_and_deletion_are_profile_scoped(tmp_path, monkeypatch):
+    url = f"sqlite:///{(tmp_path / 'contacts-lifecycle.db').as_posix()}"
+    monkeypatch.setenv("MJOBS_DATABASE_URL", url)
+    config = Config(str(ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(ROOT / "migrations"))
+    command.upgrade(config, "head")
+    store = Store(url)
+    try:
+        app = create_app(store, "http://127.0.0.1:1", tmp_path, "redis://127.0.0.1:1/0",
+                         operation_mode="FIXTURE")
+        store.save_profile(dict(PROFILE))
+        store.save_profile({**PROFILE, "id": "fixture-other"})
+        profile_version = store.profile("fixture")["version"]
+        with store.engine.begin() as connection:
+            connection.execute(m.companies.insert().values(
+                id="company-synthetic", name="Synthetic Employer", domain="employer.example",
+            ))
+            connection.execute(m.jobs.insert().values(
+                id="job-synthetic", company_id="company-synthetic", requisition="req-synthetic",
+                title="Synthetic Role", description="Synthetic description", skills=[],
+                location="Remote", remote_type="REMOTE", attributes={},
+            ))
+            connection.execute(m.matches.insert().values(
+                id="match-synthetic", job_id="job-synthetic", profile_id="fixture",
+                profile_version=profile_version, score=80.0, missing=[], components={},
+            ))
+            connection.execute(m.companies.insert().values(
+                id="company-synthetic-2", name="Synthetic Second Employer", domain="second.example",
+            ))
+            connection.execute(m.jobs.insert().values(
+                id="job-synthetic-2", company_id="company-synthetic-2", requisition="req-synthetic-2",
+                title="Second Synthetic Role", description="Synthetic description", skills=[],
+                location="Remote", remote_type="REMOTE", attributes={},
+            ))
+            connection.execute(m.matches.insert().values(
+                id="match-synthetic-2", job_id="job-synthetic-2", profile_id="fixture",
+                profile_version=profile_version, score=70.0, missing=[], components={},
+            ))
+
+        owner = "/profiles/fixture/professional-contacts"
+        other = "/profiles/fixture-other/professional-contacts"
+        with TestClient(app) as client:
+            created = client.post(owner, json={
+                "name": "Morgan Fixture", "email": "morgan@example.test",
+                "source_type": "CITED_SOURCE", "source_url": "https://source.example.test/morgan",
+                "request_id": "lifecycle-create",
+            })
+            assert created.status_code == 201, created.text
+            contact_id = created.json()["id"]
+            contact = f"{owner}/{contact_id}"
+
+            for link_type, entity_id, request_id in (
+                ("company", "company-synthetic", "link-company-1"),
+                ("company", "company-synthetic-2", "link-company-2"),
+                ("job", "job-synthetic", "link-job"),
+            ):
+                linked = client.post(f"{contact}/links", json={
+                    "type": link_type, "entity_id": entity_id, "request_id": request_id,
+                })
+                assert linked.status_code == 200, linked.text
+            assert client.post(f"{contact}/links", json={
+                "type": "job", "entity_id": "job-other-profile", "request_id": "link-private-job",
+            }).status_code == 404
+
+            noted = client.post(f"{contact}/interactions", json={
+                "kind": "NOTE", "occurred_at": "2026-12-20T18:00:00Z",
+                "text": "Synthetic follow-up context", "request_id": "lifecycle-note",
+            })
+            assert noted.status_code == 200, noted.text
+            changed = client.put(contact, json={
+                "name": "Morgan Fixture", "role": "Hiring contact", "organization": "Synthetic Employer",
+                "email": "morgan@example.test", "source_type": "CITED_SOURCE",
+                "source_url": "https://source.example.test/morgan", "follow_up_state": "PLANNED",
+                "follow_up_at": "2026-12-22T15:00:00Z", "expected_revision": 1,
+                "request_id": "lifecycle-update",
+            })
+            assert changed.status_code == 200, changed.text
+            assert changed.json()["revision"] == 2
+            assert {item["type"] for item in changed.json()["links"]} == {"company", "job"}
+            assert {item["entity_id"] for item in changed.json()["links"]
+                    if item["type"] == "company"} == {"company-synthetic", "company-synthetic-2"}
+            assert changed.json()["interactions"][0]["text"] == "Synthetic follow-up context"
+            assert client.get(other).json()["contacts"] == []
+
+            exported = client.get(f"{owner}/export")
+            assert exported.status_code == 200
+            assert exported.json()["contacts"][0]["id"] == contact_id
+            assert client.delete(contact).json()["deleted"] is True
+            assert client.get(contact).status_code == 404
+            assert client.get(f"{owner}/export").json()["contacts"] == []
+    finally:
+        store.engine.dispose()
