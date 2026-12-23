@@ -60,6 +60,7 @@ from services.discovery.search_history import record_search_history
 from services.discovery.search_history_events import build_search_history_record
 from services.discovery.search_profiles import FixtureSearchUnavailable
 from services.operations.progress import record_running_operation_progress
+from services.discovery.pause import DISCOVERY_PAUSE_CODES, discovery_pause_reason
 from workers.operations import (
     claim, check_cancelled, check_source_transport_cancelled, company_refresh_saved, dry_run_saved,
     register_operation_cancellation, unregister_operation_cancellation,
@@ -125,6 +126,58 @@ def _paused_application_operation(store, operation_id):
         except RehearsalStoreError as error:
             return error.code
     return None
+
+
+def _paused_discovery_operation(store, operation_id):
+    """Leave a queued DISCOVER operation untouched while its profile, search or source is paused."""
+    with store.engine.connect() as connection:
+        operation = connection.execute(select(
+            m.operations.c.kind, m.operations.c.entity_id,
+            m.operations.c.params, m.operations.c.state,
+            m.operations.c.cancel_requested,
+        ).where(m.operations.c.id == operation_id)).mappings().one_or_none()
+        if (operation is None or operation["kind"] != "DISCOVER"
+                or operation["state"] != "QUEUED" or operation["cancel_requested"]):
+            return None
+        return discovery_pause_reason(
+            store, connection, operation["kind"], operation["entity_id"], operation["params"])
+
+
+def _discovery_pause_now(store, operation):
+    with store.engine.connect() as connection:
+        return discovery_pause_reason(
+            store, connection, operation["kind"], operation["entity_id"], operation["params"])
+
+
+def _requeue_paused_discovery(store, operation_id, attempt_count, reason):
+    """Return a claimed DISCOVER to the queue, fenced on attempt and cancellation.
+
+    Returns QUEUED, CANCELLED (cancel arrived first, so the operation is terminal),
+    or OWNERSHIP_EXPIRED when another owner has taken over the attempt.
+    """
+    timestamp = now()
+    with store.engine.begin() as connection:
+        requeued = connection.execute(update(m.operations).where(
+            m.operations.c.id == operation_id, m.operations.c.state == "RUNNING",
+            m.operations.c.attempt_count == attempt_count,
+            m.operations.c.cancel_requested.is_(False),
+        ).values(
+            state="QUEUED", error=reason, lease_expires_at=None, next_attempt_at=None,
+            current_step="PAUSED", completed_at=None, updated_at=timestamp,
+            recovery_metadata={"action": "RESUME"},
+        )).rowcount
+        if requeued == 1:
+            return "QUEUED"
+        cancelled = connection.execute(update(m.operations).where(
+            m.operations.c.id == operation_id, m.operations.c.state == "RUNNING",
+            m.operations.c.attempt_count == attempt_count,
+            m.operations.c.cancel_requested.is_(True),
+        ).values(
+            state="CANCELLED", error="CANCEL_REQUESTED", lease_expires_at=None,
+            next_attempt_at=None, current_step="FINALIZING", completed_at=timestamp,
+            updated_at=timestamp, recovery_metadata={},
+        )).rowcount
+        return "CANCELLED" if cancelled == 1 else "OWNERSHIP_EXPIRED"
 
 
 def _classify_unexpected_failure(error):
@@ -273,7 +326,9 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
             )
             failure.malformed_campaign_snapshot = True
             raise failure from None
-        if current_configured and campaign_snapshot != current_snapshot:
+        # updated_at alone changes on pause/resume edits; the campaign policy is unchanged.
+        if current_configured and {k: v for k, v in campaign_snapshot.items() if k != "updated_at"} != {
+                k: v for k, v in current_snapshot.items() if k != "updated_at"}:
             from services.discovery.search_profiles import FixtureSearchUnavailable
             raise FixtureSearchUnavailable(
                 "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
@@ -358,11 +413,13 @@ def execute_operation(operation_id, *, registry_module=None,
                 raise ValueError("FIXTURE_MOCK_SESSION_APPLY_MOCK_ONLY")
             if fixture_browser_session.operation_id != operation_id:
                 raise ValueError("FIXTURE_MOCK_SESSION_OPERATION_MISMATCH")
-        pause_refusal = _paused_application_operation(store, operation_id)
+        pause_refusal = (_paused_application_operation(store, operation_id)
+                         or _paused_discovery_operation(store, operation_id))
         if pause_refusal:
+            paused = (pause_refusal == "APPLICATION_AUTOMATION_PAUSED"
+                      or pause_refusal in DISCOVERY_PAUSE_CODES)
             return {"operation_id": operation_id,
-                    "status": ("PAUSED" if pause_refusal == "APPLICATION_AUTOMATION_PAUSED"
-                               else "BLOCKED"),
+                    "status": "PAUSED" if paused else "BLOCKED",
                     "error": pause_refusal}
         operation = claim(store, operation_id, _return_diagnostic_refusal=True)
         if operation is None:
@@ -376,6 +433,17 @@ def execute_operation(operation_id, *, registry_module=None,
                 "error_category": refusal_code,
                 "failure": {"code": refusal_code, "category": refusal_category},
             }
+        if operation["kind"] == "DISCOVER":
+            # A pause committed after the pre-claim check requeues before any search work.
+            claimed_pause = _discovery_pause_now(store, operation)
+            if claimed_pause:
+                outcome = _requeue_paused_discovery(
+                    store, operation_id, operation["attempt_count"], claimed_pause)
+                if outcome == "QUEUED":
+                    return {"operation_id": operation_id, "status": "PAUSED",
+                            "error": claimed_pause}
+                return {"operation_id": operation_id, "status": outcome,
+                        "error": "CANCEL_REQUESTED" if outcome == "CANCELLED" else None}
         local_cancellation = register_operation_cancellation(operation_id)
         started_at = time.monotonic()
         params = operation["params"] if isinstance(operation.get("params"), dict) else {}
@@ -971,6 +1039,18 @@ def execute_operation(operation_id, *, registry_module=None,
                 history_counts = {}
                 if collection_budget is not None:
                     collection_stop_reason = error
+            if (operation["kind"] == "DISCOVER" and state in {"FAILED", "BLOCKED"}
+                    and error == "SOURCE_DISABLED" and not pause_rescheduled):
+                # Only a source paused mid-run requeues. The original failure is audited
+                # first so the evidence survives the resume.
+                paused_now = discovery_pause_reason(
+                    store, connection, operation["kind"], operation["entity_id"], operation["params"])
+                if paused_now == "SOURCE_PAUSED":
+                    store._audit(connection, operation_id, "DISCOVER_PAUSED_AFTER_FAILURE", {
+                        "original_error": error, "pause_reason": paused_now,
+                        "attempt_count": int(operation["attempt_count"]),
+                    })
+                    state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
             if retry is not None:
                 state, error = "QUEUED", retry["error"]
             if state == "FAILED":

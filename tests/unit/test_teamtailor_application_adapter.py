@@ -124,6 +124,44 @@ class TeamtailorApplicationAdapterTests(unittest.TestCase):
         self.assertNotIn("value", report)
         self.assertNotIn("PRIVATE", report)
 
+    def test_custom_prompt_combinations_require_review_and_known_contacts_pass(self):
+        base = {
+            "ambiguous": False, "sensitivity": "STANDARD", "tag": "input",
+            "input_type": "email", "name": "email", "labels": ["Email"],
+            "user_visible": True, "user_editable": True,
+        }
+        blocked = (
+            {**base, "aria_label": "Why do you want to work here?"},
+            {**base, "placeholder": "Why do you want to work here?"},
+            {**base, "placeholder": "Email",
+             "aria_label": "Why do you want to work here?"},
+            {**base, "placeholder": "Why do you want to work here?",
+             "aria_label": "Email"},
+            {**base, "labels": [],
+             "aria_label": "Why do you want to work here?"},
+            {**base, "labels": [],
+             "placeholder": "Why do you want to work here?"},
+            {**base, "labels": [], "placeholder": "Email",
+             "aria_label": "Why do you want to work here?"},
+            {**base, "aria_label": "هذا سؤال مخصص"},
+        )
+        for field in blocked:
+            with self.subTest(field=field):
+                self.assertTrue(self.adapter.requires_human_review({
+                    "status": "PASS", "fields": [field],
+                }))
+        allowed = (
+            {**base, "placeholder": "Email", "aria_label": "Email address"},
+            {**base, "labels": [], "placeholder": "Email"},
+            {**base, "labels": [], "aria_label": "Email address"},
+            {**base, "labels": []},
+        )
+        for field in allowed:
+            with self.subTest(field=field):
+                self.assertFalse(self.adapter.requires_human_review({
+                    "status": "PASS", "fields": [field],
+                }))
+
     def test_hidden_or_noninteractive_inputs_cannot_bypass_manual_review(self):
         unsafe_controls = (
             {"tag": "input", "input_type": "hidden", "name": "email",
