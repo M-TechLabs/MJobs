@@ -2,9 +2,11 @@
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 from tools.ci import changed_scope, sibling_gates
+from tools.ci.check_repository import ROUTED_RUNS_ON, ROUTED_WORKFLOWS
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -261,7 +263,7 @@ def _condition(expression, *, event='pull_request', labels=(), head='a' * 40,
     return eval(expression.replace('&&', ' and ').replace('||', ' or '), {'__builtins__': {}}, {})
 
 
-def _runner_labels(runner, *, event, fork=False):
+def _runner_labels(runner, *, event, fork=False, variable=''):
     """Offline expression oracle for event-specific runner isolation assertions."""
     import json
     if not runner.startswith('${{'):
@@ -272,11 +274,55 @@ def _runner_labels(runner, *, event, fork=False):
         'github.repository': repr('M-TechLabs/MJobs'),
         'github.event_name': repr(event),
         'github.ref': repr('refs/heads/main'),
+        'vars.MJOBS_LINUX_RUNS_ON': repr(variable),
     }
     for token, value in values.items():
         expression = expression.replace(token, value)
-    return set(eval(expression.replace('&&', ' and ').replace('||', ' or '),
-                    {'__builtins__': {}, 'fromJSON': json.loads}, {}))
+    labels = eval(expression.replace('&&', ' and ').replace('||', ' or '),
+                  {'__builtins__': {}, 'fromJSON': json.loads}, {})
+    return {labels} if isinstance(labels, str) else set(labels)
+
+
+LOCAL_LABELS = {'self-hosted', 'linux', 'x64', 'mtl-local'}
+
+
+def _routed_jobs():
+    return [(name, job_id, job) for name, doc in _workflows() for job_id, job in doc['jobs'].items()
+            if 'MJOBS_LINUX_RUNS_ON' in job['runs-on']]
+
+
+@pytest.mark.parametrize('event', ['pull_request', 'merge_group', 'push', 'schedule'])
+def test_configured_variable_selects_local_runners(event):
+    jobs = _routed_jobs()
+    assert {name for name, _, _ in jobs} == ROUTED_WORKFLOWS
+    for name, job_id, job in jobs:
+        assert job['runs-on'] == ROUTED_RUNS_ON, (name, job_id)
+        assert _runner_labels(job['runs-on'], event=event, variable='mtl-local') == LOCAL_LABELS
+
+
+@pytest.mark.parametrize('variable', [
+    '', 'hosted', 'ubuntu-24.04', '"ubuntu-24.04"', '123', 'junk', ' mtl-local', 'self-hosted',
+    '["self-hosted","linux","x64","mtl-local"]',
+])
+def test_unset_or_unknown_variable_stays_hosted(variable):
+    for name, job_id, job in _routed_jobs():
+        for event in ('pull_request', 'merge_group'):
+            assert _runner_labels(job['runs-on'], event=event, variable=variable) == {'ubuntu-24.04'}, (name, job_id)
+
+
+@pytest.mark.parametrize('event', ['pull_request', 'merge_group', 'schedule', 'workflow_dispatch'])
+def test_integration_shards_stay_hosted_when_local_is_configured(event):
+    jobs = dict(_workflows())['integration.yml']['jobs']
+    assert jobs['shard']['name'] == 'Integration / shard ${{ matrix.shard }}'
+    assert _runner_labels(jobs['shard']['runs-on'], event=event, variable='mtl-local') == {'ubuntu-24.04'}
+    for job_id in ('changes', 'required'):
+        assert _runner_labels(jobs[job_id]['runs-on'], event=event, variable='mtl-local') == LOCAL_LABELS
+
+
+def test_required_fast_gate_stays_hosted():
+    job = dict(_workflows())['ci.yml']['jobs']['required']
+    assert job['name'] == 'CI / required'
+    assert _runner_labels(job['runs-on'], event='merge_group', variable='mtl-local') == {'ubuntu-24.04'}
 
 
 def test_exact_head_labels_and_inventory():

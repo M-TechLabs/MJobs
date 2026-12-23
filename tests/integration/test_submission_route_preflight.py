@@ -19,6 +19,7 @@ from packages.persistence.store import Store, upsert
 from services.applications import submission_admission as admission
 from services.dedupe.routes import qualify_route_authority
 from services.discovery.pipeline import discover
+from services.discovery.search_profiles import get_search_profile, save_search_profile
 from services.documents.generate import prepare
 from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
 from tests.integration.test_spine import PROFILE
@@ -109,6 +110,32 @@ class SubmissionRoutePreflightTests(unittest.TestCase):
     def assert_unclaimed(self):
         self.assertEqual(self.consumed(), 0)
         self.assertEqual(self.store.application(self.application_id)["state"], "READY_TO_SUBMIT")
+
+    def test_campaign_company_cap_intersects_global_limit_before_route_probe(self):
+        save_search_profile(self.store, {
+            "id": "submission-campaign", "profile_id": "fixture",
+            "name": "Synthetic campaign", "enabled": True, "source_ids": [],
+            "include_titles": ["Systems Engineer"],
+            "campaign_configuration": {"limits": {"company": 1}},
+        })
+        campaign = get_search_profile(self.store, "submission-campaign")
+        version = campaign["criteria"]["campaign_configuration"]["configuration_version"]
+        with self.store.engine.begin() as connection:
+            self.store._audit(connection, self.application_id, "DOCUMENTS_PREPARED", {
+                "preparation_config": {
+                    "campaign_id": "submission-campaign",
+                    "campaign_configuration_version": version,
+                },
+            })
+
+        denied = self.authorize(policy=Policy(
+            external_submissions_enabled=False, company_limit=0,
+        ))
+        self.assertFalse(denied.allowed)
+        self.assertIn("COMPANY_LIMIT_REACHED", denied.reasons)
+        self.assertIn("EXTERNAL_SUBMISSION_DISABLED", denied.reasons)
+        self.assertEqual(self.checks(), [])
+        self.assert_unclaimed()
 
     def register_integrated_board(self, provider, *, route_url=None):
         """Persist the exact source/capability/posting chain used by qualification."""

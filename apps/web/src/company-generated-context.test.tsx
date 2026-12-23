@@ -272,6 +272,7 @@ describe('generated company context Company Sources panel', () => {
     ['COMPANY_CONTEXT_SOURCE_ORIGIN_NOT_FIRST_PARTY', 'shared ATS or aggregator origin'],
     ['COMPANY_CONTEXT_SOURCE_DISABLED', 'This source is disabled.'],
     ['COMPANY_CONTEXT_FETCH_FAILED', 'first-party source fetch failed'],
+    ['COMPANY_CONTEXT_STATEMENT_INVALID', 'structured employer statement in the source response was invalid'],
     ['COMPANY_CONTEXT_SUMMARY_INVALID', 'invalid typed company summary'],
     ['COMPANY_CONTEXT_SUMMARY_UNSUPPORTED', 'wording that is not in the source page'],
   ])('shows truthful %s refusal and keeps old approved context visible', async (code, expected) => {
@@ -317,6 +318,90 @@ describe('generated company context Company Sources panel', () => {
     });
     expect((button('Approve generated context') as HTMLButtonElement).disabled).toBe(true);
     expect((button('Reject proposal') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('displays attributed employer_statement provenance clearly without treating it as verified', async () => {
+    const withStatement = {
+      ...revisionTwoPending,
+      profile_version: mountedVersion,
+      profile_current: false,
+      source_snapshot: {
+        ...snapshot,
+        employer_statement: {
+          statement_kind: 'ORGANIZATION_DESCRIPTION' as const,
+          statement: 'We operate regional cloud infrastructure in North America.',
+          organization_name: 'Synthetic Employer',
+          attribution: 'EMPLOYER_STRUCTURED_PAGE_STATEMENT' as const,
+          canonical_url: 'https://careers.example/about',
+          response_sha256: snapshot.response_sha256,
+          statement_sha256: '7'.repeat(64),
+        },
+      },
+    };
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [withStatement]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+    expect(container.textContent).toContain('Employer-attributed statement');
+    expect(container.textContent).toContain('not independently verified');
+    expect(container.textContent).toContain('We operate regional cloud infrastructure in North America.');
+    expect(container.textContent).toContain('EMPLOYER_STRUCTURED_PAGE_STATEMENT');
+    expect(container.textContent).toContain('Profile version not current');
+  });
+
+  it('fails closed on invalid employer_statement provenance and disables approval on integrity mismatch', async () => {
+    const badStatement = {
+      ...revisionTwoPending,
+      profile_version: mountedVersion,
+      source_snapshot: {
+        ...snapshot,
+        employer_statement: {
+          statement_kind: 'ORGANIZATION_DESCRIPTION',
+          statement: 'Forged employer claim.',
+          organization_name: 'Synthetic Employer',
+          attribution: 'EMPLOYER_STRUCTURED_PAGE_STATEMENT',
+          canonical_url: 'https://careers.example/about',
+          response_sha256: 'f'.repeat(64),
+          statement_sha256: '7'.repeat(64),
+        },
+      },
+    };
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [badStatement]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+    expect(getByRole(container, 'alert').textContent).toContain('source evidence was invalid');
+    expect(container.textContent).not.toContain('Forged employer claim.');
+
+    const tamperedIntegrity = {
+      ...revisionTwoPending,
+      profile_version: mountedVersion,
+      content_integrity: 'MISMATCH' as const,
+      source_snapshot_integrity: 'VALID' as const,
+    };
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [tamperedIntegrity]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await act(async () => { fireEvent.click(button('Reload generated context')); });
+    await flush();
+    expect(container.textContent).toContain('Integrity mismatch');
+    expect(container.textContent).toContain('this revision cannot be approved');
+    expect((getByRole(container, 'checkbox') as HTMLInputElement).disabled).toBe(true);
+    expect((getByRole(container, 'button', {name: 'Approve generated context'}) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('does not render or request generated context for a mismatched active profile', async () => {

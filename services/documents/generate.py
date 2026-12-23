@@ -37,6 +37,10 @@ from services.documents.private_storage import PrivateStorageError, create_priva
 from services.documents.render import render_pdf
 from services.documents.validation import VALIDATOR, validate_assertions
 from services.documents.templates import BASE_TEMPLATE, resume_layout, template_pair, contact_header, RESPONSIBILITY_EMPHASIS_TEMPLATES
+from services.applications.campaign_policy import (
+    CampaignPolicyError,
+    document_policy_for_campaign,
+)
 
 
 PREPARATION_CONFIG_KEYS = (
@@ -48,9 +52,14 @@ PREPARATION_CONFIG_KEYS = (
     "cover_letter_story_job_fingerprint", "resume_story_ids",
     "resume_story_job_fingerprint", "expected_job_fingerprint",
     "ai_evaluation_run_id", "preserve_fact_ids", "resolved_route_id", "ai_resume_review",
+    "campaign_id", "campaign_configuration_version",
 )
 REQUIRED_PREPARATION_CONFIG_KEYS = frozenset(
-    key for key in PREPARATION_CONFIG_KEYS if key not in {"resolved_route_id", "ai_resume_review"}
+    key for key in PREPARATION_CONFIG_KEYS
+    if key not in {
+        "resolved_route_id", "ai_resume_review", "campaign_id",
+        "campaign_configuration_version",
+    }
 )
 
 
@@ -138,7 +147,8 @@ def preparation_config(*, route_mode, route_id, tailor_resume, tailor_fact_ids,
                        cover_letter_story_ids, cover_letter_story_job_fingerprint,
                        resume_story_ids, resume_story_job_fingerprint,
                        expected_job_fingerprint, ai_evaluation_run_id,
-                       preserve_fact_ids=None, resolved_route_id=None, ai_resume_review=None):
+                       preserve_fact_ids=None, resolved_route_id=None, ai_resume_review=None,
+                       campaign_id=None, campaign_configuration_version=None):
     values = locals()
     return {key: values[key] for key in PREPARATION_CONFIG_KEYS}
 
@@ -459,7 +469,7 @@ def _resolved_role_lens(store, profile, job, profile_id, role_lens_id,
     }
 
 
-def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=None, route_mode="DEFAULT", route_id=None, tailor_resume=False, tailor_fact_ids=None, tailor_fact_rewrites=None, include_resume_contact=False, cover_letter_style="professional", cover_letter_length="normal", resume_page_target=None, resume_page_fit_job_fingerprint=None, role_lens_id=None, expected_role_lens_version=None, cover_letter_story_ids=None, cover_letter_story_job_fingerprint=None, resume_story_ids=None, resume_story_job_fingerprint=None, expected_job_fingerprint=None, ai_evaluation_run_id=None, reprepare_expected=None, preserve_fact_ids=None, resolved_route_id=None, reviewed_cover_letter_document_id=None, reviewed_cover_letter_sha256=None, ai_resume_review=None):
+def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=None, route_mode="DEFAULT", route_id=None, tailor_resume=False, tailor_fact_ids=None, tailor_fact_rewrites=None, include_resume_contact=False, cover_letter_style="professional", cover_letter_length="normal", resume_page_target=None, resume_page_fit_job_fingerprint=None, role_lens_id=None, expected_role_lens_version=None, cover_letter_story_ids=None, cover_letter_story_job_fingerprint=None, resume_story_ids=None, resume_story_job_fingerprint=None, expected_job_fingerprint=None, ai_evaluation_run_id=None, reprepare_expected=None, preserve_fact_ids=None, resolved_route_id=None, reviewed_cover_letter_document_id=None, reviewed_cover_letter_sha256=None, ai_resume_review=None, campaign_id=None, campaign_configuration_version=None):
     if ((reviewed_cover_letter_document_id is None)
             != (reviewed_cover_letter_sha256 is None)):
         raise ValueError('reviewed cover-letter ID and hash must be selected together')
@@ -501,6 +511,8 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         preserve_fact_ids=preserve_fact_ids,
         resolved_route_id=None,
         ai_resume_review=ai_resume_review,
+        campaign_id=campaign_id,
+        campaign_configuration_version=campaign_configuration_version,
     )
     check = check or (lambda: None)
     with uncommitted_files() as staged, store.engine.begin() as connection:
@@ -512,6 +524,28 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         if profile_version and profile_version != current["version"]:
             raise PreparationError("DOCUMENT_PROFILE_CHANGED", "Profile changed; prepare documents using its current version")
         profile = store.profile(profile_id, profile_version)
+        if campaign_id is not None:
+            try:
+                campaign_policy = document_policy_for_campaign(
+                    connection, campaign_id, profile_id, user_requested=True,
+                )
+            except CampaignPolicyError as error:
+                raise PreparationError(
+                    str(error), "Campaign document policy is unavailable for this profile; reload the campaign and try again",
+                ) from None
+            if (campaign_configuration_version is not None
+                    and campaign_configuration_version != campaign_policy["configuration_version"]):
+                raise PreparationError(
+                    "APPLICATION_CAMPAIGN_POLICY_CHANGED",
+                    "Campaign policy changed; reload the campaign before preparing documents",
+                )
+            saved_preparation_config["campaign_configuration_version"] = campaign_policy[
+                "configuration_version"]
+        elif campaign_configuration_version is not None:
+            raise PreparationError(
+                "APPLICATION_CAMPAIGN_POLICY_INVALID",
+                "Campaign policy identity is incomplete; reload the campaign before preparing documents",
+            )
         eligible = tailor.eligible_rows(profile)
         if preserve_fact_ids is not None:
             if (not isinstance(preserve_fact_ids, list)
@@ -755,7 +789,9 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 same_letter=bool(prior_letter and prior_letter['template']==COVER_LETTER_TEMPLATE
                     and {key:value for key,value in prior_letter_context.items()
                          if key not in {'claim_validation', 'prompt_provenance'}} == cover_letter_context)
-            if same_route and reviewed_cover_letter is None and prior["profile_version"] == profile["version"] and same_mode and same_target and same_selection and same_rephrases and same_ai_proposal and same_page_fit and same_resume_stories and same_letter and prior['state'] != 'REVIEW_REQUIRED':
+            # A campaign link is recorded only by a new preparation receipt, so an
+            # unchanged-document early return must not swallow a new campaign_id.
+            if campaign_id is None and same_route and reviewed_cover_letter is None and prior["profile_version"] == profile["version"] and same_mode and same_target and same_selection and same_rephrases and same_ai_proposal and same_page_fit and same_resume_stories and same_letter and prior['state'] != 'REVIEW_REQUIRED':
                 persist_route_choices(connection, prior["id"], route_plan)
                 return prior["id"]
             if prior["state"] not in ("PREPARED", "DRY_RUN_COMPLETE", "REVIEW_REQUIRED"):

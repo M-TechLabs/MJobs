@@ -6,6 +6,7 @@ import { CompanySourceMonitoring, type Monitoring } from './company-source-monit
 import { SourceQuality, type SourceQualityValue } from './source-quality';
 import { CompanySourceVerify } from './company-source-verify';
 import { GeneratedCompanyContextPanel } from './company-generated-context';
+import { CompanyIntelligenceWorkspace } from './company-intelligence-workspace';
 import { CompanyAdvisorReport } from './company-advisor-report';
 import {
   Button,
@@ -341,6 +342,7 @@ export function CompanySources({
   onSet, onMonitor, onRun, onRediscover,
 }: Props) {
   const rediscoveryRequests = useRef(new Map<string, string>());
+  const [openWorkspaces, setOpenWorkspaces] = useState<Record<string, boolean>>({});
   const controlsDisabled = busy || loading;
   const enrolledCount = typeof totalCount === 'number' ? totalCount : rows.length;
   return <section className="company-sources" aria-labelledby="company-sources-heading">
@@ -478,6 +480,31 @@ export function CompanySources({
                   <SourceQuality quality={row.quality} />
                 </div>
               </details>
+              {profileSelected && selectedProfileId
+                && row.profile_id === selectedProfileId
+                && row.profile_company_associated === true && (
+                <details
+                  className="company-disclosure"
+                  onToggle={event => {
+                    const isOpen = (event.currentTarget as HTMLDetailsElement).open;
+                    const workspaceKey = `${selectedProfileId}:${row.company_id}:${row.id}`;
+                    setOpenWorkspaces(current => current[workspaceKey] === isOpen
+                      ? current : { ...current, [workspaceKey]: isOpen });
+                  }}
+                >
+                  <summary>Company intelligence workspace</summary>
+                  <div className="company-disclosure-body">
+                    <CompanyIntelligenceWorkspace
+                      key={`${selectedProfileId}:${row.company_id}:workspace`}
+                      profileId={selectedProfileId}
+                      companyId={row.company_id}
+                      companyName={row.company_name}
+                      active={!!openWorkspaces[`${selectedProfileId}:${row.company_id}:${row.id}`]}
+                      busy={controlsDisabled}
+                    />
+                  </div>
+                </details>
+              )}
               <details className="company-disclosure">
                 <summary>Company context and generated proposals</summary>
                 <div className="company-disclosure-body">

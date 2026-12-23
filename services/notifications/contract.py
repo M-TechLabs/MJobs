@@ -33,6 +33,13 @@ class DeliveryResult:
 
 
 @dataclass(frozen=True)
+class ValidationResult:
+    status: str
+    code: str
+    retry_after: int = 0
+
+
+@dataclass(frozen=True)
 class ProviderCapabilities:
     provider: str
     execution_surface: str

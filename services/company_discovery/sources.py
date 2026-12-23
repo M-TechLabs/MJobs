@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import datetime
 import math
 import re
 from urllib.parse import urlsplit, urlunsplit
@@ -879,6 +879,15 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
         if not rows:
             return {"company_sources": [], "total_count": 0 if total_count is None else total_count}
         ids = [row["id"] for row in rows]
+        profile_priorities = {}
+        if profile_id is not None:
+            profile_priorities = dict(c.execute(select(
+                m.company_source_profile_priorities.c.company_source_id,
+                m.company_source_profile_priorities.c.priority,
+            ).where(
+                m.company_source_profile_priorities.c.profile_id == profile_id,
+                m.company_source_profile_priorities.c.company_source_id.in_(ids),
+            )).all())
         rows_by_id = {row["id"]: row for row in rows}
         company_ids = {row["company_id"] for row in rows}
         profile_company_ids = None
@@ -888,7 +897,7 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
                     m.audit.c.entity_id == profile_id,
                     m.audit.c.action.in_(("COMPANY_DISCOVERED", "COMPANY_SOURCE_ENROLLED")),
                     m.audit.c.payload["company_id"].as_string().in_(company_ids),
-                )).scalars())
+                ).distinct()).scalars())
         domains = {}
         for domain in c.execute(select(m.company_domains).where(
                 m.company_domains.c.company_id.in_(company_ids), m.company_domains.c.verified.is_(True))
@@ -929,14 +938,16 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
         source_key = m.audit.c.payload["company_source_id"].as_string()
         ranked = select(m.audit, source_key.label("source_id"), func.row_number().over(
             partition_by=source_key, order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc())).label("rank"))
-        ranked = ranked.where(source_key.in_(ids), m.audit.c.action.in_([
+        # Action comes first: SQLite then skips JSON parsing for every other audit row.
+        ranked = ranked.where(m.audit.c.action.in_([
             "COMPANY_SOURCE_DISCOVERED", "COMPANY_FEED_IMPORT_COMPLETE", "COMPANY_SOURCE_REFRESHED",
-            "COMPANY_SOURCE_REFRESH_FAILED", "COMPANY_SOURCE_MIGRATION_REVIEW", "COMPANY_SOURCE_MONITORING_REVIEWED"])).subquery()
+            "COMPANY_SOURCE_REFRESH_FAILED", "COMPANY_SOURCE_MIGRATION_REVIEW", "COMPANY_SOURCE_MONITORING_REVIEWED"]),
+            source_key.in_(ids)).subquery()
         events = {}
         projected_event_rows = []
         origin_contexts = []
         for event in c.execute(select(ranked).where(ranked.c.rank <= 20).order_by(
-                ranked.c.source_id, ranked.c.rank)).mappings():
+                ranked.c.source_id, ranked.c.rank).limit(len(ids) * 20)).mappings():
             projected = _view_event(event)
             source_row = rows_by_id.get(event["source_id"])
             if source_row is not None:
@@ -982,7 +993,7 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
         latest_availability = dict(c.execute(select(
             availability_ranked.c.company_source_id,
             availability_ranked.c.available,
-        ).where(availability_ranked.c.rank == 1)).all())
+        ).where(availability_ranked.c.rank == 1).limit(len(ids))).all())
         from services.company_discovery.monitoring import _validate, _profiles, source_version, supported_source
         from services.company_discovery.public_client import PublicFetchError
         monitors = {row['source_id']: dict(row) for row in c.execute(select(m.company_source_monitoring).where(
@@ -1066,7 +1077,11 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
             "collection_strategy": row["collection_strategy"], "confidence": confidence if valid_confidence else None,
             "capabilities": company_source_capabilities(
                 row, collector_sources.get(row['collector_source_id'])).as_dict(),
-            "priority": row["priority"], "enabled": row["enabled"], "origin": row["origin"],
+            "priority": (
+                profile_priorities.get(row["id"], "NORMAL")
+                if profile_id is not None and row["discovered_automatically"]
+                and row["priority"] != "USER_PINNED" else row["priority"]
+            ), "enabled": row["enabled"], "origin": row["origin"],
             "discovered_automatically": row["discovered_automatically"],
             "status": "COMPANY_SOURCE_REVIEW_REQUIRED" if review else ("ENABLED" if row["enabled"] else "DISABLED"),
             "jobs_found": found.get(row["id"], 0), "relevant_jobs": relevant.get(row["id"], 0),

@@ -104,11 +104,12 @@ def test_policy_rejects_identical_candidate_under_an_unapproved_path(tmp_path: P
                for error in errors)
 
 
-def test_required_integration_routes_and_names_remain_hosted():
+def test_required_integration_routes_default_to_hosted_and_names_are_unchanged():
     doc = yaml.load(
         (ROOT / '.github/workflows/integration.yml').read_text('utf-8'),
         Loader=yaml.BaseLoader,
     )
+    # Owner decision 2026-12-23: integration shards stay hosted whatever MJOBS_LINUX_RUNS_ON says.
     assert doc['jobs']['shard']['runs-on'] == 'ubuntu-24.04'
     assert doc['jobs']['shard']['name'] == 'Integration / shard ${{ matrix.shard }}'
     assert doc['jobs']['required']['name'] == 'Integration / PostgreSQL and Redis'

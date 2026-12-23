@@ -324,7 +324,10 @@ def test_protected_preferences_and_profile_signals_stay_isolated_across_profiles
         assert other_rows[auto_source["id"]]["relevant_jobs"] == 0
         assert other_rows[auto_source["id"]]["applications"] == 0
 
-        assert fixture_rows[auto_source["id"]]["priority"] in _VALID_PRIORITIES
+        assert fixture_rows[auto_source["id"]]["priority"] == "DORMANT"
+        assert other_rows[auto_source["id"]]["priority"] == "HIGH"
+        assert {row["id"]: row["priority"] for row in list_company_job_sources(store, "acme")}[
+            auto_source["id"]] == "NORMAL"
         assert fixture_rows[pinned_source["id"]]["priority"] == "USER_PINNED"
         assert other_rows[pinned_source["id"]]["priority"] == "USER_PINNED"
         assert fixture_rows[watched_source["id"]]["priority"] == "DORMANT"
@@ -422,7 +425,9 @@ def test_profile_scoped_signals_do_not_silently_recompute_global_source_priority
 
         rows = {row["id"]: row for row in list_company_source_view(store, "fixture", company_id="acme")}
         assert rows[normal_source["id"]]["relevant_jobs"] == 1
-        assert rows[normal_source["id"]]["priority"] == "NORMAL"
+        assert rows[normal_source["id"]]["priority"] == "DORMANT"
+        assert {row["id"]: row["priority"] for row in list_company_job_sources(store, "acme")}[
+            normal_source["id"]] == "NORMAL"
         assert rows[pinned_source["id"]]["priority"] == "USER_PINNED"
     finally:
         store.engine.dispose()

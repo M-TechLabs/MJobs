@@ -3,6 +3,7 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 import sys
+import os
 import tempfile
 from types import ModuleType
 import unittest
@@ -20,6 +21,7 @@ from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation, dispatch_pending
 from fixtures.mock_server import fixture_server
 from services.discovery.pipeline import discover
+from services.discovery.search_profiles import get_search_profile, save_search_profile
 from services.documents.generate import prepare
 from services.documents.history import application_documents
 from services.documents.tailor import target_fingerprint
@@ -432,6 +434,47 @@ class ApiQueueTests(unittest.TestCase):
             cancelled = client.post("/operations/" + discovery["operation_id"] + "/cancel")
             self.assertEqual(cancelled.status_code, 202)
             self.assertEqual(cancelled.json()["state"], "CANCELLED")
+
+    def test_campaign_policy_flows_from_application_request_through_worker_receipt(self):
+        with fixture_server() as origin, TestClient(create_app(
+                self.store, origin, self.root, operation_mode="FIXTURE")) as client:
+            client.put("/profiles", json=PROFILE).raise_for_status()
+            discover(self.store, origin, "fixture")
+            job = self.store.jobs()[0]
+            save_search_profile(self.store, {
+                "id": "campaign-policy-api", "profile_id": "fixture",
+                "name": "Reviewed documents", "enabled": True, "source_ids": [],
+                "include_titles": ["Systems Engineer"],
+                "campaign_configuration": {
+                    "document_policy": {"mode": "USER_REQUESTED_REVIEWED_DRAFTS"},
+                    "limits": {"company": 1},
+                },
+            })
+            campaign = get_search_profile(self.store, "campaign-policy-api")
+            response = client.post("/applications", json={
+                "profile_id": "fixture", "job_id": job["id"],
+                "campaign_id": "campaign-policy-api",
+            })
+            self.assertEqual(response.status_code, 202, response.text)
+            queued = response.json()
+            with self.store.engine.connect() as connection:
+                operation_params = connection.execute(select(m.operations.c.params).where(
+                    m.operations.c.id == queued["operation_id"],
+                )).scalar_one()
+            self.assertEqual(operation_params["campaign_id"], "campaign-policy-api")
+            with patch.dict(os.environ, MJOBS_DATABASE_URL=self.store.url,
+                            MJOBS_MOCK_ORIGIN=origin, MJOBS_OUTPUT_DIR=str(self.root),
+                            MJOBS_OPERATION_MODE="FIXTURE"):
+                self.assertEqual(execute_operation(queued["operation_id"])["status"], "COMPLETED")
+            with self.store.engine.connect() as connection:
+                receipt = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == queued["application_id"],
+                    m.audit.c.action == "DOCUMENTS_PREPARED",
+                )).scalar_one()
+            preparation = receipt["preparation_config"]
+            self.assertEqual(preparation["campaign_id"], "campaign-policy-api")
+            self.assertEqual(preparation["campaign_configuration_version"],
+                             campaign["criteria"]["campaign_configuration"]["configuration_version"])
 
     def test_selected_career_story_survives_durable_preparation_and_document_readback(self):
         with fixture_server() as origin, TestClient(create_app(

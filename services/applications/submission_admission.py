@@ -18,6 +18,10 @@ from packages.domain.safety import Decision, Policy, SubmissionContext, evaluate
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
 from services.applications.configuration import configured_submission_policy
+from services.applications.campaign_policy import (
+    CampaignPolicyError,
+    submission_policy_for_application,
+)
 from services.applications.rule_gate import evaluate_application_rules
 from services.applications.state_machine import is_transition_allowed
 from services.applications.submission_windows import company_submission_reserves_capacity
@@ -817,6 +821,10 @@ def _authorize_transaction(
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         application = dict(connection.execute(select(m.applications).where(
             m.applications.c.id == application_id).with_for_update()).mappings().one())
+        try:
+            policy = submission_policy_for_application(connection, application, policy)
+        except CampaignPolicyError as error:
+            return Decision(False, (str(error),))
         if application["target"] not in ("MOCK", "REAL"):
             return Decision(False, ("INVALID_SUBMISSION_TARGET",))
         if active_attempt_id is not None and application["target"] != "MOCK":
