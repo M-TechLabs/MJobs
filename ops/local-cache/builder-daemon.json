@@ -1,0 +1,5 @@
+{
+  "insecure-registries": [
+    "mjobs-layer-cache-backend:5000"
+  ]
+}
