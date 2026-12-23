@@ -358,6 +358,30 @@ class WorkableAdapterContract350Tests(unittest.TestCase):
                               analysis["fields"][0][prompt_key])
                 self.assertTrue(self.adapter.requires_human_review(analysis))
 
+    def test_known_label_cannot_override_custom_accessible_prompts(self):
+        base = {
+            "tag": "input", "input_type": "email", "id": "email", "name": "email",
+            "labels": ["Email"], "sensitivity": "STANDARD", "ambiguous": False,
+            "visible": True, "editable": True, "interactive": True,
+        }
+        blocked = (
+            {**base, "aria_label": "Why do you want to work here?"},
+            {**base, "placeholder": "Why do you want to work here?"},
+            {**base, "placeholder": "Email",
+             "aria_label": "Why do you want to work here?"},
+        )
+        for field in blocked:
+            with self.subTest(field=field):
+                self.assertTrue(self.adapter.requires_human_review({
+                    "status": "PASS", "fields": [field],
+                }))
+        allowed = {
+            **base, "placeholder": "Email", "aria_label": "Email address",
+        }
+        self.assertFalse(self.adapter.requires_human_review({
+            "status": "PASS", "fields": [allowed],
+        }))
+
     def test_challenge_protected_fixture_fails_closed_without_value_or_actions(self):
         page = _FixturePage(FIXTURE_HTML, challenge_count=1)
         analysis = self.adapter.analyze_page(page)

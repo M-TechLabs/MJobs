@@ -10,6 +10,7 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
+from services.applications.adapters.contact_prompts import prompt_signals_known
 from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
 
 
@@ -33,47 +34,32 @@ def _known_contact_field(field) -> bool:
     """Accept only recognizable contact/document prompts for unattended review.
 
     Non-empty accessible prompts (visible label, aria-label, or placeholder)
-    are authoritative over familiar names and ids. A custom or non-ASCII
-    prompt therefore requires review even when name or id resembles a known
+    are authoritative over familiar names and ids. Every non-empty prompt
+    signal must be a known contact prompt, so a custom or non-ASCII prompt
+    requires review even when another prompt or a name/id resembles a known
     contact token such as ``email``.
     """
     if not isinstance(field, Mapping):
         return False
     labels = field.get("labels")
-    visible_labels = []
-    if isinstance(labels, list):
-        if any(isinstance(label, str) and not label.isascii() for label in labels):
-            return False
-        visible_labels = [
-            re.sub(r"[^a-z0-9]+", " ", label.casefold()).strip()
-            for label in labels if isinstance(label, str) and label.strip()
-        ]
-    if visible_labels:
-        # A visible prompt is authoritative; familiar ids cannot override it.
-        return all(label in _KNOWN_CONTACT_FIELDS for label in visible_labels)
+    has_visible_label = (
+        (isinstance(labels, str) and bool(labels.strip()))
+        or (isinstance(labels, list) and any(
+            isinstance(label, str) and label.strip() for label in labels))
+    )
+    if has_visible_label:
+        # Visible labels cannot override custom aria-label or placeholder prompts.
+        return prompt_signals_known(field, _KNOWN_CONTACT_FIELDS) is True
     tag = field.get("tag")
     if isinstance(tag, str) and tag.casefold() == "textarea":
         # Free-form fields are custom questions even when their id looks familiar.
         return False
-    for key in ("aria_label", "placeholder"):
-        prompts = field.get(key)
-        if isinstance(prompts, str):
-            prompts = [prompts]
-        elif not isinstance(prompts, list):
-            continue
-        visible_prompts = [
-            prompt for prompt in prompts
-            if isinstance(prompt, str) and prompt.strip()
-        ]
-        if any(not prompt.isascii() for prompt in visible_prompts):
-            return False
-        if any(
-            re.sub(r"[^a-z0-9]+", " ", prompt.casefold()).strip()
-            not in _KNOWN_CONTACT_FIELDS
-            for prompt in visible_prompts
-        ):
-            return False
-    for key in ("name", "id", "placeholder", "aria_label"):
+    prompt_state = prompt_signals_known(
+        field, _KNOWN_CONTACT_FIELDS, ("aria_label", "placeholder")
+    )
+    if prompt_state is not None:
+        return prompt_state
+    for key in ("name", "id"):
         values = field.get(key)
         if isinstance(values, str):
             values = [values]

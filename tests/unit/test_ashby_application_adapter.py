@@ -152,6 +152,67 @@ class AshbyApplicationAdapterTests(unittest.TestCase):
                 for secret in ("PRIVATE_ANSWER", "PRIVATE_CHALLENGE", "work authorization"):
                     self.assertNotIn(secret, json.dumps(report))
 
+    def test_custom_prompt_combinations_require_review_and_known_contacts_pass(self):
+        blocked = (
+            '<form><label for="email">Email</label>'
+            '<input id="email" name="email" type="email" '
+            'placeholder="Why do you want to work here?"></form>',
+            '<form><label for="email">Email</label>'
+            '<input id="email" name="email" type="email" '
+            'aria-label="Why do you want to work here?"></form>',
+            '<form><label for="email">Email</label>'
+            '<input id="email" name="email" type="email" placeholder="Email" '
+            'aria-label="Why do you want to work here?"></form>',
+            '<form><input id="email" name="email" type="email" '
+            'placeholder="Why do you want to work here?"></form>',
+            '<form><input id="email" name="email" type="email" aria-label="Email" '
+            'placeholder="Why do you want to work here?"></form>',
+        )
+        for markup in blocked:
+            with self.subTest(markup=markup):
+                report = self.adapter.analyze_form(markup, route_url=self.route)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                self.assertEqual(report["fields"][0]["review_reason"],
+                                 "UNKNOWN_QUESTION")
+                self.assertNotIn("Why do you want to work here?",
+                                 json.dumps(report))
+        allowed = (
+            '<form><label for="email">Email</label>'
+            '<input id="email" name="email" type="email" placeholder="Email" '
+            'aria-label="Email address"></form>',
+            '<form><input id="email" name="email" type="email" '
+            'placeholder="Email" aria-label="Email address"></form>',
+        )
+        for markup in allowed:
+            with self.subTest(markup=markup):
+                report = self.adapter.analyze_form(markup, route_url=self.route)
+                self.assertEqual(report["status"], "ANALYZED")
+                self.assertIsNone(report["fields"][0]["review_reason"])
+        base = {
+            "tag": "input", "input_type": "email", "name": "email",
+            "sensitivity": "STANDARD", "ambiguous": False,
+        }
+        for field in (
+            {**base, "labels": ["Email"],
+             "aria_label": "Why do you want to work here?"},
+            {**base, "labels": ["Email"],
+             "placeholder": "Why do you want to work here?"},
+            {**base, "labels": ["Email"], "placeholder": "Email",
+             "aria_label": "Why do you want to work here?"},
+            {**base, "aria_label": "Email",
+             "placeholder": "Why do you want to work here?"},
+        ):
+            with self.subTest(field=field):
+                self.assertTrue(self.adapter.requires_human_review({
+                    "status": "PASS", "fields": [field],
+                }))
+        self.assertFalse(self.adapter.requires_human_review({
+            "status": "PASS",
+            "fields": [{**base, "labels": ["Email"], "placeholder": "Email",
+                        "aria_label": "Email address"}],
+        }))
+
     def test_unsupported_route_and_invalid_markup_return_fixed_value_free_reports(self):
         self.assertEqual(self.adapter.analyze_form(
             "<form></form>", route_url="https://jobs.ashbyhq.com.attacker.test/example/job",
