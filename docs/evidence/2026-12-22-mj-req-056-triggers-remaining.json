@@ -48,7 +48,8 @@
   "executed_validation": [
     {
       "command": "python -m pytest -q tests/integration/test_first_party_source_failure_57.py tests/integration/test_repeated_aggregator_trigger_57.py tests/integration/test_preferred_company_discovery.py tests/integration/test_route_save_discovery_providers_57.py tests/integration/test_company_discovery_trigger_matrix_054.py",
-      "result": "64 passed, 42 subtests passed"
+      "result": "75 passed, 54 subtests passed",
+      "tested_revision": "4d2be27bf0a390aeea8805541100a55d9d7fb0c0"
     },
     {
       "command": "python -m pytest -q tests/integration/test_greenhouse_autodiscovery.py tests/integration/test_lever_autodiscovery.py tests/integration/test_source_collection_error_categories.py tests/integration/test_company_source_monitoring.py tests/integration/test_company_discovery.py tests/integration/test_company_saves_57.py",
