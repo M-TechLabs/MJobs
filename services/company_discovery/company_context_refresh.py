@@ -470,6 +470,30 @@ def _snapshot_integrity(row):
     return _digest(snapshot) == row.get("source_snapshot_sha256")
 
 
+def _company_name_bound(connection, row):
+    """True when the generated company_name is still the company's current name or a verified alias.
+
+    A company can be renamed after a revision was approved; the summary must
+    then stop describing the employer under the new name.
+    """
+    try:
+        content = json.loads(row["content"])
+    except (TypeError, ValueError):
+        return False
+    generated = content.get("company_name") if isinstance(content, dict) else None
+    if not isinstance(generated, str):
+        return False
+    current = connection.execute(select(m.companies.c.name).where(
+        m.companies.c.id == row["company_id"])).scalar_one_or_none()
+    if not isinstance(current, str) or not current.strip():
+        return False
+    allowed = {normalize_company_name(current)}
+    allowed.update(normalize_company_name(alias)
+                   for alias in _verified_aliases(connection, row["company_id"], current))
+    allowed.discard("")
+    return normalize_company_name(generated) in allowed
+
+
 def _display(connection, row, *, replayed=False):
     result = dict(row)
     result["user_reviewed"] = result["review_state"] in {"APPROVED", "REJECTED"}
@@ -485,6 +509,8 @@ def _display(connection, row, *, replayed=False):
     supported = bool(integrity and snapshot_integrity
                      and _stored_summary_has_source_support(result))
     result["source_support"] = "SUPPORTED" if supported else "UNSUPPORTED"
+    name_bound = _company_name_bound(connection, row)
+    result["company_name_bound"] = name_bound
     proof = _identity_for_source_url(
         connection, row["company_source_id"], row["source_url"], row["company_id"],
     )
@@ -500,7 +526,7 @@ def _display(connection, row, *, replayed=False):
         m.profiles.c.id == row["profile_id"])).scalar_one_or_none()
     result["profile_current"] = profile_version == row["profile_version"]
     if (not current or not integrity or not snapshot_integrity or not supported
-            or not result["profile_current"]):
+            or not name_bound or not result["profile_current"]):
         result["user_approved"] = False
     result["replayed"] = bool(replayed)
     return result
@@ -751,6 +777,8 @@ def review_generated_company_context(store, revision_id, *, approved,
         if approved:
             if not _stored_summary_has_source_support(row):
                 raise ValueError("COMPANY_CONTEXT_SUMMARY_UNSUPPORTED")
+            if not _company_name_bound(connection, row):
+                raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID")
             proof = _identity_for_source_url(
                 connection, row["company_source_id"], row["source_url"],
                 row["company_id"],
