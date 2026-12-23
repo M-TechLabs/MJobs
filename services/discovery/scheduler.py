@@ -271,6 +271,12 @@ def read_source_policy_schedule(store, source_rows, at=None):
             .limit(MAX_SOURCE_POLICY_PROFILES + 1)).mappings()]
         profiles_overflow = len(profiles) > MAX_SOURCE_POLICY_PROFILES
         profiles = profiles[:MAX_SOURCE_POLICY_PROFILES]
+        # Mirror schedule_due_sources: an OFF Discovery profile admits no lane.
+        discovery_on = {
+            profile_id: _discovery_profile_on(store, connection, profile_id)
+            for profile_id in {row["profile_id"] for row in profiles}
+        }
+        profiles = [row for row in profiles if discovery_on[row["profile_id"]]]
 
         active = []
         active_overflow = (not source_ids_valid
