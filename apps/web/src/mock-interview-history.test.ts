@@ -42,16 +42,36 @@ describe('private mock interview history', () => {
     expect(() => loadMockInterviewSessions(session.profileId, session.jobId, storage)).toThrow(/invalid or mismatched/);
   });
 
-  it('rejects timestamps that contradict the saved session chronology', () => {
+  it('repairs legacy timestamps outside the saved session chronology without discarding text', () => {
     const storage = new MemoryStorage();
     const key = 'mjobs.mock-interview.v1:profile%2Fa:job%20b';
     storage.setItem(key, JSON.stringify([{...session, stoppedAt: '2026-12-14T11:59:59.000Z'}]));
-    expect(() => loadMockInterviewSessions(session.profileId, session.jobId, storage)).toThrow(/invalid or mismatched/);
+    let loaded = loadMockInterviewSessions(session.profileId, session.jobId, storage);
+    expect(loaded[0].stoppedAt).toBe(session.startedAt);
+    expect(loaded[0].responses[0].text).toBe('A private answer.');
+    expect(JSON.parse(storage.getItem(key)!)[0].stoppedAt).toBe(session.startedAt);
+
     storage.setItem(key, JSON.stringify([{...session, responses: [{...session.responses[0],
       updatedAt: '2026-12-14T11:59:59.000Z',
     }]}]));
-    expect(() => loadMockInterviewSessions(session.profileId, session.jobId, storage)).toThrow(/invalid or mismatched/);
+    loaded = loadMockInterviewSessions(session.profileId, session.jobId, storage);
+    expect(loaded[0].responses[0].updatedAt).toBe(session.startedAt);
+    expect(JSON.parse(storage.getItem(key)!)[0].responses[0].updatedAt).toBe(session.startedAt);
+
     storage.setItem(key, JSON.stringify([{...session, stoppedAt: '2026-12-14T12:00:30.000Z'}]));
+    loaded = loadMockInterviewSessions(session.profileId, session.jobId, storage);
+    expect(loaded[0].stoppedAt).toBe('2026-12-14T12:00:30.000Z');
+    expect(loaded[0].responses[0].updatedAt).toBe('2026-12-14T12:00:30.000Z');
+    expect(loaded[0].responses[0].text).toBe('A private answer.');
+    expect(JSON.parse(storage.getItem(key)!)[0].responses[0].updatedAt).toBe('2026-12-14T12:00:30.000Z');
+  });
+
+  it('still rejects an unparseable timestamp instead of guessing a chronology', () => {
+    const storage = new MemoryStorage();
+    const key = 'mjobs.mock-interview.v1:profile%2Fa:job%20b';
+    storage.setItem(key, JSON.stringify([{...session, responses: [{...session.responses[0],
+      updatedAt: 'not-a-timestamp',
+    }]}]));
     expect(() => loadMockInterviewSessions(session.profileId, session.jobId, storage)).toThrow(/invalid or mismatched/);
   });
 

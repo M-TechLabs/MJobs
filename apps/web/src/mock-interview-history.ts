@@ -30,6 +30,11 @@ function key(profileId: string, jobId: string) {
   return `${PREFIX}:${encodeURIComponent(profileId)}:${encodeURIComponent(jobId)}`;
 }
 
+/** The exact browser localStorage key holding one profile/job session collection. */
+export function mockInterviewStorageKey(profileId: string, jobId: string) {
+  return key(profileId, jobId);
+}
+
 function validSession(value: unknown, profileId: string, jobId: string): value is MockInterviewSession {
   if (!value || typeof value !== 'object') return false;
   const row = value as MockInterviewSession;
@@ -56,6 +61,43 @@ function validSession(value: unknown, profileId: string, jobId: string): value i
     && row.responses.every(r => row.questions.some(q => q.id === r.questionId));
 }
 
+/**
+ * Earlier builds could save a response or stop timestamp outside the session window when the device clock
+ * stepped, or when a stopped record was edited. The text is still valuable and private, so clamp those
+ * timestamps into [startedAt, stoppedAt] on read instead of discarding the whole collection. Any other
+ * invalid field still rejects the record below.
+ */
+function repairSessionChronology(value: unknown, profileId: string, jobId: string): {session: MockInterviewSession; repaired: boolean} | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as MockInterviewSession;
+  const startedMs = typeof row.startedAt === 'string' ? Date.parse(row.startedAt) : Number.NaN;
+  if (!Number.isFinite(startedMs)) return null;
+  const stoppedMs = row.stoppedAt === null ? null
+    : typeof row.stoppedAt === 'string' ? Date.parse(row.stoppedAt) : Number.NaN;
+  if (stoppedMs !== null && !Number.isFinite(stoppedMs)) return null;
+  let repaired = false;
+  let stoppedAt = row.stoppedAt;
+  const floor = startedMs;
+  let ceiling = stoppedMs;
+  if (ceiling !== null && ceiling < floor) {
+    ceiling = floor;
+    stoppedAt = row.startedAt;
+    repaired = true;
+  }
+  if (!Array.isArray(row.responses)) return null;
+  const responses = row.responses.map(response => {
+    if (!response || typeof response !== 'object') return response;
+    const updatedMs = typeof response.updatedAt === 'string' ? Date.parse(response.updatedAt) : Number.NaN;
+    if (!Number.isFinite(updatedMs)) return response;
+    let updatedAt = response.updatedAt;
+    if (updatedMs < floor) { updatedAt = row.startedAt; repaired = true; }
+    else if (ceiling !== null && updatedMs > ceiling) { updatedAt = stoppedAt as string; repaired = true; }
+    return updatedAt === response.updatedAt ? response : {...response, updatedAt};
+  });
+  const session: MockInterviewSession = {...row, stoppedAt, responses};
+  return validSession(session, profileId, jobId) ? {session, repaired} : null;
+}
+
 export function loadMockInterviewSessions(
   profileId: string, jobId: string, storage: SessionStorage = window.localStorage, now = Date.now(),
 ): MockInterviewSession[] {
@@ -64,17 +106,23 @@ export function loadMockInterviewSessions(
   if (raw.length > MAX_COLLECTION_CHARS) throw new Error('Private interview history exceeds the local storage limit; export or delete sessions.');
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new Error('Saved interview sessions could not be read.'); }
-  if (!Array.isArray(parsed) || parsed.length > MAX_SESSIONS
-      || !parsed.every(row => validSession(row, profileId, jobId))) {
+  if (!Array.isArray(parsed) || parsed.length > MAX_SESSIONS) {
     throw new Error('Saved interview sessions have invalid or mismatched data.');
   }
-  const sessions = parsed as MockInterviewSession[];
+  const repairedRows = parsed.map(row => repairSessionChronology(row, profileId, jobId));
+  if (repairedRows.some(row => row === null)) {
+    throw new Error('Saved interview sessions have invalid or mismatched data.');
+  }
+  const rows = repairedRows as Array<{session: MockInterviewSession; repaired: boolean}>;
+  const sessions = rows.map(row => row.session);
   if (new Set(sessions.map(session => session.id)).size !== sessions.length) {
     throw new Error('Saved interview sessions contain duplicate IDs.');
   }
   const retained = sessions.filter(session => session.retentionDays === null
     || now - Date.parse(session.startedAt) < session.retentionDays * 86400000);
-  if (retained.length !== sessions.length) storage.setItem(key(profileId, jobId), JSON.stringify(retained));
+  if (retained.length !== sessions.length || rows.some(row => row.repaired)) {
+    storage.setItem(key(profileId, jobId), JSON.stringify(retained));
+  }
   return retained;
 }
 
