@@ -10,11 +10,11 @@ param([switch]$Once, [switch]$Install, [int]$PollSeconds = 60,
     [int]$MaxWaitMinutes = 10, [int]$HoldMinutes = 30)
 
 $Repo = 'M-TechLabs/MJobs'
-# Heartbeats hold epoch seconds; 0 means hosted. The Docker pool has few, large jobs, so it is
-# offered only while every runner is idle: a busy PC sends the next run to GitHub instead of queueing.
+# Heartbeats hold epoch seconds; 0 means hosted. A pool is offered only while enough of it is free, so
+# a busy PC sends the next run to GitHub. The Docker pool's jobs are few and long: it needs every runner.
 $Pools = @(
-    @{ Label = 'mtl-local'; Heartbeat = 'MJOBS_LOCAL_UNTIL'; Workflow = 'ci.yml'; Events = @('pull_request'); OnlyWhenIdle = $false },
-    @{ Label = 'mtl-local-large'; Heartbeat = 'MJOBS_LOCAL_DOCKER_UNTIL'; Workflow = 'integration.yml'; Events = @('pull_request', 'workflow_dispatch'); OnlyWhenIdle = $true }
+    @{ Label = 'mtl-local'; Heartbeat = 'MJOBS_LOCAL_UNTIL'; Workflow = 'ci.yml'; Events = @('pull_request', 'merge_group'); NeedsAll = $false },
+    @{ Label = 'mtl-local-large'; Heartbeat = 'MJOBS_LOCAL_DOCKER_UNTIL'; Workflow = 'integration.yml'; Events = @('pull_request', 'workflow_dispatch'); NeedsAll = $true }
 )
 $Lifetime = 900                    # written this far ahead
 $Refresh = 600                     # rewritten once less than this remains
@@ -87,18 +87,17 @@ while ($true) {
             $busy = @($mine | Where-Object { $_ -like '* true' }).Count
             # Ephemeral runners re-register between jobs: fall back only after two empty checks.
             $pool.Misses = if ($online -gt 0) { 0 } else { $pool.Misses + 1 }
-            # A waiting job is stuck only if nothing will take it. Behind a busy Docker pool it just waits its turn.
-            if ($checkBacklog -and (-not $pool.OnlyWhenIdle -or $online -eq 0)) {
+            # A waiting job is stuck only if nothing will take it. Behind busy runners it waits its turn.
+            if ($checkBacklog -and $online -eq 0) {
                 foreach ($id in @(Get-StaleLocalRuns $pool)) {
                     $pool.HoldUntil = [DateTimeOffset]::UtcNow.AddMinutes($HoldMinutes)
                     if (-not $pool.Retry.ContainsKey($id)) { $pool.Retry[$id] = 0 }
                 }
             }
-            # After work, require three idle checks: queued jobs take a moment to reach a new runner.
-            if ($pool.OnlyWhenIdle) {
-                if ($busy -gt 0) { $pool.Busy = $true; $pool.IdleChecks = 0 }
-                elseif ($pool.Busy -and $online -gt 0 -and ++$pool.IdleChecks -ge 3) { $pool.Busy = $false }
-            }
+            $full = if ($pool.NeedsAll) { $busy -gt 0 } else { $online -gt 0 -and $busy -ge $online }
+            # After the pool was full, require three free checks: queued jobs take a moment to reach a new runner.
+            if ($full) { $pool.Busy = $true; $pool.IdleChecks = 0 }
+            elseif ($pool.Busy -and $online -gt 0 -and ++$pool.IdleChecks -ge 3) { $pool.Busy = $false }
             $held = [DateTimeOffset]::UtcNow -lt $pool.HoldUntil
             $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
             $until = 0L

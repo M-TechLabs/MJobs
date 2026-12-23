@@ -303,10 +303,11 @@ def _routed_jobs():
             if 'needs.' in job['runs-on'] or 'vars.' in job['runs-on']]
 
 
-def test_only_the_python_unit_job_and_integration_shards_are_routed():
+def test_only_light_ci_jobs_and_integration_shards_are_routed():
     jobs = _routed_jobs()
     found = {(name, job_id): job for name, job_id, job in jobs}
-    assert set(found) == set(ROUTED_JOBS) == {('ci.yml', 'python'), ('integration.yml', 'shard')}
+    assert set(found) == set(ROUTED_JOBS) == {
+        ('ci.yml', 'python'), ('ci.yml', 'web'), ('ci.yml', 'repository'), ('integration.yml', 'shard')}
     for key, job in found.items():
         assert job['runs-on'] == ROUTED_JOBS[key]
         assert 'changes' in job['needs']
@@ -354,7 +355,8 @@ def test_changes_job_publishes_the_availability_answer():
     step = next(step for step in job['steps'] if step.get('id') == 'route')
     assert step['run'] == 'python -m tools.ci.local_route'
     assert step['env'] == {'MJOBS_LOCAL_SWITCH': '${{ vars.MJOBS_PYTHON_RUNS_ON }}',
-                           'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_UNTIL }}'}
+                           'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_UNTIL }}',
+                           'GH_TOKEN': '${{ github.token }}'}
 
 
 @pytest.mark.parametrize('until', ['', '0', 'soon', '-1', ' 1', str(NOW), str(NOW - 1), str(NOW + 3601), '²'])
@@ -493,3 +495,29 @@ def test_heavy_aggregate_shell_requires_success_unless_pr_scope_exception():
             env = dict(os.environ, RESULT=result, HEAVY=heavy, DRAFT=draft)
             run = subprocess.run([bash, '-c', script], env=env, capture_output=True, text=True, check=False)
             assert run.returncode == expected, (name, result, heavy, draft, run.stdout)
+
+
+def _queue(*forks, more=False):
+    nodes = [{'pullRequest': {'isCrossRepository': fork}} for fork in forks]
+    return {'data': {'repository': {'mergeQueue': {'entries': {
+        'pageInfo': {'hasNextPage': more}, 'nodes': nodes}}}}}
+
+
+@pytest.mark.parametrize('reply,free', [
+    (_queue(False, False), True), (_queue(False, True), False), (_queue(False, more=True), False),
+    (_queue(), False), (_queue(None), False), (None, False), ({'data': None}, False),
+    ({**_queue(False), 'errors': [{'message': 'partial'}]}, False),
+])
+def test_merge_group_needs_a_fork_free_queue(reply, free):
+    assert local_route.queue_is_fork_free(reply) is free
+
+
+@pytest.mark.parametrize('forks,expected', [((False,), 'local=true'), ((True,), 'local=false')])
+def test_route_checks_the_queue_only_for_merge_groups(tmp_path, monkeypatch, capsys, forks, expected):
+    monkeypatch.delenv('GITHUB_OUTPUT', raising=False)
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'merge_group')
+    monkeypatch.setenv('MJOBS_LOCAL_SWITCH', 'mtl-local')
+    monkeypatch.setenv('MJOBS_LOCAL_UNTIL', str(int(time.time()) + 900))
+    monkeypatch.setattr(local_route, 'fetch_queue', lambda: _queue(*forks))
+    assert local_route.main() == 0
+    assert capsys.readouterr().out.strip() == expected
