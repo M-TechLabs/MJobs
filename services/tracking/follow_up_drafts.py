@@ -1,5 +1,7 @@
 """Read-only, history-grounded application follow-up draft candidates."""
 from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 import re
 
 from services.tracking.applications import list_application_tracking
@@ -99,6 +101,92 @@ def _bounded(value, limit):
     return value[:limit]
 
 
+def _clock(now):
+    if now is None:
+        return datetime.now(timezone.utc)
+    if not isinstance(now, datetime):
+        raise ValueError("now must be a timezone-aware datetime")
+    return _aware_datetime(now, label="now")
+
+
+def _draft_identity(candidate, status_sequence):
+    """Content-addressed draft ID: stable across time, bound to the reported status event.
+
+    Excludes ``days_quiet`` and any quiet-days threshold so the identity does not
+    change as the clock advances. The status sequence ties it to one append-only
+    tracking event.
+    """
+    payload = json.dumps({
+        "application_id": candidate["application_id"],
+        "job_id": candidate["job_id"],
+        # Full scrubbed values: the drafted text truncates these, so they must
+        # be hashed separately or distinct applications could share an ID.
+        "job_title": candidate["job_title"],
+        "company": candidate["company"],
+        "status_sequence": status_sequence,
+        "reported_at": candidate["reported_at"],
+        "attribution": candidate["attribution"],
+        "email_subject": candidate["email_subject"],
+        "email_body": candidate["email_body"],
+        "dm_body": candidate["dm_body"],
+    }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def application_follow_up_draft(store, profile_id, row, *, now=None, tracking=None):
+    """Return ``(candidate, status_sequence, draft_id, reported_at)`` for one application.
+
+    Applies no quiet-days threshold: the caller decides whether to display it.
+    Returns None when the latest status is not a user-reported applied status.
+    Read-only; nothing is persisted or sent.
+    """
+    clock = _clock(now)
+    if tracking is None:
+        tracking = list_application_tracking(store, profile_id, [row["id"]]).get(row["id"], {})
+    history = tracking.get("history", [])
+    latest = _latest_status(history)
+    if (latest is None or latest.get("status") != "APPLIED"
+            or latest.get("attribution") not in _ALLOWED_ATTRIBUTIONS):
+        return None
+    status_sequence = latest.get("sequence")
+    if isinstance(status_sequence, bool) or not isinstance(status_sequence, int):
+        return None
+    try:
+        reported_at, reported_at_value = _reported_time(latest, history)
+    except ValueError:
+        return None
+    title = _scrub_dynamic(row.get("title"))
+    company = _scrub_dynamic(row.get("company"))
+    date = reported_at.date().isoformat()
+    subject = _bounded(f"Following up: {title} at {company}", _CHARACTER_LIMITS["subject"])
+    email_body = _bounded(
+        f"Hello,\n\nI applied for the {title} position at {company} on {date}. "
+        "I’m checking whether there are any updates on my application. "
+        "Thank you for your time.",
+        _CHARACTER_LIMITS["email_body"],
+    )
+    dm_body = _bounded(
+        f"Hi, I applied for {title} at {company} on {date}. "
+        "I’m checking whether there are any updates. Thank you.",
+        _CHARACTER_LIMITS["dm_body"],
+    )
+    candidate = {
+        "application_id": row["id"],
+        "job_id": row["job_id"],
+        "job_title": title,
+        "company": company,
+        "days_quiet": (clock - reported_at).days,
+        "reported_at": reported_at_value,
+        "attribution": latest["attribution"],
+        "verified": False,
+        "email_subject": subject,
+        "email_body": email_body,
+        "dm_body": dm_body,
+        "character_limits": dict(_CHARACTER_LIMITS),
+    }
+    return candidate, status_sequence, _draft_identity(candidate, status_sequence), reported_at
+
+
 def draft_follow_up_candidates(store, profile_id, quiet_days, *, now=None):
     """Return deterministic drafts for quiet, user-reported applied statuses.
 
@@ -107,12 +195,7 @@ def draft_follow_up_candidates(store, profile_id, quiet_days, *, now=None):
     """
     if isinstance(quiet_days, bool) or not isinstance(quiet_days, int) or not 1 <= quiet_days <= 90:
         raise ValueError("quiet_days must be an integer from 1 to 90")
-    if now is None:
-        clock = datetime.now(timezone.utc)
-    else:
-        if not isinstance(now, datetime):
-            raise ValueError("now must be a timezone-aware datetime")
-        clock = _aware_datetime(now, label="now")
+    clock = _clock(now)
 
     # Preserve the store's established missing-profile error contract.
     store.profile(profile_id)
@@ -129,43 +212,15 @@ def draft_follow_up_candidates(store, profile_id, quiet_days, *, now=None):
                 or latest.get("attribution") not in _ALLOWED_ATTRIBUTIONS):
             continue
         try:
-            reported_at, reported_at_value = _reported_time(
+            reported_at, _reported_time_value = _reported_time(
                 latest, tracking.get("history", []))
         except ValueError:
             continue
-        elapsed = clock - reported_at
-        if elapsed < threshold:
+        if clock - reported_at < threshold:
             continue
-
-        title = _scrub_dynamic(row.get("title"))
-        company = _scrub_dynamic(row.get("company"))
-        date = reported_at.date().isoformat()
-        subject = _bounded(f"Following up: {title} at {company}", _CHARACTER_LIMITS["subject"])
-        email_body = _bounded(
-            f"Hello,\n\nI applied for the {title} position at {company} on {date}. "
-            "I’m checking whether there are any updates on my application. "
-            "Thank you for your time.",
-            _CHARACTER_LIMITS["email_body"],
-        )
-        dm_body = _bounded(
-            f"Hi, I applied for {title} at {company} on {date}. "
-            "I’m checking whether there are any updates. Thank you.",
-            _CHARACTER_LIMITS["dm_body"],
-        )
-        candidates.append({
-            "application_id": row["id"],
-            "job_id": row["job_id"],
-            "job_title": title,
-            "company": company,
-            "days_quiet": elapsed.days,
-            "reported_at": reported_at_value,
-            "attribution": latest["attribution"],
-            "verified": False,
-            "email_subject": subject,
-            "email_body": email_body,
-            "dm_body": dm_body,
-            "character_limits": dict(_CHARACTER_LIMITS),
-        })
+        draft = application_follow_up_draft(store, profile_id, row, now=clock, tracking=tracking)
+        if draft is not None:
+            candidates.append(draft[0])
 
     candidates.sort(key=lambda candidate: (candidate["reported_at"], candidate["application_id"]))
     return {"quiet_days": quiet_days, "candidates": candidates}
