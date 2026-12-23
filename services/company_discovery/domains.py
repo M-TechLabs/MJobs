@@ -293,6 +293,14 @@ def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNV
         if len(owner_rows) > 1:
             raise ValueError("COMPANY_DOMAIN_AMBIGUOUS")
         current = owner_rows[0] if owner_rows else None
+        establishes_first_verified_domain = (
+            verified
+            and not (current and current["verified"])
+            and connection.execute(select(m.company_domains.c.id).where(
+                m.company_domains.c.company_id == company_id,
+                m.company_domains.c.verified.is_(True),
+            ).limit(1)).first() is None
+        )
         if current:
             if current["verified"] and not verified:
                 return dict(current)
@@ -320,7 +328,7 @@ def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNV
                 "evidence": evidence,
             }
         upsert(connection, m.company_domains, data, replace=True)
-        if verified:
+        if establishes_first_verified_domain:
             _record_verified_company_name(connection, company_id, now)
     return data
 

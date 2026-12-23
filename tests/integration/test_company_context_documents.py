@@ -7,7 +7,7 @@ import time
 import unittest
 
 import httpx
-from sqlalchemy import update
+from sqlalchemy import select, update
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from services.company_discovery.company_context import (
@@ -109,6 +109,11 @@ class CompanyContextDocumentTests(unittest.TestCase):
                 store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
                 ["synthetic verified record"],
             )
+            # Model a company verified before VERIFIED_NAME records existed.
+            # Re-recording its domain after a rename must not bless the new name.
+            with store.engine.begin() as connection:
+                connection.execute(m.company_aliases.delete().where(
+                    m.company_aliases.c.company_id == "acme"))
 
             class SyntheticClient:
                 def get(self, url):
@@ -145,6 +150,15 @@ class CompanyContextDocumentTests(unittest.TestCase):
             with store.engine.begin() as connection:
                 connection.execute(update(m.companies).where(m.companies.c.id == "acme")
                                    .values(name="Globex Holdings"))
+            record_company_domain(
+                store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
+                ["repeated domain observation without name-bound evidence"],
+            )
+            with store.engine.connect() as connection:
+                self.assertEqual(connection.execute(select(m.company_aliases.c.id).where(
+                    m.company_aliases.c.company_id == "acme",
+                    m.company_aliases.c.alias_type == "VERIFIED_NAME",
+                )).all(), [])
             self.assertIsNone(approved_generated_company_context(store, source["id"], "fixture"))
 
             # The renamed company is no longer a verified name: preparation still
