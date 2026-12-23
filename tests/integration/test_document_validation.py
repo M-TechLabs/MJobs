@@ -1,10 +1,12 @@
 """Generation and automatic use reject unsupported or corrupted assertions."""
 import hashlib
+import shutil
 import unittest
 from unittest.mock import patch
 from pathlib import Path
 
 from docx import Document
+import httpx
 from pypdf import PdfReader
 from sqlalchemy import select, update
 
@@ -21,6 +23,78 @@ from tests.integration.test_spine import PROFILE
 class DocumentValidationTests(unittest.TestCase):
     setUp = fixtures.DocumentProvenanceTests.setUp
     tearDown = fixtures.DocumentProvenanceTests.tearDown
+
+    def _replace_document_from_other_application(self, target_app, source_app, kind):
+        with self.store.engine.connect() as connection:
+            target = dict(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == target_app,
+                m.documents.c.kind == kind,
+            )).mappings().one())
+            source = dict(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == source_app,
+                m.documents.c.kind == kind,
+            )).mappings().one())
+        for relative in source["files"].values():
+            destination = self.root / target_app / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.root / source_app / relative, destination)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.documents).where(
+                m.documents.c.id == target["id"],
+            ).values(
+                files=source["files"],
+                fact_ids=source["fact_ids"],
+                sha256=source["sha256"],
+                template=source["template"],
+                generation_model=source["generation_model"],
+                generation_context=source["generation_context"],
+            ))
+
+    def test_materials_prepared_for_another_job_never_reach_browser(self):
+        with fixture_server() as origin:
+            discover(self.store, origin, "fixture")
+            jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
+            app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
+            app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root)
+            self._replace_document_from_other_application(app_a, app_b, "resume")
+            self._replace_document_from_other_application(app_b, app_a, "cover-letter")
+            for target in (app_a, app_b):
+                with self.subTest(target=target), \
+                        patch("services.applications.mock_adapter.sync_playwright") as browser:
+                    with self.assertRaises(generate.PreparationError) as error:
+                        apply_mock(self.store, target, origin, self.root)
+                    browser.assert_not_called()
+                    self.assertEqual(error.exception.code, "DOCUMENT_JOB_MISMATCH")
+                self.assertEqual(self.store.application(target)["state"], "REVIEW_REQUIRED")
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+
+    def test_cover_letter_content_tampering_fails_before_browser(self):
+        with fixture_server() as origin:
+            discover(self.store, origin, "fixture")
+            app = generate.prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
+            row = next(document for document in application_documents(self.store, app)
+                       if document["kind"] == "cover-letter")
+            path = self.root / app / row["files"]["docx"]
+            document = Document(path)
+            document.add_paragraph("Invented certification")
+            document.save(path)
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.documents).where(
+                    m.documents.c.id == row["id"],
+                ).values(sha256={
+                    **row["sha256"],
+                    "docx": hashlib.sha256(path.read_bytes()).hexdigest(),
+                }))
+            with patch("services.applications.mock_adapter.sync_playwright") as browser:
+                with self.assertRaises(generate.PreparationError) as error:
+                    apply_mock(self.store, app, origin, self.root)
+                browser.assert_not_called()
+            self.assertEqual(error.exception.code, "UNSUPPORTED_CLAIM")
+            self.assertEqual(self.store.application(app)["state"], "REVIEW_REQUIRED")
+            self.assertEqual(self.store.count("application_attempts"), 0)
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
 
     def test_unicode_readback_and_validation_receipts(self):
         self.store.save_profile(dict(PROFILE, facts=[dict(PROFILE['facts'][0], text='Δοκιμή Python Система résumé')]))

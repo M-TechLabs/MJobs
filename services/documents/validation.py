@@ -1,5 +1,6 @@
 """Exact assertion validation for deterministic, approved-fact templates."""
 from collections import Counter
+from collections.abc import Mapping
 import re
 from docx import Document
 from pypdf import PdfReader
@@ -229,6 +230,58 @@ def validate_stored_resume(paths, profile, fact_ids, template='verified-facts-v1
         raise PreparationError('DOCUMENT_CONTENT_MISMATCH', 'DOCX is required for assertion validation')
     paragraphs = _paragraphs(paths['docx'])
     validate_assertions('resume', paragraphs, profile, fact_ids, template=template,
+                        generation_context=generation_context,
+                        selected_stories=selected_stories)
+    validate_formats(paths, paragraphs)
+
+
+def validate_document_job_binding(document, job):
+    """Reject a stored prepared document whose recorded job identity differs.
+
+    Legacy rows that predate job identity recording have no recorded identity
+    to compare; they remain supported without guessing their target job.
+    """
+    if (not isinstance(job, Mapping) or not isinstance(job.get("id"), str)
+            or not job["id"].strip()):
+        raise PreparationError('DOCUMENT_JOB_MISMATCH', 'The target job identity is unavailable')
+    if not isinstance(document, Mapping):
+        raise PreparationError('DOCUMENT_JOB_MISMATCH', 'The prepared document identity is invalid')
+    kind = document.get("kind")
+    context = document.get("generation_context")
+    context = context if isinstance(context, dict) else {}
+    job_id = job["id"]
+    recorded = []
+    if context.get("job_id") is not None:
+        recorded.append(context.get("job_id"))
+    if kind == "resume":
+        audit = context.get("jd_quality_audit")
+        if isinstance(audit, dict) and audit.get("job_id") is not None:
+            recorded.append(audit.get("job_id"))
+        lens = context.get("role_lens")
+        if isinstance(lens, dict) and lens.get("job_id") is not None:
+            recorded.append(lens.get("job_id"))
+        if context.get("story_job_id") is not None:
+            recorded.append(context.get("story_job_id"))
+    elif kind == "cover-letter":
+        snapshot = context.get("job_snapshot")
+        if isinstance(snapshot, dict) and snapshot.get("id") is not None:
+            recorded.append(snapshot.get("id"))
+    else:
+        raise PreparationError('DOCUMENT_JOB_MISMATCH', 'The prepared document kind is unsupported')
+    if any(value != job_id for value in recorded):
+        raise PreparationError('DOCUMENT_JOB_MISMATCH', 'Prepared document belongs to a different job')
+
+
+def validate_stored_cover_letter(paths, profile, fact_ids, template=COVER_LETTER_TEMPLATE,
+                                 model=None, generation_context=None, selected_stories=None,
+                                 job_title=None, job=None):
+    if job is not None:
+        validate_document_job_binding(
+            {"kind": "cover-letter", "generation_context": generation_context}, job)
+    if 'docx' not in paths:
+        raise PreparationError('DOCUMENT_CONTENT_MISMATCH', 'DOCX is required for assertion validation')
+    paragraphs = _paragraphs(paths['docx'])
+    validate_assertions('cover-letter', paragraphs, profile, fact_ids, job_title, template,
                         generation_context=generation_context,
                         selected_stories=selected_stories)
     validate_formats(paths, paragraphs)

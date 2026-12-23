@@ -47,7 +47,10 @@ from services.applications.debug_capture import (
 )
 from services.documents.errors import PreparationError
 from services.applications.errors import ApplicationValidationError
-from services.documents.validation import validate_stored_resume, VALIDATOR
+from services.documents.validation import (
+    VALIDATOR, validate_document_job_binding, validate_stored_cover_letter,
+    validate_stored_resume,
+)
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.answers import get_answer_confidence_policy, validate_answer_confidence_policy
 
@@ -710,6 +713,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         check()
         profile = store.profile(application["profile_id"], application["profile_version"])
         current_profile = store.profile(application["profile_id"])
+        job = store.job(application["job_id"], application["profile_id"])
         from services.applications.supporting_documents import (
             SupportingDocumentError, read_selected_files,
         )
@@ -743,7 +747,10 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             store.transition(application_id, [application['state']], 'REVIEW_REQUIRED', error.code)
             raise
         resume = next(document for document in documents if document['kind']=='resume')
+        letter = next(document for document in documents if document['kind']=='cover-letter')
         try:
+            validate_document_job_binding(resume, job)
+            validate_document_job_binding(letter, job)
             resume_context = resume.get('generation_context') or {}
             resume_stories = []
             if resume_context.get('story_refs'):
@@ -760,12 +767,31 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 profile, resume['fact_ids'], resume['template'], resume['generation_model'],
                 generation_context=resume_context, selected_stories=resume_stories,
             )
+            letter_context = letter.get('generation_context') or {}
+            letter_stories = []
+            if letter_context.get('story_refs'):
+                from services.career_profile.story_selection import StorySelectionError, resolve_story_revisions
+                try:
+                    letter_stories = resolve_story_revisions(
+                        store, application['profile_id'], letter_context['story_refs'],
+                        letter['profile_version'], 'COVER_LETTER',
+                    )
+                except StorySelectionError as error:
+                    raise PreparationError(error.code, str(error)) from error
+            validate_stored_cover_letter(
+                {ext:path for (kind,ext),path in files.items() if kind=='cover-letter'},
+                profile, letter['fact_ids'], letter['template'], letter['generation_model'],
+                generation_context=letter_context, selected_stories=letter_stories,
+                job_title=job['title'], job=job,
+            )
         except PreparationError as error:
             store.transition(application_id, [application['state']], 'REVIEW_REQUIRED', error.code)
             raise
         with store.engine.begin() as connection:
             store._audit(connection, application_id, 'RESUME_VALIDATED_BEFORE_USE',
                          {'validator': VALIDATOR, 'document_id': resume['id'], 'sha256': resume['sha256']})
+            store._audit(connection, application_id, 'COVER_LETTER_VALIDATED_BEFORE_USE',
+                         {'validator': VALIDATOR, 'document_id': letter['id'], 'sha256': letter['sha256']})
         answer_bindings = bind_mock_answer_slots(profile.get("answers", []))
         preflight = _preflight(store, application, route, profile,
                                {document["kind"] for document in documents}, client,
@@ -902,7 +928,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 application=application,
                 operation_id=native_operation_id,
                 profile=profile,
-                job=store.job(application["job_id"], application["profile_id"]),
+                job=job,
                 route=route,
                 documents=documents,
                 answer_bank=answer_bindings,
