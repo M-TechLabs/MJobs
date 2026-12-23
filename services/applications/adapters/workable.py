@@ -7,16 +7,40 @@ require manual review. It has no live form action or submission path.
 from __future__ import annotations
 
 import re
+import ipaddress
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 from services.applications.adapters.lever import _known_contact_field
+from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
 from services.applications.form_analysis import (
     analyze_form_page, call_bounded_browser_operation, count_page_selector,
 )
+from services.applications.semantic_fields import map_semantic_field, semantic_contract_version
 from workers.operations import (
     OperationCancelled, OperationControlUnavailable, OperationTimedOut,
 )
+
+_FIXTURE_PATH = re.compile(r"/ats/native/workable/[A-Za-z0-9_-]{1,80}(?:/confirmation)?\Z")
+
+
+def _require_owned_fixture(page):
+    """Limit Workable fixture interactions to explicitly named loopback pages."""
+    try:
+        parsed = urlsplit(page.url)
+        host = parsed.hostname
+        loopback = host == "localhost"
+        if host:
+            try:
+                loopback = loopback or ipaddress.ip_address(host).is_loopback
+            except ValueError:
+                pass
+    except (AttributeError, ValueError):
+        parsed, loopback = None, False
+    if (parsed is None or parsed.scheme != "http" or not loopback
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment or not _FIXTURE_PATH.fullmatch(parsed.path)):
+        raise ValueError("WORKABLE_OWNED_FIXTURE_REQUIRED")
 
 
 _WORKABLE_HOST = "apply.workable.com"
@@ -139,7 +163,9 @@ class WorkableApplicationAdapter:
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
-            "mock_fixture_upload": False,
+            "mock_fixture_field_fill": True,
+            "mock_fixture_confirmation": True,
+            "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,
             "submission": False,
@@ -274,6 +300,100 @@ class WorkableApplicationAdapter:
             "url": f"https://{_WORKABLE_HOST}/{tenant}/j/{requisition}",
         }
 
+    def validate_page(self, page, analysis=None, *, check=None) -> dict:
+        """Validate a reviewed Workable form without exposing entered values."""
+        if check is not None:
+            check()
+        current = self.analyze_page(page, check=check)
+        if analysis is not None and current != analysis:
+            return {"status": "UNKNOWN", "reason": "FORM_CHANGED"}
+        if self.requires_human_review(current):
+            return {"status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW"}
+        try:
+            valid = call_bounded_browser_operation(
+                page, page.locator("form"), "evaluate",
+                "form => Array.from(form.querySelectorAll('input:not([type=\"file\"]), select, textarea')).every(node => !node.willValidate || node.validity.valid)",
+                check=check,
+            )
+        except (OperationCancelled, OperationTimedOut, OperationControlUnavailable):
+            raise
+        except Exception:
+            return {"status": "UNKNOWN", "reason": "FORM_VALIDATION_UNAVAILABLE"}
+        return ({"status": "PASS", "reason": None} if valid is True else
+                {"status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID"})
+
+    def fill_mock_fixture_fields(self, page, analysis, approved_values, *, check=None):
+        """Fill exact, reviewed ordinary controls on a local Workable fixture."""
+        if check is not None:
+            check()
+        _require_owned_fixture(page)
+        current = self.analyze_page(page, check=check)
+        if current != analysis or self.requires_human_review(current):
+            raise ValueError("WORKABLE_FORM_REQUIRES_HUMAN_REVIEW")
+        fields = current.get("fields")
+        if not isinstance(approved_values, dict) or not approved_values:
+            raise ValueError("WORKABLE_REVIEWED_VALUES_INVALID")
+        allowed = {}
+        for field in fields:
+            if field.get("tag") == "input" and field.get("input_type") == "file":
+                continue
+            field_id = field.get("id")
+            if (field.get("tag") != "input" or field.get("input_type") not in {"text", "email", "tel"}
+                    or not isinstance(field_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", field_id)
+                    or field_id in allowed):
+                raise ValueError("WORKABLE_REVIEWED_CONTROL_UNSUPPORTED")
+            allowed[field_id] = field
+        if set(approved_values) != set(allowed) or any(
+                not isinstance(value, str) or not value or len(value) > 2000
+                for value in approved_values.values()):
+            raise ValueError("WORKABLE_REVIEWED_VALUES_INVALID")
+        for field_id in sorted(allowed):
+            if check is not None:
+                check()
+            control = page.locator(f'form input[id="{field_id}"]')
+            if count_page_selector(page, f'input[id="{field_id}"]', check=check, scope_selector="form") != 1:
+                raise ValueError("WORKABLE_REVIEW_STALE")
+            value = approved_values[field_id]
+            call_bounded_browser_operation(page, control, "fill", value, check=check)
+            if call_bounded_browser_operation(page, control, "input_value", check=check) != value:
+                raise ValueError("WORKABLE_ANSWER_READBACK_MISMATCH")
+        if self.validate_page(page, current, check=check).get("status") != "PASS":
+            raise ValueError("WORKABLE_REQUIRED_FIELDS_INVALID")
+        return {"status": "FILLED", "field_count": len(allowed)}
+
+    def detect_mock_fixture_confirmation(self, page, *, check=None):
+        """Read a marked receipt from the owned Workable fixture only."""
+        if check is not None:
+            check()
+        _require_owned_fixture(page)
+        selector = '[data-workable-fixture-confirmation="true"]'
+        if count_page_selector(page, selector, check=check) != 1:
+            return {"status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_UNAVAILABLE"}
+        marker = page.locator(selector)
+        visible = call_bounded_browser_operation(page, marker, "is_visible", check=check)
+        reference = call_bounded_browser_operation(
+            page, marker, "get_attribute", "data-confirmation-reference", check=check,
+        )
+        if visible is not True or not isinstance(reference, str) or not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", reference):
+            return {"status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_INVALID"}
+        return {"status": "CONFIRMED_FIXTURE", "reference": reference}
+
+    def upload_mock_fixture_documents(self, page, analysis, snapshots, *, check=None):
+        """Attach verified synthetic documents to an owned Workable fixture."""
+        if check is not None:
+            check()
+        _require_owned_fixture(page)
+        try:
+            return GreenhouseApplicationAdapter.upload_mock_fixture_documents(
+                self, page, analysis, snapshots, check=check,
+            )
+        except ValueError as error:
+            message = str(error)
+            if message.startswith("GREENHOUSE_"):
+                raise ValueError("WORKABLE_" + message[len("GREENHOUSE_"):]) from None
+            raise
+
     @staticmethod
     def requires_human_review(analysis) -> bool:
         """Require review for uncertainty, sensitive data, challenges, or custom prompts."""
@@ -282,6 +402,17 @@ class WorkableApplicationAdapter:
                 or not analysis["fields"]):
             return True
         for field in analysis["fields"]:
+            if (isinstance(field, Mapping) and field.get("tag") == "input"
+                    and field.get("input_type") == "file"):
+                semantic = map_semantic_field(field)
+                semantic_id = semantic["id"] if semantic else None
+                if (semantic_id not in {"resume_upload", "cover_letter_upload"}
+                        or field.get("semantic_contract_version") != semantic_contract_version()
+                        or field.get("semantic_field_id") != semantic_id
+                        or field.get("sensitivity") != "SENSITIVE"
+                        or field.get("offline_eligible") is not False):
+                    return True
+                continue
             if (not isinstance(field, Mapping)
                     or field.get("ambiguous") is not False
                     or field.get("sensitivity") != "STANDARD"
