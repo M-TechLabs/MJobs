@@ -530,7 +530,7 @@ def _approved_source_capabilities(source, adapter):
             and all(isinstance(value, SourceCapability) for value in capabilities.features)
             and source['strategy'] == capabilities.strategy.value
             and (declaration_matches or legacy_locale_only))
-    except (OperationCancelled, OperationControlUnavailable, OperationTimedOut):
+    except (DiscoveryPaused, OperationCancelled, OperationControlUnavailable, OperationTimedOut):
         raise
     except Exception:
         # Declaration callbacks are not a trusted public diagnostic boundary.
@@ -1220,6 +1220,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     consecutive_failures=source["consecutive_failures"],
                     last_error=source["last_error"],
                     backoff_until=source["backoff_until"],
+                    last_attempt=source["last_attempt"],
                 ))
             if authority_rejected and isinstance(failure, SourceError):
                 category = source_collection_error_category(failure.code)
