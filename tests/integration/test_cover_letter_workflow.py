@@ -13,6 +13,8 @@ from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
+from tests.integration.verified_company_fixture import unverify_job_company, verify_job_company
+from services.documents.errors import PreparationError
 from services.documents.generate import prepare
 from services.documents.history import application_documents
 from services.documents.render import render_pdf
@@ -37,6 +39,7 @@ class CoverLetterWorkflowTests(unittest.TestCase):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
             job = next(row for row in self.store.jobs() if row["requisition"] == "B")
+            verify_job_company(self.store, job)
             application_id = prepare(self.store, job["id"], "fixture", self.root)
             old_documents = application_documents(self.store, application_id, self.root)
             old_letter = next(row for row in old_documents if row["kind"] == "cover-letter")
@@ -81,6 +84,7 @@ class CoverLetterWorkflowTests(unittest.TestCase):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
             job = next(row for row in self.store.jobs() if row["requisition"] == "B")
+            verify_job_company(self.store, job)
             application_id = prepare(self.store, job["id"], "fixture", self.root)
             row = next(row for row in application_documents(self.store, application_id, self.root)
                        if row["kind"] == "cover-letter")
@@ -120,6 +124,27 @@ class CoverLetterWorkflowTests(unittest.TestCase):
             self.assertIn("Application for " + job["title"], legacy["preview_text"])
             self.assertEqual(response.content, files["txt"].read_bytes())
 
+    def test_unverified_company_blocks_new_letter_but_saved_letter_stays_readable(self):
+        with fixture_server() as origin:
+            discover(self.store, origin, "fixture")
+            job = next(row for row in self.store.jobs() if row["requisition"] == "B")
+            verify_job_company(self.store, job)
+            application_id = prepare(self.store, job["id"], "fixture", self.root)
+            before = application_documents(self.store, application_id, self.root)
+            self.assertTrue(any(row["kind"] == "cover-letter" for row in before))
+
+            unverify_job_company(self.store, job)
+            with self.assertRaises(PreparationError) as raised:
+                prepare(self.store, job["id"], "fixture", self.root)
+            self.assertEqual(raised.exception.code, "COVER_LETTER_COMPANY_UNVERIFIED")
+
+            # Nothing is deleted or regenerated: the saved letter is still listed.
+            after = application_documents(self.store, application_id, self.root)
+            self.assertEqual(
+                [row["id"] for row in after if row["kind"] == "cover-letter"],
+                [row["id"] for row in before if row["kind"] == "cover-letter"],
+            )
+
     def test_relevance_ranking_is_preserved_in_durable_generation_history(self):
         profile = copy.deepcopy(PROFILE)
         profile["facts"] = [
@@ -134,6 +159,7 @@ class CoverLetterWorkflowTests(unittest.TestCase):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
             job = next(row for row in self.store.jobs() if row["requisition"] == "B")
+            verify_job_company(self.store, job)
             application_id = prepare(self.store, job["id"], "fixture", self.root)
 
         reopened = Store(f"sqlite:///{(self.root / 'trial.db').as_posix()}")

@@ -24,7 +24,7 @@ from services.applications.knowledge import application_adapter_knowledge
 from services.documents import tailor
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.artifacts import atomic_generate, publish_directory
-from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter
+from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter, require_verified_company, with_verified_company_identity
 from services.documents.errors import PreparationError
 from services.documents.failure_status import DOCUMENT_GENERATION_FAILED, validate_generated_outputs
 from services.documents.history import application_documents
@@ -649,8 +649,11 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 "The selected application route changed; review the route before preparing again",
             )
         saved_preparation_config["resolved_route_id"] = route["id"]
+        from services.company_discovery.company_context import company_identity_verified
+        require_verified_company(company_identity_verified(
+            connection, job_id, job["company_id"]))
         cover_letter_paragraphs, cover_letter_context = build_cover_letter(
-            profile, job, profile["facts"], cover_letter_style, cover_letter_length,
+            profile, with_verified_company_identity(job), profile["facts"], cover_letter_style, cover_letter_length,
             selected_stories=selected_stories)
         if role_lens:
             cover_letter_context["role_lens"] = role_lens

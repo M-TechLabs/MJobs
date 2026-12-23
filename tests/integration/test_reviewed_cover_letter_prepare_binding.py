@@ -28,6 +28,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, identity
 from services.applications.upload_integrity import snapshot_prepared
 from services.discovery.pipeline import discover
+from tests.integration.verified_company_fixture import verify_job_company
 from services.company_discovery.company_context import review_company_context, save_company_context
 from services.company_discovery.company_context_refresh import (
     refresh_company_context,
@@ -53,6 +54,9 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         self.store.save_profile(deepcopy(PROFILE))
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+        self.job = next(row for row in self.store.jobs("fixture")
+                        if row["requisition"] == "B")
+        verify_job_company(self.store, self.job)
         self.job = next(row for row in self.store.jobs("fixture")
                         if row["requisition"] == "B")
         self.application_id = prepare(

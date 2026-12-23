@@ -21,7 +21,7 @@ export type CoverLetterPreviewResult={
   company_identity:string;company_context:CoverLetterPreviewCompanyContext|null;
   read_only:true;document_created:false;
 };
-export type CoverLetterPreviewErrorCode='INVALID_REQUEST'|'INVALID_RESPONSE'|'STALE_SELECTION'|'PREVIEW_FAILED';
+export type CoverLetterPreviewErrorCode='INVALID_REQUEST'|'INVALID_RESPONSE'|'STALE_SELECTION'|'PREVIEW_FAILED'|'COMPANY_UNVERIFIED';
 
 export class CoverLetterPreviewError extends Error {
   constructor(readonly code:CoverLetterPreviewErrorCode,message:string){super(message);this.name='CoverLetterPreviewError';}
@@ -121,6 +121,8 @@ export function createCoverLetterPreviewClient({api,...selection}:CoverLetterPre
         body:JSON.stringify({expected_profile_version:selection.profileVersion,
           expected_job_fingerprint:selection.jobFingerprint,style,length:length.toLowerCase().replace('_',' ')})});
     }catch(error){
+      if(isRecord(error)&&error.code==='COVER_LETTER_COMPANY_UNVERIFIED')throw new CoverLetterPreviewError('COMPANY_UNVERIFIED',
+        'Cover letters are blocked until this company is verified from its verified domain and career source. The posting company name alone is not enough.');
       if(isStaleError(error))throw new CoverLetterPreviewError('STALE_SELECTION',
         'The selected profile or job changed. Reload the selected profile and job before previewing again.');
       throw new CoverLetterPreviewError('PREVIEW_FAILED','The preview could not be loaded. Check the selected profile and job, then try again.');

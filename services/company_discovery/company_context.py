@@ -238,6 +238,30 @@ def _connection(store_or_connection):
     return nullcontext(store_or_connection)
 
 
+def company_identity_verified(connection, job_id, company_id):
+    """True only when the job's single company-feed source has a verified identity.
+
+    Cover letters require this proof; a posting-listed or user-entered company
+    name is never enough on its own.
+    """
+    if not job_id or not company_id:
+        return False
+    posting_sources = set(connection.execute(select(m.postings.c.source).where(
+        m.postings.c.job_id == job_id,
+        m.postings.c.source.like("company-feed:%"))).scalars())
+    source_ids = {value.removeprefix("company-feed:") for value in posting_sources
+                  if value.startswith("company-feed:") and value.removeprefix("company-feed:")}
+    if len(source_ids) != 1:
+        return False
+    source_id = next(iter(source_ids))
+    source = connection.execute(select(m.company_sources.c.id).where(
+        m.company_sources.c.id == source_id,
+        m.company_sources.c.company_id == company_id)).scalar_one_or_none()
+    if source is None:
+        return False
+    return _verified_source_identity(connection, source_id, company_id) is not None
+
+
 def approved_company_context_for_job(store_or_connection, job_id, company_id,
                                     profile_id=None, *, store=None):
     """Return reviewed context for the exact job-feed source and profile."""

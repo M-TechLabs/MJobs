@@ -21,7 +21,9 @@ from services.company_discovery.company_context_refresh import (
 from services.company_discovery.domains import record_company_domain
 from services.company_discovery.sources import upsert_company_job_source
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
+from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import unverify_job_company, verify_job_company
 
 
 class CoverLetterPreviewApiTests(unittest.TestCase):
@@ -36,6 +38,8 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         # Preview requests must work from saved snapshots and make no network calls.
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+        self.job = next(row for row in self.store.jobs("fixture") if row["requisition"] == "B")
+        verify_job_company(self.store, self.job)
         self.job = next(row for row in self.store.jobs("fixture") if row["requisition"] == "B")
         self.profile = self.store.profile("fixture")
         self.app = create_app(self.store, "http://127.0.0.1:1", self.root / "documents",
@@ -203,6 +207,32 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         self.assertEqual(result["company_context_evidence"]["status"], "OMITTED_UNVERIFIED")
         self.assertIn("USER_PROVIDED / CONTENT UNVERIFIED", result["company_context_caveat"])
         self.assertEqual(self._write_counts(), before)
+
+    def test_unverified_company_blocks_preview_and_approval_with_stable_reason(self):
+        self.application_id = prepare(self.store, self.job["id"], "fixture", self.root / "documents")
+        unverify_job_company(self.store, self.job)
+        before = self.store.count("applications"), self.store.count("documents")
+        response = self.client.post(self._path(), json={
+            "expected_profile_version": self.profile["version"],
+            "expected_job_fingerprint": cover_letter_preview_fingerprint(self.job),
+            "style": "warm", "length": "concise",
+        })
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
+        # Approval rebuilds the same gated preview before any write.
+        approval = self.client.post(
+            f"/profiles/fixture/applications/{self.application_id}/cover-letter-reviews",
+            json={
+                "expected_profile_version": self.profile["version"],
+                "expected_job_fingerprint": cover_letter_preview_fingerprint(self.job),
+                "expected_base_document_version": 1,
+                "preview_sha256": "0" * 64, "request_id": "unverified-approval",
+                "style": "warm", "length": "concise",
+            },
+        )
+        self.assertEqual(approval.status_code, 422, approval.text)
+        self.assertEqual(approval.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
+        self.assertEqual((self.store.count("applications"), self.store.count("documents")), before)
 
     def test_stale_profile_or_job_snapshot_is_rejected_with_stable_conflict(self):
         before = self._write_counts()
