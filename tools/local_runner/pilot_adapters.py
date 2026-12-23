@@ -11,6 +11,7 @@ import ctypes
 import json
 import os
 import re
+import signal
 import stat
 import subprocess
 import tempfile
@@ -90,10 +91,15 @@ def _secure_open(path, access, *, creation="existing", append=False, mode=0o600)
 
 def _bounded_process(argv, *, input_data=b"", env=None, timeout=60, limit=MAX_RAW,
                      popen=subprocess.Popen):
-    """Drain both pipes while retaining at most limit bytes from either stream."""
+    """Drain bounded pipes and fail closed if the process tree retains a pipe."""
     try:
-        process = popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE, env=env, shell=False)
+        launch_options = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE,
+                          "stderr": subprocess.PIPE, "env": env, "shell": False}
+        if os.name == "nt":
+            launch_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            launch_options["start_new_session"] = True
+        process = popen(argv, **launch_options)
     except (OSError, subprocess.SubprocessError):
         raise ReceiptRefused("subprocess unavailable") from None
     buffers = {"stdout": bytearray(), "stderr": bytearray()}
@@ -134,23 +140,80 @@ def _bounded_process(argv, *, input_data=b"", env=None, timeout=60, limit=MAX_RA
 
     writer = threading.Thread(target=send_input, daemon=True)
     writer.start()
+    deadline = time.monotonic() + timeout
+    timed_out = False
     try:
-        process.wait(timeout=timeout)
+        process.wait(timeout=max(0, deadline - time.monotonic()))
     except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
-        for thread in readers:
-            thread.join()
-        writer.join(timeout=1)
-        raise ReceiptRefused("subprocess timed out") from None
+        timed_out = True
+        _terminate_tree(process)
+    except (OSError, subprocess.SubprocessError):
+        _terminate_tree(process)
+        try:
+            process.wait(timeout=1)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        for thread in [*readers, writer]:
+            thread.join(timeout=0.25)
+        raise ReceiptRefused("subprocess wait failed") from None
+
     for thread in readers:
-        thread.join()
-    writer.join(timeout=1)
+        thread.join(timeout=max(0, deadline - time.monotonic()))
+    writer.join(timeout=max(0, deadline - time.monotonic()))
+    if timed_out or any(thread.is_alive() for thread in readers) or writer.is_alive():
+        if not timed_out:
+            _terminate_tree(process)
+        # Every wait is bounded, including the pipe-owner descendants' cleanup.
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            try:
+                process.kill()
+                process.wait(timeout=1)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        for thread in [*readers, writer]:
+            thread.join(timeout=0.25)
+        if any(thread.is_alive() for thread in readers) or writer.is_alive():
+            raise ReceiptRefused("subprocess pipe owners did not stop") from None
+        if timed_out:
+            raise ReceiptRefused("subprocess timed out") from None
+        raise ReceiptRefused("subprocess pipe did not close") from None
     if overflow.is_set():
         raise ReceiptRefused("subprocess output exceeds bound")
     _refuse(bool(write_error), "subprocess input failed")
     return subprocess.CompletedProcess(argv, process.returncode, bytes(buffers["stdout"]),
                                         bytes(buffers["stderr"]))
+
+
+def _terminate_tree(process):
+    """Terminate only the process group created by _bounded_process."""
+    if os.name == "nt":
+        try:
+            killer = subprocess.Popen(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL,
+                                      creationflags=subprocess.CREATE_NO_WINDOW, shell=False)
+            killer.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                killer.kill()
+                killer.wait(timeout=1)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        except (OSError, subprocess.SubprocessError):
+            pass
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            pass
+    try:
+        process.kill()
+    except (OSError, ProcessLookupError):
+        pass
 
 
 def _invoke(popen, argv, *, input_data=b"", env=None, timeout=60, limit=MAX_RAW):

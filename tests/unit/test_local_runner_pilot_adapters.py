@@ -6,6 +6,9 @@ import io
 import json
 import multiprocessing
 import os
+import subprocess
+import threading
+import time
 from concurrent.futures import ProcessPoolExecutor
 
 import pytest
@@ -40,6 +43,31 @@ class FakeProcess:
         return self.returncode
 
     def kill(self):
+        self.returncode = -9
+
+
+class DescendantHeldPipe:
+    """Fake pipe stays open after its direct child exits until the descendant is killed."""
+    def __init__(self):
+        self.closed = threading.Event()
+
+    def read(self, size=-1):
+        self.closed.wait(timeout=10)
+        return b""
+
+    def close(self):
+        self.closed.set()
+
+
+class PipeHoldingProcess(FakeProcess):
+    def __init__(self):
+        super().__init__()
+        self.stdout = DescendantHeldPipe()
+        self.tree_killed = False
+
+    def kill(self):
+        self.tree_killed = True
+        self.stdout.close()
         self.returncode = -9
 
 
@@ -176,6 +204,53 @@ def test_bounded_subprocess_reader_stops_retaining_overflow_and_sanitizes_start_
         adapters._bounded_process(["fake"], popen=lambda *a, **k: (_ for _ in ()).throw(
             OSError("raw secret fixture")))
     assert "raw secret fixture" not in str(error.value)
+
+
+def test_descendant_holding_pipe_is_killed_and_reader_wait_is_bounded(monkeypatch):
+    process = PipeHoldingProcess()
+    tree_kills = []
+    launch = {}
+
+    def popen(argv, **kwargs):
+        launch.update(kwargs)
+        return process
+
+    monkeypatch.setattr(adapters, "_terminate_tree",
+                        lambda child: (tree_kills.append(child), child.kill()))
+    started = time.monotonic()
+    with pytest.raises(ReceiptRefused, match="pipe did not close"):
+        adapters._bounded_process(["fake-child"], timeout=0.03,
+                                  popen=popen)
+    assert process.tree_killed is True
+    assert tree_kills == [process]
+    if os.name == "nt":
+        assert launch["creationflags"] == subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        assert launch["start_new_session"] is True
+    assert time.monotonic() - started < 1
+
+
+def test_direct_process_timeout_uses_tree_termination_and_bounded_reap(monkeypatch):
+    class TimedProcess(FakeProcess):
+        def __init__(self):
+            super().__init__()
+            self.killed = False
+
+        def wait(self, timeout=None):
+            if not self.killed:
+                raise subprocess.TimeoutExpired("fake", timeout)
+            return -9
+
+        def kill(self):
+            self.killed = True
+            super().kill()
+
+    process = TimedProcess()
+    monkeypatch.setattr(adapters, "_terminate_tree", lambda child: child.kill())
+    with pytest.raises(ReceiptRefused, match="timed out"):
+        adapters._bounded_process(["fake-child"], timeout=0.01,
+                                  popen=lambda *a, **k: process)
+    assert process.killed is True
 
 
 def test_root_writer_uses_atomic_cleanup_program_and_sanitizes_failure():
