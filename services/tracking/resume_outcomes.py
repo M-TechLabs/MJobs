@@ -68,7 +68,8 @@ def _public_binding(row) -> dict:
         "document_id": row["document_id"],
         "document_version": row["document_version"],
         "variant_id": row["variant_id"],
-        "reported_at": row["reported_at"],
+        # Rows stored before fixed precision are canonicalised on read, as elsewhere.
+        "reported_at": _utc(row["reported_at"]),
         "attribution": "USER_REPORTED",
     }
 

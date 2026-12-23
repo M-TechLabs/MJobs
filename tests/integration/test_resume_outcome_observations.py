@@ -234,7 +234,9 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
             connection.execute(update(bindings).values(reported_at="2026-11-01T10:00:00+00:00"))
             connection.execute(update(events).values(observed_at="2026-11-02T10:00:00+00:00"))
 
-        self.assertEqual(self.bind()["document_id"], bound["document_id"])
+        replayed = self.bind()
+        self.assertEqual(replayed["document_id"], bound["document_id"])
+        self.assertEqual(replayed["reported_at"], "2026-11-01T10:00:00.000000+00:00")
         self.assertEqual(record_observed_outcome(
             self.store, "fixture", self.application_id, "RESPONSE",
             "2026-11-02T10:00:00Z", "legacy"), observed)

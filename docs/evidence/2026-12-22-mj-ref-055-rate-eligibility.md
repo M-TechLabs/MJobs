@@ -1,9 +1,9 @@
 # MJ-REF-055 (#466): rate eligibility and observation-time guards
 
 Result: **PARTIAL**. #466 stays open. Synthetic fixtures only; no submissions or provider calls.
-"Changed behaviour" and "Checks" describe `2cc530472`, the commit that added this file. The
-recording control was added later, at `077dc63ef` (see "Recording control"). The checklist and
-gaps describe `077dc63ef`.
+"Changed behaviour" and "Checks" describe `e69995c76`, the commit that added this file. The
+recording control was added later, at `342ad0d13` (see "Recording control"). The checklist and
+gaps describe `342ad0d13`.
 
 ## Changed behaviour
 
@@ -34,7 +34,7 @@ gaps describe `077dc63ef`.
 
 The 2026-12-14 browser receipt covers earlier source and does not prove this view.
 
-## Recording control (`077dc63ef`)
+## Recording control (`342ad0d13`)
 
 Mounted scope: "Resume used and outcomes" in the application details pane, shown only when the
 application belongs to the active profile and its `target` is `REAL`. The application gets
@@ -52,10 +52,11 @@ manually logged external applications (`EXTERNAL_REPORTED`).
 **Mismatch with the issue contract (flagged, production unchanged):** #466 asks to link
 applications to immutable resume versions and does not limit this to `REAL`. The service and API
 accept any target that has a prepared resume document. The web control is narrower than both.
-The Analytics empty state says to record reports from an application's details, which is not
-possible for the excluded applications. Widening or keeping the limit is an open decision.
+The Analytics empty state now names the panel and says it covers only the applications that
+panel supports, so it no longer tells users to record reports for excluded applications. Widening
+or keeping the limit is an open decision.
 
-| Check at `077dc63ef` (Windows, Python 3.12, SQLite) | Result |
+| Check at `342ad0d13` (Windows, Python 3.12, SQLite) | Result |
 | --- | --- |
 | `pytest tests/integration/test_resume_outcome_observations.py` | 16 passed |
 | `vitest run resume-outcome` (two files) | 11 passed |

@@ -156,7 +156,7 @@ export function ResumeOutcomeAnalytics({ profileId, request = defaultResumeOutco
       {report.sample_size === 0
         ? <EmptyState
             title="No resume outcomes recorded"
-            reason="No user-reported resume versions or outcomes are available in this time window. Record them from an application’s details."
+            reason="No user-reported resume versions or outcomes are available in this time window. Reports are added from the “Resume used and outcomes” panel in an application’s details, for applications that panel supports."
           />
         : <div className="analytics-table-scroll table-scroll" tabIndex={0}>
             <table className="analytics-table analytics-table-wide">
