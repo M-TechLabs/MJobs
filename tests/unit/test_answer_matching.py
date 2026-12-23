@@ -29,28 +29,45 @@ class AnswerMatchingTests(unittest.TestCase):
                 self.assertIsNone(match(opposite, question.replace(positive, "not " + negative)))
 
     def test_neutral_place_name_does_not_signal_a_lack_of_experience(self):
-        self.assertIsNotNone(self.matcher()(
-            "Have you supported clients in Lackawanna County offices?",
-            "Have you supported clients in county offices?",
-        ))
+        question = "Have you supported clients in Lackawanna County offices?"
+        self.assertEqual(self.matcher()(question, question.upper()), {
+            "method": "EXACT_NORMALIZATION", "score": 1.0,
+        })
+        self.assertEqual(self.matcher()(
+            "What cloud providers have you used in Lackawanna County?",
+            "Which cloud platforms have you worked with in Lackawanna County?",
+        ), {"method": "CURATED_SEMANTIC", "score": 0.95})
 
     def test_exact_normalization_matches_only_case_and_punctuation_variants(self):
         result = self.matcher()("How many years of experience?", "HOW MANY YEARS OF EXPERIENCE!")
 
         self.assertEqual(result, {"method": "EXACT_NORMALIZATION", "score": 1.0})
 
-    def test_fuzzy_method_captures_small_edits_with_a_bounded_score(self):
-        result = self.matcher()(
-            "How many years of professional experience have you had?",
-            "How many years of professional experience do you have?",
+    def test_fuzzy_matching_allows_only_filler_word_differences(self):
+        cases = (
+            (
+                "How many years of professional experience have you had?",
+                "How many years of professional experience have you had, please?",
+                0.9,
+            ),
+            (
+                "Please describe the tools and skills that you use.",
+                "Describe tools and skills that you use.",
+                0.778,
+            ),
+            (
+                "Have you used a Python framework?",
+                "Have you used Python framework?",
+                0.833,
+            ),
         )
+        for question, saved_question, score in cases:
+            with self.subTest(question=question):
+                self.assertEqual(self.matcher()(question, saved_question), {
+                    "method": "FUZZY", "score": score,
+                })
 
-        self.assertIsNotNone(result)
-        self.assertEqual(result["method"], "FUZZY")
-        self.assertGreaterEqual(result["score"], 0.75)
-        self.assertLess(result["score"], 0.95)
-
-    def test_fuzzy_matching_rejects_distinct_content_substitutions(self):
+    def test_fuzzy_matching_rejects_non_filler_token_changes(self):
         cases = (
             ("What is your current job title?", "What is your desired job title?"),
             ("Are you available to work weekends?",
@@ -59,6 +76,24 @@ class AnswerMatchingTests(unittest.TestCase):
              "Have you used Java in production?"),
             ("Do you have experience with Python in production?",
              "Do you have experience with Java in production?"),
+            ("Do you have experience with cats and dogs?",
+             "Do you have experience with cats or dogs?"),
+            ("Have you delivered projects before launch?",
+             "Have you delivered projects after launch?"),
+            ("Did you migrate from SQLite?",
+             "Did you migrate to SQLite?"),
+            ("Can you work onsite five days a week?",
+             "Must you work onsite five days a week?"),
+            ("Have you tested all modules in production?",
+             "Have you tested some modules in production?"),
+            ("Have you not used Python in production?",
+             "Have you never used Python in production?"),
+            ("Are you available to work weekends and holidays?",
+             "Are you available to work weekends?"),
+            ("How many years of professional experience have you had?",
+             "How many years of professional experience do you have?"),
+            ("Have you supported clients in Lackawanna County offices?",
+             "Have you supported clients in county offices?"),
         )
         matcher = self.matcher()
         for question, saved_question in cases:
@@ -87,16 +122,16 @@ class AnswerMatchingTests(unittest.TestCase):
         ))
 
     def test_configured_match_confidence_threshold_filters_fuzzy_matches(self):
-        question = "How many years of professional experience have you had?"
-        saved_question = "How many years of professional experience do you have?"
+        question = "Please describe the tools and skills that you use."
+        saved_question = "Describe tools and skills that you use."
 
         self.assertIsNone(self.matcher()(question, saved_question, minimum_confidence=0.80))
         self.assertEqual(self.matcher()(question, saved_question, minimum_confidence=0.75)["score"], 0.778)
 
     def test_match_threshold_boundary_uses_the_visible_rounded_score(self):
         result = self.matcher()(
-            "How many years of professional experience have you had?",
-            "How many years of professional experience do you have?",
+            "Please describe the tools and skills that you use.",
+            "Describe tools and skills that you use.",
             minimum_confidence=0.778,
         )
 
@@ -162,10 +197,29 @@ class AnswerMatchingTests(unittest.TestCase):
              "Have you used Java in production?"],
             ["Do you have experience with Python in production?",
              "Do you have experience with Java in production?"],
+            ["Do you have experience with cats and dogs?",
+             "Do you have experience with cats or dogs?"],
+            ["Have you delivered projects before launch?",
+             "Have you delivered projects after launch?"],
+            ["Did you migrate from SQLite?", "Did you migrate to SQLite?"],
+            ["Can you work onsite five days a week?",
+             "Must you work onsite five days a week?"],
+            ["Have you tested all modules in production?",
+             "Have you tested some modules in production?"],
+            ["Have you not used Python in production?",
+             "Have you never used Python in production?"],
+            ["Are you available to work weekends and holidays?",
+             "Are you available to work weekends?"],
             ["How many years of professional experience have you had?",
              "How many years of professional experience do you have?"],
             ["Have you supported clients in Lackawanna County offices?",
              "Have you supported clients in county offices?"],
+            ["How many years of professional experience have you had?",
+             "How many years of professional experience have you had, please?"],
+            ["Please describe the tools and skills that you use.",
+             "Describe tools and skills that you use."],
+            ["Have you used a Python framework?",
+             "Have you used Python framework?"],
             ["How many years of experience?", "HOW MANY YEARS OF EXPERIENCE!"],
             ["Are you legally authorized for employment in the United States?",
              "Are you authorized to work in the US?"],

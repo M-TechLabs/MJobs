@@ -34,7 +34,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                 "confidence": 95,
             }, {
                 "id": "fuzzy-experience",
-                "question": "How many years of professional experience do you have?",
+                "question": "How many years of professional experience have you had, please?",
                 "text": "A synthetic answer for a fuzzy wording match.",
                 "source": "Synthetic user-authored example",
                 "verified": True,
@@ -141,7 +141,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                     "confidence": 95,
                 }, {
                     "id": "fuzzy-experience",
-                    "question": "How many years of professional experience do you have?",
+                    "question": "How many years of professional experience have you had, please?",
                     "text": "A shared synthetic answer for comparison.",
                     "source": "Synthetic user-authored example",
                     "verified": True,
@@ -173,7 +173,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                          ["exact-experience", "fuzzy-experience"])
         self.assertEqual([item["method"] for item in candidates],
                          ["EXACT_NORMALIZATION", "FUZZY"])
-        self.assertEqual([item["score"] for item in candidates], [1.0, 0.778])
+        self.assertEqual([item["score"] for item in candidates], [1.0, 0.9])
         for candidate in candidates:
             self.assertTrue(candidate["verified"])
             self.assertTrue(candidate["user_approved"])

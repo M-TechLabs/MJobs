@@ -7,14 +7,30 @@ describe('application answer question matching',()=>{
       .toEqual({method:'EXACT_NORMALIZATION',score:1});
   });
 
-  it('labels a small question wording edit as a scored fuzzy match',()=>{
-    expect(matchAnswerQuestion(
-      'How many years of professional experience have you had?',
-      'How many years of professional experience do you have?',
-    )).toEqual({method:'FUZZY',score:0.778});
+  it('matches fuzzily only when the remaining tokens match after dropping fillers',()=>{
+    const cases: [string,string,number][] = [
+      [
+        'How many years of professional experience have you had?',
+        'How many years of professional experience have you had, please?',
+        0.9,
+      ],
+      [
+        'Please describe the tools and skills that you use.',
+        'Describe tools and skills that you use.',
+        0.778,
+      ],
+      [
+        'Have you used a Python framework?',
+        'Have you used Python framework?',
+        0.833,
+      ],
+    ];
+    for (const [question,saved,score] of cases) {
+      expect(matchAnswerQuestion(question,saved)).toEqual({method:'FUZZY',score});
+    }
   });
 
-  it('does not fuzzy-match content substitutions for role intent, days, or skills',()=>{
+  it('does not fuzzy-match non-filler token changes',()=>{
     const cases: [string,string][] = [
       ['What is your current job title?','What is your desired job title?'],
       ['Are you available to work weekends?','Are you available to work weekdays?'],
@@ -22,6 +38,39 @@ describe('application answer question matching',()=>{
       [
         'Do you have experience with Python in production?',
         'Do you have experience with Java in production?',
+      ],
+      [
+        'Do you have experience with cats and dogs?',
+        'Do you have experience with cats or dogs?',
+      ],
+      [
+        'Have you delivered projects before launch?',
+        'Have you delivered projects after launch?',
+      ],
+      ['Did you migrate from SQLite?','Did you migrate to SQLite?'],
+      [
+        'Can you work onsite five days a week?',
+        'Must you work onsite five days a week?',
+      ],
+      [
+        'Have you tested all modules in production?',
+        'Have you tested some modules in production?',
+      ],
+      [
+        'Have you not used Python in production?',
+        'Have you never used Python in production?',
+      ],
+      [
+        'Are you available to work weekends and holidays?',
+        'Are you available to work weekends?',
+      ],
+      [
+        'How many years of professional experience have you had?',
+        'How many years of professional experience do you have?',
+      ],
+      [
+        'Have you supported clients in Lackawanna County offices?',
+        'Have you supported clients in county offices?',
       ],
     ];
     for (const [question,saved] of cases) {
@@ -78,8 +127,12 @@ describe('application answer question matching',()=>{
     expect(matchAnswerQuestion(question,question.replace('unable','not unable'))).toBeNull();
     expect(matchAnswerQuestion(
       'Have you supported clients in Lackawanna County offices?',
+      'Have you supported clients in Lackawanna County offices?',
+    )).toEqual({method:'EXACT_NORMALIZATION',score:1});
+    expect(matchAnswerQuestion(
+      'Have you supported clients in Lackawanna County offices?',
       'Have you supported clients in county offices?',
-    )).not.toBeNull();
+    )).toBeNull();
   });
 
   it('does not fuzzy-match prompts with opposite positive and negative polarity',()=>{
@@ -312,7 +365,7 @@ describe('application answer question matching',()=>{
 
   it('suggests only eligible answers and ranks exact matches before weaker matches',()=>{
     const bank=[
-      {id:'fuzzy',question:'How many years of professional experience do you have?',text:'seven years',source:'synthetic profile',confidence:91,verified:true,user_approved:true},
+      {id:'fuzzy',question:'How many years of professional experience have you had, please?',text:'seven years',source:'synthetic profile',confidence:91,verified:true,user_approved:true},
       {id:'exact',question:'How many years of professional experience have you had?',text:'seven years',source:'synthetic profile',confidence:88,verified:true,user_approved:true},
       {id:'unverified',question:'How many years of professional experience have you had?',text:'unreviewed',source:'synthetic profile',confidence:99,verified:false,user_approved:true},
       {id:'low-confidence',question:'How many years of professional experience have you had?',text:'uncertain',source:'synthetic profile',confidence:79,verified:true,user_approved:true},
@@ -320,7 +373,7 @@ describe('application answer question matching',()=>{
     const suggestions=suggestAnswers('How many years of professional experience have you had?',bank);
     expect(suggestions.map(item=>[item.answer.id,item.match.method,item.match.score])).toEqual([
       ['exact','EXACT_NORMALIZATION',1],
-      ['fuzzy','FUZZY',0.778],
+      ['fuzzy','FUZZY',0.9],
     ]);
     expect(suggestAnswers('Are you authorized to work in the US?',bank)).toEqual([]);
     expect(suggestAnswers('Have you ever been convicted of a crime?',bank)).toEqual([]);
