@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-142",
+  "issue": 143,
+  "area": "application_automation",
+  "acceptance": "PARTIAL",
+  "base_commit": "7caf2e645698a16300c6dc33ccd4983beda8690f",
+  "source_commit": "0b3bcb93eebb4be66b3f2dac33a3063d9ce48834",
+  "source_tree": "881bba9b02392aab1d6da54ff218781f2967c301",
+  "validated_at_utc": "2026-12-23T17:03:28Z",
+  "environment": {
+    "os": "Windows",
+    "python": "3.12.10",
+    "pytest": "9.2.0",
+    "browser": "Playwright Chromium 161 headless",
+    "database": "SQLite synthetic fixture",
+    "external_ats_contacted": false
+  },
+  "tested_source_files_sha256": {
+    "fixtures/mock_server.py": "86f6d996936770772f277a8d90a5fe50ec3494bdd2caaaf5c37733ab46cc7a4d",
+    "services/applications/mock_adapter.py": "6dd72c62ca5df69cf2799f7d0c327414ba197cdd1b9483eed35f6db6815d1869",
+    "tests/integration/test_authentication_resume_142.py": "fcceb3b928c01c78f960577ae5f520fd5bed5394aea43c2ccdff4bbcc3ae03a9"
+  },
+  "gap_closed": {
+    "before": "Login expiry was detected only at the opening navigation (DETECT_FORM). A mock login that expired after form work was sent to the review endpoint returned a login barrier that the adapter misread as a validation/document failure (or, with the old fixture that had no review-stage expiry simulation, proceeded to submission).",
+    "after": "Fixture auth_expire_at=review renders the login barrier only when the review POST lacks the authenticated mock_session cookie. The adapter waits for either validated review or the explicit [data-auth-required] marker, transitions FILLING -> AUTH_REQUIRED, records browser profile metadata, preserves prepared documents, current PASS preflight and completed attempt phases, and leaves manual sign-in plus a separate explicit dry-run rerun working without submitting.",
+    "progress_preserved": [
+      "prepared resume and cover-letter revisions remain current and byte-identical",
+      "current PASS question preflight remains is_current=true after restart",
+      "completed attempt phases retained up to ANSWER_STANDARD:COMPLETED",
+      "immutable original AUTH_REQUIRED attempt history remains unchanged after resume"
+    ]
+  },
+  "regression": {
+    "baseline_before_fix": "tests/integration/test_authentication_resume_142.py failed before the fix (paused state was CONFIRMED instead of AUTH_REQUIRED; old fixture ignored auth_expire_at=review).",
+    "after_fix": "3 passed on exact source_commit."
+  },
+  "commands": [
+    {
+      "command": "python -m pytest -q tests/integration/test_authentication_resume_142.py",
+      "result": "PASS",
+      "output": "3 passed in 9.60s (rerun on 0b3bcb93e after rebase)"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_authentication_resume_142.py tests/unit/test_mock_environment_coverage.py tests/unit/test_mock_html_security.py",
+      "result": "PASS",
+      "output": "51 passed in 12.09s"
+    },
+    {
+      "command": "python -m pytest -q tests/browser/test_mock_application.py",
+      "result": "PASS",
+      "output": "27 passed, 2 subtests passed in 90.78s"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_application_pipeline.py",
+      "result": "PASS",
+      "output": "13 passed in 42.93s"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_manual_auth_concurrency.py tests/integration/test_manual_auth_router_mount.py tests/integration/test_manual_auth_session.py",
+      "result": "PASS",
+      "output": "49 passed, 9 subtests passed in 155.30s"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_application_run_requests.py tests/unit/test_application_attempt_state_contract_sustain_221.py tests/unit/test_application_state_contract.py tests/unit/test_application_state_machine_137.py tests/unit/test_browser_profile_metadata.py",
+      "result": "PASS",
+      "output": "96 passed, 2 skipped, 586 subtests passed in 36.13s"
+    },
+    {
+      "command": "python -m pytest -q \"tests/browser/test_manual_auth_close_lifecycle.py::ManualAuthCloseLifecycleTests::test_user_close_during_wait_releases_only_owned_capacity_before_driver_exit\" tests/unit/test_manual_auth_path_security.py tests/unit/test_manual_auth_recovery.py tests/unit/test_manual_auth_deadline.py tests/unit/test_manual_auth_host.py tests/unit/test_manual_auth_isolated.py",
+      "result": "PASS",
+      "output": "35 passed, 2 skipped, 85 subtests passed in 21.13s"
+    },
+    {
+      "command": "python -m tools.verification.catalogue && python -m tools.verification.progress validate && python -m tools.verification.progress_dashboard --check",
+      "result": "PASS",
+      "output": "Catalogue PASS; Progress journal validation PASS; Progress dashboard CURRENT"
+    },
+    {
+      "command": "git diff --check && python -m tools.verification.commit_provenance --commit 0b3bcb93e",
+      "result": "PASS",
+      "output": "clean; provenance complete for 3 source files"
+    }
+  ],
+  "known_pre_existing_failure": {
+    "test": "tests/browser/test_manual_auth_close_lifecycle.py::test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun",
+    "observation": "Fails on this Windows host because browser_profile_metadata refuses the write while Chromium holds the live profile capability ACL; the same failure reproduced on an untouched baseline worktree before this change.",
+    "status": "PRE_EXISTING_ENVIRONMENT_LIMITATION"
+  },
+  "limitations": [
+    "Real ATS/provider authentication (for example live Workday sign-in or session expiry) remains NOT_RUN; no external services or credentials were used.",
+    "Hosted CI/required checks and independent non-author review are NOT_RUN on this local-only commit.",
+    "PostgreSQL, Redis, Docker and Compose checks are NOT_RUN (no fixture slot grant).",
+    "Full tests/unit and apps/web Vitest/build are NOT_RUN (web node_modules/dist absent; no frontend files changed).",
+    "Windows isolated native headed manual-auth browser tests (tests/browser/test_manual_auth_isolated.py) are NOT_RUN in this pass.",
+    "Owned native fixture routes (/ats/native/<provider>/...) still classify an access barrier as intervention/review; they use ephemeral per-operation profiles and are unchanged.",
+    "A login expiry after the irreversible confirmation submit click remains conservative (SUBMISSION_UNCONFIRMED reconciliation), not auto-resumed.",
+    "Whole MJ-REQ-142 and issue #143 remain OPEN/PARTIAL: external submission stays OFF and real provider auth is unproven."
+  ],
+  "issue_status": "OPEN/PARTIAL",
+  "external_submission_enabled": false
+}
