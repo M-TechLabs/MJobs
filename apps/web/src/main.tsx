@@ -289,7 +289,7 @@ const CLEARANCE_LEVELS:{id:ClearanceLevel;label:string}[]=[
 type SearchSkill={id:string;label:string};
 type DateWindow='LAST_HOUR'|'TODAY'|'LAST_24_HOURS'|'LAST_3_DAYS'|'LAST_7_DAYS'|'LAST_30_DAYS'|'CUSTOM';
 type DateWindowControl=DateWindow|''|'LEGACY_14_DAYS';
-type SearchProfile = {id:string;profile_id:string;name:string;enabled:boolean;scheduler?:SavedSearchSchedulerPayload;criteria:Record<string,unknown> & {include_titles:string[];remote:string;employment_types:string[];optional_skills?:string[];remote_residence_state?:string|null;states?:string[];cities?:string[];work_arrangements?:string[];scheduler?:SavedSearchSchedulerPayload;date_window?:DateWindow|'ANY';date_start?:string|null;date_end?:string|null;job_filters?:{arrangement_basis?:'STORED'|'EVALUATED';q:string;title?:string;company?:string;location?:string;salary_min?:string;salary_max?:string;salary_period?:SalaryPeriod;salary_policy?:SalaryPolicy;min_match_score?:string;experience_level?:ExperienceLevel|'';employment_type?:EmploymentType|'';skill?:string;education_requirement?:EducationRequirement|'';clearance_level?:ClearanceLevel|'';posted_within_days?:string;ats_provider?:'greenhouse'|'lever'|'mock-ats'|'';application_link_status?:ApplicationLinkStatusFilter;application_pipeline_status?:ApplicationPipelineStatusFilterValue;application_capability?:ApplicationCapabilityFilterValue;job_source_id?:string;include_dismissed?:boolean;include_blacklisted?:boolean;remote_type:string;provider:string;sort:string}};source_ids:string[];created_at:string;updated_at:string};
+type SearchProfile = {id:string;profile_id:string;name:string;enabled:boolean;scheduler?:SavedSearchSchedulerPayload;criteria:Record<string,unknown> & {include_titles:string[];remote:string;employment_types:string[];optional_skills?:string[];remote_residence_state?:string|null;states?:string[];cities?:string[];work_arrangements?:string[];scheduler?:SavedSearchSchedulerPayload;campaign_configuration?:unknown;date_window?:DateWindow|'ANY';date_start?:string|null;date_end?:string|null;job_filters?:{arrangement_basis?:'STORED'|'EVALUATED';q:string;title?:string;company?:string;location?:string;salary_min?:string;salary_max?:string;salary_period?:SalaryPeriod;salary_policy?:SalaryPolicy;min_match_score?:string;experience_level?:ExperienceLevel|'';employment_type?:EmploymentType|'';skill?:string;education_requirement?:EducationRequirement|'';clearance_level?:ClearanceLevel|'';posted_within_days?:string;ats_provider?:'greenhouse'|'lever'|'mock-ats'|'';application_link_status?:ApplicationLinkStatusFilter;application_pipeline_status?:ApplicationPipelineStatusFilterValue;application_capability?:ApplicationCapabilityFilterValue;job_source_id?:string;include_dismissed?:boolean;include_blacklisted?:boolean;remote_type:string;provider:string;sort:string}};source_ids:string[];created_at:string;updated_at:string};
 
 function isJobsFilterSnapshot(search?:SearchProfile):boolean {
   return search?.criteria.job_filters!=null;
@@ -513,6 +513,7 @@ function App() {
   const [jobActivityRefreshRevision,setJobActivityRefreshRevision]=useState(0);
   const [applicationRoutePlan,setApplicationRoutePlan]=useState<{scope:string;plan:JobRoutePlan}|null>(null);
   const [applicationRouteSelection,setApplicationRouteSelection]=useState<{profileId:string;jobId:string;routeId:string}|null>(null);
+  const [applicationCampaignSelection,setApplicationCampaignSelection]=useState<{profileId:string;jobId:string;campaignId:string;configurationVersion:string}|null>(null);
   const [roleLensSelection,setRoleLensSelection]=useState<(RoleLensChoice & {profileId:string;jobId:string})|null>(null);
   const [tailorResume,setTailorResume]=useState(true);
   const [includeResumeContact,setIncludeResumeContact]=useState(false);
@@ -2021,12 +2022,16 @@ function App() {
       &&resumeStorySelection.jobFingerprint===job.alignment_fingerprint
       ? resumeStorySelection.storyIds
       : [];
+    const preparationCampaign=applicationCampaignSelection?.profileId===profileId&&applicationCampaignSelection.jobId===job.id
+      ?preparationCampaignOptions.find(option=>option.id===applicationCampaignSelection.campaignId&&option.configurationVersion===applicationCampaignSelection.configurationVersion)||null
+      : null;
     if(coverLetterStorySelection?.storyIds.length&&!selectedStoryIds.length)throw new Error('Profile or job details changed. Reload and review the selected career stories before preparing documents.');
     if(resumeStorySelection?.storyIds.length&&!selectedResumeStoryIds.length)throw new Error('Profile or job details changed. Reload and review the selected resume stories before preparing documents.');
     if(selectedStoryIds.length&&(!editor.version||!job.alignment_fingerprint))throw new Error('Reload the profile and saved job before preparing with selected career stories.');
     if(selectedResumeStoryIds.length&&(!editor.version||!job.alignment_fingerprint))throw new Error('Reload the profile and saved job before preparing with selected resume stories.');
     const op=await queue('/applications',{profile_id:profileId,job_id:job.id,request_id:crypto.randomUUID(),route_mode:routeMode,tailor_resume:tailorResume,include_resume_contact:includeResumeContact,
       cover_letter_length:coverLetterLength,cover_letter_style:coverLetterStyle,
+      ...(preparationCampaign?{campaign_id:preparationCampaign.id,campaign_configuration_version:preparationCampaign.configurationVersion}:{}),
       ...(confirmedRoleLens?{role_lens_id:confirmedRoleLens.id,expected_role_lens_version:confirmedRoleLens.version}:{}),
       ...(tailorResume&&activeAlignmentPreview?{expected_profile_version:activeResumeSelection?.version||activeAlignmentPreview.profileVersion,expected_job_fingerprint:activeAlignmentPreview.jobFingerprint}:{}),
       ...(tailorResume&&activeResumeSelection?{tailor_fact_ids:activeResumeSelection.ids}:{}),
@@ -2397,6 +2402,25 @@ function App() {
   const applicationRoutePreference=editor.preferences?.application_route_preference||'PREFER_VERIFIED';
   const selectedApplicationRouteId=applicationRouteSelection?.profileId===profileId&&applicationRouteSelection.jobId===detail?.id
     ? applicationRouteSelection.routeId : (detail?.routes||[]).find(route=>route.preferred_by_profile)?.id||'';
+  const preparationCampaignOptions=profileId?searchProfiles.flatMap(search=>{
+    if(search.profile_id!==profileId||!search.enabled)return [];
+    const raw=search.criteria.campaign_configuration;
+    const draft=campaignConfigurationDraft(raw);
+    if(!draft||!raw||typeof raw!=='object'||Array.isArray(raw))return [];
+    const version=(raw as {configuration_version?:unknown}).configuration_version;
+    if(typeof version!=='string'||!/^sha256:[0-9a-f]{64}$/.test(version))return [];
+    return [{
+      id:search.id,
+      name:search.name,
+      configurationVersion:version,
+      documentPolicyLabel:draft.document_policy.mode==='USER_REQUESTED_REVIEWED_DRAFTS'
+        ?'Create drafts only on request, with review'
+        :'Use approved profile documents only',
+    }];
+  }):[];
+  const selectedPreparationCampaign=applicationCampaignSelection?.profileId===profileId&&applicationCampaignSelection.jobId===detail?.id
+    ?preparationCampaignOptions.find(option=>option.id===applicationCampaignSelection.campaignId&&option.configurationVersion===applicationCampaignSelection.configurationVersion)||null
+    : null;
   const activeApplicationRoutePlan=applicationRoutePlan?.scope===`${profileId}\u0000${detail?.id}`
     ? applicationRoutePlan.plan : null;
   const directRouteAvailable=Boolean(activeApplicationRoutePlan?.all_options.some(option=>
@@ -2890,6 +2914,12 @@ function App() {
             selectedRouteId={selectedApplicationRouteId}
             routeReviewRequired={Boolean(detail.attributes.source_resolution?.route_review_required)}
             preservedRouteId={detail.attributes.source_resolution?.preserved_route_id||null}
+            campaigns={preparationCampaignOptions.map(({id,name,documentPolicyLabel})=>({id,name,documentPolicyLabel}))}
+            selectedCampaignId={selectedPreparationCampaign?.id||''}
+            onSelectCampaign={campaignId=>{
+              const option=preparationCampaignOptions.find(item=>item.id===campaignId);
+              setApplicationCampaignSelection(option&&detail?{profileId,jobId:detail.id,campaignId:option.id,configurationVersion:option.configurationVersion}:null);
+            }}
             documentShortcutsDisabled={!!busy||!profileId}
             onGenerateResume={profileId?()=>void jumpToJobActionSection('job-resume-section'):undefined}
             onGenerateCoverLetter={profileId&&editor.id===profileId&&editor.version&&detail.cover_letter_preview_fingerprint?()=>void jumpToJobActionSection('job-cover-letter-section'):undefined}
