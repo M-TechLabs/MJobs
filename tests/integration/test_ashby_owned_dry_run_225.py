@@ -470,19 +470,38 @@ def test_review_bindings_select_ashby_policy_only_for_ashby():
         "lever": "https://jobs.lever.co/example/01234567-89ab-cdef-0123-456789abcdef",
         "ashby": "https://jobs.ashbyhq.com/example/ashby-b",
     }
-    for provider in ("greenhouse", "lever"):
+    # Hardened prompt authority rejects an unapproved custom prompt for every
+    # owned provider, including Greenhouse and Lever; previously those two
+    # providers accepted it because a familiar email name overrode the prompt.
+    for provider in ("greenhouse", "lever", "ashby"):
+        with pytest.raises(OwnedATSFixtureError, match="OWNED_ATS_FIELD_REVIEW_REQUIRED"):
+            freeze_fixture(
+                provider=provider,
+                route={"provider": provider, "url": routes[provider]},
+                **base_inputs,
+            )
+    reviewed_inputs = {
+        **base_inputs,
+        "profile": {
+            **base_inputs["profile"],
+            "answers": [{
+                "id": "custom-email-1",
+                "question": "Custom email prompt",
+                "text": "Synthetic approved answer",
+                "verified": True,
+                "user_approved": True,
+            }],
+        },
+        "reviewed_fields": ({"field_key": "email", "answer_id": "custom-email-1"},),
+    }
+    for provider in ("greenhouse", "lever", "ashby"):
         contract = freeze_fixture(
             provider=provider,
             route={"provider": provider, "url": routes[provider]},
-            **base_inputs,
+            **reviewed_inputs,
         )
         assert contract.provider == provider
-    with pytest.raises(OwnedATSFixtureError, match="OWNED_ATS_FIELD_REVIEW_REQUIRED"):
-        freeze_fixture(
-            provider="ashby",
-            route={"provider": "ashby", "url": routes["ashby"]},
-            **base_inputs,
-        )
+        assert [row.field_key for row in contract.reviewed_fields] == ["email"]
 
 
 @pytest.mark.parametrize("change", ["unknown", "sensitive", "barrier", "invalid_control"])
