@@ -330,6 +330,34 @@ class WorkableAdapterContract350Tests(unittest.TestCase):
         self.assertEqual(analysis["status"], "PASS", analysis)
         self.assertFalse(self.adapter.requires_human_review(analysis))
 
+    def test_custom_accessible_prompt_overrides_known_email_identity(self):
+        cases = (
+            (
+                '<input id="email" name="email" type="email" '
+                'aria-label="Why do you want to work here?" required>',
+                "aria_label",
+            ),
+            (
+                '<input id="email" name="email" type="email" '
+                'placeholder="Why do you want to work here?" required>',
+                "placeholder",
+            ),
+            (
+                '<input id="email" name="email" type="email" placeholder="Email" '
+                'aria-label="Why do you want to work here?" required>',
+                "aria_label",
+            ),
+        )
+        for markup, prompt_key in cases:
+            with self.subTest(prompt_key=prompt_key, markup=markup):
+                page = _FixturePage(f"<form>{markup}</form>")
+                analysis = self.adapter.analyze_page(page)
+                self.assertEqual(analysis["status"], "PASS", analysis)
+                self.assertEqual(analysis["fields"][0]["sensitivity"], "STANDARD")
+                self.assertIn("Why do you want to work here?",
+                              analysis["fields"][0][prompt_key])
+                self.assertTrue(self.adapter.requires_human_review(analysis))
+
     def test_challenge_protected_fixture_fails_closed_without_value_or_actions(self):
         page = _FixturePage(FIXTURE_HTML, challenge_count=1)
         analysis = self.adapter.analyze_page(page)

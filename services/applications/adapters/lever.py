@@ -30,7 +30,13 @@ _KNOWN_CONTACT_FIELDS = {
 
 
 def _known_contact_field(field) -> bool:
-    """Accept only recognizable contact/document prompts for unattended review."""
+    """Accept only recognizable contact/document prompts for unattended review.
+
+    Non-empty accessible prompts (visible label, aria-label, or placeholder)
+    are authoritative over familiar names and ids. A custom or non-ASCII
+    prompt therefore requires review even when name or id resembles a known
+    contact token such as ``email``.
+    """
     if not isinstance(field, Mapping):
         return False
     labels = field.get("labels")
@@ -49,12 +55,23 @@ def _known_contact_field(field) -> bool:
     if isinstance(tag, str) and tag.casefold() == "textarea":
         # Free-form fields are custom questions even when their id looks familiar.
         return False
-    for key in ("placeholder", "aria_label"):
+    for key in ("aria_label", "placeholder"):
         prompts = field.get(key)
         if isinstance(prompts, str):
             prompts = [prompts]
-        if isinstance(prompts, list) and any(
-                isinstance(prompt, str) and not prompt.isascii() for prompt in prompts):
+        elif not isinstance(prompts, list):
+            continue
+        visible_prompts = [
+            prompt for prompt in prompts
+            if isinstance(prompt, str) and prompt.strip()
+        ]
+        if any(not prompt.isascii() for prompt in visible_prompts):
+            return False
+        if any(
+            re.sub(r"[^a-z0-9]+", " ", prompt.casefold()).strip()
+            not in _KNOWN_CONTACT_FIELDS
+            for prompt in visible_prompts
+        ):
             return False
     for key in ("name", "id", "placeholder", "aria_label"):
         values = field.get(key)
