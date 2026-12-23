@@ -185,6 +185,11 @@ def _visible_excerpt_blocks(excerpt, *, truncated):
             element.insert_after(NavigableString("\x00"))
         parts = []
         for node in document.strings:
+            # CDATA sections are markup, not visible text. Depending on the
+            # html.parser patch level, an unterminated one arrives as a CData
+            # node or as plain text, so both paths must be rejected.
+            if type(node) is not NavigableString:
+                continue
             # html.parser returns an unterminated tag or comment as text.
             if _UNPARSED_MARKUP.match(node.lstrip()):
                 break

@@ -69,6 +69,15 @@ class CompanySummarySupportTests(unittest.TestCase):
                 self.assertFalse(_supported(source, "Antarctic fusion"))
         self.assertFalse(_supported("<div class='x'>Acme</div>", "div"))
 
+    def test_cdata_section_is_not_visible_evidence(self):
+        for source in (
+            "<p>Acme</p><![CDATA[Antarctic fusion]]>",
+            "<p>Acme</p><![CDATA[Antarctic fusion</p>",
+        ):
+            with self.subTest(source=source):
+                self.assertFalse(_supported(source, "Antarctic fusion"))
+        self.assertTrue(_supported("<p>Acme</p><p>Antarctic fusion</p>", "Antarctic fusion"))
+
     def test_unterminated_markup_does_not_become_evidence(self):
         for tail in (
             "<script>var x = 'Antarctic fusion';",
