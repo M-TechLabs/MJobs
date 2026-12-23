@@ -18,12 +18,16 @@
     "catalogue": "PASS",
     "progress_validation": "PASS",
     "progress_dashboard": "CURRENT",
-    "commit_provenance": "PASS: python -m tools.verification.commit_provenance --commit HEAD (no source-code changes)",
-    "scoped_secret_scan": "PASS: 0 findings, 4,945 files scanned, 345 branch-diff lines"
+    "commit_provenance": "PASS: python -m tools.verification.commit_provenance --commit HEAD (7430fd741)",
+    "scoped_secret_scan": "PASS: 0 findings, 4,945 files scanned, 345 branch-diff lines",
+    "watch_fix_focused_result": "52 passed, 4 skipped (PostgreSQL-only), 15 subtests passed in 30.84s on 7430fd741 (includes HIGH watch regression)",
+    "audit_and_company_sources": "24 passed in 20.90s"
   },
   "limits": [
     "No hosted CI or independent exact-head review has run.",
     "The focused suite passes; broad exact-head unit suite timed out in the bounded prepush run.",
-    "No live provider, deployment, merge, or release validation is claimed."
-  ]
+    "No live provider, deployment, merge, or release validation is claimed.",
+    "The watch fix was verified with SQLite only; PostgreSQL-only company source view cases were skipped."
+  ],
+  "code_head_with_watch_fix": "7430fd741"
 }
