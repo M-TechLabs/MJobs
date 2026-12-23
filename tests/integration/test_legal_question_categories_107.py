@@ -26,12 +26,17 @@ PARAPHRASES = {
         "Are you legally allowed to work in the United States?",
         "Are you eligible for employment in the United States?",
         "Are you authorized for employment in the United States?",
+        "Can you legally work in the United States?",
+        "Can you lawfully work in the country?",
     ),
     "sponsorship_needs": (
         "Do you require sponsorship for employment?",
         "Do you need sponsorship to work in the United States?",
         "Will you require immigration sponsorship?",
         "Will you now or in the future require sponsorship for employment visa status?",
+        "Will you need immigration support?",
+        "Do you require support with immigration?",
+        "Will you need visa assistance?",
     ),
     "salary_expectations": (
         "What is your salary expectation?",
@@ -45,6 +50,9 @@ PARAPHRASES = {
         "Have you ever been convicted of a misdemeanor?",
         "Have you ever been convicted of a felony or misdemeanor?",
         "Do you have any felony convictions?",
+        "Have you ever been found guilty of a crime?",
+        "Have you ever pleaded guilty to a felony?",
+        "Do you have a criminal record?",
     ),
     "minimum_age_attestation": (
         "Are you 18 or older?",
@@ -55,6 +63,8 @@ PARAPHRASES = {
         "Are you at least eighteen (18) years old?",
         "Are you 18 years of age or older?",
         "Do you meet the minimum age requirement of 18?",
+        "Are you older than 18?",
+        "Are you over the age of 18?",
     ),
     "conflict_of_interest_disclosure": (
         "Do you have a conflict of interest?",
@@ -76,6 +86,8 @@ PARAPHRASES = {
         "Do you have a non-compete agreement?",
         "Do you have any non-compete obligations?",
         "Are you under any non-compete agreement?",
+        "Are you currently subject to any non-competition agreement?",
+        "Are you bound by a non-competition clause?",
     ),
 }
 SECRET = "SYNTHETIC_LEGAL_VALUE_DO_NOT_ECHO"
@@ -151,12 +163,35 @@ class LegalCategoryTests(unittest.TestCase):
             "Do you have 18 years or more of experience?",
             "Please confirm the information in your profile is current",
             "How did you maintain 18 servers during the migration?",
+            "Can you work weekends?",
+            "Are you able to work weekends?",
+            "How many years of professional work experience do you have?",
         )
         for index, label in enumerate(labels):
             with self.subTest(label=label):
                 result = run({}, question(label, "email", f"ordinary-legal-control-{index}"))
                 self.assertEqual(result["result"], "PASS", result)
                 self.assertEqual(result["mappings"][0]["profile_paths"], ["email"])
+
+    def test_extra_legal_paraphrases_fail_closed_even_when_not_supported(self):
+        labels = (
+            "Do you have legal eligibility for employment?",
+            "Are you legally able to work?",
+            "Will the company sponsor your work visa?",
+            "Have you been charged with a misdemeanor?",
+            "Are you of legal working age?",
+            "Do you have experience with work permit processing?",
+        )
+        for index, label in enumerate(labels):
+            with self.subTest(label=label):
+                result = run({}, question(label, "email", f"extra-legal-{index}"))
+                self.assertEqual(result["result"], "UNKNOWN")
+                self.assertIn(result["reason"], {
+                    "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
+                    "UNMAPPED_REQUIRED_QUESTION",
+                    "ANSWER_REVIEW_SENSITIVE_QUESTION",
+                })
+                self.assertEqual(result["mappings"], [])
 
     def test_each_category_passes_with_explicit_value_without_echo(self):
         for field, label in CATEGORIES:

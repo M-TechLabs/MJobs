@@ -1191,8 +1191,9 @@ The live PR queue is above its soft cap (83 development PRs, 16 drafts); #1154 i
 
 ## 2026-12-23 — #108 / MJ-REQ-107 legal declaration controls and paraphrase guards (local, PARTIAL)
 
-Branch `MulattoTech/dsh-108` from `origin/main` `2254469b0`; carries unpublished #108 commits
-`d426d0d63` and `29ab65218` from `MulattoTech/finish-108-luna` without touching that branch or its
-worktree. Local only: unpushed, no PR. Details, executed checks, open checklist and NOT_RUN gaps are
-in `docs/evidence/2026-12-22-mj-req-107-legal-declarations.md`. Next: connected browser
-save/reload/withdraw run, independent review, hosted CI and integration.
+Branch `MulattoTech/dsh-108` from `origin/main` `2254469b0`, with current `origin/main` `7bae7457a`
+merged (no rebase/force); carries unpublished #108 commits `d426d0d63` and `29ab65218` from
+`MulattoTech/finish-108-luna` without touching that branch or its worktree. Local only: unpushed, no
+PR; review NO-GO paraphrase bypasses fixed locally. Details, executed checks, open checklist and
+NOT_RUN gaps are in `docs/evidence/2026-12-22-mj-req-107-legal-declarations.md`. Next: connected
+browser save/reload/withdraw run, independent re-review, hosted CI and integration.

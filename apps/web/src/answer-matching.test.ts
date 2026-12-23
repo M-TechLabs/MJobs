@@ -177,6 +177,11 @@ describe('application answer question matching',()=>{
       'Do you attest that the information provided is accurate and complete?',
       'Do you confirm that the information provided is true and complete?',
       'Under penalty of perjury, is the information provided true and complete?',
+      'Can you legally work in the United States?',
+      'Are you older than 18?',
+      'Have you ever been found guilty of a crime?',
+      'Will you need immigration support?',
+      'Are you currently subject to any non-competition agreement?',
     ]){
       expect(isSensitiveAnswerQuestion(question)).toBe(true);
       expect(matchAnswerQuestion(question,question)).toBeNull();
@@ -191,6 +196,9 @@ describe('application answer question matching',()=>{
       'Do you have 18 years or more of experience?',
       'Please confirm the information in your profile is current',
       'Do you have 5+ years of Python experience?',
+      'Can you work weekends?',
+      'Are you able to work weekends?',
+      'How many years of professional work experience do you have?',
     ]){
       expect(isSensitiveAnswerQuestion(question)).toBe(false);
       expect(matchAnswerQuestion(question,question)).toEqual({method:'EXACT_NORMALIZATION',score:1});

@@ -39,7 +39,10 @@ describe('Team 13 legacy answer review gates', () => {
     'Do you have a medical condition?', 'Are you 18 or older?', 'Are you 18+?',
     'Have you ever been convicted of a misdemeanor?', 'Are you eligible for employment?',
     'Do you certify that the information provided is true and complete?',
-    'I certify that all information provided is true and complete.'])(
+    'I certify that all information provided is true and complete.',
+    'Can you legally work in the United States?', 'Are you older than 18?',
+    'Have you ever been found guilty of a crime?', 'Will you need immigration support?',
+    'Are you currently subject to any non-competition agreement?'])(
     'withholds known sensitive or legal wording: %s', label => {
     expect(suggestAnswers(label, [{...saved('private', 'Synthetic private response'), question: label}])).toEqual([]);
   });

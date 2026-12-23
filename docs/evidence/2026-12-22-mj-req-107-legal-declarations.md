@@ -2,9 +2,12 @@
 
 Status: **PARTIAL**. #108 stays open. Local branch only: not pushed, no PR, no hosted checks, no independent review.
 
-Base: `origin/main` `2254469b068561a6929b4ddad9d143f5d7f5d2ff`. Carried unpublished #108 commits
-`d426d0d63` and `29ab65218` from `MulattoTech/finish-108-luna` onto `MulattoTech/dsh-108`, leaving
-the original branch and worktree untouched. The tested source is the commit that updates this file.
+Base: `origin/main` `2254469b068561a6929b4ddad9d143f5d7f5d2ff`; merged current `origin/main`
+`7bae7457ab1732f949973dc68f0306feb50549a5` into `MulattoTech/dsh-108` (merge commit `74ff2f3cb`,
+no rebase or force) and resolved the `planning/SESSION_HANDOFF.md` docs conflict by preserving both
+sections. Carried unpublished #108 commits `d426d0d63` and `29ab65218` from
+`MulattoTech/finish-108-luna` onto `MulattoTech/dsh-108`, leaving the original branch and worktree
+untouched. The tested source is the commit that updates this file.
 
 ## What this slice does
 - Profile screen has optional text inputs for criminal history, minimum age, conflicts of interest,
@@ -24,12 +27,27 @@ the original branch and worktree untouched. The tested source is the commit that
 - Answer matching, export and story-citation review gates share the same recognition rules; no saved
   answer is suggested or reused for these legal questions. External submission stays OFF.
 
+## Review follow-up (NO-GO at `210445919`)
+- Independent review found ordinary legal paraphrases bypassed the class-mismatch and answer-reuse
+  gates: "Can you legally work in the United States?", "Are you older than 18?", "Have you ever been
+  found guilty of a crime?", "Will you need immigration support?" and "Are you currently subject to
+  any non-competition agreement?" were not recognized as sensitive and could self-match or map to
+  `email`.
+- Expanded the bounded category patterns in `services/answers/legal_question_patterns.py`
+  (work-authorization wording, immigration/visa support, guilty/plea wording, non-competition,
+  older-than/legal-age wording), mirrored them in the web matcher, and added corresponding
+  single-class preflight paraphrases. Mismapped or unsupported legal wording now fails closed to
+  UNKNOWN with no mappings, and answer matching/export rejects these prompts without value echo.
+- Added regression tests for all five review examples plus additional paraphrases and ordinary
+  numeric/confirmation/scheduling controls, in Python preflight/answer-reuse/export tests and web
+  Vitest tests.
+
 ## Executed locally (Windows, Python 3.12.10)
-- Focused legal, profile, preflight, answer matching/export/story-citation set (10 files):
-  85 passed, 835 subtests.
-- Broader affected unit/integration set (39 files): 341 passed, 34 skipped, 902 subtests.
-- `apps/web`: `npm test` 254 files, 2701 passed; `npm run typecheck` passed; `npm run build` passed;
-  eslint on the four changed TypeScript files passed.
+- Focused legal, profile, preflight, answer matching/export/story-citation set (12 files):
+  118 passed, 918 subtests.
+- Broader affected unit/integration set (39 files): 342 passed, 34 skipped, 960 subtests.
+- `apps/web`: `npm test` 255 files, 2719 passed; `npm run typecheck` passed; `npm run build` passed;
+  eslint on the changed TypeScript files passed.
 - `tools.verification.catalogue`, `progress validate`, `progress_dashboard --check`, `py_compile`,
   `git diff --check`: passed.
 
@@ -43,6 +61,7 @@ the original branch and worktree untouched. The tested source is the commit that
 - [x] Recorded age-regex/attestation paraphrase gaps closed, including optional legal-class
       mismapping and overbroad confirmation/experience wording.
 - [x] Broader answer matching, export and story-citation coverage for the new legal paraphrases.
+- [x] Review NO-GO paraphrase bypasses fixed with fail-closed guards and regression tests.
 - [ ] Connected browser run of the new inputs (save, reload, withdraw); API and component tests only.
 - [ ] Independent non-author review, hosted CI, integration.
 
@@ -54,4 +73,5 @@ hosted CI, live ATS. External submission stays OFF.
 - The availability check is conservative: wording containing words such as "may", "could" or "should"
   (for example a non-compete that "expires in May") counts as not declared.
 - There is no per-field "declared / not declared" indicator; the help text explains the rule.
-- Preflight paraphrase recognition is a bounded list; unrecognized wording remains UNKNOWN for review.
+- Paraphrase recognition is bounded and conservative; some ordinary wording containing legal-category
+  cues may require review, which is the preferred fail-closed behavior.

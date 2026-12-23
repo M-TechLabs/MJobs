@@ -47,17 +47,20 @@ _LEGAL_PROFILE_PATHS = {
     "preferences.legal_certifications", "preferences.non_compete_obligations",
 }
 _SUPPORTED_WORK_AUTHORIZATION_QUESTION = re.compile(
-    r"^\s*(?:(?:are you\s+)?(?:legally\s+)?authorized (?:to work|for employment)|"
-    r"(?:are you\s+)?(?:legally\s+)?(?:eligible|permitted|allowed|able) (?:to work|for employment)|"
+    r"^\s*(?:(?:are you\s+|can you\s+)?(?:legally\s+)?authorized (?:to work|for employment)|"
+    r"(?:are you\s+|can you\s+)?(?:legally\s+)?(?:eligible|permitted|allowed|able) (?:to work|for employment)|"
+    r"(?:can you\s+)?(?:legally\s+|lawfully\s+)?work(?:ing)?(?:\s+(?:legally|lawfully))?|"
     r"(?:do you have\s+)?(?:the\s+)?(?:legal\s+)?(?:right|permission|authorization) to work|"
     r"(?:do you have\s+)?(?:valid\s+)?work authorization|"
     r"(?:what is your\s+)?(?:current\s+)?work authorization(?: status)?)(?:\s+in\s+(?:the\s+)?"
-    r"(?:u\.?s\.?a?\.?|united states|canada|country of employment))?\s*[?.!]?$",
+    r"(?:u\.?s\.?a?\.?|united states|canada|(?:this\s+)?country(?:\s+of\s+employment)?))?\s*[.?!]?$",
     re.IGNORECASE)
 _SUPPORTED_SPONSORSHIP_QUESTION = re.compile(
     r"^\s*(?:do|will|would) you (?:(?:now|currently)(?: or in the future)?\s+)?"
-    r"(?:need|require) (?:employer |immigration |visa )?sponsorship"
+    r"(?:(?:need|require) (?:employer |immigration |visa )?sponsorship"
     r"(?:\s+(?:for|to)\s+(?:(?:employment\s+)?visa(?: status)?|employment|work(?: authorization)?|an? employment visa))?"
+    r"|(?:need|require) (?:employer\s+)?(?:immigration|visa|work[- ]permit)\s+(?:support|assistance|sponsorship|help)"
+    r"|(?:need|require) (?:support|assistance|help)\s+(?:with|for)\s+(?:your\s+)?(?:immigration|visa|work[- ]permit))"
     r"(?:\s+in\s+(?:the\s+)?(?:u\.?s\.?a?\.?|united states|canada|country of employment))?"
     r"\s*[?.!]?$", re.IGNORECASE)
 _SUPPORTED_SALARY_EXPECTATIONS_QUESTION = re.compile(
@@ -68,12 +71,17 @@ _SUPPORTED_SALARY_EXPECTATIONS_QUESTION = re.compile(
     r"\s+(?:expectations?|requirements?))\s*[?.!]?$", re.IGNORECASE)
 # MJ-REQ-107: exact single-class wording only; anything else stays UNKNOWN.
 _SUPPORTED_CRIMINAL_HISTORY_QUESTION = re.compile(
-    r"^\s*(?:have you ever been convicted of (?:a|any)\s+(?:felony|crime|misdemeanor)"
+    r"^\s*(?:"
+    r"(?:have you (?:ever\s+)?been (?:convicted|found guilty) of|"
+    r"have you (?:ever\s+)?(?:plead(?:ed)?|pled) guilty (?:to|of)|"
+    r"were you (?:ever\s+)?convicted of)\s+(?:a|any)\s+(?:felony|crime|misdemeanor)"
     r"(?:\s+or\s+(?:a\s+|any\s+)?(?:felony|crime|misdemeanor))?"
-    r"|do you have (?:any\s+)?(?:felony|misdemeanor|criminal) convictions?)\s*[?.!]?$",
+    r"|do you have (?:any\s+)?(?:felony|misdemeanor|criminal) convictions?"
+    r"|do you have a criminal record)\s*[?.!]?$",
     re.IGNORECASE)
 _SUPPORTED_MINIMUM_AGE_QUESTION = re.compile(
-    r"^\s*(?:are you\s+(?:(?:at least|over)\s+)?(?:16|18|21|sixteen|eighteen|twenty[-\s]?one)(?:\s*\(\d+\))?(?:\s*\+)?"
+    r"^\s*(?:are you\s+(?:(?:at least|over|older than|above|over the age of|above the age of)\s+)?"
+    r"(?:16|18|21|sixteen|eighteen|twenty[-\s]?one)(?:\s*\(\d+\))?(?:\s*\+)?"
     r"(?:\s+years?)?(?:\s*(?:old|of age))?(?:\s*(?:or|and)\s+(?:older|over|above|more))?"
     r"|do you meet the minimum age(?: requirement)?(?:\s+of)?\s+(?:16|18|21|sixteen|eighteen|twenty[-\s]?one)"
     r"(?:\s+years?)?(?:\s*(?:old|of age))?)\s*[?.!]?$",
@@ -100,8 +108,9 @@ _SUPPORTED_LEGAL_CERTIFICATION_QUESTION = re.compile(
     r")\s*[?.!]?$", re.IGNORECASE)
 _SUPPORTED_NON_COMPETE_QUESTION = re.compile(
     r"^\s*(?:are you\s+(?:(?:currently\s+)?(?:subject to|bound by|under|party to)|currently\s+subject to)"
-    r"\s+(?:a|any)\s+non[ -]?compete (?:agreement|obligation)s?"
-    r"|do you have\s+(?:a|any)\s+non[ -]?compete (?:agreement|obligation)s?)\s*[?.!]?$",
+    r"\s+(?:a|an|any)\s+non[ -]?(?:compete|competition)\s+(?:agreement|obligation|clause|covenant)s?"
+    r"|do you have\s+(?:a|an|any)\s+non[ -]?(?:compete|competition)\s+(?:agreement|obligation|clause|covenant)s?)"
+    r"\s*[?.!]?$",
     re.IGNORECASE)
 _LEGAL_QUESTION_CLASSES = {
     "preferences.work_authorization": _SUPPORTED_WORK_AUTHORIZATION_QUESTION,
