@@ -76,12 +76,34 @@ up. Malformed, duplicate, unreadable or out-of-policy hints stop the subscriptio
 through the durable journal instead of substituting a shorter retry. A confirmed
 cooldown remains in force if later connection cleanup fails.
 
+For an explicit bounded read-only credential/destination check, run:
+
+```text
+python -m cli.notifications --config <private-file> validate
+```
+
+This sends one `GET` to Discord's fixed `discord.com` Get Webhook with Token
+route, using the configured `request_timeout`, with proxies and redirects
+disabled. It does not POST a message, read the application database, or create
+or update the delivery journal. Exit `0` means one complete HTTP 200 JSON
+response matched the configured incoming webhook ID and type `1`; an empty,
+malformed, oversized, mismatched or ambiguous response remains unconfirmed and
+exits `1`. Credential, authentication, destination and rate-limit rejections are
+sanitized and exit `1`; invalid configuration or a provider without a read-only
+validation surface exits `2`. Response metadata is never printed, and the
+webhook token is redacted from ordinary HTTPX logs. Channel-follower webhooks,
+message readback/edit/delete and webhook metadata mutation remain unsupported.
+No live Discord GET was performed for this change because no operator
+configuration or token was available; deterministic unit and owned-loopback
+wire tests use synthetic credentials and never contact Discord.
+
 Discord's API also exposes a read-only [Get Webhook with Token](https://docs.discord.com/developers/resources/webhook)
 metadata operation, separately from Execute Webhook, which publishes a message.
 The 2026-12-06 N03 verification had no selected notification configuration or
 Discord credential, so this live read-only check was **NOT_RUN**. No Discord GET
-or POST was made; the child remains **PARTIAL** pending credentialed read-only
-validation. Exact local results and limitations are recorded in
+or POST was made during that verification; the child remains **PARTIAL** pending
+credentialed live read-only validation through the command above. Exact local
+results and limitations are recorded in
 [`docs/evidence/2026-12-06-discord-notifications.json`](evidence/2026-12-06-discord-notifications.json).
 
 ## Slack incoming-webhook provider
@@ -273,10 +295,13 @@ python -m cli.notifications capabilities
 python -m cli.notifications --config <private-file> run --once
 python -m cli.notifications --config <private-file> run
 python -m cli.notifications --config <private-file> status
+python -m cli.notifications --config <private-file> validate
 python -m cli.notifications --config <private-file> retry <event-key>
 ```
 
 `run --once` scans one bounded page and sends at most one notification.
+`validate` performs one bounded read-only provider probe where supported (Discord
+only); it does not create the journal or require `MJOBS_DATABASE_URL`.
 The continuous worker polls at the configured interval. Its durable journal also
 spaces send reservations at least one second apart across instances sharing that
 file. Scheduling after reservation can bunch actual socket writes; exact network
