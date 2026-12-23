@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "issue": 348,
+  "requirement_id": "MJ-REQ-122.A03",
+  "parent_requirement_id": "MJ-REQ-122",
+  "result": "PARTIAL",
+  "recorded_at_utc": "2026-12-23T23:34:52Z",
+  "branch": "MulattoTech/dsh-348-gitleaks-clean",
+  "base_sha": "7bae7457ab1732f949973dc68f0306feb50549a5",
+  "source_commit": "891c9dd7d9d22c8caae023fd4ff5306d69951dfd",
+  "source_tree": "d340b178b0a85a5eac94522f240dd55c5ae73cca",
+  "scope": "Review-first Ashby application adapter under MJ-REQ-122: strict public route normalization, value-free static and loaded-DOM form metadata review, loopback-only fixture upload boundary, deterministic fixtures and offline contract tests, and one bounded read-only public-page validation. Public autofill, public document upload, live form interaction, submission, and confirmation remain unsupported and are declared false.",
+  "capabilities": {
+    "route_normalization": true,
+    "form_metadata_extraction": true,
+    "human_review_for_uncertainty": true,
+    "mock_fixture_upload": true,
+    "document_upload": false,
+    "live_form_interaction": false,
+    "submission": false
+  },
+  "acceptance": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior",
+      "status": "MET",
+      "evidence": "AshbyApplicationAdapter.capabilities() returns only boolean flags for implemented behavior; unit tests pin the exact declaration, assert each advertised surface is callable, and assert fill/click/set_input_files/submit/confirm remain absent. Public fixture upload rejects a public Ashby origin before page inspection."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests",
+      "status": "MET",
+      "evidence": "Five synthetic HTML fixtures under tests/fixtures/ashby_adapter and extended tests/unit/test_ashby_application_adapter.py cover repeatable value-free analysis, route normalization, capability truthfulness, public-origin upload rejection, and inherited DOM analysis/validation failure modes without network or browser access."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe",
+      "status": "MET",
+      "evidence": "Two bounded unauthenticated GET requests with timeouts, no redirects, no cookies, and byte caps: a public job-board listing prefix selected one public posting URL, and the posting page was analyzed through the adapter. Route normalization succeeded; static analysis fail-closed with REVIEW_REQUIRED/NO_FORM because Ashby pages are client-rendered."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence",
+      "status": "MET",
+      "evidence": "This evidence file records tested revision, commands, results, live observations, not-run checks, and limitations; services/applications/adapters/ashby.py documents the same implemented surface and limitations."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported",
+      "status": "MET",
+      "evidence": "No circumvention code was added. Challenge markup fixture returns REVIEW_REQUIRED/CHALLENGE_PROTECTED with no values returned; the live check performed plain read-only GETs without scripts, cookies, accounts, or challenge solving."
+    }
+  ],
+  "implemented": [
+    "Documented the Ashby adapter boundary and limitations in the provider module.",
+    "Added deterministic synthetic fixtures for standard contact fields, an unknown custom question, a credential field, a Turnstile challenge, and malformed markup.",
+    "Extended Ashby contract tests with fixture-backed exact reports, value-free privacy assertions, offline network/browser sentinels, capability/surface consistency, absent unsupported actions, public-origin fixture-upload rejection, and inherited DOM analysis/validation checks.",
+    "Kept changes to Ashby-specific files; shared contract-matrix tests modified by draft PR #1838 were not edited."
+  ],
+  "deterministic_fixtures": {
+    "tests/fixtures/ashby_adapter/ashby_standard_form.html": {
+      "sha256": "6a82aeaaacc96c4ea1c0563336332b454ffa3d248fdad77c3154b37b682e4570"
+    },
+    "tests/fixtures/ashby_adapter/ashby_custom_question.html": {
+      "sha256": "3300acd157f8400bfda13831c0e2bf27c064b1750dc38400d62e51d5f14333c3"
+    },
+    "tests/fixtures/ashby_adapter/ashby_credential_form.html": {
+      "sha256": "510550e137df2b1a304fa66bfc526296cdeb6c2df85a70379ee6df5ac97bf2d4"
+    },
+    "tests/fixtures/ashby_adapter/ashby_challenge_form.html": {
+      "sha256": "2d3fb8e29553240fa893a360ed5fe682f66c83086c4514005e656c527b4f0b34"
+    },
+    "tests/fixtures/ashby_adapter/ashby_malformed_form.html": {
+      "sha256": "a95733b75ec239cf787323e65e9aafa944aafa2074cad47aa4fd9384fca26420"
+    }
+  },
+  "validation": [
+    {
+      "command": "python -m pytest -q tests/unit/test_ashby_application_adapter.py tests/unit/test_ashby_detection_contract_320.py",
+      "revision": "891c9dd7d9d22c8caae023fd4ff5306d69951dfd",
+      "result": "PASS",
+      "detail": "15 passed, 41 subtests passed in 1.25s. Python 3.12.10, pytest 9.2.0."
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_ashby_owned_dry_run_225.py -k \"native_route_and_capabilities or mock_server_ashby_fixture_form\"",
+      "revision": "891c9dd7d9d22c8caae023fd4ff5306d69951dfd",
+      "result": "PASS",
+      "detail": "2 passed, 11 deselected in 2.09s. Light integration contract checks only; Playwright-backed Ashby dry-run cases were not run."
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_adapter_capability_225.py",
+      "revision": "891c9dd7d9d22c8caae023fd4ff5306d69951dfd",
+      "result": "PASS",
+      "detail": "132 passed, 42 subtests passed in 2.76s. Offline registry and adapter contract checks."
+    },
+    {
+      "command": "git diff --check",
+      "revision": "891c9dd7d9d22c8caae023fd4ff5306d69951dfd",
+      "result": "PASS"
+    }
+  ],
+  "live_read_only_validation": {
+    "performed_at_utc": "2026-12-23T17:27:55Z",
+    "boundaries": {
+      "method": "GET only",
+      "timeout_seconds_per_request": 10,
+      "redirects": "disabled",
+      "accounts_or_credentials": false,
+      "cookies_or_auth_headers": false,
+      "script_execution_or_browser_navigation": false,
+      "form_submission_or_click": false,
+      "anti_bot_or_access_control_bypass": false,
+      "response_byte_caps": true
+    },
+    "requests": [
+      {
+        "url": "https://api.ashbyhq.com/posting-api/job-board/openai",
+        "method": "GET",
+        "status": 200,
+        "content_type": "application/json; charset=utf-8",
+        "declared_content_length": 14661405,
+        "bytes_read": 131072,
+        "truncated": true,
+        "sha256_of_bounded_prefix": "9a02c35f75f1bb0629e296a22d7934cda29834bfffd19ec9b76c866a46928e93",
+        "purpose": "public job-board listing prefix used only to select one public posting URL"
+      },
+      {
+        "url_host": "jobs.ashbyhq.com",
+        "url_path": "/openai/8fb1615c-34bf-47c4-a1d1-b7b2f836bbd3",
+        "method": "GET",
+        "status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "declared_content_length": null,
+        "bytes_read": 69981,
+        "truncated": false,
+        "sha256_of_body": "f12fe8c64d41aa14aa397866ee8b88d59c72b888fca7a444e9ced88698ea15b6",
+        "purpose": "public posting page for read-only route and static-analysis contract check"
+      }
+    ],
+    "adapter_contract_result": {
+      "normalize_route": {
+        "accepted": true,
+        "normalized_host": "jobs.ashbyhq.com",
+        "normalized_path": "/openai/8fb1615c-34bf-47c4-a1d1-b7b2f836bbd3"
+      },
+      "analyze_form": {
+        "status": "REVIEW_REQUIRED",
+        "reason": "NO_FORM",
+        "fields": []
+      }
+    },
+    "interpretation": "The public Ashby posting URL matches the adapter's strict route shape, but the served HTML is a client-rendered shell with no static form controls. The adapter therefore fails closed to human review; no browser interaction, script execution, hidden API extraction, or submission was attempted to make it appear supported."
+  },
+  "not_run": [
+    "Playwright/Chromium-backed owned Ashby fixture tests (11 tests in tests/integration/test_ashby_owned_dry_run_225.py) were not run; browser-heavy tests require a slot grant.",
+    "Full tests/unit, PostgreSQL/Redis integration, Docker Compose, web build, and hosted CI were not run.",
+    "No live Ashby account, saved route, form fill, document upload, submission, or confirmation was attempted; external submission remains OFF."
+  ],
+  "limitations": [
+    "The adapter is review-first only: public autofill, public document upload, live form interaction, submission, and confirmation are unsupported (declared false).",
+    "Static analysis of live Ashby pages does not inspect client-rendered forms and returns REVIEW_REQUIRED/NO_FORM; bounded loaded-DOM metadata and validation paths exist only for controlled pages and are proven here with an in-process synthetic page facade.",
+    "mock_fixture_upload is limited to loopback fixture origins and inherited from GreenhouseApplicationAdapter; public Ashby pages are rejected before DOM inspection with GREENHOUSE_FIXTURE_ORIGIN_REQUIRED.",
+    "Live validation observed one public posting at the recorded time only; it does not establish ongoing provider availability or acceptance of any application.",
+    "Draft PR #1838 covers the shared #225 contract matrix and adds mock_fixture_field_fill/mock_fixture_confirmation capability pins; this slice intentionally did not edit those shared files or overlapping capability lines.",
+    "Canonical acceptance matrices were not edited; parent MJ-REQ-122 remains PARTIAL and issue #348 remains open for integration-owner review."
+  ],
+  "policy": {
+    "external_submission": "OFF",
+    "hosted_validation": "NOT_RUN_BY_USER_POLICY",
+    "secrets_or_settings_changed": false,
+    "pushed_or_pr_opened": false
+  },
+  "source_sha256": {
+    "services/applications/adapters/ashby.py": "230f4aaeac7c8c760b7570e1750cb68ebeb292ae59685ec1fca9de2d389b9eb0",
+    "tests/unit/test_ashby_application_adapter.py": "e62b622b976aee13e526fabb28a81f2a0b37dc76f5bdd35c4c998d1df1f1218f"
+  }
+}
