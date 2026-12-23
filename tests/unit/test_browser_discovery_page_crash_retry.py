@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from packages.domain.operation_errors import source_collection_error_category
+from services.discovery.pause import DiscoveryPaused
 from services.discovery.sources.browser import (
     BROWSER_PAGE_CRASH_CODE, MAX_DOCUMENT_BYTES, BrowserCollection,
 )
@@ -228,13 +229,15 @@ def _fixture_playwright(playwright):
 
 class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
     def run_search(self, page, *, fetch_error=None, context_close_error=None,
-                   browser_close_error=None):
+                   browser_close_error=None, check=None):
         context = _Context(page)
         context.fetch_error = fetch_error
         context.close_error = context_close_error
         browser = _Browser(context)
         browser.close_error = browser_close_error
-        source = BrowserCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
+        source = BrowserCollection(
+            "fixture", check=check or _Check(), trusted_origin=ORIGIN,
+        )
         with patch(
                 "services.discovery.sources.browser_runtime.bounded_playwright",
                 side_effect=lambda _budget: _fixture_playwright(_Playwright(browser))):
@@ -519,6 +522,33 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
 
         self.assertIsInstance(failure, OperationCancelled)
         self.assertEqual(source.status, "OPERATION_INTERRUPTED")
+
+    def test_saved_search_pause_is_control_failure_not_collection_failure(self):
+        source, context, browser, failure = self.run_search(
+            _Page(error=DiscoveryPaused("SAVED_SEARCH_PAUSED")),
+            context_close_error=RuntimeError("context cleanup failed"),
+            browser_close_error=RuntimeError("browser cleanup failed"),
+        )
+
+        self.assertIsInstance(failure, DiscoveryPaused)
+        self.assertNotIsInstance(failure, SourceError)
+        self.assertEqual(failure.code, "SAVED_SEARCH_PAUSED")
+        self.assertEqual(source.status, "SAVED_SEARCH_PAUSED")
+        self.assertEqual((context.close_count, browser.close_count), (1, 1))
+
+    def test_saved_search_pause_during_route_fetch_is_not_network_error(self):
+        source, context, browser, failure = self.run_search(
+            _Page(authorized_routes=True, content=_card()),
+            fetch_error=DiscoveryPaused("SAVED_SEARCH_PAUSED"),
+            context_close_error=RuntimeError("context cleanup failed"),
+            browser_close_error=RuntimeError("browser cleanup failed"),
+        )
+
+        self.assertIsInstance(failure, DiscoveryPaused)
+        self.assertNotIsInstance(failure, SourceError)
+        self.assertEqual(failure.code, "SAVED_SEARCH_PAUSED")
+        self.assertEqual(source.status, "SAVED_SEARCH_PAUSED")
+        self.assertEqual((context.close_count, browser.close_count), (1, 1))
 
     def test_retry_policy_does_not_broaden_to_runtime_content_or_denial_codes(self):
         for code in (
