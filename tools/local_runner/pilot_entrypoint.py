@@ -18,6 +18,7 @@ from typing import Callable
 
 from tools.local_runner import pilot_adapters as adapters
 from tools.local_runner import pilot_supervisor as supervisor
+from tools.local_runner import pilot_qualification as qualification
 from tools.local_runner import activation_receipts as core
 from tools.local_runner.activation_receipts import ReceiptRefused
 
@@ -312,6 +313,17 @@ def run_approved_window(documents: supervisor.Documents, run_id: int) -> dict:
         adapter_factory=lambda _auth, _journal: _make_adapters(_auth, _journal, verified))
 
 
+def run_readiness(documents: supervisor.Documents, run_id: int) -> dict:
+    """Read-only readiness observation. Consumes no approval and registers nothing."""
+    if not supervisor.process_is_elevated():
+        raise ReceiptRefused("elevated administrator process required")
+    root = WindowsAdminApprovalLoader.ROOT
+    tools, env = _verified_tools()
+    docker = adapters.Docker(executable=tools["docker"], env=env)
+    github = adapters.GitHub(auth_config=root / "gh-config", executable=tools["gh"], env=env)
+    return qualification.check_readiness(documents, run_id=run_id, docker=docker, github=github)
+
+
 def _load_installed_documents() -> supervisor.Documents:
     loader = WindowsAdminApprovalLoader()
     loader.check_directories()
@@ -322,7 +334,7 @@ def _load_installed_documents() -> supervisor.Documents:
         current = os.fstat(fd)
         if (before.st_dev, before.st_ino) != (current.st_dev, current.st_ino):
             raise ReceiptRefused("installed documents changed")
-            raw = _read_bounded(fd, 1024 * 1024)
+        raw = _read_bounded(fd, 1024 * 1024)
     finally:
         os.close(fd)
     if len(raw) > 1024 * 1024:
@@ -346,8 +358,15 @@ def _load_installed_documents() -> supervisor.Documents:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run one owner-approved B1 pilot window")
     parser.add_argument("--run-id", required=True, type=int)
+    parser.add_argument("--readiness-only", action="store_true",
+                        help="read-only readiness check; consumes no approval")
     args = parser.parse_args(argv)
-    result = run_approved_window(_load_installed_documents(), args.run_id)
+    documents = _load_installed_documents()
+    if args.readiness_only:
+        result = run_readiness(documents, args.run_id)
+        print(json.dumps(result, sort_keys=True, separators=(",", ":")))
+        return 0 if result.get("status") == qualification.STATUS else 1
+    result = run_approved_window(documents, args.run_id)
     print(json.dumps(result, sort_keys=True, separators=(",", ":")))
     return 0 if result.get("status") == "COMPLETED_UNPROVEN" else 1
 
