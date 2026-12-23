@@ -20,36 +20,42 @@ if ($Install) {
     return
 }
 
-# Runs with a job that has waited for a local runner longer than MaxWaitMinutes.
+# Pull request runs with a job that has waited for a local runner longer than MaxWaitMinutes.
+# Only pull requests are routed locally; merge groups are always hosted.
 function Get-StaleLocalRuns {
     $limit = [DateTimeOffset]::UtcNow.AddMinutes(-$MaxWaitMinutes)
     foreach ($status in 'queued', 'in_progress') {
-        $runs = @(gh api "repos/$Repo/actions/workflows/ci.yml/runs?status=$status&per_page=50" --jq '.workflow_runs[] | "\(.id) \(.event)"')
-        foreach ($run in $runs) {
-            $id, $event = $run -split ' '
+        $runs = @(gh api "repos/$Repo/actions/workflows/ci.yml/runs?event=pull_request&status=$status&per_page=50" --jq '.workflow_runs[].id')
+        foreach ($id in $runs) {
             $waiting = @(gh api "repos/$Repo/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | select(.status == "queued" and any(.labels[]; . == "mtl-local")) | .created_at | fromdate')
-            if ($waiting | Where-Object { [DateTimeOffset]::FromUnixTimeSeconds([long]$_) -lt $limit }) {
-                [pscustomobject]@{ Id = $id; Event = $event }
-            }
+            if ($waiting | Where-Object { [DateTimeOffset]::FromUnixTimeSeconds([long]$_) -lt $limit }) { $id }
         }
     }
 }
 
-# A queued job keeps its labels, but a re-run reads the variable again. Only pull request runs are
-# re-run: cancelling a merge group run fails its required check and drops it from the queue.
-function Restart-OnHosted($run) {
-    gh run cancel $run.Id --repo $Repo
-    foreach ($attempt in 1..30) {
-        if ((gh run view $run.Id --repo $Repo --json status --jq .status) -eq 'completed') { break }
-        Start-Sleep -Seconds 10
+# A queued job keeps its labels, but a re-run of the whole run reads the variable again.
+# Returns $true only when GitHub accepted the re-run.
+function Restart-OnHosted($id) {
+    $status = gh run view $id --repo $Repo --json status --jq .status
+    if ($LASTEXITCODE -ne 0) { return $false }
+    if ($status -ne 'completed') {
+        # force-cancel also stops the always() gate, so the run completes promptly.
+        gh api -X POST "repos/$Repo/actions/runs/$id/force-cancel" | Out-Null
+        if ($LASTEXITCODE -ne 0) { return $false }
+        foreach ($attempt in 1..30) {
+            Start-Sleep -Seconds 10
+            $status = gh run view $id --repo $Repo --json status --jq .status
+            if ($status -eq 'completed') { break }
+        }
+        if ($status -ne 'completed') { return $false }
     }
-    gh run rerun $run.Id --repo $Repo --failed
-    Write-Host "$(Get-Date -Format o) re-ran stuck run $($run.Id) on hosted"
+    gh run rerun $id --repo $Repo
+    return $LASTEXITCODE -eq 0
 }
 
 $misses = 0
 $holdUntil = [DateTimeOffset]::MinValue
-$stale = @()
+$retry = @{}   # run id -> failed attempts
 $nextBacklogCheck = [DateTimeOffset]::MinValue
 while ($true) {
     # One output line per online mtl-local runner, across every page.
@@ -58,8 +64,10 @@ while ($true) {
         $online = $names.Count
         if ([DateTimeOffset]::UtcNow -ge $nextBacklogCheck) {
             $nextBacklogCheck = [DateTimeOffset]::UtcNow.AddMinutes(3)
-            $stale = @(Get-StaleLocalRuns)
-            if ($stale) { $holdUntil = [DateTimeOffset]::UtcNow.AddMinutes($HoldMinutes) }
+            foreach ($id in @(Get-StaleLocalRuns)) {
+                $holdUntil = [DateTimeOffset]::UtcNow.AddMinutes($HoldMinutes)
+                if (-not $retry.ContainsKey($id)) { $retry[$id] = 0 }
+            }
         }
         # Ephemeral runners re-register between jobs: fall back only after two empty checks.
         $misses = if ($online -gt 0) { 0 } else { $misses + 1 }
@@ -73,8 +81,17 @@ while ($true) {
             }
             # Only after the variable reads hosted, so the re-run cannot pick local again.
             if ($current -eq $Hosted -and $wanted -eq $Hosted) {
-                $stale | Where-Object Event -eq 'pull_request' | ForEach-Object { Restart-OnHosted $_ }
-                $stale = @()
+                foreach ($id in @($retry.Keys)) {
+                    if ((Restart-OnHosted $id) -contains $true) {
+                        Write-Host "$(Get-Date -Format o) re-ran stuck run $id on hosted"
+                        $retry.Remove($id)
+                    }
+                    elseif (++$retry[$id] -ge 5) {
+                        Write-Warning "Run $id is still stuck after 5 attempts. Re-run it by hand: gh run rerun $id --repo $Repo"
+                        $retry.Remove($id)
+                    }
+                    else { Write-Warning "Could not re-run $id (attempt $($retry[$id])); will retry." }
+                }
             }
         }
     }
