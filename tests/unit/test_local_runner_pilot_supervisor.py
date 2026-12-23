@@ -56,6 +56,19 @@ class FakeClock:
         self.time += seconds
 
 
+class FakeApprovalLoader:
+    """Test-only model of the trusted loader contract; not a security proof."""
+    def __init__(self, receipt, approval):
+        self.receipt, self.approval = receipt, approval
+        self.consumed = False
+
+    def consume(self, **_scope):
+        if self.consumed:
+            raise Refused("replayed test approval")
+        self.consumed = True
+        return self.receipt, self.approval
+
+
 class FakeJournal:
     def __init__(self):
         self.events = []
@@ -239,6 +252,12 @@ class FakeDocker:
         assert network_id == self.w.ownership[role + "_network_id"]
         return self.w.call("create_container", create, role)
 
+    def find_container_candidates(self, *, name, labels):
+        def find():
+            return [ident for ident, actual in self.w.containers.items()
+                    if actual == name and self.w.labels[ident] == labels]
+        return self.w.call("find_container_candidates", find, name, labels)
+
     def start_listener(self, container_id, stdin):
         def start():
             self.w.jit_targets.append((self.w.role(container_id), stdin.reveal()))
@@ -323,6 +342,10 @@ class FakeGitHub:
             return ident, supervisor.Secret(JIT)
         return self.w.call("generate_jitconfig", generate, name)
 
+    def runners_named(self, name):
+        return self.w.call("runners_named", lambda: [row for row in self.w.runners.values()
+                                                      if row["name"] == name], name)
+
     def runner(self, runner_id):
         return self.w.call("runner", lambda: dict(self.w.runners[runner_id]), runner_id)
 
@@ -394,18 +417,27 @@ class Harness:
         }
         self.window_approval = fixtures.approve(self.window_approval_receipt)
         self.factory_calls = []
+        self.window_loader = FakeApprovalLoader(
+            json.dumps(self.window_approval_receipt).encode(), self.window_approval)
 
     def run(self):
         def factory(_auth_config, _journal_path):
             self.factory_calls.append(True)
             return (FakeDocker(self.world), FakeWriter(self.world), FakeGitHub(self.world),
                     self.journal, self.world.clock)
-        return entrypoint.run_approved_window(
-            documents=self.documents, approval_receipt=json.dumps(
-                self.window_approval_receipt).encode(), owner_approval=self.window_approval,
-            run_id=10, consumed_directory=self.consumed, auth_config=Path("unused"),
-            journal_path=Path("unused-journal"), adapter_factory=factory,
-            head_provider=lambda: fixtures.MAIN, clock=self.world.clock)
+        return self.run_entry(self.window_loader, factory=factory)
+
+    def run_entry(self, loader, *, factory=None):
+        old_loader = entrypoint._TRUSTED_APPROVAL_LOADER
+        entrypoint._TRUSTED_APPROVAL_LOADER = loader
+        try:
+            return entrypoint.run_approved_window(
+                documents=self.documents, run_id=10, consumed_directory=self.consumed,
+                auth_config=Path("unused"), journal_path=Path("unused-journal"),
+                adapter_factory=factory, head_provider=lambda: fixtures.MAIN,
+                clock=self.world.clock)
+        finally:
+            entrypoint._TRUSTED_APPROVAL_LOADER = old_loader
 
 
 @pytest.fixture
@@ -473,14 +505,10 @@ def test_full_sequence_completes_without_claiming_proof(harness):
 ])
 def test_invalid_window_approval_refuses_before_adapter_construction(harness, changes):
     receipt = {**harness.window_approval_receipt, **changes}
-    approval = fixtures.approve(receipt)
+    loader = FakeApprovalLoader(json.dumps(receipt).encode(), fixtures.approve(receipt))
     with pytest.raises(Refused):
-        entrypoint.run_approved_window(
-            documents=harness.documents, approval_receipt=json.dumps(receipt).encode(),
-            owner_approval=approval, run_id=10, consumed_directory=harness.consumed,
-            auth_config=Path("must-not-open"), journal_path=Path("must-not-open"),
-            adapter_factory=lambda *_: pytest.fail("adapter construction crossed approval gate"),
-            head_provider=lambda: fixtures.MAIN, clock=harness.world.clock)
+        harness.run_entry(loader, factory=lambda *_: pytest.fail(
+            "adapter construction crossed approval gate"))
     assert not harness.world.calls and not harness.factory_calls
 
 
@@ -492,28 +520,46 @@ def test_window_approval_schema_refuses_before_adapter_construction(harness, mut
     else:
         receipt["extra"] = "refuse"
     with pytest.raises(Refused):
-        entrypoint.run_approved_window(
-            documents=harness.documents, approval_receipt=json.dumps(receipt).encode(),
-            owner_approval=fixtures.approve(receipt), run_id=10,
-            consumed_directory=harness.consumed, auth_config=Path("unused"),
-            journal_path=Path("unused"),
-            adapter_factory=lambda *_: pytest.fail("adapter construction crossed gate"),
-            head_provider=lambda: fixtures.MAIN, clock=harness.world.clock)
+        harness.run_entry(FakeApprovalLoader(json.dumps(receipt).encode(),
+                                             fixtures.approve(receipt)),
+                          factory=lambda *_: pytest.fail("adapter construction crossed gate"))
     assert not harness.world.calls and not harness.factory_calls
 
 
 def test_missing_or_unapproved_window_receipt_refuses_before_adapter_construction(harness):
-    for raw, approval in ((b"", harness.window_approval),
-                          (json.dumps(harness.window_approval_receipt).encode(),
-                           core.Approval(supervisor.WINDOW_APPROVAL, "0" * 64))):
+    for loader in (None, FakeApprovalLoader(b"", harness.window_approval),
+                   FakeApprovalLoader(json.dumps(harness.window_approval_receipt).encode(),
+                                      core.Approval(supervisor.WINDOW_APPROVAL, "0" * 64))):
         with pytest.raises(Refused):
-            entrypoint.run_approved_window(
-                documents=harness.documents, approval_receipt=raw, owner_approval=approval,
-                run_id=10, consumed_directory=harness.consumed, auth_config=Path("unused"),
-                journal_path=Path("unused"),
-                adapter_factory=lambda *_: pytest.fail("adapter construction crossed gate"),
-                head_provider=lambda: fixtures.MAIN, clock=harness.world.clock)
+            harness.run_entry(loader, factory=lambda *_: pytest.fail(
+                "adapter construction crossed gate"))
     assert not harness.world.calls and not harness.factory_calls
+
+
+def test_direct_supervisor_run_refuses_without_one_shot_window_authorization(harness):
+    with pytest.raises(Refused, match="trusted owner approval"):
+        supervisor.run_window(
+            harness.documents, run_id=10, docker=FakeDocker(harness.world),
+            writer=FakeWriter(harness.world), github=FakeGitHub(harness.world),
+            journal=harness.journal, clock=harness.world.clock,
+            consumed_directory=harness.consumed)
+    assert not harness.world.calls
+
+
+def test_self_hashed_forged_approval_cannot_configure_trust_loader(harness):
+    forged = dict(harness.window_approval_receipt)
+    forged["owner"] = "agent-forge"
+    caller_built_approval = fixtures.approve(forged)
+    assert caller_built_approval.receipt_sha256 == core.receipt_digest(forged)
+    with pytest.raises(Refused, match="store is not configured"):
+        harness.run_entry(None, factory=lambda *_: pytest.fail("forged approval ran adapters"))
+    with pytest.raises(TypeError):
+        entrypoint.run_approved_window(
+            documents=harness.documents, approval_receipt=json.dumps(forged).encode(),
+            owner_approval=caller_built_approval, run_id=10,
+            consumed_directory=harness.consumed, auth_config=Path("unused"),
+            journal_path=Path("unused"))
+    assert not harness.world.calls
 
 
 def test_each_slot_gets_its_own_records_request_and_order(harness):
@@ -558,8 +604,9 @@ def test_failed_tests_complete_as_failure_not_pass(harness):
 def test_second_window_cannot_replay_the_release(harness):
     harness.run()
     before = len(harness.world.mutations())
-    with pytest.raises(Refused, match="already consumed"):
+    with pytest.raises(Refused, match="approval unavailable"):
         harness.run()
+    assert harness.window_loader.consumed is True
     assert len(harness.world.mutations()) == before
 
 
@@ -888,25 +935,46 @@ def test_already_removed_ephemeral_runner_is_accepted_on_readback(harness):
     assert harness.run()["status"] == "COMPLETED_UNPROVEN"
 
 
-@pytest.mark.parametrize(("method", "kind", "role"), [
-    ("create_container", "listener", "listener"), ("create_container", "executor", "executor"),
-    ("generate_jitconfig", "runner", None),
+@pytest.mark.parametrize(("method", "role"), [
+    ("create_container", "listener"), ("create_container", "executor"),
 ])
-def test_lost_mutation_response_is_residue_and_never_removed_by_name(
-        harness, method, kind, role):
+def test_lost_container_create_response_is_reconciled_by_exact_run_identity(
+        harness, method, role):
     def lost(default, argument):
         value = default()
-        if role in (None, argument):
+        if role == argument:
             raise TimeoutError
         return value
     harness.world.faults[method] = lost
     result = harness.run()
+    assert result["status"] == "COMPLETED_UNPROVEN", result["problems"]
+    assert sorted(harness.world.removed) == sorted([lid(0), lid(1), eid(0), eid(1)])
+    assert "find_container_candidates" in harness.world.calls
+
+
+def test_lost_jit_response_reconciles_runner_id_but_quarantines_without_secret(harness):
+    def lost(default, name):
+        default()
+        raise TimeoutError
+    harness.world.faults["generate_jitconfig"] = lost
+    result = harness.run()
     assert result["status"] == "QUARANTINED"
-    assert [(item["kind"], item["id"]) for item in result["residue"]] == [(kind, None)]
-    assert result["residue"][0]["name"].endswith("-exec") is (kind == "executor")
-    # The unknown resource is left for the operator.
-    left = harness.world.runners if kind == "runner" else harness.world.containers
-    assert len(left) == 1
+    assert "runners_named" in harness.world.calls
+    assert not harness.world.runners
+    assert harness.world.removed == [lid(0)]
+    assert not harness.world.started
+
+
+def test_unresolved_lost_container_response_quarantines_with_unknown_id(harness):
+    def lost(default, role):
+        default()
+        raise TimeoutError
+    harness.world.faults["create_container"] = lost
+    harness.world.faults["find_container_candidates"] = []
+    result = harness.run()
+    assert result["status"] == "QUARANTINED"
+    assert [(item["kind"], item["id"]) for item in result["residue"]] == [("listener", None)]
+    assert len(harness.world.containers) == 1
 
 
 def test_interrupt_cleans_up_then_propagates(harness):

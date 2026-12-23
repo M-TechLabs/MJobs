@@ -102,6 +102,26 @@ def test_docker_inspect_is_exact_id_and_parses_recorded_fixture():
         docker.inspect_container("short")
 
 
+def test_docker_create_reconciliation_filters_exact_name_and_labels():
+    ident = hashlib.sha256(b"reconciled-container").hexdigest()
+    labels = {"io.mjobs.b1-db-pilot": "a" * 32, "io.mjobs.b1-role": "listener"}
+    calls = []
+
+    def popen(argv, **kwargs):
+        calls.append(argv)
+        if argv[1] == "ps":
+            return FakeProcess((ident + "\n").encode())
+        row = {"Id": ident, "Name": "/b1-pilot-a-0", "Config": {"Labels": labels}}
+        return FakeProcess(json.dumps([row]).encode())
+
+    docker = adapters.Docker(popen=popen)
+    assert docker.find_container_candidates(name="b1-pilot-a-0", labels=labels) == [ident]
+    assert calls[0][:5] == ["docker", "ps", "-a", "-q", "--no-trunc"]
+    assert "name=^/b1-pilot-a-0$" in calls[0]
+    assert all(f"label={key}={value}" in calls[0] for key, value in labels.items())
+    assert calls[1] == ["docker", "inspect", "--type", "container", ident]
+
+
 def test_github_fixture_uses_fixed_host_and_redacts_mutation_result(tmp_path, monkeypatch):
     calls = []
     auth = tmp_path / "pinned-gh-auth"
@@ -132,6 +152,23 @@ def test_github_fixture_uses_fixed_host_and_redacts_mutation_result(tmp_path, mo
                               "PATH": os.environ["PATH"], "SYSTEMROOT": os.environ["SYSTEMROOT"],
                               "WINDIR": os.environ["WINDIR"]}
     assert "never-inherit-this-fixture" not in repr(kwargs["env"])
+
+
+def test_github_runner_reconciliation_reads_only_the_exact_name(tmp_path):
+    auth = tmp_path / "gh"
+    auth.mkdir()
+    row = {"id": 41, "name": "pilot-run-0", "runner_group_id": 1,
+           "labels": [{"name": "self-hosted"}]}
+    calls = []
+
+    def popen(argv, **kwargs):
+        calls.append(argv)
+        return FakeProcess(json.dumps({"total_count": 1, "runners": [row]}).encode())
+
+    client = adapters.GitHub(auth_config=auth, popen=popen)
+    assert client.runners_named("pilot-run-0") == [row]
+    assert calls == [["gh", "api", "--hostname", "github.com", "--method", "GET",
+                      "repos/M-TechLabs/MJobs/actions/runners?per_page=100&page=1"]]
 
 
 def test_root_writer_sends_content_only_on_stdin_and_requires_exact_record_path():

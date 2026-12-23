@@ -464,6 +464,31 @@ class Docker(_DockerCli):
         _refuse(not _ID.fullmatch(ident), "Docker create returned malformed ID")
         return ident
 
+    def find_container_candidates(self, *, name, labels):
+        _refuse(not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name)
+                or not isinstance(labels, dict), "container reconciliation query refused")
+        args = ["ps", "-a", "-q", "--no-trunc", "--filter", "name=^/" + name + "$" ]
+        for key, value in sorted(labels.items()):
+            _refuse(not isinstance(key, str) or not isinstance(value, str)
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", key)
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", value),
+                    "container reconciliation labels refused")
+            args += ["--filter", f"label={key}={value}"]
+        try:
+            rows = self.call("create reconciliation", args).stdout.decode("ascii").split()
+        except UnicodeDecodeError:
+            raise ReceiptRefused("Docker reconciliation malformed") from None
+        _refuse(any(not _ID.fullmatch(item) for item in rows) or len(set(rows)) != len(rows),
+                "Docker reconciliation malformed")
+        exact = []
+        for ident in rows:
+            row = self._container(ident)
+            if (row.get("Name") == "/" + name
+                    and all((row.get("Config", {}).get("Labels") or {}).get(key) == value
+                            for key, value in labels.items())):
+                exact.append(ident)
+        return exact
+
     def _start(self, ident, payload):
         _refuse(not _ID.fullmatch(ident), "exact container ID required")
         try:
@@ -756,6 +781,19 @@ class GitHub:
         _refuse(type(runner_id) is not int or runner_id <= 0, "runner ID refused")
         return _object(self._call("runner read", f"{API}/actions/runners/{runner_id}"),
                        "GitHub runner")
+
+    def runners_named(self, name):
+        _refuse(not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name),
+                "runner reconciliation query refused")
+        rows = self._runners()
+        exact = []
+        for row in rows:
+            _object(row, "GitHub runner row")
+            if row.get("name") == name:
+                _refuse(type(row.get("id")) is not int or row["id"] <= 0,
+                        "GitHub runner reconciliation malformed")
+                exact.append(row)
+        return exact
 
     def jobs(self, run_id, run_attempt):
         _refuse(type(run_id) is not int or run_id <= 0 or type(run_attempt) is not int or run_attempt <= 0,

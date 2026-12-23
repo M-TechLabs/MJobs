@@ -125,6 +125,9 @@ class Docker(Protocol):
                          labels: dict) -> str:
         """Create only, with the role's fixed command, limits and these labels."""
         ...
+    def find_container_candidates(self, *, name: str, labels: dict) -> list[str]:
+        """List exact-name/label candidates after an ambiguous create result."""
+        ...
     def start_listener(self, container_id: str, stdin: Secret) -> None:
         """Start, write stdin once and close it."""
         ...
@@ -158,6 +161,9 @@ class GitHub(Protocol):
     def file_at(self, path: str, ref: str) -> bytes: ...
     def generate_jitconfig(self, *, name: str, runner_group_id: int,
                            labels: list[str]) -> tuple[int, Secret]: ...
+    def runners_named(self, name: str) -> list[dict]:
+        """Read runner rows with this exact name after an ambiguous JIT result."""
+        ...
     def runner(self, runner_id: int) -> dict: ...
     def jobs(self, run_id: int, run_attempt: int) -> list[dict]: ...
     def artifacts(self, run_id: int, name: str) -> dict:
@@ -185,6 +191,27 @@ class Journal(Protocol):
 class Clock(Protocol):
     def now(self) -> float: ...
     def sleep(self, seconds: float) -> None: ...
+
+
+class WindowApprovalLoader(Protocol):
+    """Trusted external boundary for owner verification and atomic replay burn.
+
+    A real implementation must verify an admin-owned store ACL or an owner
+    signature, then persist single-use consumption before returning.
+    """
+    def consume(self, *, current_head: str, run_id: int, documents_sha256: str,
+                now: float) -> tuple[bytes, core.Approval]: ...
+
+
+_WINDOW_AUTH_SEAL = object()
+
+
+class _WindowAuthorization:
+    __slots__ = ("run_id", "_used", "_seal")
+
+    def __init__(self, seal, run_id):
+        core._refuse(seal is not _WINDOW_AUTH_SEAL, "trusted owner approval required")
+        self.run_id, self._used, self._seal = run_id, False, seal
 
 
 @dataclass(frozen=True)
@@ -489,8 +516,14 @@ def admission_record(lease: dict, registration: dict, attribution: dict,
 
 def run_window(documents: Documents, *, run_id: int, docker: Docker, writer: RootWriter,
                github: GitHub, journal: Journal, clock: Clock,
-               consumed_directory: Path) -> dict:
+               consumed_directory: Path,
+               window_authorization: _WindowAuthorization | None = None) -> dict:
     """Run one window. Refusals before the nonce burn raise and mutate nothing."""
+    core._refuse(not isinstance(window_authorization, _WindowAuthorization)
+                 or window_authorization._seal is not _WINDOW_AUTH_SEAL
+                 or window_authorization.run_id != run_id or window_authorization._used,
+                 "trusted owner approval required or already consumed")
+    window_authorization._used = True
     config, binding = _verify_config(documents)
     ownership = core.load_receipt(documents.ownership)
     release = core.load_receipt(documents.release)
@@ -573,9 +606,25 @@ class _Window:
         self.in_time()
         self.note("create-intent", slot=number, role=role, name=name)
         slot.pending.add(role)
-        container_id = self.docker.create_container(
-            role=role, name=name, image_id=self.lease["runner_image_id"], network_id=network,
-            labels=container_labels(self.lease["generation"], role, number))
+        labels = container_labels(self.lease["generation"], role, number)
+        try:
+            container_id = self.docker.create_container(
+                role=role, name=name, image_id=self.lease["runner_image_id"], network_id=network,
+                labels=labels)
+        except Exception:
+            # Docker can create the resource and lose only the response. Recover
+            # solely from one exact run-scoped name+label match, then inspect it.
+            candidates = self.docker.find_container_candidates(name=name, labels=labels)
+            core._refuse(not isinstance(candidates, list) or len(candidates) != 1,
+                         "container create outcome unresolved")
+            container_id = candidates[0]
+            observed = _verify_container(
+                self.docker.inspect_container(container_id), role=role,
+                container_id=container_id, image_id=self.lease["runner_image_id"],
+                network_id=network, name=name, labels=labels)
+            if role == "executor":
+                slot.observed_executor = observed
+            self.note("create-reconciled", slot=number, role=role, container_id=container_id)
         known = [ident for item in self.slots for ident in item.containers.values()]
         core._refuse(not gates._final(container_id, 64) or container_id in known
                      or container_id == self.ownership["proxy_container_id"],
@@ -604,9 +653,32 @@ class _Window:
         self.in_time()
         self.note("register-intent", slot=number, name=name)
         slot.pending.add("runner")
-        runner_id, slot_secret = self.github.generate_jitconfig(
-            name=name, runner_group_id=self.lease["runner_group_id"],
-            labels=list(slot.spec["labels"]))
+        try:
+            runner_id, slot_secret = self.github.generate_jitconfig(
+                name=name, runner_group_id=self.lease["runner_group_id"],
+                labels=list(slot.spec["labels"]))
+        except Exception:
+            # A runner row proves cleanup identity, never access to the lost JIT
+            # secret. Delete the exact match during teardown and quarantine.
+            candidates = self.github.runners_named(name)
+            exact = []
+            for row in candidates if isinstance(candidates, list) else ():
+                if (isinstance(row, dict) and gates._positive(row.get("id"))
+                        and row.get("name") == name
+                        and type(row.get("runner_group_id")) is int
+                        and row["runner_group_id"] == self.lease["runner_group_id"]):
+                    labels = row.get("labels")
+                    if isinstance(labels, list) and all(isinstance(item, dict) for item in labels):
+                        try:
+                            gates.exact_labels([item.get("name") for item in labels], number)
+                        except ReceiptRefused:
+                            continue
+                        exact.append(row["id"])
+            if len(exact) == 1:
+                slot.runner_id = exact[0]
+                slot.pending.discard("runner")
+                self.note("registration-reconciled", slot=number, runner_id=str(exact[0]))
+            raise ReceiptRefused("JIT registration outcome unresolved; quarantine") from None
         core._refuse(not gates._positive(runner_id), "exact runner ID required")
         slot.runner_id = runner_id
         slot.pending.discard("runner")
