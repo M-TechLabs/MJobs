@@ -31,7 +31,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[3]
 JIT_DIR = Path(__file__).resolve().parent
-DEFAULT_TAG = 'mjobs-jit-runner:offline-ef1b9e234-20261223'
+DEFAULT_TAG = 'mjobs-jit-runner:20261221-e39331a'
 DEFAULT_EVIDENCE_DIR = (
     ROOT / 'docs' / 'evidence' / '2026-12-21-jit-runner-image-qualification'
 )
