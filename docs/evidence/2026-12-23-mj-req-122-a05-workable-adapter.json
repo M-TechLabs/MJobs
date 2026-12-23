@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-122.A05-WORKABLE-ADAPTER-20261223",
+  "requirement_id": "MJ-REQ-122.A05",
+  "parent_requirement_id": "MJ-REQ-122",
+  "github_issue": 350,
+  "issue_title": "[MJ-REQ-122.A05] Application adapter: Workable",
+  "recorded_at_utc": "2026-12-23T17:37:00Z",
+  "status": "PARTIAL",
+  "candidate_verdict": "ISSUE_ACCEPTANCE_LIST_DEMONSTRATED_ON_LOCAL_REVIEW_ONLY_BOUNDARY_PENDING_INDEPENDENT_REVIEW",
+  "scope": "Workable is independently traceable as a review-first application adapter: strict public route normalization on apply.workable.com, value-free rendered-DOM form metadata inspection through the shared analyzer, embedded-challenge refusal, and human-review gating for unknown, sensitive, ambiguous, hidden, non-interactive, or challenge-marked controls. Document upload, live form interaction, mock fixture upload, and submission remain unsupported and are declared false. Owned-fixture Workable fill/upload/confirmation work belongs to separate draft PR #1838 (#225) and was deliberately not duplicated or overlapped.",
+  "repository": "M-TechLabs/MJobs",
+  "source": {
+    "branch": "MulattoTech/dsh-350",
+    "base_commit": "6707640b9f3bd697f1d70e98e7d23c38db559364",
+    "tested_commit": "8bb7ccaaa6685b422e35b6dae141cd4c85a2d9f8",
+    "evidence_only_on_top": true,
+    "changed_files": [
+      "tests/fixtures/workable_application_form.html",
+      "tests/unit/test_workable_adapter_contract_350.py",
+      "docs/evidence/2026-12-23-mj-req-122-a05-workable-adapter.json"
+    ],
+    "adapter_source_unchanged_at_tested_commit": "services/applications/adapters/workable.py",
+    "source_sha256": {
+      "services/applications/adapters/workable.py": "F7FCEF7FD40225EB9D37A7B1FE41AF7F50E4C7F053224C1F9970484B600E45DB",
+      "tests/fixtures/workable_application_form.html": "71A2FA7CB5FD373562C1728394FB0ADC349170C12BCA6BB6099AFFAF059F5E0C",
+      "tests/unit/test_workable_adapter_contract_350.py": "894012C6946BE320FFB266C84F06EB96C68826B8FEC2961EC29627C6B13DC344"
+    }
+  },
+  "declared_capabilities": {
+    "route_normalization": true,
+    "form_metadata_extraction": true,
+    "human_review_for_uncertainty": true,
+    "mock_fixture_upload": false,
+    "document_upload": false,
+    "live_form_interaction": false,
+    "submission": false
+  },
+  "acceptance": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior.",
+      "result": "PASS",
+      "evidence": [
+        "WorkableApplicationAdapter.capabilities() returns strict booleans and declares document_upload, live_form_interaction, and submission false.",
+        "tests/unit/test_workable_adapter_contract_350.py::test_capabilities_declare_exact_review_only_boundary checks declared flags against implemented methods plus absent live action surfaces (fill, click, goto, press_key, set_input_files, submit, submit_application, confirm).",
+        "tests/unit/test_workable_adapter_contract_350.py::test_registry_wires_workable_detection_but_not_application_support checks provider_registry capabilities parity and detection application_supported false."
+      ]
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests.",
+      "result": "PASS",
+      "evidence": [
+        "tests/fixtures/workable_application_form.html is a synthetic deterministic fixture with decoy values, contact controls, file input, custom question, sensitive select, and submit button.",
+        "tests/unit/test_workable_adapter_contract_350.py adds 8 offline tests (12 subtests) covering route normalization, detection/registry wiring, static fixture analysis, value-free rendered-DOM analysis, known-contact-only no-review case, challenge refusal, and control metadata identity drift.",
+        "Existing focused coverage tests/unit/test_workable_application_adapter.py, tests/unit/test_workable_detection_contract_322.py, and tests/integration/test_workable_adapter_350.py passed alongside the new tests."
+      ]
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe.",
+      "result": "PASS_BOUNDED_HOST_REACHABILITY_ONLY",
+      "evidence": [
+        "2026-12-23T17:35:03Z single unauthenticated HEAD https://apply.workable.com/ -> HTTP 200 OK, Content-Type text/html; charset=utf-8, server cloudflare, no redirect.",
+        "2026-12-23T17:35:03Z single unauthenticated GET https://apply.workable.com/robots.txt (discarded body) -> HTTP 200 OK, Content-Type text/plain; charset=utf-8, server cloudflare, no redirect.",
+        "Requests used no credentials, cookies, accounts, custom bypass, retries, or anti-bot circumvention."
+      ]
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence.",
+      "result": "PASS",
+      "evidence": [
+        "This evidence record binds the tested commit, source hashes, executed commands, live read-only outcome, limitations, and remaining NOT_RUN checks.",
+        "No canonical acceptance matrix, planning index, progress dashboard, or issue state was modified in this local slice."
+      ]
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
+      "result": "PASS",
+      "evidence": [
+        "No production code was changed; the existing adapter's challenge selector and fail-closed CHALLENGE_PROTECTED_FORM path are pinned by tests/unit/test_workable_adapter_contract_350.py::test_challenge_protected_fixture_fails_closed_without_value_or_actions.",
+        "No CAPTCHA, Cloudflare/Turnstile, MFA, account, secret, or access-control bypass was added or used."
+      ]
+    }
+  ],
+  "bounded_live_read_only_validation": {
+    "executed_at_utc": "2026-12-23T17:35:03Z",
+    "requests": [
+      {
+        "method": "HEAD",
+        "url": "https://apply.workable.com/",
+        "status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "server": "cloudflare",
+        "redirects_followed": 0
+      },
+      {
+        "method": "GET",
+        "url": "https://apply.workable.com/robots.txt",
+        "status": 200,
+        "content_type": "text/plain; charset=utf-8",
+        "server": "cloudflare",
+        "redirects_followed": 0,
+        "body_stored": false
+      }
+    ],
+    "not_run": [
+      "Live public application form inspection through a browser or HTTP fetch was not attempted; the adapter is review-only and no verified public tenant/posting URL was supplied.",
+      "Live form fill, upload, submission, or confirmation was not attempted; those capabilities are unsupported and external submission must remain OFF."
+    ]
+  },
+  "checks": [
+    {
+      "command": "python -m pytest -q tests/unit/test_workable_application_adapter.py tests/unit/test_workable_detection_contract_322.py tests/unit/test_workable_adapter_contract_350.py tests/integration/test_workable_adapter_350.py",
+      "result": "PASS",
+      "summary": "29 passed, 43 subtests passed in 4.67s"
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_adapter_operation_control.py",
+      "result": "PASS",
+      "summary": "277 passed, 42 subtests passed in 2.70s"
+    },
+    {
+      "command": "python -m tools.verification.catalogue",
+      "result": "PASS",
+      "summary": "Catalogue validation: PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress validate",
+      "result": "PASS",
+      "summary": "Progress journal validation: PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress_dashboard --check",
+      "result": "PASS",
+      "summary": "Progress dashboard: CURRENT"
+    },
+    {
+      "command": "python -m tools.ci.check_repository",
+      "result": "PASS",
+      "summary": "Public repository policy: PASS (0 errors)"
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS",
+      "summary": "no whitespace errors"
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit 8bb7ccaaa6685b422e35b6dae141cd4c85a2d9f8",
+      "result": "PASS",
+      "summary": "PASS: provenance complete for 2 source files"
+    }
+  ],
+  "limits": [
+    "Route normalization accepts only https://apply.workable.com/<tenant>/j/<requisition> (optional trailing slash / tracking query stripped); shared jobs.workable.com board URLs, custom career domains, non-HTTPS schemes, ports, userinfo, fragments, encoded separators, and extra path segments are rejected.",
+    "The tested adapter is review-first only: no fill, upload, validation, submission, or confirmation methods exist in this scope; capabilities document_upload, live_form_interaction, submission, and mock_fixture_upload are false.",
+    "Static HTML analysis deterministically returns REVIEW_REQUIRED with DOM_INSPECTION_REQUIRED because rendered control visibility, editability, interactivity, and challenge widgets require a rendered DOM; analyze_page provides the value-free metadata path.",
+    "Challenge markers and unknown, custom, sensitive, ambiguous, hidden, or non-interactive controls require human review; no anti-bot or access-control circumvention exists.",
+    "Bounded live read-only validation covers public host reachability and TLS response only; it does not validate a real Workable tenant posting, candidate form, document upload, submission, or confirmation.",
+    "Owned fixture Workable fill/upload/confirmation work is tracked separately in draft PR #1838 (#225) and intentionally not duplicated here; this slice keeps PR #1838's touched files unchanged.",
+    "Independent non-author review, hosted CI, full tests/unit, browser tests, PostgreSQL/Redis integration, web build, and publication remain NOT_RUN; the commit is local only and no push or PR was created."
+  ],
+  "controls": [
+    "All new tests use synthetic fixture markup and in-process synthetic page/locator objects only.",
+    "No network, browser process, credentials, accounts, secrets, settings changes, external form interaction, or submission occurred during test execution.",
+    "Offline tests assert decoy private fixture values never appear in analysis output and no value key exists on extracted fields."
+  ]
+}
