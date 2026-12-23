@@ -157,6 +157,8 @@ def _fields(report: Mapping) -> list[dict] | None:
             options_by = item["options_by"]
             if (not isinstance(options_by, Mapping)
                     or set(options_by) != {"question_id", "choices"}
+                    or not isinstance(options_by.get("question_id"), str)
+                    or not _IDENTIFIER.fullmatch(options_by["question_id"])
                     or options_by.get("question_id") != dependent_on
                     or not isinstance(options_by.get("choices"), Mapping)
                     or not 1 <= len(options_by["choices"]) <= _MAX_CHOICES):

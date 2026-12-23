@@ -250,6 +250,24 @@ class DynamicApplicationFieldsApiTests(unittest.TestCase):
                 self.assertEqual(response.json()["status"], "REVIEW_REQUIRED")
                 self.assertEqual(response.json()["fields"], [])
 
+    def test_options_by_null_question_id_without_dependency_fails_closed(self):
+        self._persist_fields(mappings=[{
+            "question_id": "region", "kind": "select", "label": "State",
+            "required": False, "visible": True, "dependent_on": None,
+            "choices": [], "repeatable": False,
+            "options_by": {"question_id": None, "choices": {
+                "United States": ["Oklahoma", "Texas"],
+            }},
+            "type_explicit": True, "sensitivity": "STANDARD", "ambiguous": False,
+            "supported": True, "manual_review_required": False,
+        }])
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "REVIEW_REQUIRED")
+        self.assertEqual(response.json()["fields"], [])
+
     def test_cyclic_field_dependencies_fail_closed(self):
         self._persist_fields(mappings=[
             {
