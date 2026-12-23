@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from tools.ci import changed_scope, sibling_gates
-from tools.ci.check_repository import ROUTED_RUNS_ON, ROUTED_WORKFLOWS
+from tools.ci.check_repository import LARGE_JOBS, LARGE_RUNS_ON, ROUTED_RUNS_ON, ROUTED_WORKFLOWS
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -294,10 +294,13 @@ def _routed_jobs():
 @pytest.mark.parametrize('event', ['pull_request', 'merge_group', 'push', 'schedule'])
 def test_configured_variable_selects_local_runners(event):
     jobs = _routed_jobs()
-    assert {name for name, _, _ in jobs} == ROUTED_WORKFLOWS
+    assert {name for name, _, _ in jobs} == ROUTED_WORKFLOWS | {name for name, _ in LARGE_JOBS}
+    assert LARGE_JOBS <= {(name, job_id) for name, job_id, _ in jobs}
     for name, job_id, job in jobs:
-        assert job['runs-on'] == ROUTED_RUNS_ON, (name, job_id)
-        assert _runner_labels(job['runs-on'], event=event, variable='mtl-local') == LOCAL_LABELS
+        large = (name, job_id) in LARGE_JOBS
+        assert job['runs-on'] == (LARGE_RUNS_ON if large else ROUTED_RUNS_ON), (name, job_id)
+        expected = LOCAL_LABELS - {'mtl-local'} | {'mtl-local-large'} if large else LOCAL_LABELS
+        assert _runner_labels(job['runs-on'], event=event, variable='mtl-local') == expected
 
 
 @pytest.mark.parametrize('variable', [
@@ -319,10 +322,8 @@ def test_integration_shards_stay_hosted_when_local_is_configured(event):
         assert _runner_labels(jobs[job_id]['runs-on'], event=event, variable='mtl-local') == LOCAL_LABELS
 
 
-@pytest.mark.parametrize('workflow, job_id', [
-    ('connected-acceptance.yml', 'full-stack'), ('codespaces.yml', 'devcontainer-smoke')])
-def test_nested_docker_web_test_jobs_stay_hosted(workflow, job_id):
-    job = dict(_workflows())[workflow]['jobs'][job_id]
+def test_compose_end_to_end_stays_hosted():
+    job = dict(_workflows())['connected-acceptance.yml']['jobs']['full-stack']
     assert _runner_labels(job['runs-on'], event='merge_group', variable='mtl-local') == {'ubuntu-24.04'}
 
 

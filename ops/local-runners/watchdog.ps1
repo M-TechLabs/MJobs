@@ -22,9 +22,10 @@ if ($Install) {
 $misses = 0
 while ($true) {
     # One output line per online mtl-local runner, across every page.
-    $names = @(gh api --paginate 'orgs/M-TechLabs/actions/runners?per_page=100' --jq '.runners[] | select(.status == "online" and any(.labels[]; .name == "mtl-local")) | .name')
+    # Both sizes must be online, or jobs for the missing size would queue.
+    $labels = @(gh api --paginate 'orgs/M-TechLabs/actions/runners?per_page=100' --jq '.runners[] | select(.status == "online") | .labels[].name')
     if ($LASTEXITCODE -eq 0) {
-        $online = $names.Count
+        $online = [Math]::Min(@($labels -eq 'mtl-local').Count, @($labels -eq 'mtl-local-large').Count)
         # Ephemeral runners re-register between jobs: fall back only after two empty checks.
         $misses = if ($online -gt 0) { 0 } else { $misses + 1 }
         $wanted = if ($misses -eq 0) { $Local } elseif ($misses -ge 2 -or $Once) { $Hosted } else { $null }

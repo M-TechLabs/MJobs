@@ -11,10 +11,17 @@ Only the value `mtl-local` selects the local runners; unset or any other value m
 `ops/local-runners/watchdog.ps1` sets `mtl-local` while at least one `mtl-local` runner is online,
 and `hosted` otherwise.
 
-Stays hosted: the integration shards (owner decision 2026-12-23; they are slow on this host), the Compose end-to-end and Codespaces jobs (web tests time out
+Stays hosted: the integration shards (owner decision 2026-12-23; they are slow on this host), the Compose end-to-end job (web tests time out
 inside nested Docker here), `CI / required` (it waits for sibling checks and would hold a local runner while they
 queue), Windows jobs (`fleet-control.yml`), release, Pages, deployment candidate, DeepSeek review,
 verification comment and PR triage workflows.
+
+## Runner sizes
+
+The web CI job and the Codespaces smoke job use `mtl-local-large` (4 vCPU, 8 GB, one runner).
+Other routed jobs use `mtl-local` (1.2 vCPU, 4 GB, two runners, no Docker). Only the large runner has
+a docker-in-docker sidecar, with the same limits. A job that needs Docker or service containers must
+use the large label or stay hosted. The Zoomies pool cache is off.
 
 ## Limits
 

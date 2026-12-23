@@ -29,6 +29,8 @@ PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
 ROUTED_RUNS_ON = (
     "${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && "
     """fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}""")
+LARGE_RUNS_ON = ROUTED_RUNS_ON.replace('"mtl-local"]', '"mtl-local-large"]')
+LARGE_JOBS = frozenset({('ci.yml', 'web'), ('codespaces.yml', 'devcontainer-smoke')})
 ROUTED_WORKFLOWS = frozenset({
     'ai-task-settings-acceptance.yml', 'browser-regression.yml', 'ci.yml',
     'connected-acceptance.yml', 'dependency-review.yml', 'integration.yml',
@@ -123,7 +125,8 @@ def check_workflows(root: Path) -> list[str]:
             errors.append(f'{path.name}: default token permissions must be contents: read')
         for name, job in doc.get('jobs', {}).items():
             runner = job.get('runs-on')
-            routed = runner == ROUTED_RUNS_ON and path.name in ROUTED_WORKFLOWS
+            routed = (runner == ROUTED_RUNS_ON and path.name in ROUTED_WORKFLOWS
+                      or runner == LARGE_RUNS_ON and (path.name, name) in LARGE_JOBS)
             if not exact_local_runner and not routed and (
                     not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
