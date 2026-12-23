@@ -1627,8 +1627,10 @@ class Store:
             row = connection.execute(select(m.applications).where(m.applications.c.id == application_id).with_for_update()).mappings().one()
             if row["state"] not in expected:
                 raise ValueError(f"Unsafe application transition from {row['state']}")
-            # Replaying the exact last state/step is idempotent; a new step
-            # within FILLING still extends the durable trace.
+            # Replaying the exact last state/step is idempotent only where the
+            # explicit graph records that self-edge (or the documented
+            # CONFIRMED retry); a new step within FILLING still extends the
+            # durable trace.
             same_receipt = confirmation is None or confirmation == row["confirmation"]
             same_step = not step or bool(row["trace"] and row["trace"][-1] == step)
             exact_replay = row["state"] == state and same_receipt and same_step
@@ -1647,14 +1649,21 @@ class Store:
                         or not isinstance(confirmation.get("receipt"), str)
                         or not confirmation["receipt"].strip()):
                     raise ValueError(f"{row['state']} requires receipt-bearing confirmation")
+            elif confirmation is not None:
+                # MJ-REQ-137: a verified receipt may only promote a row that
+                # already entered submission; never attach it to another edge.
+                raise ValueError(
+                    f"Unsafe application transition from {row['state']}: "
+                    "confirmation is only valid for CONFIRMED")
+            from services.applications.state_machine import assert_transition_allowed
             if exact_replay:
+                assert_transition_allowed(row["state"], state)
                 return
             # MJ-REQ-137: the guards above preserve long-standing precondition
             # messages; this explicit table closes every remaining illegal edge
             # (terminal reopen, phase skip, backward move) fail-closed. Import
             # lazily to keep persistence free of a module-level services edge,
             # matching the existing _audit/service import precedent.
-            from services.applications.state_machine import assert_transition_allowed
             assert_transition_allowed(row["state"], state)
             trace = [*row["trace"], *([step] if step else [])]
             values = {"state": state, "trace": trace}
