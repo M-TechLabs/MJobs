@@ -20,7 +20,7 @@ jobs:
   changes:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))
     name: Scope / heavy jobs needed
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.scope.outputs.heavy }}
@@ -37,7 +37,7 @@ jobs:
     name: Disposable Compose / mock end-to-end (run)
     needs: changes
     if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 60
     env:
       MJOBS_OPERATION_MODE: FIXTURE
@@ -145,7 +145,7 @@ jobs:
     name: Disposable Compose / mock end-to-end
     needs: [changes, full-stack]
     if: always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 2
     env:
       HEAVY: ${{ github.event_name == 'merge_group' && 'true' || needs.changes.outputs.heavy }}

@@ -1,0 +1,151 @@
+/* Local interview feedback panel and longitudinal history (MJ-REF-059 / #470). */
+.interview-feedback-panel,
+.interview-feedback-history {
+  margin-top: 14px;
+  padding: 14px;
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface-raised);
+  overflow-wrap: anywhere;
+}
+
+.interview-feedback-panel h6,
+.interview-feedback-history h5 {
+  margin: 0 0 6px;
+  font-size: var(--type-sm);
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.interview-feedback-note {
+  margin: 0 0 10px;
+  font-size: var(--type-xs);
+  line-height: 1.5;
+  color: var(--color-muted);
+}
+
+.interview-feedback-panel label {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: var(--type-xs);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.interview-feedback-panel textarea,
+.interview-feedback-panel select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: 8px 10px;
+  font-weight: 400;
+}
+
+.interview-feedback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.interview-feedback-results {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
+.interview-feedback-meta {
+  margin: 4px 0;
+  font-size: var(--type-xs);
+  line-height: 1.5;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.interview-feedback-observations,
+.interview-feedback-history-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.interview-feedback-observations li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--type-xs);
+  line-height: 1.5;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.interview-feedback-observations li:last-child {
+  border-bottom: 0;
+}
+
+.interview-feedback-history-item {
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+
+.interview-feedback-history-item + .interview-feedback-history-item {
+  margin-top: 8px;
+}
+
+.interview-feedback-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: var(--type-xs);
+  color: var(--color-text);
+}
+
+.interview-feedback-history-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 6px;
+}
+
+.interview-feedback-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-row);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-raised);
+  font-size: var(--type-xs);
+  font-weight: 600;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.interview-feedback-pill.is-available {
+  background: var(--color-success-bg);
+  border-color: var(--color-success-border);
+  color: var(--color-success);
+}
+
+.interview-feedback-pill.is-unavailable {
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning-border);
+  color: var(--color-warning);
+}
+
+.interview-feedback-pill.is-observed {
+  background: var(--color-info-bg);
+  border-color: var(--color-border);
+  color: var(--color-link);
+}

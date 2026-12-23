@@ -11,7 +11,7 @@ concurrency:
 jobs:
   browser:
     name: Browser shard ${{ matrix.shard }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -62,7 +62,7 @@ jobs:
   reconcile:
     name: Browser / exact inventory
     needs: browser
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

@@ -1,5 +1,6 @@
 """A changed monitored route requires review without blocking sibling imports."""
 import copy
+import json
 import os
 import tempfile
 import unittest
@@ -170,6 +171,163 @@ class MonitoredSourceChangeIsolationTests(unittest.TestCase):
         self.assertEqual(self._monitor(self.store, self.primary_source["id"])["status"],
                          "REDISCOVERY_REQUIRED")
         self.assertEqual(self._monitor(self.store, self.sibling_source["id"])["status"], "HEALTHY")
+
+    def test_new_authoritative_ats_tenant_queues_rediscovery_without_retargeting_source(self):
+        source = self.primary_source
+        scheduled = schedule_company_sources(self.store)["scheduled"]
+        operation_id = next(row["operation_id"] for row in scheduled if row["source_id"] == source["id"])
+        requests = []
+
+        def changed_tenant_fetch(url, _deadline):
+            requests.append(url)
+            request = httpx.Request("GET", url)
+            if request.url.path == "/robots.txt":
+                body = "User-agent: *\nAllow: /"
+            elif request.url.path == "/careers":
+                body = '<a href="https://boards.greenhouse.io/new-board">Jobs</a>'
+            else:
+                self.fail(f"unexpected request after ATS identity changed: {url}")
+            return httpx.Response(200, text=body, request=request)
+
+        with patch.dict(os.environ, self.env), patch(
+                "services.company_discovery.public_client.PublicCompanyClient._request_once",
+                side_effect=changed_tenant_fetch):
+            result = execute_operation(operation_id)
+
+        self.assertEqual(result["status"], "BLOCKED", result)
+        monitor = self._monitor(self.store, source["id"])
+        self.assertEqual(monitor["status"], "REDISCOVERY_REQUIRED")
+        self.assertEqual(monitor["last_error"], "MONITOR_ATS_IDENTITY_CHANGED")
+        self.assertIsNotNone(monitor["rediscovery_operation_id"])
+        self.assertEqual(requests, ["https://monitored.example/robots.txt", "https://monitored.example/careers"])
+        with self.store.engine.connect() as connection:
+            persisted = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == source["id"])).mappings().one())
+            rediscovery = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == monitor["rediscovery_operation_id"])).mappings().one())
+        self.assertEqual(persisted["provider"], "json_feed")
+        self.assertEqual(persisted["tenant"], self.primary_company)
+        self.assertEqual(persisted["endpoint"], source["endpoint"])
+        self.assertIsNone(persisted["ats_tenant_id"])
+        self.assertEqual(rediscovery["state"], "QUEUED")
+        self.assertEqual(rediscovery["params"]["trigger_reason"], "KNOWN_SOURCE_BROKEN")
+
+    def test_ats_link_beside_a_still_advertised_feed_does_not_stop_it(self):
+        pages = {
+            "/careers": (
+                '<link rel="alternate" type="application/feed+json" href="/jobs-v1.json">'
+                '<a href="https://boards.greenhouse.io/partner-board">Partner jobs</a>'),
+            "/jobs-v1.json": self._feed("still-served-role"),
+            "/jobs/still-served-role": "<html>No structured identity</html>",
+        }
+
+        result, requests = self._refresh_primary(pages)
+
+        self.assertEqual(result["status"], "COMPLETED", result)
+        monitor = self._monitor(self.store, self.primary_source["id"])
+        self.assertEqual(monitor["status"], "HEALTHY")
+        self.assertIsNone(monitor["last_error"])
+        self.assertIsNone(monitor["rediscovery_operation_id"])
+        self.assertIn("https://monitored.example/jobs-v1.json", requests)
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+
+    def test_markup_ats_detection_cannot_read_does_not_stop_a_working_feed(self):
+        result, _ = self._refresh_primary({
+            "/careers": (
+                '<link rel="alternate" type="application/feed+json" href="/jobs-v1.json">'
+                '<form action="http://[broken"></form>'),
+            "/jobs-v1.json": self._feed("still-served-role"),
+            "/jobs/still-served-role": "<html>No structured identity</html>",
+        })
+
+        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(self._monitor(
+            self.store, self.primary_source["id"])["status"], "HEALTHY")
+
+    def test_markup_ats_detection_cannot_read_still_queues_a_lost_feed(self):
+        result, _ = self._refresh_primary({"/careers": '<form action="http://[broken"></form>'})
+
+        self._assert_queued_without_retargeting(result, "MONITOR_FEED_CHANGED")
+
+    def test_lost_feed_with_a_new_ats_is_named_as_an_ats_change(self):
+        # Workday exposes no exact board tenant, so this is not enrollment evidence.
+        # It only names why an already lost route needs rediscovery.
+        result, requests = self._refresh_primary({"/careers": (
+            '<iframe src="https://employer.wd5.myworkdayjobs.com/External"></iframe>')})
+
+        self._assert_queued_without_retargeting(result, "MONITOR_ATS_IDENTITY_CHANGED")
+        self.assertEqual(requests, [
+            "https://monitored.example/robots.txt", "https://monitored.example/careers"])
+
+    def test_cross_domain_career_redirect_queues_rediscovery_without_following_it(self):
+        result, requests = self._refresh_primary({"/careers": httpx.Response(
+            301, headers={"location": "https://moved.example/careers"})})
+
+        self._assert_queued_without_retargeting(result, "REDIRECT_BLOCKED")
+        self.assertFalse([url for url in requests if "moved.example" in url])
+
+    def test_moved_career_url_queues_rediscovery(self):
+        result, _ = self._refresh_primary({
+            "/careers": httpx.Response(301, headers={"location": "/work-here"}),
+            "/work-here": '<link rel="alternate" type="application/feed+json" href="/jobs-v1.json">',
+        })
+
+        self._assert_queued_without_retargeting(result, "MONITOR_CAREER_URL_CHANGED")
+
+    def test_missing_career_page_queues_rediscovery(self):
+        result, _ = self._refresh_primary({"/careers": httpx.Response(404)})
+
+        self._assert_queued_without_retargeting(result, "HTTP_STATUS_ERROR")
+
+    def test_unparseable_feed_queues_rediscovery(self):
+        result, _ = self._refresh_primary({
+            "/careers": '<link rel="alternate" type="application/feed+json" href="/jobs-v1.json">',
+            "/jobs-v1.json": "<html>This is no longer a feed</html>",
+        })
+
+        self._assert_queued_without_retargeting(result, "COMPANY_JOB_FEED_INVALID")
+
+    @staticmethod
+    def _feed(job_id):
+        return json.dumps({"version": "https://jsonfeed.org/version/1.1", "items": [{
+            "id": job_id, "title": "Python Engineer", "content_text": "Python services",
+            "url": f"https://monitored.example/jobs/{job_id}"}]})
+
+    def _refresh_primary(self, pages):
+        """Run the scheduled refresh of the primary source over fixed public pages."""
+        source_id = self.primary_source["id"]
+        operation_id = next(row["operation_id"] for row in schedule_company_sources(
+            self.store)["scheduled"] if row["source_id"] == source_id)
+        requests = []
+
+        def fetch(url, _deadline):
+            requests.append(url)
+            request = httpx.Request("GET", url)
+            path = request.url.path
+            page = "User-agent: *\nAllow: /" if path == "/robots.txt" else pages[path]
+            if isinstance(page, httpx.Response):
+                return httpx.Response(page.status_code, headers=page.headers, request=request)
+            return httpx.Response(200, text=page, request=request)
+
+        with patch.dict(os.environ, self.env), patch(
+                "services.company_discovery.public_client.PublicCompanyClient._request_once",
+                side_effect=fetch):
+            result = execute_operation(operation_id)
+        return result, requests
+
+    def _assert_queued_without_retargeting(self, result, error_code):
+        monitor = self._monitor(self.store, self.primary_source["id"])
+        self.assertEqual(monitor["last_error"], error_code, result)
+        self.assertEqual(monitor["status"], "REDISCOVERY_REQUIRED")
+        with self.store.engine.connect() as connection:
+            persisted = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == self.primary_source["id"])).mappings().one())
+            rediscovery = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == monitor["rediscovery_operation_id"])).mappings().one())
+        self.assertEqual({key: persisted[key] for key in self.source_snapshot}, self.source_snapshot)
+        self.assertEqual(rediscovery["state"], "QUEUED")
+        self.assertEqual(rediscovery["params"]["trigger_reason"], "KNOWN_SOURCE_BROKEN")
+        self.assertEqual(self.store.count("canonical_jobs"), 0)
 
     @staticmethod
     def _monitor(store, source_id):
