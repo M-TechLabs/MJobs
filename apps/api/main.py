@@ -993,6 +993,9 @@ class JobsListQuery(JobsMembershipQuery):
             raise HTTPException(422, "Invalid jobs pagination cursor") from None
 
 
+COMPANY_CONTEXT_VIEW_LIMIT = 20
+
+
 def _company_sources_pagination_scope(profile_id: str | None) -> str:
     payload = {"profile_id": profile_id, "sort": "company_name,id"}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
@@ -2002,7 +2005,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         limit: int | None = Query(default=None, ge=1, le=100),
         cursor: str | None = Query(default=None, min_length=1, max_length=512),
     ):
-        from services.company_discovery.company_context import list_company_contexts
+        from services.company_discovery.company_context import list_company_contexts_page
         paginated = limit is not None or cursor is not None
         if not paginated:
             rows = list_company_source_view(store, profile_id)
@@ -2026,7 +2029,11 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 if overlay is not None:
                     row.update(overlay)
         for row in rows:
-            row["company_contexts"] = list_company_contexts(store, row["id"])
+            # Bounded history: the newest versions only; truncation is explicit.
+            contexts, truncated = list_company_contexts_page(
+                store, row["id"], limit=COMPANY_CONTEXT_VIEW_LIMIT)
+            row["company_contexts"] = contexts
+            row["company_contexts_truncated"] = truncated
         if not paginated:
             return {"company_sources": rows}
         has_more = (offset + len(rows)) < total_count
