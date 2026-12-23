@@ -185,10 +185,27 @@ def evaluate_ats_resume_compatibility(
     provider_verified = False
     # These raw caller hints are intentionally not consumed as verified records.
     parser_refused = False
+    parser_unavailable = False
     try:
         if type(document_format) is str and len(document_format) <= 8 and document_format.casefold() in _FORMATS:
-            from services.career_profile.extraction import extract_resume_text
+            from services.career_profile.extraction import (
+                NATIVE_PARSER_START_FAILURE_WARNING,
+                NATIVE_PARSER_TIMEOUT_WARNING,
+                extract_resume_text,
+            )
             parser_result = extract_resume_text(document_bytes, document_format.casefold())
+            parser_warnings = parser_result.get("warnings")
+            parser_unavailable = (
+                parser_result.get("status") == "UNREADABLE"
+                and isinstance(parser_warnings, list)
+                and any(
+                    warning in {
+                        NATIVE_PARSER_TIMEOUT_WARNING,
+                        NATIVE_PARSER_START_FAILURE_WARNING,
+                    }
+                    for warning in parser_warnings
+                )
+            )
         else:
             parser_result = {"status": "UNKNOWN"}
     except ValueError:
@@ -213,6 +230,8 @@ def evaluate_ats_resume_compatibility(
         elif rule["evaluator"] == "LOCAL_PARSER_TEXT_AVAILABLE":
             if parser_refused:
                 status, reason = "NOT_OBSERVED", "LOCAL_TEXT_EXTRACTION_LIMIT_EXCEEDED"
+            elif parser_unavailable:
+                reason = "LOCAL_PARSER_OBSERVATION_UNKNOWN"
             elif parser_result.get("status") == "READY_FOR_REVIEW":
                 status, reason = "OBSERVED", "LOCAL_TEXT_EXTRACTION_REPORTED_READY"
             elif parser_result.get("status") in {"UNREADABLE", "NEEDS_OCR"}:

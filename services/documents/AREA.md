@@ -203,9 +203,15 @@ limitations and the unchanged original document SHA-256; they never produce a
 numeric employer hiring score and never mutate resume bytes or career facts. The
 optional numeric value is the share of generic local format/parse signals
 observed; it is withheld when an applicable signal is UNKNOWN, and a parser
-resource-limit refusal counts as NOT_OBSERVED. The prerequisite MJ-REQ-112
-remains PARTIAL, no vendor-specific rules are asserted, and there is no
-registration route or UI for additional profiles.
+resource-limit refusal counts as NOT_OBSERVED. The profile-list readback exposes
+the supported ATS provider catalog, and the Documents panel lets a user evaluate a
+selected document against either an explicit compatibility profile or an ATS
+provider. Provider selection uses any registered provider profile, otherwise the
+generic fallback, and unknown providers remain UNKNOWN. A native parser timeout
+or start failure is reported as an UNKNOWN observation (and withholds the score)
+instead of NOT_OBSERVED. The prerequisite MJ-REQ-112 remains PARTIAL, no
+vendor-specific rules are asserted, and there is no registration route or UI for
+additional profiles.
 Tests: unit.test_ats_resume_compatibility_462,
 integration.test_ats_resume_compatibility_462_api,
 integration.test_ats_compatibility_app_mount, and

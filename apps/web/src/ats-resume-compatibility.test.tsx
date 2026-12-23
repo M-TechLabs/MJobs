@@ -27,6 +27,7 @@ const resume = {
 const profilesResponse: AtsCompatibilityProfilesResponse = {
   owner_profile_id: 'profile-1',
   as_of: null,
+  supported_ats_providers: ['ashby', 'greenhouse', 'lever'],
   profiles: [
     {
       ats_profile_id: 'generic-v1',
@@ -232,6 +233,75 @@ describe('ATS resume compatibility panel', () => {
     );
   });
 
+  it('evaluates a selected ATS provider and shows the generic fallback readback', async () => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/ats-resume-compatibility/profiles')) return profilesResponse;
+      if (path.includes('/ats-resume-compatibility/evaluation?')) return evaluation({
+        requested_ats_provider: 'greenhouse',
+        profile_scope: 'GENERIC_FALLBACK',
+        limitations: [
+          'These are local format and text-parser observations, not an employer hiring score.',
+          'No provider-scoped compatibility profile is registered for this ATS provider; '
+            + 'only generic local observations are shown.',
+        ],
+      });
+      throw new Error(`Unexpected path ${path}`);
+    });
+    await renderConnected();
+    const documentSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Resume document"]',
+    )!;
+    await act(async () => fireEvent.change(documentSelect, {target: {value: 'revision-1'}}));
+    const providerSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="ATS provider"]',
+    )!;
+    expect(Array.from(providerSelect.options).map(option => option.value))
+      .toEqual(['', 'ashby', 'greenhouse', 'lever']);
+    await act(async () => fireEvent.change(providerSelect, {target: {value: 'greenhouse'}}));
+    expect(container.querySelector<HTMLSelectElement>(
+      'select[aria-label="ATS compatibility profile"]',
+    )!.value).toBe('');
+    const button = getByRole(container, 'button', {name: 'Check ATS compatibility'}) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    await act(async () => fireEvent.click(button));
+    await settle();
+    expect(apiMock).toHaveBeenCalledWith(
+      '/profiles/profile-1/ats-resume-compatibility/evaluation?'
+      + 'revision_id=revision-1&ats_provider=greenhouse',
+    );
+    expect(container.textContent).toContain('Requested ATS provider: greenhouse');
+    expect(container.textContent).toContain('provider applicability: UNKNOWN');
+    expect(container.textContent).toContain('No provider-scoped compatibility profile is registered');
+    expect(container.textContent).toContain('Local format and parse compatibility: 50%');
+  });
+
+  it('rejects a provider readback for a different ATS provider', async () => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/ats-resume-compatibility/profiles')) return profilesResponse;
+      return evaluation({
+        requested_ats_provider: 'lever',
+        profile_scope: 'GENERIC_FALLBACK',
+      });
+    });
+    await renderConnected();
+    const documentSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Resume document"]',
+    )!;
+    await act(async () => fireEvent.change(documentSelect, {target: {value: 'revision-1'}}));
+    const providerSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="ATS provider"]',
+    )!;
+    await act(async () => fireEvent.change(providerSelect, {target: {value: 'greenhouse'}}));
+    await act(async () => fireEvent.click(
+      getByRole(container, 'button', {name: 'Check ATS compatibility'}),
+    ));
+    await settle();
+    expect(container.textContent).toContain(
+      'ATS compatibility readback did not match the selected ATS provider and unchanged document.',
+    );
+    expect(container.textContent).not.toContain('Compatibility observations:');
+  });
+
   it('shows explicit UNKNOWN with no signals for an unsupported provider result', async () => {
     apiMock.mockImplementation(async (path: string) => {
       if (path.endsWith('/ats-resume-compatibility/profiles')) return profilesResponse;
@@ -309,7 +379,12 @@ describe('ATS resume compatibility panel', () => {
   });
 
   it('shows empty states when no documents or profiles are registered', async () => {
-    apiMock.mockResolvedValue({owner_profile_id: 'profile-1', as_of: null, profiles: []});
+    apiMock.mockResolvedValue({
+      owner_profile_id: 'profile-1',
+      as_of: null,
+      supported_ats_providers: [],
+      profiles: [],
+    });
     await renderConnected([]);
     expect(container.textContent).toContain(
       'Upload a resume document before checking ATS compatibility.',

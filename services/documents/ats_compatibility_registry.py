@@ -438,6 +438,7 @@ def list_ats_compatibility_profiles(store, profile_id: object, *, as_of: object 
     return {
         "owner_profile_id": owner_profile_id,
         "as_of": checked_as_of,
+        "supported_ats_providers": sorted(_PROVIDERS),
         "profiles": [
             _summary(row, grouped_evidence.get(row["id"], []), as_of=checked_as_of)
             for row in rows

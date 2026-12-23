@@ -2,8 +2,10 @@
 import hashlib
 from io import BytesIO
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from fastapi import FastAPI
@@ -24,7 +26,11 @@ from services.documents.ats_compatibility_registry import (
     AtsCompatibilityRegistryError,
     register_ats_compatibility_profile,
 )
-from services.documents.ats_resume_compatibility import _FORMATS, MAX_DOCUMENT_BYTES
+from services.documents.ats_resume_compatibility import (
+    _FORMATS,
+    _PROVIDERS,
+    MAX_DOCUMENT_BYTES,
+)
 from services.documents.uploads import read_resume, save_resume
 from tests.integration.test_spine import PROFILE
 
@@ -207,6 +213,55 @@ class AtsCompatibilityBuiltInProfileTests(unittest.TestCase):
                 _, after = read_resume(self.store, self.root, "fixture", stored["id"])
                 self.assertEqual(after, content)
 
+    def test_parser_timeout_or_start_failure_is_unknown_and_withholds_score(self):
+        content = synthetic_pdf("Synthetic resume text")
+        stored = save_resume(
+            self.store, self.root, "fixture", "resume.pdf", "application/pdf", content)
+        outcomes = (
+            ("timeout", subprocess.TimeoutExpired("parser", 15)),
+            ("start_failure", OSError("synthetic launch failure")),
+        )
+        for label, outcome in outcomes:
+            with self.subTest(outcome=label), patch(
+                "services.career_profile.extraction._run_parser_process",
+                side_effect=outcome,
+            ):
+                result = self.get(
+                    "evaluation", resume_id=stored["id"], ats_provider="greenhouse",
+                    as_of="2026-12-23")
+            self.assertEqual(result["status"], "AVAILABLE")
+            self.assertEqual(result["profile_scope"], "GENERIC_FALLBACK")
+            self.assertEqual(result["ats_profile_id"], BUILTIN_PROFILE_ID)
+            self.assertEqual(result["requested_ats_provider"], "greenhouse")
+            self.assertIsNone(result["provider"])
+            self.assertEqual([item["status"] for item in result["signals"]],
+                             ["OBSERVED", "UNKNOWN"])
+            self.assertEqual(result["signals"][1]["reason"],
+                             "LOCAL_PARSER_OBSERVATION_UNKNOWN")
+            self.assertIsNone(result["score"])
+            self.assertIsNone(result["score_kind"])
+            self.assertIsNone(result["scoring_explanation"])
+            self.assertEqual(result["document_sha256"], stored["sha256"])
+            self.assertEqual(result["input_sha256_after"], stored["sha256"])
+            self.assertTrue(result["document_unchanged"])
+            _, after = read_resume(self.store, self.root, "fixture", stored["id"])
+            self.assertEqual(after, content)
+
+    def test_unreadable_pdf_is_not_observed_rather_than_parser_unknown(self):
+        content = b"%PDF-1.4\nnot a readable pdf\n%%EOF\n"
+        stored = save_resume(
+            self.store, self.root, "fixture", "broken.pdf", "application/pdf", content)
+        result = self.get(
+            "evaluation", resume_id=stored["id"], ats_profile_id=BUILTIN_PROFILE_ID,
+            as_of="2026-12-23")
+        self.assertEqual([item["status"] for item in result["signals"]],
+                         ["OBSERVED", "NOT_OBSERVED"])
+        self.assertEqual(result["signals"][1]["reason"],
+                         "LOCAL_TEXT_EXTRACTION_NOT_READY")
+        self.assertEqual(result["score"], 50)
+        self.assertEqual(result["document_sha256"], stored["sha256"])
+        self.assertTrue(result["document_unchanged"])
+
     def test_builtin_profile_before_its_effective_date_reports_no_score(self):
         stored = save_resume(
             self.store, self.root, "fixture", "resume.txt", "text/plain", SYNTHETIC_RESUME)
@@ -339,6 +394,9 @@ class AtsCompatibilityApiTests(unittest.TestCase):
         body = response.json()
         self.assertEqual(body["owner_profile_id"], "fixture")
         self.assertEqual(body["as_of"], "2026-12-18")
+        self.assertEqual(body["supported_ats_providers"], sorted(_PROVIDERS))
+        self.assertIn("greenhouse", body["supported_ats_providers"])
+        self.assertIn("workday", body["supported_ats_providers"])
         ids = [item["ats_profile_id"] for item in body["profiles"]]
         self.assertEqual(
             ids, ["generic-v1", "ashby-v1", "ashby-v2", "greenhouse-v1", BUILTIN_PROFILE_ID])
