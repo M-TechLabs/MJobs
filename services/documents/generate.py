@@ -773,7 +773,9 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             same_letter=bool(prior_letter and prior_letter['template']==COVER_LETTER_TEMPLATE
                 and {key:value for key,value in prior_letter_context.items()
                      if key not in {'claim_validation', 'prompt_provenance'}} == cover_letter_context)
-            if same_route and reviewed_cover_letter is None and prior["profile_version"] == profile["version"] and same_mode and same_target and same_selection and same_rephrases and same_ai_proposal and same_page_fit and same_resume_stories and same_letter and prior['state'] != 'REVIEW_REQUIRED':
+            # A campaign link is recorded only by a new preparation receipt, so an
+            # unchanged-document early return must not swallow a new campaign_id.
+            if campaign_id is None and same_route and reviewed_cover_letter is None and prior["profile_version"] == profile["version"] and same_mode and same_target and same_selection and same_rephrases and same_ai_proposal and same_page_fit and same_resume_stories and same_letter and prior['state'] != 'REVIEW_REQUIRED':
                 persist_route_choices(connection, prior["id"], route_plan)
                 return prior["id"]
             if prior["state"] not in ("PREPARED", "DRY_RUN_COMPLETE", "REVIEW_REQUIRED"):

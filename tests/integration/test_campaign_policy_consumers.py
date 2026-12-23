@@ -54,6 +54,39 @@ class CampaignPolicyConsumerTests(unittest.TestCase):
         self.assertEqual(config["campaign_id"], "campaign-document-policy")
         self.assertRegex(config["campaign_configuration_version"], r"^sha256:[0-9a-f]{64}$")
 
+    def test_identical_reprepare_with_new_campaign_link_records_campaign_receipt(self):
+        with fixture_server() as origin:
+            discover(self.store, origin, "fixture")
+        jobs = self.store.jobs("fixture")
+        self.assertTrue(jobs)
+        save_search_profile(self.store, {
+            "id": "campaign-document-policy", "profile_id": "fixture",
+            "name": "Document policy campaign", "enabled": True,
+            "include_titles": ["Systems Engineer"], "source_ids": [],
+            "campaign_configuration": {
+                "document_policy": {"mode": "USER_REQUESTED_REVIEWED_DRAFTS"},
+                "limits": {"company": 1},
+            },
+        })
+
+        application_id = prepare(self.store, jobs[0]["id"], "fixture", self.root)
+        # Same inputs, now linked to the campaign: the unchanged-document early
+        # return must not drop the campaign link.
+        relinked_id = prepare(
+            self.store, jobs[0]["id"], "fixture", self.root,
+            campaign_id="campaign-document-policy",
+        )
+        self.assertEqual(relinked_id, application_id)
+        with self.store.engine.connect() as connection:
+            receipts = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == application_id,
+                m.audit.c.action == "DOCUMENTS_PREPARED",
+            ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc())).scalars().all()
+        self.assertTrue(receipts)
+        config = receipts[0]["preparation_config"]
+        self.assertEqual(config["campaign_id"], "campaign-document-policy")
+        self.assertRegex(config["campaign_configuration_version"], r"^sha256:[0-9a-f]{64}$")
+
 
 if __name__ == "__main__":
     unittest.main()
