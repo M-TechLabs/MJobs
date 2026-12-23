@@ -56,7 +56,7 @@ FIXTURE_PROVIDERS = frozenset({"ashby", "greenhouse", "lever"})
 VALIDATION_PROVIDERS = frozenset({"ashby", "greenhouse", "lever", "recruitee"})
 # Providers that advertise owned-fixture upload. Recruitee is reachable only at the
 # adapter boundary; the native owned-ATS fixture allowlist remains FIXTURE_PROVIDERS.
-UPLOAD_PROVIDERS = FIXTURE_PROVIDERS | {"recruitee", "workable"}
+UPLOAD_PROVIDERS = FIXTURE_PROVIDERS | {"recruitee", "workable", "smartrecruiters"}
 UPLOAD_REJECTIONS = {
     "workday": "WORKDAY_FIXTURE_UPLOAD_UNAVAILABLE",
 }
@@ -355,7 +355,7 @@ def test_static_matrix_covers_detection_and_route_normalization_boundaries():
 
 REMAINING_PROVIDER_JOURNEYS = frozenset({
     "bamboohr", "breezy", "generic_html", "icims", "recruitee",
-    "smartrecruiters", "teamtailor", "workday",
+    "teamtailor", "workday",
 })
 
 
@@ -452,11 +452,11 @@ def test_seven_stage_contract_matrix_accounts_for_every_registered_adapter():
     stage_providers = {
         "ats_detection": registered - {"generic_html"},
         "navigation": registered,
-        "field_fill": FIXTURE_PROVIDERS | {"recruitee", "workable"},
+        "field_fill": FIXTURE_PROVIDERS | {"recruitee", "workable", "smartrecruiters"},
         "upload": set(UPLOAD_PROVIDERS),
         "question_handling": registered,
-        "validation": set(VALIDATION_PROVIDERS) | {"workable"},
-        "confirmation": FIXTURE_PROVIDERS | {"recruitee", "workable"},
+        "validation": set(VALIDATION_PROVIDERS) | {"workable", "smartrecruiters"},
+        "confirmation": FIXTURE_PROVIDERS | {"recruitee", "workable", "smartrecruiters"},
     }
     assert set(stage_providers) == {
         "ats_detection", "navigation", "field_fill", "upload",
@@ -749,7 +749,7 @@ def test_validation_stage_surface_matrix_is_complete_and_fail_closed():
     assert workday.validate_page(_ForbiddenFixtureInput()) == {
         "status": "UNKNOWN", "reason": "WORKDAY_DOM_INSPECTION_UNAVAILABLE",
     }
-    for provider in set(providers()) - VALIDATION_PROVIDERS - {"workday", "workable"}:
+    for provider in set(providers()) - VALIDATION_PROVIDERS - {"workday", "workable", "smartrecruiters"}:
         adapter = get_provider(provider)
         assert adapter is not None
         assert callable(getattr(adapter, "validate_page", None)) is False, provider
@@ -761,7 +761,7 @@ def test_fixture_upload_and_owned_provider_allowlist_cover_every_registered_adap
     assert FIXTURE_PROVIDERS <= registered
     assert set(UPLOAD_REJECTIONS) <= registered
     without_upload_surface = registered - UPLOAD_PROVIDERS - set(UPLOAD_REJECTIONS)
-    assert len(without_upload_surface) == 6
+    assert len(without_upload_surface) == 5
     poison = _ForbiddenFixtureInput()
 
     for provider in sorted(registered):
