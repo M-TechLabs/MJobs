@@ -25,10 +25,11 @@ LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
 # An edit to any of these workflows needs a fresh review and a replacement of its pin.
 PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
 # Owner decision 2026-12-23: only the CI Python unit job may run on the org's mtl-local runners,
-# for pull requests and merge groups. An unset variable means GitHub-hosted. See docs/runbooks/LOCAL_RUNNERS.md.
+# for same-repository pull requests and fork-free merge queues. An unset variable means GitHub-hosted. See docs/runbooks/LOCAL_RUNNERS.md.
 ROUTED_RUNS_ON = (
-    "${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && "
-    "vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && "
+    "${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || "
+    "github.event_name == 'merge_group' && needs.changes.outputs.queue_same_repo == 'true') && "
+    "vars.MJOBS_PYTHON_RUNS_ON == 'mtl-local' && "
     """fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}""")
 ROUTED_JOBS = frozenset({('ci.yml', 'python')})
 LOCAL_RUNNER_WORKFLOW_HASHES = {

@@ -7,7 +7,7 @@ param([switch]$Once, [switch]$Install, [int]$PollSeconds = 60,
     [int]$MaxWaitMinutes = 10, [int]$HoldMinutes = 30)
 
 $Repo = 'M-TechLabs/MJobs'
-$Variable = 'MJOBS_LINUX_RUNS_ON'
+$Variable = 'MJOBS_PYTHON_RUNS_ON'
 $Local = 'mtl-local'   # the only value the workflows treat as local
 $Hosted = 'hosted'
 
@@ -20,23 +20,36 @@ if ($Install) {
     return
 }
 
-# True when a job waiting for a local runner has been queued longer than MaxWaitMinutes.
-function Test-LocalBacklog {
+# Runs with a job that has waited for a local runner longer than MaxWaitMinutes.
+function Get-StaleLocalRuns {
     $limit = [DateTimeOffset]::UtcNow.AddMinutes(-$MaxWaitMinutes)
     foreach ($status in 'queued', 'in_progress') {
-        $runs = @(gh api "repos/$Repo/actions/workflows/ci.yml/runs?status=$status&per_page=50" --jq '.workflow_runs[].id')
+        $runs = @(gh api "repos/$Repo/actions/workflows/ci.yml/runs?status=$status&per_page=50" --jq '.workflow_runs[] | "\(.id) \(.event)"')
         foreach ($run in $runs) {
-            $waiting = @(gh api "repos/$Repo/actions/runs/$run/jobs?per_page=100" --jq '.jobs[] | select(.status == "queued" and any(.labels[]; . == "mtl-local")) | .created_at | fromdate')
-            foreach ($created in $waiting) {
-                if ([DateTimeOffset]::FromUnixTimeSeconds([long]$created) -lt $limit) { return $true }
+            $id, $event = $run -split ' '
+            $waiting = @(gh api "repos/$Repo/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | select(.status == "queued" and any(.labels[]; . == "mtl-local")) | .created_at | fromdate')
+            if ($waiting | Where-Object { [DateTimeOffset]::FromUnixTimeSeconds([long]$_) -lt $limit }) {
+                [pscustomobject]@{ Id = $id; Event = $event }
             }
         }
     }
-    return $false
+}
+
+# A queued job keeps its labels, but a re-run reads the variable again. Only pull request runs are
+# re-run: cancelling a merge group run fails its required check and drops it from the queue.
+function Restart-OnHosted($run) {
+    gh run cancel $run.Id --repo $Repo
+    foreach ($attempt in 1..30) {
+        if ((gh run view $run.Id --repo $Repo --json status --jq .status) -eq 'completed') { break }
+        Start-Sleep -Seconds 10
+    }
+    gh run rerun $run.Id --repo $Repo --failed
+    Write-Host "$(Get-Date -Format o) re-ran stuck run $($run.Id) on hosted"
 }
 
 $misses = 0
 $holdUntil = [DateTimeOffset]::MinValue
+$stale = @()
 $nextBacklogCheck = [DateTimeOffset]::MinValue
 while ($true) {
     # One output line per online mtl-local runner, across every page.
@@ -45,7 +58,8 @@ while ($true) {
         $online = $names.Count
         if ([DateTimeOffset]::UtcNow -ge $nextBacklogCheck) {
             $nextBacklogCheck = [DateTimeOffset]::UtcNow.AddMinutes(3)
-            if (Test-LocalBacklog) { $holdUntil = [DateTimeOffset]::UtcNow.AddMinutes($HoldMinutes) }
+            $stale = @(Get-StaleLocalRuns)
+            if ($stale) { $holdUntil = [DateTimeOffset]::UtcNow.AddMinutes($HoldMinutes) }
         }
         # Ephemeral runners re-register between jobs: fall back only after two empty checks.
         $misses = if ($online -gt 0) { 0 } else { $misses + 1 }
@@ -55,7 +69,12 @@ while ($true) {
             $current = gh variable get $Variable --repo $Repo 2>$null
             if ($current -ne $wanted) {
                 gh variable set $Variable --repo $Repo --body $wanted
-                if ($LASTEXITCODE -eq 0) { Write-Host "$(Get-Date -Format o) online=$online -> $wanted" }
+                if ($LASTEXITCODE -eq 0) { Write-Host "$(Get-Date -Format o) online=$online -> $wanted"; $current = $wanted }
+            }
+            # Only after the variable reads hosted, so the re-run cannot pick local again.
+            if ($current -eq $Hosted -and $wanted -eq $Hosted) {
+                $stale | Where-Object Event -eq 'pull_request' | ForEach-Object { Restart-OnHosted $_ }
+                $stale = @()
             }
         }
     }

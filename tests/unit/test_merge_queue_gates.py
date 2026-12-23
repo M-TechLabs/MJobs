@@ -274,7 +274,8 @@ def _runner_labels(runner, *, event, fork=False, variable=''):
         'github.repository': repr('M-TechLabs/MJobs'),
         'github.event_name': repr(event),
         'github.ref': repr('refs/heads/main'),
-        'vars.MJOBS_LINUX_RUNS_ON': repr(variable),
+        'vars.MJOBS_PYTHON_RUNS_ON': repr(variable),
+        'needs.changes.outputs.queue_same_repo': repr('false' if fork else 'true'),
     }
     for token, value in values.items():
         expression = expression.replace(token, value)
@@ -288,7 +289,7 @@ LOCAL_LABELS = {'self-hosted', 'linux', 'x64', 'mtl-local'}
 
 def _routed_jobs():
     return [(name, job_id, job) for name, doc in _workflows() for job_id, job in doc['jobs'].items()
-            if 'MJOBS_LINUX_RUNS_ON' in job['runs-on']]
+            if 'vars.' in job['runs-on']]
 
 
 def test_only_the_python_unit_job_is_routed():
@@ -301,6 +302,19 @@ def test_only_the_python_unit_job_is_routed():
 @pytest.mark.parametrize('event', ['pull_request', 'merge_group'])
 def test_configured_variable_selects_local_runners(event):
     assert _runner_labels(ROUTED_RUNS_ON, event=event, variable='mtl-local') == LOCAL_LABELS
+
+
+@pytest.mark.parametrize('event', ['pull_request', 'merge_group'])
+def test_fork_pull_requests_never_reach_local_runners(event):
+    assert _runner_labels(ROUTED_RUNS_ON, event=event, fork=True, variable='mtl-local') == {'ubuntu-24.04'}
+
+
+def test_merge_group_fork_check_fails_closed():
+    job = dict(_workflows())['ci.yml']['jobs']['changes']
+    assert job['outputs']['queue_same_repo'] == '${{ steps.queue.outputs.same_repo }}'
+    script = job['steps'][-1]['run']
+    assert 'isCrossRepository' in script and '|| forks=unknown' in script
+    assert 'if [ "$forks" = 0 ]; then echo same_repo=true; else echo same_repo=false' in script
 
 
 @pytest.mark.parametrize('event', ['push', 'schedule', 'workflow_dispatch'])
