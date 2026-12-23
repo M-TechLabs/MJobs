@@ -78,8 +78,16 @@ class CostProvenanceTests(unittest.TestCase):
         self._assert_fields({"a": unsent}, none, none)
         for state in ({"state": "CALL_STARTED"}, {"state": "COMPLETED"},
                       {"state": "COMPLETED", "usage_receipt": []}):
-            self._assert_fields({"a": state}, "UNAVAILABLE")
-            self._assert_fields({"a": self._state(self.PRICED), "b": state}, "UNAVAILABLE")
+            for states in ({"a": state}, {"a": self._state(self.PRICED), "b": state}):
+                self._assert_unrecorded(self._assert_fields(states, "UNAVAILABLE"))
+        self._assert_unrecorded(self._assert_fields(None, "UNAVAILABLE"))
+
+    def _assert_unrecorded(self, result):
+        self.assertTrue(result["unrecorded_calls"])
+        for field in ("token_provenance", "cost_provenance"):
+            self.assertEqual(result[field], "INCOMPLETE")
+        for field in ("prompt_tokens", "completion_tokens", "estimated_cost_usd"):
+            self.assertIsNone(result[field])
 
 
 class ProfileBoundEvaluationUsageTests(unittest.TestCase):

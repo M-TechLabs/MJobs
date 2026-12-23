@@ -132,9 +132,8 @@ def evaluation_history(store, profile_id, limit=20, *, run_id=None):
         snapshot = batch.get('snapshot', {})
         candidates = {row['job_id']: row for row in snapshot.get('candidates', [])}
         run['provider_access'] = public_access(snapshot.get('provider_binding'))
-        usage = project_usage_receipts(batch.get('candidate_states', {}))
-        if usage['attempt_count']:
-            run['usage'] = usage
+        # Always attached: zero recorded attempts is not the same as no call.
+        run['usage'] = project_usage_receipts(batch.get('candidate_states'))
         run['search_scope'] = snapshot.get('search_scope')
         run['scoring_basis'] = snapshot.get('scoring_basis')
         for item in run['evaluations']:
