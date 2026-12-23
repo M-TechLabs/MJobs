@@ -29,7 +29,9 @@ from services.documents.errors import PreparationError
 from services.documents.failure_status import DOCUMENT_GENERATION_FAILED, validate_generated_outputs
 from services.documents.history import application_documents
 from services.documents.language import (
+    declared_application_language_metadata,
     document_language_metadata,
+    resolve_language_metadata,
     set_docx_run_language,
     set_pdf_document_language,
 )
@@ -127,6 +129,14 @@ def application_preparation_config(store, application):
                 # resume the route actually pinned to this application.
                 resolved["route_mode"] = "THIS_ROUTE"
                 resolved["route_id"] = route
+                if ("source_language" not in resolved
+                        or "document_language" not in resolved):
+                    declared = declared_application_language_metadata(
+                        connection, application["profile_id"], application["job_id"],
+                        application_id=application["id"],
+                    )
+                    if declared is not None:
+                        resolved.update(declared)
     if resolved is not None:
         resolved["preserve_fact_ids"] = current_pins()
         return resolved
@@ -269,12 +279,16 @@ def _page_fit_api_result(page_fit):
 
 def preview_resume_page_fit(store, profile_id, job_id, output_dir, target_pdf_pages,
                             resume_story_ids=None, resume_story_job_fingerprint=None,
-                            expected_profile_version=None):
+                            expected_profile_version=None, source_language=None,
+                            document_language=None):
     """Render a transient measured PDF preview without creating an application or revision."""
     if type(target_pdf_pages) is not int or not 1 <= target_pdf_pages <= 20:
         raise ValueError('target_pdf_pages must be an integer from 1 through 20')
     profile = store.profile(profile_id)
     job = store.job(job_id, profile_id)
+    language_metadata = resolve_language_metadata(
+        store, profile_id, job_id, source_language, document_language,
+    )
     selected_stories = []
     if resume_story_ids is not None:
         if (expected_profile_version != profile['version']
@@ -326,6 +340,7 @@ def preview_resume_page_fit(store, profile_id, job_id, output_dir, target_pdf_pa
         if row['fact_id'] in emphasized}
     _generate_document_artifact(preview_pdf_path, lambda path: render_pdf(
         path, paragraphs, heading_indices=headings, bold_indices=bold_indices))
+    set_pdf_document_language(preview_pdf_path, language_metadata['document_language'])
     return {
         'page_fit': _page_fit_api_result(page_fit),
         'preview_pdf_path': str(preview_pdf_path),
@@ -333,6 +348,7 @@ def preview_resume_page_fit(store, profile_id, job_id, output_dir, target_pdf_pa
         'job_fingerprint': tailor.target_fingerprint(job),
         'resume_story_ids': list(resume_story_ids) if resume_story_ids is not None else None,
         'resume_story_job_fingerprint': resume_story_job_fingerprint,
+        **language_metadata,
     }
 
 
@@ -370,12 +386,18 @@ def generate_resume_page_fit_preview(store, profile_id, job_id, output_dir, prev
         current_job = store.job(job_id, profile_id)
         if tailor.target_fingerprint(current_job) != job_fingerprint:
             raise ValueError('resume page-fit preview target changed')
+        language_metadata = resolve_language_metadata(
+            store, profile_id, job_id,
+            preview.get('source_language'), preview.get('document_language'),
+        )
         application_id = prepare(
             store, job_id, profile_id, output_dir, profile_version=profile_version,
             tailor_resume=True, resume_page_target=page_fit['page_target'],
             resume_page_fit_job_fingerprint=job_fingerprint,
             resume_story_ids=preview.get('resume_story_ids'),
-            resume_story_job_fingerprint=preview.get('resume_story_job_fingerprint'))
+            resume_story_job_fingerprint=preview.get('resume_story_job_fingerprint'),
+            source_language=language_metadata['source_language'],
+            document_language=language_metadata['document_language'])
         rows = application_documents(store, application_id)
         resume = next(row for row in rows if row['kind'] == 'resume' and
                       row['version'] == store.application(application_id)['document_version'])
@@ -721,6 +743,19 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                         document_id=reviewed_cover_letter_document_id,
                         preview_sha256=reviewed_cover_letter_sha256,
                     )
+                    reviewed_language = (
+                        reviewed_cover_letter.get("generation_context") or {}
+                    )
+                    if ("source_language" in reviewed_language
+                            or "document_language" in reviewed_language):
+                        if (reviewed_language.get("source_language")
+                                != language_metadata["source_language"]
+                                or reviewed_language.get("document_language")
+                                != language_metadata["document_language"]):
+                            raise PreparationError(
+                                "COVER_LETTER_REVIEW_SELECTION_STALE",
+                                "The reviewed cover letter language changed; review and approve it again",
+                            )
                 except ReviewedCoverLetterError as error:
                     raise PreparationError(
                         error.code,

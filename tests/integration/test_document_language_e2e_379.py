@@ -137,6 +137,52 @@ class DocumentLanguageEndToEndTests(unittest.TestCase):
         self.assertEqual({row["kind"] for row in rows}, {"resume", "cover-letter"})
         self.assert_spanish_artifacts(rows)
 
+    def test_page_fit_preview_and_apply_preserve_spanish_application_languages(self):
+        response = self.prepare_request(
+            "spanish-page-fit-base",
+            source_language="es-MX", document_language="es",
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        result = execute_operation(response.json()["operation_id"])
+        self.assertEqual(result["status"], "COMPLETED", result)
+        base_version = self.documents()[0]["version"]
+
+        preview_response = self.client.post(
+            f"/profiles/fixture/jobs/{self.job_id}/resume-page-fit-previews",
+            json={"target_pdf_pages": 1},
+        )
+        self.assertEqual(preview_response.status_code, 200, preview_response.text)
+        preview = preview_response.json()
+        self.assertEqual(
+            preview["generation_context"]["source_language"], "es-mx",
+        )
+        self.assertEqual(
+            preview["generation_context"]["document_language"], "es",
+        )
+        preview_pdf = self.client.get(preview["preview_pdf_url"])
+        self.assertEqual(preview_pdf.status_code, 200, preview_pdf.text)
+        self.assertEqual(
+            str(PdfReader(BytesIO(preview_pdf.content)).trailer["/Root"]["/Lang"]),
+            "es",
+        )
+
+        generate_response = self.client.post(
+            f"/profiles/fixture/jobs/{self.job_id}/resume-page-fit-previews/"
+            f"{preview['preview_id']}/generate",
+            json={"reviewed": True},
+        )
+        self.assertEqual(generate_response.status_code, 200, generate_response.text)
+        application = self.client.get(
+            f"/profiles/fixture/applications/{self.application_id}",
+        ).json()
+        self.assertGreater(application["document_version"], base_version)
+        current_rows = [
+            row for row in self.documents()
+            if row["version"] == application["document_version"]
+        ]
+        self.assertEqual({row["kind"] for row in current_rows}, {"resume", "cover-letter"})
+        self.assert_spanish_artifacts(current_rows)
+
     def test_omitted_document_language_falls_back_and_invalid_tags_are_rejected(self):
         response = self.prepare_request(
             "spanish-fallback-path", source_language="es-MX",
