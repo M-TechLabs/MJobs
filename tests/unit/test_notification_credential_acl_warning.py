@@ -15,10 +15,15 @@ from tests.unit.test_notification_configuration import config_data, email_config
 LOGGER = "services.notifications.credential_acl"
 
 
+REAL_NATIVE_HANDLE = credential_acl._native_handle
+
+
 @pytest.fixture(autouse=True)
 def fresh_reports():
+    """Never touch msvcrt: the CRT handle lookup is replaced by a sentinel on every platform."""
     credential_acl._REPORTED.clear()
-    yield
+    with patch.object(credential_acl, "_native_handle", return_value=object()):
+        yield
     credential_acl._REPORTED.clear()
 
 
@@ -93,6 +98,45 @@ def test_broad_verdict_warns_once_without_path_or_secret(tmp_path, caplog):
     assert "label=smtp password file" in message
     assert str(tmp_path) not in message and path.name not in message
     assert "synthetic_secret" not in message
+
+
+def test_msvcrt_unavailable_is_swallowed_and_silent(tmp_path, caplog):
+    path = private_file(tmp_path)
+    descriptor = open_descriptor(path)
+    try:
+        with (
+            patch.dict("sys.modules", {"msvcrt": None}),
+            patch.object(credential_acl, "_native_handle", REAL_NATIVE_HANDLE),
+            patch.object(credential_acl, "_WINDOWS", True),
+            patch.object(credential_acl, "file_handle_acl_verdict",
+                         side_effect=AssertionError("verdict reached without a handle")) as verdict,
+            caplog.at_level(logging.DEBUG, logger=LOGGER),
+        ):
+            credential_acl.warn_if_broad_windows_acl(descriptor, label="token file")
+        assert verdict.call_count == 0
+        assert [r.levelno for r in caplog.records] == [logging.DEBUG]
+        assert "NOTIFICATION_CREDENTIAL_ACL_UNCHECKED" in caplog.records[0].getMessage()
+    finally:
+        import os
+
+        os.close(descriptor)
+
+
+def test_unknown_verdict_logs_debug_not_warning(tmp_path, caplog):
+    path = private_file(tmp_path)
+    descriptor = open_descriptor(path)
+    try:
+        with (
+            patch.object(credential_acl, "_WINDOWS", True),
+            patch.object(credential_acl, "file_handle_acl_verdict", return_value="unknown"),
+            caplog.at_level(logging.DEBUG, logger=LOGGER),
+        ):
+            credential_acl.warn_if_broad_windows_acl(descriptor, label="token file")
+    finally:
+        import os
+
+        os.close(descriptor)
+    assert [r.levelno for r in caplog.records] == [logging.DEBUG]
 
 
 def test_check_failure_is_swallowed(caplog):

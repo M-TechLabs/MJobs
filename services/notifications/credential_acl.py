@@ -18,14 +18,26 @@ _REPORTED: set[tuple[int, int]] = set()
 _LOCK = threading.Lock()
 
 
+def _native_handle(descriptor: int):
+    """Return the Win32 handle for a CRT descriptor; imports msvcrt only on Windows."""
+    import msvcrt
+
+    return msvcrt.get_osfhandle(descriptor)
+
+
 def warn_if_broad_windows_acl(descriptor: int, *, label: str) -> None:
-    """Log one advisory if an open Windows credential file is not owner-private."""
+    """Log one advisory if an open Windows credential file is not owner-private.
+
+    A broad verdict logs a warning. An unknown verdict, or a failure to run the
+    check at all, logs only a debug record with no detail.
+    """
     if not _WINDOWS:
         return
     try:
-        import msvcrt
-
-        verdict = file_handle_acl_verdict(msvcrt.get_osfhandle(descriptor))
+        verdict = file_handle_acl_verdict(_native_handle(descriptor))
+        if verdict == "unknown":
+            _LOGGER.debug("NOTIFICATION_CREDENTIAL_ACL_UNCHECKED label=%s", label)
+            return
         if verdict != "broad":
             return
         info = os.fstat(descriptor)
@@ -42,4 +54,5 @@ def warn_if_broad_windows_acl(descriptor: int, *, label: str) -> None:
         )
     except Exception:
         # The advisory must never change credential handling or leak detail.
+        _LOGGER.debug("NOTIFICATION_CREDENTIAL_ACL_UNCHECKED label=%s", label)
         return
