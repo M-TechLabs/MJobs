@@ -16,6 +16,24 @@ type MatchFactor = {
   profile_fact_ref?: string;
   attribution?: string;
 };
+type SummaryHighlight = { section: string; text: string; evidence_ref: string; attribution: string };
+type SkillRow = {
+  skill: string;
+  strength?: string;
+  job_evidence_ref: string;
+  status: string;
+  profile_evidence_refs?: string[];
+  decision_effect?: string;
+};
+type DecisionSupport = {
+  state: string;
+  limitations?: string[];
+  fit?: SkillRow[];
+  gaps?: SkillRow[];
+  unassessed_requirements?: EvidenceQuote[];
+  risks?: { text?: string; code: string; evidence_refs: string[]; attribution: string }[];
+  next_actions?: { code: string; action: string; evidence_refs: string[] }[];
+};
 export type JobDecisionBriefData = {
   schema_version: number;
   scope: { job_id: string; profile_id: string; profile_version: string; source_version: string };
@@ -32,6 +50,13 @@ export type JobDecisionBriefData = {
     sources?: { source: string }[];
   };
   match_rationale: { state: string; factors: MatchFactor[] };
+  summary?: {
+    method: string;
+    state: string;
+    reason?: string | null;
+    highlights: SummaryHighlight[];
+  };
+  decision_support?: DecisionSupport;
   unknowns: string[];
 };
 
@@ -192,6 +217,68 @@ export function JobDecisionBrief({
               </p>
             )}
           </section>
+          {brief.summary && (
+            <section className="job-detail-subgroup" aria-label="Description summary">
+              <h4>Description summary</h4>
+              {brief.summary.highlights.length ? (
+                <ul>
+                  {brief.summary.highlights.map((row, index) => (
+                    <li key={`${row.evidence_ref}-${index}`}>
+                      <strong>{row.section.replaceAll('_', ' ').toLowerCase()}</strong>: {row.text}{' '}
+                      <small className="muted">Source: {row.evidence_ref}</small>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted">No summary highlights could be verified from the saved description.</p>
+              )}
+            </section>
+          )}
+          {brief.decision_support && (
+            <section className="job-detail-subgroup" aria-label="Fit and gaps">
+              <h4>Fit and gaps</h4>
+              {brief.decision_support.state === 'INSUFFICIENT_EVIDENCE' && (
+                <p className="muted">
+                  Fit cannot be assessed: the posting has no structured skill list or no approved
+                  profile facts are available.
+                </p>
+              )}
+              {(brief.decision_support.fit ?? []).length > 0 && (
+                <>
+                  <p>Evidenced in approved profile facts (an inference from matching facts):</p>
+                  <ul>
+                    {(brief.decision_support.fit ?? []).map((row, index) => (
+                      <li key={`fit-${row.job_evidence_ref}-${index}`}>
+                        {row.skill} <small className="muted">Job source: {row.job_evidence_ref}</small>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {(brief.decision_support.gaps ?? []).length > 0 && (
+                <>
+                  <p>Not evidenced in approved profile facts (this is not a judgement that you lack the skill):</p>
+                  <ul>
+                    {(brief.decision_support.gaps ?? []).map((row, index) => (
+                      <li key={`gap-${row.job_evidence_ref}-${index}`}>
+                        {row.skill} <small className="muted">Job source: {row.job_evidence_ref}</small>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {(brief.decision_support.next_actions ?? []).length > 0 && (
+                <>
+                  <h4>Next actions</h4>
+                  <ul>
+                    {(brief.decision_support.next_actions ?? []).map((row, index) => (
+                      <li key={`action-${row.code}-${index}`}>{row.action}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </section>
+          )}
           {brief.unknowns.length > 0 && (
             <section className="job-detail-subgroup" aria-label="Unknowns">
               <h4>Unknowns</h4>

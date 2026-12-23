@@ -125,4 +125,68 @@ describe('job decision brief', () => {
     expect(container.textContent).toContain('Maintain production systems.');
     expect(load).toHaveBeenCalledTimes(2);
   });
+
+  it('shows the grounded summary, fit and gaps with their job and profile evidence', async () => {
+    const load = vi.fn().mockResolvedValue({
+      ...brief,
+      schema_version: 3,
+      summary: {
+        method: 'DETERMINISTIC_EXTRACTIVE',
+        state: 'READY',
+        highlights: [
+          {
+            section: 'RESPONSIBILITIES',
+            text: 'Maintain production systems.',
+            evidence_ref: '/description_revision/description',
+            attribution: 'SOURCE_FACT',
+          },
+        ],
+      },
+      decision_support: {
+        state: 'ASSESSED',
+        limitations: [],
+        fit: [
+          {
+            skill: 'Python',
+            strength: 'REQUIRED',
+            job_evidence_ref: '/canonical_job/attributes/required_skills/0',
+            status: 'EVIDENCED_IN_APPROVED_PROFILE',
+            profile_evidence_refs: ['career_facts:python'],
+            decision_effect: 'SUPPORTS_PURSUE',
+          },
+        ],
+        gaps: [
+          {
+            skill: 'Terraform',
+            strength: 'PREFERRED',
+            job_evidence_ref: '/canonical_job/attributes/preferred_skills/0',
+            status: 'NOT_EVIDENCED_IN_APPROVED_PROFILE',
+            profile_evidence_refs: [],
+            decision_effect: 'NEUTRAL',
+          },
+        ],
+        unassessed_requirements: [],
+        risks: [],
+        next_actions: [
+          {
+            code: 'CHECK_UNEVIDENCED_SKILLS',
+            action: 'Check these skills against your records; add a profile fact only if it is true.',
+            evidence_refs: ['/canonical_job/attributes/preferred_skills/0'],
+          },
+        ],
+      },
+    });
+    await act(async () =>
+      root.render(<JobDecisionBrief profileId="profile-1" jobId="job-1" load={load} />),
+    );
+
+    expect(getByRole(container, 'region', { name: 'Description summary' }).textContent).toContain(
+      'Source: /description_revision/description',
+    );
+    const fit = getByRole(container, 'region', { name: 'Fit and gaps' }).textContent ?? '';
+    expect(fit).toContain('Python');
+    expect(fit).toContain('Job source: /canonical_job/attributes/required_skills/0');
+    expect(fit).toContain('Terraform');
+    expect(fit).toContain('Check these skills against your records');
+  });
 });
