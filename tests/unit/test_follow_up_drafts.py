@@ -304,6 +304,23 @@ class FollowUpDraftIdentityTests(unittest.TestCase):
         self.assertEqual(first[1], 1)
         self.assertEqual(second[1], 2)
 
+    def test_identity_differs_when_truncated_draft_text_is_identical(self):
+        # Titles that differ only after the subject/body truncation point, and
+        # companies that differ, must not share a content-addressed draft ID.
+        long_a = "Engineer " + "x" * 470 + "A"
+        long_b = "Engineer " + "x" * 470 + "B"
+        store = Store({"p1": [application(title=long_a, company="Company A"),
+                              application(title=long_b, company="Company B")]})
+        history = [status()]
+        with patch("services.tracking.follow_up_drafts.list_application_tracking",
+                   side_effect=lambda store, profile, ids: {app_id: {"history": history} for app_id in ids}):
+            first = application_follow_up_draft(store, "p1", application(title=long_a, company="Company A"), now=NOW)
+            second = application_follow_up_draft(store, "p1", application(title=long_b, company="Company B"), now=NOW)
+            same_company = application_follow_up_draft(store, "p1", application(title=long_b, company="Company A"), now=NOW)
+        self.assertEqual(first[0]["email_subject"], second[0]["email_subject"])
+        self.assertNotEqual(first[2], second[2])
+        self.assertNotEqual(first[2], same_company[2])
+
     def test_non_applied_status_yields_no_draft(self):
         store = Store({"p1": [application()]})
         history = [{"type": "status", "status": "INTERVIEW", "attribution": "USER_REPORTED",

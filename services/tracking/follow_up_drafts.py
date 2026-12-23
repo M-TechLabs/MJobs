@@ -119,6 +119,10 @@ def _draft_identity(candidate, status_sequence):
     payload = json.dumps({
         "application_id": candidate["application_id"],
         "job_id": candidate["job_id"],
+        # Full scrubbed values: the drafted text truncates these, so they must
+        # be hashed separately or distinct applications could share an ID.
+        "job_title": candidate["job_title"],
+        "company": candidate["company"],
         "status_sequence": status_sequence,
         "reported_at": candidate["reported_at"],
         "attribution": candidate["attribution"],
