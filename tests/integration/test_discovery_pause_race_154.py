@@ -1,4 +1,4 @@
-"""MJ-REQ-153 review fixes: pause races, campaign partial-PUT resume, and paused queue lanes."""
+"""MJ-REQ-153 review fixes: pause races, cancel and fencing, campaign resume, and paused lanes."""
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
@@ -14,8 +14,8 @@ from packages.persistence.store import Store
 from services.discovery.scheduler import read_source_policy_schedule, schedule_due_sources
 from services.discovery.search_profiles import save_search_profile
 from services.discovery.sources.collect import configure_source
+from services.discovery.sources.errors import SourceError
 from tests.integration.test_spine import PROFILE
-from workers import tasks
 from workers.dispatch import enqueue_operation
 from workers.operations import claim as real_claim
 from workers.tasks import execute_operation
@@ -53,22 +53,29 @@ class DiscoveryPauseRaceBase(unittest.TestCase):
             "source_id": self.source_id, "scheduled_for": AT.isoformat(),
         })
 
-    def pause_search(self, enabled):
-        with self.store.engine.begin() as connection:
-            connection.execute(update(m.search_profiles).where(
-                m.search_profiles.c.id == "race-search").values(enabled=enabled))
-
     def pause_source(self, enabled):
         with self.store.engine.begin() as connection:
             connection.execute(update(m.job_sources).where(
                 m.job_sources.c.id == self.source_id).values(enabled=enabled))
 
+    def set_discovery_switch(self, enabled):
+        self.store.save_profile({**PROFILE, "preferences": {"automation_switches": {
+            "discovery_enabled": enabled, "company_discovery_enabled": True,
+            "ai_processing_enabled": False, "document_generation_enabled": True,
+            "application_prep_enabled": True, "auto_submit_enabled": False,
+        }}})
+
     def row(self, operation_id):
         with self.store.engine.connect() as connection:
             return connection.execute(select(
                 m.operations.c.state, m.operations.c.attempt_count, m.operations.c.error,
-                m.operations.c.recovery_metadata,
+                m.operations.c.cancel_requested, m.operations.c.recovery_metadata,
             ).where(m.operations.c.id == operation_id)).mappings().one()
+
+    def audits(self, operation_id, action):
+        with self.store.engine.connect() as connection:
+            return [dict(row) for row in connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == operation_id, m.audit.c.action == action)).mappings()]
 
     def execute_once(self, operation_id, collect_side_effect=None):
         database_url = f"sqlite:///{self.database.as_posix()}"
@@ -87,9 +94,9 @@ class DiscoveryPauseRaceBase(unittest.TestCase):
 class DiscoveryPauseRaceTests(DiscoveryPauseRaceBase):
     def test_pause_before_claim_keeps_queued_operation_unclaimed(self):
         operation_id = self.enqueue()
-        # The worker's pre-claim check saw no pause; the pause commits before the claim.
+        # The pre-claim check saw no pause; the source pause commits before the claim.
         with patch("workers.tasks._paused_discovery_operation", return_value=None):
-            self.pause_search(False)
+            self.pause_source(False)
             result, collect = self.execute_once(operation_id)
 
         self.assertNotEqual(result.get("status"), "COMPLETED")
@@ -102,69 +109,132 @@ class DiscoveryPauseRaceTests(DiscoveryPauseRaceBase):
 
         def pause_after_claim(store, requested_id, **kwargs):
             claimed = real_claim(store, requested_id, **kwargs)
-            self.pause_search(False)
+            self.pause_source(False)
             return claimed
 
         with patch("workers.tasks.claim", side_effect=pause_after_claim):
             result, collect = self.execute_once(operation_id)
 
         self.assertEqual(result["status"], "PAUSED", result)
-        self.assertEqual(result["error"], "SEARCH_PROFILE_PAUSED")
+        self.assertEqual(result["error"], "SOURCE_PAUSED")
         collect.assert_not_called()
         row = self.row(operation_id)
         self.assertEqual((row["state"], row["attempt_count"]), ("QUEUED", 1))
         self.assertEqual(row["recovery_metadata"], {"action": "RESUME"})
 
-        self.pause_search(True)
+        self.pause_source(True)
         result, collect = self.execute_once(operation_id)
         self.assertEqual(result["status"], "COMPLETED", result)
         collect.assert_called_once()
         self.assertEqual(self.row(operation_id)["state"], "COMPLETED")
 
-    def test_source_disabled_mid_run_requeues_instead_of_dead_lettering(self):
+    def test_cancel_plus_pause_after_claim_terminates_instead_of_stranding_queue(self):
         operation_id = self.enqueue()
 
-        def disable_then_fail(*args, **kwargs):
+        def cancel_and_pause_after_claim(store, requested_id, **kwargs):
+            claimed = real_claim(store, requested_id, **kwargs)
             self.pause_source(False)
-            raise ValueError("SOURCE_DISABLED")
+            with store.engine.begin() as connection:
+                connection.execute(update(m.operations).where(
+                    m.operations.c.id == requested_id).values(cancel_requested=True))
+            return claimed
 
-        result, collect = self.execute_once(operation_id, collect_side_effect=disable_then_fail)
+        with patch("workers.tasks.claim", side_effect=cancel_and_pause_after_claim):
+            result, collect = self.execute_once(operation_id)
+
+        collect.assert_not_called()
+        row = self.row(operation_id)
+        self.assertEqual(row["state"], "CANCELLED", result)
+        self.assertEqual(row["error"], "CANCEL_REQUESTED")
+        self.assertEqual(result["status"], "CANCELLED")
+
+    def test_attempt_fence_blocks_requeue_after_ownership_changed(self):
+        operation_id = self.enqueue()
+
+        def pause_and_takeover_after_claim(store, requested_id, **kwargs):
+            claimed = real_claim(store, requested_id, **kwargs)
+            self.pause_source(False)
+            with store.engine.begin() as connection:
+                connection.execute(update(m.operations).where(
+                    m.operations.c.id == requested_id).values(
+                        attempt_count=m.operations.c.attempt_count + 1))
+            return claimed
+
+        with patch("workers.tasks.claim", side_effect=pause_and_takeover_after_claim):
+            result, collect = self.execute_once(operation_id)
+
+        self.assertEqual(result["status"], "OWNERSHIP_EXPIRED", result)
+        collect.assert_not_called()
+        self.assertEqual(self.row(operation_id)["state"], "RUNNING")
+
+    def test_source_paused_mid_run_requeues_and_audits_the_original_failure(self):
+        operation_id = self.enqueue()
+
+        def pause_then_fail(*args, **kwargs):
+            self.pause_source(False)
+            raise SourceError("SOURCE_DISABLED")
+
+        result, collect = self.execute_once(operation_id, collect_side_effect=pause_then_fail)
 
         self.assertEqual(result["status"], "PAUSED", result)
         collect.assert_called_once()
         row = self.row(operation_id)
-        self.assertEqual(row["state"], "QUEUED")
-        self.assertEqual(row["error"], "SOURCE_PAUSED")
-        self.assertEqual(row["recovery_metadata"], {"action": "RESUME"})
+        self.assertEqual((row["state"], row["error"]), ("QUEUED", "SOURCE_PAUSED"))
+        audit = self.audits(operation_id, "DISCOVER_PAUSED_AFTER_FAILURE")
+        self.assertEqual(len(audit), 1)
+        self.assertEqual(audit[0]["payload"]["original_error"], "SOURCE_DISABLED")
 
         self.pause_source(True)
         result, collect = self.execute_once(operation_id)
         self.assertEqual(result["status"], "COMPLETED", result)
         self.assertEqual(self.row(operation_id)["state"], "COMPLETED")
 
-    def test_real_failure_while_not_paused_still_dead_letters(self):
+    def test_other_failures_while_paused_are_not_requeued(self):
         operation_id = self.enqueue()
-        result, collect = self.execute_once(operation_id, collect_side_effect=ValueError("BOOM_NOT_PAUSE"))
+
+        def pause_then_break(*args, **kwargs):
+            self.pause_source(False)
+            raise ValueError("BOOM_NOT_PAUSE_CAUSED")
+
+        result, collect = self.execute_once(operation_id, collect_side_effect=pause_then_break)
 
         self.assertNotEqual(result.get("status"), "PAUSED", result)
         self.assertNotEqual(self.row(operation_id)["state"], "QUEUED")
+        self.assertEqual(self.audits(operation_id, "DISCOVER_PAUSED_AFTER_FAILURE"), [])
 
-    def test_paused_queued_discovery_does_not_block_other_searches_on_its_source(self):
+    def test_disabled_saved_search_still_blocks_rather_than_deferring(self):
+        operation_id = self.enqueue()
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.search_profiles).where(
+                m.search_profiles.c.id == "race-search").values(enabled=False))
+
+        result, collect = self.execute_once(operation_id)
+
+        collect.assert_not_called()
+        self.assertNotEqual(result.get("status"), "PAUSED", result)
+        self.assertNotEqual(self.row(operation_id)["state"], "QUEUED")
+
+    def test_paused_profile_queued_discovery_does_not_block_another_profiles_search(self):
+        second = "fixture-two"
+        self.store.save_profile({**PROFILE, "id": second, "email": "second@example.test",
+                                 "facts": [dict(f) for f in PROFILE["facts"]],
+                                 "answers": [dict(a) for a in PROFILE.get("answers", [])]})
         save_search_profile(self.store, {
-            "id": "other-search", "profile_id": "fixture", "name": "Other search",
+            "id": "other-search", "profile_id": second, "name": "Other search",
             "enabled": True, "include_titles": ["Engineer"], "remote": "ANY",
             "employment_types": [], "source_ids": [self.source_id],
             "scheduler": {"enabled": True, "interval_seconds": 600},
         })
         self.enqueue()
-        self.pause_search(False)
+        self.set_discovery_switch(False)
+
+        with self.store.engine.connect() as connection:
+            sources = [dict(r) for r in connection.execute(select(m.job_sources)).mappings()]
         projection = next(row for row in read_source_policy_schedule(
-            self.store, [dict(r) for r in self._sources()], AT)["sources"]
-            if row["source_id"] == self.source_id)
+            self.store, sources, AT)["sources"] if row["source_id"] == self.source_id)
         self.assertNotEqual(projection["state"], "ACTIVE_QUEUED", projection)
 
         result = schedule_due_sources(self.store, AT)
-
         scheduled = [row["search_profile_id"] for row in result["saved_searches"]["scheduled"]]
         self.assertIn("other-search", scheduled)
 
@@ -181,10 +251,6 @@ class DiscoveryPauseRaceTests(DiscoveryPauseRaceBase):
 
         self.assertEqual(result["saved_searches"]["scheduled"], [])
         self.assertIn("ACTIVE_OPERATION", [row["reason"] for row in result["saved_searches"]["skipped"]])
-
-    def _sources(self):
-        with self.store.engine.connect() as connection:
-            return list(connection.execute(select(m.job_sources)).mappings())
 
 
 class CampaignPartialPutResumeTests(DiscoveryPauseRaceBase):
@@ -215,20 +281,12 @@ class CampaignPartialPutResumeTests(DiscoveryPauseRaceBase):
             })
             self.assertEqual(queued.status_code, 202, queued.text)
             operation_id = queued.json()["operation_id"]
-            paused = client.put("/search-profiles", json={
-                "id": "campaign-race", "profile_id": "fixture",
-                "name": "Synthetic roles", "enabled": False,
-            })
-            self.assertEqual(paused.status_code, 200, paused.text)
-            refused, collect = self.execute_once(operation_id)
-            self.assertEqual(refused["status"], "PAUSED", refused)
-            collect.assert_not_called()
-
-            resumed = client.put("/search-profiles", json={
-                "id": "campaign-race", "profile_id": "fixture",
-                "name": "Synthetic roles", "enabled": True,
-            })
-            self.assertEqual(resumed.status_code, 200, resumed.text)
+            for enabled in (False, True):
+                edit = client.put("/search-profiles", json={
+                    "id": "campaign-race", "profile_id": "fixture",
+                    "name": "Synthetic roles", "enabled": enabled,
+                })
+                self.assertEqual(edit.status_code, 200, edit.text)
 
         result, collect = self.execute_once(operation_id)
         self.assertEqual(result["status"], "COMPLETED", result)

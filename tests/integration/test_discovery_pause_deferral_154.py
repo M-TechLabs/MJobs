@@ -82,20 +82,22 @@ class DiscoveryPauseDeferral154Tests(unittest.TestCase):
         self.assertIsNone(_paused_discovery_operation(self.store, self.operation_id))
         self.assertEqual(self.operation_state(), ("QUEUED", 0))
 
-    def test_disabled_saved_search_defers_instead_of_failing_and_resumes(self):
+    def test_disabled_saved_search_keeps_its_blocking_contract(self):
         with self.store.engine.begin() as connection:
             connection.execute(update(m.search_profiles).where(
                 m.search_profiles.c.id == "pause-search").values(enabled=False))
 
-        self.assertEqual(_paused_discovery_operation(self.store, self.operation_id),
-                         "SEARCH_PROFILE_PAUSED")
-        self.assertEqual(self.execute()["status"], "PAUSED")
-        self.assertEqual(self.operation_state(), ("QUEUED", 0))
-
-        with self.store.engine.begin() as connection:
-            connection.execute(update(m.search_profiles).where(
-                m.search_profiles.c.id == "pause-search").values(enabled=True))
         self.assertIsNone(_paused_discovery_operation(self.store, self.operation_id))
+        database_url = f"sqlite:///{(self.root / 'pause.db').as_posix()}"
+        with patch.dict("os.environ", {
+            "MJOBS_OPERATION_MODE": "PERSONAL", "MJOBS_DATABASE_URL": database_url,
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0", "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+            "MJOBS_OUTPUT_DIR": str(self.root),
+        }), patch("workers.tasks.collect_source") as collect, patch("workers.tasks.recalculate"):
+            result = execute_operation(self.operation_id)
+        self.assertNotEqual(result["status"], "PAUSED", result)
+        collect.assert_not_called()
+        self.assertNotEqual(self.operation_state()[0], "QUEUED")
 
     def test_disabled_source_defers_queued_discovery(self):
         with self.store.engine.begin() as connection:

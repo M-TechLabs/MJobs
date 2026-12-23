@@ -149,17 +149,35 @@ def _discovery_pause_now(store, operation):
             store, connection, operation["kind"], operation["entity_id"], operation["params"])
 
 
-def _requeue_paused_discovery(store, operation_id, reason):
-    """Return a claimed DISCOVER to the queue with its attempt history intact."""
+def _requeue_paused_discovery(store, operation_id, attempt_count, reason):
+    """Return a claimed DISCOVER to the queue, fenced on attempt and cancellation.
+
+    Returns QUEUED, CANCELLED (cancel arrived first, so the operation is terminal),
+    or OWNERSHIP_EXPIRED when another owner has taken over the attempt.
+    """
     timestamp = now()
     with store.engine.begin() as connection:
-        connection.execute(update(m.operations).where(
+        requeued = connection.execute(update(m.operations).where(
             m.operations.c.id == operation_id, m.operations.c.state == "RUNNING",
+            m.operations.c.attempt_count == attempt_count,
+            m.operations.c.cancel_requested.is_(False),
         ).values(
             state="QUEUED", error=reason, lease_expires_at=None, next_attempt_at=None,
             current_step="PAUSED", completed_at=None, updated_at=timestamp,
             recovery_metadata={"action": "RESUME"},
-        ))
+        )).rowcount
+        if requeued == 1:
+            return "QUEUED"
+        cancelled = connection.execute(update(m.operations).where(
+            m.operations.c.id == operation_id, m.operations.c.state == "RUNNING",
+            m.operations.c.attempt_count == attempt_count,
+            m.operations.c.cancel_requested.is_(True),
+        ).values(
+            state="CANCELLED", error="CANCEL_REQUESTED", lease_expires_at=None,
+            next_attempt_at=None, current_step="FINALIZING", completed_at=timestamp,
+            updated_at=timestamp, recovery_metadata={},
+        )).rowcount
+        return "CANCELLED" if cancelled == 1 else "OWNERSHIP_EXPIRED"
 
 
 def _classify_unexpected_failure(error):
@@ -419,9 +437,13 @@ def execute_operation(operation_id, *, registry_module=None,
             # A pause committed after the pre-claim check requeues before any search work.
             claimed_pause = _discovery_pause_now(store, operation)
             if claimed_pause:
-                _requeue_paused_discovery(store, operation_id, claimed_pause)
-                return {"operation_id": operation_id, "status": "PAUSED",
-                        "error": claimed_pause}
+                outcome = _requeue_paused_discovery(
+                    store, operation_id, operation["attempt_count"], claimed_pause)
+                if outcome == "QUEUED":
+                    return {"operation_id": operation_id, "status": "PAUSED",
+                            "error": claimed_pause}
+                return {"operation_id": operation_id, "status": outcome,
+                        "error": "CANCEL_REQUESTED" if outcome == "CANCELLED" else None}
         local_cancellation = register_operation_cancellation(operation_id)
         started_at = time.monotonic()
         params = operation["params"] if isinstance(operation.get("params"), dict) else {}
@@ -1017,12 +1039,16 @@ def execute_operation(operation_id, *, registry_module=None,
                 if collection_budget is not None:
                     collection_stop_reason = error
             if (operation["kind"] == "DISCOVER" and state in {"FAILED", "BLOCKED"}
-                    and not pause_rescheduled):
-                # A pause that lands mid-run can surface as a disabled search or source
-                # error; keep the durable operation queued for resume instead of failing it.
+                    and error == "SOURCE_DISABLED" and not pause_rescheduled):
+                # Only a source paused mid-run requeues. The original failure is audited
+                # first so the evidence survives the resume.
                 paused_now = discovery_pause_reason(
                     store, connection, operation["kind"], operation["entity_id"], operation["params"])
-                if paused_now:
+                if paused_now == "SOURCE_PAUSED":
+                    store._audit(connection, operation_id, "DISCOVER_PAUSED_AFTER_FAILURE", {
+                        "original_error": error, "pause_reason": paused_now,
+                        "attempt_count": int(operation["attempt_count"]),
+                    })
                     state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
             if retry is not None:
                 state, error = "QUEUED", retry["error"]

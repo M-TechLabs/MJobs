@@ -6,9 +6,7 @@ from packages.persistence import models as m
 from services.automation.global_switches import discovery_profile_enabled
 
 
-DISCOVERY_PAUSE_CODES = frozenset({
-    "AUTOMATION_DISCOVERY_DISABLED", "SEARCH_PROFILE_PAUSED", "SOURCE_PAUSED",
-})
+DISCOVERY_PAUSE_CODES = frozenset({"AUTOMATION_DISCOVERY_DISABLED", "SOURCE_PAUSED"})
 
 
 def discovery_pause_reason(store, connection, kind, entity_id, params):
@@ -28,12 +26,7 @@ def discovery_pause_reason(store, connection, kind, entity_id, params):
             continue
         if not discovery_profile_enabled(profile):
             return "AUTOMATION_DISCOVERY_DISABLED"
-    search_profile_id = params.get("search_profile_id")
-    if isinstance(search_profile_id, str) and search_profile_id:
-        enabled = connection.execute(select(m.search_profiles.c.enabled).where(
-            m.search_profiles.c.id == search_profile_id)).scalar_one_or_none()
-        if enabled is not None and not enabled:
-            return "SEARCH_PROFILE_PAUSED"
+    # A disabled saved search is not a deferral: the run keeps its existing BLOCKED/FAILED contract.
     source_id = params.get("source_id")
     if isinstance(source_id, str) and source_id:
         source_enabled = connection.execute(select(m.job_sources.c.enabled).where(
