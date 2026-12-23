@@ -76,10 +76,11 @@ workflow files in `.github/workflows/`.
   `%LOCALAPPDATA%\mjobs-local-ci\` refuses a second job. `--wait` waits.
 - Small runners are protected: before a heavy job the wrapper checks the five
   `zoomies-2vcpu-4gb-*` containers for `Runner.Worker` or CPU above 10% and
-  refuses only when all of them are serving jobs, matching the Stage 1 plan
-  ("only when the five runners are not all busy"). The job uses the spare
-  2-CPU budget; `--ignore-runner-load` overrides the check. The wrapper never
-  stops or changes the runner containers.
+  refuses only when all five are serving jobs, matching the Stage 1 plan
+  ("only when the five runners are not all busy"). If fewer than five runner
+  containers are present, the check records the observed load and proceeds
+  under the same 2-CPU job cap. `--ignore-runner-load` overrides the check.
+  The wrapper never stops or changes the runner containers.
 - Containers are limited to 2 CPUs / 4 GB for jobs and 2 CPUs / 4 GB for the
   private daemon by default (`--cpus`, `--memory`, `--dind-cpus`,
   `--dind-memory`).

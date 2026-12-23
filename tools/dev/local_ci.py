@@ -1703,7 +1703,6 @@ class _DockerDirectContext(_DirectContext):
             "--cpus", self.options.cpus,
             "--memory", self.options.memory,
             "--pids-limit", "2048",
-            "--security-opt", "seccomp=unconfined",
             *_labels(self.spec.name, self.token, self.deadline),
         ]
         if self.dind:
@@ -2162,7 +2161,7 @@ def _run_one(spec: JobSpec, options: argparse.Namespace) -> int:
 
         if spec.heavy and not options.ignore_runner_load:
             total_runners, busy = small_runner_load(options.runner_cpu_threshold)
-            if total_runners and len(busy) >= total_runners:
+            if total_runners >= 5 and len(busy) >= total_runners:
                 report.notes.append("all small runners busy: " + ", ".join(busy))
                 print(f"[local-ci] REFUSE: all {total_runners} small runners are serving jobs: "
                       f"{', '.join(busy)}", file=sys.stderr)
@@ -2177,7 +2176,8 @@ def _run_one(spec: JobSpec, options: argparse.Namespace) -> int:
                 + (f" ({', '.join(busy)})" if busy else "")
             )
             print(
-                f"[local-ci] small runners busy {len(busy)}/{total_runners}; "
+                f"[local-ci] small runners busy {len(busy)}/{total_runners} "
+                f"(refuse only when all five are busy); "
                 "proceeding with one heavy job on the spare 2-CPU budget",
                 flush=True,
             )
