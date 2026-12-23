@@ -135,6 +135,9 @@ class JobPreferences(BaseModel):
     company_discovery: CompanyDiscoveryPreferences = Field(default_factory=CompanyDiscoveryPreferences)
     automation_switches: AutomationGlobalSwitches = Field(default_factory=AutomationGlobalSwitches)
     application_route_preference: Literal['PREFER_VERIFIED', 'USER_CHOICE'] = 'PREFER_VERIFIED'
+    # MJ-REQ-148: explicit opt-in for separate applications per evidence-proven
+    # distinct submission channel. Default remains one application per job.
+    application_channel_policy: Literal['SINGLE_APPLICATION', 'SEPARATE_APPLICATIONS'] = 'SINGLE_APPLICATION'
     form_preparation_enabled: bool = True
 
     def sensitive_answer_policy_for(self, category: SensitiveAnswerCategory) -> 'SensitiveAnswerPolicy':

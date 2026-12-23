@@ -270,6 +270,17 @@ def _jobs(connection, profile, profile_id):
         (m.applications.c.route_id.is_not(None), m.applications.c.route_id),
         else_=route_choice.c.route_id,
     )
+    primary_application_id = (
+        select(m.applications.c.id)
+        .where(
+            m.applications.c.job_id == m.jobs.c.id,
+            m.applications.c.profile_id == profile_id,
+        )
+        .order_by(m.applications.c.created_at, m.applications.c.id)
+        .limit(1)
+        .correlate(m.jobs)
+        .scalar_subquery()
+    )
     statement = select(
         m.jobs.c.id, m.companies.c.name.label("company"), m.jobs.c.requisition,
         m.jobs.c.title, m.jobs.c.description, m.jobs.c.skills, m.jobs.c.location,
@@ -282,8 +293,7 @@ def _jobs(connection, profile, profile_id):
         .outerjoin(m.matches, (m.matches.c.job_id == m.jobs.c.id)
                    & (m.matches.c.profile_id == profile_id)
                    & (m.matches.c.profile_version == profile["version"]))
-        .outerjoin(m.applications, (m.applications.c.job_id == m.jobs.c.id)
-                   & (m.applications.c.profile_id == profile_id))
+        .outerjoin(m.applications, m.applications.c.id == primary_application_id)
         .outerjoin(route_choice, route_choice.c.job_id == m.jobs.c.id)
         .outerjoin(m.routes, m.routes.c.id == route_id)
     ).order_by(m.jobs.c.title, m.companies.c.name, m.jobs.c.id).limit(MAX_EXPORT_ROWS + 1)

@@ -229,16 +229,35 @@ def capture_external_application(store, submitted: dict) -> dict:
     else:
         job_id, route_id, reconciliation = resolved
 
-    application_id = identity(job_id, data["profile_id"])
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         current_profile = connection.execute(select(m.profiles).where(
             m.profiles.c.id == data["profile_id"]).with_for_update()).mappings().one()
-        application = connection.execute(select(m.applications).where(
+        applications = [dict(row) for row in connection.execute(select(m.applications).where(
             m.applications.c.job_id == job_id,
             m.applications.c.profile_id == data["profile_id"],
-        ).with_for_update()).mappings().one_or_none()
+        ).order_by(m.applications.c.created_at, m.applications.c.id)
+            .with_for_update()).mappings()]
+        application = next(
+            (row for row in applications if row["route_id"] == route_id), None,
+        )
+        if application is None:
+            application = next(
+                (row for row in applications
+                 if row["id"] == identity(job_id, data["profile_id"])),
+                None,
+            )
+        if application is None and len(applications) == 1:
+            application = applications[0]
+        if application is None and len(applications) > 1:
+            raise ExternalCaptureConflict(
+                "External application could not be matched to one saved channel"
+            )
+        application_id = (
+            application["id"] if application is not None
+            else identity(job_id, data["profile_id"])
+        )
         if application is None:
             connection.execute(m.applications.insert().values(
                 id=application_id, job_id=job_id, route_id=route_id,

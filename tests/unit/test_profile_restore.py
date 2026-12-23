@@ -273,7 +273,10 @@ class ProfileRestoreTests(unittest.TestCase):
     def test_preview_and_plan_reserve_capacity_for_new_active_snapshot_and_facts(self):
         cases = {
             "fact_row_expansion": ([200, 9700], "SQL"),
-            "node_expansion": ([200] * 48, "SQL"),
+            # Each version snapshot now stores one additional preference field,
+            # leaving room for 198 facts per version below the input node bound
+            # while the restored active copy still exceeds it.
+            "node_expansion": ([198] * 48, "SQL"),
             "byte_expansion": ([200, 200], "x" * 9000),
         }
         for name, (fact_counts, fact_text) in cases.items():
@@ -294,14 +297,14 @@ class ProfileRestoreTests(unittest.TestCase):
                 self.assertEqual(payload, original)
 
     def test_near_limit_history_with_room_for_active_snapshot_remains_accepted(self):
-        payload = _versioned_fact_backup([200] * 47)
+        payload = _versioned_fact_backup([199] * 47)
         original = copy.deepcopy(payload)
         preview = preview_profile_restore(payload)
         plan = build_restore_plan(payload, "bounded-restored")
-        self.assertEqual(preview["counts"]["facts"], 200)
+        self.assertEqual(preview["counts"]["facts"], 199)
         self.assertEqual(len(plan["history"]["profile_versions"]), 47)
-        self.assertEqual(len(plan["history"]["profile_facts"]), 9400)
-        self.assertEqual(len(plan["profile"]["facts"]), 200)
+        self.assertEqual(len(plan["history"]["profile_facts"]), 9353)
+        self.assertEqual(len(plan["profile"]["facts"]), 199)
         self.assertEqual(payload, original)
 
     def test_discovery_history_requires_bounded_allowlisted_snapshot_and_safe_references(self):

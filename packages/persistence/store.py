@@ -238,6 +238,12 @@ class Store:
                 **incoming_preferences,
                 'form_preparation_enabled': previous_preferences['form_preparation_enabled'],
             }
+        if ('application_channel_policy' not in incoming_preferences
+                and 'application_channel_policy' in previous_preferences):
+            incoming_preferences = {
+                **incoming_preferences,
+                'application_channel_policy': previous_preferences['application_channel_policy'],
+            }
         if ('automation_switches' not in incoming_preferences
                 and 'automation_switches' in previous_preferences):
             incoming_preferences = {
@@ -390,7 +396,8 @@ class Store:
         facts.sort(key=lambda row: row["id"])
         # Document exclusions and local preparation do not affect job relevance.
         preferences = {key: value for key, value in profile.get("preferences", {}).items()
-                      if key not in {"avoid_terms", "form_preparation_enabled"}}
+                      if key not in {"avoid_terms", "form_preparation_enabled",
+                                     "application_channel_policy"}}
         return {"facts": facts, "preferences": preferences}
 
     def profile(self, profile_id, version=None, connection=None):
@@ -954,6 +961,17 @@ class Store:
                 .group_by(m.matches.c.job_id)
                 .subquery()
             )
+            primary_application_id = (
+                select(m.applications.c.id)
+                .where(
+                    m.applications.c.job_id == m.jobs.c.id,
+                    m.applications.c.profile_id == profile_id,
+                )
+                .order_by(m.applications.c.created_at, m.applications.c.id)
+                .limit(1)
+                .correlate(m.jobs)
+                .scalar_subquery()
+            )
             selected_columns = [m.jobs, m.companies.c.name.label("company"), m.routes.c.provider,
                 m.routes.c.url.label("application_url"),
                 counts.c.posting_count, m.matches.c.score.label("match_score"), m.matches.c.components.label("match_components"), m.matches.c.missing,
@@ -970,7 +988,7 @@ class Store:
                 .outerjoin(counts, counts.c.job_id == m.jobs.c.id)
                 .outerjoin(current_matches, current_matches.c.job_id == m.jobs.c.id)
                 .outerjoin(m.matches, m.matches.c.id == current_matches.c.match_id)
-                .outerjoin(m.applications, (m.applications.c.job_id == m.jobs.c.id) & (m.applications.c.profile_id == profile_id)))
+                .outerjoin(m.applications, m.applications.c.id == primary_application_id))
             if job_ids is not None:
                 statement = statement.where(m.jobs.c.id.in_(job_ids))
             if exclude_closed:
@@ -1499,9 +1517,22 @@ class Store:
 
     def job_application_summary(self, profile_id, job_id):
         """Return only the selected profile's bounded application summary for a job."""
+        summaries = self.job_application_summaries(profile_id, job_id)
+        if not summaries:
+            return None
+        primary = summaries[0]
+        return {
+            key: primary[key] for key in (
+                "id", "profile_id", "job_id", "title", "company",
+                "state", "target", "document_version",
+            )
+        }
+
+    def job_application_summaries(self, profile_id, job_id):
+        """Return all separately tracked application channels for one job/profile."""
         self.profile(profile_id)
         with self.engine.connect() as connection:
-            row = connection.execute(select(
+            rows = connection.execute(select(
                 m.applications.c.id,
                 m.applications.c.profile_id,
                 m.applications.c.job_id,
@@ -1510,13 +1541,19 @@ class Store:
                 m.applications.c.state,
                 m.applications.c.target,
                 m.applications.c.document_version,
+                m.applications.c.route_id,
+                m.routes.c.provider.label("route_provider"),
+                m.routes.c.url.label("application_url"),
+                m.applications.c.created_at,
+                m.applications.c.submitted_at,
             ).join(m.jobs, m.jobs.c.id == m.applications.c.job_id)
              .join(m.companies, m.companies.c.id == m.jobs.c.company_id)
+             .join(m.routes, m.routes.c.id == m.applications.c.route_id)
              .where(
                  m.applications.c.profile_id == profile_id,
                  m.applications.c.job_id == job_id,
-             )).mappings().one_or_none()
-            return dict(row) if row else None
+             ).order_by(m.applications.c.created_at, m.applications.c.id)).mappings()
+            return [dict(row) for row in rows]
 
     def applications(self, profile_id=None):
         with self.engine.connect() as connection:

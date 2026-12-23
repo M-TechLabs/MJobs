@@ -940,7 +940,9 @@ applications = table("applications", Column("job_id", ForeignKey("canonical_jobs
                      Column("fact_ids", JSON, nullable=False), Column("trace", JSON, nullable=False),
                      Column("document_version", Integer, nullable=False, server_default="1"),
                      Column("confirmation", JSON), Column("created_at", String(64), nullable=False), Column("submitted_at", String(64)),
-                     constraints=(UniqueConstraint("job_id", "profile_id"),
+                     constraints=(UniqueConstraint(
+                                      "job_id", "profile_id", "route_id",
+                                      name="uq_applications_job_profile_route"),
                                   CheckConstraint(APPLICATION_STATE_CHECK,
                                                   name="ck_applications_state_valid")))
 Index("ix_applications_profile_created_id", applications.c.profile_id,
