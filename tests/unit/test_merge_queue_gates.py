@@ -268,7 +268,11 @@ def _condition(expression, *, event='pull_request', labels=(), head='a' * 40,
     return eval(expression.replace('&&', ' and ').replace('||', ' or '), {'__builtins__': {}}, {})
 
 
-def _runner_labels(runner, *, event, fork=False, variable='', until=str(NOW + 900), template=False):
+MAIN_INTEGRATION_REF = 'M-TechLabs/MJobs/.github/workflows/integration.yml@refs/heads/main'
+
+
+def _runner_labels(runner, *, event, fork=False, variable='', until=str(NOW + 900), template=False,
+                   ref='refs/heads/main', workflow_ref=MAIN_INTEGRATION_REF):
     """Offline expression oracle for event-specific runner isolation assertions."""
     import json
     if not runner.startswith('${{'):
@@ -279,13 +283,15 @@ def _runner_labels(runner, *, event, fork=False, variable='', until=str(NOW + 90
         'github.event.pull_request.head.repo.full_name': repr('outside/fork' if fork else 'M-TechLabs/MJobs'),
         'github.repository': repr('M-TechLabs/MJobs'),
         'github.event_name': repr(event),
-        'github.ref': repr('refs/heads/main'),
+        'github.ref': repr(ref),
+        'github.workflow_ref': repr(workflow_ref),
         'needs.changes.outputs.local': repr('true' if local_available(variable, until, NOW) else 'false'),
     }
     for token, value in values.items():
         expression = expression.replace(token, value)
     labels = eval(expression.replace('&&', ' and ').replace('||', ' or '),
-                  {'__builtins__': {}, 'fromJSON': json.loads}, {})
+                  {'__builtins__': {}, 'fromJSON': json.loads,
+                   'format': lambda text, *args: text.format(*args)}, {})
     return {labels} if isinstance(labels, str) else set(labels)
 
 
@@ -325,6 +331,20 @@ def test_integration_shard_routing(event, fork, template, local):
                             variable='mtl-local')
     assert labels == ({'self-hosted', 'linux', 'x64', 'mtl-local-large'} if local else {'ubuntu-24.04'})
     assert _runner_labels(ROUTED_DOCKER_RUNS_ON, event=event, fork=fork, template=template) == {'ubuntu-24.04'}
+
+
+@pytest.mark.parametrize('ref,workflow_ref', [
+    (ref, f'M-TechLabs/MJobs/.github/workflows/integration.yml@{ref}')
+    for ref in ('refs/heads/feature', 'refs/heads/main-copy', 'refs/tags/main', 'refs/tags/v1.0.0', 'refs/pull/1/merge')
+] + [
+    ('refs/heads/main', 'M-TechLabs/MJobs/.github/workflows/integration.yml@refs/heads/feature'),
+    ('refs/heads/main', 'M-TechLabs/MJobs/.github/workflows/other.yml@refs/heads/main'),
+    ('refs/heads/main', 'outside/fork/.github/workflows/integration.yml@refs/heads/main'),
+    ('refs/heads/feature', MAIN_INTEGRATION_REF),
+])
+def test_manual_dispatch_outside_main_stays_hosted(ref, workflow_ref):
+    assert _runner_labels(ROUTED_DOCKER_RUNS_ON, event='workflow_dispatch', variable='mtl-local',
+                          ref=ref, workflow_ref=workflow_ref) == {'ubuntu-24.04'}
 
 
 def test_changes_job_publishes_the_availability_answer():

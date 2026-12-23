@@ -31,9 +31,11 @@ ROUTED_RUNS_ON = (
     "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
     "needs.changes.outputs.local == 'true' && "
     """fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}""")
-# Manual dispatch needs write access; template proof runs stay hosted.
+# Manual dispatch is local only for main's own workflow file; template proof runs stay hosted.
 ROUTED_DOCKER_RUNS_ON = (
-    "${{ (github.event_name == 'workflow_dispatch' && !inputs.postgres_template || github.event_name == 'pull_request' "
+    "${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' "
+    "&& github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) "
+    "&& !inputs.postgres_template || github.event_name == 'pull_request' "
     "&& github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.local == 'true' && "
     """fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}""")
 ROUTED_JOBS = {('ci.yml', 'python'): ROUTED_RUNS_ON, ('integration.yml', 'shard'): ROUTED_DOCKER_RUNS_ON}

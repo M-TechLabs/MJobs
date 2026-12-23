@@ -51,7 +51,7 @@ jobs:
     needs: changes
     if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')
     # Owner decision 2026-12-23: PR runs may use the local Docker runners; merge groups stay hosted.
-    runs-on: ${{ (github.event_name == 'workflow_dispatch' && !inputs.postgres_template || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) && !inputs.postgres_template || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}
     timeout-minutes: 35
     strategy:
       fail-fast: false

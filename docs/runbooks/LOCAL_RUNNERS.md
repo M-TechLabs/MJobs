@@ -24,6 +24,8 @@ The `changes` job checks switch and heartbeat (`tools/ci/local_route.py`).
 jobs. The Docker pool counts only while all its runners are idle, so a second run goes to GitHub
 instead of waiting. No secret is involved.
 
+A manual integration run is local only when dispatched from `main`; other branches and tags are hosted.
+
 ## Runners
 
 | Zoomies pool | Use | Docker |
