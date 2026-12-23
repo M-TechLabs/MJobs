@@ -9,10 +9,57 @@ RECOVERY_CASES = (
     'test_abandoned_execution_maintenance_redelivers_to_fresh_production_workhorse',
     'test_abandoned_mock_submit_with_unavailable_receipt_remains_uncertain_without_resubmission',
 )
-SPLIT_NODES = tuple(f'{RECOVERY_FILE}::{RECOVERY_CLASS}::{case}' for case in RECOVERY_CASES)
+
+# Stage 3: the nine integration tests that spend most of their wall time waiting
+# for real clocks, leases and RQ hard timeouts. They are scheduled as exact
+# nodes and run beside the other tests in their shard; no wait or timeout is
+# shortened.
+CLOCK_FILES: dict[str, tuple[str, ...]] = {
+    RECOVERY_FILE: (
+        f'{RECOVERY_FILE}::{RECOVERY_CLASS}::{RECOVERY_CASES[0]}',
+        f'{RECOVERY_FILE}::{RECOVERY_CLASS}::{RECOVERY_CASES[1]}',
+        f'{RECOVERY_FILE}::{RECOVERY_CLASS}::test_frozen_workhorse_timeout_reaps_captured_browser_descendants',
+        f'{RECOVERY_FILE}::{RECOVERY_CLASS}::test_frozen_mock_browser_timeout_reaps_captured_descendants',
+    ),
+    'tests/integration/test_rq_ack_redis_reconnect_sustain_009.py': (
+        'tests/integration/test_rq_ack_redis_reconnect_sustain_009.py::RqAckRedisReconnectRecoveryTests::'
+        'test_proxy_disconnect_natural_expiry_reclaims_and_fences_stale_attempt',
+        'tests/integration/test_rq_ack_redis_reconnect_sustain_009.py::RqAckRedisReconnectRecoveryTests::'
+        'test_terminal_commit_before_rq_ack_is_idempotent_after_natural_retry',
+    ),
+    'tests/integration/test_source_trust_construction_recovery_004.py': (
+        'tests/integration/test_source_trust_construction_recovery_004.py::SourceTrustConstructionRecovery004Tests::'
+        'test_cold_ssl_constructor_is_hard_timed_out_then_durably_requeued',
+    ),
+    'tests/integration/test_discover_workhorse_deadline_403.py': (
+        'tests/integration/test_discover_workhorse_deadline_403.py::TestDiscoverWorkhorseDeadline::'
+        'test_rq_timeout_signal_maps_to_durable_discover_failure',
+    ),
+    'tests/integration/test_company_monitoring_policy_transport.py': (
+        'tests/integration/test_company_monitoring_policy_transport.py::CompanyMonitoringPolicyTransportTests::'
+        'test_real_tls_floor_fifteen_rpm_five_samples_save_receipt',
+    ),
+}
+SPLIT_NODES = tuple(node for nodes in CLOCK_FILES.values() for node in nodes)
 SPLIT_IDENTITIES = {
-    (f'{RECOVERY_FILE.removesuffix(".py").replace("/", ".")}.{RECOVERY_CLASS}', case): node
-    for case, node in zip(RECOVERY_CASES, SPLIT_NODES, strict=True)
+    (f'{node.split("::", 1)[0].removesuffix(".py").replace("/", ".")}.'
+     f'{node.split("::")[1]}', node.split("::")[2]): node
+    for node in SPLIT_NODES
+}
+SPLIT_FILES = CLOCK_FILES
+
+# Conservative fallbacks only used if a refreshed profile omits a node. The
+# committed profile records every split node's measured duration.
+DEFAULT_CASE_SECONDS = {
+    SPLIT_NODES[0]: 152.0,
+    SPLIT_NODES[1]: 152.0,
+    SPLIT_NODES[2]: 92.0,
+    SPLIT_NODES[3]: 33.0,
+    SPLIT_NODES[4]: 183.0,
+    SPLIT_NODES[5]: 183.0,
+    SPLIT_NODES[6]: 92.0,
+    SPLIT_NODES[7]: 31.0,
+    SPLIT_NODES[8]: 31.0,
 }
 
 
@@ -21,21 +68,33 @@ def target_weights(files: list[str], timings: dict[str, float],
     """Keep every whole-file remainder; schedule known expensive cases independently."""
     targets = list(files)
     weights = dict(timings)
-    if RECOVERY_FILE in files:
-        targets.extend(SPLIT_NODES)
-        for node in SPLIT_NODES:
-            weights[node] = case_timings.get(node, 152.0)
-        weights[RECOVERY_FILE] = max(0.001, timings.get(RECOVERY_FILE, 305.0)
-                                     - sum(weights[node] for node in SPLIT_NODES))
+    for file in files:
+        nodes = SPLIT_FILES.get(file)
+        if not nodes:
+            continue
+        node_weights = {
+            node: case_timings.get(node, DEFAULT_CASE_SECONDS[node])
+            for node in nodes
+        }
+        targets.extend(nodes)
+        weights.update(node_weights)
+        original = timings.get(file)
+        if isinstance(original, (int, float)) and not isinstance(original, bool):
+            weights[file] = max(0.001, original - sum(node_weights.values()))
     return targets, weights
 
 
 def invocation(targets: list[str]) -> tuple[list[str], list[str]]:
-    """A shard owning the remainder runs the whole file minus exactly unowned cases."""
+    """A shard owning a file remainder runs the file minus exactly unowned split nodes."""
     selected = set(targets)
-    excluded = [node for node in SPLIT_NODES if RECOVERY_FILE in selected and node not in selected]
-    paths = [target for target in targets
-             if not (target in SPLIT_NODES and RECOVERY_FILE in selected)]
+    paths = [
+        target for target in targets
+        if not (target in SPLIT_NODES and target_file(target) in selected)
+    ]
+    excluded = [
+        node for node in SPLIT_NODES
+        if target_file(node) in selected and node not in selected
+    ]
     return paths, excluded
 
 

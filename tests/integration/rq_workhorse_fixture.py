@@ -127,10 +127,13 @@ def admit_redis(url):
     if not isinstance(url, str) or not url:
         raise ValueError("Explicit disposable CI Redis URL required")
     target = urlsplit(url)
+    database = target.path.lstrip("/")
+    if not database.isdigit() or not 0 <= int(database) <= 15:
+        raise ValueError("Requires disposable CI Redis database 0-15")
     if (target.scheme != "redis" or target.hostname != "127.0.0.1"
-            or target.port != 6379 or target.path != "/0" or target.username
+            or target.port != 6379 or target.username
             or target.password or target.query or target.fragment):
-        raise ValueError("Requires disposable CI Redis at 127.0.0.1:6379/0")
+        raise ValueError("Requires disposable CI Redis at 127.0.0.1:6379/<database>")
     return url
 
 
