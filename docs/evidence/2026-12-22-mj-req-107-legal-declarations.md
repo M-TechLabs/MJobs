@@ -44,11 +44,12 @@ untouched. The tested source is the commit that updates this file.
   Vitest tests.
 
 ## Executed locally (Windows, Python 3.12.10)
-- Focused legal, profile, preflight, answer matching/export/story-citation set (12 files):
-  118 passed, 918 subtests.
-- Broader affected unit/integration set (39 files): 342 passed, 34 skipped, 960 subtests.
-- `apps/web`: `npm test` 255 files, 2719 passed; `npm run typecheck` passed; `npm run build` passed;
-  eslint on the changed TypeScript files passed.
+- Focused legal, profile, preflight, answer matching/export/story-citation set (12 files) on the
+  source tree at `7166af6ac`: 118 passed, 918 subtests.
+- Broader affected unit/integration set (39 files) on fix commit `be0057431`: 342 passed, 34 skipped,
+  960 subtests.
+- `apps/web` on the source tree at `7166af6ac`: `npm test` 256 files, 2726 passed; `npm run build` (including
+  `npm run typecheck`) passed; eslint on the changed TypeScript files passed.
 - `tools.verification.catalogue`, `progress validate`, `progress_dashboard --check`, `py_compile`,
   `git diff --check`: passed.
 
