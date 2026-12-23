@@ -135,6 +135,10 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
   const scopeGeneration = scopeRef.current.key === scopeKey
     ? scopeRef.current.generation : scopeRef.current.generation + 1;
   const mountedRef = useRef(true);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  /** After a saved decision removes its item, focus moves to the next item (or the heading) once the batch updates. */
+  const pendingFocusRef = useRef<{ removed: string; target: string | null } | null>(null);
   const requestIdsRef = useRef(new Map<string, DailyReviewDecisionRequest>());
   const [uiState, setUiState] = useState<UiState>({
     scope: scopeGeneration, busy: null, error: null, notice: null,
@@ -150,6 +154,16 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || batch.items.some(item => item.job_id === pending.removed)) return;
+    pendingFocusRef.current = null;
+    const next = pending.target === null ? undefined : Array.from(
+      listRef.current?.querySelectorAll<HTMLElement>('li[data-job-id]') ?? [],
+    ).find(element => element.dataset.jobId === pending.target);
+    const nextButton = next?.querySelector<HTMLButtonElement>('button');
+    (nextButton ?? headingRef.current)?.focus();
+  });
   const scopeMatches = profileId.length > 0 && profileId === batchProfileId && /^[0-9a-f]{64}$/.test(batch.profile_version);
   const currentState = uiState.scope === scopeGeneration ? uiState : { scope: scopeGeneration, busy: null, error: null, notice: null };
   const itemCountLabel = batch.has_more
@@ -171,11 +185,15 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
       ...(decision === 'SNOOZED' ? { snooze_until: typeof snoozeUntil === 'function' ? snoozeUntil() : snoozeUntil } : {}),
     };
     requestIdsRef.current.set(requestKey, request);
+    pendingFocusRef.current = null;
     setUiState({ scope: actionScope, busy: { jobId, status: decision }, error: null, notice: null });
     try {
       await onDecision(profileId, jobId, request);
       if (mountedRef.current && scopeRef.current.generation === actionScope) {
         requestIdsRef.current.delete(requestKey);
+        const index = batch.items.findIndex(item => item.job_id === jobId);
+        const neighbour = batch.items[index + 1] ?? batch.items[index - 1];
+        pendingFocusRef.current = { removed: jobId, target: neighbour?.job_id ?? null };
         const notice = decision === 'REVIEWED'
           ? `Marked ${itemTitle} as reviewed.`
           : `Snoozed ${itemTitle} until the next local review day.`;
@@ -191,7 +209,7 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
   return <section className="daily-inbox-section" aria-label="Daily matched jobs inbox">
     <div className="ledger-section-heading">
       <div>
-        <h2>Daily matched jobs</h2>
+        <h2 ref={headingRef} tabIndex={-1}>Daily matched jobs</h2>
         <p>Matches and changes from today’s local review window.</p>
       </div>
       {(scopeMatches || headerAction) && <div className="ledger-section-action">
@@ -225,9 +243,9 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
           title="No daily items"
           reason="No new matched jobs or review items in this daily window."
         />
-      : <ol className="daily-inbox-list">{batch.items.map(item => {
+      : <ol className="daily-inbox-list" ref={listRef}>{batch.items.map(item => {
         const meta = KIND_META[item.kind];
-        return <li key={item.job_id}>
+        return <li key={item.job_id} data-job-id={item.job_id}>
           <article className="daily-inbox-item" aria-label={`${item.title} at ${item.company}`}>
             <div className="daily-inbox-item-head">
               <div className="daily-inbox-item-title">

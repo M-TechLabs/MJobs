@@ -276,4 +276,37 @@ describe('Daily matched jobs inbox', () => {
     }
     expect(onRefresh).toHaveBeenCalledTimes(cases.length);
   });
+  it('moves focus to the next item after a saved decision removes the acted item', async () => {
+    const twoItems: DailyReviewBatch = {
+      ...batch,
+      items: [batch.items[0], { ...batch.items[0], job_id: 'job-2', kind: 'MATERIAL_CHANGE', title: 'Platform Engineer' }],
+    };
+    const onDecision = vi.fn().mockResolvedValue(undefined);
+    await render(<DailyReviewInbox {...props({ batch: twoItems, onDecision })} />);
+    await click(getByRole(inbox(), 'article', { name: 'Systems Engineer at Fixture Co' }).querySelector('button')!);
+    expect(onDecision).toHaveBeenCalledTimes(1);
+    const remaining: DailyReviewBatch = { ...twoItems, items: [twoItems.items[1]] };
+    await render(<DailyReviewInbox {...props({ batch: remaining, onDecision })} />);
+    expect(document.activeElement?.textContent).toBe('Mark reviewed');
+    expect(document.activeElement?.closest('article')?.getAttribute('aria-label')).toBe('Platform Engineer at Fixture Co');
+  });
+
+  it('moves focus to the inbox heading when the last item is snoozed', async () => {
+    const onDecision = vi.fn().mockResolvedValue(undefined);
+    await render(<DailyReviewInbox {...props({ onDecision })} />);
+    const snooze = getByRole(inbox(), 'article', { name: 'Systems Engineer at Fixture Co' }).querySelectorAll('button')[1];
+    await click(snooze);
+    await render(<DailyReviewInbox {...props({ batch: { ...batch, items: [] }, onDecision })} />);
+    expect(document.activeElement?.tagName).toBe('H2');
+    expect(document.activeElement?.textContent).toBe('Daily matched jobs');
+  });
+
+  it('keeps focus on the acted control while the item stays in the batch', async () => {
+    const onDecision = vi.fn().mockResolvedValue(undefined);
+    await render(<DailyReviewInbox {...props({ onDecision })} />);
+    const markBtn = getByRole(inbox(), 'button', { name: 'Mark reviewed' });
+    await click(markBtn);
+    expect(getByRole(inbox(), 'status').textContent).toBe('Marked Systems Engineer as reviewed.');
+    expect(document.activeElement?.tagName).not.toBe('H2');
+  });
 });

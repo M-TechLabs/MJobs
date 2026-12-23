@@ -150,6 +150,16 @@ _CONTRAST_AND_LAYOUT_SCRIPT = """() => {
   };
 }"""
 
+_ACTIVE_ARTICLE_SCRIPT = """() => {
+  const el = document.activeElement;
+  const article = el && el.closest('article');
+  return {
+    tag: el ? el.tagName : null,
+    text: el ? el.textContent.trim() : null,
+    article: article ? article.getAttribute('aria-label') : null,
+  };
+}"""
+
 _FOCUS_STATE_SCRIPT = """() => {
   const el = document.activeElement;
   if (!el) return null;
@@ -753,6 +763,12 @@ class DailyReviewInboxConnectedBrowserTests(unittest.TestCase):
                 expect(inbox).to_contain_text("2 items")
                 expect(inbox).to_contain_text("1 material change, 1 needs attention")
                 audit_report["focus_after_decision"]["afterMarkReviewedEnter"] = page.evaluate(_FOCUS_STATE_SCRIPT)
+                focus_after_review = page.evaluate(_ACTIVE_ARTICLE_SCRIPT)
+                self.assertEqual(focus_after_review["tag"], "BUTTON", focus_after_review)
+                self.assertIn(focus_after_review["text"], ("Mark reviewed", "Snooze"), focus_after_review)
+                self.assertIsNotNone(focus_after_review["article"], focus_after_review)
+                self.assertNotEqual(focus_after_review["article"], "Senior Platform Engineer at Northstar Metrics",
+                                    focus_after_review)
 
                 for state_name, theme in (("feedback-light-desktop", "light"), ("feedback-dark-desktop", "dark")):
                     with self.subTest(state=state_name):
@@ -785,6 +801,11 @@ class DailyReviewInboxConnectedBrowserTests(unittest.TestCase):
                 expect(inbox.get_by_role("article")).to_have_count(1)
                 expect(inbox).to_contain_text("1 item")
                 audit_report["focus_after_decision"]["afterSnoozeSpace"] = page.evaluate(_FOCUS_STATE_SCRIPT)
+                focus_after_snooze = page.evaluate(_ACTIVE_ARTICLE_SCRIPT)
+                self.assertEqual(focus_after_snooze["tag"], "BUTTON", focus_after_snooze)
+                self.assertEqual(focus_after_snooze["text"], "Mark reviewed", focus_after_snooze)
+                self.assertEqual(focus_after_snooze["article"], "Systems Integration Engineer at Harborlight Systems",
+                                 focus_after_snooze)
 
                 # Reload and confirm persistence of both decisions (only ATTENTION remains).
                 page.reload(wait_until="domcontentloaded")
