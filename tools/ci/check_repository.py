@@ -25,11 +25,11 @@ LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
 # An edit to any of these workflows needs a fresh review and a replacement of its pin.
 PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
 # Owner decisions 2026-12-23: only these jobs may run on the org's local runners, never for a fork
-# pull request. The changes job reports whether the runner host is available and, for a merge group,
-# that no queued pull request is from a fork. See docs/runbooks/LOCAL_RUNNERS.md.
+# pull request; merge groups stay hosted. The changes job reports whether the runner host is
+# available; without that the job is GitHub-hosted. See docs/runbooks/LOCAL_RUNNERS.md.
 ROUTED_RUNS_ON = (
-    "${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request' "
-    "&& github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.local == 'true' && "
+    "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
+    "needs.changes.outputs.local == 'true' && "
     """fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}""")
 # Manual dispatch is local only for main's own workflow file; template proof runs stay hosted.
 ROUTED_DOCKER_RUNS_ON = (

@@ -32,14 +32,13 @@ jobs:
         env:
           MJOBS_LOCAL_SWITCH: ${{ vars.MJOBS_PYTHON_RUNS_ON }}
           MJOBS_LOCAL_UNTIL: ${{ vars.MJOBS_LOCAL_UNTIL }}
-          GH_TOKEN: ${{ github.token }}
         run: python -m tools.ci.local_route
   python:
     name: Python / unit and integrity
     needs: changes
     if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
     # Owner decision 2026-12-23: light jobs may run on the local runners.
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -108,7 +107,7 @@ jobs:
     name: Web / Vitest and production build
     needs: changes
     if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -130,6 +129,10 @@ jobs:
         run: npm run typecheck --prefix apps/web
       - name: Test trusted automated-review policy and rejection cases
         run: node --test tests/ci/verified_review.test.cjs
+      # Vitest sizes its workers from every core Docker reports, not the runner's two.
+      - name: Cap Vitest workers on the local runner
+        if: runner.environment == 'self-hosted'
+        run: echo 'VITEST_MAX_WORKERS=2' >> "$GITHUB_ENV"
       - name: Test frontend with scoped V8 coverage
         run: npm test --prefix apps/web
       - name: Enforce frontend coverage floor
@@ -147,7 +150,7 @@ jobs:
   repository:
     name: Repository / policy and docs
     needs: changes
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

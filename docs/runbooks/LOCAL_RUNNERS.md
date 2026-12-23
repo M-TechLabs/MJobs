@@ -1,11 +1,11 @@
 # Local CI runners (mtl-local)
 
 Owner decisions 2026-12-23: the CI Python, web and repository-policy jobs may run on M-TechLabs
-organization runners on MulattoTechBox for pull request and merge-queue runs, and the integration
-shards for pull request and manual runs. Privileged Docker-capable ephemeral runners are approved.
-Fork pull requests never use them, and a merge group whose queue holds a fork pull request stays
-hosted. Fork workflows from outside contributors need approval before they run; do not approve one
-that asks for a local runner.
+organization runners on MulattoTechBox for pull request runs, and the integration shards for pull
+request and manual runs. Privileged Docker-capable ephemeral runners are approved. Fork pull
+requests never use them. Merge groups stay hosted until recovering a stuck one has been tried live.
+Fork workflows from outside contributors need approval before they run; do not approve one that
+asks for a local runner.
 
 ## Routing
 
@@ -25,9 +25,7 @@ The `changes` job checks switch and heartbeat (`tools/ci/local_route.py`).
 jobs: the light pool needs one free runner, the Docker pool needs all of them free, so extra runs go
 to GitHub instead of piling up. No secret is involved.
 
-A queued job is treated as stuck only when its pool has no runner online. Re-running a stuck
-merge-queue run has not been tried live; it may eject the pull request from the queue, which then has
-to be queued again by hand.
+A queued job is treated as stuck only when its pool has no runner online.
 
 A manual integration run is local only when dispatched from `main`; other branches and tags are hosted.
 

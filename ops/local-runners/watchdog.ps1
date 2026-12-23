@@ -13,7 +13,7 @@ $Repo = 'M-TechLabs/MJobs'
 # Heartbeats hold epoch seconds; 0 means hosted. A pool is offered only while enough of it is free, so
 # a busy PC sends the next run to GitHub. The Docker pool's jobs are few and long: it needs every runner.
 $Pools = @(
-    @{ Label = 'mtl-local'; Heartbeat = 'MJOBS_LOCAL_UNTIL'; Workflow = 'ci.yml'; Events = @('pull_request', 'merge_group'); NeedsAll = $false },
+    @{ Label = 'mtl-local'; Heartbeat = 'MJOBS_LOCAL_UNTIL'; Workflow = 'ci.yml'; Events = @('pull_request'); NeedsAll = $false },
     @{ Label = 'mtl-local-large'; Heartbeat = 'MJOBS_LOCAL_DOCKER_UNTIL'; Workflow = 'integration.yml'; Events = @('pull_request', 'workflow_dispatch'); NeedsAll = $true }
 )
 $Lifetime = 900                    # written this far ahead

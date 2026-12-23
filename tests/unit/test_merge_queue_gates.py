@@ -355,8 +355,7 @@ def test_changes_job_publishes_the_availability_answer():
     step = next(step for step in job['steps'] if step.get('id') == 'route')
     assert step['run'] == 'python -m tools.ci.local_route'
     assert step['env'] == {'MJOBS_LOCAL_SWITCH': '${{ vars.MJOBS_PYTHON_RUNS_ON }}',
-                           'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_UNTIL }}',
-                           'GH_TOKEN': '${{ github.token }}'}
+                           'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_UNTIL }}'}
 
 
 @pytest.mark.parametrize('until', ['', '0', 'soon', '-1', ' 1', str(NOW), str(NOW - 1), str(NOW + 3601), '²'])
@@ -497,27 +496,8 @@ def test_heavy_aggregate_shell_requires_success_unless_pr_scope_exception():
             assert run.returncode == expected, (name, result, heavy, draft, run.stdout)
 
 
-def _queue(*forks, more=False):
-    nodes = [{'pullRequest': {'isCrossRepository': fork}} for fork in forks]
-    return {'data': {'repository': {'mergeQueue': {'entries': {
-        'pageInfo': {'hasNextPage': more}, 'nodes': nodes}}}}}
-
-
-@pytest.mark.parametrize('reply,free', [
-    (_queue(False, False), True), (_queue(False, True), False), (_queue(False, more=True), False),
-    (_queue(), False), (_queue(None), False), (None, False), ({'data': None}, False),
-    ({**_queue(False), 'errors': [{'message': 'partial'}]}, False),
-])
-def test_merge_group_needs_a_fork_free_queue(reply, free):
-    assert local_route.queue_is_fork_free(reply) is free
-
-
-@pytest.mark.parametrize('forks,expected', [((False,), 'local=true'), ((True,), 'local=false')])
-def test_route_checks_the_queue_only_for_merge_groups(tmp_path, monkeypatch, capsys, forks, expected):
-    monkeypatch.delenv('GITHUB_OUTPUT', raising=False)
-    monkeypatch.setenv('GITHUB_EVENT_NAME', 'merge_group')
-    monkeypatch.setenv('MJOBS_LOCAL_SWITCH', 'mtl-local')
-    monkeypatch.setenv('MJOBS_LOCAL_UNTIL', str(int(time.time()) + 900))
-    monkeypatch.setattr(local_route, 'fetch_queue', lambda: _queue(*forks))
-    assert local_route.main() == 0
-    assert capsys.readouterr().out.strip() == expected
+def test_web_caps_vitest_workers_only_on_the_local_runner():
+    steps = dict(_workflows())['ci.yml']['jobs']['web']['steps']
+    cap = next(i for i, step in enumerate(steps) if 'VITEST_MAX_WORKERS=2' in step.get('run', ''))
+    assert steps[cap]['if'] == "runner.environment == 'self-hosted'"
+    assert cap < next(i for i, step in enumerate(steps) if step.get('run') == 'npm test --prefix apps/web')
