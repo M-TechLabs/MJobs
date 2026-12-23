@@ -542,6 +542,8 @@ class AtsCompatibilityApiTests(unittest.TestCase):
         self.assertEqual(missing.json()["reason"], "TRUSTED_PROFILE_UNAVAILABLE")
         self.assertEqual(missing.json()["ats_profile_id"], "not-registered")
         self.assertEqual(missing.json()["document_sha256"], self.txt_resume["sha256"])
+        self.assertIn("scoring_explanation", missing.json())
+        self.assertIsNone(missing.json()["scoring_explanation"])
 
     def test_stale_not_yet_effective_and_invalid_date_are_unknown(self):
         stale_profile, stale_content = compatibility_profile(
@@ -574,12 +576,36 @@ class AtsCompatibilityApiTests(unittest.TestCase):
         self.assertEqual(stale.json()["signals"], [])
         self.assertEqual(stale.json()["document_sha256"], self.txt_resume["sha256"])
         self.assertTrue(stale.json()["document_unchanged"])
+        self.assertIn("scoring_explanation", stale.json())
+        self.assertIsNone(stale.json()["scoring_explanation"])
 
         future = self.evaluate(
             resume_id=self.txt_resume["id"], ats_provider="icims", as_of="2026-12-18"
         )
         self.assertEqual(future.json()["status"], "UNKNOWN")
         self.assertEqual(future.json()["reason"], "PROFILE_NOT_YET_EFFECTIVE")
+        self.assertIn("scoring_explanation", future.json())
+        self.assertIsNone(future.json()["scoring_explanation"])
+
+        explicit_stale = self.evaluate(
+            resume_id=self.txt_resume["id"], ats_profile_id="workday-stale-v1",
+            as_of="2026-12-18",
+        )
+        self.assertEqual(explicit_stale.status_code, 200, explicit_stale.text)
+        self.assertEqual(explicit_stale.json()["status"], "UNKNOWN")
+        self.assertEqual(explicit_stale.json()["reason"], "PROFILE_STALE")
+        self.assertIn("scoring_explanation", explicit_stale.json())
+        self.assertIsNone(explicit_stale.json()["scoring_explanation"])
+
+        explicit_future = self.evaluate(
+            resume_id=self.txt_resume["id"], ats_profile_id="icims-future-v1",
+            as_of="2026-12-18",
+        )
+        self.assertEqual(explicit_future.status_code, 200, explicit_future.text)
+        self.assertEqual(explicit_future.json()["status"], "UNKNOWN")
+        self.assertEqual(explicit_future.json()["reason"], "PROFILE_NOT_YET_EFFECTIVE")
+        self.assertIn("scoring_explanation", explicit_future.json())
+        self.assertIsNone(explicit_future.json()["scoring_explanation"])
 
         invalid_date = self.evaluate(
             resume_id=self.txt_resume["id"], ats_profile_id="generic-v1", as_of="2026-13-40"
@@ -611,6 +637,8 @@ class AtsCompatibilityApiTests(unittest.TestCase):
         self.assertEqual(tampered.json()["status"], "UNKNOWN")
         self.assertEqual(tampered.json()["reason"], "PROFILE_EVIDENCE_MISMATCH_OR_INVALID")
         self.assertEqual(tampered.json()["signals"], [])
+        self.assertIn("scoring_explanation", tampered.json())
+        self.assertIsNone(tampered.json()["scoring_explanation"])
 
         malformed_profile, malformed_content = compatibility_profile(provider="breezy")
         register_ats_compatibility_profile(
@@ -632,6 +660,8 @@ class AtsCompatibilityApiTests(unittest.TestCase):
         self.assertEqual(malformed.json()["status"], "UNKNOWN")
         self.assertEqual(malformed.json()["reason"], "PROFILE_EVIDENCE_MISMATCH_OR_INVALID")
         self.assertEqual(malformed.json()["signals"], [])
+        self.assertIn("scoring_explanation", malformed.json())
+        self.assertIsNone(malformed.json()["scoring_explanation"])
 
     def test_malformed_registration_is_rejected_without_persisting(self):
         bad_hash_profile, bad_hash_content = compatibility_profile(provider="jobvite")

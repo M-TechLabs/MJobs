@@ -43,6 +43,7 @@ def _unknown(reason: str, *, signals: list | None = None, document_sha256=None) 
         "signals": signals or [],
         "score": None,
         "score_kind": None,
+        "scoring_explanation": None,
     }
 
 

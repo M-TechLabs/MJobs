@@ -135,8 +135,12 @@ class AtsResumeCompatibility462Tests(unittest.TestCase):
             as_of="2026-12-14",
         )
         self.assertEqual(stale["reason"], "PROFILE_STALE")
+        self.assertIn("scoring_explanation", stale)
+        self.assertIsNone(stale["scoring_explanation"])
         self.assertEqual(missing["status"], "UNKNOWN")
         self.assertEqual(missing["reason"], "TRUSTED_PROFILE_AUTHORITY_MISSING")
+        self.assertIn("scoring_explanation", missing)
+        self.assertIsNone(missing["scoring_explanation"])
 
     def test_empty_profile_configuration_remains_unknown(self):
         record = profile()

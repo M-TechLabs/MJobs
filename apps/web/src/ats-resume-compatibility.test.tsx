@@ -334,6 +334,40 @@ describe('ATS resume compatibility panel', () => {
     expect(container.textContent).not.toContain('Local format and parse compatibility:');
   });
 
+  it('shows explicit stale-profile UNKNOWN instead of rejecting it as malformed', async () => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/ats-resume-compatibility/profiles')) return profilesResponse;
+      return evaluation({
+        status: 'UNKNOWN',
+        reason: 'PROFILE_STALE',
+        profile: null,
+        signals: [],
+        requested_ats_provider: null,
+        profile_scope: 'EXPLICIT_PROFILE',
+        limitations: [
+          'These are local format and text-parser observations, not an employer hiring score.',
+          'Provider-specific applicability and rules remain UNKNOWN.',
+          'The original document was read only; no resume bytes were modified.',
+        ],
+        score: null,
+        score_kind: null,
+        scoring_explanation: null,
+      });
+    });
+    await renderConnected();
+    await selectOptions();
+    await act(async () => fireEvent.click(
+      getByRole(container, 'button', {name: 'Check ATS compatibility'}),
+    ));
+    await settle();
+    expect(container.textContent).toContain('Compatibility observations: UNKNOWN');
+    expect(container.textContent).toContain('PROFILE_STALE');
+    expect(container.querySelectorAll('[data-signal-id]').length).toBe(0);
+    expect(container.textContent).toContain('No compatibility score is reported for this result.');
+    expect(container.textContent).not.toContain('did not match the selected');
+    expect(container.textContent).not.toContain('Local format and parse compatibility:');
+  });
+
   it('rejects a mismatched document hash readback and shows no result', async () => {
     apiMock.mockImplementation(async (path: string) => {
       if (path.endsWith('/ats-resume-compatibility/profiles')) return profilesResponse;
