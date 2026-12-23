@@ -14,7 +14,7 @@ PROXY_BINARY = 'c59f7d9df8817cda1b8fbfe16bd77e313f8c0674f1b44ecc8e47b03917e71be4
 def plan():
     root = Path(__file__).resolve().parent
     files = ('Dockerfile', 'contract.py', 'runtime.py', 'guard.py', 'job-started.sh',
-             'input-binding.json', 'qualification.py')
+             'input-binding.json', 'qualification.py', 'pilot_job.py')
     return {'schema': 1, 'status': 'NOT_RUN', 'activation': 'HOLD',
             'runner_image': None, 'tools_image': TOOLS_IMAGE,
             'runner_template_image': RUNNER_TEMPLATE, 'profile_sha256': PROFILE,

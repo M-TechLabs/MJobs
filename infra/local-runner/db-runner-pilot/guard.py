@@ -1,8 +1,11 @@
-"""Root-owned hook integrity checks. Live admission is deliberately unavailable."""
+"""Root-owned hook integrity checks and the pre-job admission gate."""
 import os
 from pathlib import Path
 import stat
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pilot_job  # noqa: E402
 
 
 def verify_owned(path, mode=0o755):
@@ -18,7 +21,8 @@ def verify_owned(path, mode=0o755):
 
 
 def verify_hooks():
-    for name in ('job-started.sh', 'guard.py', 'runtime.py', 'contract.py'):
+    for name in ('job-started.sh', 'guard.py', 'runtime.py', 'contract.py', 'pilot_job.py',
+                 'jit_config.py'):
         verify_owned(Path('/opt/mjobs/b1') / name)
     verify_owned('/opt/mjobs/b1/input-binding.json', mode=0o644)
     if os.getuid() != 1001:
@@ -28,14 +32,13 @@ def verify_hooks():
 def main():
     try:
         verify_hooks()
-    except (OSError, ValueError):
-        print('b1: untrusted hook installation', file=sys.stderr)
+        pilot_job.wait_for_admission(
+            os.environ, lambda: pilot_job.load_admission(verify_owned), pilot_job.ADMISSION_WAIT)
+    except (OSError, ValueError, KeyError):
+        pilot_job.write_receipt(pilot_job.receipt('REFUSED', 'admission'))
+        print('b1: no verified admission for this job; activation HOLD', file=sys.stderr)
         return 1
-    # A job-provided event or environment is not an authenticated release.
-    # Until the supervisor integrates independent admission and one-use release
-    # receipts, even a same-repository payload must not open the live path.
-    print('b1: live admission unavailable; activation HOLD', file=sys.stderr)
-    return 1
+    return 0
 
 
 if __name__ == '__main__':

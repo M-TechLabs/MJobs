@@ -348,6 +348,7 @@ def test_refused_initialization_cannot_touch_old_data(tmp_path, request_value, m
 
 def test_guard_cannot_accept_environment_as_approval(monkeypatch):
     monkeypatch.setattr(guard, 'verify_hooks', lambda: None)
+    monkeypatch.setattr(guard.pilot_job, 'ADMISSION_WAIT', 0)
     monkeypatch.setenv('GITHUB_REPOSITORY', contract.REPOSITORY)
     monkeypatch.setenv('B1_APPROVED', 'true')
     assert guard.main() == 1

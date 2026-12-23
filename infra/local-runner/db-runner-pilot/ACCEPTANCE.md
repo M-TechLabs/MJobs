@@ -99,6 +99,6 @@ non-required live qualification window**, not activation or continuous operation
    approval if actually necessary. Stop after the one window and report results.
 
 Live API calls, job registration, upload/download and authenticated attribution
-are **NOT_RUN** here. The root hook and `runtime.py job` deliberately remain
-closed until the trusted adapter and this approved window exist. A separate
+are **NOT_RUN** here. The root hook and `runtime.py job` refuse without a
+root-owned admission record; no trusted adapter writes one yet and no window is approved. A separate
 production routing/fallback lane cannot make this manual pilot live.

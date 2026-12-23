@@ -2,9 +2,9 @@
 
 This is the isolated #1907 runner lane for a **manual, non-required** B1 pilot.
 It changes no workflow, routing, repository variable, approval store or runner
-registration. The default entry point and the live job hook refuse work. Only
-the explicitly selected `qualify` entry point implements nonregistered local
-qualification. No new image has been built or qualified for this recipe yet.
+registration. The default entry point refuses. The `job` command and the pre-job
+hook refuse unless a root-owned admission record matches the exact job, and nothing
+writes that record yet. No new image has been built or qualified for this recipe.
 
 The audited Phase 1 pair is **5 and 4** on application commit
 `6178d2e884991c3fc4ad0f123439dbe8cf42e79b`, hosted run `51207269833` attempt 1.
@@ -75,8 +75,7 @@ Root-owned pre-job hook, installed in the image:
 /opt/mjobs/b1/job-started.sh
 ```
 
-Reserved workflow command, parsed but **unconditionally refused** until the
-trusted supervisor/guard adapter is integrated and independently reviewed:
+Workflow command, refused without a matching admission:
 
 ```sh
 /usr/local/bin/python -I /opt/mjobs/b1/runtime.py job \
@@ -86,12 +85,50 @@ trusted supervisor/guard adapter is integrated and independently reviewed:
   --operator-release-sha256 "$B1_OPERATOR_RELEASE_SHA256"
 ```
 
+## Proposed supervisor handshake (no host side exists)
+
+1. Create the slot from the qualified image with command `listen` and an open stdin,
+   on the owned internal network, with the existing limits. Write the JIT config to
+   stdin and close it. `listen` verifies the root-owned hooks and runner template,
+   copies the runner to `/work/listener`, runs `Runner.Listener run` once with the
+   config only in that child's initial environment, then deletes the runner
+   credential files. It never takes the config from argv, container env or a file.
+2. GitHub assigns the job; the hook waits up to 300 seconds.
+3. After authenticated run/job readback and `attribute_assignment`, the host creates
+   `/opt/mjobs/b1/admission/admission.json` in that exact container, owned by root,
+   mode 0444. The directory is root-owned, so UID 1001 cannot create or change it.
+
+The record has exactly these keys: `schema_version` (1), `kind`
+(`b1-pilot-job-admission`), `repository`, `workflow_path`, `workflow_head_sha`,
+`workflow_blob_sha`, `run_id`, `run_attempt`, `job_id`, `generation`, `slot`,
+`shard`, `runner_name`, `requested_sha`, `source_ref`, `source_tree`,
+`release_sha256`, `binding_sha256`, `stop_at` (integer UTC epoch seconds, at most
+1800 ahead; it shortens the command deadline and never extends it).
+
+The hook checks the record against the runner's repository, event, ref, workflow
+ref and SHA, run, attempt and runner name. The `job` command checks them again with
+its arguments, runs once per container, and refuses a source tree that differs.
+
+## Job receipt
+
+`/work/listener/_work/_b1-receipt/b1-pilot-receipt.json`, at most 16384 bytes,
+created once. Artifact name
+`b1-pilot-receipt-<run_id>-<run_attempt>-shard-<shard>`, holding only that file.
+Keys: `schema_version`, `kind` (`b1-pilot-job-receipt`), `status`, `reason`,
+`generation`, `slot`, `shard`, `run_id`, `run_attempt`, `job_id`,
+`workflow_head_sha`, `workflow_blob_sha`, `requested_sha`, `source_tree`,
+`release_sha256`, `binding_sha256`, `test_exit`, `runtime_report_sha256`,
+`outcomes_sha256`. Unknown values are null; refusals carry no identity. No logs,
+errors, commands, paths, environment or secrets. No status is a PASS: the host must
+verify the artifact digest from authenticated records, compare the bytes with its
+own copy from the exact container and match every identity. Missing or invalid
+evidence quarantines. The workflow has no upload step yet.
+
 The host supervisor resolves the release from an external operator-controlled
 store, validates the independent approval, purpose, expiry, nonce and final
 binding, then consumes the nonce atomically **before first mutation**. Nothing
 in workflow environment, JSON event data or a bare digest grants admission.
 No approval nonce, JIT material or host credential is exposed as a job input.
-JIT configuration must remain bounded, stdin-only and one-use when integrated.
 
 The future host adapter must obtain run/job objects through authenticated GitHub
 APIs and reuse/adapt `activation_receipts.attribute_job`, verifying:
@@ -107,8 +144,8 @@ pushes and merge groups stay hosted/refused by this pilot guard.
 
 The job receipt is null before assignment. An unknown or mismatched assignment
 quarantines the lease. Successful removal cannot be recorded without attribution,
-artifact/log evidence and exact-ID cleanup. The current hook rejects all jobs
-while these adapters are missing. No synthetic receipt can open it.
+artifact/log evidence and exact-ID cleanup. The hook rejects every job while no
+host writes the admission record. No workflow input can stand in for it.
 
 ## Two-slot supervisor and nonregistered runtime contract
 

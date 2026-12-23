@@ -1,4 +1,4 @@
-"""One disposable, nonregistered shard qualification; default is refusal.
+"""Disposable shard runtime: qualification, listener and admitted job. Default refuses.
 
 The supervisor owns image/network admission, deadline enforcement and evidence
 collection. Container-generated measurements are observations, not approvals.
@@ -21,7 +21,8 @@ import time
 # are imported here; verify_hooks checks their ownership before executing work.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from contract import Request, Refusal, TIMEOUT, TOOLS_IMAGE, exact_hex  # noqa: E402
-from guard import verify_hooks  # noqa: E402
+from guard import verify_hooks, verify_owned  # noqa: E402
+import pilot_job  # noqa: E402
 
 DATABASES = ('mjobs_test', 'mjobs_worker_recovery', 'mjobs_test_application_crash',
              'mjobs_test_backup_credentials', 'mjobs_test_durable_extraction',
@@ -165,7 +166,11 @@ def check_cgroup(root=Path('/sys/fs/cgroup'), proc=Path('/proc/self/status')):
 
 
 class Qualification:
-    def __init__(self, request, work=Path('/work'), evidence=Path('/evidence')):
+    def __init__(self, request, work=Path('/work'), evidence=Path('/evidence'),
+                 expected_tree=None, stop_at=None):
+        self.expected_tree = expected_tree
+        # An admission stop can only shorten the command deadline.
+        self.limit = TIMEOUT if stop_at is None else min(TIMEOUT, stop_at - time.time())
         self.request = request
         self.directory = work / request.request_id
         self.root = self.directory / 'source'
@@ -177,9 +182,9 @@ class Qualification:
                        'artifact_upload': 'NOT_RUN', 'job_log_download': 'NOT_RUN'}
 
     def run(self, args, *, env=None, cwd=None, check=True):
-        remaining = TIMEOUT - (time.monotonic() - self.start)
+        remaining = self.limit - (time.monotonic() - self.start)
         if remaining <= 0:
-            raise Refusal('35-minute deadline exceeded')
+            raise Refusal('command deadline exceeded')
         started = time.monotonic()
         # Logs stay in the disposable container for exact-ID supervisor copy-out.
         log = self.evidence / f'step-{len(self.report["steps"]):03d}.log'
@@ -192,7 +197,7 @@ class Qualification:
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
-                raise Refusal('35-minute command deadline exceeded') from None
+                raise Refusal('command deadline exceeded') from None
         self.report['steps'].append({'command': args, 'exit': code,
                                      'seconds': time.monotonic() - started, 'log': log.name})
         if check and code:
@@ -230,6 +235,8 @@ class Qualification:
                 or self.run(['git', 'rev-parse', '--is-shallow-repository'], cwd=self.root)[1] != 'false'):
             raise Refusal('source identity or clean/full checkout mismatch')
         self.report['source_tree'] = self.run(['git', 'rev-parse', 'HEAD^{tree}'], cwd=self.root)[1]
+        if self.expected_tree not in (None, self.report['source_tree']):
+            raise Refusal('source tree differs from admission')
         self.run(['git', 'show-ref'], cwd=self.root)
         if digest(self.root / 'tools/ci/integration_timings.json') != request.profile_sha256:
             raise Refusal('scheduling profile drift')
@@ -301,18 +308,81 @@ class Qualification:
         self.evidence.joinpath('runtime.json').write_text(json.dumps(self.report, indent=2) + '\n')
 
 
+def listener_environment():
+    """Clean listener environment; only the listener and its job step see the proxy."""
+    return dict(base_environment(), HOME='/work/home', HTTPS_PROXY=PROXY, HTTP_PROXY=PROXY,
+                ACTIONS_RUNNER_HOOK_JOB_STARTED='/opt/mjobs/b1/job-started.sh',
+                DOTNET_CLI_TELEMETRY_OPTOUT='1', DOTNET_EnableDiagnostics='0', DOTNET_NOLOGO='1')
+
+
+def listen(stream):
+    try:
+        verify_hooks()
+        check_cgroup()
+        pilot_job.verify_tree(pilot_job.TEMPLATE)
+        Path('/work/home').mkdir(mode=0o700)
+        code = pilot_job.start_listener(stream, os.environ, listener_environment())
+    except Exception:  # noqa: BLE001 - never echo anything that saw the runner config
+        print('b1: listener refused or failed', file=sys.stderr)
+        return 1
+    return 0 if code == 0 else 1
+
+
+def run_job(identity):
+    """Execute once, only when the root-owned admission matches this exact job."""
+    record, reason = None, 'admission'
+    try:
+        verify_hooks()
+        record = pilot_job.load_admission(verify_owned)
+        reason = 'identity'
+        pilot_job.check_environment(record, os.environ)
+        pilot_job.match_job(record, identity)
+        reason = 'replay'
+        pilot_job.claim()
+    except (OSError, ValueError, KeyError):
+        pilot_job.write_receipt(pilot_job.receipt('REFUSED', reason))
+        print('b1: job refused: ' + reason, file=sys.stderr)
+        return 2
+    qualification, status, reason, raw = None, 'FAIL_SETUP', 'setup', None
+    try:
+        qualification = Qualification(pilot_job.request_for(record),
+                                      expected_tree=record['source_tree'],
+                                      stop_at=record['stop_at'])
+        qualification.execute()
+        status = qualification.report['status']
+        reason = None if status == 'EXECUTED_PENDING_COMPARISON' else 'tests'
+    except Exception:  # noqa: BLE001 - every failure still produces a receipt
+        if qualification and time.monotonic() - qualification.start >= qualification.limit:
+            reason = 'deadline'
+    finally:
+        if qualification:
+            try:
+                qualification.finish()
+                raw = (qualification.evidence / 'runtime.json').read_bytes()
+            except OSError:
+                pass
+        digest_value = pilot_job.write_receipt(pilot_job.receipt(
+            status, reason, record, qualification.report if qualification else None, raw))
+    if digest_value is None:
+        print('b1: receipt not written', file=sys.stderr)
+        return 1
+    print('b1-receipt sha256=' + digest_value)
+    return 0 if status == 'EXECUTED_PENDING_COMPARISON' else 1
+
+
 def main(argv=None, stream=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['job']:
         try:
-            job_identity(argv[1:])
+            identity = job_identity(argv[1:])
         except ValueError:
             print('b1: invalid job identity', file=sys.stderr)
             return 2
-        print('b1: trusted pilot release/assignment adapter not integrated; activation HOLD', file=sys.stderr)
-        return 2
+        return run_job(identity)
+    if argv == ['listen']:
+        return listen(stream or sys.stdin.buffer)
     if argv != ['qualify']:
-        print('b1: nonregistered qualification only; live runner disabled', file=sys.stderr)
+        print('b1: no work selected; refused', file=sys.stderr)
         return 2
     qualification = None
     try:
