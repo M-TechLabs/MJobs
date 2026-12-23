@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-045-BROWSER-FOLLOWUP-20261221",
+  "recorded_at_utc": "2026-12-21T18:15:03Z",
+  "requirement_id": "MJ-REF-045",
+  "issue": 456,
+  "result": "PARTIAL",
+  "tested": {
+    "revision": "97353cdd82cca0b46dd283f4aee4f9ab260fed2f",
+    "tree": "2eda79db2df80fb5ed9e93baadadcf2a2ab3a25d",
+    "base_main": "290a762863717e2f4707d427ce052d8245cb7648",
+    "runtime": "Windows, pinned H:\\DEV\\MJobs\\.venv, local SQLite fixture, local headless Chromium, Node with shared existing apps/web/node_modules junction",
+    "commands": [
+      {
+        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q tests/integration/test_professional_contacts_mount.py tests/unit/test_professional_contacts_contract.py",
+        "result": "PASS",
+        "tests": 11,
+        "failures": 0,
+        "skips": 0
+      },
+      {
+        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -rs tests/browser/test_professional_contacts_connected.py",
+        "result": "PASS",
+        "tests": 1,
+        "failures": 0,
+        "skips": 0,
+        "observed": "Synthetic browser journey created and edited a contact, rejected a foreign-profile application link, linked the owned application, saved ordered interaction history, downloaded and compared profile JSON export, verified profile isolation, deleted the contact and related rows, and observed no external requests or blocked external actions. Mounted API tests additionally exercised company and job links."
+      },
+      {
+        "command": "npm --prefix apps/web run build",
+        "result": "PASS",
+        "details": "TypeScript typecheck and Vite production build succeeded; Vite emitted the existing large-chunk advisory."
+      },
+      {
+        "command": "npm --prefix apps/web run lint",
+        "result": "PASS",
+        "details": "Frontend lint passed for 475 files."
+      },
+      {
+        "command": "git diff --cached --check",
+        "result": "PASS"
+      },
+      {
+        "command": "python -m tools.verification.commit_provenance --commit HEAD",
+        "result": "RUN_AFTER_EVIDENCE_COMMIT"
+      }
+    ],
+    "source_sha256": {
+      "tests/browser/test_professional_contacts_connected.py": "1bb4208cf68bc49ed596532d5dbfe6ba8d6a8c3625e9fd88e0ab6cc2dd11a423",
+      "tests/integration/test_professional_contacts_mount.py": "07ce3edc330918a40b7d2d1ae53b2091ba7940a8cbe330c31e8969c5e4a5dc9a",
+      "tests/unit/test_professional_contacts_contract.py": "8959fe1325ee7a7311b1edad61eb58fdd8cfd4c46a96cde362371b568437e3da"
+    }
+  },
+  "remaining": [
+    "MJ-REQ-054 is PARTIAL in planning/REQUIREMENT_INDEX.json, and issue #456 requires prerequisite acceptance evidence before full acceptance. Full #456 acceptance and issue closure are therefore not claimed.",
+    "PostgreSQL migration, hosted CI, production/deployment behavior, live provider activity, and external outreach were not run; real external submission remains OFF."
+  ]
+}
