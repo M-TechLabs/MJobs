@@ -6,10 +6,13 @@ import io
 import json
 import multiprocessing
 import os
+import signal
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -251,6 +254,64 @@ def test_direct_process_timeout_uses_tree_termination_and_bounded_reap(monkeypat
         adapters._bounded_process(["fake-child"], timeout=0.01,
                                   popen=lambda *a, **k: process)
     assert process.killed is True
+
+
+def _pid_stopped(pid):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+            if not handle:
+                return True
+            try:
+                stopped = kernel32.WaitForSingleObject(handle, 0) == 0
+            finally:
+                kernel32.CloseHandle(handle)
+            if stopped:
+                return True
+        else:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            proc_stat = Path(f"/proc/{pid}/stat")
+            if proc_stat.exists() and proc_stat.read_text().split()[2] == "Z":
+                return True
+        time.sleep(0.05)
+    return False
+
+
+def test_real_python_child_and_grandchild_are_gone_after_direct_child_exits(tmp_path):
+    pid_file = tmp_path / "local-processes.json"
+    grandchild_code = "import time; time.sleep(60)"
+    child_code = """import json,os,subprocess,sys
+grandchild=subprocess.Popen([sys.executable,'-c',%r],stdout=sys.stdout.buffer,stderr=sys.stderr.buffer)
+with open(sys.argv[1],'w',encoding='ascii') as stream:
+ stream.write(json.dumps([os.getpid(),grandchild.pid]))
+""" % grandchild_code
+    command = [sys.executable, "-c", child_code, str(pid_file)]
+    started = time.monotonic()
+    with pytest.raises(ReceiptRefused, match="pipe did not close"):
+        adapters._bounded_process(command, timeout=0.5)
+    pids = json.loads(pid_file.read_text())
+    try:
+        assert len(pids) == 2
+        assert all(_pid_stopped(pid) for pid in pids)
+        assert time.monotonic() - started < 8
+    finally:
+        for pid in pids:
+            if not _pid_stopped(pid):
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except (OSError, ProcessLookupError):
+                    pass
 
 
 def test_root_writer_uses_atomic_cleanup_program_and_sanitizes_failure():

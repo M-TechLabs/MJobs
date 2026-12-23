@@ -14,6 +14,7 @@ import re
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -90,16 +91,19 @@ def _secure_open(path, access, *, creation="existing", append=False, mode=0o600)
 
 
 def _bounded_process(argv, *, input_data=b"", env=None, timeout=60, limit=MAX_RAW,
-                     popen=subprocess.Popen):
+                     popen=None):
     """Drain bounded pipes and fail closed if the process tree retains a pipe."""
     try:
-        launch_options = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE,
-                          "stderr": subprocess.PIPE, "env": env, "shell": False}
-        if os.name == "nt":
-            launch_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        if popen is None and os.name == "nt":
+            process = _spawn_windows_job(argv, env=env)
         else:
-            launch_options["start_new_session"] = True
-        process = popen(argv, **launch_options)
+            launch_options = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE,
+                              "stderr": subprocess.PIPE, "env": env, "shell": False}
+            if os.name == "nt":
+                launch_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            else:
+                launch_options["start_new_session"] = True
+            process = (popen or subprocess.Popen)(argv, **launch_options)
     except (OSError, subprocess.SubprocessError):
         raise ReceiptRefused("subprocess unavailable") from None
     buffers = {"stdout": bytearray(), "stderr": bytearray()}
@@ -180,15 +184,148 @@ def _bounded_process(argv, *, input_data=b"", env=None, timeout=60, limit=MAX_RA
             raise ReceiptRefused("subprocess timed out") from None
         raise ReceiptRefused("subprocess pipe did not close") from None
     if overflow.is_set():
+        _close_job(process)
         raise ReceiptRefused("subprocess output exceeds bound")
-    _refuse(bool(write_error), "subprocess input failed")
-    return subprocess.CompletedProcess(argv, process.returncode, bytes(buffers["stdout"]),
-                                        bytes(buffers["stderr"]))
+    if write_error:
+        _close_job(process)
+        raise ReceiptRefused("subprocess input failed")
+    result = subprocess.CompletedProcess(argv, process.returncode, bytes(buffers["stdout"]),
+                                         bytes(buffers["stderr"]))
+    _close_job(process)
+    return result
+
+
+def _spawn_windows_job(argv, *, env):
+    """Start a gated wrapper, assign it to a kill-on-close Job, then release it."""
+    from ctypes import wintypes
+
+    class BasicLimit(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong),
+                    ("PerJobUserTimeLimit", ctypes.c_longlong), ("LimitFlags", wintypes.DWORD),
+                    ("MinimumWorkingSetSize", ctypes.c_size_t), ("MaximumWorkingSetSize", ctypes.c_size_t),
+                    ("ActiveProcessLimit", wintypes.DWORD), ("Affinity", ctypes.c_size_t),
+                    ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+    class IoCounters(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_ulonglong) for name in
+                    ("ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                     "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+    class ExtendedLimit(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", BasicLimit), ("IoInfo", IoCounters),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.CreateEventW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateEventW.restype = wintypes.HANDLE
+    kernel32.SetEvent.restype = wintypes.BOOL
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                                  ctypes.c_void_p, wintypes.DWORD]
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.SetEvent.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    job = kernel32.CreateJobObjectW(None, None)
+    event = kernel32.CreateEventW(None, True, False, None)
+    process = None
+    if not job or not event:
+        if event:
+            kernel32.CloseHandle(event)
+        if job:
+            kernel32.CloseHandle(job)
+        raise ReceiptRefused("Windows process job unavailable")
+    try:
+        limits = ExtendedLimit()
+        limits.BasicLimitInformation.LimitFlags = 0x00002000  # KILL_ON_JOB_CLOSE
+        ok = kernel32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+        _refuse(not ok, "Windows process job configuration failed")
+        bootstrap = r'''import ctypes,json,subprocess,sys
+k=ctypes.WinDLL("kernel32",use_last_error=True)
+k.WaitForSingleObject.argtypes=[ctypes.c_void_p,ctypes.c_uint32]
+k.CloseHandle.argtypes=[ctypes.c_void_p]
+e=int(sys.argv[2])
+k.WaitForSingleObject(e,0xffffffff)
+k.CloseHandle(e)
+args=json.loads(sys.argv[1])
+p=subprocess.Popen(args,stdin=sys.stdin.buffer,stdout=sys.stdout.buffer,stderr=sys.stderr.buffer,shell=False)
+raise SystemExit(p.wait())
+'''
+        event_handle = int(event)
+        os.set_handle_inheritable(event_handle, True)
+        startup = subprocess.STARTUPINFO()
+        startup.lpAttributeList = {"handle_list": [event_handle]}
+        try:
+            process = subprocess.Popen([sys.executable, "-I", "-c", bootstrap,
+                                        json.dumps(argv, separators=(",", ":")), str(event_handle)],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, env=env, shell=False,
+                                       startupinfo=startup,
+                                       creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        finally:
+            os.set_handle_inheritable(event_handle, False)
+        _refuse(not kernel32.AssignProcessToJobObject(job, process._handle),
+                "Windows process job assignment failed")
+        process._mjobs_job_handle = job
+        job = None
+        _refuse(not kernel32.SetEvent(event), "Windows process gate release failed")
+        return process
+    except BaseException:
+        if process is not None:
+            if getattr(process, "_mjobs_job_handle", None):
+                _terminate_tree(process)
+            else:
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+            try:
+                process.wait(timeout=1)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        raise
+    finally:
+        if event:
+            kernel32.CloseHandle(event)
+        if job:
+            kernel32.CloseHandle(job)
+
+
+def _close_job(process):
+    handle = getattr(process, "_mjobs_job_handle", None)
+    if handle:
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        closed = kernel32.CloseHandle(handle)
+        if closed:
+            process._mjobs_job_handle = None
+        else:
+            _terminate_tree(process)
+            raise ReceiptRefused("Windows process job close failed")
 
 
 def _terminate_tree(process):
     """Terminate only the process group created by _bounded_process."""
     if os.name == "nt":
+        job = getattr(process, "_mjobs_job_handle", None)
+        if job:
+            from ctypes import wintypes
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            closed = kernel32.CloseHandle(job)
+            if closed:
+                process._mjobs_job_handle = None
+            try:
+                process.kill()
+            except (OSError, ProcessLookupError):
+                pass
+            if closed:
+                return
         try:
             killer = subprocess.Popen(["taskkill", "/PID", str(process.pid), "/T", "/F"],
                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -222,7 +359,7 @@ def _invoke(popen, argv, *, input_data=b"", env=None, timeout=60, limit=MAX_RAW)
 
 
 class _DockerCli:
-    def __init__(self, popen=subprocess.Popen):
+    def __init__(self, popen=None):
         self._popen = popen
 
     def call(self, operation: str, args: list[str], *, timeout=60, data=b"", check=True):
@@ -399,7 +536,7 @@ class Docker(_DockerCli):
 
 class RootWriter:
     """Create/read bounded regular files as root inside an exact listener."""
-    def __init__(self, popen=subprocess.Popen):
+    def __init__(self, popen=None):
         self._popen = popen
 
     def _read(self, file):
@@ -473,7 +610,7 @@ finally:
 
 class GitHub:
     """Bounded gh API caller. Mutating methods exist only for explicit supervisor calls."""
-    def __init__(self, auth_config: Path, popen=subprocess.Popen):
+    def __init__(self, auth_config: Path, popen=None):
         self.auth_config = self._auth_dir(auth_config)
         self._popen = popen
 
