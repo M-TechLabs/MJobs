@@ -1,15 +1,18 @@
 """Review-first route and form metadata support for Breezy career pages.
 
 Only public tenant job routes are recognized. Form inspection uses the shared
-value-free analyzer; uploads, live interaction, and submission are unsupported.
+value-free analyzer. Fixture fill, upload and receipt checks are restricted to
+owned loopback pages; public interaction and submission remain unsupported.
 """
 from __future__ import annotations
 
+import ipaddress
 import math
 import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
+from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
 from services.applications.form_analysis import (
     analyze_controls, analyze_form_page, call_bounded_browser_operation,
     count_page_selector,
@@ -31,6 +34,27 @@ _CONTACT_PROMPTS = {
     "full name", "last name", "location", "mobile", "name", "phone",
     "phone number", "postal code", "state", "website", "zip code",
 }
+_OWNED_FIXTURE_PATH = re.compile(r"/ats/native/breezy/[A-Za-z0-9_-]{1,80}(?:/confirmation)?\Z")
+
+
+def _require_owned_fixture(page):
+    """Reject fixture actions unless the page is a credential-free loopback URL."""
+    try:
+        parsed = urlsplit(page.url)
+        host = parsed.hostname
+        loopback = host == "localhost"
+        if host:
+            try:
+                loopback = loopback or ipaddress.ip_address(host).is_loopback
+            except ValueError:
+                pass
+    except (AttributeError, ValueError):
+        parsed, loopback = None, False
+    if (parsed is None or parsed.scheme != "http" or not loopback
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment
+            or not _OWNED_FIXTURE_PATH.fullmatch(parsed.path)):
+        raise ValueError("BREEZY_OWNED_FIXTURE_REQUIRED")
 _CONTACT_IDENTIFIER_ALIASES = {
     "address": "address", "street address": "address",
     "city": "city", "country": "country", "email": "email",
@@ -46,7 +70,7 @@ _CONTACT_IDENTIFIER_ALIASES = {
     "zip code": "zip code", "zipcode": "zip code", "state": "state",
     "website": "website",
 }
-_SUPPORTED_INPUT_TYPES = {"text", "email", "tel"}
+_SUPPORTED_INPUT_TYPES = {"text", "email", "tel", "file"}
 _SAFE_CONTROL_TAGS = {"input", "select", "textarea"}
 _FORM_ANALYSIS_FIELD_KEYS = {
     "index", "tag", "labels", "name", "id", "placeholder", "aria_label",
@@ -369,7 +393,9 @@ class BreezyApplicationAdapter:
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
-            "mock_fixture_upload": False,
+            "mock_fixture_field_fill": True,
+            "mock_fixture_confirmation": True,
+            "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,
             "submission": False,
@@ -503,6 +529,105 @@ class BreezyApplicationAdapter:
             field["user_editable"] = user_editable
         return analysis
 
+    def validate_page(self, page, analysis=None, *, check=None) -> dict:
+        """Validate a reviewed form without reading or returning applicant values."""
+        if check is not None:
+            check()
+        current = self.analyze_page(page, check=check)
+        if analysis is not None and current != analysis:
+            return {"status": "UNKNOWN", "reason": "FORM_CHANGED"}
+        if self.requires_human_review(current):
+            return {"status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW"}
+        try:
+            validity = call_bounded_browser_operation(
+                page, page.locator("form"), "evaluate",
+                "form => Array.from(form.querySelectorAll('input:not([type=\"file\"]), select, textarea')).every(node => !node.willValidate || node.validity.valid)",
+                check=check,
+            )
+        except (OperationCancelled, OperationTimedOut, OperationControlUnavailable):
+            raise
+        except Exception:
+            return {"status": "UNKNOWN", "reason": "FORM_VALIDATION_UNAVAILABLE"}
+        return ({"status": "PASS", "reason": None} if validity is True else
+                {"status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID"})
+
+    def fill_mock_fixture_fields(self, page, analysis, approved_values, *, check=None):
+        """Fill exact reviewed ordinary controls on an owned fixture only."""
+        if check is not None:
+            check()
+        _require_owned_fixture(page)
+        current = self.analyze_page(page, check=check)
+        if current != analysis or self.requires_human_review(current):
+            raise ValueError("BREEZY_FORM_REQUIRES_HUMAN_REVIEW")
+        if not isinstance(approved_values, dict) or not approved_values:
+            raise ValueError("BREEZY_REVIEWED_VALUES_INVALID")
+        allowed = {}
+        for field in current.get("fields", []):
+            if field.get("tag") == "input" and field.get("input_type") == "file":
+                continue
+            field_id = field.get("semantic_field_id")
+            prompt = field.get("aria_label")
+            if (field.get("tag") != "input"
+                    or field.get("input_type") not in {"text", "email", "tel"}
+                    or not isinstance(field_id, str) or not field_id
+                    or not isinstance(prompt, str) or prompt not in _CONTACT_PROMPTS
+                    or field_id in allowed):
+                raise ValueError("BREEZY_REVIEWED_CONTROL_UNSUPPORTED")
+            allowed[field_id] = (field, prompt)
+        if set(approved_values) != set(allowed) or any(
+                not isinstance(value, str) or not value or len(value) > 2000
+                for value in approved_values.values()):
+            raise ValueError("BREEZY_REVIEWED_VALUES_INVALID")
+        for field_id in sorted(allowed):
+            if check is not None:
+                check()
+            field, prompt = allowed[field_id]
+            selector = f'form input[aria-label="{prompt}" i]'
+            control = page.locator(selector)
+            if count_page_selector(page, f'input[aria-label="{prompt}" i]', check=check,
+                                   scope_selector="form") != 1:
+                raise ValueError("BREEZY_REVIEW_STALE")
+            value = approved_values[field_id]
+            call_bounded_browser_operation(page, control, "fill", value, check=check)
+            if call_bounded_browser_operation(page, control, "input_value", check=check) != value:
+                raise ValueError("BREEZY_ANSWER_READBACK_MISMATCH")
+        if self.validate_page(page, current, check=check).get("status") != "PASS":
+            raise ValueError("BREEZY_REQUIRED_FIELDS_INVALID")
+        return {"status": "FILLED", "field_count": len(allowed)}
+
+    def upload_mock_fixture_documents(self, page, analysis, snapshots, *, check=None):
+        """Attach verified synthetic documents to an owned Breezy fixture."""
+        if check is not None:
+            check()
+        _require_owned_fixture(page)
+        try:
+            return GreenhouseApplicationAdapter.upload_mock_fixture_documents(
+                self, page, analysis, snapshots, check=check,
+            )
+        except ValueError as error:
+            message = str(error)
+            if message.startswith("GREENHOUSE_"):
+                raise ValueError("BREEZY_" + message[len("GREENHOUSE_"):]) from None
+            raise
+
+    def detect_mock_fixture_confirmation(self, page, *, check=None):
+        """Read a marked receipt from an owned Breezy fixture only."""
+        if check is not None:
+            check()
+        _require_owned_fixture(page)
+        selector = '[data-breezy-fixture-confirmation="true"]'
+        if count_page_selector(page, selector, check=check) != 1:
+            return {"status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_UNAVAILABLE"}
+        marker = page.locator(selector)
+        visible = call_bounded_browser_operation(page, marker, "is_visible", check=check)
+        reference = call_bounded_browser_operation(
+            page, marker, "get_attribute", "data-confirmation-reference", check=check,
+        )
+        if visible is not True or not isinstance(reference, str) or not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", reference):
+            return {"status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_INVALID"}
+        return {"status": "CONFIRMED_FIXTURE", "reference": reference}
+
     @staticmethod
     def _sanitize_analysis_metadata(analysis):
         """Return only canonical field metadata, preserving uncertainty as a flag."""
@@ -630,6 +755,17 @@ class BreezyApplicationAdapter:
                 if key in field and type(field[key]) is not bool:
                     field[key] = False
                     has_unrecognized_metadata = True
+            if (field.get("tag") == "input" and field.get("input_type") == "file"
+                    and field.get("semantic_field_id") in {"resume_upload", "cover_letter_upload"}
+                    and field.get("sensitivity") == "SENSITIVE"):
+                semantic_id = field["semantic_field_id"]
+                # Keep only canonical document semantics for fixture attachment;
+                # never retain the raw label, name, or DOM identifier.
+                field["id"] = semantic_id
+                field["name"] = semantic_id
+                field["aria_label"] = (
+                    "resume" if semantic_id == "resume_upload" else "cover letter"
+                )
             field["unrecognized_metadata"] = has_unrecognized_metadata
         return analysis
 
@@ -796,6 +932,18 @@ class BreezyApplicationAdapter:
         for field in analysis["fields"]:
             if not isinstance(field, Mapping):
                 return True
+            if field.get("tag") == "input" and field.get("input_type") == "file":
+                semantic = map_semantic_field(field)
+                semantic_id = semantic["id"] if semantic else None
+                if (semantic_id not in {"resume_upload", "cover_letter_upload"}
+                        or field.get("semantic_contract_version") != semantic_contract_version()
+                        or field.get("semantic_field_id") != semantic_id
+                        or field.get("sensitivity") != "SENSITIVE"
+                        or field.get("offline_eligible") is not False
+                        or field.get("user_visible") is not True
+                        or field.get("user_editable") is not True):
+                    return True
+                continue
             if field.get("tag") != "input":
                 return True
             input_type = field.get("input_type") or "text"

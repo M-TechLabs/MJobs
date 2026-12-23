@@ -1,0 +1,84 @@
+"""Owned-loopback Breezy fixture flow; external submission remains disabled."""
+from __future__ import annotations
+
+import hashlib
+import unittest
+
+from playwright.sync_api import sync_playwright
+
+from services.applications.adapters.breezy import BreezyApplicationAdapter
+from services.applications.upload_integrity import snapshot_bytes
+
+
+class BreezyControlledFlow225Tests(unittest.TestCase):
+    def test_owned_fixture_fill_upload_validation_and_confirmation(self):
+        adapter = BreezyApplicationAdapter()
+        form = '''<!doctype html><form method="post" action="/ats/native/breezy/A/confirmation">
+          <input id="full_name" name="full_name" aria-label="Full name" required>
+          <input id="email" name="email" aria-label="Email" type="email" required>
+          <input id="resume_upload" name="resume" aria-label="Resume" type="file" required>
+          <input id="cover_letter_upload" name="cover_letter" aria-label="Cover letter" type="file">
+          <button type="submit">Submit fixture</button></form>'''
+        receipt = '''<!doctype html><p data-breezy-fixture-confirmation="true"
+          data-confirmation-reference="fixture-breezy-A">Received</p>'''
+        resume, letter = b"%PDF-1.4\nsynthetic resume\n", b"%PDF-1.4\nsynthetic letter\n"
+        snapshots = [
+            snapshot_bytes("resume", "fixture-resume", "resume.pdf", "application/pdf",
+                           resume, hashlib.sha256(resume).hexdigest()),
+            snapshot_bytes("cover-letter", "fixture-letter", "letter.pdf", "application/pdf",
+                           letter, hashlib.sha256(letter).hexdigest()),
+        ]
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+
+                def serve(route):
+                    if route.request.url == "http://127.0.0.1:8769/ats/native/breezy/A":
+                        route.fulfill(status=200, content_type="text/html", body=form)
+                    elif route.request.url == "http://127.0.0.1:8769/ats/native/breezy/A/confirmation":
+                        route.fulfill(status=200, content_type="text/html", body=receipt)
+                    else:
+                        raise AssertionError("fixture attempted a non-owned browser request")
+
+                page.route("**/*", serve)
+                page.goto("http://127.0.0.1:8769/ats/native/breezy/A")
+                analysis = adapter.analyze_page(page)
+                self.assertEqual(analysis["status"], "PASS", analysis)
+                self.assertFalse(adapter.requires_human_review(analysis), analysis)
+                self.assertEqual(adapter.validate_page(page, analysis), {
+                    "status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID",
+                })
+                self.assertEqual(adapter.fill_mock_fixture_fields(page, analysis, {
+                    "full_name": "Synthetic Applicant", "email": "synthetic@example.invalid",
+                }), {"status": "FILLED", "field_count": 2})
+                analysis = adapter.analyze_page(page)
+                self.assertEqual(adapter.validate_page(page, analysis), {
+                    "status": "PASS", "reason": None,
+                })
+                uploaded = adapter.upload_mock_fixture_documents(page, analysis, snapshots)
+                self.assertEqual(len(uploaded), 2)
+                self.assertEqual(page.locator('input[type="file"]').evaluate_all(
+                    "nodes => nodes.map(node => node.files.length)"), [1, 1])
+                page.get_by_role("button", name="Submit fixture").click()
+                self.assertEqual(adapter.detect_mock_fixture_confirmation(page), {
+                    "status": "CONFIRMED_FIXTURE", "reference": "fixture-breezy-A",
+                })
+            finally:
+                browser.close()
+
+    def test_public_page_is_rejected_before_fixture_actions(self):
+        class PublicPage:
+            url = "https://example.breezy.hr/p/123456789abc-engineer"
+
+            def locator(self, _selector):
+                raise AssertionError("public Breezy page must not be inspected")
+
+        adapter = BreezyApplicationAdapter()
+        page = PublicPage()
+        with self.assertRaisesRegex(ValueError, "^BREEZY_OWNED_FIXTURE_REQUIRED$"):
+            adapter.fill_mock_fixture_fields(page, {"status": "PASS", "fields": []}, {"email": "x"})
+        with self.assertRaisesRegex(ValueError, "^BREEZY_OWNED_FIXTURE_REQUIRED$"):
+            adapter.upload_mock_fixture_documents(page, {"status": "PASS", "fields": []}, [])
+        with self.assertRaisesRegex(ValueError, "^BREEZY_OWNED_FIXTURE_REQUIRED$"):
+            adapter.detect_mock_fixture_confirmation(page)
