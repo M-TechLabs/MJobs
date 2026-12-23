@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "task_id": "MJ-REF-055",
+  "objective": "Refs #466: record resume version and outcomes from application details",
+  "owner": "orca_session_id:8b8175d5-f6f5-4d67-b86c-966593332a80",
+  "branch": "MulattoTech/finish-466-resume-outcome-analytics",
+  "head_sha": "077dc63ef4b2e626f5db91d42e205c40ef091c05",
+  "routing_state": "PARTIALLY_BLOCKED",
+  "next_action": "Independent exact-head audit, then draft PR (Refs #466) when the coordinator admits a push",
+  "created_at": "2026-12-23T01:34:16.071361+00:00",
+  "requirements": [],
+  "tests": [
+    {
+      "command": "SQLite resume outcome integration 16 passed",
+      "result": "PASS"
+    },
+    {
+      "command": "vitest resume-outcome 11 passed; tsc, eslint, lint.mjs",
+      "result": "PASS"
+    },
+    {
+      "command": "catalogue, progress, dashboard, repository policy, diff check, provenance",
+      "result": "PASS"
+    },
+    {
+      "command": "PostgreSQL retry suite, Chromium browser, full build, full suite, ruff (not installed), secret scan (gitleaks not installed), hosted CI, audit",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "#466 PARTIAL: offer/rejection/withdrawal merged in analytics; variant rows share labels; outcome history missing from profile export/restore; no report correction; windows use report time; MJ-REQ-121 PARTIAL"
+  ]
+}
