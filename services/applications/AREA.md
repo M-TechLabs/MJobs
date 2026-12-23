@@ -66,3 +66,18 @@ not prove this adapter's upload or the full seven-dimension application-adapter
 requirement. Restoring live DOM inspection requires a renderer-independent
 operation deadline and the preserved privacy/deadline regressions; delegating to
 a parent locator timeout does not establish that bound.
+
+## SuccessFactors review-only adapter (MJ-REQ-122.L04)
+
+`SuccessFactorsApplicationAdapter` (`provider="successfactors"`) recognizes only
+`https://<label>.successfactors.<com|eu|de>/career?company=<company>` (optional
+`career_job_req_id` becomes the canonical requisition) and projects supplied
+static form markup through the shared value-free analyzer. Capabilities declare
+route normalization, form metadata extraction, and human review for uncertainty
+only; document upload, mock fixture upload, live form interaction, and
+submission are false and no action entry points exist. Required, credential,
+sensitive, ambiguous, challenge-protected, and custom-prompt fields remain in
+review; every non-empty label, aria-label, and placeholder must normalize to a
+known contact prompt. Legacy `/careersection/` paths, custom career domains, and
+network fetch, browser interaction, or external submission are not implemented.
+Tests: `python -m pytest -q tests/unit/test_successfactors_adapter_contract_359.py`.

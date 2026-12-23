@@ -32,6 +32,7 @@ STATIC_FORM_PROVIDERS = frozenset({
     "icims",
     "lever",
     "recruitee",
+    "successfactors",
     "workday",
 })
 DOM_ONLY_FORM_PROVIDERS = frozenset({"smartrecruiters", "teamtailor", "workable"})

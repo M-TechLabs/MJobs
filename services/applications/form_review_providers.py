@@ -21,7 +21,7 @@ _SAFE_TYPES = {
 _SAFE_REASON = re.compile(r"[A-Z][A-Z0-9_]{0,63}\Z")
 _ASCII_ROUTE_PROVIDERS = frozenset({
     "smartrecruiters", "workable", "teamtailor", "bamboohr",
-    "greenhouse", "lever", "ashby", "breezy", "icims",
+    "greenhouse", "lever", "ashby", "breezy", "icims", "successfactors",
 })
 _RAW_ROUTE_IDENTITY = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*)([^?#]*)")
 
@@ -282,6 +282,8 @@ def analyze_application_form(provider, html, *, route_url, registry=None) -> dic
         if normalized_provider == "bamboohr":
             report = adapter.analyze_form(html)
             return {"status": "REVIEW_REQUIRED", "reason": report["reason"], "fields": []}
+        if normalized_provider == "successfactors":
+            return adapter.analyze_form(html, route_url=route["url"])
         if normalized_provider == "generic_html":
             # Generic controls are metadata-only and remain human-reviewed.
             return adapter.analyze_form(html)

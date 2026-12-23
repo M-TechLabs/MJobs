@@ -21,6 +21,7 @@ ROUTES = {
     "lever": "https://jobs.lever.co/example/123e4567-e89b-12d3-a456-426614174000",
     "recruitee": "https://example.recruitee.com/o/software-engineer",
     "smartrecruiters": "https://jobs.smartrecruiters.com/acmesoft/743999123456789-Engineer",
+    "successfactors": "https://career4.successfactors.com/career?company=Acme&career_job_req_id=12345",
     "teamtailor": "https://acme.teamtailor.com/jobs/Senior-Engineer",
     "workable": "https://apply.workable.com/ExampleCo/j/ABC123DEF/",
     "workday": "https://example.wd5.myworkdayjobs.com/en-US/Careers/job/Engineer_R123",
