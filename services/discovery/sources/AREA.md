@@ -77,6 +77,20 @@ host does not establish employer or ATS authority. The exact public-access scope
 two-request limits, manual routes and qualification state are documented in
 docs/sources/USAJOBS.md.
 
+## Wellfound blocked evaluation — MJ-REQ-017.S03
+
+No `wellfound` source is registered. Wellfound publishes no documented public
+unauthenticated jobs API or feed, and the publicly indexed Talent General Terms
+restrict automated access and content harvesting. Two bounded unauthenticated
+reads of `https://wellfound.com/robots.txt` and `https://wellfound.com/terms`
+returned HTTP 403 Access Restricted; no retries, alternate headers, browser
+emulation, proxies, session state, or listing/feed requests were attempted.
+All capabilities remain unsupported and undeclared. Deterministic contract
+fixtures live in `tests/fixtures/wellfound_source_assessment.json` and
+`tests/unit/test_wellfound_source.py`; the full blocker and re-evaluation
+condition are documented in `docs/sources/WELLFOUND.md` and
+`docs/evidence/2026-12-23-mj-req-017-s03-wellfound-evaluation.json`.
+
 ## Explicit source controls during collection
 
 Configured Greenhouse/Lever collectors reject disabled linked company sources before
