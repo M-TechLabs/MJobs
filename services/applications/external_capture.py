@@ -4,9 +4,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import logging
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
@@ -23,8 +25,22 @@ class ExternalCaptureConflict(ValueError):
     """A request identifier or reconciliation target is ambiguous/conflicting."""
 
 
+_LOGGER = logging.getLogger(__name__)
+
+
 def _normalize(value: str) -> str:
     return " ".join(value.split()).casefold()
+
+
+def _refresh_company_source_priority(store, profile_id: str, application_id: str) -> None:
+    try:
+        from services.company_discovery.source_priority import (
+            recompute_application_company_source_priorities,
+        )
+        recompute_application_company_source_priorities(store, profile_id, application_id)
+    except (SQLAlchemyError, LookupError, ValueError, TypeError, KeyError, RuntimeError) as failure:
+        _LOGGER.warning("Company source priority refresh after external application failed (%s)",
+                        type(failure).__name__)
 
 
 def _http_url(value: str | None) -> str | None:
@@ -178,6 +194,7 @@ def capture_external_application(store, submitted: dict) -> dict:
             raise ExternalCaptureConflict(
                 "External application request identifier was already used for different content")
         _record_source_candidate(store, data, payload["job_id"], payload["application_id"])
+        _refresh_company_source_priority(store, data["profile_id"], payload["application_id"])
         return _response(store, data["profile_id"], payload["application_id"],
                          payload["job_id"], payload["reconciliation"], False)
 
@@ -241,6 +258,7 @@ def capture_external_application(store, submitted: dict) -> dict:
     except ValueError as error:
         raise ExternalCaptureConflict(str(error)) from error
     _record_source_candidate(store, data, job_id, application_id)
+    _refresh_company_source_priority(store, data["profile_id"], application_id)
     return {"created": report["created"], "application_id": application_id, "job_id": job_id,
             "reconciliation": reconciliation, "application": store.application(application_id),
             "tracking": report["tracking"]}

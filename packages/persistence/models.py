@@ -374,6 +374,23 @@ Index(
     sqlite_where=company_sources.c.enabled.is_(True),
     postgresql_where=company_sources.c.enabled.is_(True),
 )
+company_source_profile_priorities = table(
+    "company_source_profile_priorities",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("company_source_id", ForeignKey("company_job_sources.id", ondelete="CASCADE"), nullable=False),
+    Column("priority", String(32), nullable=False),
+    Column("score", Float, nullable=False),
+    Column("reason", String(64), nullable=False),
+    Column("evidence", JSON, nullable=False),
+    Column("evaluated_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", "company_source_id", name="uq_company_source_profile_priority"),
+        CheckConstraint("priority IN ('HIGH', 'NORMAL', 'LOW', 'DORMANT')",
+                        name="ck_company_source_profile_priority_class"),
+        CheckConstraint("score >= 0 AND score <= 100", name="ck_company_source_profile_priority_score"),
+    ),
+)
+Index("ix_company_source_profile_priority_source", company_source_profile_priorities.c.company_source_id)
 company_contexts = table(
     "company_contexts",
     Column("company_id", ForeignKey("companies.id"), nullable=False),
