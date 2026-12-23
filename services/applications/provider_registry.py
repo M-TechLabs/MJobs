@@ -23,6 +23,7 @@ _BUILTINS = (
     ("ashby", _factory("services.applications.adapters.ashby", "AshbyApplicationAdapter")),
     ("bamboohr", _factory("services.applications.adapters.bamboohr", "BambooHRApplicationAdapter")),
     ("breezy", _factory("services.applications.adapters.breezy", "BreezyApplicationAdapter")),
+    ("dayforce", _factory("services.applications.adapters.dayforce", "DayforceApplicationAdapter")),
     ("generic_html", _factory("services.applications.adapters.generic_html", "GenericHTMLApplicationAdapter")),
     ("greenhouse", _factory("services.applications.adapters.greenhouse", "GreenhouseApplicationAdapter")),
     ("icims", _factory("services.applications.adapters.icims", "ICIMSApplicationAdapter")),

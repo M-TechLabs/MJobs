@@ -28,6 +28,7 @@ CANONICAL_ROUTES = {
         "https://acme.breezy.hr/p/"
         "123e4567-e89b-12d3-a456-426614174000-software-engineer"
     ),
+    "dayforce": "https://us.dayforcehcm.com/CandidatePortal/en-US/acme",
     "generic_html": "https://careers.example/jobs/42?source=fixture",
     "greenhouse": "https://boards.greenhouse.io/example/jobs/1234",
     "icims": "https://careers-example.icims.com/jobs/6534/hr-it--project-manager/job",
