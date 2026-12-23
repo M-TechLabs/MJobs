@@ -4,6 +4,7 @@ import unittest
 
 from services.dedupe.routes import (
     application_destination_explanation,
+    canonical_ats_identity,
     canonical_destination_key,
     distinct_route_options,
     plan_application_routes,
@@ -105,7 +106,15 @@ class ApplyThroughAllSafety147Tests(unittest.TestCase):
             explanation["destinations"][0]["source_posting_ids"],
             ["listing-company", "listing-dice", "listing-hiring", "listing-remote"],
         )
-        self.assertEqual(explanation["destinations"][0]["application_count"], 1)
+        self.assertEqual(explanation["route_choice_count"], 1)
+        self.assertEqual(explanation["destinations"][0]["route_choice_count"], 1)
+        self.assertIs(
+            explanation["destinations"][0]["primary_for_application"], True,
+        )
+        self.assertEqual(
+            explanation["primary_destination_key"],
+            "ats:company-a:greenhouse:acme:123",
+        )
         self.assertEqual(
             {row["destination_key"] for row in explanation["source_listings"]},
             {"ats:company-a:greenhouse:acme:123"},
@@ -176,7 +185,13 @@ class ApplyThroughAllSafety147Tests(unittest.TestCase):
             "source_job_id": "mystery-1",
             "application_url": "https://mystery.example/listing/1",
         }])
+        self.assertEqual(explanation["application_count"], 1)
         self.assertEqual(explanation["destination_count"], 5)
+        self.assertEqual(explanation["route_choice_count"], 5)
+        self.assertEqual(
+            explanation["primary_destination_key"],
+            "ats:company-a:ashby:acme:123",
+        )
         self.assertEqual(explanation["unmatched_source_listing_count"], 1)
         self.assertIsNone(explanation["source_listings"][0]["destination_key"])
         self.assertEqual(
@@ -184,6 +199,75 @@ class ApplyThroughAllSafety147Tests(unittest.TestCase):
             "UNMATCHED_SOURCE_RECORD",
         )
         self.assertIn("could not be matched to a saved route", explanation["explanation"])
+        self.assertIn(
+            "one application is prepared for this job",
+            explanation["explanation"],
+        )
+        self.assertIn("5 route choices are recorded", explanation["explanation"])
+        self.assertNotIn("prepared per destination", explanation["explanation"])
+
+    def test_unrelated_posting_url_stays_unmatched_with_one_saved_route(self):
+        routes = [verified_route(
+            "only-route", requisition="opaque",
+            url="https://boards.greenhouse.io/acme/jobs/123",
+        )]
+        explanation = application_destination_explanation(routes, [{
+            "id": "unrelated-listing",
+            "source": "unrelated-board",
+            "source_job_id": "unrelated-1",
+            "application_url": "https://unrelated.example/jobs/999",
+        }])
+        self.assertEqual(explanation["destination_count"], 1)
+        self.assertEqual(explanation["application_count"], 1)
+        self.assertEqual(explanation["unmatched_source_listing_count"], 1)
+        self.assertEqual(
+            explanation["destinations"][0]["source_listing_count"], 0,
+        )
+        self.assertEqual(
+            explanation["destinations"][0]["source_posting_ids"], [],
+        )
+        listing = explanation["source_listings"][0]
+        self.assertIsNone(listing["destination_key"])
+        self.assertEqual(listing["reason"], "UNMATCHED_SOURCE_RECORD")
+        self.assertIn("could not be matched to a saved route", explanation["explanation"])
+
+    def test_workday_cluster_is_part_of_canonical_destination_identity(self):
+        first = verified_route(
+            "wd1-route", provider="workday", tenant="acme",
+            requisition="R123",
+            url="https://acme.wd1.myworkdayjobs.com/en-US/careers/job/Platform-Engineer_R123",
+        )
+        fifth = verified_route(
+            "wd5-route", provider="workday", tenant="acme",
+            requisition="R123",
+            url="https://acme.wd5.myworkdayjobs.com/en-US/careers/job/Platform-Engineer_R123",
+        )
+        first_identity = canonical_ats_identity(first)
+        fifth_identity = canonical_ats_identity(fifth)
+        self.assertEqual(first_identity["host"], "acme.wd1.myworkdayjobs.com")
+        self.assertEqual(fifth_identity["host"], "acme.wd5.myworkdayjobs.com")
+        self.assertNotEqual(
+            canonical_destination_key(first),
+            canonical_destination_key(fifth),
+        )
+        options = distinct_route_options([first, fifth])
+        self.assertEqual(len(options), 2)
+        self.assertEqual(
+            {option["underlying_key"] for option in options},
+            {
+                "ats:company-a:workday:acme:r123:acme.wd1.myworkdayjobs.com",
+                "ats:company-a:workday:acme:r123:acme.wd5.myworkdayjobs.com",
+            },
+        )
+        same_cluster_variant = verified_route(
+            "wd1-alias", provider="workday", tenant="acme",
+            requisition="R123",
+            url="https://ACME.wd1.myworkdayjobs.com/en-us/careers/job/Platform-Engineer_r123?utm_source=board",
+        )
+        self.assertEqual(
+            canonical_ats_identity(same_cluster_variant),
+            first_identity,
+        )
 
     def test_malformed_route_url_does_not_gain_verified_identity(self):
         malformed = verified_route(

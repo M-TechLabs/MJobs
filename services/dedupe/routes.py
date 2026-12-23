@@ -528,12 +528,26 @@ def canonical_ats_identity(route):
         return None
     if norm_provider.casefold() != provider_key or norm_tenant.casefold() != tenant.casefold():
         return None
-    return {
+    identity = {
         "company_id": company_id,
         "provider": norm_provider,
         "tenant": norm_tenant,
         "requisition": norm_requisition,
     }
+    if provider_key == "workday":
+        normalized_url = normalized.get("url")
+        if not isinstance(normalized_url, str):
+            return None
+        host = (urlsplit(normalized_url).hostname or "").casefold().rstrip(".")
+        labels = host.split(".")
+        if (len(labels) != 4 or labels[0] != norm_tenant.casefold()
+                or labels[2:] != ["myworkdayjobs", "com"]
+                or not labels[1].startswith("wd")
+                or not labels[1][2:].isdigit()
+                or labels[1][2:].startswith("0")):
+            return None
+        identity["host"] = host
+    return identity
 
 
 def _qualified_ats_identity(route):
@@ -546,12 +560,15 @@ def _qualified_ats_identity(route):
 
 
 def _ats_destination_key(identity):
-    return "ats:" + ":".join((
+    parts = [
         str(identity["company_id"]).strip().casefold(),
         str(identity["provider"]).strip().casefold(),
         str(identity["tenant"]).strip().casefold(),
         str(identity["requisition"]).strip().casefold(),
-    ))
+    ]
+    if isinstance(identity.get("host"), str) and identity["host"]:
+        parts.append(identity["host"].strip().casefold())
+    return "ats:" + ":".join(parts)
 
 
 def canonical_destination_key(route):
@@ -650,9 +667,6 @@ def application_destination_explanation(routes, postings):
         elif len(matches) > 1:
             option_index = None
             reason = "AMBIGUOUS_SAVED_ROUTE_URL"
-        elif len(options) == 1:
-            option_index = 0
-            reason = "SINGLE_RESOLVED_DESTINATION"
         else:
             option_index = None
             reason = "UNMATCHED_SOURCE_RECORD"
@@ -697,10 +711,11 @@ def application_destination_explanation(routes, postings):
             }),
             "source_listing_count": len(posting_ids),
             "source_posting_ids": posting_ids,
-            "application_count": 1,
+            "route_choice_count": 1,
+            "primary_for_application": index == 0,
             "explanation": (
                 f"{len(posting_ids)} source listing(s) resolve to this destination via {basis}; "
-                "one application is prepared for this destination."
+                "one route choice is recorded for this destination."
             ),
         })
 
@@ -715,9 +730,12 @@ def application_destination_explanation(routes, postings):
             f"({label}); one application is prepared for that destination."
         )
     else:
+        primary_label = destinations[0]["destination"]["label"]
         summary = (
             f"{source_listing_count} source listing(s) resolved to {destination_count} distinct "
-            "application destinations; one application is prepared per destination."
+            f"application destinations; one application is prepared for this job, bound to the "
+            f"first resolved destination ({primary_label}), and {destination_count} route "
+            "choices are recorded."
         )
     if unmatched:
         summary += (
@@ -726,8 +744,12 @@ def application_destination_explanation(routes, postings):
         )
     return {
         "schema_version": 1,
-        "application_count": destination_count,
+        "application_count": 1 if destinations else 0,
         "destination_count": destination_count,
+        "route_choice_count": destination_count,
+        "primary_destination_key": (
+            destinations[0]["destination_key"] if destinations else None
+        ),
         "source_listing_count": source_listing_count,
         "unmatched_source_listing_count": unmatched,
         "destinations": destinations,
