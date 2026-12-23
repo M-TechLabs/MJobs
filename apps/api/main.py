@@ -1193,6 +1193,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_manual_auth_router(store, mock_origin, output_dir, operation_mode))
     from apps.api.fixture_company_monitoring import create_fixture_company_monitoring_router
     app.include_router(create_fixture_company_monitoring_router(store, mock_origin, operation_mode))
+    from apps.api.fixture_company_identity import create_fixture_company_identity_router
+    app.include_router(create_fixture_company_identity_router(store, operation_mode))
     from apps.api.company_discovery_activity import create_company_discovery_activity_router
     app.include_router(create_company_discovery_activity_router(store))
     from apps.api.company_discovery_queue import create_company_discovery_queue_router

@@ -21,7 +21,9 @@ def run(api_url, evidence_path=None):
             deadline = time.monotonic() + 120
             while time.monotonic() < deadline:
                 operation = call("GET", "/operations/" + operation_id)
-                if operation["state"] in ("COMPLETED", "FAILED", "BLOCKED", "CANCELLED"):
+                if operation["state"] in (
+                    "COMPLETED", "FAILED", "BLOCKED", "CANCELLED", "DEAD_LETTERED",
+                ):
                     if operation["state"] != "COMPLETED":
                         raise RuntimeError("Operation failed: " + str(operation["error"]))
                     return operation
@@ -37,6 +39,8 @@ def run(api_url, evidence_path=None):
         wait(discovery["operation_id"])
         jobs = call("GET", "/jobs", params={"profile_id": profile["id"]})["jobs"]
         job_b = next(job for job in jobs if job["requisition"] == "B")
+        call("POST", f"/profiles/{profile['id']}/jobs/{job_b['id']}/fixture-company-identity",
+             json={"confirmed_company_name": job_b["company"]})
         preparation = call("POST", "/applications", json={"job_id": job_b["id"], "profile_id": profile["id"]})
         wait(preparation["operation_id"])
         application = call("GET", "/profiles/" + profile["id"] + "/applications/" + preparation["application_id"])
