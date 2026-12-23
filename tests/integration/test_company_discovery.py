@@ -349,6 +349,24 @@ class CompanyDiscoveryTests(unittest.TestCase):
         self.assertTrue(retained["verified"])
         self.assertEqual(retained["confidence"], verified["confidence"])
 
+    def test_current_company_name_alias_requires_exact_confirmation(self):
+        from services.company_discovery.aliases import record_company_alias
+
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "confirmed-name", "name": "Exact Employer", "domain": "",
+            })
+        with self.assertRaisesRegex(ValueError, "COMPANY_ALIAS_NAME_CONFIRMATION_REQUIRED"):
+            record_company_alias(self.store, "confirmed-name", "Exact Employer", verified=True)
+        with self.assertRaisesRegex(ValueError, "COMPANY_ALIAS_NAME_CONFIRMATION_REQUIRED"):
+            record_company_alias(self.store, "confirmed-name", "Exact Employer", verified=True,
+                                 confirmed_company_name="Renamed Employer")
+        accepted = record_company_alias(
+            self.store, "confirmed-name", "Exact Employer", verified=True,
+            confirmed_company_name="Exact Employer",
+        )
+        self.assertTrue(accepted["verified"])
+
     def test_trigger_is_durable_and_idempotent(self):
         candidate = {
             "company_name": "Example Systems Inc.",

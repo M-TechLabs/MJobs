@@ -803,6 +803,7 @@ class DiscoveryRequestRevisionInput(BaseModel):
 class DiscoveryRequestReviewInput(DiscoveryRequestRevisionInput):
     website: str = Field(min_length=1, max_length=2000)
     confirm_company_identity: bool = False
+    confirmed_company_name: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class CompanyMonitoringInput(BaseModel):
@@ -2107,6 +2108,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.company_discovery.requests import approve_discovery_request
         if operation_mode != 'PERSONAL':
             raise HTTPException(409, 'Company website review requires a personal workspace')
+        if value.confirm_company_identity and not value.confirmed_company_name:
+            raise HTTPException(409, 'DISCOVERY_IDENTITY_NAME_CONFIRMATION_REQUIRED')
         with store.engine.connect() as connection:
             request_profile = connection.execute(select(
                 m.company_discovery_requests.c.profile_id,

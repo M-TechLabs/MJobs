@@ -3230,8 +3230,9 @@ function App() {
           });
         }}/></div>
         {operationMode==='PERSONAL'&&<CompanyDiscoveryRequests rows={discoveryRequests} busy={!!busy||companyRequestsLoading} loading={companyRequestsLoading}
-          onReview={(row,website,confirmCompanyIdentity)=>action('Reviewing company website',async()=>{
-            try {await queue('/company-discovery/requests/'+encodeURIComponent(row.id)+'/review',{website:website.trim(),revision:row.revision,confirm_company_identity:confirmCompanyIdentity});}
+          onReview={(row,website,confirmCompanyIdentity,confirmedCompanyName)=>action('Reviewing company website',async()=>{
+            try {await queue('/company-discovery/requests/'+encodeURIComponent(row.id)+'/review',{website:website.trim(),revision:row.revision,
+              confirm_company_identity:confirmCompanyIdentity,confirmed_company_name:confirmedCompanyName});}
             finally {await refresh(profileRef.current);}
           })}
           onDismiss={row=>action('Dismissing company request',async()=>{
@@ -3541,8 +3542,9 @@ function App() {
           await api('/operations/'+encodeURIComponent(operation.id)+'/discard',{method:'POST'});
           await refresh(profileId);await loadDeadLetters(profileId);setNotice('Task dismissed; its audit history was retained.');
         });}}
-        onReviewDiscovery={(row,website,confirmCompanyIdentity)=>action('Reviewing company website',async()=>{
-          try{await queue('/company-discovery/requests/'+encodeURIComponent(row.id)+'/review',{website:website.trim(),revision:row.revision,confirm_company_identity:confirmCompanyIdentity});}
+        onReviewDiscovery={(row,website,confirmCompanyIdentity,confirmedCompanyName)=>action('Reviewing company website',async()=>{
+          try{await queue('/company-discovery/requests/'+encodeURIComponent(row.id)+'/review',{website:website.trim(),revision:row.revision,
+            confirm_company_identity:confirmCompanyIdentity,confirmed_company_name:confirmedCompanyName});}
           finally{await refresh(profileRef.current);}
         })}
         onDismissDiscovery={row=>action('Dismissing company request',async()=>{

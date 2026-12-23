@@ -23,6 +23,7 @@ def verify_job_company(store, job, *, tenant="verified-letter-fixture"):
     record_company_domain(
         store, job["company_id"], SYNTHETIC_DOMAIN,
         "VERIFIED_EXISTING_DOMAIN", ["synthetic local letter fixture"],
+        confirmed_company_name=job["company"],
     )
     with store.engine.begin() as connection:
         connection.execute(update(m.postings).where(m.postings.c.job_id == job["id"]).values(

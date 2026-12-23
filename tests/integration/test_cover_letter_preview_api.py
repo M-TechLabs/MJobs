@@ -98,6 +98,7 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         record_company_domain(
             self.store, self.job["company_id"], domain,
             "VERIFIED_EXISTING_DOMAIN", ["synthetic local preview fixture"],
+            confirmed_company_name=self.job["company"],
         )
         with self.store.engine.begin() as connection:
             posting = connection.execute(select(m.postings).where(
@@ -134,6 +135,7 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         record_company_domain(
             self.store, self.job["company_id"], domain,
             "VERIFIED_EXISTING_DOMAIN", ["synthetic local generated preview fixture"],
+            confirmed_company_name=self.job["company"],
         )
         with self.store.engine.begin() as connection:
             posting = connection.execute(select(m.postings).where(

@@ -272,8 +272,9 @@ def resolve_persisted_company_domain(store, company_id, *, connection=None):
     return result
 
 
-def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNVERIFIED", evidence=None):
-    """Persist domain evidence; weaker observations never downgrade a verified record."""
+def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNVERIFIED", evidence=None,
+                          confirmed_company_name=None):
+    """Persist domain evidence and record a name only with exact caller confirmation."""
     host = normalize_domain(value)
     method = str(method or "").upper()
     if not host or is_aggregator_domain(host) or is_shared_ats_domain(host):
@@ -293,14 +294,8 @@ def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNV
         if len(owner_rows) > 1:
             raise ValueError("COMPANY_DOMAIN_AMBIGUOUS")
         current = owner_rows[0] if owner_rows else None
-        establishes_first_verified_domain = (
-            verified
-            and not (current and current["verified"])
-            and connection.execute(select(m.company_domains.c.id).where(
-                m.company_domains.c.company_id == company_id,
-                m.company_domains.c.verified.is_(True),
-            ).limit(1)).first() is None
-        )
+        company_name = connection.execute(select(m.companies.c.name).where(
+            m.companies.c.id == company_id)).scalar_one_or_none()
         if current:
             if current["verified"] and not verified:
                 return dict(current)
@@ -328,13 +323,14 @@ def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNV
                 "evidence": evidence,
             }
         upsert(connection, m.company_domains, data, replace=True)
-        if establishes_first_verified_domain:
-            _record_verified_company_name(connection, company_id, now)
+        if (verified and isinstance(company_name, str) and company_name
+                and confirmed_company_name == company_name):
+            _record_verified_company_name(connection, company_id, now, confirmed_company_name)
     return data
 
 
-def _record_verified_company_name(connection, company_id, timestamp):
-    """Remember the company name that the verified domain was established under.
+def _record_verified_company_name(connection, company_id, timestamp, confirmed_company_name):
+    """Remember the exact current company name explicitly confirmed by the caller.
 
     Cover letters only name a company whose current name is still one of its
     verified names, so a later rename blocks new letters until re-verified.
@@ -342,6 +338,8 @@ def _record_verified_company_name(connection, company_id, timestamp):
     from services.normalization.jobs import normalize_company_name
     name = connection.execute(select(m.companies.c.name).where(
         m.companies.c.id == company_id)).scalar_one_or_none()
+    if not isinstance(name, str) or not name or confirmed_company_name != name:
+        return
     normalized = normalize_company_name(name)
     if not normalized:
         return

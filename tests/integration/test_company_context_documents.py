@@ -107,7 +107,7 @@ class CompanyContextDocumentTests(unittest.TestCase):
                 })
             record_company_domain(
                 store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
-                ["synthetic verified record"],
+                ["synthetic verified record"], confirmed_company_name="Acme",
             )
             # Model a company verified before VERIFIED_NAME records existed.
             # Re-recording its domain after a rename must not bless the new name.
@@ -153,6 +153,7 @@ class CompanyContextDocumentTests(unittest.TestCase):
             record_company_domain(
                 store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
                 ["repeated domain observation without name-bound evidence"],
+                confirmed_company_name="Acme",
             )
             with store.engine.connect() as connection:
                 self.assertEqual(connection.execute(select(m.company_aliases.c.id).where(
@@ -165,9 +166,17 @@ class CompanyContextDocumentTests(unittest.TestCase):
             # produces the resume, but no letter is generated or approved for it.
             application_id = prepare(store, "job-generated-context", "fixture", root)
             documents = application_documents(store, application_id, root)
+            with store.engine.connect() as connection:
+                prepared_audit = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == "DOCUMENTS_PREPARED",
+                ).order_by(m.audit.c.timestamp.desc())).scalars().first()
             latest = max(row["version"] for row in documents)
             current_kinds = {row["kind"] for row in documents if row["version"] == latest}
             self.assertEqual(current_kinds, {"resume"})
+            self.assertEqual(prepared_audit["omitted_documents"][0]["code"],
+                             "COVER_LETTER_COMPANY_UNVERIFIED")
+            self.assertTrue(prepared_audit["omitted_documents"][0]["reason"])
             self.assertFalse(any("Globex Holdings" in (row.get("preview_text") or "") for row in documents
                                  if row["kind"] == "cover-letter"))
             # Preview and approval use the same identity proof; it is now false.
@@ -179,6 +188,15 @@ class CompanyContextDocumentTests(unittest.TestCase):
             with self.assertRaises(PreparationError) as blocked:
                 require_verified_company(False)
             self.assertEqual(blocked.exception.code, "COVER_LETTER_COMPANY_UNVERIFIED")
+            record_company_domain(
+                store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
+                ["explicit exact-name confirmation"], confirmed_company_name="Globex Holdings",
+            )
+            with store.engine.connect() as connection:
+                self.assertEqual(connection.execute(select(m.company_aliases.c.alias).where(
+                    m.company_aliases.c.company_id == "acme",
+                    m.company_aliases.c.alias_type == "VERIFIED_NAME",
+                )).scalar_one(), "Globex Holdings")
             # A new refresh that still names the old company is refused before any write.
             with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
                 refresh_company_context(
@@ -248,7 +266,7 @@ class CompanyContextDocumentTests(unittest.TestCase):
                 })
             record_company_domain(
                 store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
-                ["synthetic verified record"],
+                ["synthetic verified record"], confirmed_company_name="Acme",
             )
 
             class SyntheticClient:
@@ -372,7 +390,8 @@ class CompanyContextDocumentTests(unittest.TestCase):
                     "raw": {"id": "REQ-1"}, "fetched_at": "2026-10-08T00:00:00Z",
                 })
             record_company_domain(store, "acme", "acme.example",
-                                  "VERIFIED_EXISTING_DOMAIN", ["synthetic verified record"])
+                                  "VERIFIED_EXISTING_DOMAIN", ["synthetic verified record"],
+                                  confirmed_company_name="Acme")
             context = save_company_context(
                 store, source["id"], text="Acme supports regional infrastructure operations.",
                 source_url="https://careers.acme.example/about/company",
@@ -458,7 +477,7 @@ class CompanyContextDocumentTests(unittest.TestCase):
                     })
                 record_company_domain(
                     store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
-                    ["synthetic verified record"],
+                    ["synthetic verified record"], confirmed_company_name="Acme",
                 )
 
                 class SyntheticClient:
