@@ -16,7 +16,7 @@ Safety boundaries:
 * Service and Docker containers carry one-run ownership labels, a one-hour
   lease and a detached watchdog; cleanup verifies exact IDs before removal.
 * One heavy job at a time (OS file lock).
-* Refuses heavy jobs while any of the five Zoomies runner containers is busy.
+* Refuses heavy jobs when all five Zoomies runner containers are busy.
 * Never supplies secrets or a GitHub token to a job.
 
 Usage:
@@ -905,6 +905,10 @@ def stage_repo(repo: Path, destination: Path) -> list[str]:
     )
     if result.returncode != 0:
         raise LocalCiError(f"Could not stage repository: {result.stderr[-800:]}")
+    # Match GitHub's Linux checkout: never convert line endings based on the
+    # Windows host's core.autocrlf setting (Prettier and shell scripts expect LF).
+    _git(destination, "config", "core.autocrlf", "false")
+    _git(destination, "config", "core.eol", "lf")
     _git(destination, "checkout", "--quiet", "--detach", head)
     _git(destination, "remote", "set-url", "origin", f"https://github.com/{GITHUB_REPOSITORY}.git", check=False)
     _overlay_worktree(repo, destination)
@@ -1214,6 +1218,7 @@ def build_act_command(act: str, stage: Path, spec: JobSpec, image: str, shard: i
         "--container-daemon-socket", "-",
         "--container-options-policy", "restrict",
         "--container-options", f"--cpus={cpus} --memory={memory}",
+        "--rm",
         "--var", "MJOBS_LINUX_RUNS_ON=hosted",
         "--env", "CI=true",
         "--concurrent-jobs", "1",
@@ -1419,6 +1424,8 @@ class _DirectContext:
             "HOME": str(self.env_dir) if self.windows else "/home/runner",
             "LANG": "en_US.UTF-8",
             "PATH": (
+                "/opt/hostedtoolcache/Python/3.12.16/x64/bin:"
+                "/opt/hostedtoolcache/node/24.24.0/x64/bin:"
                 "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 if not self.windows else os.environ.get("PATH", "")
             ),
