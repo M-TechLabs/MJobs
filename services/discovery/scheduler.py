@@ -9,6 +9,7 @@ import re
 import time
 
 from sqlalchemy import select
+from sqlalchemy.orm.exc import NoResultFound
 from redis import Redis
 from redis.exceptions import RedisError
 
@@ -16,6 +17,7 @@ from packages.domain.automation import SavedSearchRule
 from packages.domain.operation_mode import operation_mode_from_env
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
+from services.automation.global_switches import discovery_profile_enabled
 from services.discovery.campaign_configuration import (
     MAX_GLOBAL_LIMIT,
     effective_campaign_actions,
@@ -395,6 +397,17 @@ def read_source_policy_schedule(store, source_rows, at=None):
     return {"checked_at": at.isoformat(), "sources": projections}
 
 
+def _discovery_profile_on(store, connection, profile_id):
+    """Fail closed: a missing profile or an OFF Discovery switch skips scheduled work."""
+    if not isinstance(profile_id, str) or not profile_id:
+        return False
+    try:
+        profile = store.profile(profile_id, connection=connection)
+    except NoResultFound:
+        return False
+    return discovery_profile_enabled(profile)
+
+
 def schedule_due_search_profiles(store, at=None, global_limits=None):
     """Enqueue due saved-search discovery, honoring cadence and optional local windows.
 
@@ -426,6 +439,9 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
         # search edits. Newly created profiles wait until the next tick.
         profile_ids = list(connection.execute(select(m.profiles.c.id).order_by(
             m.profiles.c.id).with_for_update()).scalars())
+        # An OFF Discovery switch pauses scheduling without disabling saved searches.
+        profile_ids = [pid for pid in profile_ids
+                       if _discovery_profile_on(store, connection, pid)]
         sources = [dict(row) for row in connection.execute(
             select(m.job_sources).where(m.job_sources.c.enabled.is_(True))).mappings()]
         source_by_id = {row["id"]: row for row in sources}
@@ -629,6 +645,13 @@ def schedule_due_sources(store, at=None, global_limits=None):
             select(m.job_sources).where(m.job_sources.c.enabled.is_(True))).mappings()]
         profiles = [dict(row) for row in connection.execute(
             select(m.search_profiles).where(m.search_profiles.c.enabled.is_(True))).mappings()]
+        # OFF Discovery profiles contribute no source-policy or saved-search work.
+        discovery_on = {}
+        for row in profiles:
+            pid = row["profile_id"]
+            if pid not in discovery_on:
+                discovery_on[pid] = _discovery_profile_on(store, connection, pid)
+        profiles = [row for row in profiles if discovery_on[row["profile_id"]]]
         active = list(connection.execute(select(m.operations).where(
             m.operations.c.state.in_(ACTIVE_STATES))).mappings())
     active_sources = {
