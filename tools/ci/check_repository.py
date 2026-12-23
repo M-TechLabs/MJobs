@@ -25,7 +25,7 @@ LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
 # An edit to any of these workflows needs a fresh review and a replacement of its pin.
 PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
 # Owner decisions 2026-12-23: only these jobs may run on the org's local runners, never for a fork
-# pull request and never in a merge group. The changes job reports whether the runner host is
+# pull request; merge groups stay hosted. The changes job reports whether the runner host is
 # available; without that the job is GitHub-hosted. See docs/runbooks/LOCAL_RUNNERS.md.
 ROUTED_RUNS_ON = (
     "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
@@ -38,7 +38,8 @@ ROUTED_DOCKER_RUNS_ON = (
     "&& !inputs.postgres_template || github.event_name == 'pull_request' "
     "&& github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.local == 'true' && "
     """fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}""")
-ROUTED_JOBS = {('ci.yml', 'python'): ROUTED_RUNS_ON, ('integration.yml', 'shard'): ROUTED_DOCKER_RUNS_ON}
+ROUTED_JOBS = {**{('ci.yml', job): ROUTED_RUNS_ON for job in ('python', 'web', 'repository')},
+               ('integration.yml', 'shard'): ROUTED_DOCKER_RUNS_ON}
 LOCAL_RUNNER_WORKFLOW_HASHES = {
     'b1-local-shard-qualification.yml': '8afadf69da3ba2edbcbe196a90ab499c75adec58f2ced40aa391825f24215bf4',
     'local-runner-pilot.yml': '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd',
