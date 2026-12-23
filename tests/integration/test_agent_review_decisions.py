@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict
 
 from packages.persistence.store import Store
 from services.agents.registry import (
-    AgentTool, PolicyDecision, ReviewDecision, ToolClass, ToolRegistry,
+    AgentTool, PolicyDecision, ReviewDecision, ToolCapability, ToolClass, ToolRegistry,
 )
 from services.agents.runtime import AgentRuntime, read_agent_trace
 
@@ -59,6 +59,7 @@ class AgentReviewDecisionTests(unittest.TestCase):
             output_model=_Proposal, handler=execute,
             policy=lambda args, context: PolicyDecision(policy_allowed, "FIXTURE_POLICY"),
             execution_model=_Request,
+            capabilities=frozenset({ToolCapability.MOCK_FIXTURE_ACTION}),
         ))
         return AgentRuntime(self.store, registry, profile_id="review-fixture", task="job_match")
 

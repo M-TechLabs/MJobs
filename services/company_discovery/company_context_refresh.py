@@ -12,8 +12,10 @@ provider or reads raw profile documents.
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import math
+import unicodedata
 
 from sqlalchemy import func, select
 
@@ -138,7 +140,34 @@ def _profile_facts_on_connection(store, connection, profile_id, expected_version
     return facts, _facts_digest(profile_id, expected_version, facts)
 
 
-def _summary_result(raw):
+def _normalize_support_text(value):
+    return " ".join(unicodedata.normalize("NFKC", html.unescape(value)).casefold().split())
+
+
+def _summary_has_source_support(result, source_snapshot):
+    """Require each generated factual field to quote the captured source."""
+    if not isinstance(source_snapshot, dict):
+        return False
+    evidence = []
+    excerpt = source_snapshot.get("text_excerpt")
+    if isinstance(excerpt, str) and excerpt.strip():
+        evidence.append(_normalize_support_text(excerpt))
+    statement = source_snapshot.get(_STATEMENT_SNAPSHOT_KEY)
+    if isinstance(statement, dict):
+        quote = statement.get("statement")
+        if isinstance(quote, str) and quote.strip():
+            evidence.append(_normalize_support_text(quote))
+    if not evidence:
+        return False
+    claims = [result.industry, result.summary, *result.key_signals]
+    for claim in claims:
+        normalized = _normalize_support_text(claim)
+        if not normalized or not any(normalized in source for source in evidence):
+            return False
+    return True
+
+
+def _summary_result(raw, source_snapshot):
     try:
         if isinstance(raw, CompanySummaryResult):
             result = raw
@@ -162,6 +191,8 @@ def _summary_result(raw):
             raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID")
     if "\x00" in result.company_name or "\x00" in result.industry or "\x00" in result.summary:
         raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID")
+    if not _summary_has_source_support(result, source_snapshot):
+        raise ValueError("COMPANY_CONTEXT_SUMMARY_UNSUPPORTED")
     content = _canonical_bytes(result.model_dump()).decode("utf-8")
     if len(content) > MAX_CONTENT_CHARS:
         raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID")
@@ -504,7 +535,7 @@ def refresh_company_context(store, company_source_id, *, profile_id,
         raw_summary = summarize(summary_input)
     except Exception:
         raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID") from None
-    _, content, content_sha256 = _summary_result(raw_summary)
+    _, content, content_sha256 = _summary_result(raw_summary, snapshot)
 
     revision_id = identity(
         "company-intelligence-revision", profile_id, source_id, request_id,
@@ -651,10 +682,10 @@ def list_generated_company_contexts(store, company_source_id, *, profile_id):
         return [_display(connection, row) for row in rows]
 
 
-def approved_generated_company_context(store, company_source_id, profile_id):
+def approved_generated_company_context(store, company_source_id, profile_id, *, connection=None):
     """Return the newest approved generated revision that still passes fences."""
     source_id, profile_id = _require_scope(company_source_id, profile_id)
-    with store.engine.connect() as connection:
+    def select_approved(connection):
         rows = connection.execute(select(m.company_intelligence_revisions).where(
             m.company_intelligence_revisions.c.company_source_id == source_id,
             m.company_intelligence_revisions.c.profile_id == profile_id,
@@ -680,4 +711,7 @@ def approved_generated_company_context(store, company_source_id, profile_id):
                 return item
         finally:
             rows.close()
-    return None
+    if connection is not None:
+        return select_approved(connection)
+    with store.engine.connect() as owned_connection:
+        return select_approved(owned_connection)

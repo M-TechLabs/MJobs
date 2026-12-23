@@ -31,8 +31,8 @@ import { discoveryActivity, type DiscoveryActivity } from './company-activity';
 import { addSelectedExtraction, cleanLines } from './profile-import';
 import { type Resume, type Extraction } from './resume-library';
 import { SourceValueEvidence, type SourceValueResolution } from './source-value-evidence';
-import { SelectableCard } from './selectable-card';
-import { JobCard } from './job-card';
+import { JobCard, matchGradeLevel, moveJobsListFocus } from './job-card';
+import { JobsFiltersBar } from './jobs-filters';
 import {
   BulkApplicationActions,
   BulkJobActions,
@@ -176,7 +176,7 @@ import { createBrowserJobExtractionCaptureClient } from './browser-job-extractio
 import type { BrowserJobExtractionConfirmedPayload } from './browser-job-extraction-confirmation';
 import './style.css';
 import { Icon } from './icons';
-import { Button, EmptyState, JobsEmptyActions, LedgerSection, PageHeader, RecordTable, SkeletonRows, SplitView, StatusChip } from './ui/components';
+import { Button, EmptyState, ErrorState, JobsEmptyActions, LedgerSection, PageHeader, RecordTable, SkeletonRows, SplitView, StatusChip } from './ui/components';
 import {
   ApplicationReviewLedger,
   ApplicationsPipelineList,
@@ -2472,6 +2472,33 @@ function App() {
     ?currentSearchReceiptLookup:null;
   const currentReviewQueueCount=selectApplicationReviewItems(reviewQueueApplications,profileId,operationMode).length;
   const activeProfileName=profiles.find(profile=>profile.id===profileId)?.name||'';
+  const activeAdvancedFilterCount=[
+    title,company,locationText,salaryMin,salaryMax,
+    salaryPolicy!=='DEFAULT'?salaryPolicy:'',
+    minMatchScore,experienceLevel,employmentType,skillId,
+    educationRequirement,clearanceLevel,dateWindow,dateStart,dateEnd,
+    provider,jobSourceId,atsProvider,applicationLinkStatus,
+    applicationPipelineStatus,applicationCapability,
+    showDismissed?'dismissed':'',showBlacklisted?'blacklisted':'',
+  ].filter(Boolean).length;
+  const totalActiveFilterCount=activeAdvancedFilterCount+[
+    selectedSearchProfileId,q,remote,
+  ].filter(Boolean).length;
+  function clearJobFilters() {
+    selectSearchProfile('');
+    setQ('');setTitle('');setCompany('');setLocationText('');
+    setSalaryMin('');setSalaryMax('');setSalaryPeriod('YEAR');setSalaryPolicy('DEFAULT');
+    setMinMatchScore('');setExperienceLevel('');setEmploymentType('');setSkillId('');
+    setEducationRequirement('');setClearanceLevel('');
+    setDateWindow('');setDateStart('');setDateEnd('');
+    setRemote('');setProvider('');setJobSourceId('');setAtsProvider('');
+    setApplicationLinkStatus('');setApplicationPipelineStatus('');setApplicationCapability('');
+    setShowDismissed(false);setShowBlacklisted(false);
+    setSort('score');
+  }
+  function handleJobsListKeyDown(event:React.KeyboardEvent<HTMLDivElement>) {
+    moveJobsListFocus(event);
+  }
   return <div className="layout" data-operation-mode={operationMode||'LOADING'}>
     <a className="skip-link" href="#main-content">Skip to main content</a>
     <MainNavigation
@@ -2513,7 +2540,7 @@ function App() {
           });
         }}
       />
-      {contentTab!=='Dashboard'&&contentTab!=='Analytics'&&contentTab!=='AI Settings'&&contentTab!=='Automation'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
+      {contentTab!=='Dashboard'&&contentTab!=='Pipeline'&&contentTab!=='Analytics'&&contentTab!=='AI Settings'&&contentTab!=='Automation'&&contentTab!=='Review Queue'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
       {error&&<div role="alert" className="alert"><strong>Action needs attention</strong><p>{error}</p></div>}
       {notice&&<div role="status" className="notice">{notice}</div>}
       {profileId&&opsProfileId===profileId&&<OperationNotifications key={`activity:${profileId}`} profileId={profileId} enabled={notificationsEnabled} operations={ops} loadError={notificationReadError}/>}
@@ -2536,7 +2563,7 @@ function App() {
         <ApplicationReviewQueue applications={reviewQueueApplications} profileId={profileId} operationMode={operationMode} loading={reviewQueueLoading} loadError={reviewQueueLoadError} onReview={applicationId=>void showApp(applicationId).catch(e=>setError(String(e)))}/>
         {profileId&&<DailyReviewInboxConnected profileId={profileId}/>}
       </>}
-      {contentTab==='Pipeline'&&<><PipelineWorkbench profileId={profileId} onOpenApplication={id=>void showApp(id).catch(e=>setError(String(e)))}/><ApplicationHistory profileId={profileId} onOpenApplication={(id,row:ApplicationHistoryRow)=>void showApp(id,row).catch(e=>setError(String(e)))}/></>}
+      {contentTab==='Pipeline'&&<div id="pipeline" className="pipeline-screen"><PipelineWorkbench profileId={profileId} onOpenApplication={id=>void showApp(id).catch(e=>setError(String(e)))}/><ApplicationHistory profileId={profileId} onOpenApplication={(id,row:ApplicationHistoryRow)=>void showApp(id,row).catch(e=>setError(String(e)))}/></div>}
       {contentTab==='Learning'&&<>
         {!profileId?<LearningNoProfileState/>:<SkillGapHeatmap status={skillGapStatus} data={skillGapData} error={skillGapError} onRetry={()=>void loadSkillGapHeatmap(profileId)} learningPlanStatus={skillGapLearningPlan.status==='idle'?undefined:skillGapLearningPlan.status} learningPlan={skillGapLearningPlan.plan} onGenerateLearningPlan={learningPlanProfileVersion?()=>void skillGapLearningPlan.requestLearningPlan():undefined}/>}
       </>}
@@ -2590,20 +2617,37 @@ function App() {
         onOpenReviewedDocumentCandidate={(run,item)=>void action('Opening reviewed job',()=>openReviewedAIDocumentCandidate(run,item))}
         onOpenProfile={()=>setTab('Profile')}
       />}
-      {contentTab==='Jobs'&&<>
-        {profileId&&<DiceSearchPreview key={profileId} profileId={profileId}/>}
-        {reopenedSearchReceipt&&<section className="panel" aria-label="Latest saved-search run">
-          <h2>Latest saved-search run</h2><p role="status">{reopenedSearchReceipt.status==='loading'
+      {contentTab==='Jobs'&&<div className="jobs-screen">
+        <PageHeader
+          headingLevel={2}
+          title="Jobs"
+          description={`Showing ${jobs.length} job${jobs.length===1?'':'s'} on page ${jobsPageNumber} · matching uses approved facts`}
+          action={<div className="jobs-header-actions">
+            <Button type="button" variant="secondary" disabled={!!busy} onClick={()=>setManualCaptureOpen(value=>!value)}>{manualCaptureOpen?'Close capture':'Capture a job'}</Button>
+            <Button type="button" variant={profileId?'primary':'secondary'} disabled={!!busy||!profileId} onClick={()=>void action('Refreshing matches',async()=>{await queue('/matches',request());})}>Refresh matches</Button>
+          </div>}
+        />
+        {reopenedSearchReceipt&&<section className="jobs-receipt-strip" aria-label="Latest saved-search run">
+          <strong>Latest saved-search run</strong>
+          <p role="status">{reopenedSearchReceipt.status==='loading'
             ?'Loading search history…':reopenedSearchReceipt.status==='unavailable'
             ?'Could not load the latest saved-search run.':reopenedSearchReceipt.receipt
             ?<>{reopenedSearchReceipt.receipt.query||reopenedSearchReceipt.receipt.source} · {reopenedSearchReceipt.receipt.status}
               {' · '}{reopenedSearchReceipt.receipt.results??'Unknown'} results
               {' · '}{stamp(reopenedSearchReceipt.receipt.finished_at)}</>:'No runs recorded for this saved search.'}</p>
         </section>}
-        <div className="toolbar"><p>Showing {jobs.length} jobs on page {jobsPageNumber} <span className="muted">· matching uses approved facts</span></p><div><button disabled={!!busy} onClick={()=>setManualCaptureOpen(value=>!value)}>{manualCaptureOpen?'Close capture':'Capture a job'}</button>{' '}<button disabled={!!busy||!profileId} onClick={()=>void action('Refreshing matches',async()=>{await queue('/matches',request());})}>Refresh matches</button></div></div>
-        {!profileId&&<section className="welcome"><h2>Start with a profile.</h2><p>{operationMode==='FIXTURE'?'Add your own sourced career facts, or explore the flow with fictional demo data.':'Add your own sourced career facts to begin.'}</p><button className="primary" onClick={()=>setTab('Profile')}>Set up my profile</button> {operationMode==='FIXTURE'&&<button disabled={!!busy} onClick={()=>void action('Loading fictional demo',demo)}>Load fictional demo</button>}</section>}
-        {manualCaptureOpen&&<form className="panel" aria-label="Manual job capture" onSubmit={event=>{event.preventDefault();void saveManualCapture();}}>
-          <div className="toolbar"><div><h2>Capture a job manually</h2><p className="muted">Enter what the posting says. MJobs stores these links as references and does not visit them.</p></div></div>
+        {!profileId&&<EmptyState
+          title="Start with a profile."
+          reason={operationMode==='FIXTURE'?'Add your own sourced career facts, or explore the flow with fictional demo data.':'Add your own sourced career facts to begin.'}
+          action={<div className="empty-state-actions">
+            <Button type="button" variant="primary" onClick={()=>setTab('Profile')}>Set up my profile</Button>
+            {operationMode==='FIXTURE'&&<Button type="button" variant="secondary" disabled={!!busy} onClick={()=>void action('Loading fictional demo',demo)}>Load fictional demo</Button>}
+          </div>}
+        />}
+        {manualCaptureOpen&&<form className="jobs-capture-panel" aria-label="Manual job capture" onSubmit={event=>{event.preventDefault();void saveManualCapture();}}>
+          <div className="jobs-capture-head">
+            <div><h3>Capture a job manually</h3><p className="muted">Enter what the posting says. MJobs stores these links as references and does not visit them.</p></div>
+          </div>
           <div className="two-col"><label>Job title<input required maxLength={500} value={manualCapture.title} onChange={event=>editManualCapture('title',event.target.value)}/></label><label>Company<input required maxLength={200} value={manualCapture.company} onChange={event=>editManualCapture('company',event.target.value)}/></label></div>
           <label>Job description<textarea required maxLength={50000} value={manualCapture.description} onChange={event=>editManualCapture('description',event.target.value)}/></label>
           <div className="two-col"><label>Location<input maxLength={1000} value={manualCapture.location} onChange={event=>editManualCapture('location',event.target.value)}/></label><label>Work arrangement<select value={manualCapture.remote_type} onChange={event=>editManualCapture('remote_type',event.target.value)}><option value="UNKNOWN">Unknown</option><option value="REMOTE_US">Remote — US</option><option value="REMOTE_WORLDWIDE">Remote — worldwide</option><option value="REMOTE_COUNTRY">Remote — country restricted</option><option value="REMOTE_SPECIFIC_STATES">Remote — state restricted</option><option value="HYBRID">Hybrid</option><option value="ONSITE">On site</option></select></label></div>
@@ -2611,88 +2655,87 @@ function App() {
           <div className="two-col"><label>Reported discovery origin<input maxLength={253} value={manualCapture.discovery_origin} onChange={event=>editManualCapture('discovery_origin',event.target.value)} placeholder="For example, LinkedIn"/></label><p className="muted">This is your attribution; MJobs does not verify it or open either link.</p></div>
           <label>Other source fields (JSON)<textarea maxLength={100000} value={manualCapture.source_details_json} onChange={event=>editManualCapture('source_details_json',event.target.value)}/></label>
           <p className="muted">Provide a job reference URL or application URL. Unknown information stays unknown. Saving does not submit an application.</p>
-          <button className="primary" disabled={!!busy}>Save captured job</button>{' '}<button type="button" className="quiet" disabled={!!busy} onClick={()=>setManualCaptureOpen(false)}>Cancel</button>
+          <div className="jobs-capture-actions"><Button type="submit" variant="primary" disabled={!!busy}>Save captured job</Button><Button type="button" variant="quiet" disabled={!!busy} onClick={()=>setManualCaptureOpen(false)}>Cancel</Button></div>
         </form>}
-        <div className="filters"><label>Saved search profile<select aria-label="Saved search profile" value={selectedSearchProfileId} disabled={!!busy||!profileId} onChange={event=>selectSearchProfile(event.target.value)}><option value="">All jobs</option>{searchProfiles.filter(search=>search.profile_id===profileId).map(search=><option key={search.id} value={search.id}>{search.name}</option>)}</select></label><label>Search jobs<input type="search" placeholder="Description, skills or location" value={q} onChange={e=>setQ(e.target.value)}/></label><label>Job title<input type="search" maxLength={200} value={title} onChange={e=>setTitle(e.target.value)}/></label><label>Company<input type="search" maxLength={200} value={company} onChange={e=>setCompany(e.target.value)}/></label><label>Location text<input aria-label="Location text" type="search" maxLength={200} value={locationText} onChange={e=>setLocationText(e.target.value)}/><small>Matches text in the stored job location.</small></label><SalarySearchControls min={salaryMin} max={salaryMax} period={salaryPeriod} policy={salaryPolicy} disabled={!!busy} onMinChange={setSalaryMin} onMaxChange={setSalaryMax} onPeriodChange={next=>{setSalaryPeriod(next);setSalaryMin('');setSalaryMax('');}} onPolicyChange={setSalaryPolicy}/><JobMatchScoreFilter value={minMatchScore} onChange={setMinMatchScore} disabled={!!busy}/><label>Experience level<select aria-label="Experience level" value={experienceLevel} disabled={!!busy} onChange={event=>setExperienceLevel(event.target.value as ExperienceLevel|'')}><option value="">All experience levels</option><option value="INTERNSHIP">Internship</option><option value="ENTRY">Entry</option><option value="JUNIOR">Junior</option><option value="ASSOCIATE">Associate</option><option value="MID">Mid</option><option value="SENIOR">Senior</option><option value="LEAD">Lead</option><option value="MANAGER">Manager</option><option value="DIRECTOR">Director</option><option value="EXECUTIVE">Executive</option><option value="UNKNOWN">Unknown</option></select></label><label>Employment type<select aria-label="Employment type" value={employmentType} disabled={!!busy} onChange={event=>setEmploymentType(event.target.value as EmploymentType|'')}><option value="">All employment types</option><option value="FULL_TIME">Full time</option><option value="PART_TIME">Part time</option><option value="CONTRACT">Contract</option><option value="CONTRACT_TO_HIRE">Contract to hire</option><option value="TEMPORARY">Temporary</option><option value="INTERNSHIP">Internship</option><option value="OTHER">Other</option><option value="UNKNOWN">Unknown</option></select></label><label>Skill<select aria-label="Skill" value={skillId} disabled={!!busy} onChange={event=>setSkillId(event.target.value)}><option value="">All skills</option>{skillOptions.map(skill=><option key={skill.id} value={skill.id}>{skill.label}</option>)}</select></label><label>Education requirement<select aria-label="Education requirement" value={educationRequirement} disabled={!!busy} onChange={event=>setEducationRequirement(event.target.value as EducationRequirement|'')}><option value="">All education requirements</option>{EDUCATION_REQUIREMENTS.map(value=><option key={value.id} value={value.id}>{value.label}</option>)}</select></label><label>Clearance requirement<select aria-label="Clearance requirement" value={clearanceLevel} disabled={!!busy} onChange={event=>setClearanceLevel(event.target.value as ClearanceLevel|'')}><option value="">All clearance requirements</option>{CLEARANCE_LEVELS.map(value=><option key={value.id} value={value.id}>{value.label}</option>)}</select><small>Shows the clearance classification parsed from the job posting; it does not determine your eligibility.</small></label><label>Posted within<select aria-label="Posted within" value={dateWindow} disabled={!!busy} onChange={event=>{setDateWindow(event.target.value as DateWindowControl);if(event.target.value!=='CUSTOM'){setDateStart('');setDateEnd('');}}}><option value="">Any posting date</option><option value="LAST_HOUR">Last hour</option><option value="TODAY">Today (UTC)</option><option value="LAST_24_HOURS">24 hours</option><option value="LAST_3_DAYS">3 days</option><option value="LAST_7_DAYS">7 days</option><option value="LEGACY_14_DAYS">14 days (legacy)</option><option value="LAST_30_DAYS">30 days</option><option value="CUSTOM">Custom UTC range</option></select><small>Uses employer/source-reported posting dates; unknown and future dates are excluded while filtering.</small></label>{dateWindow==='CUSTOM'&&<><label>Posted after (UTC)<input aria-label="Posted after (UTC)" type="datetime-local" step="1" value={dateStart} onChange={event=>setDateStart(event.target.value)}/></label><label>Posted before (UTC)<input aria-label="Posted before (UTC)" type="datetime-local" step="1" value={dateEnd} onChange={event=>setDateEnd(event.target.value)}/></label></>}<label>Work location<select aria-label="Work location" value={remote} onChange={e=>setRemote(e.target.value)}><option value="">All locations</option><option>REMOTE</option><option>HYBRID</option><option>ONSITE</option><option>UNKNOWN</option></select></label><label>Application provider<select aria-label="Application provider" value={provider} onChange={e=>setProvider(e.target.value)}><option value="">All application providers</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="mock-ats">Fictional mock</option></select><small>Filters the recorded route provider; ATS requires separate verification.</small></label><JobSourceFilter value={jobSourceId} sources={sources} disabled={!!busy} onChange={setJobSourceId}/><label>ATS<select aria-label="ATS" value={atsProvider} onChange={e=>setAtsProvider(e.target.value as 'greenhouse'|'lever'|'mock-ats'|'')}><option value="">All ATS</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="mock-ats">Fictional mock</option></select><small>Requires a verified persisted company and tenant match.</small></label><ApplicationLinkFilter value={applicationLinkStatus} onChange={setApplicationLinkStatus} disabled={!!busy}/><ApplicationPipelineStatusFilter value={applicationPipelineStatus} onChange={setApplicationPipelineStatus} disabled={!!busy}/><ApplicationCapabilityFilter value={applicationCapability} onChange={setApplicationCapability} disabled={!!busy}/><label>Sort<select aria-label="Sort" value={sort} onChange={e=>setSort(e.target.value)}><option value="score">Match score</option><option value="newest">Newest</option><option value="company">Company</option><option value="title">Title</option><option value="salary_high">Salary: high to low</option><option value="salary_low">Salary: low to high</option><option value="application_priority">Application priority</option></select></label><small className="muted">Application priority ranks up to 500 current search results by explainable, profile-scoped advisory signals; unknown scores stay last. Salary sorting compares explicit annual USD only. Ranges use the disclosed maximum when present, otherwise the minimum; missing or ineligible salaries stay last.</small></div>
-        {profileId&&<JobsManualCollection
-          key={`jobs-collection:${profileId}:${selectedSearchProfileId}`}
-          profileId={profileId}
-          search={searchProfiles.filter(search=>search.id===selectedSearchProfileId&&search.profile_id===profileId)
-            .map(search=>({id:search.id,profile_id:search.profile_id,name:search.name,enabled:search.enabled,source_ids:search.source_ids,view_only:isJobsFilterSnapshot(search)}))[0]||null}
-          sources={sources.map(source=>({id:source.id,name:source.name,enabled:source.enabled,backoff_until:source.backoff_until}))}
-          busy={!!busy}
-          receipt={jobsCollectionReceipt}
-          pendingIntents={collectionState.intents}
-          storageUnavailable={collectionState.unavailable}
-          onReceipt={setJobsCollectionReceipt}
-          onReconcile={intent=>runSavedSearchCollection(intent,false)}
-          onManageSources={()=>setTab('Sources')}
-          onCollect={(search,source)=>collectSavedSearch(search,source.id)}
-        />}
-        {profileId&&<SavedSearchQuickLedger
-          profileId={profileId}
-          searchProfiles={searchProfiles}
-          selectedSearchProfileId={selectedSearchProfileId}
-          loading={searchProfilesLoadedFor!==profileId}
-          storageUnavailable={collectionState.unavailable}
-          savedJobSearchName={savedJobSearchName}
-          busy={!!busy}
-          onNameChange={setSavedJobSearchName}
-          onSaveCurrentFilters={()=>void saveCurrentJobFilters()}
-          onSelectSearch={id=>setSelectedSearchProfile(id)}
-          onToggleEnabled={search=>void action(search.enabled?'Pausing search':'Resuming search',async()=>{await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:search.id,profile_id:search.profile_id,name:search.name,enabled:!search.enabled})});})}
-          onEditSearch={search=>{const full=searchProfiles.find(item=>item.id===search.id);if(full)editSavedSearch(full);pendingNavigationAnchor.current='automation';setTab('Sources');}}
-          onDeleteSearch={search=>{const full=searchProfiles.find(item=>item.id===search.id);if(full)void deleteSavedSearch(full);}}
-          onManageInSources={()=>{pendingNavigationAnchor.current='automation';setTab('Sources');}}
-        />}
-        <SearchProfileSuggestions profiles={searchProfiles.filter(search=>search.profile_id===profileId).map(({id,name})=>({id,name}))} selectedProfileId={selectedSearchProfileId} onSelectProfile={selectSearchProfile} suggestions={titleSuggestionsLoading?[]:titleSuggestions} onAddTitle={addSuggestedTitle} loading={titleSuggestionsLoading} error={titleSuggestionsError} onRetry={()=>setTitleSuggestionsRefresh(value=>value+1)}/>
-        {profileId&&selectedSearchProfileId&&<><JobPrefilter
-          key={JSON.stringify([profileId, selectedSearchProfileId])}
-          criteria={prefilterCriteria} disabled={!!busy} onChange={setPrefilterCriteria}
-          onPreview={async criteria => {
-            const result = await api<JobPrefilterResponse & {profile_id: string; search_profile_id: string}>(`/profiles/${encodeURIComponent(profileId)}/search-profiles/${encodeURIComponent(selectedSearchProfileId)}/cheap-prefilter-preview`,{method:'POST',body:JSON.stringify({criteria})});
-            if (result.profile_id !== profileId || result.search_profile_id !== selectedSearchProfileId) {
-              throw new Error('Preview response does not match the selected search profile.');
-            }
-            return result;
-          }}
-        /><div className="toolbar"><p className="muted">Save changes to make these inexpensive filters part of this search profile.</p><button type="button" disabled={!!busy} onClick={()=>void savePrefilterCriteria()}>Save title and keyword filters</button></div><RoleScoringProfileEditor profileId={profileId} searchProfileId={selectedSearchProfileId} load={roleScoringProfileClient.load} save={roleScoringProfileClient.save} readback={roleScoringProfileClient.readback}/></>}
-        <label className="consent"><input type="checkbox" checked={showDismissed} onChange={e=>setShowDismissed(e.target.checked)}/> Show hidden and not interested</label>
-        <label className="consent"><input type="checkbox" aria-label="Show blacklisted companies" checked={showBlacklisted} disabled={!profileId} onChange={e=>setShowBlacklisted(e.target.checked)}/> Show blacklisted companies</label>
-        {profileId&&selectedSearchProfileId&&<EmployerSearchRules key={`${profileId}:${selectedSearchProfileId}`}
-          criteria={employerCriteria} disabled={!!busy} onSave={criteria=>void saveEmployerCriteria(criteria)}/>}
-        {profileId&&selectedSearchProfileId&&comparisonJobsScope&&<JobComparisonWorkspace
-          key={comparisonJobsScope.sequence}
-          profileId={profileId}
-          searchProfileId={selectedSearchProfileId}
-          availableJobs={jobs.filter(job=>job.match_score!==null).map(job=>({job_id:job.id,title:job.title,company:job.company}))}
-          onCompare={async request=>{
-            try {
-              return await jobComparisonClient.compare(
-                request.profile_id,request.search_profile_id,request.job_ids,
-                comparisonJobsScope.membershipContext===undefined
-                  ?{include_dismissed:showDismissed,include_blacklisted:showBlacklisted}:undefined,
-                comparisonJobsScope.membershipContext,
-              );
-            } catch(error) {
-              if(error instanceof JobComparisonClientError&&error.kind==='STALE_VIEW'&&
-                 comparisonJobsScope.sequence===jobsSequence.current&&
-                 comparisonJobsScope.profileId===profileRef.current&&
-                 comparisonJobsScope.queryKey===JSON.stringify(queryRef.current))
-                setComparisonRefreshScope({profileId:comparisonJobsScope.profileId,queryKey:comparisonJobsScope.queryKey});
-              throw error;
-            }
-          }}
-        />}
-        {canRefreshComparisonJobs&&<p role="status">
-          The posting window changed. <button type="button" onClick={refreshJobsAfterComparison}>
+        <JobsFiltersBar
+          advancedCount={activeAdvancedFilterCount}
+          totalActiveCount={totalActiveFilterCount}
+          onClearFilters={clearJobFilters}
+          savedSearchControl={<label>Saved search profile<select aria-label="Saved search profile" value={selectedSearchProfileId} disabled={!!busy||!profileId} onChange={event=>selectSearchProfile(event.target.value)}><option value="">All jobs</option>{searchProfiles.filter(search=>search.profile_id===profileId).map(search=><option key={search.id} value={search.id}>{search.name}</option>)}</select></label>}
+          searchControl={<label>Search jobs<input type="search" placeholder="Description, skills or location" value={q} onChange={e=>setQ(e.target.value)}/></label>}
+          remoteControl={<label>Work location<select aria-label="Work location" value={remote} onChange={e=>setRemote(e.target.value)}><option value="">All locations</option><option>REMOTE</option><option>HYBRID</option><option>ONSITE</option><option>UNKNOWN</option></select></label>}
+          sortControl={<label>Sort<select aria-label="Sort" value={sort} onChange={e=>setSort(e.target.value)}><option value="score">Match score</option><option value="newest">Newest</option><option value="company">Company</option><option value="title">Title</option><option value="salary_high">Salary: high to low</option><option value="salary_low">Salary: low to high</option><option value="application_priority">Application priority</option></select></label>}
+          advancedFilters={<>
+            <label>Job title<input type="search" maxLength={200} value={title} onChange={e=>setTitle(e.target.value)}/></label>
+            <label>Company<input type="search" maxLength={200} value={company} onChange={e=>setCompany(e.target.value)}/></label>
+            <label>Location text<input aria-label="Location text" type="search" maxLength={200} value={locationText} onChange={e=>setLocationText(e.target.value)}/><small className="field-hint">Matches text in the stored job location.</small></label>
+            <SalarySearchControls min={salaryMin} max={salaryMax} period={salaryPeriod} policy={salaryPolicy} disabled={!!busy} onMinChange={setSalaryMin} onMaxChange={setSalaryMax} onPeriodChange={next=>{setSalaryPeriod(next);setSalaryMin('');setSalaryMax('');}} onPolicyChange={setSalaryPolicy}/>
+            <JobMatchScoreFilter value={minMatchScore} onChange={setMinMatchScore} disabled={!!busy}/>
+            <label>Experience level<select aria-label="Experience level" value={experienceLevel} disabled={!!busy} onChange={event=>setExperienceLevel(event.target.value as ExperienceLevel|'')}><option value="">All experience levels</option><option value="INTERNSHIP">Internship</option><option value="ENTRY">Entry</option><option value="JUNIOR">Junior</option><option value="ASSOCIATE">Associate</option><option value="MID">Mid</option><option value="SENIOR">Senior</option><option value="LEAD">Lead</option><option value="MANAGER">Manager</option><option value="DIRECTOR">Director</option><option value="EXECUTIVE">Executive</option><option value="UNKNOWN">Unknown</option></select></label>
+            <label>Employment type<select aria-label="Employment type" value={employmentType} disabled={!!busy} onChange={event=>setEmploymentType(event.target.value as EmploymentType|'')}><option value="">All employment types</option><option value="FULL_TIME">Full time</option><option value="PART_TIME">Part time</option><option value="CONTRACT">Contract</option><option value="CONTRACT_TO_HIRE">Contract to hire</option><option value="TEMPORARY">Temporary</option><option value="INTERNSHIP">Internship</option><option value="OTHER">Other</option><option value="UNKNOWN">Unknown</option></select></label>
+            <label>Skill<select aria-label="Skill" value={skillId} disabled={!!busy} onChange={event=>setSkillId(event.target.value)}><option value="">All skills</option>{skillOptions.map(skill=><option key={skill.id} value={skill.id}>{skill.label}</option>)}</select></label>
+            <label>Education requirement<select aria-label="Education requirement" value={educationRequirement} disabled={!!busy} onChange={event=>setEducationRequirement(event.target.value as EducationRequirement|'')}><option value="">All education requirements</option>{EDUCATION_REQUIREMENTS.map(value=><option key={value.id} value={value.id}>{value.label}</option>)}</select></label>
+            <label>Clearance requirement<select aria-label="Clearance requirement" value={clearanceLevel} disabled={!!busy} onChange={event=>setClearanceLevel(event.target.value as ClearanceLevel|'')}><option value="">All clearance requirements</option>{CLEARANCE_LEVELS.map(value=><option key={value.id} value={value.id}>{value.label}</option>)}</select><small className="field-hint">Shows the clearance classification parsed from the job posting; it does not determine your eligibility.</small></label>
+            <label>Posted within<select aria-label="Posted within" value={dateWindow} disabled={!!busy} onChange={event=>{setDateWindow(event.target.value as DateWindowControl);if(event.target.value!=='CUSTOM'){setDateStart('');setDateEnd('');}}}><option value="">Any posting date</option><option value="LAST_HOUR">Last hour</option><option value="TODAY">Today (UTC)</option><option value="LAST_24_HOURS">24 hours</option><option value="LAST_3_DAYS">3 days</option><option value="LAST_7_DAYS">7 days</option><option value="LEGACY_14_DAYS">14 days (legacy)</option><option value="LAST_30_DAYS">30 days</option><option value="CUSTOM">Custom UTC range</option></select><small className="field-hint">Uses employer/source-reported posting dates; unknown and future dates are excluded while filtering.</small></label>
+            {dateWindow==='CUSTOM'&&<><label>Posted after (UTC)<input aria-label="Posted after (UTC)" type="datetime-local" step="1" value={dateStart} onChange={event=>setDateStart(event.target.value)}/></label><label>Posted before (UTC)<input aria-label="Posted before (UTC)" type="datetime-local" step="1" value={dateEnd} onChange={event=>setDateEnd(event.target.value)}/></label></>}
+            <label>Application provider<select aria-label="Application provider" value={provider} onChange={e=>setProvider(e.target.value)}><option value="">All application providers</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="mock-ats">Fictional mock</option></select><small className="field-hint">Filters the recorded route provider; ATS requires separate verification.</small></label>
+            <JobSourceFilter value={jobSourceId} sources={sources} disabled={!!busy} onChange={setJobSourceId}/>
+            <label>ATS<select aria-label="ATS" value={atsProvider} onChange={e=>setAtsProvider(e.target.value as 'greenhouse'|'lever'|'mock-ats'|'')}><option value="">All ATS</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="mock-ats">Fictional mock</option></select><small className="field-hint">Requires a verified persisted company and tenant match.</small></label>
+            <ApplicationLinkFilter value={applicationLinkStatus} onChange={setApplicationLinkStatus} disabled={!!busy}/>
+            <ApplicationPipelineStatusFilter value={applicationPipelineStatus} onChange={setApplicationPipelineStatus} disabled={!!busy}/>
+            <ApplicationCapabilityFilter value={applicationCapability} onChange={setApplicationCapability} disabled={!!busy}/>
+            <p className="jobs-filters-note muted">Application priority ranks up to 500 current search results by explainable, profile-scoped advisory signals; unknown scores stay last. Salary sorting compares explicit annual USD only. Ranges use the disclosed maximum when present, otherwise the minimum; missing or ineligible salaries stay last.</p>
+          </>}
+          visibilityControls={<>
+            <label className="consent"><input type="checkbox" checked={showDismissed} onChange={e=>setShowDismissed(e.target.checked)}/> Show hidden and not interested</label>
+            <label className="consent"><input type="checkbox" aria-label="Show blacklisted companies" checked={showBlacklisted} disabled={!profileId} onChange={e=>setShowBlacklisted(e.target.checked)}/> Show blacklisted companies</label>
+          </>}
+        />
+        {canRefreshComparisonJobs&&<p role="status" className="jobs-status-banner">
+          The posting window changed. <Button type="button" size="small" onClick={refreshJobsAfterComparison}>
             Refresh Jobs results
-          </button>
+          </Button>
         </p>}
-        {profileId&&<RecentlyViewedPanel key={profileId} profileId={profileId} refreshToken={viewsRevision} onOpenJob={jobId=>{void showJob(jobId).catch(error=>setError(String(error)));}}/>}
-        <BulkJobActions selectedJobIds={selectedJobIds} profileAvailable={!!profileId} disabled={!!busy} onSave={ids=>setBulkJobDisposition(ids,'SAVED')} onHide={ids=>setBulkJobDisposition(ids,'HIDDEN')} onQueueApplications={bulkQueueApplications}/>
-        <div className="job-grid"><div className="job-list">{jobs.map(job=><JobCard job={{...job,remote_type:(showScopedSearchEvidence?job.search_evidence?.work_arrangement:undefined)??job.remote_type}} applicationStatus={apps.find(application=>application.profile_id===profileId&&application.job_id===job.id)?.pipeline_status} footerItems={[...(showScopedSearchEvidence&&job.search_evidence?.remote_residence?[{text:remoteResidenceLabel(job.search_evidence.remote_residence)}]:[]),{text:job.attributes.fictional?'Fictional demo':job.provider==='manual'?'Manual capture':'Application provider route',className:'tag '+(job.attributes.fictional?'fictional':'')},...(job.provider.toLowerCase().includes('yubhub')||job.posting_sources?.some(source=>source.toLowerCase().includes('yubhub'))?[{text:'Data by YubHub · yubhub.co',className:'tag'}]:[]),...(job.application_priority_score!==undefined?[{text:`Application priority ${job.application_priority_score===null?'unknown':`${job.application_priority_score} · ${job.application_priority_band}`}`}]:[]),{text:`${job.posting_count} posting${job.posting_count===1?'':'s'}`}]} provenance={{postingSources:job.posting_sources,routeProvider:job.provider}} bulkSelection={{id:job.id,selected:selectedJobIds.includes(job.id),disabled:!!busy||!profileId,onChange:selected=>toggleSelectedJob(job.id,selected)}} selected={detail?.id===job.id} key={job.id} onActivate={()=>void showJob(job.id).catch(e=>setError(String(e)))}/>)}{(jobsPageNumber>1||jobsHasMore||jobsLoadingMore||jobsLoadMoreError||jobsPaginationTruncated)&&<div className="toolbar" role="region" aria-label="Jobs pagination">{jobsLoadMoreError&&<div role="alert" className="alert"><strong>Could not load jobs page</strong><p>{jobsLoadMoreError}</p></div>}{jobsLoadingMore&&<p role="status" aria-live="polite">Loading jobs page…</p>}{jobsPaginationTruncated&&<p role="status" className="muted">Maximum page depth reached. Narrow filters or sort to view more matches.</p>}{jobsPageNumber>1&&<button type="button" disabled={!!busy||jobsLoadingMore} onClick={()=>void loadJobs(profileId,undefined,undefined,undefined,{cursor:jobsPageCursors.current[jobsPageNumber-2]??null,pageNumber:jobsPageNumber-1})}>Previous jobs</button>}<p role="status" aria-live="polite">Page {jobsPageNumber} · showing {jobs.length} jobs</p>{jobsFailedPageNavigation&&jobsFailedPageNavigation.profileId===profileId&&jobsFailedPageNavigation.queryKey===currentJobsQueryKey&&jobsFailedPageNavigation.fromPageNumber===jobsPageNumber&&<button type="button" disabled={!!busy||jobsLoadingMore} onClick={()=>void loadJobs(profileId,undefined,undefined,undefined,{cursor:jobsFailedPageNavigation.cursor,pageNumber:jobsFailedPageNavigation.pageNumber})}>{jobsFailedPageNavigation.pageNumber<jobsPageNumber?'Retry previous jobs page':'Retry next jobs page'}</button>}{jobsHasMore&&jobsNextCursor&&<button type="button" disabled={!!busy||jobsLoadingMore} onClick={()=>void loadJobs(profileId,undefined,undefined,undefined,{cursor:jobsNextCursor,pageNumber:jobsPageNumber+1})}>{jobsLoadingMore?'Loading jobs…':'Next jobs'}</button>}</div>}{jobs.length===0&&(activeSavedSearch&&!activeSearchViewOnly?<SavedSearchJobsEmptyState searchName={activeSavedSearch.name} enabledSourceCount={enabledSourcesForSearch(activeSavedSearch,sources).length} sourcesLoaded={searchProfilesLoadedFor===profileId} lookup={currentSearchReceiptLookup} onManageSources={()=>setTab('Sources')} onCaptureJob={()=>setManualCaptureOpen(true)}/>:<EmptyState title="No matching jobs yet." reason={activeSearchViewOnly?'Adjust these filters to see jobs already in the workspace.':operationMode==='FIXTURE'?'Clear your filters, load a fictional demo, or configure a public job board in Sources.':'Clear your filters or configure a public job board in Sources.'} action={<JobsEmptyActions showManageSources={!activeSearchViewOnly} onManageSources={()=>setTab('Sources')} onCaptureJob={()=>setManualCaptureOpen(true)}/> }/>)}</div>
-        <section className="job-detail" key={detail?.id||'empty'}>{detail?<><span className="eyebrow">{detail.company}</span><h2>{detail.title}</h2><p>{detail.location} · {detailSearchEvidence?.work_arrangement??detail.remote_type}</p>{detailSearchEvidence?.remote_residence&&<p className="muted" aria-label="Remote location eligibility">{remoteResidenceLabel(detailSearchEvidence.remote_residence)}</p>}{(detail.provider.toLowerCase().includes('yubhub')||detail.postings?.some(posting=>posting.source.toLowerCase().includes('yubhub')))&&<p className="muted">Data by <a href="https://yubhub.co" target="_blank" rel="noopener noreferrer">YubHub</a>. Job details are supplied by YubHub; employer identity and application routes require separate verification.</p>}<JobSalary job={detail}/><JobDetailFacts job={detail}/>{profileId&&<section className="panel" aria-label="Job tracking"><h3>Track this job</h3><p>Current status: <strong>{detail.tracking?.disposition||'ACTIVE'}</strong></p><div className="toolbar"><button disabled={!!busy} onClick={()=>void updateJobDisposition(detail.tracking?.disposition==='SAVED'?'ACTIVE':'SAVED')}>{detail.tracking?.disposition==='SAVED'?'Unsave job':'Save job'}</button>{' '}<button disabled={!!busy} onClick={()=>void updateJobDisposition(detail.tracking?.disposition==='HIDDEN'?'ACTIVE':'HIDDEN')}>{detail.tracking?.disposition==='HIDDEN'?'Restore hidden job':'Hide job'}</button>{' '}<button disabled={!!busy} onClick={()=>void updateJobDisposition(detail.tracking?.disposition==='NOT_INTERESTED'?'ACTIVE':'NOT_INTERESTED')}>{detail.tracking?.disposition==='NOT_INTERESTED'?'Clear not interested':'Not interested'}</button></div><form onSubmit={event=>{event.preventDefault();void addJobNote();}}><label htmlFor="job-note">Private job note</label><textarea id="job-note" aria-label="Job note" maxLength={4000} value={jobNoteDraft} onChange={event=>{setJobNoteDraft(event.target.value);setJobNoteRequestId(crypto.randomUUID());}}/><button className="primary" disabled={!!busy||!jobNoteDraft.trim()}>Add note</button></form><h4>Tracking history</h4>{detail.tracking?.history?.length?<ol aria-label="Job tracking history">{detail.tracking.history.map((event,index)=><li key={event.id||`${event.type}-${event.timestamp}-${index}`}><strong>{event.type==='note'?'Note':'Status: '+event.disposition}</strong>{event.text&&<p>{event.text}</p>}<small>{stamp(event.timestamp)}</small></li>)}</ol>:<p className="muted">No status changes or notes yet.</p>}</section>}{profileId&&detail.company_id&&<CompanyPreferences key={`${profileId}:${detail.company_id}`} profileId={profileId} companyId={detail.company_id} companyName={detail.company} jobId={detail.id} client={companyPreferenceClient} onPreferenceSaved={()=>{void loadJobs(profileId).catch(error=>setError(String(error)));}}/>}{profileId&&detail.company_id&&<CompanySave key={JSON.stringify(['company-save',profileId,detail.company_id,detail.id,detail.attributes.source_resolution?.selected_posting_id||'',detail.attributes.source_resolution?.selected_candidate_id||''])} profileId={profileId} companyId={detail.company_id} jobId={detail.id} postingId={detail.attributes.source_resolution?.selected_posting_id||''} candidateId={detail.attributes.source_resolution?.selected_candidate_id||''} profileVersion={profileBaselineRef.current?.id===profileId?profileBaselineRef.current.version||'' :''} companyName={detail.company} client={companySaveClient}/>}<div className="divider"/><h3>Why this match?</h3>{detail.match?<><strong className="big-score">{detail.match.score===null?'Unscored':`${detail.match.score}%${matchCategory(detail.match.score)?` · ${matchCategory(detail.match.score)}`:''}`}</strong><p>Weighted coverage of detected skill evidence; this is not a qualification assessment.</p>{detail.match.components.skill_evidence_coverage&&<section className="panel" role="group" aria-label="Base skill evidence coverage"><h4>Base skill evidence coverage</h4>{detail.match.components.skill_evidence_coverage.possible_weight>0?<p><strong>{detail.match.components.skill_evidence_coverage.covered_weight.toFixed(2)} / {detail.match.components.skill_evidence_coverage.possible_weight.toFixed(2)} weighted skill evidence ({detail.match.components.skill_evidence_coverage.percentage}%)</strong></p>:<p>No detected skills are available to compare.</p>}<p className="muted">This is the base skill coverage score. A selected saved-search scoring profile may adjust the displayed match score.</p></section>}{detail.match.components.fit_factors?.length?<><h4>Other fit signals</h4><p className="muted">Informational comparisons from explicit profile preferences and known job attributes; these do not change the score.</p><ul aria-label="Additional fit signals">{detail.match.components.fit_factors.map(factor=><li key={factor.id}><strong>{factor.label} — {factor.status.replaceAll('_',' ')}</strong><span className="muted">. {factor.explanation} This does not change the score.</span></li>)}</ul></>:null}<p><strong>Supported by approved facts:</strong> {detail.match.components.matched?.join(', ')||'None'}</p><p><strong>Not found in approved profile facts:</strong> {detail.match.missing.join(', ')||'None detected'}</p>{detail.match.components.requirements?.length?<ul aria-label="Skill match explanation">{detail.match.components.requirements.map((row,index)=><li key={row.skill+index}><strong>{row.skill}</strong> — {row.strength.replaceAll('_',' ')}; {row.profile_evidence==='APPROVED'?'supported by an approved fact':'no approved profile evidence'}{row.weight!==undefined&&row.covered_weight!==undefined&&<span> — covered weight {row.covered_weight.toFixed(2)} / {row.weight.toFixed(2)}</span>}<span className="muted">. {row.explanation}</span></li>)}</ul>:null}{detail.match.components.limitation&&<p className="muted">{detail.match.components.limitation}</p>}</>:<p>Unscored — select a profile and refresh matches to calculate a score.</p>}
+        {selectedJobIds.length>0&&<BulkJobActions selectedJobIds={selectedJobIds} profileAvailable={!!profileId} disabled={!!busy} onSave={ids=>setBulkJobDisposition(ids,'SAVED')} onHide={ids=>setBulkJobDisposition(ids,'HIDDEN')} onQueueApplications={bulkQueueApplications}/>}
+        <SplitView
+          className="job-grid"
+          detailClassName="job-detail"
+          detailLabel="Job detail"
+          list={<>
+            {jobs.length>0&&<div className="jobs-ledger-header" aria-hidden="true">
+              <span>Role and company</span>
+              <span>Match &amp; pay</span>
+            </div>}
+            <div className="job-list" onKeyDown={handleJobsListKeyDown}>
+              {jobs.map(job=><JobCard job={{...job,remote_type:(showScopedSearchEvidence?job.search_evidence?.work_arrangement:undefined)??job.remote_type}} applicationStatus={apps.find(application=>application.profile_id===profileId&&application.job_id===job.id)?.pipeline_status} footerItems={[...(showScopedSearchEvidence&&job.search_evidence?.remote_residence?[{text:remoteResidenceLabel(job.search_evidence.remote_residence)}]:[]),{text:job.attributes.fictional?'Fictional demo':job.provider==='manual'?'Manual capture':'Application provider route',className:'tag '+(job.attributes.fictional?'fictional':'')},...(job.provider.toLowerCase().includes('yubhub')||job.posting_sources?.some(source=>source.toLowerCase().includes('yubhub'))?[{text:'Data by YubHub · yubhub.co',className:'tag'}]:[]),...(job.application_priority_score!==undefined?[{text:`Application priority ${job.application_priority_score===null?'unknown':`${job.application_priority_score} · ${job.application_priority_band}`}`}]:[]),{text:`${job.posting_count} posting${job.posting_count===1?'':'s'}`}]} provenance={{postingSources:job.posting_sources,routeProvider:job.provider}} bulkSelection={{id:job.id,selected:selectedJobIds.includes(job.id),disabled:!!busy||!profileId,onChange:selected=>toggleSelectedJob(job.id,selected)}} selected={detail?.id===job.id} key={job.id} onActivate={()=>void showJob(job.id).catch(e=>setError(String(e)))}/>)}
+            </div>
+            {(jobsPageNumber>1||jobsHasMore||jobsLoadingMore||jobsLoadMoreError||jobsPaginationTruncated)&&<div className="jobs-pagination" role="region" aria-label="Jobs pagination">
+              {jobsLoadMoreError&&<ErrorState
+                title="Could not load jobs page"
+                problem={jobsLoadMoreError}
+                recovery="Your current list and selections are unchanged. Retry the page request."
+                action={jobsFailedPageNavigation&&jobsFailedPageNavigation.profileId===profileId&&jobsFailedPageNavigation.queryKey===currentJobsQueryKey&&jobsFailedPageNavigation.fromPageNumber===jobsPageNumber
+                  ?<Button type="button" size="small" disabled={!!busy||jobsLoadingMore} onClick={()=>void loadJobs(profileId,undefined,undefined,undefined,{cursor:jobsFailedPageNavigation.cursor,pageNumber:jobsFailedPageNavigation.pageNumber})}>{jobsFailedPageNavigation.pageNumber<jobsPageNumber?'Retry previous jobs page':'Retry next jobs page'}</Button>
+                  :undefined}
+              />}
+              {jobsLoadingMore&&<div className="jobs-pagination-loading"><span className="sr-only" role="status" aria-live="polite">Loading jobs page…</span><SkeletonRows count={2}/></div>}
+              {jobsPaginationTruncated&&<p role="status" className="muted">Maximum page depth reached. Narrow filters or sort to view more matches.</p>}
+              <div className="jobs-pagination-controls">
+                {jobsPageNumber>1&&<Button type="button" size="small" disabled={!!busy||jobsLoadingMore} onClick={()=>void loadJobs(profileId,undefined,undefined,undefined,{cursor:jobsPageCursors.current[jobsPageNumber-2]??null,pageNumber:jobsPageNumber-1})}>Previous jobs</Button>}
+                <p className="num" role="status" aria-live="polite">Page {jobsPageNumber} · showing {jobs.length} job{jobs.length===1?'':'s'}</p>
+                {jobsHasMore&&jobsNextCursor&&<Button type="button" size="small" disabled={!!busy||jobsLoadingMore} onClick={()=>void loadJobs(profileId,undefined,undefined,undefined,{cursor:jobsNextCursor,pageNumber:jobsPageNumber+1})}>{jobsLoadingMore?'Loading jobs…':'Next jobs'}</Button>}
+              </div>
+            </div>}
+            {jobs.length===0&&(activeSavedSearch&&!activeSearchViewOnly
+              ?<SavedSearchJobsEmptyState searchName={activeSavedSearch.name} enabledSourceCount={enabledSourcesForSearch(activeSavedSearch,sources).length} sourcesLoaded={searchProfilesLoadedFor===profileId} lookup={currentSearchReceiptLookup} onManageSources={()=>setTab('Sources')} onCaptureJob={()=>setManualCaptureOpen(true)}/>
+              :<EmptyState
+                ariaLabel={activeSavedSearch?`Empty jobs for ${activeSavedSearch.name}`:undefined}
+                title="No matching jobs yet."
+                reason={activeSearchViewOnly?'Adjust these filters to see jobs already in the workspace.':operationMode==='FIXTURE'?'Clear your filters, load a fictional demo, or configure a public job board in Sources.':'Clear your filters or configure a public job board in Sources.'}
+                action={<JobsEmptyActions showManageSources={!activeSearchViewOnly} onManageSources={()=>setTab('Sources')} onCaptureJob={()=>setManualCaptureOpen(true)} onClearFilters={totalActiveFilterCount>0?clearJobFilters:undefined}/>}
+              />)}
+          </>}
+          detail={detail?<><span className="job-detail-company">{detail.company}</span><h2>{detail.title}</h2><p className="job-detail-meta">{detail.location||'Location unknown'} · {detailSearchEvidence?.work_arrangement??detail.remote_type}</p><div className="job-detail-chips">{detail.match&&<StatusChip variant="grade" gradeLevel={matchGradeLevel(detail.match.score)}>{detail.match.score===null?'Unscored':`${matchCategory(detail.match.score)||'Scored'} match`}</StatusChip>}{detailSearchEvidence?.remote_residence&&<StatusChip variant="attribute">{remoteResidenceLabel(detailSearchEvidence.remote_residence)}</StatusChip>}{detail.tracking?.disposition&&detail.tracking.disposition!=='ACTIVE'&&<StatusChip variant="current">{detail.tracking.disposition.replaceAll('_',' ').toLowerCase()}</StatusChip>}</div>{(detail.provider.toLowerCase().includes('yubhub')||detail.postings?.some(posting=>posting.source.toLowerCase().includes('yubhub')))&&<p className="muted">Data by <a href="https://yubhub.co" target="_blank" rel="noopener noreferrer">YubHub</a>. Job details are supplied by YubHub; employer identity and application routes require separate verification.</p>}<JobSalary job={detail}/><JobDetailFacts job={detail}/>{profileId&&<section className="job-detail-section" aria-label="Job tracking"><h3>Track this job</h3><p>Current status: <strong>{detail.tracking?.disposition||'ACTIVE'}</strong></p><div className="job-detail-action-row"><Button type="button" variant="secondary" size="small" disabled={!!busy} onClick={()=>void updateJobDisposition(detail.tracking?.disposition==='SAVED'?'ACTIVE':'SAVED')}>{detail.tracking?.disposition==='SAVED'?'Unsave job':'Save job'}</Button><Button type="button" variant="secondary" size="small" disabled={!!busy} onClick={()=>void updateJobDisposition(detail.tracking?.disposition==='HIDDEN'?'ACTIVE':'HIDDEN')}>{detail.tracking?.disposition==='HIDDEN'?'Restore hidden job':'Hide job'}</Button><Button type="button" variant="quiet" size="small" disabled={!!busy} onClick={()=>void updateJobDisposition(detail.tracking?.disposition==='NOT_INTERESTED'?'ACTIVE':'NOT_INTERESTED')}>{detail.tracking?.disposition==='NOT_INTERESTED'?'Clear not interested':'Not interested'}</Button></div><form className="job-detail-note-form" onSubmit={event=>{event.preventDefault();void addJobNote();}}><label htmlFor="job-note">Private job note</label><textarea id="job-note" aria-label="Job note" maxLength={4000} value={jobNoteDraft} onChange={event=>{setJobNoteDraft(event.target.value);setJobNoteRequestId(crypto.randomUUID());}}/><Button type="submit" variant="secondary" size="small" disabled={!!busy||!jobNoteDraft.trim()}>Add note</Button></form><h4>Tracking history</h4>{detail.tracking?.history?.length?<ol aria-label="Job tracking history">{detail.tracking.history.map((event,index)=><li key={event.id||`${event.type}-${event.timestamp}-${index}`}><strong>{event.type==='note'?'Note':'Status: '+event.disposition}</strong>{' · '}<small>{stamp(event.timestamp)}</small>{event.text&&<p>{event.text}</p>}</li>)}</ol>:<p className="muted">No status changes or notes yet.</p>}</section>}{profileId&&detail.company_id&&<CompanyPreferences key={`${profileId}:${detail.company_id}`} profileId={profileId} companyId={detail.company_id} companyName={detail.company} jobId={detail.id} client={companyPreferenceClient} onPreferenceSaved={()=>{void loadJobs(profileId).catch(error=>setError(String(error)));}}/>}{profileId&&detail.company_id&&<CompanySave key={JSON.stringify(['company-save',profileId,detail.company_id,detail.id,detail.attributes.source_resolution?.selected_posting_id||'',detail.attributes.source_resolution?.selected_candidate_id||''])} profileId={profileId} companyId={detail.company_id} jobId={detail.id} postingId={detail.attributes.source_resolution?.selected_posting_id||''} candidateId={detail.attributes.source_resolution?.selected_candidate_id||''} profileVersion={profileBaselineRef.current?.id===profileId?profileBaselineRef.current.version||'' :''} companyName={detail.company} client={companySaveClient}/>}<section className="job-detail-section" aria-label="Match explanation"><h3>Why this match?</h3>{detail.match?<><strong className="big-score num">{detail.match.score===null?'Unscored':`${detail.match.score}%${matchCategory(detail.match.score)?` · ${matchCategory(detail.match.score)}`:''}`}</strong><p>Weighted coverage of detected skill evidence; this is not a qualification assessment.</p>{detail.match.components.skill_evidence_coverage&&<section className="job-detail-subgroup" role="group" aria-label="Base skill evidence coverage"><h4>Base skill evidence coverage</h4>{detail.match.components.skill_evidence_coverage.possible_weight>0?<p><strong className="num">{detail.match.components.skill_evidence_coverage.covered_weight.toFixed(2)} / {detail.match.components.skill_evidence_coverage.possible_weight.toFixed(2)} weighted skill evidence ({detail.match.components.skill_evidence_coverage.percentage}%)</strong></p>:<p>No detected skills are available to compare.</p>}<p className="muted">This is the base skill coverage score. A selected saved-search scoring profile may adjust the displayed match score.</p></section>}{detail.match.components.fit_factors?.length?<><h4>Other fit signals</h4><p className="muted">Informational comparisons from explicit profile preferences and known job attributes; these do not change the score.</p><ul aria-label="Additional fit signals">{detail.match.components.fit_factors.map(factor=><li key={factor.id}><strong>{factor.label} — {factor.status.replaceAll('_',' ')}</strong><span className="muted">. {factor.explanation} This does not change the score.</span></li>)}</ul></>:null}<p><strong>Supported by approved facts:</strong> {detail.match.components.matched?.join(', ')||'None'}</p><p><strong>Not found in approved profile facts:</strong> {detail.match.missing.join(', ')||'None detected'}</p>{detail.match.components.requirements?.length?<ul aria-label="Skill match explanation">{detail.match.components.requirements.map((row,index)=><li key={row.skill+index}><strong>{row.skill}</strong> — {row.strength.replaceAll('_',' ')}; {row.profile_evidence==='APPROVED'?'supported by an approved fact':'no approved profile evidence'}{row.weight!==undefined&&row.covered_weight!==undefined&&<span> — covered weight {row.covered_weight.toFixed(2)} / {row.weight.toFixed(2)}</span>}<span className="muted">. {row.explanation}</span></li>)}</ul>:null}{detail.match.components.limitation&&<p className="muted">{detail.match.components.limitation}</p>}</>:<p>Unscored — select a profile and refresh matches to calculate a score.</p>}</section>
             {detail.match_explanation&&<section data-testid="job-signed-match-evidence" aria-label="Signed saved match evidence">
               <ExplainableMatchingBreakdown
                 positiveFactors={detail.match_explanation.positive_factors}
@@ -2848,8 +2891,88 @@ function App() {
             )}/>
           {detail.attributes.source_type==='MANUAL_USER_ENTRY'&&!detail.postings?.some(p=>p.source==='manual'&&p.raw?.submitted_fields?.application_url)&&<p className="muted">Add an application URL before preparing documents. A job reference alone is not an application route.</p>}
           {!detail.attributes.fictional&&safeExternalHref(detail.application_url)&&(!detail.attributes.source_type||detail.postings?.some(p=>p.source!=='manual'||Boolean(p.raw?.submitted_fields?.application_url)))&&<><a className="button-link" href={safeExternalHref(detail.application_url)!} target="_blank" rel="noreferrer">Apply · open saved route ↗</a><p className="muted">Review and submit on the employer site yourself. MJobs does not submit applications.</p></>}
-          <h3>Job description</h3><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{detail.description||'No description supplied.'}</pre><h3>Source evidence</h3>{detail.postings?.map(p=><div className="provenance" key={p.source+p.source_job_id}><code>{p.source}</code><p>{p.source==='manual'?'Captured':'Fetched'} {stamp(p.fetched_at)}</p>{safeExternalHref(p.source_url)&&(p.source!=='manual'||p.raw?.submitted_fields?.reference_url)&&<p>Job reference: <a href={safeExternalHref(p.source_url)!} target="_blank" rel="noreferrer">Open Original ↗</a></p>}{safeExternalHref(p.application_url)&&(p.source!=='manual'||p.raw?.submitted_fields?.application_url)&&<p>Application route: <a href={safeExternalHref(p.application_url)!} target="_blank" rel="noreferrer">Open saved application link ↗</a></p>}{p.raw?.submitted_fields?.source_details&&<details><summary>Other user-entered source fields</summary><pre>{JSON.stringify(p.raw.submitted_fields.source_details,null,2)}</pre></details>}{p.snapshots.map(s=><small key={s.sha256}>SHA256 {s.sha256}</small>)}</div>)}{profileId&&<JobDetailActivity key={`${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} applications={detail.application&&detail.application.profile_id===profileId&&detail.application.job_id===detail.id?[detail.application]:[]} refreshRevision={jobActivityRefreshRevision} client={jobDetailActivityClient} onOpenApplication={applicationId=>void showApp(applicationId).catch(error=>setError(String(error)))}/>}</>:<div className="empty"><h2>A closer look.</h2><p>Select an opportunity to see its description, source evidence, and match explanation.</p></div>}</section></div>
-      </>}
+          <section className="job-detail-section" aria-label="Job posting description"><h3>Job description</h3><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{detail.description||'No description supplied.'}</pre></section><section className="job-detail-section" aria-label="Source evidence"><h3>Source evidence</h3>{detail.postings?.map(p=><div className="provenance" key={p.source+p.source_job_id}><code>{p.source}</code><p>{p.source==='manual'?'Captured':'Fetched'} {stamp(p.fetched_at)}</p>{safeExternalHref(p.source_url)&&(p.source!=='manual'||p.raw?.submitted_fields?.reference_url)&&<p>Job reference: <a href={safeExternalHref(p.source_url)!} target="_blank" rel="noreferrer">Open Original ↗</a></p>}{safeExternalHref(p.application_url)&&(p.source!=='manual'||p.raw?.submitted_fields?.application_url)&&<p>Application route: <a href={safeExternalHref(p.application_url)!} target="_blank" rel="noreferrer">Open saved application link ↗</a></p>}{p.raw?.submitted_fields?.source_details&&<details><summary>Other user-entered source fields</summary><pre>{JSON.stringify(p.raw.submitted_fields.source_details,null,2)}</pre></details>}{p.snapshots.map(s=><small key={s.sha256}>SHA256 {s.sha256}</small>)}</div>)}</section>{profileId&&<JobDetailActivity key={`${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} applications={detail.application&&detail.application.profile_id===profileId&&detail.application.job_id===detail.id?[detail.application]:[]} refreshRevision={jobActivityRefreshRevision} client={jobDetailActivityClient} onOpenApplication={applicationId=>void showApp(applicationId).catch(error=>setError(String(error)))}/>}</>:<div className="empty-state"><h2>A closer look.</h2><p>Select an opportunity to see its description, source evidence, and match explanation.</p></div>}
+        />
+        <div className="jobs-secondary-tools" role="region" aria-label="Search tools and history">
+          {profileId&&selectedSearchProfileId&&comparisonJobsScope&&<JobComparisonWorkspace
+            key={comparisonJobsScope.sequence}
+            profileId={profileId}
+            searchProfileId={selectedSearchProfileId}
+            availableJobs={jobs.filter(job=>job.match_score!==null).map(job=>({job_id:job.id,title:job.title,company:job.company}))}
+            onCompare={async request=>{
+              try {
+                return await jobComparisonClient.compare(
+                  request.profile_id,request.search_profile_id,request.job_ids,
+                  comparisonJobsScope.membershipContext===undefined
+                    ?{include_dismissed:showDismissed,include_blacklisted:showBlacklisted}:undefined,
+                  comparisonJobsScope.membershipContext,
+                );
+              } catch(error) {
+                if(error instanceof JobComparisonClientError&&error.kind==='STALE_VIEW'&&
+                   comparisonJobsScope.sequence===jobsSequence.current&&
+                   comparisonJobsScope.profileId===profileRef.current&&
+                   comparisonJobsScope.queryKey===JSON.stringify(queryRef.current))
+                  setComparisonRefreshScope({profileId:comparisonJobsScope.profileId,queryKey:comparisonJobsScope.queryKey});
+                throw error;
+              }
+            }}
+          />}
+          {profileId&&<SavedSearchQuickLedger
+            profileId={profileId}
+            searchProfiles={searchProfiles}
+            selectedSearchProfileId={selectedSearchProfileId}
+            loading={searchProfilesLoadedFor!==profileId}
+            storageUnavailable={collectionState.unavailable}
+            savedJobSearchName={savedJobSearchName}
+            busy={!!busy}
+            onNameChange={setSavedJobSearchName}
+            onSaveCurrentFilters={()=>void saveCurrentJobFilters()}
+            onSelectSearch={id=>setSelectedSearchProfile(id)}
+            onToggleEnabled={search=>void action(search.enabled?'Pausing search':'Resuming search',async()=>{await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:search.id,profile_id:search.profile_id,name:search.name,enabled:!search.enabled})});})}
+            onEditSearch={search=>{const full=searchProfiles.find(item=>item.id===search.id);if(full)editSavedSearch(full);pendingNavigationAnchor.current='automation';setTab('Sources');}}
+            onDeleteSearch={search=>{const full=searchProfiles.find(item=>item.id===search.id);if(full)void deleteSavedSearch(full);}}
+            onManageInSources={()=>{pendingNavigationAnchor.current='automation';setTab('Sources');}}
+          />}
+          {profileId&&<JobsManualCollection
+            key={`jobs-collection:${profileId}:${selectedSearchProfileId}`}
+            profileId={profileId}
+            search={searchProfiles.filter(search=>search.id===selectedSearchProfileId&&search.profile_id===profileId)
+              .map(search=>({id:search.id,profile_id:search.profile_id,name:search.name,enabled:search.enabled,source_ids:search.source_ids,view_only:isJobsFilterSnapshot(search)}))[0]||null}
+            sources={sources.map(source=>({id:source.id,name:source.name,enabled:source.enabled,backoff_until:source.backoff_until}))}
+            busy={!!busy}
+            receipt={jobsCollectionReceipt}
+            pendingIntents={collectionState.intents}
+            storageUnavailable={collectionState.unavailable}
+            onReceipt={setJobsCollectionReceipt}
+            onReconcile={intent=>runSavedSearchCollection(intent,false)}
+            onManageSources={()=>setTab('Sources')}
+            onCollect={(search,source)=>collectSavedSearch(search,source.id)}
+          />}
+          {profileId&&selectedSearchProfileId&&<><JobPrefilter
+            key={JSON.stringify([profileId, selectedSearchProfileId])}
+            criteria={prefilterCriteria} disabled={!!busy} onChange={setPrefilterCriteria}
+            onPreview={async criteria => {
+              const result = await api<JobPrefilterResponse & {profile_id: string; search_profile_id: string}>(`/profiles/${encodeURIComponent(profileId)}/search-profiles/${encodeURIComponent(selectedSearchProfileId)}/cheap-prefilter-preview`,{method:'POST',body:JSON.stringify({criteria})});
+              if (result.profile_id !== profileId || result.search_profile_id !== selectedSearchProfileId) {
+                throw new Error('Preview response does not match the selected search profile.');
+              }
+              return result;
+            }}
+          /><div className="toolbar"><p className="muted">Save changes to make these inexpensive filters part of this search profile.</p><Button type="button" variant="secondary" disabled={!!busy} onClick={()=>void savePrefilterCriteria()}>Save title and keyword filters</Button></div><RoleScoringProfileEditor profileId={profileId} searchProfileId={selectedSearchProfileId} load={roleScoringProfileClient.load} save={roleScoringProfileClient.save} readback={roleScoringProfileClient.readback}/><EmployerSearchRules key={`${profileId}:${selectedSearchProfileId}`} criteria={employerCriteria} disabled={!!busy} onSave={criteria=>void saveEmployerCriteria(criteria)}/></>}
+          {profileId&&<details className="jobs-disclosure" open>
+            <summary>Recently viewed jobs</summary>
+            <RecentlyViewedPanel key={profileId} profileId={profileId} refreshToken={viewsRevision} onOpenJob={jobId=>{void showJob(jobId).catch(error=>setError(String(error)));}}/>
+          </details>}
+          {profileId&&<details className="jobs-disclosure" open>
+            <summary>Suggested job titles</summary>
+            <SearchProfileSuggestions profiles={searchProfiles.filter(search=>search.profile_id===profileId).map(({id,name})=>({id,name}))} selectedProfileId={selectedSearchProfileId} onSelectProfile={selectSearchProfile} suggestions={titleSuggestionsLoading?[]:titleSuggestions} onAddTitle={addSuggestedTitle} loading={titleSuggestionsLoading} error={titleSuggestionsError} onRetry={()=>setTitleSuggestionsRefresh(value=>value+1)}/>
+          </details>}
+          {profileId&&<details className="jobs-disclosure" open>
+            <summary>Preview Dice jobs</summary>
+            <DiceSearchPreview key={profileId} profileId={profileId}/>
+          </details>}
+        </div>
+      </div>}
   {contentTab==='Profile'&&<ProfileLedger
     profileId={profileId}
     profileSaved={profileId===editor.id&&profiles.some(profile=>profile.id===editor.id)}

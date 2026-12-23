@@ -1,4 +1,12 @@
 import React from 'react';
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  StatusChip,
+} from './ui/components';
+import './review-queue.css';
 
 type MissingQuestion = {
   question_id:string;
@@ -136,47 +144,144 @@ function unresolvedDetails(question:MissingQuestion):string {
   return missing?`Persisted preflight is missing ${missing}.`:'The persisted preflight did not identify a resolvable mapping.';
 }
 
+function blockerChipVariant(category:ReviewBlockerCategory):'degraded'|'stale' {
+  if(category==='CAPTCHA'||category==='AMBIGUOUS_SUBMISSION'||category==='SENSITIVE_QUESTION'||category==='DOCUMENT_VALIDATION'){
+    return 'degraded';
+  }
+  return 'stale';
+}
+
+function QueueLoadingRows({label}:{label:string}) {
+  return <div className="review-queue-loading" role="status">
+    <p className="review-queue-loading-text">{label}</p>
+    <div className="skeleton-rows" aria-hidden="true">
+      {[0,1,2].map(index=><div className="skeleton-row" key={index}><i/><span><b/><b/></span><i/></div>)}
+    </div>
+  </div>;
+}
+
+function itemSummaryChips(item:ReviewQueueItem):React.ReactNode {
+  if(item.typedBlockers?.length){
+    const visible=item.typedBlockers.slice(0,2);
+    const remaining=item.typedBlockers.length-visible.length;
+    return <>
+      {visible.map((blocker,index)=><StatusChip
+        key={`${blocker.category}-${index}`}
+        variant={blockerChipVariant(blocker.category)}
+        icon={blockerChipVariant(blocker.category)==='degraded'?'warning':'clock'}
+      >{blocker.label}</StatusChip>)}
+      {remaining>0&&<StatusChip variant="attribute">+{remaining} more</StatusChip>}
+    </>;
+  }
+  if(item.stateBlocker){
+    const variant=item.application.state==='AUTH_REQUIRED'?'stale':'degraded';
+    return <StatusChip variant={variant} icon={variant==='degraded'?'warning':'clock'}>{item.stateBlocker.label}</StatusChip>;
+  }
+  if(item.preflightCategory){
+    const variant=item.preflight?.reason==='UNEXPECTED_SENSITIVE_REQUIRED_QUESTION'?'degraded':'stale';
+    return <StatusChip variant={variant} icon={variant==='degraded'?'warning':'clock'}>{item.preflightCategory.label}</StatusChip>;
+  }
+  if(item.preflight){
+    return <StatusChip variant={item.preflight.result==='FAIL'?'degraded':'stale'} icon="warning">Preflight {item.preflight.result.toLowerCase()}</StatusChip>;
+  }
+  if(item.preflightUnavailable){
+    return <StatusChip variant="attribute" icon="clock">Preflight unavailable</StatusChip>;
+  }
+  return null;
+}
+
 export function ApplicationReviewQueue({applications,profileId,onReview,operationMode=null,loading=false,loadError=false}:{applications:ReviewQueueApplication[];profileId:string;onReview:(applicationId:string)=>void;operationMode?:OperationMode;loading?:boolean;loadError?:boolean}) {
   const pending=selectApplicationReviewItems(applications,profileId,operationMode);
-  const emptyMessage=loading?null:loadError?<p>No successfully read applications currently need review; the queue is incomplete, and unread applications may still need review.</p>:<p>No saved applications currently need review.</p>;
-  return <section className="panel" aria-label="Application review queue">
-    <div className="toolbar"><div><h2>Applications needing review</h2><p>Saved login or intervention needs, unconfirmed submission results, question preflight issues, low-confidence fields, and document validation problems. Select an item to inspect its existing application review.</p></div><span className="tag">{pending.length} known blocker{pending.length===1?'':'s'}</span></div>
-    <p className="muted">This queue only opens saved application details. It does not answer questions, change application state, start browser automation, or submit anything. Each category appears only when the current persisted record carries that typed outcome. The API sends a typed blocker list for every saved application; the queue does not infer categories from free text.</p>
-    {!profileId?<p>Select a profile to view its applications needing review.</p>:<>
-      {loading&&<p role="status">Loading saved application review details…</p>}
-      {loadError&&<p role="alert">Some saved application details could not be read. Only successfully read blockers are shown and counted below; refresh the workspace and reopen this queue to check for the unread applications.</p>}
-      {pending.length===0?emptyMessage:<ul className="review-queue-items">{pending.map(({application,stateBlocker,preflight,preflightUnavailable,preflightCategory,typedBlockers})=>{
-      return <li key={application.id} className="fact">
-        <h3>{application.company||'Company UNKNOWN'} — {application.title||'Job title UNKNOWN'}</h3>
-        {typedBlockers?<ul aria-label={`Typed review blockers for ${application.title}`}>{typedBlockers.map((blocker,index)=><li key={`${blocker.category}-${index}`}>
-          <p><strong>{blocker.category==='LOGIN'||blocker.category==='UNKNOWN_QUESTION'?'Typed review':'Review category'}:</strong> {blocker.label}</p>
-          <p><strong>Reason:</strong> {blocker.explanation}</p>
-          {blocker.preflight&&<p><strong>Question preflight:</strong> {blocker.preflight.result}</p>}
-          <p><strong>What to do next:</strong> {blocker.action}</p>
-          {blocker.questions?.length?<ul aria-label={`Typed review details for ${application.title}`}>{blocker.questions.map((detail,detailIndex)=><li key={`${blocker.category}-detail-${detailIndex}`}>
-            {detail.question&&<p><strong>Question:</strong> {detail.question}</p>}
-            {detail.question_id&&<p><strong>Question ID:</strong> {detail.question_id}</p>}
-            {detail.label&&<p><strong>Field:</strong> {detail.label}</p>}
-            {detail.field_id&&<p><strong>Field ID:</strong> {detail.field_id}</p>}
-            {detail.missing&&<p><strong>What needs review:</strong> {detail.missing}</p>}
-          </li>)}</ul>:null}
-        </li>)}</ul>:<>
-        {stateBlocker&&<><p><strong>{stateBlocker.label}</strong></p><p><strong>What to do next:</strong> {stateBlocker.nextStep}</p></>}
-        {preflight&&<><p><strong>Reason:</strong> {preflight.reason||'No reason was saved for this result.'}</p>
-        <p><strong>Question preflight:</strong> {preflight.result}</p>
-        {preflightCategory&&<><p><strong>Review category:</strong> {preflightCategory.label}</p><p><strong>What to do next:</strong> {preflightCategory.nextStep}</p></>}
-        {preflight.missing?.length?<ul aria-label={`Question details for ${application.title}`}>{preflight.missing.map(question=><li key={question.question_id}>
-          <p><strong>Question:</strong> {question.question}</p>
-          <p><strong>Question ID:</strong> {question.question_id}</p>
-          <p><strong>What needs review:</strong> {unresolvedDetails(question)}</p>
-        </li>)}</ul>:<p><strong>What needs review:</strong> Inspect the saved application’s question-preflight details; no unresolved question mapping was recorded.</p>}
-        <p><strong>What to do next:</strong> Open the application review, inspect the unresolved questions and their evidence, and explicitly review any answer before saving it.</p></>}
-        {preflightUnavailable&&<><p><strong>Question preflight unavailable</strong></p><p>No supported question preflight result is saved. Open the application review to inspect available question checks and manual review options before proceeding.</p></>}
-        </>}
-        <button type="button" aria-label={`Review application: ${application.title} at ${application.company}`} onClick={()=>onReview(application.id)}>Review application</button>
-      </li>;
-      })}</ul>}
+  const countLabel=`${pending.length} known blocker${pending.length===1?'':'s'}`;
+  const emptyState=loading?null:loadError
+    ?<EmptyState
+      title="Review queue is incomplete"
+      reason="No successfully read applications currently need review; the queue is incomplete, and unread applications may still need review."
+    />
+    :<EmptyState
+      title="Nothing awaiting review"
+      reason="No saved applications currently need review."
+    />;
+  return <section className="review-queue-section" aria-label="Application review queue">
+    <PageHeader
+      headingLevel={2}
+      title="Applications needing review"
+      description="Persisted blockers from saved applications. Select an item to inspect its review details."
+      action={<span className={`tag count-badge review-queue-count num${pending.length>0?' is-attention':' is-clear'}`}>{countLabel}</span>}
+    />
+    {!profileId?<EmptyState
+      title="No profile selected"
+      reason="Select a profile to view its applications needing review."
+    />:<>
+      {loading&&<QueueLoadingRows label="Loading saved application review details…"/>}
+      {loadError&&<ErrorState
+        title="Some application details could not be read"
+        problem="Some saved application details could not be read. Only successfully read blockers are shown and counted below."
+        recovery="Refresh the workspace and reopen this queue to check for the unread applications."
+      />}
+      {pending.length===0?emptyState:<>
+        <div className="review-queue-columns" aria-hidden="true">
+          <span>Role and company</span>
+          <span>Blocker details and next step</span>
+          <span>Action</span>
+        </div>
+        <ul className="review-queue-list has-header">{pending.map(item=>{
+          const {application,stateBlocker,preflight,preflightUnavailable,preflightCategory,typedBlockers}=item;
+          return <li key={application.id} className="review-queue-item">
+            <div className="review-queue-role">
+              <h3>{application.company||'Company UNKNOWN'} — {application.title||'Job title UNKNOWN'}</h3>
+              <div className="review-queue-chips">{itemSummaryChips(item)}</div>
+            </div>
+            <div className="review-queue-details">
+              {typedBlockers?<ul className="review-queue-blockers" aria-label={`Typed review blockers for ${application.title}`}>{typedBlockers.map((blocker,index)=><li key={`${blocker.category}-${index}`} className="review-queue-blocker">
+                <p><strong>{blocker.category==='LOGIN'||blocker.category==='UNKNOWN_QUESTION'?'Typed review':'Review category'}:</strong> {blocker.label}</p>
+                <p className="review-queue-reason"><strong>Reason:</strong> {blocker.explanation}</p>
+                {blocker.preflight&&<p className="review-queue-reason"><strong>Question preflight:</strong> {blocker.preflight.result}</p>}
+                <p className="review-queue-next"><strong>What to do next:</strong> {blocker.action}</p>
+                {blocker.questions?.length?<ul className="review-queue-detail-list" aria-label={`Typed review details for ${application.title}`}>{blocker.questions.map((detail,detailIndex)=><li key={`${blocker.category}-detail-${detailIndex}`}>
+                  {detail.question&&<p><strong>Question:</strong> {detail.question}</p>}
+                  {detail.question_id&&<p><strong>Question ID:</strong> {detail.question_id}</p>}
+                  {detail.label&&<p><strong>Field:</strong> {detail.label}</p>}
+                  {detail.field_id&&<p><strong>Field ID:</strong> {detail.field_id}</p>}
+                  {detail.missing&&<p><strong>What needs review:</strong> {detail.missing}</p>}
+                </li>)}</ul>:null}
+              </li>)}</ul>:<>
+                {stateBlocker&&<>
+                  <p><strong>{stateBlocker.label}</strong></p>
+                  <p className="review-queue-next"><strong>What to do next:</strong> {stateBlocker.nextStep}</p>
+                </>}
+                {preflight&&<>
+                  <p className="review-queue-reason"><strong>Reason:</strong> {preflight.reason||'No reason was saved for this result.'}</p>
+                  <p className="review-queue-reason"><strong>Question preflight:</strong> {preflight.result}</p>
+                  {preflightCategory&&<>
+                    <p><strong>Review category:</strong> {preflightCategory.label}</p>
+                    <p className="review-queue-next"><strong>What to do next:</strong> {preflightCategory.nextStep}</p>
+                  </>}
+                  {preflight.missing?.length?<ul className="review-queue-detail-list" aria-label={`Question details for ${application.title}`}>{preflight.missing.map(question=><li key={question.question_id}>
+                    <p><strong>Question:</strong> {question.question}</p>
+                    <p><strong>Question ID:</strong> {question.question_id}</p>
+                    <p><strong>What needs review:</strong> {unresolvedDetails(question)}</p>
+                  </li>)}</ul>:<p className="review-queue-reason"><strong>What needs review:</strong> Inspect the saved application’s question-preflight details; no unresolved question mapping was recorded.</p>}
+                  <p className="review-queue-next"><strong>What to do next:</strong> Open the application review, inspect the unresolved questions and their evidence, and explicitly review any answer before saving it.</p>
+                </>}
+                {preflightUnavailable&&<>
+                  <p><strong>Question preflight unavailable</strong></p>
+                  <p className="review-queue-reason">No supported question preflight result is saved. Open the application review to inspect available question checks and manual review options before proceeding.</p>
+                </>}
+              </>}
+            </div>
+            <div className="review-queue-action">
+              <Button
+                type="button"
+                variant="primary"
+                aria-label={`Review application: ${application.title} at ${application.company}`}
+                onClick={()=>onReview(application.id)}
+              >Review application</Button>
+            </div>
+          </li>;
+        })}</ul>
+      </>}
     </>}
-    <p className="muted">External submission remains OFF.</p>
+    <p className="review-queue-footer">Read-only queue built from typed blocker projections on saved records; it does not answer questions, change state, or start browser automation. External submission remains OFF.</p>
   </section>;
 }

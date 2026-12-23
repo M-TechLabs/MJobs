@@ -7,7 +7,9 @@ import unittest
 from pydantic import BaseModel, ConfigDict
 
 from packages.persistence.store import Store
-from services.agents.registry import AgentTool, AgentToolError, PolicyDecision, ToolClass, ToolRegistry
+from services.agents.registry import (
+    AgentTool, AgentToolError, PolicyDecision, ToolCapability, ToolClass, ToolRegistry,
+)
 from services.agents.runtime import AgentRuntime, read_agent_trace
 from tests.integration.test_spine import PROFILE
 
@@ -38,7 +40,10 @@ class DiagnosticSliceTests(unittest.TestCase):
     def runtime(self, classification, handler, *, policy=None):
         registry = ToolRegistry()
         registry.register(AgentTool("read_value", "Read a synthetic value", classification,
-                                    Request, Response, handler, policy))
+                                    Request, Response, handler, policy,
+                                    capabilities=(frozenset({ToolCapability.MOCK_FIXTURE_ACTION})
+                                                  if classification == ToolClass.SIDE_EFFECT
+                                                  else frozenset())))
         return AgentRuntime(self.store, registry, profile_id="fixture", task="resume_tailor")
 
     def test_diagnostic_slice_is_bounded_and_persists_value_free_attempt_budgets(self):
@@ -189,6 +194,7 @@ class DiagnosticSliceTests(unittest.TestCase):
             lambda args, context: (action_executions.append(args.value)
                                    or {"value": args.value}),
             lambda args, context: PolicyDecision(True, "ALLOWED"),
+            capabilities=frozenset({ToolCapability.MOCK_FIXTURE_ACTION}),
         ))
         runtime = AgentRuntime(self.store, registry, profile_id="fixture",
                                task="resume_tailor")

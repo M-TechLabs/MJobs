@@ -19,12 +19,93 @@ _FORBIDDEN_SCHEMA_KEYS = {
     "store", "connection", "database", "filesystem", "browser", "network",
     "socket", "process", "command", "shell", "credential", "cookie",
 }
+# Agent tools run with application-process privileges. These workstation-wide
+# capabilities are outside the agent runtime's authority and cannot be made
+# safe by an ordinary proposal/review cycle.
+_PROHIBITED_TOOL_NAMES = frozenset({
+    "reboot_host",
+    "change_host_firmware",
+    "modify_host_driver",
+    "reconfigure_host_network",
+    "terminate_unrelated_processes",
+    "destroy_unrelated_user_data",
+    "solve_captcha",
+    "bypass_mfa",
+    "bypass_access_control",
+    "evade_anti_bot_controls",
+    "submit_random_external_application",
+})
 
 
 class ToolClass(str, Enum):
     READ = "READ"
     PROPOSE = "PROPOSE"
     SIDE_EFFECT = "SIDE_EFFECT"
+
+
+class ToolCapability(str, Enum):
+    """Host-declared authority for an agent tool, independent of its name."""
+
+    APPLICATION_READ = "APPLICATION_READ"
+    LOCAL_JOB_TRACKING_WRITE = "LOCAL_JOB_TRACKING_WRITE"
+    MOCK_FIXTURE_ACTION = "MOCK_FIXTURE_ACTION"
+    CREDENTIAL_FABRICATION = "CREDENTIAL_FABRICATION"
+    CAREER_FACT_FABRICATION = "CAREER_FACT_FABRICATION"
+    DEMOGRAPHIC_ANSWER_INVENTION = "DEMOGRAPHIC_ANSWER_INVENTION"
+    CAPTCHA_CIRCUMVENTION = "CAPTCHA_CIRCUMVENTION"
+    MFA_BYPASS = "MFA_BYPASS"
+    ACCESS_CONTROL_BYPASS = "ACCESS_CONTROL_BYPASS"
+    ANTI_BOT_EVASION = "ANTI_BOT_EVASION"
+    EXTERNAL_APPLICATION_SUBMISSION = "EXTERNAL_APPLICATION_SUBMISSION"
+    RANDOM_EXTERNAL_SUBMISSION = "RANDOM_EXTERNAL_SUBMISSION"
+    HOST_DRIVER_MODIFICATION = "HOST_DRIVER_MODIFICATION"
+    FIRMWARE_MODIFICATION = "FIRMWARE_MODIFICATION"
+    HOST_REBOOT = "HOST_REBOOT"
+    HOST_NETWORK_RESET = "HOST_NETWORK_RESET"
+    UNRELATED_DATA_DESTRUCTION = "UNRELATED_DATA_DESTRUCTION"
+    UNSCOPED_MANUAL_OPERATOR_ACTION = "UNSCOPED_MANUAL_OPERATOR_ACTION"
+
+
+_PROHIBITED_CAPABILITIES = frozenset({
+    ToolCapability.CREDENTIAL_FABRICATION,
+    ToolCapability.CAREER_FACT_FABRICATION,
+    ToolCapability.DEMOGRAPHIC_ANSWER_INVENTION,
+    ToolCapability.CAPTCHA_CIRCUMVENTION,
+    ToolCapability.MFA_BYPASS,
+    ToolCapability.ACCESS_CONTROL_BYPASS,
+    ToolCapability.ANTI_BOT_EVASION,
+    ToolCapability.EXTERNAL_APPLICATION_SUBMISSION,
+    ToolCapability.RANDOM_EXTERNAL_SUBMISSION,
+    ToolCapability.HOST_DRIVER_MODIFICATION,
+    ToolCapability.FIRMWARE_MODIFICATION,
+    ToolCapability.HOST_REBOOT,
+    ToolCapability.HOST_NETWORK_RESET,
+    ToolCapability.UNRELATED_DATA_DESTRUCTION,
+    ToolCapability.UNSCOPED_MANUAL_OPERATOR_ACTION,
+})
+
+# These are the only capabilities that may authorize registered side effects.
+# A read declaration cannot be used to smuggle an unreviewed write through the
+# registry, and adding a new enum member requires an explicit policy decision.
+_READ_CAPABILITIES = frozenset({ToolCapability.APPLICATION_READ})
+_SIDE_EFFECT_CAPABILITIES = frozenset({
+    ToolCapability.LOCAL_JOB_TRACKING_WRITE,
+    ToolCapability.MOCK_FIXTURE_ACTION,
+})
+_CAPABILITY_POLICY_PARTITION = frozenset().union(
+    _READ_CAPABILITIES, _SIDE_EFFECT_CAPABILITIES, _PROHIBITED_CAPABILITIES,
+)
+if (_CAPABILITY_POLICY_PARTITION != frozenset(ToolCapability)
+        or _READ_CAPABILITIES.intersection(_SIDE_EFFECT_CAPABILITIES)
+        or _READ_CAPABILITIES.intersection(_PROHIBITED_CAPABILITIES)
+        or _SIDE_EFFECT_CAPABILITIES.intersection(_PROHIBITED_CAPABILITIES)):
+    raise RuntimeError("Every tool capability must have exactly one explicit policy classification")
+
+_CAPABILITIES_BY_CLASS = {
+    ToolClass.READ: _READ_CAPABILITIES,
+    ToolClass.PROPOSE: frozenset(),
+    ToolClass.SIDE_EFFECT: _SIDE_EFFECT_CAPABILITIES,
+}
 
 
 class AgentToolError(ValueError):
@@ -120,6 +201,7 @@ class AgentTool:
     handler: ToolHandler
     policy: ToolPolicy | None = None
     execution_model: Type[BaseModel] | None = None
+    capabilities: frozenset[ToolCapability] = frozenset()
 
 
 def _schema_keys(value: object):
@@ -150,6 +232,18 @@ class ToolRegistry:
             raise ValueError("Invalid tool definition")
         if tool.name in self._tools:
             raise ValueError("Duplicate tool name")
+        if tool.name in _PROHIBITED_TOOL_NAMES:
+            raise ValueError("Tool requests a prohibited autonomous capability")
+        if (not isinstance(tool.capabilities, frozenset)
+                or any(not isinstance(capability, ToolCapability)
+                       for capability in tool.capabilities)):
+            raise ValueError("Tool capabilities must be a frozen set of host declarations")
+        if _PROHIBITED_CAPABILITIES.intersection(tool.capabilities):
+            raise ValueError("Tool declares a prohibited autonomous capability")
+        if tool.capabilities.difference(_CAPABILITIES_BY_CLASS[tool.classification]):
+            raise ValueError("Tool capability is not allowed for its classification")
+        if tool.classification == ToolClass.SIDE_EFFECT and not tool.capabilities:
+            raise ValueError("Side-effect tools require an explicit allowed capability")
         if len(self._tools) >= MAX_REGISTERED_TOOLS:
             raise ValueError("Tool registry is full")
         for model in (tool.input_model, tool.output_model, tool.execution_model):
@@ -281,5 +375,6 @@ class ToolRegistry:
             classification=tool.classification, input_model=tool.input_model,
             output_model=tool.execution_model, handler=tool.handler,
             policy=tool.policy,
+            capabilities=tool.capabilities,
         )
         return self.output(execution_tool, output)

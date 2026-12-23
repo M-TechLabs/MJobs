@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import httpx
+
 from apps.api.main import create_app
 from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select, update
@@ -12,6 +14,10 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
+from services.company_discovery.company_context_refresh import (
+    refresh_company_context,
+    review_generated_company_context,
+)
 from services.company_discovery.domains import record_company_domain
 from services.company_discovery.sources import upsert_company_job_source
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
@@ -111,6 +117,56 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         self.assertTrue(reviewed.json()["user_reviewed"])
         self.assertTrue(reviewed.json()["user_approved"])
         return source, context, domain
+
+    def _approved_generated_feed_context(self):
+        domain = "fixture-company.example"
+        career_url = f"https://careers.{domain}/jobs"
+        feed_url = f"https://careers.{domain}/jobs.xml"
+        source = upsert_company_job_source(
+            self.store, company_id=self.job["company_id"], provider="rss",
+            tenant_identifier="preview-generated-fixture", career_url=career_url,
+            feed_url=feed_url, collection_strategy="RSS", confidence=0.90,
+        )
+        record_company_domain(
+            self.store, self.job["company_id"], domain,
+            "VERIFIED_EXISTING_DOMAIN", ["synthetic local generated preview fixture"],
+        )
+        with self.store.engine.begin() as connection:
+            posting = connection.execute(select(m.postings).where(
+                m.postings.c.job_id == self.job["id"]
+            )).mappings().one()
+            connection.execute(update(m.postings).where(
+                m.postings.c.id == posting["id"]
+            ).values(source="company-feed:" + source["id"], source_url=feed_url))
+
+        class SyntheticClient:
+            def get(self, url):
+                request = httpx.Request("GET", url)
+                return httpx.Response(
+                    200, content=b"Example Systems builds regional infrastructure.",
+                    headers={"content-type": "text/plain"}, request=request,
+                )
+
+        revision = refresh_company_context(
+            self.store, source["id"], profile_id="fixture",
+            expected_profile_version=self.profile["version"], expected_revision=0,
+            request_id="preview-generated-context-v1",
+            source_url=f"https://careers.{domain}/about",
+            summarize=lambda _evidence: {
+                "company_name": self.job["company"],
+                "industry": "Regional infrastructure",
+                "summary": "Example Systems builds regional infrastructure.",
+                "key_signals": ["Regional infrastructure"],
+            },
+            client=SyntheticClient(),
+        )
+        approved = review_generated_company_context(
+            self.store, revision["id"], profile_id="fixture",
+            company_source_id=source["id"], approved=True,
+            content_sha256=revision["content_sha256"],
+        )
+        self.assertTrue(approved["user_approved"])
+        return source, approved, domain
 
     def test_preview_returns_scoped_snapshots_and_provenance_without_writes_or_network(self):
         before = self._write_counts()
@@ -295,6 +351,85 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
                 response = self._request(**overrides)
                 self.assertEqual(response.status_code, 422)
 
+    def test_approved_generated_context_preview_metadata_and_evidence_stay_consistent(self):
+        source, revision, domain = self._approved_generated_feed_context()
+        job_response = self.client.get(
+            f"/jobs/{self.job['id']}", params={"profile_id": "fixture"},
+        )
+        self.assertEqual(job_response.status_code, 200, job_response.text)
+        fingerprint = job_response.json()["cover_letter_preview_fingerprint"]
+        before = self._write_counts()
+
+        response = self._post_readonly(self._path(), {
+            "expected_profile_version": self.profile["version"],
+            "expected_job_fingerprint": fingerprint,
+            "style": "warm", "length": "concise",
+        })
+
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        expected_body = (
+            "Example Systems builds regional infrastructure. "
+            "Industry: Regional infrastructure Key signals: Regional infrastructure"
+        )
+        self.assertEqual(result["job_fingerprint"], fingerprint)
+        self.assertIn("AI-GENERATED; SOURCE-GROUNDED", result["preview_text"])
+        self.assertIn(expected_body, result["preview_text"])
+        self.assertIn(f"https://careers.{domain}/about", result["preview_text"])
+        self.assertNotIn("USER_PROVIDED; CONTENT UNVERIFIED", result["preview_text"])
+        company_context = result["company_context"]
+        self.assertEqual(company_context["content_origin"], "GENERATED")
+        self.assertEqual(company_context["content_status"], "SOURCE_GROUNDED")
+        self.assertEqual(company_context["revision"], 1)
+        self.assertEqual(company_context["profile_id"], "fixture")
+        self.assertEqual(company_context["source_snapshot_sha256"],
+                         revision["source_snapshot_sha256"])
+        self.assertEqual(company_context["content_sha256"], revision["content_sha256"])
+        self.assertEqual(company_context["rendered_content"], expected_body)
+        self.assertIn("AI-GENERATED / SOURCE-GROUNDED", company_context["caveat"])
+        self.assertNotIn("USER_PROVIDED", company_context["caveat"])
+        self.assertNotIn("version", company_context)
+        evidence = result["company_context_evidence"]
+        self.assertTrue(evidence["included"])
+        self.assertEqual(evidence["status"], "GENERATED_CONTENT_SOURCE_GROUNDED")
+        self.assertEqual(evidence["content_origin"], "GENERATED")
+        self.assertEqual(evidence["content_status"], "SOURCE_GROUNDED")
+        self.assertEqual(evidence["revision"], 1)
+        self.assertEqual(evidence["profile_id"], "fixture")
+        self.assertEqual(evidence["content_sha256"], revision["content_sha256"])
+        self.assertEqual(evidence["source_snapshot_sha256"],
+                         revision["source_snapshot_sha256"])
+        self.assertEqual(evidence["caveat"], company_context["caveat"])
+        self.assertEqual(result["company_context_caveat"], company_context["caveat"])
+        self.assertNotIn("version", evidence)
+        self.assertEqual(self._write_counts(), before)
+
+        other = copy.deepcopy(PROFILE)
+        other["id"] = "other"
+        other["name"] = "Other Fixture"
+        other["email"] = "other@example.test"
+        self.store.save_profile(other)
+        before_other = self._write_counts()
+        other_job = self.client.get(
+            f"/jobs/{self.job['id']}", params={"profile_id": "other"},
+        )
+        self.assertEqual(other_job.status_code, 200, other_job.text)
+        other_fingerprint = other_job.json()["cover_letter_preview_fingerprint"]
+        self.assertNotEqual(other_fingerprint, fingerprint)
+        other_profile = self.store.profile("other")
+        other_preview = self._post_readonly(self._path(profile_id="other"), {
+            "expected_profile_version": other_profile["version"],
+            "expected_job_fingerprint": other_fingerprint,
+            "style": "warm", "length": "concise",
+        })
+        self.assertEqual(other_preview.status_code, 200, other_preview.text)
+        other_result = other_preview.json()
+        self.assertIsNone(other_result["company_context"])
+        self.assertFalse(other_result["company_context_evidence"]["included"])
+        self.assertEqual(other_result["company_context_evidence"]["status"],
+                         "OMITTED_UNVERIFIED")
+        self.assertNotIn("AI-GENERATED", other_result["preview_text"])
+        self.assertEqual(self._write_counts(), before_other)
 
 if __name__ == "__main__":
     unittest.main()

@@ -195,19 +195,221 @@ class PublicCITests(unittest.TestCase):
     def test_local_runner_exception_only_accepts_the_exact_reviewed_workflow(self):
         folder = self.root / '.github/workflows'
         folder.mkdir(parents=True)
-        filename = 'local-runner-pilot.yml'
-        reviewed = (Path(__file__).resolve().parents[2] / '.github/workflows' / filename).read_text('utf-8')
-        (folder / filename).write_text(reviewed, encoding='utf-8')
-        self.assertEqual(check_workflows(self.root), [])
+        actual_workflows = Path(__file__).resolve().parents[2] / '.github/workflows'
+        cases = [('local-runner-pilot.yml', 'shell-smoke'),
+                 ('local-runner-benchmark.yml', 'integration-shard'),
+                 ('local-runner-main-integration.yml', 'main-integration')]
+        for filename, job in cases:
+            with self.subTest(workflow=filename):
+                path = folder / filename
+                copied = folder / 'different.yml'
+                reviewed = (actual_workflows / filename).read_text('utf-8')
+                path.write_text(reviewed, encoding='utf-8')
+                self.assertEqual(check_workflows(self.root), [])
 
-        (folder / 'different.yml').write_text(reviewed, encoding='utf-8')
-        self.assertTrue(any('different.yml/shell-smoke: public CI' in item
-                            for item in check_workflows(self.root)))
+                copied.write_text(reviewed, encoding='utf-8')
+                self.assertIn(f'different.yml/{job}: public CI must not use a personal runner',
+                              check_workflows(self.root))
+                copied.unlink()
 
-        (folder / filename).write_text(reviewed.replace('workflow_dispatch:', 'pull_request:', 1), encoding='utf-8')
-        errors = check_workflows(self.root)
-        self.assertIn(f'{filename}: local runner pilot differs from the reviewed workflow', errors)
-        self.assertIn(f'{filename}/shell-smoke: public CI must not use a personal runner', errors)
+                path.write_text(reviewed.replace('workflow_dispatch:', 'pull_request:', 1), encoding='utf-8')
+                errors = check_workflows(self.root)
+                self.assertIn(f'{filename}: local runner workflow differs from the reviewed workflow', errors)
+                self.assertIn(f'{filename}/{job}: public CI must not use a personal runner', errors)
+                path.unlink()
+
+    def test_local_runner_workflows_require_workflow_dispatch_empty_permissions_and_no_secrets(self):
+        folder = self.root / '.github/workflows'
+        folder.mkdir(parents=True)
+        actual_workflows = Path(__file__).resolve().parents[2] / '.github/workflows'
+        for filename in ('local-runner-pilot.yml', 'local-runner-benchmark.yml',
+                         'local-runner-main-integration.yml'):
+            reviewed = (actual_workflows / filename).read_text('utf-8')
+            path = folder / filename
+            with self.subTest(workflow=filename, change='permissions'):
+                path.write_text(
+                    reviewed.replace('permissions: {}', 'permissions: {contents: read}', 1),
+                    encoding='utf-8',
+                )
+                errors = check_workflows(self.root)
+                self.assertIn(f'{filename}: local runner workflow must use empty token permissions',
+                              errors)
+                self.assertIn(f'{filename}: local runner workflow differs from the reviewed workflow',
+                              errors)
+            with self.subTest(workflow=filename, change='trigger'):
+                path.write_text(reviewed.replace('workflow_dispatch:', 'pull_request:', 1),
+                                encoding='utf-8')
+                errors = check_workflows(self.root)
+                self.assertIn(f'{filename}: local runner workflow may only trigger on workflow_dispatch',
+                              errors)
+            with self.subTest(workflow=filename, change='secrets'):
+                path.write_text(reviewed + '\n# ${{ secrets.TOKEN }}\n', encoding='utf-8')
+                errors = check_workflows(self.root)
+                self.assertIn(f'{filename}: local runner workflow must not reference secrets',
+                              errors)
+            path.unlink()
+
+    def test_benchmark_dispatch_defaults_to_one_shard(self):
+        import yaml
+
+        root = Path(__file__).resolve().parents[2]
+        workflow = yaml.load(
+            (root / '.github/workflows/local-runner-benchmark.yml').read_text('utf-8'),
+            Loader=yaml.BaseLoader,
+        )
+        self.assertEqual(set(workflow['on']), {'workflow_dispatch'})
+        workflow_inputs = workflow['on']['workflow_dispatch']['inputs']
+        route = workflow_inputs['runner_label']
+        self.assertEqual(route['required'], 'true')
+        self.assertEqual(route['type'], 'string')
+        self.assertEqual(workflow_inputs['expected_runners']['required'], 'true')
+        mode = workflow_inputs['shard_mode']
+        self.assertEqual(mode['default'], 'single')
+        self.assertEqual(mode['options'], ['single', 'pair'])
+        job = workflow['jobs']['integration-shard']
+        self.assertIn("startsWith(inputs.runner_label, 'mjobs-shard-route-')", job['if'])
+        self.assertEqual(job['runs-on'], ['self-hosted', 'linux', 'x64', 'mjobs-shard-benchmark',
+                                          '${{ inputs.runner_label }}'])
+        strategy = job['strategy']
+        self.assertEqual(strategy['max-parallel'], '2')
+        self.assertEqual(strategy['matrix']['index'],
+                         "${{ fromJSON(inputs.shard_mode == 'pair' && '[1,2]' || '[1]') }}")
+
+    def test_benchmark_dispatch_inputs_match_registered_routing_label(self):
+        from tools.ci.benchmark_route import BENCHMARK_LABEL, ROUTE_PREFIX, dispatch_inputs, routing_labels
+
+        fresh = ROUTE_PREFIX + '1' * 32
+        inputs = dispatch_inputs(fresh, 'single', ['owned-runner-1'])
+        self.assertIn(BENCHMARK_LABEL, routing_labels(fresh))
+        self.assertIn(inputs['runner_label'], routing_labels(fresh))
+        self.assertEqual(inputs['expected_runners'], 'owned-runner-1')
+        pair = dispatch_inputs(fresh, 'pair', ['owned-runner-1', 'owned-runner-2'])
+        self.assertEqual(pair['expected_runners'], 'owned-runner-1,owned-runner-2')
+        for route, mode, names in (
+            (ROUTE_PREFIX, 'single', ['owned-runner-1']),
+            (fresh, 'single', ['*']),
+            (fresh, 'pair', ['owned-runner-1', 'owned-runner-1']),
+            (fresh, 'pair', ['owned-runner-1']),
+        ):
+            with self.subTest(route=route, mode=mode, names=names), self.assertRaises(ValueError):
+                dispatch_inputs(route, mode, names)
+
+    def test_current_main_workload_workflow_is_fixed_and_guarded(self):
+        import yaml
+        from tools.ci.fleet_workload import (
+            ROUTE_PREFIX,
+            WORKFLOW_FILE,
+            WORKLOAD_CHROMIUM,
+            WORKLOAD_LABEL,
+            WORKLOAD_REF_FULL,
+            WORKLOAD_SHARD_COUNT,
+            WORKLOAD_SHARDS,
+            WORKLOAD_SOURCE,
+        )
+
+        root = Path(__file__).resolve().parents[2]
+        self.assertEqual(WORKFLOW_FILE, 'local-runner-main-integration.yml')
+        self.assertEqual(WORKLOAD_SHARD_COUNT, 8)
+        self.assertEqual(WORKLOAD_SHARDS, (1, 2))
+        path = root / '.github/workflows' / WORKFLOW_FILE
+        source = path.read_text('utf-8')
+        workflow = yaml.load(source, Loader=yaml.BaseLoader)
+        self.assertEqual(set(workflow['on']), {'workflow_dispatch'})
+        inputs = workflow['on']['workflow_dispatch']['inputs']
+        self.assertEqual(set(inputs), {'runner_label', 'expected_runners', 'expected_main_sha'})
+        for spec in inputs.values():
+            self.assertEqual(spec['required'], 'true')
+            self.assertEqual(spec['type'], 'string')
+        self.assertEqual(workflow['permissions'], {})
+        job = workflow['jobs']['main-integration']
+        condition = ' '.join(job['if'].split())
+        for guard in (
+            "github.repository == 'M-TechLabs/MJobs'",
+            "github.ref == 'refs/heads/main'",
+            "github.event_name == 'workflow_dispatch'",
+            'github.run_attempt == 1',
+            'github.sha == inputs.expected_main_sha',
+            f"github.workflow_ref == '{WORKLOAD_REF_FULL}'",
+            f"startsWith(inputs.runner_label, '{ROUTE_PREFIX}')",
+        ):
+            self.assertIn(guard, condition)
+        self.assertEqual(
+            job['runs-on'],
+            ['self-hosted', 'linux', 'x64', WORKLOAD_LABEL, '${{ inputs.runner_label }}'],
+        )
+        strategy = job['strategy']
+        self.assertEqual(strategy['max-parallel'], '2')
+        self.assertEqual(strategy['fail-fast'], 'false')
+        self.assertEqual(strategy['matrix']['index'], ['1', '2'])
+        self.assertEqual(job['timeout-minutes'], '30')
+        steps = job['steps']
+        self.assertTrue(all('uses' not in step for step in steps))
+        self.assertEqual(len(steps), 1)
+        env = steps[0]['env']
+        self.assertEqual(env['WORKLOAD_SHARD'], '${{ matrix.index }}')
+        self.assertEqual(env['EXPECTED_MAIN_SHA'], '${{ inputs.expected_main_sha }}')
+        self.assertEqual(env['EXPECTED_WORKLOAD_RUNNERS'], '${{ inputs.expected_runners }}')
+        self.assertEqual(env['ACTUAL_WORKLOAD_RUNNER'], '${{ runner.name }}')
+        script = steps[0]['run']
+        for needle in (
+            'mjobs-main-route-[0-9a-f]{32}',
+            "test \"$WORKFLOW_SHA\" = \"$EXPECTED_MAIN_SHA\"",
+            "test \"${GITHUB_REPOSITORY,,}\" = 'm-techlabs/mjobs'",
+            "test \"$GITHUB_REF\" = 'refs/heads/main'",
+            "test \"$GITHUB_EVENT_NAME\" = 'workflow_dispatch'",
+            "test \"$GITHUB_RUN_ATTEMPT\" = '1'",
+            f"test \"$GITHUB_WORKFLOW_REF\" = '{WORKLOAD_REF_FULL}'",
+            'test "$(id -u)" -ne 0',
+            'test ! -S /var/run/docker.sock',
+            f"Path('{WORKLOAD_SOURCE}')",
+            f"PLAYWRIGHT_BROWSERS_PATH='{WORKLOAD_CHROMIUM}'",
+            "'--suite', 'integration'",
+            "'--index', index",
+            "'--count', '8'",
+            "'--hosted'",
+            'MJOBS_SHARD_START=',
+            'MJOBS_SHARD_FINISH=',
+            'MJOBS_SHARD_VERIFIED=',
+        ):
+            self.assertIn(needle, script)
+        self.assertNotIn('secrets.', source)
+        self.assertNotIn('pull_request', source)
+        self.assertNotIn('merge_group', source)
+        self.assertNotIn('workflow_run', source)
+
+    def test_current_main_workload_dispatch_inputs_and_labels(self):
+        from tools.ci.fleet_workload import (
+            ROUTE_PREFIX,
+            WORKLOAD_LABEL,
+            dispatch_inputs,
+            routing_labels,
+        )
+
+        fresh = ROUTE_PREFIX + 'a' * 32
+        sha = 'c' * 40
+        labels = routing_labels(fresh)
+        self.assertIn(WORKLOAD_LABEL, labels)
+        self.assertIn(fresh, labels)
+        inputs = dispatch_inputs(fresh, sha, ['owned-runner-1', 'owned-runner-2'])
+        self.assertEqual(inputs, {
+            'runner_label': fresh,
+            'expected_main_sha': sha,
+            'expected_runners': 'owned-runner-1,owned-runner-2',
+        })
+        for route, main_sha, names in (
+            (ROUTE_PREFIX, sha, ['owned-runner-1', 'owned-runner-2']),
+            ('mjobs-shard-route-' + 'a' * 32, sha, ['owned-runner-1', 'owned-runner-2']),
+            (fresh, sha[:-1], ['owned-runner-1', 'owned-runner-2']),
+            (fresh, sha.upper(), ['owned-runner-1', 'owned-runner-2']),
+            (fresh, sha, ['owned-runner-1']),
+            (fresh, sha, ['owned-runner-1', 'owned-runner-1']),
+            (fresh, sha, ['owned-runner-1', 'owned-runner-2', 'owned-runner-3']),
+            (fresh, sha, ['owned-runner-1', '*']),
+            (fresh, sha, ['owned-runner-1', 'owned-runner-2,owned-runner-3']),
+        ):
+            with self.subTest(route=route, main_sha=main_sha, names=names), \
+                    self.assertRaises(ValueError):
+                dispatch_inputs(route, main_sha, names)
 
     def test_group_only_runner_in_yaml_is_rejected(self):
         folder = self.root / '.github/workflows'
@@ -371,7 +573,8 @@ class PublicCITests(unittest.TestCase):
         folder.mkdir(parents=True)
         guard = ('github.event.pull_request.head.repo.full_name == github.repository && '
                  'github.event.pull_request.head.repo.fork == false && '
-                 "github.event.pull_request.user.type != 'Bot'")
+                 "github.event.pull_request.user.type != 'Bot' && "
+                 "contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))")
         template = (
             'on: pull_request\npermissions: {{contents: read}}\n'
             'jobs:\n  review:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n'

@@ -4,7 +4,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from services.agents.registry import (
-    AgentTool, AgentToolContext, PolicyDecision, ToolClass, ToolRegistry,
+    AgentTool, AgentToolContext, PolicyDecision, ToolCapability, ToolClass, ToolRegistry,
 )
 from services.career_profile.profile_access import build_profile_context
 from services.tracking.jobs import DISPOSITIONS, set_job_disposition
@@ -86,6 +86,7 @@ def build_default_registry(store) -> ToolRegistry:
         handler=set_disposition,
         policy=disposition_policy,
         execution_model=JobDispositionOutput,
+        capabilities=frozenset({ToolCapability.LOCAL_JOB_TRACKING_WRITE}),
     ))
     registry.seal()
     return registry

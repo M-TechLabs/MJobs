@@ -1,0 +1,121 @@
+name: Local runner current-main integration
+on:
+  workflow_dispatch:
+    inputs:
+      runner_label:
+        description: Temporary routing label from the current-main workload operator
+        type: string
+        required: true
+      expected_runners:
+        description: Comma-separated pair of JIT runner names verified by the operator
+        type: string
+        required: true
+      expected_main_sha:
+        description: Exact protected main commit SHA reviewed for this workload attempt
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  main-integration:
+    if: >-
+      github.repository == 'M-TechLabs/MJobs' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == 1 &&
+      github.sha == inputs.expected_main_sha &&
+      github.workflow_ref == 'M-TechLabs/MJobs/.github/workflows/local-runner-main-integration.yml@refs/heads/main' &&
+      startsWith(inputs.runner_label, 'mjobs-main-route-')
+    runs-on: [self-hosted, linux, x64, mjobs-current-main-integration, "${{ inputs.runner_label }}"]
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        index: [1, 2]
+    timeout-minutes: 30
+    steps:
+      - name: Run the fixed current-main integration shards against disposable fixtures
+        shell: bash
+        env:
+          WORKLOAD_SHARD: ${{ matrix.index }}
+          WORKLOAD_ROUTE: ${{ inputs.runner_label }}
+          EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
+          EXPECTED_WORKLOAD_RUNNERS: ${{ inputs.expected_runners }}
+          ACTUAL_WORKLOAD_RUNNER: ${{ runner.name }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$WORKLOAD_ROUTE" =~ ^mjobs-main-route-[0-9a-f]{32}$ ]]
+          runner_name_pattern='[[:alnum:]][[:alnum:]_-]{0,63}'
+          [[ "$ACTUAL_WORKLOAD_RUNNER" =~ ^${runner_name_pattern}$ ]]
+          [[ "$EXPECTED_WORKLOAD_RUNNERS" =~ ^${runner_name_pattern},${runner_name_pattern}$ ]]
+          test "${EXPECTED_WORKLOAD_RUNNERS%,*}" != "${EXPECTED_WORKLOAD_RUNNERS#*,}"
+          [[ ",$EXPECTED_WORKLOAD_RUNNERS," == *",$ACTUAL_WORKLOAD_RUNNER,"* ]]
+          [[ "$EXPECTED_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$WORKFLOW_SHA" = "$EXPECTED_MAIN_SHA"
+          test "${GITHUB_REPOSITORY,,}" = 'm-techlabs/mjobs'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
+          test "$GITHUB_RUN_ATTEMPT" = '1'
+          test "$GITHUB_WORKFLOW_REF" = 'M-TechLabs/MJobs/.github/workflows/local-runner-main-integration.yml@refs/heads/main'
+          test "$(id -u)" -ne 0
+          test ! -S /var/run/docker.sock
+          case "$WORKLOAD_SHARD" in
+            1|2) ;;
+            *) exit 1 ;;
+          esac
+          env -i HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin python3.12 -I - \
+            "$WORKLOAD_SHARD" "$EXPECTED_MAIN_SHA" "$ACTUAL_WORKLOAD_RUNNER" "$WORKLOAD_ROUTE" <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          from datetime import datetime, timezone
+
+          import yaml
+
+          source = Path('/opt/mjobs-main-integration/source')
+          index = sys.argv[1]
+          commit = sys.argv[2]
+          runner = sys.argv[3]
+          route = sys.argv[4]
+          if index not in {'1', '2'}:
+              sys.exit('Unexpected workload shard')
+          if not source.is_dir() or source.is_symlink():
+              sys.exit('Pinned current-main checkout is missing')
+          env = dict(os.environ, GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='safe.directory',
+                     GIT_CONFIG_VALUE_0=str(source), GIT_CONFIG_NOSYSTEM='1',
+                     GIT_CONFIG_GLOBAL='/dev/null', PYTHONDONTWRITEBYTECODE='1',
+                     PLAYWRIGHT_BROWSERS_PATH='/opt/mjobs-main-integration/chromium')
+          git = ['git', '-C', str(source)]
+          head = subprocess.check_output([*git, 'rev-parse', 'HEAD'], env=env, text=True).strip()
+          worktree = subprocess.check_output([*git, 'status', '--porcelain'], env=env, text=True)
+          shallow = subprocess.check_output([*git, 'rev-parse', '--is-shallow-repository'],
+                                            env=env, text=True).strip()
+          if head != commit or worktree or shallow != 'false':
+              sys.exit('Pinned checkout is dirty, shallow or differs from the approved protected-main SHA')
+          if not (source / 'apps/web/dist/index.html').is_file():
+              sys.exit('Prebuilt SPA from the approved protected-main SHA is missing')
+          workflow = yaml.load((source / '.github/workflows/integration.yml').read_text(),
+                               Loader=yaml.BaseLoader)
+          env.update(workflow['jobs']['shard']['env'], MJOBS_CI_POSTGRES_TEMPLATE='0')
+          psql = ['psql', '-h', '127.0.0.1', '-U', 'mjobs', '-d', 'mjobs_test', '-Atc', 'SELECT 1']
+          subprocess.run(psql, env=env, check=True, timeout=10, stdout=subprocess.DEVNULL)
+          wrong_password = subprocess.run(psql, env=dict(env, PGPASSWORD='wrong-fixture-password'),
+                                          timeout=10, capture_output=True)
+          if wrong_password.returncode == 0:
+              sys.exit('Disposable PostgreSQL accepted an incorrect password')
+          print(f'MJOBS_WORKLOAD_RUNNER={runner} route={route} source={commit} index={index}', flush=True)
+          print(f'MJOBS_SHARD_START={datetime.now(timezone.utc).isoformat()}', flush=True)
+          subprocess.run([sys.executable, '-m', 'tools.ci.run_shard', '--suite', 'integration',
+                          '--index', index, '--count', '8', '--hosted'],
+                         cwd=source, env=env, check=True)
+          print(f'MJOBS_SHARD_FINISH={datetime.now(timezone.utc).isoformat()}', flush=True)
+          manifest = json.loads((source / f'outputs/ci/integration-{index}-collection.json').read_text())
+          digest = hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(',', ':'))
+                                  .encode()).hexdigest()
+          print(f'MJOBS_SHARD_VERIFIED={commit} index={index} count=8 manifest_sha256={digest}', flush=True)
+          PY

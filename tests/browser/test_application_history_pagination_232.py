@@ -111,13 +111,13 @@ class ApplicationHistoryPagination232BrowserTests(unittest.TestCase):
 
                     history=page.get_by_role("region",name="Application history",exact=True)
                     expect(history).to_contain_text("Page 1 · showing 40 of 205 applications")
-                    expect(history.get_by_role("button",name="Open Synthetic History Employer — Synthetic role 204")).to_be_visible()
+                    expect(history.get_by_role("button",name="Open application: Synthetic History Employer — Synthetic role 204")).to_be_visible()
                     pagination=history.get_by_role("region",name="Application history pagination")
                     for page_number in range(2,7):
                         pagination.get_by_role("button",name="Next applications").click()
                         expect(history).to_contain_text(f"Page {page_number} · showing {5 if page_number==6 else 40} of 205 applications")
-                    expect(history.get_by_role("button",name="Open Synthetic History Employer — Synthetic role 000")).to_be_visible()
-                    history.get_by_role("button",name="Open Synthetic History Employer — Synthetic role 000").click()
+                    expect(history.get_by_role("button",name="Open application: Synthetic History Employer — Synthetic role 000")).to_be_visible()
+                    history.get_by_role("button",name="Open application: Synthetic History Employer — Synthetic role 000").click()
                     expect(page.get_by_role("heading",name="Application details")).to_be_visible()
                     self.assertEqual(page.evaluate("localStorage.getItem('mjobs-selected-application:fixture')"),"history-app-000")
 

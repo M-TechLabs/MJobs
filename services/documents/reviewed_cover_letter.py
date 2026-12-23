@@ -613,7 +613,7 @@ def materialize_reviewed_preview(
             if locked["document_version"] != expected_base_document_version:
                 raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_BASE_STALE")
             current_context = (approved_company_context_for_job(
-                connection, job["id"], job["company_id"],
+                connection, job["id"], job["company_id"], profile["id"], store=store,
             ) if current_job is not None else None)
             if (current_profile_version != profile["version"]
                     or current_job is None
