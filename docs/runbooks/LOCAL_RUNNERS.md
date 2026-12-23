@@ -8,10 +8,16 @@ Every other job stays GitHub-hosted: the small host cannot carry them inside the
 
 ## Routing
 
-The job takes local labels only when `MJOBS_PYTHON_RUNS_ON` is exactly `mtl-local`; unset or any
-other value means GitHub-hosted. `ops/local-runners/watchdog.ps1` sets `mtl-local` while a
-`mtl-local` runner is online, and `hosted` when none is, or for 30 minutes after a local job has
-waited 10 minutes in the queue.
+The job takes local labels only when all of these hold; anything else is GitHub-hosted:
+
+- it is a pull request from this repository (written in the job's `runs-on`);
+- `MJOBS_PYTHON_RUNS_ON` is exactly `mtl-local` (manual switch);
+- `MJOBS_LOCAL_UNTIL`, an epoch time, is in the future and at most an hour ahead (heartbeat).
+
+The `changes` job checks the last two (`tools/ci/local_route.py`). `ops/local-runners/watchdog.ps1`
+writes the heartbeat 15 minutes ahead while a `mtl-local` runner is online, and sets it to 0 when
+none is, or for 30 minutes after a local job has waited 10 minutes in the queue. If the host or the
+watchdog stops, the heartbeat expires by itself within 15 minutes. No secret is involved.
 
 ## Runners
 
@@ -21,20 +27,20 @@ cannot run on these runners.
 
 ## Limits
 
-- The watchdog runs on the runner host. If the host powers off or loses its network while the
-  variable says `mtl-local`, new jobs queue. Fall back by hand from any machine:
-  `gh variable delete MJOBS_PYTHON_RUNS_ON --repo M-TechLabs/MJobs`, then re-run the queued runs.
 - Jobs already queued keep the labels they were created with. The watchdog force-cancels and
-  re-runs stuck pull request runs, which then read the hosted value. It retries five times and then
-  logs the run ID to re-run by hand.
-- With the watchdog or host down, nothing re-runs anything: queued pull request jobs stay queued
-  (GitHub gives up after 24 hours) until someone deletes the variable and re-runs them.
+  re-runs stuck pull request runs, which then read the expired heartbeat. It retries five times and
+  then logs the run ID to re-run by hand.
+- With the watchdog or host down, nothing re-runs anything. Jobs queued before the heartbeat expired
+  stay queued until someone re-runs the whole run (GitHub gives up after 24 hours).
+- "Re-run failed jobs" reuses the earlier routing answer. Re-run all jobs to decide again.
 
 ## Start after a reboot
 
 Docker Desktop must be running. Run `pwsh -File ops/local-runners/watchdog.ps1 -Install` once from
-a checkout that stays in place; the scheduled task then starts at each logon.
+a checkout that stays in place. It sets `MJOBS_PYTHON_RUNS_ON` to `mtl-local`, and the scheduled
+task then starts at each logon.
 
 ## Turn local runners off
 
-Stop the `MTL local runner watchdog` scheduled task, then delete the variable as above.
+`gh variable set MJOBS_PYTHON_RUNS_ON --repo M-TechLabs/MJobs --body hosted`, then re-run any
+queued runs. The watchdog never changes this variable.
