@@ -26,6 +26,7 @@ from services.company_discovery.quality import posting_metrics, record_observati
 from services.company_discovery.requests import record_discovery_requests
 from services.dedupe.source_values import lock_candidate_job, record_candidate, resolve_job_values
 from services.dedupe.ingestion_identity import canonical_ingestion_job, lock_company_ingestion
+from services.discovery.pause import DiscoveryPaused
 from services.discovery.source_timing import monotonic_elapsed_ms as _monotonic_elapsed_ms
 from services.discovery.sources.contract import (
     CollectionStrategy, QuarantinedSearchBatch, SourceCapabilities, SourceCapability,
@@ -1204,8 +1205,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
         if isinstance(failure, AgentToolError) and failure.code == "PAGE_BUDGET_EXHAUSTED":
             failure = SourceCollectionContractError(failure.code)
         if authority_rejected or isinstance(
-                failure, (OperationCancelled, OperationControlUnavailable, OperationTimedOut,
-                          SourceCollectionContractError)):
+                failure, (DiscoveryPaused, OperationCancelled, OperationControlUnavailable,
+                          OperationTimedOut, SourceCollectionContractError)):
             # A local authority revocation or budget stop is not a provider failure.
             # Restore the last observed health and failure metadata instead of
             # poisoning source availability or imposing provider backoff.

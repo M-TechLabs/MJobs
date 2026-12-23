@@ -60,7 +60,10 @@ from services.discovery.search_history import record_search_history
 from services.discovery.search_history_events import build_search_history_record
 from services.discovery.search_profiles import FixtureSearchUnavailable
 from services.operations.progress import record_running_operation_progress
-from services.discovery.pause import DISCOVERY_PAUSE_CODES, discovery_pause_reason
+from services.discovery.pause import (
+    DISCOVERY_PAUSE_CODES, DiscoveryPaused, discovery_pause_reason,
+    saved_search_pause_reason,
+)
 from workers.operations import (
     claim, check_cancelled, check_source_transport_cancelled, company_refresh_saved, dry_run_saved,
     register_operation_cancellation, unregister_operation_cancellation,
@@ -276,7 +279,7 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
     if search_profile["profile_id"] != profile_id:
         raise ValueError("DISCOVER_SEARCH_PROFILE_PROFILE_MISMATCH")
     if not search_profile["enabled"]:
-        raise ValueError("DISCOVER_SEARCH_PROFILE_DISABLED")
+        raise DiscoveryPaused("DISCOVER_SEARCH_PROFILE_DISABLED")
     current_criteria = search_profile.get("criteria")
     current_configured = (isinstance(current_criteria, dict)
                           and "campaign_configuration" in current_criteria)
@@ -497,6 +500,13 @@ def execute_operation(operation_id, *, registry_module=None,
                 check_cancelled(
                     store, operation_id, operation["attempt_count"], local_cancellation,
                 )
+                if (operation["kind"] == "DISCOVER"
+                        and isinstance(params.get("search_profile_id"), str)
+                        and params.get("search_profile_id")):
+                    with store.engine.connect() as connection:
+                        search_pause = saved_search_pause_reason(connection, params)
+                    if search_pause:
+                        raise DiscoveryPaused(search_pause)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise OperationTimedOut("OPERATION_TIMEOUT")
@@ -947,6 +957,8 @@ def execute_operation(operation_id, *, registry_module=None,
                 "observed_count": result.observed_count,
                 "tail_matches": result.tail_matches,
             } if result is not None else None)
+        except DiscoveryPaused as failure:
+            state, error = "FAILED", failure.code
         except Exception as failure:
             retry_failure = failure
             state, error = "FAILED", failure.code if isinstance(
@@ -1040,12 +1052,18 @@ def execute_operation(operation_id, *, registry_module=None,
                 if collection_budget is not None:
                     collection_stop_reason = error
             if (operation["kind"] == "DISCOVER" and state in {"FAILED", "BLOCKED"}
-                    and error == "SOURCE_DISABLED" and not pause_rescheduled):
-                # Only a source paused mid-run requeues. The original failure is audited
-                # first so the evidence survives the resume.
-                paused_now = discovery_pause_reason(
-                    store, connection, operation["kind"], operation["entity_id"], operation["params"])
-                if paused_now == "SOURCE_PAUSED":
+                    and not pause_rescheduled):
+                paused_now = None
+                if error == "SOURCE_DISABLED":
+                    candidate_pause = discovery_pause_reason(
+                        store, connection, operation["kind"], operation["entity_id"], operation["params"])
+                    if candidate_pause == "SOURCE_PAUSED":
+                        paused_now = candidate_pause
+                elif error in {"DISCOVER_SEARCH_PROFILE_DISABLED", "SAVED_SEARCH_PAUSED"}:
+                    paused_now = saved_search_pause_reason(connection, operation["params"])
+                if paused_now is not None:
+                    # A source or saved search paused mid-run requeues. The original failure is audited
+                    # first so the evidence survives the resume.
                     store._audit(connection, operation_id, "DISCOVER_PAUSED_AFTER_FAILURE", {
                         "original_error": error, "pause_reason": paused_now,
                         "attempt_count": int(operation["attempt_count"]),
