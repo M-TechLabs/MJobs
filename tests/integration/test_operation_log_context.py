@@ -21,6 +21,7 @@ from workers.structured_logging import log_operation_finished
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class OperationLogContextTests(unittest.TestCase):
@@ -34,6 +35,7 @@ class OperationLogContextTests(unittest.TestCase):
         self.server = fixture_server()
         self.origin = self.server.__enter__()
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         # A route with exactly one posting has an unambiguous durable correlation.
         with self.store.engine.connect() as connection:
             rows = connection.execute(select(m.postings)).mappings().all()

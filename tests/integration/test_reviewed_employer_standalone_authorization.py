@@ -11,6 +11,7 @@ from tests.integration.test_reviewed_employer_identity_continuity import (
 )
 
 
+from tests.integration.verified_company_fixture import confirmed_company_name
 class ReviewedEmployerStandaloneAuthorizationTests(unittest.TestCase):
     def test_standalone_confirmed_authorization_skips_transaction_lock_helpers(self):
         case = ReviewedEmployerIdentityContinuityTests()
@@ -19,7 +20,7 @@ class ReviewedEmployerStandaloneAuthorizationTests(unittest.TestCase):
         request = case.collect()
         queued = approve_discovery_request(
             case.store, request['id'], 'https://employer.example/', request['revision'],
-            confirm_company_identity=True,
+            confirm_company_identity=True, confirmed_company_name=confirmed_company_name(case.store, request),
         )
         with case.store.engine.connect() as connection:
             operation = dict(connection.execute(select(m.operations).where(

@@ -31,6 +31,7 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 from workers.dispatch import enqueue_operation, dispatch_pending
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 TEST_PROFILE = {
@@ -131,6 +132,7 @@ class PrimaryProductArchitectureTests(unittest.TestCase):
         """Profile/Document Engine generates truthful resume & cover letter without hallucinated facts."""
         with fixture_server() as origin:
             discover(self.store, origin, "arch_profile_01")
+            verify_discovered_jobs(self.store)
             job_b = next(j for j in self.store.jobs() if j["requisition"] == "B")
 
             # Document preparation: tailored resume and cover letter
@@ -162,6 +164,7 @@ class PrimaryProductArchitectureTests(unittest.TestCase):
         """Application service selects authoritative route and survives store restart without data loss."""
         with fixture_server() as origin:
             discover(self.store, origin, "arch_profile_01")
+            verify_discovered_jobs(self.store)
             job_b = next(j for j in self.store.jobs() if j["requisition"] == "B")
             app_id = prepare(self.store, job_b["id"], "arch_profile_01", self.root)
 
@@ -230,6 +233,7 @@ class PrimaryProductArchitecturePostgreSQLTests(unittest.TestCase):
             # 1. Global & Company Sources -> Normalization -> Company Resolution -> Deduplication -> Scoring
             discover(self.store, origin, "arch_profile_01")
             discover(self.store, origin, "arch_profile_01")
+            verify_discovered_jobs(self.store)
 
             self.assertGreaterEqual(self.store.count("companies"), 1)
             self.assertEqual(self.store.count("company_job_sources"), 1)
@@ -286,6 +290,7 @@ class PrimaryProductArchitectureRedisRQTests(unittest.TestCase):
         """Background operations are durably tracked in store and dispatched to Redis."""
         with fixture_server() as origin:
             discover(self.store, origin, "arch_profile_01")
+            verify_discovered_jobs(self.store)
             job_b = next(j for j in self.store.jobs() if j["requisition"] == "B")
 
             # 1. Enqueue durable operation to database outbox

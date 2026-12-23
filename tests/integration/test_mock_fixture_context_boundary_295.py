@@ -20,6 +20,7 @@ from services.applications.mock_adapter import (
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class MockFixtureContextBoundary295Tests(unittest.TestCase):
@@ -36,6 +37,7 @@ class MockFixtureContextBoundary295Tests(unittest.TestCase):
         self.store.bind_workspace_mode("FIXTURE")
         self.store.save_profile(dict(PROFILE))
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs("fixture")
                    if row["requisition"] == "B")
         self.application_id = prepare(self.store, job["id"], "fixture", self.root)

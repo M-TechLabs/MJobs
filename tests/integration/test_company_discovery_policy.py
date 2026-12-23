@@ -27,6 +27,7 @@ from workers.dispatch import _pending_operations
 from workers.operations import claim
 
 
+from tests.integration.verified_company_fixture import confirmed_company_name
 class CompanyDiscoveryPolicyTests(unittest.TestCase):
     def test_profile_preferences_have_safe_defaults_and_validate_thresholds(self):
         defaults = JobPreferences().model_dump()["company_discovery"]
@@ -877,7 +878,7 @@ class CompanyDiscoveryPolicyTests(unittest.TestCase):
                                   "VERIFIED_EXISTING_DOMAIN", ["Synthetic reviewed evidence"])
         receipt = approve_discovery_request(
             self.store, request["id"], "https://employer.example/", request["revision"],
-            confirm_company_identity=verified,
+            confirm_company_identity=verified, confirmed_company_name=confirmed_company_name(self.store, request),
         )
         with self.store.engine.connect() as connection:
             request = dict(connection.execute(select(m.company_discovery_requests)).mappings().one())

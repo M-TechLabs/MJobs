@@ -19,6 +19,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 def _track_fixture_store_disposal(monkeypatch, fixture_function):
@@ -122,6 +123,7 @@ def native_application(tmp_path, request):
         with patch("fixtures.mock_server.create_mock_app", return_value=server_app), \
                 fixture_server(receipt_file=tmp_path / "receipts.json", scenario="native-" + request.param) as origin:
             discover(store, origin, "fixture")
+            verify_discovered_jobs(store)
             job = next(row for row in store.jobs("fixture") if row["requisition"] == "B")
             app_id = prepare(store, job["id"], "fixture", tmp_path)
             with TestClient(create_app(store, origin, tmp_path, operation_mode="FIXTURE")) as client:

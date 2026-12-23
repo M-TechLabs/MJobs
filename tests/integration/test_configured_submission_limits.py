@@ -34,6 +34,7 @@ KEYS = ("MJOBS_SUBMISSION_HOURLY_LIMIT", "MJOBS_SUBMISSION_DAILY_LIMIT",
         "MJOBS_SUBMISSION_COMPANY_LIMIT")
 SCORE_KEY = "MJOBS_SUBMISSION_MINIMUM_MATCH_SCORE"
 ROUTE_LIMIT_KEY = "MJOBS_SUBMISSION_MAX_APPLICATION_ROUTES_PER_CANONICAL_JOB"
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ConfiguredSubmissionLimitTests(unittest.TestCase):
@@ -54,6 +55,7 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
 
             with patch.object(pipeline, "SourceTransport", return_value=httpx.MockTransport(fixture_get)):
                 pipeline.discover(self.store, origin, profile_id)
+                verify_discovered_jobs(self.store)
 
     def setUp(self):
         score_environment = patch.dict(os.environ, {SCORE_KEY: "80", ROUTE_LIMIT_KEY: "2"})
@@ -596,7 +598,8 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
             "facts": [dict(row) for row in PROFILE["facts"]],
         }
         self.store.save_profile(other_profile)
-        self._discover_fixture(other_profile["id"])
+        # Postings are already bound to verified company feeds; re-discovery would
+        # rewrite their source, so the second profile reuses the same verified jobs.
         other_application_id = prepare(
             self.store, application["job_id"], other_profile["id"], self.root)
         self.store.transition(other_application_id, ["PREPARED"], "FILLING")
