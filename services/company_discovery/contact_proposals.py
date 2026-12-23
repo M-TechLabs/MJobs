@@ -235,6 +235,11 @@ def _proposal_name(row):
     return proposal.get("attributed_name")
 
 
+def _row_scope(row):
+    return {"profile_id": row["profile_id"], "company_id": row["company_id"],
+            "job_id": row["job_id"]}
+
+
 def _other_request_rows(connection, scope, request_id):
     """Stored proposals for the same profile, company and job from other requests."""
     return list(connection.execute(select(m.contact_proposals).where(
@@ -258,6 +263,7 @@ def _flag_other_request_conflicts(connection, rows, timestamp):
         connection.execute(m.contact_proposals.update().where(
             m.contact_proposals.c.profile_id == row["profile_id"],
             m.contact_proposals.c.id == row["id"],
+            m.contact_proposals.c.disposition == "AWAITING_USER_REVIEW",
         ).values(
             disposition="REVIEW_REQUIRED",
             proposal_json=json.dumps(proposal, sort_keys=True, ensure_ascii=False,
@@ -292,6 +298,8 @@ def create_contact_proposals(store, profile_id, value):
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+        connection.execute(select(m.profiles.c.id).where(
+            m.profiles.c.id == profile_id).with_for_update()).one()
         existing = list(connection.execute(select(m.contact_proposals).where(
             m.contact_proposals.c.profile_id == profile_id,
             m.contact_proposals.c.request_id == request_id,
@@ -387,6 +395,12 @@ def review_contact_proposal(store, profile_id, proposal_id, *, user_reviewed,
             return result
         if datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00")) <= datetime.now(timezone.utc):
             raise ValueError("CONTACT_PROPOSAL_EXPIRED")
+        own_name = _proposal_name(row)
+        if own_name is not None:
+            other_names = [_proposal_name(other) for other in _other_request_rows(
+                connection, _row_scope(row), row["request_id"])]
+            if len({own_name, *(n for n in other_names if n is not None)}) > 1:
+                raise ValueError("CONTACT_PROPOSAL_CONFLICTING_IDENTITIES")
         proposal = json.loads(row["proposal_json"])
         handoff = mark_contact_proposal_reviewed(
             proposal, user_reviewed=user_reviewed, reviewed_at=reviewed_at)
