@@ -57,13 +57,16 @@ def _source_reference(value):
     return raw
 
 
-def build_contact_proposals(*, profile_id, company_id, company_purpose, job_id, job_role, evidence):
+def build_contact_proposals(*, profile_id, company_id, company_purpose, job_id, job_role, evidence,
+                            other_request_names=()):
     """Return scoped proposals and an explicit later-CRM review handoff.
 
     ``evidence`` contains only caller-provided records with exact attribution,
     source reference, observation time, scope, name, and role excerpt. Missing
     source/time is retained as a review-required item without an eligible
     handoff. Scope mismatches and conflicting exact names cannot be handed off.
+    ``other_request_names`` carries exact names already proposed for the same
+    profile and job by other requests; a differing name there is a conflict too.
     """
     scope = {
         "profile_id": _text(profile_id, "CONTACT_SCOPE_PROFILE_REQUIRED", maximum=128),
@@ -114,7 +117,8 @@ def build_contact_proposals(*, profile_id, company_id, company_purpose, job_id, 
 
     names = {item["attributed_name"] for item in prepared
              if item["attributed_name"] is not None and not item["foreign_scope"]}
-    conflict = len(names) > 1
+    external = {name for name in other_request_names if name is not None}
+    conflict = len(names) > 1 or (bool(names) and len(names | external) > 1)
     proposals = []
     for item in prepared:
         reasons = []
@@ -223,6 +227,45 @@ def _proposal_dict(row):
     return proposal
 
 
+def _proposal_name(row):
+    """Return the exact attributed name of a stored proposal row, if any."""
+    proposal = json.loads(row["proposal_json"])
+    if "FOREIGN_SCOPE" in proposal.get("review_reasons", []):
+        return None
+    return proposal.get("attributed_name")
+
+
+def _other_request_rows(connection, scope, request_id):
+    """Stored proposals for the same profile, company and job from other requests."""
+    return list(connection.execute(select(m.contact_proposals).where(
+        m.contact_proposals.c.profile_id == scope["profile_id"],
+        m.contact_proposals.c.company_id == scope["company_id"],
+        m.contact_proposals.c.job_id == scope["job_id"],
+        m.contact_proposals.c.request_id != request_id,
+    ).order_by(m.contact_proposals.c.created_at, m.contact_proposals.c.id)).mappings())
+
+
+def _flag_other_request_conflicts(connection, rows, timestamp):
+    """Move still-awaiting proposals from other requests into review after a new conflict."""
+    for row in rows:
+        if row["disposition"] != "AWAITING_USER_REVIEW" or _proposal_name(row) is None:
+            continue
+        proposal = json.loads(row["proposal_json"])
+        if "CONFLICTING_IDENTITIES" not in proposal["review_reasons"]:
+            proposal["review_reasons"].append("CONFLICTING_IDENTITIES")
+        proposal["disposition"] = "REVIEW_REQUIRED"
+        proposal["crm_handoff"] = None
+        connection.execute(m.contact_proposals.update().where(
+            m.contact_proposals.c.profile_id == row["profile_id"],
+            m.contact_proposals.c.id == row["id"],
+        ).values(
+            disposition="REVIEW_REQUIRED",
+            proposal_json=json.dumps(proposal, sort_keys=True, ensure_ascii=False,
+                                     separators=(",", ":")),
+            updated_at=timestamp,
+        ))
+
+
 def create_contact_proposals(store, profile_id, value):
     """Persist evidence-bound proposals and return exact profile-scoped readback."""
     if not isinstance(value, dict):
@@ -263,6 +306,12 @@ def create_contact_proposals(store, profile_id, value):
                 raise ContactProposalConflict(
                     "Contact proposal request ID was reused for different evidence")
         else:
+            others = _other_request_rows(connection, scope, request_id)
+            other_names = [_proposal_name(row) for row in others]
+            built = build_contact_proposals(**scope, evidence=evidence,
+                                            other_request_names=other_names)
+            if any("CONFLICTING_IDENTITIES" in p["review_reasons"] for p in built["proposals"]):
+                _flag_other_request_conflicts(connection, others, timestamp)
             for index, proposal in enumerate(built["proposals"]):
                 proposal_id = identity("contact-proposal", profile_id, request_id, index)
                 connection.execute(m.contact_proposals.insert().values(
