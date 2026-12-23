@@ -470,6 +470,15 @@ def _snapshot_integrity(row):
     return _digest(snapshot) == row.get("source_snapshot_sha256")
 
 
+def _binding_aliases(connection, company_id):
+    """Verified aliases that may name a company in a summary (former names excluded)."""
+    return tuple(connection.execute(select(m.company_aliases.c.alias).where(
+        m.company_aliases.c.company_id == company_id,
+        m.company_aliases.c.verified.is_(True),
+        m.company_aliases.c.alias_type != "VERIFIED_NAME",
+    )).scalars())
+
+
 def _company_name_bound(connection, row):
     """True when the generated company_name is still the company's current name or a verified alias.
 
@@ -487,9 +496,11 @@ def _company_name_bound(connection, row):
         m.companies.c.id == row["company_id"])).scalar_one_or_none()
     if not isinstance(current, str) or not current.strip():
         return False
+    # Only the current name and explicit verified aliases count. A former name
+    # recorded as VERIFIED_NAME does not make a summary about it current again.
     allowed = {normalize_company_name(current)}
-    allowed.update(normalize_company_name(alias)
-                   for alias in _verified_aliases(connection, row["company_id"], current))
+    allowed.update(normalize_company_name(value)
+                   for value in _binding_aliases(connection, row["company_id"]))
     allowed.discard("")
     return normalize_company_name(generated) in allowed
 
@@ -617,6 +628,7 @@ def refresh_company_context(store, company_source_id, *, profile_id,
         verified_aliases = _verified_aliases(
             connection, source["company_id"], str(company or ""),
         )
+        name_aliases = _binding_aliases(connection, source["company_id"])
     facts, facts_sha256 = _profile_and_facts(
         store, profile_id, expected_profile_version,
     )
@@ -667,7 +679,7 @@ def refresh_company_context(store, company_source_id, *, profile_id,
         raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID") from None
     _, content, content_sha256 = _summary_result(
         raw_summary, snapshot, company_name=str(company or ""),
-        verified_aliases=verified_aliases,
+        verified_aliases=name_aliases,
     )
 
     revision_id = identity(

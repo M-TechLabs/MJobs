@@ -320,4 +320,34 @@ def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNV
                 "evidence": evidence,
             }
         upsert(connection, m.company_domains, data, replace=True)
+        if verified:
+            _record_verified_company_name(connection, company_id, now)
     return data
+
+
+def _record_verified_company_name(connection, company_id, timestamp):
+    """Remember the company name that the verified domain was established under.
+
+    Cover letters only name a company whose current name is still one of its
+    verified names, so a later rename blocks new letters until re-verified.
+    """
+    from services.normalization.jobs import normalize_company_name
+    name = connection.execute(select(m.companies.c.name).where(
+        m.companies.c.id == company_id)).scalar_one_or_none()
+    normalized = normalize_company_name(name)
+    if not normalized:
+        return
+    existing = connection.execute(select(m.company_aliases.c.verified).where(
+        m.company_aliases.c.company_id == company_id,
+        m.company_aliases.c.normalized_alias == normalized)).scalar_one_or_none()
+    if existing is True:
+        return
+    if existing is not None:
+        connection.execute(m.company_aliases.update().where(
+            m.company_aliases.c.company_id == company_id,
+            m.company_aliases.c.normalized_alias == normalized).values(verified=True))
+        return
+    connection.execute(m.company_aliases.insert().values(
+        id=identity("company-verified-name", company_id, normalized), company_id=company_id, alias=" ".join(str(name).split())[:200],
+        normalized_alias=normalized, alias_type="VERIFIED_NAME", confidence=1.0,
+        verified=True, source="VERIFIED_COMPANY_DOMAIN", evidence=[], created_at=timestamp))

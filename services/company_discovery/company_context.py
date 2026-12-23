@@ -259,7 +259,23 @@ def company_identity_verified(connection, job_id, company_id):
         m.company_sources.c.company_id == company_id)).scalar_one_or_none()
     if source is None:
         return False
-    return _verified_source_identity(connection, source_id, company_id) is not None
+    if _verified_source_identity(connection, source_id, company_id) is None:
+        return False
+    return company_name_verified(connection, company_id)
+
+
+def company_name_verified(connection, company_id):
+    """True when the company's current name is one of its verified names or aliases."""
+    from services.normalization.jobs import normalize_company_name
+    current = connection.execute(select(m.companies.c.name).where(
+        m.companies.c.id == company_id)).scalar_one_or_none()
+    normalized = normalize_company_name(current)
+    if not normalized:
+        return False
+    verified = set(connection.execute(select(m.company_aliases.c.normalized_alias).where(
+        m.company_aliases.c.company_id == company_id,
+        m.company_aliases.c.verified.is_(True))).scalars())
+    return normalized in verified
 
 
 def approved_company_context_for_job(store_or_connection, job_id, company_id,

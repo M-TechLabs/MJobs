@@ -147,13 +147,24 @@ class CompanyContextDocumentTests(unittest.TestCase):
                                    .values(name="Globex Holdings"))
             self.assertIsNone(approved_generated_company_context(store, source["id"], "fixture"))
 
+            # The renamed company is no longer a verified name: preparation still
+            # produces the resume, but no letter is generated or approved for it.
             application_id = prepare(store, "job-generated-context", "fixture", root)
-            current = [row for row in application_documents(store, application_id, root)
-                       if row["kind"] == "cover-letter"]
-            latest = max(current, key=lambda row: row["version"])
-            self.assertNotIn("AI-GENERATED", latest["preview_text"])
-            self.assertNotIn("Acme builds regional infrastructure", latest["preview_text"])
-            self.assertNotIn("Company context", latest["preview_text"])
+            documents = application_documents(store, application_id, root)
+            latest = max(row["version"] for row in documents)
+            current_kinds = {row["kind"] for row in documents if row["version"] == latest}
+            self.assertEqual(current_kinds, {"resume"})
+            self.assertFalse(any("Globex Holdings" in (row.get("preview_text") or "") for row in documents
+                                 if row["kind"] == "cover-letter"))
+            # Preview and approval use the same identity proof; it is now false.
+            from services.company_discovery.company_context import company_identity_verified
+            from services.documents.cover_letter import require_verified_company
+            from services.documents.errors import PreparationError
+            with store.engine.connect() as connection:
+                self.assertFalse(company_identity_verified(connection, "job-generated-context", "acme"))
+            with self.assertRaises(PreparationError) as blocked:
+                require_verified_company(False)
+            self.assertEqual(blocked.exception.code, "COVER_LETTER_COMPANY_UNVERIFIED")
             # A new refresh that still names the old company is refused before any write.
             with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
                 refresh_company_context(
