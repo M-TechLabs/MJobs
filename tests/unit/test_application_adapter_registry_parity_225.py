@@ -38,7 +38,7 @@ DOM_ONLY_FORM_PROVIDERS = frozenset({"smartrecruiters", "teamtailor", "workable"
 ROUTE_ONLY_PROVIDERS = frozenset({"bamboohr"})
 # generic_html is metadata-only for static HTML since PR #1544 (issue #123, MJ-REQ-122.A10).
 GENERIC_METADATA_PROVIDERS = frozenset({"generic_html"})
-MOCK_UPLOAD_PROVIDERS = frozenset({"ashby", "greenhouse", "lever"})
+MOCK_UPLOAD_PROVIDERS = frozenset({"ashby", "greenhouse", "lever", "recruitee"})
 DOM_VALIDATE_PROVIDERS = frozenset({"ashby", "greenhouse", "lever", "recruitee", "workday"})
 
 

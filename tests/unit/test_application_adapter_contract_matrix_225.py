@@ -54,8 +54,10 @@ from workers.operations import OperationCancelled, OperationTimedOut
 
 FIXTURE_PROVIDERS = frozenset({"ashby", "greenhouse", "lever"})
 VALIDATION_PROVIDERS = frozenset({"ashby", "greenhouse", "lever", "recruitee"})
+# Providers that advertise owned-fixture upload. Recruitee is reachable only at the
+# adapter boundary; the native owned-ATS fixture allowlist remains FIXTURE_PROVIDERS.
+UPLOAD_PROVIDERS = FIXTURE_PROVIDERS | {"recruitee"}
 UPLOAD_REJECTIONS = {
-    "recruitee": "RECRUITEE_DOCUMENT_UPLOAD_UNSUPPORTED",
     "workday": "WORKDAY_FIXTURE_UPLOAD_UNAVAILABLE",
 }
 REVIEW_REASONS = frozenset({
@@ -396,7 +398,7 @@ def test_remaining_provider_fixture_journey_stays_review_only(provider):
     assert callable(review) and review(report), (provider, report)
     declared = capabilities(provider)
     assert declared is not None
-    assert declared.get("mock_fixture_upload", False) is False, provider
+    assert declared.get("mock_fixture_upload", False) is (provider in UPLOAD_PROVIDERS), provider
     assert declared.get("document_upload", False) is False, provider
     assert declared.get("live_form_interaction", False) is False, provider
     assert declared.get("submission", False) is False, provider
@@ -415,6 +417,8 @@ def test_remaining_provider_fixture_journey_stays_review_only(provider):
             upload(poison, poison, poison,
                    check=lambda: (checked.append("check") or True))
         assert checked == ["check"], provider
+    elif provider in UPLOAD_PROVIDERS:
+        assert callable(upload), provider
     else:
         assert upload is None, provider
 
@@ -449,7 +453,7 @@ def test_seven_stage_contract_matrix_accounts_for_every_registered_adapter():
         "ats_detection": registered - {"generic_html"},
         "navigation": registered,
         "field_fill": FIXTURE_PROVIDERS | {"recruitee"},
-        "upload": set(FIXTURE_PROVIDERS),
+        "upload": set(UPLOAD_PROVIDERS),
         "question_handling": registered,
         "validation": set(VALIDATION_PROVIDERS),
         "confirmation": FIXTURE_PROVIDERS | {"recruitee"},
@@ -756,7 +760,7 @@ def test_fixture_upload_and_owned_provider_allowlist_cover_every_registered_adap
     assert registered == set(CANONICAL_ROUTES)
     assert FIXTURE_PROVIDERS <= registered
     assert set(UPLOAD_REJECTIONS) <= registered
-    without_upload_surface = registered - FIXTURE_PROVIDERS - set(UPLOAD_REJECTIONS)
+    without_upload_surface = registered - UPLOAD_PROVIDERS - set(UPLOAD_REJECTIONS)
     assert len(without_upload_surface) == 7
     poison = _ForbiddenFixtureInput()
 
@@ -765,10 +769,10 @@ def test_fixture_upload_and_owned_provider_allowlist_cover_every_registered_adap
         declared = capabilities(provider)
         assert adapter is not None and declared is not None
         assert declared.get("mock_fixture_upload", False) is (
-            provider in FIXTURE_PROVIDERS
+            provider in UPLOAD_PROVIDERS
         ), provider
         upload = getattr(adapter, "upload_mock_fixture_documents", None)
-        if provider in FIXTURE_PROVIDERS or provider in UPLOAD_REJECTIONS:
+        if provider in UPLOAD_PROVIDERS or provider in UPLOAD_REJECTIONS:
             assert callable(upload), provider
         else:
             assert upload is None, provider

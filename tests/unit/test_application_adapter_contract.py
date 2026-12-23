@@ -173,7 +173,6 @@ def test_fixture_upload_cancellation_precedes_page_or_document_inspection(provid
 @pytest.mark.parametrize(
     "provider, error",
     (
-        ("recruitee", "RECRUITEE_DOCUMENT_UPLOAD_UNSUPPORTED"),
         ("workday", "WORKDAY_FIXTURE_UPLOAD_UNAVAILABLE"),
     ),
 )

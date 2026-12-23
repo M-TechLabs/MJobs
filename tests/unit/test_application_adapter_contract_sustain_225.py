@@ -26,7 +26,7 @@ ROUTES = {
     "workday": "https://example.wd5.myworkdayjobs.com/en-US/Careers/job/Engineer_R123",
 }
 EXPECTED_PROVIDERS = frozenset(ROUTES)
-MOCK_UPLOAD_PROVIDERS = frozenset({"ashby", "greenhouse", "lever"})
+MOCK_UPLOAD_PROVIDERS = frozenset({"ashby", "greenhouse", "lever", "recruitee"})
 FIELDS_HTML = """
 <form>
   <label for="full-name">Full name</label>

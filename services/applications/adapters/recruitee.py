@@ -52,7 +52,7 @@ class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
             "human_review_for_uncertainty": True,
             "mock_fixture_field_fill": True,
             "mock_fixture_confirmation": True,
-            "mock_fixture_upload": False,
+            "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,
             "submission": False,
@@ -217,13 +217,23 @@ class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
         }
 
     def upload_mock_fixture_documents(self, page, analysis, snapshots, *, check=None):
-        """Preserve cancellation before rejecting unsupported fixture upload.
+        """Select verified synthetic documents only on the owned Recruitee fixture.
 
-        The rejection must not inspect browser, form, or document inputs.
+        Cancellation is checked before any page, analysis or document input is
+        read. Delegates to the shared verified-file selector, which rejects
+        uncertain forms, unsupported file controls and changed DOMs, and whose
+        error codes are re-labelled for Recruitee. Never uploads to a public page.
         """
         if check is not None:
             check()
-        raise ValueError("RECRUITEE_DOCUMENT_UPLOAD_UNSUPPORTED")
+        self._require_owned_fixture_page(page)
+        try:
+            return super().upload_mock_fixture_documents(page, analysis, snapshots, check=check)
+        except ValueError as error:
+            message = str(error)
+            if message.startswith("GREENHOUSE_"):
+                raise ValueError("RECRUITEE_" + message[len("GREENHOUSE_"):]) from None
+            raise
 
     @staticmethod
     def requires_human_review(analysis) -> bool:
