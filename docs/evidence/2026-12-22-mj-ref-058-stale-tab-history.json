@@ -130,5 +130,71 @@
       "After evaluating, a stale tab's answer box can still show its older text while the feedback reflects the stored answer."
     ],
     "recorded_at_utc": "2026-12-23T01:19:00Z"
+  },
+  "live_sync_follow_up": {
+    "source_commit": "ad1ea8d1715f63dccb2709200a23d980ba247996",
+    "scope": "Stale tabs now refresh from browser storage events, keep answer boxes controlled from stored truth while preserving local unsaved drafts, stop their microphone when another tab stops or deletes the session, and refuse or compensate durable audio writes for a session closed elsewhere. Legacy response and stop timestamps outside the session window are clamped and persisted on read instead of discarding the whole collection.",
+    "closes_limitations": [
+      "Tabs do not refresh live. A microphone already open in one tab stays open after another tab stops or deletes the session, until that tab is used.",
+      "When two tabs edit the same question, the last write wins and the other tab's answer box keeps showing its older text.",
+      "A durable recording finished in a tab after another tab merely stopped the session is still saved to that session.",
+      "The chronology check in 709c5692b rejects a whole stored collection if an earlier build saved a timestamp before the session start. New writes are clamped; existing data is not repaired.",
+      "After evaluating, a stale tab's answer box can still show its older text while the feedback reflects the stored answer."
+    ],
+    "source_sha256_of_committed_blobs": {
+      "apps/web/src/interview-preparation.tsx": "1e1fb566f1400eb81e82ab3785837de252a8172286396bb05919d1f553996891",
+      "apps/web/src/mock-interview-history.ts": "c112b38c2d79837414c8f10add3388c5fecffe5a2bbe054f60c677120f70abd8",
+      "apps/web/src/mock-interview-history.test.ts": "ff4f6c4c4d706a34ba1e3b6c1a33d00c5d6c89528564db52c8c7fe9ac67fdc5c",
+      "apps/web/src/mock-interview-session.test.tsx": "fb762df326da5cb84e70e0a65ad1ba8de45c0b526e00df893d5786d42f45b52b"
+    },
+    "defect_reproduction": "The new two-tab storage-event, closed-session durable audio, controlled answer-box and legacy-chronology tests were added with these fixes and were not replayed against the pre-fix parent source.",
+    "results": [
+      {
+        "command": "vitest run mock-interview mock-interview-history interview-feedback interview-preparation --coverage.enabled=false",
+        "result": "PASS, 9 files, 144 tests"
+      },
+      {
+        "command": "vitest run --coverage.enabled=false",
+        "result": "PASS, 254 files, 2712 tests"
+      },
+      {
+        "command": "tsc --noEmit",
+        "result": "PASS"
+      },
+      {
+        "command": "eslint on the four changed files",
+        "result": "PASS"
+      },
+      {
+        "command": "node scripts/lint.mjs",
+        "result": "PASS, 479 files"
+      },
+      {
+        "command": "vite build",
+        "result": "PASS"
+      },
+      {
+        "command": "python -m unittest tests.browser.test_mock_interview_session_connected_469",
+        "result": "PASS, 1 test on a local SQLite fixture with synthetic media and loopback-only requests"
+      },
+      {
+        "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; git diff --check",
+        "result": "PASS, PASS, CURRENT, PASS (0 errors), clean"
+      }
+    ],
+    "not_run": [
+      "Real two-tab Chromium browser run; the two-tab proof exercises two mounted components over one jsdom localStorage and dispatched storage events",
+      "Python unit, integration and PostgreSQL suites",
+      "Hosted CI",
+      "Independent non-author review"
+    ],
+    "limitations": [
+      "Cross-tab updates rely on browser storage events and there is no distributed lock across tabs; two genuinely simultaneous read-change-write localStorage mutations can still drop one edit.",
+      "Saved-audio state from the private audio store refreshes on session storage events or reopen; a saved-audio change alone does not emit a session storage event.",
+      "Legacy chronology repair clamps out-of-range timestamps on read, so repaired response times are approximate; unparseable dates still reject the stored collection.",
+      "Live storage-event refresh applies to window.localStorage; an injected custom sessionStorage is read per action as before.",
+      "Browser text history remains unencrypted local storage visible in the browser profile; optional audio is browser-local until exported, and no real microphone, external service or deployment was exercised."
+    ],
+    "recorded_at_utc": "2026-12-23T16:03:29Z"
   }
 }
