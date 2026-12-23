@@ -40,6 +40,11 @@ _CONFIG_KEYS = frozenset({
     "schema_version", "kind", "adapter_sha256", "binding_sha256",
     "teardown_margin_seconds", "poll_seconds", "credential_boundary_review_sha256",
 })
+WINDOW_APPROVAL = "b1-pilot-window-approval"
+_WINDOW_APPROVAL_KEYS = frozenset({
+    "schema_version", "kind", "owner", "head_sha", "run_id", "issued_at",
+    "expires_at", "documents_sha256", "source_sha256",
+})
 ADMISSION_PATH = "/opt/mjobs/b1/admission/admission.json"
 ADMISSION_KIND = "b1-pilot-job-admission"
 RESULT_PATH = "/opt/mjobs/b1/admission/result.json"
@@ -52,7 +57,7 @@ MAX_OUTCOME_BYTES = 16 * 1024**2
 ENTRYPOINT = ["/usr/local/bin/python", "-I", "/opt/mjobs/b1/runtime.py"]
 STOPPED_GRACE_SECONDS = 60
 _SOURCES = ("activation_receipts.py", "pilot_gates.py", "pilot_job_receipt.py",
-            "pilot_supervisor.py")
+            "pilot_supervisor.py", "pilot_adapters.py", "pilot_entrypoint.py")
 # (command, NanoCpus, memory bytes) per role.
 ROLES = {"listener": ("listen", 500_000_000, 1024**3),
          "executor": ("qualify", 1_900_000_000, 4 * 1024**3)}
@@ -250,6 +255,57 @@ def _verify_config(documents: Documents) -> tuple[dict, dict]:
     core._refuse(not gates._final(config["credential_boundary_review_sha256"], 64),
                  "credential boundary review required")
     return config, binding
+
+
+def documents_sha256(documents: Documents) -> str:
+    """Bind the local window approval to every input and independent receipt digest."""
+    digest = hashlib.sha256()
+    for name in ("binding", "ownership", "release", "config", "input_receipt"):
+        raw = getattr(documents, name)
+        core._refuse(not isinstance(raw, bytes), "pilot documents malformed")
+        digest.update(name.encode("ascii") + b"\0" + hashlib.sha256(raw).digest())
+    for name in ("binding_approval", "ownership_approval", "release_approval",
+                 "config_approval"):
+        approval = getattr(documents, name)
+        core._refuse(not isinstance(approval, core.Approval)
+                     or not isinstance(approval.kind, str)
+                     or not core._hex(approval.receipt_sha256, 64),
+                     "pilot documents malformed")
+        digest.update(name.encode("ascii") + b"\0" + approval.kind.encode("utf-8") + b"\0"
+                      + approval.receipt_sha256.encode("ascii"))
+    try:
+        result = json.dumps(documents.input_result, sort_keys=True, separators=(",", ":"),
+                            ensure_ascii=True, allow_nan=False).encode("ascii")
+    except (TypeError, ValueError, RecursionError):
+        raise ReceiptRefused("pilot documents malformed") from None
+    digest.update(b"input_result\0" + hashlib.sha256(result).digest())
+    return digest.hexdigest()
+
+
+def verify_window_approval(raw: bytes, approval: core.Approval, documents: Documents, *,
+                           current_head: str, run_id: int, now: float) -> dict:
+    """Verify a separately loaded owner approval before any host/provider adapter exists.
+
+    The Approval must come from the external owner-controlled approval store. This
+    verifier only checks that the supplied approval matches the exact receipt.
+    """
+    receipt = core.load_receipt(raw)
+    core._approved(receipt, approval, WINDOW_APPROVAL, _WINDOW_APPROVAL_KEYS)
+    core._refuse(not gates._final(current_head, 40) or receipt["head_sha"] != current_head,
+                 "window approval exact-head mismatch")
+    core._refuse(not isinstance(receipt["owner"], str)
+                 or not core._match(receipt["owner"], r"[A-Za-z0-9][A-Za-z0-9._@-]{2,63}"),
+                 "window approval owner required")
+    core._refuse(type(receipt["run_id"]) is not int or receipt["run_id"] != run_id
+                 or type(run_id) is not int or run_id <= 0, "window approval run mismatch")
+    issued, expires = core._timestamp(receipt["issued_at"]), core._timestamp(receipt["expires_at"])
+    core._refuse(type(now) not in (int, float) or not issued <= now < expires
+                 or expires - issued > core.MAX_RELEASE_SECONDS,
+                 "window approval expired or outside its bounded interval")
+    core._refuse(receipt["documents_sha256"] != documents_sha256(documents)
+                 or receipt["source_sha256"] != adapter_sha256(),
+                 "window approval binding mismatch")
+    return receipt
 
 
 def _verify_shared(docker: Docker, ownership: dict) -> None:

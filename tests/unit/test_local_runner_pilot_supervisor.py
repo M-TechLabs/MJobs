@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +14,7 @@ from tools.local_runner import activation_receipts as core
 from tools.local_runner import pilot_gates as gates
 from tools.local_runner import pilot_job_receipt as job_receipt
 from tools.local_runner import pilot_supervisor as supervisor
+from tools.local_runner import pilot_entrypoint as entrypoint
 
 fake = fixtures.fake
 Refused = core.ReceiptRefused
@@ -383,13 +385,27 @@ class Harness:
         self.consumed = tmp_path
         self.world = World(values)
         self.journal = FakeJournal()
+        self.window_approval_receipt = {
+            "schema_version": 1, "kind": supervisor.WINDOW_APPROVAL,
+            "owner": "Dylan", "head_sha": fixtures.MAIN, "run_id": 10,
+            "issued_at": "2030-01-01T00:00:00Z", "expires_at": "2030-01-01T00:30:00Z",
+            "documents_sha256": supervisor.documents_sha256(self.documents),
+            "source_sha256": supervisor.adapter_sha256(),
+        }
+        self.window_approval = fixtures.approve(self.window_approval_receipt)
+        self.factory_calls = []
 
     def run(self):
-        return supervisor.run_window(
-            self.documents, run_id=10, docker=FakeDocker(self.world),
-            writer=FakeWriter(self.world),
-            github=FakeGitHub(self.world), journal=self.journal, clock=self.world.clock,
-            consumed_directory=self.consumed)
+        def factory(_auth_config, _journal_path):
+            self.factory_calls.append(True)
+            return (FakeDocker(self.world), FakeWriter(self.world), FakeGitHub(self.world),
+                    self.journal, self.world.clock)
+        return entrypoint.run_approved_window(
+            documents=self.documents, approval_receipt=json.dumps(
+                self.window_approval_receipt).encode(), owner_approval=self.window_approval,
+            run_id=10, consumed_directory=self.consumed, auth_config=Path("unused"),
+            journal_path=Path("unused-journal"), adapter_factory=factory,
+            head_provider=lambda: fixtures.MAIN, clock=self.world.clock)
 
 
 @pytest.fixture
@@ -434,6 +450,7 @@ def test_full_sequence_completes_without_claiming_proof(harness):
     world = harness.world
     assert result["status"] == "COMPLETED_UNPROVEN", result["problems"]
     assert result["live_proof"] == "NOT_ESTABLISHED"
+    assert harness.factory_calls == [True]
     assert result["cleanup"]["removed"][0]["executor_container_id"] == eid(0)
     assert sorted(world.removed) == sorted([lid(0), lid(1), eid(0), eid(1)])
     assert not world.containers and not world.runners and not harness.journal.open
@@ -443,6 +460,60 @@ def test_full_sequence_completes_without_claiming_proof(harness):
     assert JIT not in json.dumps(result) + json.dumps(harness.journal.events)
     names = [event["event"] for event in harness.journal.events]
     assert names.index("create-intent") < names.index("created")
+
+
+@pytest.mark.parametrize("changes", [
+    {"kind": "other"}, {"schema_version": True}, {"owner": ""},
+    {"head_sha": fixtures.APP}, {"run_id": 11},
+    {"issued_at": "2030-01-01T00:06:00Z"},
+    {"issued_at": "not-a-time"}, {"expires_at": "2030-01-01T00:05:00Z"},
+    {"expires_at": "2029-12-31T23:59:59Z"},
+    {"expires_at": "2030-01-01T00:31:00Z"},
+    {"documents_sha256": "0" * 64}, {"source_sha256": "0" * 64},
+])
+def test_invalid_window_approval_refuses_before_adapter_construction(harness, changes):
+    receipt = {**harness.window_approval_receipt, **changes}
+    approval = fixtures.approve(receipt)
+    with pytest.raises(Refused):
+        entrypoint.run_approved_window(
+            documents=harness.documents, approval_receipt=json.dumps(receipt).encode(),
+            owner_approval=approval, run_id=10, consumed_directory=harness.consumed,
+            auth_config=Path("must-not-open"), journal_path=Path("must-not-open"),
+            adapter_factory=lambda *_: pytest.fail("adapter construction crossed approval gate"),
+            head_provider=lambda: fixtures.MAIN, clock=harness.world.clock)
+    assert not harness.world.calls and not harness.factory_calls
+
+
+@pytest.mark.parametrize("mutation", ["missing-field", "extra-field"])
+def test_window_approval_schema_refuses_before_adapter_construction(harness, mutation):
+    receipt = dict(harness.window_approval_receipt)
+    if mutation == "missing-field":
+        del receipt["owner"]
+    else:
+        receipt["extra"] = "refuse"
+    with pytest.raises(Refused):
+        entrypoint.run_approved_window(
+            documents=harness.documents, approval_receipt=json.dumps(receipt).encode(),
+            owner_approval=fixtures.approve(receipt), run_id=10,
+            consumed_directory=harness.consumed, auth_config=Path("unused"),
+            journal_path=Path("unused"),
+            adapter_factory=lambda *_: pytest.fail("adapter construction crossed gate"),
+            head_provider=lambda: fixtures.MAIN, clock=harness.world.clock)
+    assert not harness.world.calls and not harness.factory_calls
+
+
+def test_missing_or_unapproved_window_receipt_refuses_before_adapter_construction(harness):
+    for raw, approval in ((b"", harness.window_approval),
+                          (json.dumps(harness.window_approval_receipt).encode(),
+                           core.Approval(supervisor.WINDOW_APPROVAL, "0" * 64))):
+        with pytest.raises(Refused):
+            entrypoint.run_approved_window(
+                documents=harness.documents, approval_receipt=raw, owner_approval=approval,
+                run_id=10, consumed_directory=harness.consumed, auth_config=Path("unused"),
+                journal_path=Path("unused"),
+                adapter_factory=lambda *_: pytest.fail("adapter construction crossed gate"),
+                head_provider=lambda: fixtures.MAIN, clock=harness.world.clock)
+    assert not harness.world.calls and not harness.factory_calls
 
 
 def test_each_slot_gets_its_own_records_request_and_order(harness):
@@ -481,6 +552,7 @@ def test_failed_tests_complete_as_failure_not_pass(harness):
     assert result["status"] == "COMPLETED_UNPROVEN", result["problems"]
     assert [job["result"]["status"] for job in result["jobs"]] == ["FAIL_TESTS"] * 2
     assert [job["conclusion"] for job in result["jobs"]] == ["failure"] * 2
+    assert sorted(harness.world.removed) == sorted([lid(0), lid(1), eid(0), eid(1)])
 
 
 def test_second_window_cannot_replay_the_release(harness):
@@ -751,6 +823,7 @@ def test_executor_that_never_finishes_is_removed_before_the_stop(harness):
     assert "work deadline reached" in result["problems"]
     assert harness.world.clock.now() == STOP - 300
     assert len(harness.world.removed_running) == 4
+    assert sorted(harness.world.removed) == sorted([lid(0), lid(1), eid(0), eid(1)])
     assert_quarantined_and_removed(harness, result)
 
 
