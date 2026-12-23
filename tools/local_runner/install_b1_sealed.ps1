@@ -69,6 +69,49 @@ function Set-AdminAcl([string]$Path, [bool]$Directory) {
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
 
+function Ensure-AdminDirectory([string]$Path) {
+    $resolved = Assert-PlainPath $Path
+    if (-not (Test-Path -LiteralPath $resolved)) {
+        New-Item -ItemType Directory -Path $resolved | Out-Null
+        Set-AdminAcl $resolved $true
+        return
+    }
+    $item = Get-Item -LiteralPath $resolved -Force
+    if (-not $item.PSIsContainer) { throw "Protected directory path is not a directory: $resolved" }
+    $acl = Get-Acl -LiteralPath $resolved
+    $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+    if ($owner -notin @($AdminSid.Value, $SystemSid.Value) -or -not $acl.AreAccessRulesProtected) {
+        throw "Existing protected directory owner or inheritance refused: $resolved"
+    }
+    $writeMask = [uint32]0x000D0156 -bor [uint32]0x40000000 -bor [uint32]0x10000000
+    foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
+        $rights = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$rule.FileSystemRights), 0)
+        if (($rights -band $writeMask) -ne 0 -and $rule.IdentityReference.Value -notin @($AdminSid.Value, $SystemSid.Value)) {
+            throw "Existing protected directory grants an untrusted write: $resolved"
+        }
+    }
+}
+
+function Read-InputSnapshot([string]$Path, [int]$Limit) {
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+                              [IO.FileShare]::Read)
+    try {
+        if ($stream.Length -le 0 -or $stream.Length -gt $Limit) { throw 'Input file size refused.' }
+        $bytes = New-Object byte[] $stream.Length
+        $offset = 0
+        while ($offset -lt $bytes.Length) {
+            $read = $stream.Read($bytes, $offset, $bytes.Length - $offset)
+            if ($read -le 0) { throw 'Input file changed while being read.' }
+            $offset += $read
+        }
+        if ($stream.ReadByte() -ne -1) { throw 'Input file changed while being read.' }
+        return ,$bytes
+    } finally {
+        $stream.Dispose()
+    }
+}
+
 function Start-GitArchive([string]$Repo, [string]$Commit, [string]$Output) {
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = $Git
@@ -114,11 +157,9 @@ function Get-ExactHead([string]$Repo) {
 
 Assert-Administrator
 if ($SourceCommit -notmatch '^[0-9a-f]{40}$') { throw 'Installer source commit pin is not finalized.' }
-$null = Assert-PlainPath $OrgRoot
-$null = Assert-PlainPath $MJobsRoot
-New-Item -ItemType Directory -Path $OrgRoot, $MJobsRoot -Force | Out-Null
-Set-AdminAcl $OrgRoot $true
-Set-AdminAcl $MJobsRoot $true
+Ensure-AdminDirectory $OrgRoot
+Ensure-AdminDirectory $MJobsRoot
+Ensure-AdminDirectory $Parent
 $repo = Assert-PlainPath $RepositoryRoot
 $bundle = Assert-PlainPath $RuntimeBundle
 foreach ($path in @($Git, $Docker, $Gh)) {
@@ -137,12 +178,19 @@ if (Test-Path -LiteralPath $Install) { throw 'Sealed install already exists; ref
 if (-not (Test-Path -LiteralPath (Join-Path $bundle 'bundle-manifest.json') -PathType Leaf)) {
     throw 'Runtime bundle manifest is missing.'
 }
-$manifestPath = Join-Path $bundle 'bundle-manifest.json'
-if ((Get-Item -LiteralPath $manifestPath).Length -gt 1048576) { throw 'Runtime manifest too large.' }
-if ((Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $ExpectedRuntimeManifestSha256) {
+$manifestPath = Assert-PlainPath (Join-Path $bundle 'bundle-manifest.json')
+$manifestBytes = Read-InputSnapshot $manifestPath 1048576
+$hashProvider = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $manifestSha256 = [BitConverter]::ToString($hashProvider.ComputeHash($manifestBytes)).Replace('-', '').ToLowerInvariant()
+} finally {
+    $hashProvider.Dispose()
+}
+if ($manifestSha256 -ne $ExpectedRuntimeManifestSha256) {
     throw 'Runtime bundle manifest hash does not match the owner supplied trusted pin.'
 }
-$manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+$manifestText = [System.Text.UTF8Encoding]::new($false, $true).GetString($manifestBytes)
+$manifest = ConvertFrom-Json -InputObject $manifestText
 if ($manifest.schema_version -ne 1 -or -not ($manifest.files -is [array]) -or $manifest.files.Count -lt 1) {
     throw 'Runtime manifest schema refused.'
 }
@@ -175,9 +223,6 @@ try {
         $seen[$relative] = $true
         $source = Assert-PlainPath (Join-Path $bundle $relative)
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw 'Runtime file missing.' }
-        if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.sha256) {
-            throw "Runtime file hash mismatch: $relative"
-        }
         $destination = Join-Path $python $relative
         $destinationParent = Split-Path -Parent $destination
         New-Item -ItemType Directory -Force -Path $destinationParent | Out-Null
@@ -203,11 +248,15 @@ try {
             throw "Required pinned runtime/package file missing: $required"
         }
     }
-
-    foreach ($directory in @($OrgRoot, $MJobsRoot, $Parent)) {
-        New-Item -ItemType Directory -Path $directory -Force | Out-Null
-        Set-AdminAcl $directory $true
+    foreach ($item in Get-ChildItem -LiteralPath $stage -Recurse -Force) {
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'Reparse point in staged install refused.'
+        }
     }
+
+    Ensure-AdminDirectory $OrgRoot
+    Ensure-AdminDirectory $MJobsRoot
+    Ensure-AdminDirectory $Parent
     New-Item -ItemType Directory -Path $Install | Out-Null
     Set-AdminAcl $Install $true
     Get-ChildItem -LiteralPath $stage -Force | Move-Item -Destination $Install

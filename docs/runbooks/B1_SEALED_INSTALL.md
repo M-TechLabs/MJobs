@@ -47,7 +47,9 @@ Before running it, the owner must obtain a runtime bundle whose manifest digest
 is independently pinned from the runtime/package source. The manifest lists
 every relative file path and its SHA-256; the bundle must include `python.exe`,
 `python._pth`, Python DLLs/stdlib, and `psutil` (used for host capacity). The
-installer verifies the manifest digest and every file, archives one embedded
+installer hashes and parses one locked open manifest snapshot, copies each
+runtime file into an admin-only staging directory, and verifies the copied
+bytes there before installation. It archives one embedded
 source commit with the absolute Git executable, requires valid Authenticode on
 the absolute Git, Docker CLI, and `gh` executables, then records their hashes in
 the admin-only install. It refuses replacement of an existing sealed install.
@@ -64,7 +66,13 @@ The OS-owned `C:\Program Files` ancestor remains writable by Windows
 TrustedInstaller for servicing; the loader allows that principal only on this
 fixed parent. The newly created `M-TechLabs\MJobs\B1Pilot\sealed` tree itself
 permits writes only to Administrators and SYSTEM. Windows servicing and an
-administrator who can take ownership remain outside this boundary.
+administrator who can take ownership remain outside this boundary. Git,
+Docker, and `gh` are hash-checked from protected manifest values, then launched
+by their fixed Program Files paths; an administrator or vendor updater could
+replace a binary between signature verification and hash capture at install,
+or between runtime hash check and `CreateProcess`. This agent-writable user
+boundary excludes such administrators/updaters, so their replacement race is
+an explicit residual.
 
 ## Owner files and launch
 

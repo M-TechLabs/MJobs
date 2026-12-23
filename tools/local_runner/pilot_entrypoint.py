@@ -22,6 +22,18 @@ from tools.local_runner import activation_receipts as core
 from tools.local_runner.activation_receipts import ReceiptRefused
 
 
+def _read_bounded(fd: int, limit: int) -> bytes:
+    """Read one opened regular file through EOF, failing if it exceeds limit."""
+    result = bytearray()
+    while True:
+        chunk = os.read(fd, min(65536, limit + 1 - len(result)))
+        if not chunk:
+            return bytes(result)
+        result.extend(chunk)
+        if len(result) > limit:
+            raise ReceiptRefused("protected file size refused")
+
+
 def _current_head() -> str:
     """Read the immutable source pin from the protected sealed install record."""
     loader = WindowsAdminApprovalLoader()
@@ -30,7 +42,7 @@ def _current_head() -> str:
     loader._checked(path, directory=False)
     fd = adapters._secure_open(path, os.O_RDONLY)
     try:
-        raw = os.read(fd, 8193)
+        raw = _read_bounded(fd, 8192)
     finally:
         os.close(fd)
     record = core.load_receipt(raw)
@@ -54,7 +66,7 @@ def _verified_tools() -> tuple[dict[str, str], dict[str, str]]:
     loader._checked(manifest_path, directory=False)
     fd = adapters._secure_open(manifest_path, os.O_RDONLY)
     try:
-        data = os.read(fd, 8193)
+        data = _read_bounded(fd, 8192)
     finally:
         os.close(fd)
     manifest = core.load_receipt(data)
@@ -238,7 +250,7 @@ class WindowsAdminApprovalLoader:
                 opened = os.fstat(fd)
                 if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
                     raise ReceiptRefused("approval file changed")
-                raw = os.read(fd, 65537)
+                raw = _read_bounded(fd, 65536)
             finally:
                 os.close(fd)
             if len(raw) > 65536:
@@ -310,7 +322,7 @@ def _load_installed_documents() -> supervisor.Documents:
         current = os.fstat(fd)
         if (before.st_dev, before.st_ino) != (current.st_dev, current.st_ino):
             raise ReceiptRefused("installed documents changed")
-        raw = os.read(fd, 1024 * 1024 + 1)
+            raw = _read_bounded(fd, 1024 * 1024)
     finally:
         os.close(fd)
     if len(raw) > 1024 * 1024:

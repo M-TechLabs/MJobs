@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import inspect
+import os
 import json
 import zipfile
 from pathlib import Path
@@ -565,6 +566,24 @@ def test_production_entrypoint_refuses_before_tool_or_adapter_loading_when_not_e
     monkeypatch.setattr(supervisor, "process_is_elevated", lambda: False)
     with pytest.raises(Refused, match="elevated administrator"):
         entrypoint.run_approved_window(harness.documents, 10)
+
+
+def test_protected_file_reader_consumes_same_opened_bytes_through_eof(tmp_path):
+    path = tmp_path / "snapshot.json"
+    path.write_bytes(b'{"approved":true}  ')
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        assert entrypoint._read_bounded(fd, 64) == b'{"approved":true}  '
+    finally:
+        os.close(fd)
+    oversized = tmp_path / "oversized"
+    oversized.write_bytes(b"x" * 17)
+    fd = os.open(oversized, os.O_RDONLY)
+    try:
+        with pytest.raises(Refused, match="size refused"):
+            entrypoint._read_bounded(fd, 16)
+    finally:
+        os.close(fd)
 
 
 def test_self_hashed_forged_approval_cannot_configure_trust_loader(harness):
