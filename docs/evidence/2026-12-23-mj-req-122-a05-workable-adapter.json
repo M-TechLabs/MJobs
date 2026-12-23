@@ -5,27 +5,43 @@
   "parent_requirement_id": "MJ-REQ-122",
   "github_issue": 350,
   "issue_title": "[MJ-REQ-122.A05] Application adapter: Workable",
-  "recorded_at_utc": "2026-12-23T17:37:00Z",
+  "recorded_at_utc": "2026-12-23T17:41:30Z",
   "status": "PARTIAL",
   "candidate_verdict": "ISSUE_ACCEPTANCE_LIST_DEMONSTRATED_ON_LOCAL_REVIEW_ONLY_BOUNDARY_PENDING_INDEPENDENT_REVIEW",
-  "scope": "Workable is independently traceable as a review-first application adapter: strict public route normalization on apply.workable.com, value-free rendered-DOM form metadata inspection through the shared analyzer, embedded-challenge refusal, and human-review gating for unknown, sensitive, ambiguous, hidden, non-interactive, or challenge-marked controls. Document upload, live form interaction, mock fixture upload, and submission remain unsupported and are declared false. Owned-fixture Workable fill/upload/confirmation work belongs to separate draft PR #1838 (#225) and was deliberately not duplicated or overlapped.",
+  "scope": "Workable is independently traceable as a review-first application adapter: strict public route normalization on apply.workable.com, value-free rendered-DOM form metadata inspection through the shared analyzer, embedded-challenge refusal, and human-review gating for unknown, sensitive, ambiguous, hidden, non-interactive, or challenge-marked controls. Document upload, live form interaction, mock fixture upload, and submission remain unsupported and are declared false. Owned-fixture Workable fill/upload/confirmation work belongs to separate draft PR #1838 (#225) and was deliberately not duplicated or overlapped. A review follow-up fixes the shared contact-prompt gate so custom accessible prompts fail closed for Workable and Lever.",
   "repository": "M-TechLabs/MJobs",
   "source": {
     "branch": "MulattoTech/dsh-350",
     "base_commit": "6707640b9f3bd697f1d70e98e7d23c38db559364",
-    "tested_commit": "8bb7ccaaa6685b422e35b6dae141cd4c85a2d9f8",
+    "pre_fix_commit": "8bb7ccaaa6685b422e35b6dae141cd4c85a2d9f8",
+    "tested_commit": "4d124387f596fb97c6b285348876a5902a285a61",
     "evidence_only_on_top": true,
-    "changed_files": [
+    "slice_changed_files": [
+      "services/applications/adapters/lever.py",
       "tests/fixtures/workable_application_form.html",
+      "tests/unit/test_lever_application_adapter.py",
       "tests/unit/test_workable_adapter_contract_350.py",
       "docs/evidence/2026-12-23-mj-req-122-a05-workable-adapter.json"
     ],
-    "adapter_source_unchanged_at_tested_commit": "services/applications/adapters/workable.py",
     "source_sha256": {
+      "services/applications/adapters/lever.py": "2141A728CFE4DCB0895A2A2E510035EC97EA216779D2156DCA876F7254E817B3",
       "services/applications/adapters/workable.py": "F7FCEF7FD40225EB9D37A7B1FE41AF7F50E4C7F053224C1F9970484B600E45DB",
       "tests/fixtures/workable_application_form.html": "71A2FA7CB5FD373562C1728394FB0ADC349170C12BCA6BB6099AFFAF059F5E0C",
-      "tests/unit/test_workable_adapter_contract_350.py": "894012C6946BE320FFB266C84F06EB96C68826B8FEC2961EC29627C6B13DC344"
+      "tests/unit/test_lever_application_adapter.py": "C89E98A931B1E82D6D84F44AA5979706451D82137E4761C58435DD90BA83EEEF",
+      "tests/unit/test_workable_adapter_contract_350.py": "5646D6137F0888F55FCA6A48300BBAF75E917C7057889048D5B768235AA4A74F"
     }
+  },
+  "review_followup": {
+    "no_go_revision": "72083a55e8cb9589fb90ee1a0d23287f3b395582",
+    "finding": "WorkableApplicationAdapter.requires_human_review returned False for a custom prompt with name/id=email and aria-label 'Why do you want to work here?' (also with a custom placeholder); analyze_page reported PASS/STANDARD. The shared lever._known_contact_field helper accepted a known name/id token before treating a non-empty unknown accessible prompt as authoritative.",
+    "fix_commit": "4d124387f596fb97c6b285348876a5902a285a61",
+    "fix": "services/applications/adapters/lever.py::_known_contact_field now treats non-empty aria-label and placeholder prompts as authoritative: a non-ASCII or unknown prompt returns False before any familiar name/id fallback, so every caller fails closed. Known accessible prompts and familiar name/id-only fields retain existing behavior.",
+    "regression_tests": [
+      "tests/unit/test_workable_adapter_contract_350.py::test_custom_accessible_prompt_overrides_known_email_identity covers Workable analyze_page with custom aria-label, custom placeholder, and known placeholder plus custom aria-label while name/id=email; each remains PASS/STANDARD from the analyzer metadata and requires human review.",
+      "tests/unit/test_lever_application_adapter.py::test_custom_accessible_prompt_overrides_known_email_identity covers Lever caller custom aria-label, custom placeholder, known placeholder plus custom aria-label, non-ASCII aria-label, and the known-prompt no-review case."
+    ],
+    "provider_scope_note": "Workable and Lever are the two callers of shared services.applications.adapters.lever._known_contact_field. Ashby and Teamtailor maintain separate local helpers and were not modified in this focused fix.",
+    "concurrency_note": "Open draft PR #1964 also modifies services/applications/adapters/lever_markup.py and other files. This fix does not touch lever_markup.py or any file changed by PR #1964, avoiding needless conflicts."
   },
   "declared_capabilities": {
     "route_normalization": true,
@@ -51,7 +67,8 @@
       "result": "PASS",
       "evidence": [
         "tests/fixtures/workable_application_form.html is a synthetic deterministic fixture with decoy values, contact controls, file input, custom question, sensitive select, and submit button.",
-        "tests/unit/test_workable_adapter_contract_350.py adds 8 offline tests (12 subtests) covering route normalization, detection/registry wiring, static fixture analysis, value-free rendered-DOM analysis, known-contact-only no-review case, challenge refusal, and control metadata identity drift.",
+        "tests/unit/test_workable_adapter_contract_350.py adds 9 offline tests (15 subtests) including the custom accessible prompt override regression.",
+        "tests/unit/test_lever_application_adapter.py adds the shared-helper regression for the Lever caller.",
         "Existing focused coverage tests/unit/test_workable_application_adapter.py, tests/unit/test_workable_detection_contract_322.py, and tests/integration/test_workable_adapter_350.py passed alongside the new tests."
       ]
     },
@@ -68,7 +85,7 @@
       "criterion": "Record limitations and last-tested evidence.",
       "result": "PASS",
       "evidence": [
-        "This evidence record binds the tested commit, source hashes, executed commands, live read-only outcome, limitations, and remaining NOT_RUN checks.",
+        "This evidence record binds the tested commit, source hashes, executed commands, live read-only outcome, limitations, review follow-up, and remaining NOT_RUN checks.",
         "No canonical acceptance matrix, planning index, progress dashboard, or issue state was modified in this local slice."
       ]
     },
@@ -76,7 +93,8 @@
       "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
       "result": "PASS",
       "evidence": [
-        "No production code was changed; the existing adapter's challenge selector and fail-closed CHALLENGE_PROTECTED_FORM path are pinned by tests/unit/test_workable_adapter_contract_350.py::test_challenge_protected_fixture_fails_closed_without_value_or_actions.",
+        "No anti-bot circumvention code was added; the existing adapter's challenge selector and fail-closed CHALLENGE_PROTECTED_FORM path are pinned by tests/unit/test_workable_adapter_contract_350.py::test_challenge_protected_fixture_fails_closed_without_value_or_actions.",
+        "The shared prompt-authority fix is fail-closed and rejects custom accessible prompts even when a familiar contact name/id token is present.",
         "No CAPTCHA, Cloudflare/Turnstile, MFA, account, secret, or access-control bypass was added or used."
       ]
     }
@@ -109,34 +127,44 @@
   },
   "checks": [
     {
-      "command": "python -m pytest -q tests/unit/test_workable_application_adapter.py tests/unit/test_workable_detection_contract_322.py tests/unit/test_workable_adapter_contract_350.py tests/integration/test_workable_adapter_350.py",
+      "command": "python -m pytest -q tests/unit/test_workable_adapter_contract_350.py tests/unit/test_lever_application_adapter.py tests/unit/test_workable_application_adapter.py tests/unit/test_workable_detection_contract_322.py tests/integration/test_workable_adapter_350.py",
       "result": "PASS",
-      "summary": "29 passed, 43 subtests passed in 4.67s"
+      "summary": "40 passed, 59 subtests passed in 4.39s"
     },
     {
       "command": "python -m pytest -q tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_adapter_operation_control.py",
       "result": "PASS",
-      "summary": "277 passed, 42 subtests passed in 2.70s"
+      "summary": "277 passed, 42 subtests passed in 2.10s"
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_fleet_t07_lead_contracts.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_registry_parity_225.py",
+      "result": "PASS",
+      "summary": "112 passed, 42 subtests passed in 1.91s"
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_fleet_t07_a_identity.py tests/unit/test_fleet_t07_a_provider_contracts.py tests/unit/test_adapter_operation_control.py",
+      "result": "PASS",
+      "summary": "154 passed, 32 subtests passed in 1.54s"
     },
     {
       "command": "python -m tools.verification.catalogue",
       "result": "PASS",
-      "summary": "Catalogue validation: PASS"
+      "summary": "Catalogue validation: PASS (rerun on final evidence head)"
     },
     {
       "command": "python -m tools.verification.progress validate",
       "result": "PASS",
-      "summary": "Progress journal validation: PASS"
+      "summary": "Progress journal validation: PASS (rerun on final evidence head)"
     },
     {
       "command": "python -m tools.verification.progress_dashboard --check",
       "result": "PASS",
-      "summary": "Progress dashboard: CURRENT"
+      "summary": "Progress dashboard: CURRENT (rerun on final evidence head)"
     },
     {
       "command": "python -m tools.ci.check_repository",
       "result": "PASS",
-      "summary": "Public repository policy: PASS (0 errors)"
+      "summary": "Public repository policy: PASS (0 errors; rerun on final evidence head)"
     },
     {
       "command": "git diff --check",
@@ -144,9 +172,9 @@
       "summary": "no whitespace errors"
     },
     {
-      "command": "python -m tools.verification.commit_provenance --commit 8bb7ccaaa6685b422e35b6dae141cd4c85a2d9f8",
+      "command": "python -m tools.verification.commit_provenance --commit 4d124387f596fb97c6b285348876a5902a285a61",
       "result": "PASS",
-      "summary": "PASS: provenance complete for 2 source files"
+      "summary": "PASS: provenance complete for 3 source files"
     }
   ],
   "limits": [
@@ -156,7 +184,8 @@
     "Challenge markers and unknown, custom, sensitive, ambiguous, hidden, or non-interactive controls require human review; no anti-bot or access-control circumvention exists.",
     "Bounded live read-only validation covers public host reachability and TLS response only; it does not validate a real Workable tenant posting, candidate form, document upload, submission, or confirmation.",
     "Owned fixture Workable fill/upload/confirmation work is tracked separately in draft PR #1838 (#225) and intentionally not duplicated here; this slice keeps PR #1838's touched files unchanged.",
-    "Independent non-author review, hosted CI, full tests/unit, browser tests, PostgreSQL/Redis integration, web build, and publication remain NOT_RUN; the commit is local only and no push or PR was created."
+    "Ashby and Teamtailor maintain separate local contact-prompt helpers and were not changed by this focused shared-helper fix; PR #1964 files, including lever_markup.py, were deliberately left untouched.",
+    "Independent non-author review, hosted CI, full tests/unit, browser tests, PostgreSQL/Redis integration, web build, and publication remain NOT_RUN; the commits are local only and no push or PR was created."
   ],
   "controls": [
     "All new tests use synthetic fixture markup and in-process synthetic page/locator objects only.",
