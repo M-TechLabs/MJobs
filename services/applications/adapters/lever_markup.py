@@ -5,7 +5,9 @@ list) is inspected locally with the shared value-free analyzer. Only
 allow-listed control attributes, label copy, and option labels are retained;
 control values, answers, and selected options are discarded, and textarea
 content is treated as a raw value that is never read as label metadata or
-parsed as markup.
+parsed as markup. HTML's self-closing slash is not an end tag for non-void
+elements, so textarea/raw-text/label/form content stays raw or open until its
+real end tag appears; unclosed elements fail closed.
 
 Limitations: challenge-protected, malformed, multi-form, outside-control,
 non-native interactive, and over-limit markup fail closed with a fixed reason
@@ -172,6 +174,16 @@ class _StaticFormParser(HTMLParser):
             self.option_index = self.select_index
             if self.option_index < len(self.controls):
                 self.controls[self.option_index]["options"].append("")
+
+    def handle_startendtag(self, tag, attrs):
+        # HTML ignores an XML-style self-closing slash on non-void elements.
+        # Synthesizing an end tag here would close textarea, label, form, and
+        # raw-text containers too early and expose following content as live
+        # markup or prompt text. Void elements have no end-tag state in this
+        # parser, so every startend tag is handled as a start tag only.
+        if self.textarea_open:
+            return
+        self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
         tag = tag.casefold()

@@ -244,6 +244,102 @@ class LeverAdapterAcceptanceTests(unittest.TestCase):
             ["note", "email"],
         )
 
+    def test_self_closing_non_void_markup_keeps_raw_text_and_fails_closed(self):
+        closed = analyze_lever_markup(
+            '<form><label>Cover note '
+            '<textarea name="note"/>PRIVATE_SELF_CLOSING_VALUE</textarea>'
+            '</label></form>'
+        )
+        self.assertEqual(closed["status"], "PASS")
+        note = next(field for field in closed["fields"] if field["name"] == "note")
+        self.assertEqual(note["labels"], ["Cover note"])
+        self.assertNotIn("PRIVATE_SELF_CLOSING_VALUE", json.dumps(closed))
+        report = analyze_application_form(
+            "lever",
+            '<form><label>Cover note '
+            '<textarea name="note"/>PRIVATE_SELF_CLOSING_VALUE</textarea>'
+            '</label></form>',
+            route_url=ROUTE,
+        )
+        self.assertEqual(report, {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [{
+                "id": None, "name": "note", "type": "textarea",
+                "required": False, "review_reason": "UNKNOWN_QUESTION",
+            }],
+        })
+        self.assertNotIn("PRIVATE_SELF_CLOSING_VALUE", json.dumps(report))
+
+        # A self-closing slash never closes a non-void element, so an unclosed
+        # textarea/form/label/raw-text element must fail closed instead of
+        # returning PASS or exposing following content as labels or controls.
+        unclosed = (
+            '<form><textarea name="note"/></form>',
+            '<form><textarea name="note" /></form>',
+            '<form><textarea name="note"/>PRIVATE_SELF_CLOSING_VALUE</form>',
+            '<form><label>Cover note <textarea name="note"/>'
+            'PRIVATE_SELF_CLOSING_VALUE</label></form>',
+        )
+        for markup in unclosed:
+            with self.subTest(markup=markup):
+                self.assertEqual(analyze_lever_markup(markup), {
+                    "status": "UNKNOWN",
+                    "reason": "MARKUP_PARSE_FAILED",
+                    "fields": [],
+                })
+                self.assertEqual(analyze_application_form(
+                    "lever", markup, route_url=ROUTE), {
+                    "status": "REVIEW_REQUIRED",
+                    "reason": "MARKUP_PARSE_FAILED",
+                    "fields": [],
+                })
+
+        # Self-closing ignored raw-text elements stay open until their real
+        # end tag: embedded markup stays inert and unclosed ones fail closed.
+        for tag in ("script", "style", "noscript", "template"):
+            with self.subTest(tag=tag):
+                closed_raw = analyze_lever_markup(
+                    f'<form><{tag}/>PRIVATE_RAW_TEXT'
+                    '<input id="phantom" name="phantom" type="email" aria-label="Email">'
+                    f'</{tag}><label for="email">Email</label>'
+                    '<input id="email" name="email" type="email"/></form>'
+                )
+                self.assertEqual(closed_raw["status"], "PASS")
+                self.assertEqual(
+                    [field["name"] for field in closed_raw["fields"]], ["email"])
+                serialized = json.dumps(closed_raw)
+                self.assertNotIn("PRIVATE_RAW_TEXT", serialized)
+                self.assertNotIn("phantom", serialized)
+                self.assertEqual(analyze_lever_markup(
+                    f'<form><{tag}/>PRIVATE_RAW_TEXT</form>'), {
+                    "status": "UNKNOWN",
+                    "reason": "MARKUP_PARSE_FAILED",
+                    "fields": [],
+                })
+
+        # Non-void form/label self-closing tags remain open; void inputs stay
+        # valid with or without the self-closing slash.
+        self.assertEqual(analyze_lever_markup(
+            '<form/><label for="email">Email</label>'
+            '<input id="email" name="email" type="email"/></form>'
+        )["fields"][0]["name"], "email")
+        self.assertEqual(analyze_lever_markup(
+            '<form><label for="email"/><input id="email" name="email" '
+            'type="email"></form>'
+        ), {
+            "status": "UNKNOWN",
+            "reason": "MARKUP_PARSE_FAILED",
+            "fields": [],
+        })
+        void = analyze_lever_markup(
+            '<form><label>Email<input id="email" name="email" type="email"/>'
+            '</label></form>'
+        )
+        self.assertEqual(void["status"], "PASS")
+        self.assertEqual(void["fields"][0]["labels"], ["Email"])
+        self.assertEqual(void["fields"][0]["name"], "email")
+
     def test_unsupported_control_types_require_review_even_with_known_prompts(self):
         blocked = (
             '<form><label for="email">Email</label>'
