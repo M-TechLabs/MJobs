@@ -66,16 +66,26 @@ def bundle(consumed, *, binding_changes=None, ownership_changes=None, release_ch
         "input_result": {"status": "INPUTS_MATCH", "current_main_sha": MAIN,
                          "qualified_input_tree_hash": fake("tree")},
         "main_sha": MAIN, "run": run, "workflow_content": WORKFLOW, "workflow_ref_sha": MAIN,
-        "claimed_requested_sha": APP, "claimed_release_sha256": core.receipt_digest(release),
         "fast_lane_runners": 0, "fast_lane_containers": 0, "consumed_directory": consumed,
         "now": NOW}
     values.update(overrides)
     return values
 
 
+def checkout(lease, registration, **changes):
+    return {"container_id": registration["container_id"], "head_sha": APP,
+            "source_tree": lease["source_tree"], "clean": True,
+            "observed_at": "2030-01-01T00:10:00Z", **changes}
+
+
+def report(lease, slot, **changes):
+    return {"app_sha": APP, "source_tree": lease["source_tree"],
+            "request": {"source_sha": APP, "shard": gates.SHARDS[slot]}, **changes}
+
+
 def runner(lease, slot, **changes):
     names = ["self-hosted", "Linux", "X64", "mjobs-local-pr", "mjobs-local-pool",
-             "mjobs-b1-pilot"]
+             "mjobs-b1-pilot", gates.SHARD_LABELS[slot]]
     return {"id": 30 + slot, "name": lease["slots"][slot]["runner_name"],
             "runner_group_id": 1, "labels": [{"name": name} for name in names], **changes}
 
@@ -84,7 +94,7 @@ def job(lease, slot, **changes):
     return {"id": 20 + slot, "run_id": 10, "run_attempt": 1, "head_sha": MAIN,
             "status": "in_progress", "name": f"B1 qualification / shard {gates.SHARDS[slot]}",
             "runner_id": 30 + slot, "runner_name": lease["slots"][slot]["runner_name"],
-            "runner_group_id": 1, "labels": sorted(gates.LABELS), **changes}
+            "runner_group_id": 1, "labels": sorted(gates.slot_labels(slot)), **changes}
 
 
 @pytest.fixture
@@ -98,6 +108,9 @@ def live(tmp_path):
     attributions = [gates.attribute_assignment(
         lease, registrations[slot], run=values["run"], job=job(lease, slot))
         for slot in gates.SHARDS]
+    checkouts = [gates.verify_checkout(
+        lease, item, observed=checkout(lease, item),
+        runtime_report=report(lease, item["slot"])) for item in registrations]
     observations = [{
         "slot": item["slot"], "runner_id": item["runner_id"],
         "container_id": item["container_id"], "container_present": False,
@@ -105,7 +118,8 @@ def live(tmp_path):
         "job_log_sha256": fake("log"), "observed_at": "2030-01-01T00:20:00Z"}
         for item in registrations]
     return {"lease": lease, "run": values["run"], "registrations": registrations,
-            "attributions": attributions, "observations": observations}
+            "attributions": attributions, "checkouts": checkouts,
+            "observations": observations}
 
 
 def test_git_blob_sha_matches_git():
@@ -127,7 +141,6 @@ def test_replayed_release_is_refused(tmp_path):
 
 @pytest.mark.parametrize(("name", "value"), [
     ("workflow_content", WORKFLOW + b"\n"), ("workflow_ref_sha", APP),
-    ("claimed_requested_sha", MAIN), ("claimed_release_sha256", fake("other")),
     ("main_sha", APP), ("input_receipt", {"status": "PASS"}), ("input_result", None),
     ("fast_lane_runners", 1), ("fast_lane_containers", False),
     ("now", core._timestamp("2030-01-01T00:30:00Z")),
@@ -183,9 +196,10 @@ def test_wrong_receipt_or_run_is_refused(tmp_path, changes):
 
 @pytest.mark.parametrize("change", [
     {"name": "other"}, {"id": "30"}, {"runner_group_id": 2}, {"runner_group_id": None},
-    {"labels": [{"name": name} for name in sorted(gates.LABELS)[:5]]},
-    {"labels": [{"name": name} for name in [*sorted(gates.LABELS), "extra"]]},
-    {"labels": [{"name": name} for name in [*sorted(gates.LABELS)[:5], "linux"]]},
+    {"labels": [{"name": name} for name in sorted(gates.LABELS)]},
+    {"labels": [{"name": name} for name in [*sorted(gates.LABELS), "mjobs-b1-shard-4"]]},
+    {"labels": [{"name": name} for name in [*sorted(gates.slot_labels(0)), "mjobs-b1-shard-4"]]},
+    {"labels": [{"name": name} for name in [*sorted(gates.LABELS), "linux"]]},
 ])
 def test_wrong_registration_readback_is_refused(live, change):
     lease = live["lease"]
@@ -205,7 +219,8 @@ def test_registration_after_the_window_is_refused(live):
     {"name": "B1 qualification / shard 4"}, {"runner_id": 31}, {"runner_group_id": 2},
     {"run_id": 11}, {"run_attempt": 2}, {"head_sha": APP}, {"status": "queued"},
     {"labels": ["self-hosted", "mjobs-local-pool"]},
-    {"labels": [*sorted(gates.LABELS), "linux"]},
+    {"labels": sorted(gates.LABELS)}, {"labels": sorted(gates.slot_labels(1))},
+    {"labels": [*sorted(gates.slot_labels(0)), "mjobs-b1-shard-4"]},
 ])
 def test_wrong_assignment_is_refused(live, change):
     with pytest.raises(Refused):
@@ -220,10 +235,57 @@ def test_stale_run_cannot_be_attributed(live, change):
                                    run={**live["run"], **change}, job=job(live["lease"], 0))
 
 
+def test_slots_carry_exactly_their_own_shard_label(live):
+    first, second = live["lease"]["slots"]
+    assert set(first["labels"]) - gates.LABELS == {"mjobs-b1-shard-5"}
+    assert set(second["labels"]) - gates.LABELS == {"mjobs-b1-shard-4"}
+
+
+def test_readback_without_runner_group_is_refused(live):
+    lease = live["lease"]
+    readback = runner(lease, 0)
+    del readback["runner_group_id"]
+    with pytest.raises(Refused):
+        gates.verify_registration(lease, slot=0, container_id=fake("container-0"),
+                                  runner=readback, now=NOW)
+
+
+@pytest.mark.parametrize("change", [
+    {"head_sha": MAIN}, {"head_sha": None}, {"source_tree": fake("other", 40)},
+    {"clean": False}, {"clean": 1}, {"container_id": fake("elsewhere")},
+    {"requested_sha": APP},
+])
+def test_host_observed_checkout_must_match_the_binding(live, change):
+    lease, registration = live["lease"], live["registrations"][0]
+    with pytest.raises(Refused, match="observed checkout"):
+        gates.verify_checkout(lease, registration,
+                              observed=checkout(lease, registration, **change),
+                              runtime_report=report(lease, 0))
+
+
+@pytest.mark.parametrize("change", [
+    {"app_sha": MAIN}, {"app_sha": None}, {"source_tree": None}, {"request": None},
+    {"request": {"source_sha": MAIN, "shard": 5}}, {"request": {"source_sha": APP, "shard": 4}},
+])
+def test_runtime_report_must_agree(live, change):
+    lease, registration = live["lease"], live["registrations"][0]
+    with pytest.raises(Refused, match="runtime report"):
+        gates.verify_checkout(lease, registration, observed=checkout(lease, registration),
+                              runtime_report=report(lease, 0, **change))
+
+
+def test_runtime_report_alone_is_not_an_observation(live):
+    lease, registration = live["lease"], live["registrations"][0]
+    with pytest.raises(Refused):
+        gates.verify_checkout(lease, registration, observed=None,
+                              runtime_report=report(lease, 0))
+
+
 def test_exact_cleanup_identity_is_accepted_but_not_called_proof(live):
     result = gates.verify_cleanup(
         live["lease"], registrations=live["registrations"],
-        attributions=live["attributions"], observations=live["observations"])
+        attributions=live["attributions"], checkouts=live["checkouts"],
+        observations=live["observations"])
     assert [item["slot"] for item in result["removed"]] == [0, 1]
     assert result["live_proof"] == "NOT_ESTABLISHED"
 
@@ -238,12 +300,14 @@ def test_unproven_or_foreign_cleanup_is_refused(live, change):
     with pytest.raises(Refused):
         gates.verify_cleanup(
             live["lease"], registrations=live["registrations"],
-            attributions=live["attributions"], observations=[{**first, **change}, second])
+            attributions=live["attributions"], checkouts=live["checkouts"],
+            observations=[{**first, **change}, second])
 
 
-@pytest.mark.parametrize("name", ["registrations", "attributions", "observations"])
+@pytest.mark.parametrize("name", ["registrations", "attributions", "checkouts", "observations"])
 def test_cleanup_needs_both_slots_once(live, name):
-    records = {key: live[key] for key in ("registrations", "attributions", "observations")}
+    records = {key: live[key] for key in
+               ("registrations", "attributions", "checkouts", "observations")}
     for bad in (live[name][:1], [live[name][0], live[name][0]]):
         with pytest.raises(Refused):
             gates.verify_cleanup(live["lease"], **{**records, name: bad})

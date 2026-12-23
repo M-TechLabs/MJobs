@@ -1,6 +1,7 @@
 """Offline, fail-closed checks for the manual B1 database pilot (interface v1).
 
-Follows infra/local-runner/db-runner-pilot at 855ed27be. Nothing here calls
+Follows infra/local-runner/db-runner-pilot at 855ed27be, plus one shard label per
+slot, which that head and the workflow do not declare yet. Nothing here calls
 GitHub or Docker, registers a runner or starts a container. The caller supplies
 receipts and raw readback objects; this module cannot tell an authenticated
 response from a fabricated one. A returned record therefore means the supplied
@@ -20,6 +21,7 @@ WORKFLOW_PATH = ".github/workflows/b1-local-shard-qualification.yml"
 LABELS = frozenset({"self-hosted", "linux", "x64", "mjobs-local-pr", "mjobs-local-pool",
                     "mjobs-b1-pilot"})
 SHARDS = {0: 5, 1: 4}
+SHARD_LABELS = {slot: f"mjobs-b1-shard-{shard}" for slot, shard in SHARDS.items()}
 TOOLS_IMAGE = "sha256:539b5b5f28eff774e5d3b45134afedf0da11e87b00835a670d7cb5808d779bb0"
 RUNNER_TEMPLATE = "sha256:a6112eb2efc48e7a459fca36fc65997c41c71d5d9e4b04a8f92284a59631e310"
 PROXY_IMAGE = "sha256:b71e2460b4e3ac385822fe75345006898e74d8951d643b9a9783ebd1ba3b9d25"
@@ -72,12 +74,17 @@ def runner_name(generation: str, slot: int) -> str:
     return f"b1-pilot-{generation}-{slot}"
 
 
-def exact_labels(labels: object) -> list:
-    """Six pilot labels, ASCII case-insensitive, no missing, extra or duplicate."""
+def slot_labels(slot: int) -> frozenset:
+    return LABELS | {SHARD_LABELS[slot]}
+
+
+def exact_labels(labels: object, slot: int) -> list:
+    """Base labels plus this slot's shard label: ASCII case-insensitive, nothing else."""
+    expected = slot_labels(slot)
     core._refuse(
-        not isinstance(labels, list) or len(labels) != len(LABELS)
+        not isinstance(labels, list) or len(labels) != len(expected)
         or not all(isinstance(item, str) and item.isascii() for item in labels)
-        or {item.lower() for item in labels} != LABELS, "pilot labels mismatch; quarantine")
+        or {item.lower() for item in labels} != expected, "pilot labels mismatch; quarantine")
     return sorted(item.lower() for item in labels)
 
 
@@ -169,15 +176,15 @@ def _verify_run(run: object) -> None:
 def admit(*, binding: object, binding_approval: object, ownership: object,
           ownership_approval: object, release: object, release_approval: object,
           input_receipt: object, input_result: object, main_sha: str, run: object,
-          workflow_content: bytes, workflow_ref_sha: str, claimed_requested_sha: str,
-          claimed_release_sha256: str, fast_lane_runners: int, fast_lane_containers: int,
+          workflow_content: bytes, workflow_ref_sha: str,
+          fast_lane_runners: int, fast_lane_containers: int,
           consumed_directory: Path, now: float) -> dict:
     """Check everything, then burn the release once and return the lease.
 
     run.head_sha is the dispatched workflow revision; requested_sha is the
-    application under test. They are checked and recorded separately. GitHub's
-    run object does not return dispatch inputs, so the two claimed_* values are
-    untrusted job claims that may only agree with the approved receipts.
+    application under test, taken only from the approved binding and compared
+    with the checkout later by verify_checkout. GitHub's run object does not
+    return dispatch inputs, so none are accepted, inferred or recorded here.
     """
     core._refuse(type(fast_lane_runners) is not int or type(fast_lane_containers) is not int
                  or fast_lane_runners != 0 or fast_lane_containers != 0,
@@ -194,9 +201,6 @@ def admit(*, binding: object, binding_approval: object, ownership: object,
     core._refuse(workflow_ref_sha != run["head_sha"] or not isinstance(workflow_content, bytes)
                  or git_blob_sha(workflow_content) != binding["workflow_blob_sha"],
                  "workflow blob mismatch")
-    core._refuse(claimed_requested_sha != binding["requested_sha"],
-                 "requested application SHA mismatch")
-    core._refuse(claimed_release_sha256 != release_sha, "claimed release mismatch")
     core.consume_release(consumed_directory, release_sha, release["nonce"])
     return {
         "generation": ownership["generation"], "run_id": run["id"],
@@ -208,7 +212,8 @@ def admit(*, binding: object, binding_approval: object, ownership: object,
         "runner_group_id": ownership["runner_group_id"],
         "expires_at": core._timestamp(release["expires_at"]),
         "slots": [{"slot": slot, "shard": shard,
-                   "runner_name": runner_name(ownership["generation"], slot)}
+                   "runner_name": runner_name(ownership["generation"], slot),
+                   "labels": sorted(slot_labels(slot))}
                   for slot, shard in SHARDS.items()],
         "live_proof": NOT_PROVEN,
     }
@@ -221,7 +226,11 @@ def _slot(lease: dict, slot: object) -> dict:
 
 def verify_registration(lease: dict, *, slot: int, container_id: str, runner: object,
                         now: float) -> dict:
-    """Match a runner readback by ID to this lease slot, inside the window."""
+    """Match a runner readback by ID to this lease slot, inside the window.
+
+    GitHub's runner schema marks runner_group_id optional; a readback without it
+    is refused rather than filled in from the registration request.
+    """
     expected = _slot(lease, slot)
     core._refuse(type(now) not in (int, float) or not now < lease["expires_at"],
                  "registration window closed")
@@ -235,7 +244,7 @@ def verify_registration(lease: dict, *, slot: int, container_id: str, runner: ob
     core._refuse(not isinstance(labels, list)
                  or not all(isinstance(item, dict) for item in labels),
                  "registration labels required")
-    exact_labels([item.get("name") for item in labels])
+    exact_labels([item.get("name") for item in labels], slot)
     return {**expected, "runner_id": str(runner["id"]), "container_id": container_id,
             "generation": lease["generation"], "live_proof": NOT_PROVEN}
 
@@ -254,11 +263,7 @@ def _pair(records: object) -> list:
 
 
 def attribute_assignment(lease: dict, registration: dict, *, run: object, job: object) -> dict:
-    """Bind the assigned job to its slot. A refusal means quarantine.
-
-    Both runners carry the same labels, so GitHub may give either one either
-    shard. A swapped assignment is refused, not silently accepted.
-    """
+    """Bind the assigned job to its slot. A refusal means quarantine."""
     expected = _slot(lease, registration.get("slot"))
     core._refuse(registration.get("generation") != lease["generation"]
                  or registration.get("runner_name") != expected["runner_name"],
@@ -267,13 +272,13 @@ def attribute_assignment(lease: dict, registration: dict, *, run: object, job: o
     core._refuse(run["id"] != lease["run_id"] or run["run_attempt"] != lease["run_attempt"]
                  or run["head_sha"] != lease["workflow_head_sha"], "stale or foreign run")
     core._refuse(not isinstance(job, dict), "job record required")
-    labels = exact_labels(job.get("labels"))
+    labels = exact_labels(job.get("labels"), expected["slot"])
     core._refuse(job.get("name") != f"B1 qualification / shard {expected['shard']}",
                  "job shard does not match slot")
     record = core.attribute_job(
         run, {**job, "labels": labels}, runner_id=registration["runner_id"],
         runner_name=expected["runner_name"], runner_group_id=lease["runner_group_id"],
-        release_sha256=lease["release_sha256"], allowed_labels=LABELS)
+        release_sha256=lease["release_sha256"], allowed_labels=slot_labels(expected["slot"]))
     return {**record, "slot": expected["slot"], "shard": expected["shard"],
             "container_id": registration["container_id"],
             "generation": lease["generation"], "requested_sha": lease["requested_sha"],
@@ -282,8 +287,41 @@ def attribute_assignment(lease: dict, registration: dict, *, run: object, job: o
             "binding_sha256": lease["binding_sha256"], "live_proof": NOT_PROVEN}
 
 
+def verify_checkout(lease: dict, registration: dict, *, observed: object,
+                    runtime_report: object) -> dict:
+    """Compare the approved application SHA with what actually ran.
+
+    observed must come from the host's own inspection of the slot container, not
+    from job output, environment or dispatch inputs. runtime_report is the
+    container's runtime.json: untrusted, so it must agree but never suffices.
+    """
+    expected = _slot(lease, registration.get("slot"))
+    core._refuse(registration.get("generation") != lease["generation"],
+                 "registration belongs to another lease")
+    core._refuse(
+        not isinstance(observed, dict)
+        or set(observed) != {"container_id", "head_sha", "source_tree", "clean", "observed_at"}
+        or observed["container_id"] != registration["container_id"]
+        or observed["head_sha"] != lease["requested_sha"]
+        or observed["source_tree"] != lease["source_tree"]
+        or observed["clean"] is not True, "observed checkout mismatch; quarantine")
+    core._timestamp(observed["observed_at"])
+    request = runtime_report.get("request") if isinstance(runtime_report, dict) else None
+    core._refuse(
+        not isinstance(request, dict) or runtime_report.get("app_sha") != lease["requested_sha"]
+        or runtime_report.get("source_tree") != lease["source_tree"]
+        or request.get("source_sha") != lease["requested_sha"]
+        or type(request.get("shard")) is not int or request["shard"] != expected["shard"],
+        "runtime report mismatch; quarantine")
+    return {"generation": lease["generation"], "slot": expected["slot"],
+            "shard": expected["shard"], "container_id": registration["container_id"],
+            "runner_id": registration["runner_id"], "app_sha": observed["head_sha"],
+            "source_tree": observed["source_tree"],
+            "runtime_report_sha256": receipt_digest(runtime_report), "live_proof": NOT_PROVEN}
+
+
 def verify_cleanup(lease: dict, *, registrations: list, attributions: list,
-                   observations: list) -> dict:
+                   checkouts: list, observations: list) -> dict:
     """Require absence of exactly the containers and runners of this lease.
 
     Each observation is an inspect by container ID and a GET by runner ID, plus
@@ -291,6 +329,12 @@ def verify_cleanup(lease: dict, *, registrations: list, attributions: list,
     """
     registered = _pair(registrations)
     attributed = _pair(attributions)
+    checked = _pair(checkouts)
+    core._refuse(any(item.get("generation") != lease["generation"]
+                     or item.get("app_sha") != lease["requested_sha"]
+                     or any(item.get(key) != known[key] for key in ("runner_id", "container_id"))
+                     for item, known in zip(checked, registered, strict=True)),
+                 "checkout identity mismatch; quarantine")
     observed = _pair(observations)
     core._refuse(len({item.get("job_id") for item in attributed}) != len(SHARDS),
                  "duplicate job attribution")
