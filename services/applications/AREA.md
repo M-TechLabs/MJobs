@@ -47,9 +47,14 @@ or weak discovery evidence requires review. Same-name companies are never joined
 Application detail and route APIs expose current metadata; document preparation
 records the selected route's knowledge in its existing immutable audit event.
 Hints neither rewrite application URLs nor authorize execution. Only explicit
-mock routes in a bound FIXTURE workspace advertise the installed mock adapter;
-real providers report UNSUPPORTED and external submission stays disabled.
-Tests: `python -m unittest tests.integration.test_application_knowledge -v`.
+mock routes in a bound FIXTURE workspace advertise the installed mock adapter.
+For an exact saved ATS route whose provider and URL normalize through the
+configured immutable adapter registry, the projection resolves that review-first
+adapter's key and fail-closed capabilities; it never advertises submission, live
+form interaction, document upload, or autofill. Other real providers report
+UNSUPPORTED and external submission stays disabled.
+Tests: `python -m unittest tests.integration.test_application_knowledge -v` and
+`python -m unittest tests.integration.test_ats_knowledge_handoff_085 -v`.
 
 ## Workday fixture capability boundary (MJ-REQ-224)
 
