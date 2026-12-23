@@ -3217,7 +3217,6 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     @app.post("/profiles/{profile_id}/applications/{application_id}/answers/export", status_code=201)
     def export_application_answers(profile_id: str, application_id: str, value: ApplicationAnswerExportInput):
         validate_answer_export_application_id(application_id)
-        require_profile_automation_switch(store.profile(profile_id), "document_generation_enabled")
         from services.documents.answers import export_answers
         from services.documents.answer_story_citations import (
             AnswerStoryCitationError,
@@ -3232,7 +3231,11 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 store, profile_id, value.items, value.citations)
         except AnswerStoryCitationError as error:
             raise HTTPException(422, {"code": error.code}) from None
-        record = export_answers(store, application_id, output_dir, value.items)
+        record = export_answers(
+            store, application_id, output_dir, value.items,
+            require_profile_gate=lambda profile: require_profile_automation_switch(
+                profile, "document_generation_enabled"),
+        )
         record_answer_story_citations(
             store, application_id=application_id, document_id=record["id"],
             document_version=record["version"], citations=citations)

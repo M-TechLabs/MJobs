@@ -624,6 +624,27 @@ class ApplicationAnswerExportTests(unittest.TestCase):
                 })
                 self.assertEqual(response.status_code, 422, response.text)
 
+    def test_document_generation_off_refuses_answer_export_before_writes(self):
+        state = self.client.get('/profiles/fixture/automation-switches').json()
+        switches = dict(state['switches'], document_generation_enabled=False)
+        saved = self.client.put('/profiles/fixture/automation-switches', json={
+            'expected_version': state['version'], 'switches': switches})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        with self.store.engine.connect() as connection:
+            before = connection.execute(select(m.documents.c.id).where(
+                m.documents.c.application_id == self.application_id)).all()
+        response = self.client.post(self.export_url, json={
+            'profile_id': 'fixture',
+            'items': [{'question': 'Why this role?', 'text': 'Relevant work.', 'reviewed': True}],
+        })
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['code'],
+                         'AUTOMATION_DOCUMENT_GENERATION_DISABLED')
+        with self.store.engine.connect() as connection:
+            after = connection.execute(select(m.documents.c.id).where(
+                m.documents.c.application_id == self.application_id)).all()
+        self.assertEqual(after, before)
+
     def test_profile_edit_cannot_overtake_an_answer_export_snapshot(self):
         question = 'How many years of experience?'
         profile = dict(PROFILE, answers=[{
