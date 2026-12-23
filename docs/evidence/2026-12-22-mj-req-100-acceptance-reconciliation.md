@@ -39,8 +39,8 @@ Full Python suite, PostgreSQL/Redis gate, Compose, image build, browser/E2E, Typ
 
 ## Open items
 
-1. **Verified company gate.** A job-specific letter is still generated for a posting whose company identity is `SOURCE_LISTED` or `USER_ENTERED_UNVERIFIED`; the letter text reads `Application for <title> at <company>` from posting data. Company context is correctly gated, but the company name itself is not. Owner decision needed: refuse letters for unverified company identity, or accept posting-listed names with the identity recorded in history.
-2. **Generated `company_name` not checked at save.** A mismatched generated company name is only omitted at letter time (from `de93596c4` remaining gaps).
+1. **Verified company gate (owner decision).** The issue text lists "verified company" as an input but does not clearly require blocking letters for `SOURCE_LISTED` or `USER_ENTERED_UNVERIFIED` names, so nothing was changed. A job-specific letter is still generated for a posting whose company identity is `SOURCE_LISTED` or `USER_ENTERED_UNVERIFIED`; the letter text reads `Application for <title> at <company>` from posting data. Company context is correctly gated, but the company name itself is not. Owner decision needed: refuse letters for unverified company identity, or accept posting-listed names with the identity recorded in history.
+2. **Resolved locally.** A generated `company_name` must now equal the verified company or one of its verified aliases, otherwise `_summary_result` refuses the revision with `COMPANY_CONTEXT_SUMMARY_INVALID` before saving (5 negative and positive tests in `tests/unit/test_company_summary_support_101.py`).
 3. **Lexical grounding only.** A whole-word quote can drop a negation or qualifier.
 4. **Excerpt size.** Only the first 8,000 characters of raw markup are checked; real pages are not measured.
 5. **Live-provider, deployment, PostgreSQL and hosted acceptance** remain NOT_RUN.

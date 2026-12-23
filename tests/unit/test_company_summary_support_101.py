@@ -112,5 +112,46 @@ class CompanySummarySupportTests(unittest.TestCase):
         self.assertFalse(_supported("Acme - regional grids.", "-"))
 
 
+
+class CompanySummaryNameSaveCheckTests(unittest.TestCase):
+    SOURCE = "Acme builds regional infrastructure."
+
+    def _save(self, result_name, *, company_name="Acme", verified_aliases=()):
+        result = CompanySummaryResult(
+            company_name=result_name, industry=self.SOURCE, summary=self.SOURCE,
+            key_signals=[self.SOURCE],
+        )
+        snapshot = {"text_excerpt": self.SOURCE, "text_length": len(self.SOURCE)}
+        return refresh._summary_result(
+            result, snapshot, company_name=company_name,
+            verified_aliases=verified_aliases,
+        )
+
+    def test_matching_company_name_is_saved(self):
+        for name in ("Acme", "acme", "Acme Inc."):
+            with self.subTest(name=name):
+                parsed, _, _ = self._save(name)
+                self.assertEqual(parsed.company_name, name)
+
+    def test_other_company_name_is_refused_before_saving(self):
+        with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            self._save("Globex")
+
+    def test_name_that_only_shares_a_prefix_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            self._save("Acmecorp Holdings")
+
+    def test_empty_stored_company_name_fails_closed(self):
+        with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            self._save("Acme", company_name="")
+
+    def test_verified_alias_is_accepted_and_unverified_alias_is_refused(self):
+        parsed, _, _ = self._save("Acme Regional", company_name="Acme Holdings",
+                                  verified_aliases=("Acme Regional",))
+        self.assertEqual(parsed.company_name, "Acme Regional")
+        with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            self._save("Acme Regional", company_name="Acme Holdings")
+
+
 if __name__ == "__main__":
     unittest.main()

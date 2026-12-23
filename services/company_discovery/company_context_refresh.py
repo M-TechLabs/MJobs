@@ -259,7 +259,7 @@ def _stored_summary_has_source_support(row):
     return _summary_has_source_support(result, row.get("source_snapshot"))
 
 
-def _summary_result(raw, source_snapshot):
+def _summary_result(raw, source_snapshot, *, company_name=None, verified_aliases=()):
     try:
         if isinstance(raw, CompanySummaryResult):
             result = raw
@@ -283,6 +283,15 @@ def _summary_result(raw, source_snapshot):
             raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID")
     if "\x00" in result.company_name or "\x00" in result.industry or "\x00" in result.summary:
         raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID")
+    if company_name is not None:
+        # The generated name must be the verified company (or one of its
+        # verified aliases); otherwise the revision would describe another
+        # employer under this company's identity.
+        allowed = {normalize_company_name(company_name)}
+        allowed.update(normalize_company_name(alias) for alias in verified_aliases)
+        allowed.discard("")
+        if normalize_company_name(result.company_name) not in allowed:
+            raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID")
     if not _summary_has_source_support(result, source_snapshot):
         raise ValueError("COMPANY_CONTEXT_SUMMARY_UNSUPPORTED")
     content = _canonical_bytes(result.model_dump()).decode("utf-8")
@@ -630,7 +639,10 @@ def refresh_company_context(store, company_source_id, *, profile_id,
         raw_summary = summarize(summary_input)
     except Exception:
         raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID") from None
-    _, content, content_sha256 = _summary_result(raw_summary, snapshot)
+    _, content, content_sha256 = _summary_result(
+        raw_summary, snapshot, company_name=str(company or ""),
+        verified_aliases=verified_aliases,
+    )
 
     revision_id = identity(
         "company-intelligence-revision", profile_id, source_id, request_id,
