@@ -1,9 +1,10 @@
 """Root-owned job-started guard for the B1 JIT runner image.
 
-actions/runner calls this before every job step set. It fails closed: any event
+actions/runner calls this before every job step set. It fails closed: an event
 not on the allowlist, a pull request whose head repository is not the base
-repository, a pull_request_target, a merge_group, or an unreadable event payload
-makes the hook exit non-zero, which fails the job before any step runs.
+repository, a pull_request_target, a merge_group, a missing GITHUB_REPOSITORY, or an
+unreadable event payload is refused. Refusal exits non-zero and terminates the worker,
+because a non-zero exit alone does not stop always() or failure() steps.
 
 A refusal also terminates the Runner.Worker process that invoked this hook. Exiting
 non-zero alone is not enough: runner 2.339.1 still runs steps guarded by always() or

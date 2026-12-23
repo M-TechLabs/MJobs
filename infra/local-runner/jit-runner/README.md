@@ -16,13 +16,13 @@ audited and merged**. Existing-image read-only verification and gaps are in
 
 | Field | Value |
 | --- | --- |
-| Local tag | `mjobs-jit-runner:20261221-e39331a` |
-| Image ID / RepoDigest to pin | **None yet: requalification pending.** The `sha256:b6b4cf9a…` digest below is superseded; it was built before the root-owned job-started guard was baked in and must not be pinned. |
-| RepoDigest reference | **Pending**: `mjobs-jit-runner@sha256:<new digest from requalification>` |
+| Local tag | `mjobs-jit-runner:offline-ef1b9e234-20261223` |
+| Image ID / RepoDigest to pin | `sha256:c45de3f82ace56de022fd08161a59c6ce0859485228d9fa445be56ce8c1bf5a8` (offline local-contract receipt `b1-runner-image-ef1b9e234-20261223T1324Z`, 67/69 PASS, 2 NOT_MEASURED; live registration and job execution NOT_MEASURED). Supersedes `sha256:b6b4cf9a…`, which predates the job-started guard and must not be pinned. |
+| RepoDigest reference | `mjobs-jit-runner@sha256:c45de3f82ace56de022fd08161a59c6ce0859485228d9fa445be56ce8c1bf5a8` |
 | Entrypoint | `["/usr/bin/python3.12", "-I", "-B", "/opt/mjobs/jit/entrypoint.py"]` |
 | User / group | `1001:1001` (`runner`) |
-| Size / layers / platform | 1,802,723,277 bytes / 18 / linux/amd64 |
-| Created (UTC) | `2026-12-21T19:12:35.73384084Z` |
+| Size / layers / platform | 1,802,786,422 bytes / 20 / linux/amd64 |
+| Created (UTC) | `2026-12-23T13:24:39.075916802Z` |
 | Pinned base | `mjobs-ci-runner@sha256:df6d78b6dccd153c131219803ab8e9ef8db4fee46711d3ddc3f7a46e3ce85481` (Ubuntu 24.04 base digest, Python 3.12.3 + hash-locked `/opt/mjobs/venv`, Node v24.24.0 + npm 11.21.3, actions/runner 2.339.1) |
 | `Runner.Listener` SHA-256 | `73b6a2795e74e051cd8e4956c742fd820012eff7d3253d4fa1a459f4d2653335` |
 | `entrypoint.py` / `jit_config.py` SHA-256 | `7a0c2cb32a1c60c3c597f12db3e2c696f1bec3bf611cc353d3f767c4c711b66b` / `301133790b8f1c1945eafeba7ff013d944f181c643f0baf75688260c0f59a023` |
@@ -51,7 +51,7 @@ docker run --rm -i --pull=never \
    -e https_proxy=http://mjobs-main-integration-egress-proxy:3128 \
    -e http_proxy=http://mjobs-main-integration-egress-proxy:3128 \
    -e NO_PROXY=localhost,127.0.0.1,::1 -e no_proxy=localhost,127.0.0.1,::1] \
-  mjobs-jit-runner@sha256:<requalified digest, pending> \
+  mjobs-jit-runner@sha256:c45de3f82ace56de022fd08161a59c6ce0859485228d9fa445be56ce8c1bf5a8 \
   < encoded_jit_config
 ```
 
