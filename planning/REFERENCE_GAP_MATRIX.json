@@ -362,11 +362,12 @@
       "note": "Protected #1656 verifies local section recommendations against selected goals and sourced facts, visible before/after and missing evidence, and durable private decisions through the mounted Profile workflow."
     },
     "MJ-REF-045": {
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-14-mj-ref-045-professional-contacts.json"
+        "docs/evidence/2026-12-14-mj-ref-045-professional-contacts.json",
+        "docs/evidence/2026-12-21-mj-ref-045-prerequisite-reconciliation.json"
       ],
-      "note": "Mounted SQLite contacts, links, history, export, profile isolation and deletion verified. MJ-REQ-054 and MJ-REQ-121 remain partial."
+      "note": "Profile-scoped contact create/edit, company/job/application links, conservative duplicate review, interaction history, export, isolation and deletion are verified by mounted API/contract and connected browser evidence. Prerequisites MJ-REQ-054, MJ-REQ-121, MJ-REQ-170 and MJ-REQ-239 are reconciled in the dated record; no live provider, deployment or PostgreSQL claim is made."
     },
     "MJ-REF-046": {
       "result": "NOT_RUN",

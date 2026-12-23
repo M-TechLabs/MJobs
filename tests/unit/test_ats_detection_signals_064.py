@@ -397,6 +397,37 @@ class AtsDetectionSignals064Tests(unittest.TestCase):
         self.assertFalse(_career_page_is_corroborated(
             negative, None, homepage_url="https://acme.example"))
 
+    def test_company_name_corroborates_structured_html_career_page(self):
+        from services.company_discovery.flywheel import _career_page_is_corroborated
+
+        page = SimpleNamespace(
+            url="https://acme.example/careers",
+            text='''<html><head><title>Acme Careers</title>
+            <script type="application/ld+json">{"@type":"JobPosting",
+            "identifier":"job-1","title":"Engineer","url":"/jobs/engineer",
+            "hiringOrganization":{"@type":"Organization","name":"Acme"},
+            "potentialAction":{"@type":"ApplyAction","target":"/apply/engineer"}}
+            </script></head><body>Acme careers</body></html>''',
+            headers={"content-type": "text/html"},
+            history=(),
+        )
+
+        self.assertIs(_career_page_is_corroborated(
+            page, None, homepage_url="https://acme.example", company_name="Acme"), True)
+
+    def test_company_name_corroboration_returns_false_when_structured_html_is_absent(self):
+        from services.company_discovery.flywheel import _career_page_is_corroborated
+
+        page = SimpleNamespace(
+            url="https://acme.example/careers",
+            text="<html><head><title>Acme Careers</title></head><body>About the team</body></html>",
+            headers={"content-type": "text/html"},
+            history=(),
+        )
+
+        self.assertIs(_career_page_is_corroborated(
+            page, None, homepage_url="https://acme.example", company_name="Acme"), False)
+
 
 if __name__ == "__main__":
     unittest.main()

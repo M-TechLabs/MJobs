@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "task": "PR #1905 B2 pre-push local gate after merging live origin/main",
+  "executed_at_utc": "2026-12-22T23:15:48Z",
+  "tested_head": "29890bffe1a14c06332a031763ee2ab6c5eea2d9",
+  "tested_branch": "MulattoTech/fix-1905-rebase",
+  "base": "origin/main",
+  "base_sha": "2e5df0d91710ab34d25ba2440df65493b355119e",
+  "interpreter": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe",
+  "virtual_environment": "H:\\DEV\\MJobs\\.venv",
+  "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe tools/dev/prepush.py --integration --integration-target tests/integration/test_professional_contacts_mount.py --budget-seconds 1800 --python-timeout-seconds 1800",
+  "verdict": "PASS",
+  "runtime_seconds": 1308.9,
+  "budget_seconds": 1800,
+  "steps": [
+    {"name": "diff-check", "result": "PASS", "seconds": 0.1},
+    {"name": "repository-policy", "result": "PASS", "seconds": 0.5},
+    {"name": "secret-scan", "result": "PASS", "seconds": 9.0, "scope": "4946 working-tree files and 372 branch-diff lines"},
+    {"name": "python-tests", "result": "PASS", "seconds": 1285.5, "scope": "broad unit suite"},
+    {"name": "web", "result": "SKIP", "reason": "no changed web files"},
+    {"name": "docker-integration", "result": "PASS", "seconds": 13.8, "postgresql": "17", "redis": "7", "targets": 5, "passed": 18, "subtests_passed": 18, "test_seconds": 7.74, "fixture": "mjobs-prepush-77c5ff416de5", "fixture_disposition": "removed"}
+  ],
+  "note": "B2 tested the clean merge commit before this receipt-only documentation commit. No hosted CI, deployment, live provider, or independent review is claimed."
+}

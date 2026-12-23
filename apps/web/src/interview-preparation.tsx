@@ -7,6 +7,8 @@ import {
   evaluateSessionInterviewFeedback, LOCAL_INTERVIEW_RUBRIC_ID, LOCAL_INTERVIEW_RUBRIC_VERSION,
   sessionFeedbackSegments, sessionFeedbackVersion,
 } from './interview-feedback-session';
+import type {InterviewTranscriptQuality} from './interview-feedback';
+import type {LocalInterviewTranscriptEvidence} from './interview-transcript';
 import {
   deleteMockInterviewSession, loadMockInterviewSessions, mockInterviewExportFilename,
   saveMockInterviewSession, type MockInterviewSession, type SessionStorage,
@@ -16,6 +18,7 @@ import {
   type PrivateAudioScope, type PrivateAudioStore,
 } from './private-audio-store';
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import './interview-feedback.css';
 
 export type InterviewPrepSource = string;
 
@@ -260,23 +263,106 @@ function shortDate(value: string) {
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
 }
 
+function LocalFeedbackHistory({sessions, entries}: {
+  sessions: readonly MockInterviewSession[];
+  entries: readonly InterviewFeedbackHistoryEntry[];
+}) {
+  const sessionsById = new Map(sessions.map(session => [session.id, session]));
+  const active = entries
+    .filter(entry => {
+      const session = sessionsById.get(entry.sessionId);
+      return Boolean(session && entry.sessionVersion === sessionFeedbackVersion(session));
+    })
+    .sort((left, right) => Date.parse(right.recordedAt) - Date.parse(left.recordedAt)
+      || Date.parse(right.sessionStartedAt) - Date.parse(left.sessionStartedAt));
+  if (!active.length) return null;
+  return <section className="interview-feedback-history" aria-label="Local interview feedback history">
+    <h5>Local feedback history</h5>
+    <p className="interview-feedback-note">
+      Saved observations across sessions for this profile and job in this browser. No transcript text is stored; no personality or hiring inference is made. Editing or deleting a session updates this history.
+    </p>
+    <ol className="interview-feedback-history-list">
+      {active.map(entry => {
+        const pace = entry.result.observations.find(row => row.kind === 'PACE');
+        const filler = entry.result.observations.find(row => row.kind === 'FILLER');
+        const rubricCount = entry.result.observations.filter(row => row.kind === 'RUBRIC_LEXICAL_EVIDENCE').length;
+        const segmentLinks = new Map<string, string>();
+        for (const observation of entry.result.observations) {
+          for (const segmentId of observation.segmentIds) {
+            if (!segmentLinks.has(segmentId)) segmentLinks.set(segmentId, segmentId);
+          }
+          for (const timing of observation.timings ?? []) {
+            segmentLinks.set(timing.segmentId, `${timing.segmentId} (${timing.startMs}-${timing.endMs}ms)`);
+          }
+        }
+        const uncertainties = [...new Set(
+          entry.result.observations
+            .filter(row => row.status === 'UNAVAILABLE' && row.uncertainty)
+            .map(row => row.uncertainty as string),
+        )];
+        return <li key={`${entry.sessionId}:${entry.sessionVersion}`} className="interview-feedback-history-item">
+          <div className="interview-feedback-history-head">
+            <strong>Session {shortDate(entry.sessionStartedAt)}</strong>
+            <span>rubric {entry.rubricId} v{entry.rubricVersion}</span>
+          </div>
+          <div className="interview-feedback-history-metrics">
+            <span className={`interview-feedback-pill ${pace?.status === 'AVAILABLE' ? 'is-available' : 'is-unavailable'}`}>
+              Pace: {pace?.status === 'AVAILABLE' ? `${pace.value} WPM` : 'unavailable'}
+            </span>
+            <span className={`interview-feedback-pill ${filler?.status === 'AVAILABLE' ? 'is-available' : 'is-unavailable'}`}>
+              Filler: {filler?.status === 'AVAILABLE' ? `${filler.value}` : 'unavailable'}
+            </span>
+            <span className="interview-feedback-pill is-observed">
+              Lexical evidence: {rubricCount}
+            </span>
+          </div>
+          <p className="interview-feedback-meta">
+            Recorded {shortDate(entry.recordedAt)} · version {entry.sessionVersion}
+            {segmentLinks.size > 0 ? ` · segments ${[...segmentLinks.values()].join(', ')}` : ''}
+          </p>
+          {uncertainties.length > 0 && <p className="interview-feedback-meta">
+            Uncertainty: {uncertainties.join(' ')}
+          </p>}
+        </li>;
+      })}
+    </ol>
+  </section>;
+}
+
 function SessionFeedback({session, entry, onEvaluate, onDelete}: {
   session: MockInterviewSession;
   entry: InterviewFeedbackHistoryEntry | undefined;
-  onEvaluate: (session: MockInterviewSession) => void;
+  onEvaluate: (session: MockInterviewSession, evidence?: LocalInterviewTranscriptEvidence) => void;
   onDelete: (session: MockInterviewSession) => void;
 }) {
+  const [transcript, setTranscript] = useState('');
+  const [transcriptQuality, setTranscriptQuality] = useState<InterviewTranscriptQuality>('HIGH');
   const current = entry && entry.sessionVersion === sessionFeedbackVersion(session) ? entry : null;
   const segments = sessionFeedbackSegments(session);
-  return <section aria-label={`Local delivery and content feedback ${session.startedAt}`}>
+  return <section className="interview-feedback-panel" aria-label={`Local delivery and content feedback ${session.startedAt}`}>
     <h6>Local delivery and content feedback</h6>
-    <p>Evaluated in this browser from the saved response text and a fixed local rubric. Typed responses carry no reliable timing, so pace and filler-word measurements are reported unavailable. No audio is transcribed, uploaded, or analysed; no personality or hiring inference is made. Feedback history shares this session's profile and job retention and is deleted with the session.</p>
-    <button type="button" disabled={!segments.length} onClick={() => onEvaluate(session)}>Evaluate local feedback</button>
-    {!segments.length && <p>Add at least one text response before evaluating local feedback.</p>}
-    {current && <div>
-      <p>Recorded {shortDate(current.recordedAt)} · rubric {current.rubricId} version {current.rubricVersion} · session version {current.sessionVersion}</p>
-      <p>Evidence segments: {segments.map(segment => `${segment.id} → ${segment.prompt || segment.questionId}`).join(' · ')}</p>
-      <ul>{current.result.observations.map((observation, index) => <li key={`${observation.kind}-${observation.criterionId ?? index}`}>
+    <p className="interview-feedback-note">Feedback is evaluated in this browser using saved responses and a fixed local rubric. Pace and filler-word evidence is available only when you provide a high-quality WebVTT transcript with one timed cue that exactly matches each saved response. Transcript text is not stored in browser storage; clear it here when you finish. History stores response links, timings, rubric metadata, and observations. Audio is never transcribed, uploaded, or analysed. No personality or hiring inference is made. Feedback history shares this session's profile and job retention and is deleted with the session.</p>
+    <label>Optional timed transcript (WebVTT)
+      <textarea value={transcript} onChange={event => setTranscript(event.target.value)} rows={5}
+        placeholder={'WEBVTT\n\n00:00:00.000 --> 00:00:12.000\nExact saved response text'} />
+    </label>
+    {transcript.trim() && <label>Transcript quality
+      <select value={transcriptQuality} onChange={event => setTranscriptQuality(event.target.value as InterviewTranscriptQuality)}>
+        <option value="HIGH">High</option><option value="UNCERTAIN">Uncertain</option><option value="LOW">Low</option>
+      </select>
+    </label>}
+    <div className="interview-feedback-actions">
+      <button type="button" disabled={!segments.length}
+        onClick={() => onEvaluate(session, transcript.trim() ? {quality: transcriptQuality, webVtt: transcript} : undefined)}>
+        Evaluate local feedback
+      </button>
+      {transcript && <button type="button" onClick={() => { setTranscript(''); setTranscriptQuality('HIGH'); }}>Clear transcript text</button>}
+    </div>
+    {!segments.length && <p className="interview-feedback-meta">Add at least one text response before evaluating local feedback.</p>}
+    {current && <div className="interview-feedback-results">
+      <p className="interview-feedback-meta">Recorded {shortDate(current.recordedAt)} · rubric {current.rubricId} version {current.rubricVersion} · session version {current.sessionVersion}</p>
+      <p className="interview-feedback-meta">Evidence segments: {segments.map(segment => `${segment.id} → ${segment.prompt || segment.questionId}`).join(' · ')}</p>
+      <ul className="interview-feedback-observations">{current.result.observations.map((observation, index) => <li key={`${observation.kind}-${observation.criterionId ?? index}`}>
         <strong>{observation.kind === 'RUBRIC_LEXICAL_EVIDENCE'
           ? `${observation.criterionId ?? 'rubric'} lexical evidence` : observation.kind.toLowerCase()}</strong>{' '}
         {observation.status === 'AVAILABLE'
@@ -288,10 +374,12 @@ function SessionFeedback({session, entry, onEvaluate, onDelete}: {
         {` · segments ${observation.segmentIds.length ? observation.segmentIds.join(', ') : 'none'}`}
         {observation.timings?.length ? ` · timings ${observation.timings.map(timing => `${timing.segmentId} ${timing.startMs}-${timing.endMs}ms`).join(', ')}` : ''}
       </li>)}</ul>
-      <p>Rubric observations show exact whole-word answer terms only; they are not scores or judgments.</p>
-      <button type="button" onClick={() => onDelete(session)}>Delete local feedback</button>
+      <p className="interview-feedback-note">Rubric observations show exact whole-word answer terms only; they are not scores or judgments.</p>
+      <div className="interview-feedback-actions">
+        <button type="button" onClick={() => onDelete(session)}>Delete local feedback</button>
+      </div>
     </div>}
-    {!current && segments.length > 0 && <p>No saved local feedback matches this session version.</p>}
+    {!current && segments.length > 0 && <p className="interview-feedback-meta">No saved local feedback matches this session version.</p>}
   </section>;
 }
 
@@ -691,9 +779,9 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     }
   }
 
-  function evaluateLocalFeedback(session: MockInterviewSession) {
+  function evaluateLocalFeedback(session: MockInterviewSession, evidence?: LocalInterviewTranscriptEvidence) {
     try {
-      const result = evaluateSessionInterviewFeedback(session);
+      const result = evaluateSessionInterviewFeedback(session, evidence);
       if (result.sessionId !== session.id || !result.sessionVersion) {
         throw new Error('This session cannot be evaluated because its identifiers are invalid.');
       }
@@ -1058,6 +1146,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
           </label>
           <button type="button" disabled={!selectedQuestionIds.length} onClick={startMockSession}>{audioOptIn ? 'Start practice session with local audio' : 'Start text-only practice session'}</button>
         </>}
+        <LocalFeedbackHistory sessions={sessions} entries={feedbackHistory} />
         {sessions.map(session => <article key={session.id} aria-label={`Practice session ${session.startedAt}`}>
           <h5>{shortDate(session.startedAt)} · prep version {session.packVersion}</h5>
           {session.stoppedAt ? <p>Stopped {shortDate(session.stoppedAt)}</p> : <p role="status">Session in progress · {Math.max(0, Math.floor((sessionClock - Date.parse(session.startedAt)) / 1000))} seconds</p>}

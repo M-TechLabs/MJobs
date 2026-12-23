@@ -1,6 +1,6 @@
 """Decide whether a change needs the heavy hosted jobs (integration shards, Compose).
 
-Documentation-only pull-request and merge-queue changes may skip the heavy jobs
+Documentation-only pull-request changes may skip the heavy jobs
 through a job-level ``if``. Every uncertain case fails safe to ``heavy=true``.
 """
 from __future__ import annotations
@@ -22,21 +22,21 @@ def is_docs_only(paths: list[str]) -> bool:
 
 
 def heavy_required(event: str, paths: list[str] | None) -> bool:
-    if event not in EVENTS_WITH_DIFF or paths is None:
+    if event != 'pull_request' or paths is None:
         return True
     return not is_docs_only(paths)
 
 
 def fast_gate_skip_allowed(job: str, *, draft: bool, heavy: bool) -> bool:
-    """Only draft PRs and docs-only PR/queue heads may skip expensive fast jobs."""
+    """Only draft/docs-only PRs may skip fast jobs; queue callers force heavy=True."""
     return job in {'python', 'web'} and (draft or not heavy)
 
 
-def heavy_job_should_run(event: str, *, draft: bool, heavy: bool) -> bool:
-    """Run heavy jobs for non-diff events, ready code PRs, and code merge groups."""
-    if event not in EVENTS_WITH_DIFF:
+def heavy_job_should_run(event: str, *, draft: bool, heavy: bool, audit_go: bool = False) -> bool:
+    """Mirror scheduling for tests; workflow expressions enforce audit GO directly."""
+    if event != 'pull_request':
         return True
-    return heavy and (event == 'merge_group' or (event == 'pull_request' and not draft))
+    return audit_go and heavy and not draft
 
 
 def changed_paths() -> list[str] | None:

@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from services.discovery import dice_preview
 from services.discovery.sources.http_client import SourceHttpClient
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.collect import _close_source_adapter
@@ -62,6 +63,7 @@ def loopback_http_server(loopback_socket_guard):
         "connection_closed": threading.Event(),
         "requests": {path: threading.Event() for path in ("/hold", "/cancel")},
         "release": {path: threading.Event() for path in ("/hold", "/cancel")},
+        "dice_requests": [],
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -105,6 +107,33 @@ def loopback_http_server(loopback_socket_guard):
             else:
                 self.wfile.write(body)
 
+        def do_POST(self):
+            message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            method = message["method"]
+            with records_lock:
+                state["dice_requests"].append((
+                    self.client_address[1], method, self.headers.get("Mcp-Session-Id"),
+                    self.headers.get("Cookie"), time.monotonic(),
+                ))
+            if method == "initialize":
+                result = {"protocolVersion": dice_preview.MCP_PROTOCOL_VERSION}
+            else:
+                result = {"structuredContent": {"data": [{
+                    "title": "Engineer", "companyName": "Fixture Co",
+                    "detailsPageUrl": "https://www.dice.com/job-detail/fixture",
+                }]}}
+            body = (json.dumps({"id": message["id"], "result": result}).encode()
+                    if "id" in message else b"")
+            self.send_response(200 if body else 202)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            if method == "initialize":
+                self.send_header("Mcp-Session-Id", "fixture-session")
+                self.send_header("Set-Cookie", "session=discard; Path=/")
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+
         def log_message(self, *_args):
             return
 
@@ -138,6 +167,32 @@ def loopback_http_server(loopback_socket_guard):
         server.server_close()
         thread.join(timeout=2)
         assert not thread.is_alive(), "loopback HTTP fixture thread did not stop"
+
+
+def test_dice_preview_reuses_one_connection_per_preview_without_cookies_or_cache(
+        monkeypatch, loopback_http_server):
+    server, _, state = loopback_http_server
+    monkeypatch.setattr(
+        dice_preview, "DICE_MCP_ENDPOINT", f"http://127.0.0.1:{server.server_port}/rpc",
+    )
+    monkeypatch.setattr(dice_preview, "_DICE_RATE_GATE", dice_preview.RateGate())
+
+    for connection_count in (1, 2):
+        assert len(dice_preview.search_dice_jobs("fixture")) == 1
+        assert state["connection_closed"].wait(timeout=2)
+        assert state["closed_connections"] == state["accepted_connections"] == connection_count
+
+    requests = state["dice_requests"]
+    assert [method for _, method, _, _, _ in requests] == [
+        "initialize", "notifications/initialized", "tools/call",
+    ] * 2
+    assert len({port for port, *_ in requests}) == 2
+    assert [session for _, _, session, _, _ in requests] == [
+        None, "fixture-session", "fixture-session",
+    ] * 2
+    assert all(cookie is None for _, _, _, cookie, _ in requests)
+    assert all(current[-1] - previous[-1] >= 0.8
+               for previous, current in zip(requests, requests[1:]))
 
 
 @pytest.fixture

@@ -121,7 +121,7 @@ describe('Daily matched jobs inbox', () => {
     };
     await render(<DailyReviewInbox {...props({ onDecision })} />);
     await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
-    expect(getByRole(inbox(), 'button', { name: 'Mark reviewed' }).hasAttribute('disabled')).toBe(true);
+    expect(getByRole(inbox(), 'button', { name: 'Mark reviewed' }).getAttribute('aria-disabled')).toBe('true');
 
     await render(<DailyReviewInbox {...props({ profileId: 'profile-b', batchProfileId: 'profile-b', batch: newerBatch, onDecision })} />);
     expect(inbox().textContent).toContain('Profile profile-b · Batch version ' + 'b'.repeat(64));
@@ -138,7 +138,7 @@ describe('Daily matched jobs inbox', () => {
     await act(async () => oldWrite.resolve());
     expect(getByText(inbox(), 'New profile role')).toBeTruthy();
     expect(queryByText(inbox(), 'The review choice could not be saved. Try again.')).toBeNull();
-    expect(getByRole(inbox(), 'button', { name: 'Mark reviewed' }).hasAttribute('disabled')).toBe(false);
+    expect(getByRole(inbox(), 'button', { name: 'Mark reviewed' }).getAttribute('aria-disabled')).toBeNull();
   });
 
   it('does not surface an old-profile rejection after a scope switch', async () => {
@@ -224,5 +224,115 @@ describe('Daily matched jobs inbox', () => {
     expect(getByRole(inbox(), 'status').textContent).toContain('Loading daily matched jobs');
     expect(queryByText(inbox(), 'Systems Engineer')).toBeNull();
     expect(queryByText(inbox(), 'Profile profile-b')).toBeNull();
+  });
+
+  it('shows item count badge, kind summary, and announces busy and saved states', async () => {
+    const pending = deferred<void>();
+    const onDecision = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(undefined);
+    const mixedBatch: DailyReviewBatch = {
+      ...batch,
+      has_more: true,
+      items: [
+        batch.items[0],
+        { ...batch.items[0], job_id: 'job-2', kind: 'MATERIAL_CHANGE', title: 'Platform Engineer' },
+        { ...batch.items[0], job_id: 'job-3', kind: 'ATTENTION', title: 'Data Engineer' },
+      ],
+    };
+    await render(<DailyReviewInbox {...props({ batch: mixedBatch, onDecision })} />);
+    expect(inbox().querySelector('.review-queue-count')?.textContent).toBe('3 shown');
+    expect(getByText(inbox(), '1 new match, 1 material change, 1 needs attention')).toBeTruthy();
+
+    const firstArticle = getByRole(inbox(), 'article', { name: 'Systems Engineer at Fixture Co' });
+    const markBtn = getByRole(firstArticle, 'button', { name: 'Mark reviewed' });
+    const snoozeBtn = getByRole(firstArticle, 'button', { name: 'Snooze' });
+    markBtn.focus();
+    await click(markBtn);
+    expect(markBtn.getAttribute('aria-busy')).toBe('true');
+    expect(snoozeBtn.getAttribute('aria-busy')).toBeNull();
+    expect(snoozeBtn.getAttribute('aria-disabled')).toBe('true');
+    expect(snoozeBtn.hasAttribute('disabled')).toBe(false);
+    expect(markBtn.hasAttribute('disabled')).toBe(false);
+    expect(document.activeElement).toBe(markBtn);
+
+    await act(async () => pending.resolve());
+    expect(markBtn.getAttribute('aria-busy')).toBeNull();
+    expect(getByRole(inbox(), 'status').textContent).toBe('Marked Systems Engineer as reviewed.');
+
+    await click(snoozeBtn);
+    expect(getByRole(inbox(), 'status').textContent).toBe('Snoozed Systems Engineer until the next local review day.');
+  });
+
+  it('shows targeted recovery guidance and reload action for stale/conflict/timeout errors', async () => {
+    const onRefresh = vi.fn();
+    const cases: Array<{ code: string; expected: string }> = [
+      { code: 'DAILY_REVIEW_PROFILE_STALE', expected: 'The active profile changed after this batch loaded' },
+      { code: 'DAILY_REVIEW_JOB_NOT_SELECTED', expected: 'This item is no longer in the current daily batch' },
+      { code: 'DAILY_REVIEW_REQUEST_CONFLICT', expected: 'This decision request conflicted with a previously saved choice' },
+      { code: 'REQUEST_TIMEOUT', expected: 'The review choice timed out before confirmation' },
+    ];
+    for (const testCase of cases) {
+      const error = Object.assign(new Error('synthetic'), { code: testCase.code });
+      const onDecision = vi.fn().mockRejectedValueOnce(error);
+      await render(<DailyReviewInbox {...props({ onDecision, onRefresh })} />);
+      await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+      expect(getByRole(inbox(), 'alert').textContent).toContain(testCase.expected);
+      await click(getByRole(inbox(), 'button', { name: 'Reload batch' }));
+    }
+    expect(onRefresh).toHaveBeenCalledTimes(cases.length);
+  });
+  it('moves focus to the next item after a saved decision removes the acted item', async () => {
+    const twoItems: DailyReviewBatch = {
+      ...batch,
+      items: [batch.items[0], { ...batch.items[0], job_id: 'job-2', kind: 'MATERIAL_CHANGE', title: 'Platform Engineer' }],
+    };
+    const onDecision = vi.fn().mockResolvedValue(undefined);
+    await render(<DailyReviewInbox {...props({ batch: twoItems, onDecision })} />);
+    await click(getByRole(inbox(), 'article', { name: 'Systems Engineer at Fixture Co' }).querySelector('button')!);
+    expect(onDecision).toHaveBeenCalledTimes(1);
+    const remaining: DailyReviewBatch = { ...twoItems, items: [twoItems.items[1]] };
+    await render(<DailyReviewInbox {...props({ batch: remaining, onDecision })} />);
+    expect(document.activeElement?.textContent).toBe('Mark reviewed');
+    expect(document.activeElement?.closest('article')?.getAttribute('aria-label')).toBe('Platform Engineer at Fixture Co');
+  });
+
+  it('moves focus to the inbox heading when the last item is snoozed', async () => {
+    const onDecision = vi.fn().mockResolvedValue(undefined);
+    await render(<DailyReviewInbox {...props({ onDecision })} />);
+    const snooze = getByRole(inbox(), 'article', { name: 'Systems Engineer at Fixture Co' }).querySelectorAll('button')[1];
+    snooze.focus();
+    await click(snooze);
+    expect(document.activeElement).toBe(snooze);
+    expect(onDecision).toHaveBeenCalledTimes(1);
+    await render(<DailyReviewInbox {...props({ batch: { ...batch, items: [] }, onDecision })} />);
+    expect(document.activeElement?.tagName).toBe('H2');
+    expect(document.activeElement?.textContent).toBe('Daily matched jobs');
+  });
+
+  it('keeps focus on the acted control while saving and after a failed save', async () => {
+    const pending = deferred<void>();
+    const onDecision = vi.fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(Object.assign(new Error('synthetic'), { code: 'REQUEST_TIMEOUT' }));
+    await render(<DailyReviewInbox {...props({ onDecision })} />);
+    const markBtn = getByRole(inbox(), 'button', { name: 'Mark reviewed' });
+    markBtn.focus();
+    await click(markBtn);
+    expect(document.activeElement).toBe(markBtn);
+    await act(async () => pending.reject(Object.assign(new Error('synthetic'), { code: 'REQUEST_TIMEOUT' })));
+    expect(getByRole(inbox(), 'alert').textContent).toContain('The review choice timed out before confirmation.');
+    expect(document.activeElement).toBe(markBtn);
+    await click(markBtn);
+    expect(onDecision).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps focus on the acted control while the item stays in the batch', async () => {
+    const onDecision = vi.fn().mockResolvedValue(undefined);
+    await render(<DailyReviewInbox {...props({ onDecision })} />);
+    const markBtn = getByRole(inbox(), 'button', { name: 'Mark reviewed' });
+    markBtn.focus();
+    await click(markBtn);
+    expect(getByRole(inbox(), 'status').textContent).toBe('Marked Systems Engineer as reviewed.');
+    expect(document.activeElement).toBe(markBtn);
+    expect(document.activeElement?.tagName).toBe('BUTTON');
   });
 });

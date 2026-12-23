@@ -43,8 +43,28 @@ type Props = {
   /** Next daily boundary, calculated by the caller for this profile/timezone. */
   snoozeUntil: string | (() => string);
   onDecision: (profileId: string, jobId: string, request: DailyReviewDecisionRequest) => Promise<void>;
+  /** Optional refresh callback for recoverable conflict or stale-profile errors. */
+  onRefresh?: () => void;
   /** Optional header action (e.g. refresh button) rendered alongside the heading. */
   headerAction?: React.ReactNode;
+};
+
+type DecisionError = {
+  problem: string;
+  recovery: string;
+  refreshable: boolean;
+};
+
+type BusyAction = {
+  jobId: string;
+  status: DailyReviewDecision;
+};
+
+type UiState = {
+  scope: number;
+  busy: BusyAction | null;
+  error: DecisionError | null;
+  notice: string | null;
 };
 
 const KIND_META: Record<DailyReviewItem['kind'], { label: string; variant: 'current' | 'stale' | 'degraded'; icon: 'check' | 'clock' | 'warning' }> = {
@@ -53,34 +73,128 @@ const KIND_META: Record<DailyReviewItem['kind'], { label: string; variant: 'curr
   ATTENTION: { label: 'Needs attention', variant: 'degraded', icon: 'warning' },
 };
 
+function decisionErrorDetails(error: unknown): DecisionError {
+  const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+    ? error.code
+    : undefined;
+  if (code === 'DAILY_REVIEW_PROFILE_STALE') {
+    return {
+      problem: 'The active profile changed after this batch loaded, so the review choice was not saved.',
+      recovery: 'Reload the batch to review items for the current profile version.',
+      refreshable: true,
+    };
+  }
+  if (code === 'DAILY_REVIEW_JOB_NOT_SELECTED' || code === 'DAILY_REVIEW_JOB_NOT_ELIGIBLE') {
+    return {
+      problem: 'This item is no longer in the current daily batch, so the review choice was not saved.',
+      recovery: 'Reload the batch to view current items.',
+      refreshable: true,
+    };
+  }
+  if (code === 'DAILY_REVIEW_REQUEST_CONFLICT') {
+    return {
+      problem: 'This decision request conflicted with a previously saved choice.',
+      recovery: 'Reload the batch to verify the saved status.',
+      refreshable: true,
+    };
+  }
+  if (code === 'REQUEST_TIMEOUT') {
+    return {
+      problem: 'The review choice timed out before confirmation.',
+      recovery: 'Retry the action or reload the batch to confirm whether it was saved.',
+      refreshable: true,
+    };
+  }
+  return {
+    problem: 'The review choice could not be saved. Try again.',
+    recovery: 'Check local API connectivity and retry the action.',
+    refreshable: false,
+  };
+}
+
+/**
+ * Decision control that never becomes natively disabled while a save is pending, so keyboard focus
+ * stays on the acted control (native disabled drops focus to BODY). Blocked clicks are ignored.
+ */
+function DecisionButton({ variant, busy, blocked, onClick, children }: {
+  variant: 'secondary' | 'quiet';
+  busy: boolean;
+  blocked: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return <button
+    type="button"
+    className={`ui-button ui-button-${variant} ui-button-small`}
+    aria-busy={busy || undefined}
+    aria-disabled={blocked || busy || undefined}
+    onClick={blocked || busy ? undefined : onClick}
+  >{children}</button>;
+}
+
+function summarizeKinds(items: DailyReviewItem[]): string {
+  let newMatches = 0;
+  let materialChanges = 0;
+  let attention = 0;
+  for (const item of items) {
+    if (item.kind === 'NEW_MATCH') newMatches += 1;
+    else if (item.kind === 'MATERIAL_CHANGE') materialChanges += 1;
+    else attention += 1;
+  }
+  const parts: string[] = [];
+  if (newMatches > 0) parts.push(`${newMatches} new match${newMatches === 1 ? '' : 'es'}`);
+  if (materialChanges > 0) parts.push(`${materialChanges} material change${materialChanges === 1 ? '' : 's'}`);
+  if (attention > 0) parts.push(`${attention} needs attention`);
+  return parts.join(', ');
+}
+
 /** Inbox presentation only; decisions are persisted by the profile-scoped API. */
-export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil, onDecision, headerAction }: Props) {
+export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil, onDecision, onRefresh, headerAction }: Props) {
   const scopeKey = JSON.stringify([profileId, batchProfileId, batch.profile_version, batch.day, batch.timezone]);
   const scopeRef = useRef({ key: scopeKey, generation: 0 });
   const scopeGeneration = scopeRef.current.key === scopeKey
     ? scopeRef.current.generation : scopeRef.current.generation + 1;
   const mountedRef = useRef(true);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  /** After a saved decision removes its item, focus moves to the next item (or the heading) once the batch updates. */
+  const pendingFocusRef = useRef<{ removed: string; target: string | null } | null>(null);
   const requestIdsRef = useRef(new Map<string, DailyReviewDecisionRequest>());
-  const [uiState, setUiState] = useState<{ scope: number; busy: string | null; error: string | null }>({
-    scope: scopeGeneration, busy: null, error: null,
+  const [uiState, setUiState] = useState<UiState>({
+    scope: scopeGeneration, busy: null, error: null, notice: null,
   });
   useLayoutEffect(() => {
     if (scopeRef.current.key !== scopeKey) {
       scopeRef.current = { key: scopeKey, generation: scopeRef.current.generation + 1 };
       requestIdsRef.current.clear();
-      setUiState({ scope: scopeRef.current.generation, busy: null, error: null });
+      setUiState({ scope: scopeRef.current.generation, busy: null, error: null, notice: null });
     }
   }, [scopeKey]);
   useLayoutEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || batch.items.some(item => item.job_id === pending.removed)) return;
+    pendingFocusRef.current = null;
+    const next = pending.target === null ? undefined : Array.from(
+      listRef.current?.querySelectorAll<HTMLElement>('li[data-job-id]') ?? [],
+    ).find(element => element.dataset.jobId === pending.target);
+    const nextButton = next?.querySelector<HTMLButtonElement>('button');
+    (nextButton ?? headingRef.current)?.focus();
+  });
   const scopeMatches = profileId.length > 0 && profileId === batchProfileId && /^[0-9a-f]{64}$/.test(batch.profile_version);
-  const currentState = uiState.scope === scopeGeneration ? uiState : { scope: scopeGeneration, busy: null, error: null };
+  const currentState = uiState.scope === scopeGeneration ? uiState : { scope: scopeGeneration, busy: null, error: null, notice: null };
+  const itemCountLabel = batch.has_more
+    ? `${batch.items.length} shown`
+    : `${batch.items.length} item${batch.items.length === 1 ? '' : 's'}`;
+  const kindSummary = summarizeKinds(batch.items);
 
   async function decide(jobId: string, decision: DailyReviewDecision) {
     if (!scopeMatches || currentState.busy) return;
     const actionScope = scopeGeneration;
+    const itemTitle = batch.items.find(item => item.job_id === jobId)?.title || 'item';
     const requestKey = `${scopeKey}\u0000${jobId}\u0000${decision}`;
     const request: DailyReviewDecisionRequest = requestIdsRef.current.get(requestKey) ?? {
       status: decision,
@@ -91,16 +205,23 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
       ...(decision === 'SNOOZED' ? { snooze_until: typeof snoozeUntil === 'function' ? snoozeUntil() : snoozeUntil } : {}),
     };
     requestIdsRef.current.set(requestKey, request);
-    setUiState({ scope: actionScope, busy: jobId, error: null });
+    pendingFocusRef.current = null;
+    setUiState({ scope: actionScope, busy: { jobId, status: decision }, error: null, notice: null });
     try {
       await onDecision(profileId, jobId, request);
       if (mountedRef.current && scopeRef.current.generation === actionScope) {
         requestIdsRef.current.delete(requestKey);
-        setUiState({ scope: actionScope, busy: null, error: null });
+        const index = batch.items.findIndex(item => item.job_id === jobId);
+        const neighbour = batch.items[index + 1] ?? batch.items[index - 1];
+        pendingFocusRef.current = { removed: jobId, target: neighbour?.job_id ?? null };
+        const notice = decision === 'REVIEWED'
+          ? `Marked ${itemTitle} as reviewed.`
+          : `Snoozed ${itemTitle} until the next local review day.`;
+        setUiState({ scope: actionScope, busy: null, error: null, notice });
       }
-    } catch {
+    } catch (error) {
       if (mountedRef.current && scopeRef.current.generation === actionScope) {
-        setUiState({ scope: actionScope, busy: null, error: 'The review choice could not be saved. Try again.' });
+        setUiState({ scope: actionScope, busy: null, error: decisionErrorDetails(error), notice: null });
       }
     }
   }
@@ -108,10 +229,13 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
   return <section className="daily-inbox-section" aria-label="Daily matched jobs inbox">
     <div className="ledger-section-heading">
       <div>
-        <h2>Daily matched jobs</h2>
+        <h2 ref={headingRef} tabIndex={-1}>Daily matched jobs</h2>
         <p>Matches and changes from today’s local review window.</p>
       </div>
-      {headerAction && <div className="ledger-section-action">{headerAction}</div>}
+      {(scopeMatches || headerAction) && <div className="ledger-section-action">
+        {scopeMatches && <span className={`tag count-badge review-queue-count num${batch.items.length > 0 ? ' is-attention' : ' is-clear'}`}>{itemCountLabel}</span>}
+        {headerAction}
+      </div>}
     </div>
     {!scopeMatches ? <div className="review-queue-loading" role="status">
       <p className="review-queue-loading-text">Loading daily matched jobs for the selected profile.</p>
@@ -123,20 +247,25 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
       <p className="num">For {batch.day} · {batch.timezone}</p>
       <p>Cutoff: <time dateTime={batch.cutoff_start}>{batch.cutoff_start}</time> to <time dateTime={batch.cutoff_end}>{batch.cutoff_end}</time></p>
       <p className="num">Profile {profileId} · Batch version {batch.profile_version}</p>
+      {kindSummary && <p className="num">{kindSummary}</p>}
     </div>
+    {currentState.notice && <p className="daily-inbox-feedback" role="status" aria-live="polite">{currentState.notice}</p>}
     {currentState.error && <ErrorState
       title="Decision not saved"
-      problem={currentState.error}
-      recovery="Check local API connectivity and retry the action."
+      problem={currentState.error.problem}
+      recovery={currentState.error.recovery}
+      action={currentState.error.refreshable && onRefresh
+        ? <Button type="button" variant="secondary" size="small" onClick={onRefresh}>Reload batch</Button>
+        : undefined}
     />}
     {batch.items.length === 0
       ? <EmptyState
           title="No daily items"
           reason="No new matched jobs or review items in this daily window."
         />
-      : <ol className="daily-inbox-list">{batch.items.map(item => {
+      : <ol className="daily-inbox-list" ref={listRef}>{batch.items.map(item => {
         const meta = KIND_META[item.kind];
-        return <li key={item.job_id}>
+        return <li key={item.job_id} data-job-id={item.job_id}>
           <article className="daily-inbox-item" aria-label={`${item.title} at ${item.company}`}>
             <div className="daily-inbox-item-head">
               <div className="daily-inbox-item-title">
@@ -148,20 +277,18 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
                 <p className="daily-inbox-company">{item.company}</p>
               </div>
               <div className="daily-inbox-actions">
-                <Button
-                  type="button"
+                <DecisionButton
                   variant="secondary"
-                  size="small"
-                  disabled={currentState.busy !== null}
+                  busy={currentState.busy?.jobId === item.job_id && currentState.busy.status === 'REVIEWED'}
+                  blocked={currentState.busy !== null}
                   onClick={() => void decide(item.job_id, 'REVIEWED')}
-                >Mark reviewed</Button>
-                <Button
-                  type="button"
+                >Mark reviewed</DecisionButton>
+                <DecisionButton
                   variant="quiet"
-                  size="small"
-                  disabled={currentState.busy !== null}
+                  busy={currentState.busy?.jobId === item.job_id && currentState.busy.status === 'SNOOZED'}
+                  blocked={currentState.busy !== null}
                   onClick={() => void decide(item.job_id, 'SNOOZED')}
-                >Snooze</Button>
+                >Snooze</DecisionButton>
               </div>
             </div>
             <div className="daily-inbox-evidence">

@@ -24,7 +24,18 @@ LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
 # Only these complete reviewed manual workflows may use their dedicated runner groups.
 # An edit to any of these workflows needs a fresh review and a replacement of its pin.
 PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
+# Owner decision 2026-12-23: these CI workflows may run on the org's mtl-local runners, including
+# pull requests and merge groups. An unset variable means GitHub-hosted. See docs/runbooks/LOCAL_RUNNERS.md.
+ROUTED_RUNS_ON = (
+    "${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && "
+    """fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}""")
+ROUTED_WORKFLOWS = frozenset({
+    'ai-task-settings-acceptance.yml', 'browser-regression.yml', 'ci.yml', 'codespaces.yml',
+    'connected-acceptance.yml', 'dependency-review.yml', 'integration.yml',
+    'scoring-acceptance.yml', 'secret-scan.yml',
+})
 LOCAL_RUNNER_WORKFLOW_HASHES = {
+    'b1-local-shard-qualification.yml': '8afadf69da3ba2edbcbe196a90ab499c75adec58f2ced40aa391825f24215bf4',
     'local-runner-pilot.yml': '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd',
     'local-runner-benchmark.yml': '5fff8b2c7c18edc79af094b501de1f3b2a1ee08ac02a76dfb4d6a3c689bd8ef3',
     'local-runner-main-integration.yml': '72617a2aa1b3c7d4a92388d5cd7ff32592953544b56b0a93f2e3f8ba6cbb682b',
@@ -54,10 +65,12 @@ def check_markdown(root: Path, paths: list[str]) -> list[str]:
 # The one reviewed exception to "PR jobs have no write permission": the automatic DeepSeek
 # first-pass review may only write PR comments, and only for same-repository PRs.
 COMMENT_ONLY_PR_JOB = ('deepseek-pr-review.yml', 'review')
+AUDIT_GO = "contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))"
+PR_AUDIT_GATE = "github.event_name != 'pull_request' || " + AUDIT_GO
 FORK_GUARD = (
     'github.event.pull_request.head.repo.full_name == github.repository && '
     'github.event.pull_request.head.repo.fork == false && '
-    "github.event.pull_request.user.type != 'Bot'")
+    "github.event.pull_request.user.type != 'Bot' && " + AUDIT_GO)
 
 
 def _comment_only_review_errors(file_name: str, job_name: str, job: dict, writes: set) -> list[str]:
@@ -110,7 +123,9 @@ def check_workflows(root: Path) -> list[str]:
             errors.append(f'{path.name}: default token permissions must be contents: read')
         for name, job in doc.get('jobs', {}).items():
             runner = job.get('runs-on')
-            if not exact_local_runner and (not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
+            routed = runner == ROUTED_RUNS_ON and path.name in ROUTED_WORKFLOWS
+            if not exact_local_runner and not routed and (
+                    not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
             if not str(job.get('timeout-minutes', '')).isdigit():
                 errors.append(f'{path.name}/{name}: explicit timeout required')
@@ -143,14 +158,13 @@ def _unconditional_failure_gate(item: object) -> bool:
             and item.get('continue-on-error') in (None, False, 'false'))
 
 
-# The only job-level condition that still counts as an enforced boundary: documentation-only
-# pull-request/merge-queue scope (tools.ci.changed_scope) skips the heavy job, and a sibling
-# always-run aggregate job reports the stable required check name.
+# Reviewed conditions: PR draft/docs scoping and direct exact-head audit membership.
+# Merge groups never use PR scope exceptions; their aggregates require execution.
 SCOPE_JOB_CONDITION = "needs.changes.outputs.heavy == 'true'"
-FAST_SCOPE_JOB_CONDITION = ("(github.event_name != 'pull_request' && github.event_name != 'merge_group') || "
-                            "((github.event_name == 'pull_request' && github.event.pull_request.draft == false || "
-                            "github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')")
-HEAVY_SCOPE_JOB_CONDITION = FAST_SCOPE_JOB_CONDITION
+FAST_SCOPE_JOB_CONDITION = "(github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')"
+HEAVY_SCOPE_JOB_CONDITION = (
+    "github.event_name != 'pull_request' || (" + AUDIT_GO
+    + " && github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')")
 
 
 HEAVY_JOB_IDS = frozenset({'shard', 'full-stack'})
@@ -493,6 +507,49 @@ def check_private_paths(root: Path) -> list[str]:
     return errors
 
 
+def check_pr_audit_contract(root: Path) -> list[str]:
+    """Pin the reviewed scheduling boundary; no candidate script authorizes heavy PR jobs."""
+    light = {'ci.yml', 'secret-scan.yml', 'dependency-review.yml'}
+    extra = {'scoring-acceptance.yml', 'ai-task-settings-acceptance.yml',
+             'codespaces.yml', 'fleet-control.yml'}
+    heavy = {'integration.yml': 'shard', 'connected-acceptance.yml': 'full-stack'}
+    expected_pr = light | extra | set(heavy) | {'deepseek-pr-review.yml'}
+    errors = []
+    docs = {p.name: yaml.load(p.read_text('utf-8'), Loader=yaml.BaseLoader)
+            for p in (root / '.github/workflows').glob('*.yml')}
+    actual_pr = {name for name, doc in docs.items() if 'pull_request' in doc.get('on', {})}
+    if actual_pr != expected_pr:
+        errors.append('PR audit: unexpected pull_request workflow inventory')
+    for name in expected_pr:
+        doc = docs.get(name, {})
+        concurrency = doc.get('concurrency', {})
+        if (concurrency.get('cancel-in-progress') != "${{ github.event_name == 'pull_request' }}"
+                or 'github.event.pull_request.number' not in concurrency.get('group', '')):
+            errors.append(f'{name}: PR audit requires per-PR cancellation')
+        if name != 'deepseek-pr-review.yml' and (
+                'merge_group' not in doc.get('on', {}) or 'github.run_id' not in concurrency.get('group', '')):
+            errors.append(f'{name}: merge groups need full validation and unique non-cancelling groups')
+        if name in light:
+            continue
+        types = doc.get('on', {}).get('pull_request', {}).get('types', [])
+        if not {'labeled', 'unlabeled', 'synchronize'} <= set(types):
+            errors.append(f'{name}: audit label changes and new heads must reevaluate')
+        jobs = doc.get('jobs', {})
+        for job_id, job in jobs.items():
+            expected = PR_AUDIT_GATE
+            if name in heavy:
+                expected = (HEAVY_SCOPE_JOB_CONDITION if job_id == heavy[name]
+                            else f'always() && ({PR_AUDIT_GATE})' if job_id == 'required'
+                            else PR_AUDIT_GATE)
+            elif name == 'deepseek-pr-review.yml':
+                expected = FORK_GUARD
+            if ' '.join(str(job.get('if', '')).split()) != expected:
+                errors.append(f'{name}/{job_id}: exact-head audit expression changed or missing')
+    if set(docs.get('verified-review.yml', {}).get('on', {})) != {'workflow_dispatch'}:
+        errors.append('verified-review.yml: documentation comments must be manual, not a fourth pre-GO family')
+    return errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', type=Path, default=ROOT)
@@ -502,6 +559,7 @@ def main() -> int:
     errors = (check_markdown(root, DOCS) + check_workflows(root)
               + check_required_ci(root) + check_acceptance_dashboard_gate(root)
               + check_fast_skip_contract(root)
+              + check_pr_audit_contract(root)
               + check_private_paths(root)
               + ([] if ownership_current else [ownership_message]))
     for error in errors:
