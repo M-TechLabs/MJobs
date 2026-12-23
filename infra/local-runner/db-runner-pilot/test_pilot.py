@@ -134,6 +134,16 @@ def test_network_requires_owned_internal_identity():
         contract.verify_network(row, 'a' * 64, 'b' * 32)
 
 
+def test_dedicated_labels_are_exact_and_case_normalized():
+    assert contract.verify_labels(list(contract.PILOT_LABELS)) == contract.PILOT_LABELS
+    assert contract.verify_labels([value.upper() for value in contract.PILOT_LABELS]) == contract.PILOT_LABELS
+    for bad in (list(contract.PILOT_LABELS[:-1]), list(contract.PILOT_LABELS) + ['extra'],
+                ['self-hosted'] * 6, list(contract.PILOT_LABELS[:-1]) + ['mjobs-b1-pilot '],
+                [None] * 6, list(contract.PILOT_LABELS[:-1]) + ['mjobs-b1-pіlot']):
+        with pytest.raises(contract.Refusal):
+            contract.verify_labels(bad)
+
+
 def test_dependency_files_and_installed_versions_fail_closed(tmp_path):
     source = tmp_path / 'requirements.txt'
     source.write_text('sample==1\n')

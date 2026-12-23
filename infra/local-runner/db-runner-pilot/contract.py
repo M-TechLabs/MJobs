@@ -14,6 +14,7 @@ MEMORY = 4 * 1024**3
 PIDS = 512
 TIMEOUT = 2100
 OWNER_LABEL = 'io.mjobs.b1-db-pilot'
+PILOT_LABELS = ('self-hosted', 'linux', 'x64', 'mjobs-local-pr', 'mjobs-local-pool', 'mjobs-b1-pilot')
 
 
 class Refusal(ValueError):
@@ -26,6 +27,15 @@ def exact_hex(value, size):
 
 def image_id(value):
     return isinstance(value, str) and value.startswith('sha256:') and exact_hex(value[7:], 64)
+
+
+def verify_labels(labels):
+    """Exact pilot labels for authenticated registration and assignment readback."""
+    if (not isinstance(labels, list) or len(labels) != len(PILOT_LABELS)
+            or not all(isinstance(value, str) and value.isascii() for value in labels)
+            or {value.lower() for value in labels} != set(PILOT_LABELS)):
+        raise Refusal('pilot registration/job labels mismatch; quarantine')
+    return PILOT_LABELS
 
 
 def unique(pairs):

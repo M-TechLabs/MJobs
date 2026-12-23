@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from contract import MEMORY, PROFILE, PROXY_IMAGE, RUNNER_TEMPLATE, TOOLS_IMAGE, Refusal
+from contract import MEMORY, PILOT_LABELS, PROFILE, PROXY_IMAGE, RUNNER_TEMPLATE, TOOLS_IMAGE, Refusal
 
 PROXY_CONFIG = 'sha256:04520fc6c9c6ec2c37b18522f6683f40cf81235deb0216a18aee971d71c2af38'
 PROXY_BINARY = 'c59f7d9df8817cda1b8fbfe16bd77e313f8c0674f1b44ecc8e47b03917e71be4'
@@ -24,6 +24,7 @@ def plan():
             'jit_config_sha256': hashlib.sha256(
                 (root.parent / 'jit-runner/jit_config.py').read_bytes()).hexdigest(),
             'slots': 2, 'runner_cpu': 1.9, 'runner_memory_bytes': MEMORY,
+            'pilot_labels': list(PILOT_LABELS),
             'deadline_seconds': 2100, 'registration': 'NOT_IMPLEMENTED_IN_THIS_LANE',
             'required_receipts': ['build', 'installed-inputs', 'fresh-capacity', 'network-and-cidrs',
                                   'proxy-two-slot-sa0-19', 'guard-and-isolation', 'exact-source-and-app',

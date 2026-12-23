@@ -57,6 +57,16 @@ dispatch inputs. The workflow supplies `B1_REQUESTED_SHA`, `B1_SHARD` and
 mode is false; Docker-dependent/template/dump work remains hosted. No arbitrary
 command, pool size or resource override is a workflow input.
 
+Require exactly these six runner/job labels: `self-hosted`, `linux`, `x64`,
+`mjobs-local-pr`, `mjobs-local-pool`, `mjobs-b1-pilot`. `verify_labels()` accepts
+ASCII case differences, but refuses missing, extra or duplicate labels. The
+future trusted adapter must check both authenticated registration readback and
+assigned-job labels; mismatch quarantines. The old receipt verifier does not yet
+allow the dedicated label and must be adapted and independently reviewed. This
+dedicated label prevents another pool from satisfying the pilot workflow; it does
+not prevent a base-label job from being assigned to a pilot runner. The independent
+manual-workflow admission guard is still mandatory. No registration has been run.
+
 Root-owned pre-job hook, installed in the image:
 
 ```sh
