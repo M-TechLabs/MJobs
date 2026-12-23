@@ -16,6 +16,7 @@ _IMPORT_ACTIONS = {"COMPANY_FEED_IMPORT_COMPLETE"}
 _SOURCE_CREATED_ACTIONS = {"COMPANY_SOURCE_DISCOVERED"}
 _PROVIDER_LABELS = {
     "adp": "ADP Recruiting",
+    "adp_recruiting": "ADP Recruiting",
     "ashby": "Ashby",
     "bamboohr": "BambooHR",
     "breezy": "Breezy HR",

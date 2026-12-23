@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import select as socket_select
@@ -57,6 +58,70 @@ from workers.tasks import execute_operation
 
 REDIS_URL = os.environ.get("MJOBS_T11_REDIS_URL")
 TASK_MODULE = "tests.integration.test_rq_ack_redis_reconnect_sustain_009"
+
+
+def _expiry_observation(redis, job, execution) -> dict:
+    """Read the captured execution without invoking any registry cleanup API."""
+    if execution.job_id != job.id:
+        raise AssertionError("Expiry observation is not bound to the captured job")
+    with redis.pipeline(transaction=False) as pipe:
+        pipe.time()
+        pipe.zscore(job.started_job_registry.key, execution.composite_key)
+        pipe.pttl(execution.key)
+        pipe.pttl(job.execution_registry.key)
+        pipe.pttl(f"rq:clean_registries:{job.origin}")
+        pipe.hget(job.key, "status")
+        server_time, score, execution_ttl, registry_ttl, maintenance_ttl, status = pipe.execute()
+    return {
+        "job_id": job.id, "execution_id": execution.id,
+        "redis_seconds": server_time[0] + server_time[1] / 1_000_000,
+        "started_score": score, "execution_pttl": execution_ttl,
+        "execution_registry_pttl": registry_ttl, "maintenance_lock_pttl": maintenance_ttl,
+        "job_status": status.decode() if isinstance(status, bytes) else status,
+    }
+
+
+def _natural_expiry_ready(observation: dict) -> bool:
+    """Require all real expiry clocks, with a fixed bound and no clock edits."""
+    score, now = observation["started_score"], observation["redis_seconds"]
+    if (score is None or not math.isfinite(score) or not math.isfinite(now)
+            or score - now > 150):
+        raise AssertionError("Captured execution has no bounded started-registry deadline")
+    for key in ("execution_pttl", "execution_registry_pttl"):
+        if observation[key] != -2 and not 0 <= observation[key] <= 150_000:
+            raise AssertionError(f"Unexpected captured execution TTL: {key}")
+    if observation["maintenance_lock_pttl"] < -2 or observation["maintenance_lock_pttl"] == -1:
+        raise AssertionError("Unbounded registry maintenance lock")
+    # RQ compares an integer server timestamp with this exact composite's score.
+    # Waiting beyond it and the reference grace avoids missing startup cleanup.
+    return (math.floor(now) > score
+            and observation["execution_pttl"] == -2
+            and observation["execution_registry_pttl"] == -2
+            and observation["maintenance_lock_pttl"] == -2)
+
+
+def _wait_observed(predicate, observe, phase, trace, *, seconds,
+                   clock=time.monotonic, sleep=time.sleep):
+    """Bound each phase; retain state transitions without resetting its deadline."""
+    started = clock()
+    deadline, next_sample = started + seconds, started
+    while clock() < deadline:
+        result = predicate()
+        now = clock()
+        on_time = now <= deadline
+        if result or now >= next_sample:
+            trace.append({"phase": phase, "elapsed_seconds": now - started,
+                          "satisfied": bool(result) and on_time, "observation": observe()})
+            next_sample = now + 5
+        if result and on_time:
+            return result
+        if not on_time:
+            break
+        sleep(min(.25, max(0, deadline - clock())))
+    observation = observe()
+    trace.append({"phase": phase, "elapsed_seconds": clock() - started,
+                  "satisfied": False, "deadline_exhausted": True, "observation": observation})
+    raise AssertionError(f"{phase} exceeded {seconds}s: {json.dumps(observation, default=str, sort_keys=True)}")
 
 
 def _admitted_target(url: str | None) -> tuple[str, int] | None:
@@ -451,26 +516,87 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
             "attempt 1 was not running in the owned production workhorse", seconds=20,
         )
         self.captured_executions.add(execution.id)
+        trace = []
+
+        def observe():
+            operation, audit = _operation_and_audit(self.database_url, self.operation_id)
+            state = _expiry_observation(self.redis, job, execution)
+            state["operation"] = {key: operation[key] for key in (
+                "state", "attempt_count", "retry_count", "lease_expires_at", "next_attempt_at", "error",
+            )}
+            state["audit_actions"] = [action for action, _ in audit]
+            state["markers"] = {suffix: Path(marker_prefix + suffix).exists() for suffix in (
+                ".attempt-1-effects", ".attempt-1-result", ".attempt-2-effects", ".attempt-2-result",
+            )}
+            state["workers"] = [{
+                "name": worker.worker.name if worker.worker is not None else None,
+                "process_exit": worker.process.poll(),
+                "owned_root_running": running(worker.identity),
+                "retained_root_exit": (worker.root_exit_receipt.read_text(encoding="utf-8")
+                                       if worker.retain_root_on_exit
+                                       and worker.root_exit_receipt.exists() else None),
+            } for worker in self.workers]
+            with proxy.lock:
+                state["proxy"] = {"enabled": proxy.enabled, "connected_pairs": len(proxy.pairs)}
+            return state
+
+        def save_evidence():
+            logs = {}
+            for worker in self.workers:
+                if worker.log_path.exists():
+                    with worker.log_path.open("rb") as stream:
+                        stream.seek(max(0, stream.seek(0, os.SEEK_END) - 8192))
+                        logs[worker.log_path.name] = stream.read(8192).decode(errors="replace")
+            receipt = {"operation_id": self.operation_id, "job_id": job.id,
+                       "captured_execution_id": execution.id, "trace": trace, "worker_log_tails": logs}
+            output = Path(__file__).resolve().parents[2] / "outputs" / "ci"
+            output.mkdir(parents=True, exist_ok=True)
+            (output / f"rq-reconnect-{self.operation_id}.json").write_text(
+                json.dumps(receipt, default=str, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            # Pytest includes this bounded record in captured failure output;
+            # local proof additionally retains the JSON before fixture teardown.
+            print("RQ_RECONNECT_OBSERVATION=" + json.dumps(receipt, default=str, sort_keys=True))
+
+        self.addCleanup(save_evidence)
+        trace.append({"phase": "before-disconnect", "observation": observe()})
         proxy.disconnect()
-        ttl_wait = redelivery_seconds(self.redis, job)
-        time.sleep(ttl_wait)
+
+        def expired_after_disconnect():
+            state = _expiry_observation(self.redis, job, execution)
+            expired = _natural_expiry_ready(state)
+            receipt = first_worker.root_exit_receipt
+            stopped = receipt.read_text(encoding="utf-8") if receipt.exists() else None
+            if stopped not in (None, "REDIS_ERROR", "RETURNED"):
+                raise AssertionError(f"Unexpected original worker exit: {stopped}")
+            with proxy.lock:
+                self.assertFalse(proxy.enabled)
+                disconnected = not proxy.pairs
+            return expired and disconnected and stopped is not None
+
+        # Observe the captured Started member with Redis's own clock, its real
+        # execution/reference expiry, and the original loop's exit. A single
+        # PTTL snapshot cannot establish these conditions before startup cleanup.
+        # The old maximum 150s retention + 30s margin remains a hard 180s bound.
+        _wait_observed(expired_after_disconnect, observe, "natural-expiry-and-disconnect", trace,
+                       seconds=180)
+        self.assertTrue(running(first_worker.horse), "original stale horse exited before fencing proof")
         proxy.reconnect()
 
         # A second real worker first performs dispatch/recovery and then RQ's
         # natural Started registry maintenance; no scores or SQL timestamps are
         # edited by the test.
         second_worker = self._start_worker("redis-disconnect-reclaim", proxy.url)
-        until(lambda: Path(marker_prefix + ".attempt-2-result").exists(),
-              "recovered operation did not complete its second attempt", seconds=90)
+        _wait_observed(lambda: Path(marker_prefix + ".attempt-2-result").exists(), observe,
+                       "recovered operation did not complete its second attempt", trace, seconds=90)
         second_result = json.loads(Path(marker_prefix + ".attempt-2-result").read_text(encoding="utf-8"))
         self.assertEqual(second_result["status"], "COMPLETED")
         Path(release_first).touch()
-        until(lambda: Path(marker_prefix + ".attempt-1-result").exists(),
-              "stale attempt did not return after ownership was reclaimed", seconds=40)
+        _wait_observed(lambda: Path(marker_prefix + ".attempt-1-result").exists(), observe,
+                       "stale attempt did not return after ownership was reclaimed", trace, seconds=40)
         stale_result = json.loads(Path(marker_prefix + ".attempt-1-result").read_text(encoding="utf-8"))
         self.assertEqual(stale_result["status"], "OWNERSHIP_EXPIRED")
-        until(lambda: job.get_status(refresh=True) == "finished",
-              "reclaimed RQ delivery did not reach a terminal status", seconds=30)
+        _wait_observed(lambda: job.get_status(refresh=True) == "finished", observe,
+                       "reclaimed RQ delivery did not reach a terminal status", trace, seconds=30)
         second_worker.__exit__()
 
         operation, audit = _operation_and_audit(self.database_url, self.operation_id)
@@ -485,6 +611,7 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         self.assertEqual(len(finishes), 1)
         self.assertEqual(finishes[0]["attempt_count"], 2)
         _assert_registry_state(self, self.redis, self.queue, self.operation_id)
+        trace.append({"phase": "durable-result-and-stale-fencing-verified", "observation": observe()})
 
 
 if __name__ == "__main__":
