@@ -1,5 +1,6 @@
 """Pure, fail-closed contract for the nonregistered two-slot B1 pilot."""
 from dataclasses import dataclass
+import ipaddress
 import json
 import math
 import re
@@ -15,6 +16,8 @@ PIDS = 512
 TIMEOUT = 2100
 OWNER_LABEL = 'io.mjobs.b1-db-pilot'
 PILOT_LABELS = ('self-hosted', 'linux', 'x64', 'mjobs-local-pr', 'mjobs-local-pool', 'mjobs-b1-pilot')
+# The only admitted pair. Labels route jobs; they never replace Request validation.
+SLOT_SHARDS = {0: 5, 1: 4}
 
 
 class Refusal(ValueError):
@@ -29,13 +32,21 @@ def image_id(value):
     return isinstance(value, str) and value.startswith('sha256:') and exact_hex(value[7:], 64)
 
 
-def verify_labels(labels):
-    """Exact pilot labels for authenticated registration and assignment readback."""
-    if (not isinstance(labels, list) or len(labels) != len(PILOT_LABELS)
+def slot_labels(slot):
+    """The six pilot labels plus the one selector for this slot's fixed shard."""
+    if type(slot) is not int or slot not in SLOT_SHARDS:
+        raise Refusal('two slots only')
+    return PILOT_LABELS + (f'mjobs-b1-shard-{SLOT_SHARDS[slot]}',)
+
+
+def verify_labels(labels, slot):
+    """Exact per-slot labels for authenticated registration and assignment readback."""
+    expected = slot_labels(slot)
+    if (not isinstance(labels, list) or len(labels) != len(expected)
             or not all(isinstance(value, str) and value.isascii() for value in labels)
-            or {value.lower() for value in labels} != set(PILOT_LABELS)):
+            or {value.lower() for value in labels} != set(expected)):
         raise Refusal('pilot registration/job labels mismatch; quarantine')
-    return PILOT_LABELS
+    return expected
 
 
 def unique(pairs):
@@ -89,8 +100,8 @@ class Request:
             raise Refusal('unqualified scheduling profile')
         if type(self.slot) is not int or self.slot not in (0, 1):
             raise Refusal('two slots only')
-        if type(self.shard) is not int or not 0 <= self.shard < 8:
-            raise Refusal('invalid shard')
+        if type(self.shard) is not int or self.shard != SLOT_SHARDS[self.slot]:
+            raise Refusal('fixed slot/shard pair is 0/5 and 1/4')
         if any(type(v) is not int or v < 1 for v in (self.run_id, self.run_attempt)):
             raise Refusal('invalid attribution')
         if self.postgres_template is not False:
@@ -139,6 +150,30 @@ def verify_network(row, network, generation):
             or row['Id'] != network or row['Driver'] != 'bridge' or row['Internal'] is not True
             or row.get('EnableIPv6') or row.get('Labels', {}).get(OWNER_LABEL) != generation):
         raise Refusal('exact owned internal network required')
+
+
+def host_probe_target(row, network, generation):
+    """Host-side address of one owned, inspected bridge for a denial probe.
+
+    Endpoint ``Gateway`` is blank on internal networks, so it is never used. This
+    binds the address to the inspected network; it does not prove a listener.
+    """
+    try:
+        if (not exact_hex(network, 64) or not exact_hex(generation, 32)
+                or row['Id'] != network or row['Driver'] != 'bridge'
+                or row['Labels'][OWNER_LABEL] != generation):
+            raise Refusal('host probe needs the exact owned network')
+        config, = row['IPAM']['Config']
+        gateway, subnet = config['Gateway'], config['Subnet']
+        if not isinstance(gateway, str) or not isinstance(subnet, str):
+            raise Refusal('host probe target missing')
+        address = ipaddress.IPv4Address(gateway)
+        block = ipaddress.IPv4Network(subnet)
+    except (KeyError, TypeError, ValueError):
+        raise Refusal('host probe target missing or invalid') from None
+    if address not in block or address in (block.network_address, block.broadcast_address):
+        raise Refusal('host probe target outside its subnet')
+    return str(address)
 
 
 def capacity(rows, docker_cpus, docker_memory, host_cpu, free_memory, proxy_id=None):

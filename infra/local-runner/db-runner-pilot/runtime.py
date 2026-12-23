@@ -4,8 +4,10 @@ The supervisor owns image/network admission, deadline enforcement and evidence
 collection. Container-generated measurements are observations, not approvals.
 """
 import argparse
+import errno
 import hashlib
 import importlib.metadata
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -26,6 +28,13 @@ DATABASES = ('mjobs_test', 'mjobs_worker_recovery', 'mjobs_test_application_cras
              'mjobs_priority_validation', 'mjobs_retry_validation')
 PG = '/usr/lib/postgresql/17/bin/'
 PROXY = 'http://b1-pilot-proxy:3128'
+INPUT_FILES = ('requirements.lock', 'requirements.txt', '.github/test-requirements.txt',
+               '.github/docs-requirements.txt', 'apps/web/package.json',
+               'apps/web/package-lock.json', 'pyproject.toml', '.python-version',
+               '.github/workflows/integration.yml')
+BINDING_KEYS = ('schema', 'tools_image', 'observed_source_sha', 'input_hashes',
+                'installed_pins', 'versions')
+TOOL_VERSIONS = ('python', 'node', 'npm', 'postgres', 'redis')
 
 
 def job_identity(argv):
@@ -50,7 +59,64 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def check_binding(binding):
+    """Exact shape: a missing or empty section must not skip its checks."""
+    if (not isinstance(binding, dict) or set(binding) != set(BINDING_KEYS)
+            or type(binding['schema']) is not int or binding['schema'] != 1
+            or not exact_hex(binding['observed_source_sha'], 40)):
+        raise Refusal('input binding shape')
+    for key in ('input_hashes', 'installed_pins', 'versions'):
+        section = binding[key]
+        if (not isinstance(section, dict) or not section
+                or not all(isinstance(value, str) and value for value in section.values())):
+            raise Refusal('input binding section: ' + key)
+    if (set(binding['input_hashes']) != set(INPUT_FILES)
+            or set(binding['versions']) != set(TOOL_VERSIONS)):
+        raise Refusal('input binding coverage')
+
+
+def probe_outcome(address, port, connect):
+    try:
+        with connect((address, port), timeout=2):
+            return 'CONNECTED'
+    except socket.gaierror:
+        return 'RESOLUTION_FAILED'
+    except TimeoutError:
+        return 'TIMEOUT'
+    except ConnectionRefusedError:
+        return 'REFUSED'
+    except OSError as exc:
+        return ('BLOCKED' if exc.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH,
+                                          errno.EACCES, errno.EPERM) else 'ERROR')
+
+
+def probe_denied(targets, connect=socket.create_connection):
+    """Denial evidence for literal IPv4 targets; all are checked before any probe.
+
+    Only BLOCKED or TIMEOUT is PASS. CONNECTED is FAIL. REFUSED means something
+    answered, and resolution or other errors measured nothing: NOT_PROVEN.
+    """
+    targets = list(targets)
+    if not targets:
+        raise Refusal('no probe targets is not proof')
+    for address, port in targets:
+        try:
+            parsed = ipaddress.IPv4Address(address) if isinstance(address, str) else None
+        except ValueError:
+            parsed = None
+        if (parsed is None or parsed.is_unspecified or parsed.is_loopback or parsed.is_multicast
+                or parsed.is_reserved or type(port) is not int or not 0 < port < 65536):
+            raise Refusal('invalid or missing probe target')
+    probes = {f'{address}:{port}': probe_outcome(address, port, connect)
+              for address, port in targets}
+    outcomes = set(probes.values())
+    status = ('FAIL' if 'CONNECTED' in outcomes
+              else 'PASS' if outcomes <= {'BLOCKED', 'TIMEOUT'} else 'NOT_PROVEN')
+    return {'status': status, 'probes': probes}
+
+
 def validate_inputs(root, binding, version=importlib.metadata.version):
+    check_binding(binding)
     if binding['tools_image'] != TOOLS_IMAGE:
         raise Refusal('tools image binding changed')
     observed = {name: digest(root / name) for name in binding['input_hashes']}
@@ -146,12 +212,9 @@ class Qualification:
         self.owns_data = True
         fetch_env = dict(base_environment(), HTTPS_PROXY=PROXY, HTTP_PROXY=PROXY,
                          https_proxy=PROXY, http_proxy=PROXY)
-        for address in ('1.1.1.1', '169.254.169.254'):
-            try:
-                with socket.create_connection((address, 443), timeout=2):
-                    raise Refusal('direct egress unexpectedly allowed')
-            except OSError:
-                pass
+        self.report['egress_probe'] = probe_denied([('1.1.1.1', 443), ('169.254.169.254', 443)])
+        if self.report['egress_probe']['status'] != 'PASS':
+            raise Refusal('direct egress denial not proven')
         self.run(['git', 'init', str(self.root)], env=fetch_env)
         self.run(['git', 'remote', 'add', 'origin', 'https://github.com/M-TechLabs/MJobs.git'],
                  env=fetch_env, cwd=self.root)

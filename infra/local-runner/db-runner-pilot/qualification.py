@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from contract import MEMORY, PILOT_LABELS, PROFILE, PROXY_IMAGE, RUNNER_TEMPLATE, TOOLS_IMAGE, Refusal
+from contract import (MEMORY, PROFILE, PROXY_IMAGE, RUNNER_TEMPLATE, SLOT_SHARDS, TOOLS_IMAGE,
+                      Refusal, slot_labels)
 
 PROXY_CONFIG = 'sha256:04520fc6c9c6ec2c37b18522f6683f40cf81235deb0216a18aee971d71c2af38'
 PROXY_BINARY = 'c59f7d9df8817cda1b8fbfe16bd77e313f8c0674f1b44ecc8e47b03917e71be4'
@@ -24,7 +25,8 @@ def plan():
             'jit_config_sha256': hashlib.sha256(
                 (root.parent / 'jit-runner/jit_config.py').read_bytes()).hexdigest(),
             'slots': 2, 'runner_cpu': 1.9, 'runner_memory_bytes': MEMORY,
-            'pilot_labels': list(PILOT_LABELS),
+            'slot_shards': {str(slot): shard for slot, shard in SLOT_SHARDS.items()},
+            'slot_labels': {str(slot): list(slot_labels(slot)) for slot in SLOT_SHARDS},
             'deadline_seconds': 2100, 'registration': 'NOT_IMPLEMENTED_IN_THIS_LANE',
             'required_receipts': ['build', 'installed-inputs', 'fresh-capacity', 'network-and-cidrs',
                                   'proxy-two-slot-sa0-19', 'guard-and-isolation', 'exact-source-and-app',
@@ -38,7 +40,8 @@ def validate_pair(requests):
         raise Refusal('exactly two qualification slots required')
     for request in requests:
         request.validate()
-    if {r.slot for r in requests} != {0, 1} or len({r.shard for r in requests}) != 2:
+    # validate() pins each slot's shard, so both slots means exactly 0/5 and 1/4.
+    if {r.slot for r in requests} != set(SLOT_SHARDS):
         raise Refusal('distinct slots and shards required')
     fields = ('request_id', 'source_sha', 'source_ref', 'profile_sha256', 'run_id', 'run_attempt')
     if any(getattr(requests[0], f) != getattr(requests[1], f) for f in fields):

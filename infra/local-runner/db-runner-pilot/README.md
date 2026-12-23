@@ -57,9 +57,11 @@ dispatch inputs. The workflow supplies `B1_REQUESTED_SHA`, `B1_SHARD` and
 mode is false; Docker-dependent/template/dump work remains hosted. No arbitrary
 command, pool size or resource override is a workflow input.
 
-Require exactly these six runner/job labels: `self-hosted`, `linux`, `x64`,
-`mjobs-local-pr`, `mjobs-local-pool`, `mjobs-b1-pilot`. `verify_labels()` accepts
-ASCII case differences, but refuses missing, extra or duplicate labels. The
+Each slot requires exactly seven runner/job labels: `self-hosted`, `linux`, `x64`,
+`mjobs-local-pr`, `mjobs-local-pool`, `mjobs-b1-pilot`, plus `mjobs-b1-shard-5`
+(slot 0) or `mjobs-b1-shard-4` (slot 1). `verify_labels(labels, slot)` accepts ASCII
+case differences, but refuses missing, extra, duplicate or swapped labels. Selector
+labels only route jobs; request and pair validation still enforce 0/5 and 1/4. The
 future trusted adapter must check both authenticated registration readback and
 assigned-job labels; mismatch quarantines. The old receipt verifier does not yet
 allow the dedicated label and must be adapted and independently reviewed. This
@@ -162,7 +164,14 @@ The nonregistered stdin request is an object with exactly these fields:
 }
 ```
 
-Second slot uses `slot: 1, shard: 4` with the same generation/source/baseline.
+Second slot uses `slot: 1, shard: 4` with the same generation/source/baseline; every
+other slot/shard combination is refused.
+
+Host denial evidence takes its address from `host_probe_target()` on an inspected,
+owned network (never an endpoint `Gateway`, which is blank on internal networks),
+then `probe_denied()` inside the container. Only `PASS` counts; `REFUSED`,
+resolution and other errors are `NOT_PROVEN`. A blocked or timed-out address does
+not by itself prove that the host listens there.
 Here run IDs only correlate a hosted comparison; they do **not** imply this
 container was assigned a GitHub job. Duplicate/unknown fields and extra input
 are refused. The container command is `qualify`, not `job`.

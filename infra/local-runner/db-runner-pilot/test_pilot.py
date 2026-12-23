@@ -1,9 +1,11 @@
 """Lightweight contract tests: no Docker, network, registration or credentials."""
 from dataclasses import replace
+import errno
 import hashlib
 import io
 import json
 from pathlib import Path
+import socket
 import stat
 import sys
 from types import SimpleNamespace
@@ -58,6 +60,21 @@ def test_pair_requires_same_source_and_distinct_slots(request_value):
                 replace(other, run_attempt=2), replace(other, request_id='c' * 32)):
         with pytest.raises(contract.Refusal):
             qualification.validate_pair([request_value, bad])
+    swapped = [replace(request_value, shard=4), replace(other, shard=5)]
+    for pair in (swapped, [request_value, replace(other, shard=2)],
+                 [replace(request_value, shard=0), other]):
+        with pytest.raises(contract.Refusal):
+            qualification.validate_pair(pair)
+
+
+@pytest.mark.parametrize('slot,shard', [(s, n) for s in (0, 1) for n in range(8)])
+def test_request_accepts_only_the_fixed_slot_shard(request_value, slot, shard):
+    raw = json.dumps(dict(request_value.__dict__, slot=slot, shard=shard)).encode()
+    if (slot, shard) in ((0, 5), (1, 4)):
+        assert contract.Request.parse(raw).shard == shard
+    else:
+        with pytest.raises(contract.Refusal):
+            contract.Request.parse(raw)
 
 
 def test_creation_has_no_mounts_ports_or_tokens(request_value):
@@ -134,22 +151,123 @@ def test_network_requires_owned_internal_identity():
         contract.verify_network(row, 'a' * 64, 'b' * 32)
 
 
-def test_dedicated_labels_are_exact_and_case_normalized():
-    assert contract.verify_labels(list(contract.PILOT_LABELS)) == contract.PILOT_LABELS
-    assert contract.verify_labels([value.upper() for value in contract.PILOT_LABELS]) == contract.PILOT_LABELS
-    for bad in (list(contract.PILOT_LABELS[:-1]), list(contract.PILOT_LABELS) + ['extra'],
-                ['self-hosted'] * 6, list(contract.PILOT_LABELS[:-1]) + ['mjobs-b1-pilot '],
-                [None] * 6, list(contract.PILOT_LABELS[:-1]) + ['mjobs-b1-pіlot']):
+@pytest.mark.parametrize('slot,shard', [(0, 5), (1, 4)])
+def test_slot_labels_are_exact_and_case_normalized(slot, shard):
+    good = [*contract.PILOT_LABELS, f'mjobs-b1-shard-{shard}']
+    assert contract.verify_labels(good, slot) == tuple(good)
+    assert contract.verify_labels([value.upper() for value in good], slot) == tuple(good)
+    other = f'mjobs-b1-shard-{9 - shard}'
+    for bad in (good[:-1], good[1:], good + ['extra'], good + [other], good + good[-1:],
+                [*good[:-1], other], [*good[:-1], good[0]], [*good[:-1], good[-1] + ' '],
+                [None] * 7, [*good[:-2], 'mjobs-b1-p\u0456lot', good[-1]], tuple(good)):
         with pytest.raises(contract.Refusal):
-            contract.verify_labels(bad)
+            contract.verify_labels(bad, slot)
+    for bad_slot in (1 - slot, 2, True, None):
+        with pytest.raises(contract.Refusal):
+            contract.verify_labels(good, bad_slot)
+
+
+def owned_network(gateway='10.254.90.1'):
+    return {'Id': 'a' * 64, 'Driver': 'bridge', 'Labels': {contract.OWNER_LABEL: 'b' * 32},
+            'IPAM': {'Config': [{'Subnet': '10.254.90.0/29', 'Gateway': gateway}]}}
+
+
+def test_host_probe_target_is_bound_to_the_inspected_network():
+    assert contract.host_probe_target(owned_network(), 'a' * 64, 'b' * 32) == '10.254.90.1'
+    missing = owned_network()
+    del missing['IPAM']['Config'][0]['Gateway']
+    bad = [owned_network(value) for value in
+           ('', None, 'gateway.local', ':443', '10.254.91.1', '10.254.90.0', '10.254.90.7')]
+    bad += [missing, dict(owned_network(), IPAM={'Config': []}), dict(owned_network(), Labels=None),
+            dict(owned_network(), Id='c' * 64)]
+    for row in bad:
+        with pytest.raises(contract.Refusal):
+            contract.host_probe_target(row, 'a' * 64, 'b' * 32)
+
+
+@pytest.mark.parametrize('target', [('', 443), (None, 443), ('localhost', 443), (':443', 443),
+                                    ('0.0.0.0', 443), ('127.0.0.1', 443), ('224.0.0.1', 443),
+                                    ('10.254.90.1', 0), ('10.254.90.1', True)])
+def test_invalid_target_refuses_before_any_probe(target):
+    def connect(*_, **__):
+        pytest.fail('must not probe')
+
+    with pytest.raises(contract.Refusal):
+        runtime.probe_denied([('1.1.1.1', 443), target], connect=connect)
+
+
+def test_no_targets_is_not_proof():
+    with pytest.raises(contract.Refusal):
+        runtime.probe_denied([])
+
+
+def raising(error):
+    def connect(*_, **__):
+        raise error
+    return connect
+
+
+@pytest.mark.parametrize('error,outcome,status', [
+    (OSError(errno.ENETUNREACH, 'x'), 'BLOCKED', 'PASS'),
+    (OSError(errno.EHOSTUNREACH, 'x'), 'BLOCKED', 'PASS'),
+    (TimeoutError(), 'TIMEOUT', 'PASS'),
+    (ConnectionRefusedError(), 'REFUSED', 'NOT_PROVEN'),
+    (socket.gaierror(-2, 'x'), 'RESOLUTION_FAILED', 'NOT_PROVEN'),
+    (OSError(errno.EINVAL, 'x'), 'ERROR', 'NOT_PROVEN'),
+    (OSError('x'), 'ERROR', 'NOT_PROVEN'),
+])
+def test_probe_distinguishes_outcomes(error, outcome, status):
+    result = runtime.probe_denied([('10.254.90.1', 443)], connect=raising(error))
+    assert result == {'status': status, 'probes': {'10.254.90.1:443': outcome}}
+
+
+def test_probe_connection_is_fail_even_beside_denials():
+    class Open:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+    def connect(target, **_):
+        if target[0] == '10.254.90.1':
+            return Open()
+        raise TimeoutError
+
+    result = runtime.probe_denied([('1.1.1.1', 443), ('10.254.90.1', 443)], connect=connect)
+    assert result['status'] == 'FAIL'
+
+
+def full_binding(root):
+    for name in runtime.INPUT_FILES:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('sample==1\n')
+    return {'schema': 1, 'tools_image': contract.TOOLS_IMAGE, 'observed_source_sha': 'a' * 40,
+            'input_hashes': {name: runtime.digest(root / name) for name in runtime.INPUT_FILES},
+            'installed_pins': {'sample': '1'},
+            'versions': {name: '1' for name in runtime.TOOL_VERSIONS}}
+
+
+def test_committed_binding_has_the_exact_shape():
+    runtime.check_binding(json.loads(Path(__file__).with_name('input-binding.json').read_text()))
+
+
+@pytest.mark.parametrize('key,value', [
+    ('schema', True), ('schema', 2), ('observed_source_sha', 'main'), ('input_hashes', {}),
+    ('input_hashes', {'requirements.txt': 'a'}), ('installed_pins', {}), ('installed_pins', []),
+    ('versions', {}), ('versions', {'python': '1'}), ('extra', 1),
+])
+def test_loose_binding_refused(tmp_path, key, value):
+    binding = full_binding(tmp_path)
+    binding[key] = value
+    with pytest.raises(contract.Refusal, match='input binding'):
+        runtime.validate_inputs(tmp_path, binding, version=lambda _: '1')
 
 
 def test_dependency_files_and_installed_versions_fail_closed(tmp_path):
+    binding = full_binding(tmp_path)
     source = tmp_path / 'requirements.txt'
-    source.write_text('sample==1\n')
-    binding = {'tools_image': contract.TOOLS_IMAGE,
-               'input_hashes': {'requirements.txt': runtime.digest(source)},
-               'installed_pins': {'sample': '1'}}
     runtime.validate_inputs(tmp_path, binding, version=lambda _: '1')
     with pytest.raises(contract.Refusal, match='installed Python'):
         runtime.validate_inputs(tmp_path, binding, version=lambda _: '2')
@@ -266,6 +384,8 @@ def test_fresh_plan_never_fabricates_image_or_receipts():
     result = qualification.plan()
     assert result['status'] == 'NOT_RUN' and result['activation'] == 'HOLD'
     assert result['runner_image'] is None
+    assert result['slot_shards'] == {'0': 5, '1': 4}
+    assert result['slot_labels']['1'][-1] == 'mjobs-b1-shard-4'
     assert result['proxy']['fresh_validation'] == 'NOT_RUN'
     hook = Path(__file__).with_name('job-started.sh').read_bytes()
     assert hook.startswith(b'#!/bin/sh\n') and b'\r' not in hook
