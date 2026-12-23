@@ -1,4 +1,5 @@
 """One durable operation claim per job, with sanitized failure persistence."""
+import json
 import os
 from pathlib import Path
 import time
@@ -85,6 +86,77 @@ from services.applications.rehearsal_store import (
 
 class FixtureOperationDisabled(Exception):
     """A queued fixture task must not run after switching to personal mode."""
+
+
+_RESUME_COLLECTION_CHECKPOINT = "resume_collection_checkpoint"
+
+
+def _resume_collection_checkpoint(collection_result, baseline_counts=None):
+    """Persist a small, JSON-safe summary after source collection commits."""
+    if not isinstance(collection_result, dict):
+        return None
+    jobs_seen = collection_result.get("jobs_seen")
+    duplicates = collection_result.get("duplicates")
+    posting_activity = collection_result.get("posting_activity")
+    validation = collection_result.get("collection_result")
+    if type(jobs_seen) is not int or jobs_seen < 0:
+        return None
+    if type(duplicates) is not int or duplicates < 0:
+        return None
+    if not isinstance(posting_activity, dict):
+        return None
+    if validation is not None and not isinstance(validation, dict):
+        return None
+    baseline = {}
+    if isinstance(baseline_counts, dict):
+        for profile_id, count in baseline_counts.items():
+            if (isinstance(profile_id, str) and profile_id
+                    and type(count) is int and count >= 0):
+                baseline[profile_id] = count
+    checkpoint = {
+        "jobs_seen": jobs_seen,
+        "duplicates": duplicates,
+        "posting_activity": posting_activity,
+        "collection_result": validation,
+        "baseline_match_counts": baseline,
+    }
+    try:
+        json.dumps(checkpoint, allow_nan=False)
+    except (TypeError, ValueError):
+        return None
+    return checkpoint
+
+
+def _validated_resume_collection_checkpoint(params):
+    """Return a trusted committed-collection checkpoint, or None if absent/invalid."""
+    if not isinstance(params, dict):
+        return None
+    checkpoint = params.get(_RESUME_COLLECTION_CHECKPOINT)
+    if not isinstance(checkpoint, dict):
+        return None
+    expected = {
+        "jobs_seen", "duplicates", "posting_activity",
+        "collection_result", "baseline_match_counts",
+    }
+    if set(checkpoint) != expected:
+        return None
+    if type(checkpoint.get("jobs_seen")) is not int or checkpoint["jobs_seen"] < 0:
+        return None
+    if type(checkpoint.get("duplicates")) is not int or checkpoint["duplicates"] < 0:
+        return None
+    if not isinstance(checkpoint.get("posting_activity"), dict):
+        return None
+    validation = checkpoint.get("collection_result")
+    if validation is not None and not isinstance(validation, dict):
+        return None
+    baseline = checkpoint.get("baseline_match_counts")
+    if not isinstance(baseline, dict):
+        return None
+    for profile_id, count in baseline.items():
+        if (not isinstance(profile_id, str) or not profile_id
+                or type(count) is not int or count < 0):
+            return None
+    return checkpoint
 
 
 def _profile_id_resolved(profile_id):
@@ -491,6 +563,8 @@ def execute_operation(operation_id, *, registry_module=None,
         durable_ai_result = None
         diagnostic_outcome = None
         deadline = None
+        collection_checkpoint = None
+        resumed_history_baseline = None
         try:
             deadline = time.monotonic() + timeout()
 
@@ -606,54 +680,74 @@ def execute_operation(operation_id, *, registry_module=None,
                                 or params["native_posting_id"] <= 0):
                             raise FixtureOperationDisabled()
                         collection_options["native_posting_id"] = params["native_posting_id"]
-                    collection_started_at = time.monotonic()
-                    revalidate_browser_discovery_admission(
-                        store,
-                        operation,
-                        source_registry=source_registry,
-                        check=check,
+                    resume_checkpoint = (
+                        _validated_resume_collection_checkpoint(params)
+                        if operation["attempt_count"] > 1 else None
                     )
-                    try:
-                        progress_recorded = record_running_operation_progress(
-                            store, operation_id,
-                            attempt_count=operation["attempt_count"],
-                            current_step="FETCHING_POSTINGS",
-                            progress=max(1, operation.get("progress") or 0))
-                    except DBAPIError:
-                        # Progress is optional. The transaction has rolled back;
-                        # only the durable authority check can decide whether
-                        # this worker may continue to its collector.
-                        progress_recorded = False
-                    if not progress_recorded:
-                        # This marker is ancillary. A declined monotonic update
-                        # does not revoke a still-current worker's authority.
-                        check_cancelled(store, operation_id, operation["attempt_count"])
-                    if search_profile is not None and "campaign_snapshot" in params:
-                        # Recheck immediately before provider access. Once this
-                        # admission check succeeds, later edits govern the next
-                        # admission; this operation keeps the admitted snapshot.
-                        check()
-                        search_profile = _load_saved_search_for_discovery(
-                            store, params["source_id"], primary,
-                            params["search_profile_id"],
-                            campaign_snapshot=params["campaign_snapshot"],
+                    if resume_checkpoint is not None:
+                        # Collection already committed before a saved-search pause.
+                        # Resume local scoring without re-collecting under cooldown.
+                        collection_validation = resume_checkpoint["collection_result"]
+                        if collection_validation is not None:
+                            collection_stop_reason = "SUCCESS_ARTIFACT_VERIFIED"
+                        history_results = resume_checkpoint["jobs_seen"]
+                        history_duplicate_count = resume_checkpoint["duplicates"]
+                        history_posting_activity = resume_checkpoint["posting_activity"]
+                        resumed_history_baseline = resume_checkpoint["baseline_match_counts"]
+                    else:
+                        collection_started_at = time.monotonic()
+                        revalidate_browser_discovery_admission(
+                            store,
+                            operation,
+                            source_registry=source_registry,
+                            check=check,
                         )
-                    collection_result = collect_source(
-                        store, params["source_id"], primary, check=check,
-                        profile_version=params.get("profile_version"),
-                        parent_operation_id=operation_id,
-                        parent_operation_attempt=operation["attempt_count"],
-                        refresh_matches=search_profile is None,
-                        **collection_options,
-                    )
-                    collection_validation = collection_result.get("collection_result")
-                    if collection_validation is not None:
-                        collection_stop_reason = "SUCCESS_ARTIFACT_VERIFIED"
-                    history_results = collection_result.get("jobs_seen")
-                    history_duplicate_count = collection_result.get("duplicates")
-                    history_posting_activity = collection_result.get("posting_activity")
-                    _record_supported_collection_candidates(
-                        store, operation_id, params["source_id"], profile_ids)
+                        try:
+                            progress_recorded = record_running_operation_progress(
+                                store, operation_id,
+                                attempt_count=operation["attempt_count"],
+                                current_step="FETCHING_POSTINGS",
+                                progress=max(1, operation.get("progress") or 0))
+                        except DBAPIError:
+                            # Progress is optional. The transaction has rolled back;
+                            # only the durable authority check can decide whether
+                            # this worker may continue to its collector.
+                            progress_recorded = False
+                        if not progress_recorded:
+                            # This marker is ancillary. A declined monotonic update
+                            # does not revoke a still-current worker's authority.
+                            check_cancelled(store, operation_id, operation["attempt_count"])
+                        if search_profile is not None and "campaign_snapshot" in params:
+                            # Recheck immediately before provider access. Once this
+                            # admission check succeeds, later edits govern the next
+                            # admission; this operation keeps the admitted snapshot.
+                            check()
+                            search_profile = _load_saved_search_for_discovery(
+                                store, params["source_id"], primary,
+                                params["search_profile_id"],
+                                campaign_snapshot=params["campaign_snapshot"],
+                            )
+                        collection_result = collect_source(
+                            store, params["source_id"], primary, check=check,
+                            profile_version=params.get("profile_version"),
+                            parent_operation_id=operation_id,
+                            parent_operation_attempt=operation["attempt_count"],
+                            refresh_matches=search_profile is None,
+                            **collection_options,
+                        )
+                        collection_validation = collection_result.get("collection_result")
+                        if collection_validation is not None:
+                            collection_stop_reason = "SUCCESS_ARTIFACT_VERIFIED"
+                        history_results = collection_result.get("jobs_seen")
+                        history_duplicate_count = collection_result.get("duplicates")
+                        history_posting_activity = collection_result.get("posting_activity")
+                        _record_supported_collection_candidates(
+                            store, operation_id, params["source_id"], profile_ids)
+                        collection_checkpoint = _resume_collection_checkpoint(
+                            collection_result,
+                            {profile_id: len(job_ids)
+                             for profile_id, job_ids in before_job_ids.items()},
+                        )
                     if search_profile is not None:
                         candidate_job_ids = _saved_search_candidate_job_ids(
                             store, params["source_id"], search_profile
@@ -889,10 +983,17 @@ def execute_operation(operation_id, *, registry_module=None,
                 for profile_id in history_profiles:
                     # Profile matching counts are an independent read and keep
                     # their existing unknown-on-failure behavior.
-                    history_counts[profile_id] = len(
-                        _profile_job_ids(store, profile_id)
-                        - before_job_ids.get(profile_id, set())
-                    )
+                    if (isinstance(resumed_history_baseline, dict)
+                            and type(resumed_history_baseline.get(profile_id)) is int):
+                        history_counts[profile_id] = max(
+                            0, len(_profile_job_ids(store, profile_id))
+                            - resumed_history_baseline[profile_id],
+                        )
+                    else:
+                        history_counts[profile_id] = len(
+                            _profile_job_ids(store, profile_id)
+                            - before_job_ids.get(profile_id, set())
+                        )
         except BrowserProfileUnsafe as failure:
             # The durable APPLY_MOCK request remains owned and reviewable, but a
             # failed profile privacy admission is terminal BLOCKED, never retried.
@@ -1085,8 +1186,25 @@ def execute_operation(operation_id, *, registry_module=None,
                       "recovery_metadata": ({"action": "NONE"} if state == "COMPLETED" else
                                             {"action": "RESUME"} if pause_rescheduled else
                                             {"action": "MANUAL_REVIEW"} if state in {"DEAD_LETTERED", "BLOCKED"} else {})}
+            current_params = current["params"] if isinstance(current.get("params"), dict) else {}
+            params_update = None
+            if state == "QUEUED" and collection_checkpoint is not None:
+                params_update = {
+                    **current_params,
+                    _RESUME_COLLECTION_CHECKPOINT: collection_checkpoint,
+                }
+            effective_params = params_update if params_update is not None else current_params
+            if (state in {"COMPLETED", "FAILED", "BLOCKED", "CANCELLED", "DEAD_LETTERED"}
+                    and _RESUME_COLLECTION_CHECKPOINT in effective_params):
+                params_update = {
+                    key: value for key, value in effective_params.items()
+                    if key != _RESUME_COLLECTION_CHECKPOINT
+                }
+                effective_params = params_update
             if resume_result is not None:
-                values["params"] = {**current["params"], "resume_result": resume_result}
+                params_update = {**effective_params, "resume_result": resume_result}
+            if params_update is not None:
+                values["params"] = params_update
             if retry is not None:
                 values.update(retry, current_step="RETRY_WAIT", retry_count=operation["retry_count"] + 1)
             if result_saved:
