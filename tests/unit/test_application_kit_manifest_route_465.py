@@ -106,6 +106,57 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
         self.assertIn("pending_fact", artifact["states"])
         self.assertTrue(artifact["review_required"])
 
+    def _answer_export(self, version, items, *, fingerprint=None):
+        context = {"mode": "REVIEWED_APPLICATION_ANSWERS", "items": items}
+        if fingerprint is not None:
+            context["job_fingerprint"] = fingerprint
+        with self.store.engine.begin() as c:
+            c.execute(m.documents.insert().values(
+                id=f"export-{version}", application_id="app",
+                kind="application-answer-export", version=version,
+                profile_version=self.version, files={"txt": "answers/x.txt"},
+                fact_ids=[], sha256={"txt": "0" * 64},
+                template="reviewed-application-answers-v1",
+                created_at="2026-12-18T00:00:00Z", generation_context=context))
+
+    def test_missing_answer_export_stays_missing(self):
+        artifact = self._get().json()["artifacts"]["draft_answers"]
+        self.assertEqual(artifact["state"], "missing")
+
+    def test_reviewed_answer_export_reports_real_status_without_answer_text(self):
+        self._answer_export(1, [
+            {"question": "Favorite language?", "answer_id": None,
+             "answer_mode": "USER_ENTERED", "source": "Entered"},
+            {"question": "Do you have a disability?", "answer_id": None,
+             "answer_mode": "USER_ENTERED", "source": "Entered"},
+        ])
+        self._answer_export(2, [
+            {"question": "Favorite language?", "answer_id": None,
+             "answer_mode": "USER_ENTERED", "source": "Entered"},
+        ])
+        body = self._get().json()
+        artifact = body["artifacts"]["draft_answers"]
+        # Latest export (version 2) is the one bound; the artifact is not missing.
+        self.assertNotEqual(artifact["state"], "missing")
+        self.assertEqual(artifact["version"], 2)
+        self.assertEqual(len(artifact["answers"]), 1)
+        self.assertTrue(artifact["review_required"])
+        # The job snapshot and fact fingerprints are not recorded, so the
+        # artifact must not be reported as ready.
+        self.assertIn("unsupported", artifact["states"])
+        self.assertNotEqual(artifact["state"], "ready")
+        self.assertIs(body["submission_authorized"], False)
+        self.assertNotIn("Favorite language", str(body))
+
+    def test_sensitive_entered_answer_is_flagged_for_review(self):
+        self._answer_export(1, [
+            {"question": "Do you have a disability?", "answer_id": None,
+             "answer_mode": "USER_ENTERED", "source": "Entered"},
+        ])
+        artifact = self._get().json()["artifacts"]["draft_answers"]
+        self.assertTrue(artifact["answers"][0]["review_required"])
+        self.assertIn("sensitive_review", artifact["states"])
+
     def test_foreign_profile_or_unknown_application_is_404(self):
         self.assertEqual(self._get(profile="other-profile").status_code, 404)
         self.assertEqual(self._get(application="nope").status_code, 404)
