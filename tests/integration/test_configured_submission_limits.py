@@ -27,6 +27,7 @@ from tests.integration.mock_admission_review_fixture import prepare_mock_admissi
 from services.dedupe.routes import route_underlying_key
 from services.discovery import pipeline
 from services.documents.generate import prepare
+from services.discovery.matching import recalculate
 from tests.integration.test_spine import PROFILE
 
 
@@ -772,7 +773,7 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         second_id = prepare(self.store, first["job_id"], second_profile["id"], self.root)
         self.store.transition(second_id, ["PREPARED"], "FILLING")
         self.store.transition(second_id, ["FILLING"], "READY_TO_SUBMIT")
-        self._discover_fixture(second_profile["id"])
+        recalculate(self.store, second_profile["id"])
         first = self.store.application(first_id)
         second = self.store.application(second_id)
         self.assertEqual(first["job_id"], second["job_id"])

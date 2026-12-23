@@ -16,6 +16,7 @@ from packages.persistence.store import Store
 from services.ai.consumer import AIJobEvaluation
 from services.discovery.matching import recalculate
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 from workers.operations import claim, recover_expired
 from workers.tasks import execute_operation
 
@@ -218,6 +219,7 @@ class DurableAIEvaluationTests(unittest.TestCase):
             connection.execute(update(m.jobs).where(m.jobs.c.id == job_id).values(
                 description='Responsibilities:\n- Build Python SQL services for this synthetic employer.',
                 skills=['Python', 'SQL']))
+        verify_job_company(self.store, self.store.job(job_id))
         operation = self.queue().json()['operation_id']
         self.assertEqual(self.run_worker(operation)['status'], 'COMPLETED')
         reviewed = self.client.post('/profiles/fixture/ai-cost-plan/evaluations/' + operation + '/review-documents',

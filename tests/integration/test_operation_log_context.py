@@ -319,7 +319,8 @@ class OperationLogContextTests(unittest.TestCase):
 
     def test_company_discovery_uses_durable_operation_link_not_candidate(self):
         with self.store.engine.begin() as connection:
-            source = dict(connection.execute(select(m.company_sources)).mappings().one())
+            source = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.provider == "mock-ats")).mappings().one())
             company_id = connection.execute(select(m.jobs.c.company_id).where(
                 m.jobs.c.id == self.job_id)).scalar_one()
             connection.execute(update(m.company_sources).where(
@@ -360,7 +361,8 @@ class OperationLogContextTests(unittest.TestCase):
     def test_multiple_companies_on_one_collector_do_not_choose_a_company(self):
         source_id = configure_source(self.store, 'batch-context', provider='remoteok', jitter_seconds=0)
         with self.store.engine.begin() as connection:
-            original = dict(connection.execute(select(m.company_sources)).mappings().one())
+            original = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.provider == "mock-ats")).mappings().one())
             connection.execute(m.companies.insert().values(id='other-company', name='CANARY',
                                                          domain='https://private.test/'))
             connection.execute(m.company_sources.insert().values(
