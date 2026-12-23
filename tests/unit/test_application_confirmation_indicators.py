@@ -124,6 +124,57 @@ def test_case_and_whitespace_matching_preserves_original_text_and_timestamp(
 
 
 @pytest.mark.parametrize(
+    "apostrophe",
+    [
+        pytest.param("'", id="ascii-apostrophe"),
+        pytest.param("\u2019", id="right-single-quotation-mark"),
+        pytest.param("\u2018", id="left-single-quotation-mark"),
+        pytest.param("\u02bc", id="modifier-letter-apostrophe"),
+        pytest.param("\uff07", id="fullwidth-apostrophe"),
+        pytest.param("\u2032", id="prime"),
+    ],
+)
+def test_typographic_apostrophes_detect_received_application_and_preserve_text(
+    receipt_client, apostrophe,
+):
+    client, reply = receipt_client
+    text = f"We{apostrophe}ve received your application: {REFERENCE}"
+    reply["payload"] = valid_receipt(text)
+
+    result = _receipt(
+        client, APPLICATION, REQUISITION,
+        observed_url=CONFIRMATION_URL,
+        observed_text=text,
+        observed_reference=REFERENCE,
+    )
+
+    assert result is not None
+    assert result["timestamp"] == TIMESTAMP
+    assert result["confirmation_url"] == CONFIRMATION_URL
+    assert result["confirmation_text"] == text
+    assert result["reference_number"] == REFERENCE
+
+
+def test_lowercase_utc_timestamp_designator_is_accepted_and_preserved(receipt_client):
+    client, reply = receipt_client
+    reply["payload"] = valid_receipt()
+    reply["payload"]["timestamp"] = "2026-11-09T15:00:00z"
+
+    result = _receipt(
+        client, APPLICATION, REQUISITION,
+        observed_url=CONFIRMATION_URL,
+        observed_text=reply["payload"]["confirmation_text"],
+        observed_reference=REFERENCE,
+    )
+
+    assert result is not None
+    assert result["timestamp"] == "2026-11-09T15:00:00z"
+    assert datetime.fromisoformat(
+        result["timestamp"][:-1] + "+00:00"
+    ).utcoffset() == timedelta(0)
+
+
+@pytest.mark.parametrize(
     "field", ["timestamp", "confirmation_url", "confirmation_text", "reference_number"],
 )
 def test_missing_required_capture_field_cannot_be_a_verified_receipt(

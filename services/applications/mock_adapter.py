@@ -55,6 +55,17 @@ from services.documents.answers import get_answer_confidence_policy, validate_an
 _DYNAMIC_QUESTION_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MAX_DYNAMIC_REQUIRED_FIELDS = 20
 FIXTURE_MOCK_SESSION_MAX_AGE = timedelta(minutes=2)
+_CONFIRMATION_INDICATORS = (
+    "thank you for applying",
+    "application received",
+    "we've received your application",
+    "confirmation id",
+    "application reference",
+)
+_APOSTROPHE_TRANSLATION = str.maketrans({
+    "\u2018": "'", "\u2019": "'", "\u02bc": "'",
+    "\uff07": "'", "\u2032": "'",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,15 +278,18 @@ def _receipt(client, application, requisition, *, observed_url=None,
             or not isinstance(captured_at, str)):
         return None
     try:
-        timestamp = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+        captured_at = captured_at.strip()
+        if captured_at.endswith(("Z", "z")):
+            captured_at = captured_at[:-1] + "+00:00"
+        timestamp = datetime.fromisoformat(captured_at)
     except ValueError:
         return None
     if timestamp.tzinfo is None:
         return None
-    normalized_text = " ".join(confirmation_text.split()).casefold()
-    if not any(phrase in normalized_text for phrase in (
-            "thank you for applying", "application received",
-            "we've received your application", "confirmation id", "application reference")):
+    normalized_text = " ".join(
+        confirmation_text.translate(_APOSTROPHE_TRANSLATION).split()
+    ).casefold()
+    if not any(phrase in normalized_text for phrase in _CONFIRMATION_INDICATORS):
         return None
     if reference.casefold() not in normalized_text:
         return None
