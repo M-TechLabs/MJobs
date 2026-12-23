@@ -101,10 +101,14 @@ export function matchAnswerQuestion(question:string,savedQuestion:string):Answer
   // substitutions, insertions and deletions of anything else are rejected.
   if(!leftCore.length||leftCore.length!==rightCore.length||
      leftCore.some((word,index)=>word!==rightCore[index]))return null;
-  if(Math.max(left.length,right.length)>40)return null;
-  const score=1-tokenEditDistance(left,right)/Math.max(left.length,right.length);
+  const length=Math.max(left.length,right.length);
+  if(length>40)return null;
+  const distance=tokenEditDistance(left,right);
+  // Round half up at three decimals identically to the Python matcher.
+  const thousandths=Math.floor(((length-distance)*2000+length)/(2*length));
+  const score=thousandths/1000;
   if(score<0.75)return null;
-  return {method:'FUZZY',score:Number(score.toFixed(3))};
+  return {method:'FUZZY',score};
 }
 
 export function suggestAnswers(question:string,answers:ReusableAnswerCandidate[],policy:AnswerSuggestionPolicy={

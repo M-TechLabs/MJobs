@@ -60,6 +60,13 @@ class AnswerMatchingTests(unittest.TestCase):
                 "Have you used Python framework?",
                 0.833,
             ),
+            (
+                "Please describe the tools and skills that you have used in the "
+                "modern web production environments.",
+                "Describe tools and skills that you have used in modern web "
+                "production environments.",
+                0.813,
+            ),
         )
         for question, saved_question, score in cases:
             with self.subTest(question=question):
@@ -136,6 +143,26 @@ class AnswerMatchingTests(unittest.TestCase):
         )
 
         self.assertEqual(result, {"method": "FUZZY", "score": 0.778})
+
+    def test_half_up_rounding_matches_the_browser_at_threshold_boundary(self):
+        question = (
+            "Please describe the tools and skills that you have used in the modern "
+            "web production environments."
+        )
+        saved_question = (
+            "Describe tools and skills that you have used in modern web "
+            "production environments."
+        )
+
+        self.assertEqual(self.matcher()(question, saved_question), {
+            "method": "FUZZY", "score": 0.813,
+        })
+        self.assertEqual(self.matcher()(
+            question, saved_question, minimum_confidence=0.813,
+        ), {"method": "FUZZY", "score": 0.813})
+        self.assertIsNone(self.matcher()(
+            question, saved_question, minimum_confidence=0.814,
+        ))
 
     def test_curated_semantic_synonyms_are_distinct_from_fuzzy_matching(self):
         result = self.matcher()(
@@ -220,6 +247,10 @@ class AnswerMatchingTests(unittest.TestCase):
              "Describe tools and skills that you use."],
             ["Have you used a Python framework?",
              "Have you used Python framework?"],
+            ["Please describe the tools and skills that you have used in the modern "
+             "web production environments.",
+             "Describe tools and skills that you have used in modern web "
+             "production environments."],
             ["How many years of experience?", "HOW MANY YEARS OF EXPERIENCE!"],
             ["Are you legally authorized for employment in the United States?",
              "Are you authorized to work in the US?"],

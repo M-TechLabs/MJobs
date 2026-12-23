@@ -318,9 +318,13 @@ def match_answer_question(question, saved_question, minimum_confidence=0.75):
     left_core = _fuzzy_core_tokens(left)
     if not left_core or left_core != _fuzzy_core_tokens(right):
         return None
-    if max(len(left), len(right)) > 40:
+    length = max(len(left), len(right))
+    if length > 40:
         return None
-    score = round(1 - _token_edit_distance(left, right) / max(len(left), len(right)), 3)
+    distance = _token_edit_distance(left, right)
+    # Round half up at three decimals identically to the browser matcher.
+    thousandths = ((length - distance) * 2000 + length) // (2 * length)
+    score = thousandths / 1000
     if score < minimum_confidence:
         return None
     return {"method": "FUZZY", "score": score}

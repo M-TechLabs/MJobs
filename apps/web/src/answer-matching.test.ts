@@ -24,10 +24,32 @@ describe('application answer question matching',()=>{
         'Have you used Python framework?',
         0.833,
       ],
+      [
+        'Please describe the tools and skills that you have used in the modern web production environments.',
+        'Describe tools and skills that you have used in modern web production environments.',
+        0.813,
+      ],
     ];
     for (const [question,saved,score] of cases) {
       expect(matchAnswerQuestion(question,saved)).toEqual({method:'FUZZY',score});
     }
+  });
+
+  it('uses half-up score rounding at the configured match threshold',()=>{
+    const question='Please describe the tools and skills that you have used in the modern web production environments.';
+    const savedQuestion='Describe tools and skills that you have used in modern web production environments.';
+    const bank=[{
+      id:'rounded',question:savedQuestion,text:'Synthetic answer',
+      source:'Synthetic profile',confidence:95,verified:true,user_approved:true,
+    }];
+    expect(matchAnswerQuestion(question,savedQuestion))
+      .toEqual({method:'FUZZY',score:0.813});
+    expect(suggestAnswers(question,bank,{
+      minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.813,
+    }).map(item=>[item.answer.id,item.match.score])).toEqual([['rounded',0.813]]);
+    expect(suggestAnswers(question,bank,{
+      minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.814,
+    })).toEqual([]);
   });
 
   it('does not fuzzy-match non-filler token changes',()=>{
