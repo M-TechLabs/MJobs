@@ -202,17 +202,25 @@ class ProfessionalContactsConnectedBrowserTests(unittest.TestCase):
                     self.assertEqual(rejected_link.value.status, 404, rejected_link.value.text())
                     expect(card.get_by_text("contacts-application-other", exact=True)).to_have_count(0)
 
-                    card.get_by_label("Linked record ID", exact=True).fill("contacts-application-primary")
-                    card.get_by_label("Link label", exact=True).fill("Fixture application")
-                    with page.expect_response(lambda response:
-                        response.request.method == "POST"
-                        and urlsplit(response.url).path == link_path
-                    ) as linked:
-                        card.get_by_role("button", name="Save link", exact=True).click()
-                    self.assertEqual(linked.value.status, 200, linked.value.text())
-                    card = contacts.get_by_role("article", name="Contact Taylor Updated", exact=True)
-                    expect(card).to_contain_text("application: Fixture application")
-                    expect(card).to_contain_text("contacts-application-primary")
+                    for link_type, entity_id, label in (
+                        ("company", "contacts-company-primary", "Primary company"),
+                        ("job", "contacts-job-primary", "Primary job"),
+                        ("application", "contacts-application-primary", "Fixture application"),
+                    ):
+                        card.get_by_role("combobox", name=re.compile(r"^Link type\b")).select_option(
+                            link_type,
+                        )
+                        card.get_by_label("Linked record ID", exact=True).fill(entity_id)
+                        card.get_by_label("Link label", exact=True).fill(label)
+                        with page.expect_response(lambda response:
+                            response.request.method == "POST"
+                            and urlsplit(response.url).path == link_path
+                        ) as linked:
+                            card.get_by_role("button", name="Save link", exact=True).click()
+                        self.assertEqual(linked.value.status, 200, linked.value.text())
+                        card = contacts.get_by_role("article", name="Contact Taylor Updated", exact=True)
+                        expect(card).to_contain_text(f"{link_type}: {label}")
+                        expect(card).to_contain_text(entity_id)
 
                     history = card.get_by_role("list", name="Interaction history for Taylor Updated", exact=True)
                     for when, note in (
@@ -256,8 +264,14 @@ class ProfessionalContactsConnectedBrowserTests(unittest.TestCase):
                     self.assertEqual([row["id"] for row in payload["contacts"]], [contact_id])
                     exported_contact = payload["contacts"][0]
                     self.assertEqual(exported_contact["profile_id"], "fixture")
-                    self.assertEqual(exported_contact["links"][0]["entity_id"],
-                                     "contacts-application-primary")
+                    self.assertEqual(
+                        {row["entity_id"] for row in exported_contact["links"]},
+                        {
+                            "contacts-company-primary",
+                            "contacts-job-primary",
+                            "contacts-application-primary",
+                        },
+                    )
                     self.assertEqual([row["text"] for row in exported_contact["interactions"]],
                                      ["First synthetic follow-up", "Second synthetic follow-up"])
 
