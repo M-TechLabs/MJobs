@@ -2547,7 +2547,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 routes = qualify_route_authority(connection, raw_routes)
                 card_routes = []
                 adapter_knowledge = application_adapter_knowledge_many(
-                    connection, routes, operation_mode=operation_mode)
+                    connection, routes, operation_mode=operation_mode,
+                    registry=application_registry)
                 for route, knowledge in zip(routes, adapter_knowledge):
                     card_routes.append({
                         "id": route["id"],
@@ -2584,7 +2585,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         routes = load_job_routes(store, job_id, profile_id)
         with store.engine.connect() as connection:
             for route in routes:
-                route["adapter_knowledge"] = application_adapter_knowledge(connection, route["id"], operation_mode=operation_mode)
+                route["adapter_knowledge"] = application_adapter_knowledge(
+                    connection, route["id"], operation_mode=operation_mode,
+                    registry=application_registry)
         plan = plan_application_routes(routes, "ALL_DISTINCT")
         with store.engine.connect() as connection:
             postings = [dict(row) for row in connection.execute(select(m.postings).where(m.postings.c.job_id == job_id).order_by(m.postings.c.id)).mappings()]
@@ -3168,7 +3171,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.applications.review_queue import derive_review_blockers
         data["review_blockers"] = derive_review_blockers(store, data, operation_mode)
         with store.engine.connect() as connection:
-            data["adapter_knowledge"] = application_adapter_knowledge(connection, data["route_id"], operation_mode=operation_mode)
+            data["adapter_knowledge"] = application_adapter_knowledge(
+                connection, data["route_id"], operation_mode=operation_mode,
+                registry=application_registry)
             data["attempts"] = [dict(row) for row in connection.execute(select(m.attempts).where(m.attempts.c.application_id == application_id).order_by(m.attempts.c.started_at)).mappings()]
         data["route_choices"] = list_route_choices(store, application_id)
         return data

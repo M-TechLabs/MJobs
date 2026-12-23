@@ -98,6 +98,50 @@ class ApplicationKnowledgeTests(unittest.TestCase):
         self.assertEqual(result["basis"], "ROUTE")
         self.assertIsNone(result["ats_tenant_id"])
 
+    def test_exact_route_with_valid_ats_url_resolves_registered_review_adapter(self):
+        from services.applications.knowledge import application_adapter_knowledge
+
+        tenant = self.tenant()
+        with self.store.engine.begin() as c:
+            c.execute(update(m.routes).values(
+                provider="greenhouse",
+                tenant="acme",
+                requisition="1",
+                url="https://boards.greenhouse.io/acme/jobs/1",
+            ))
+        with patch("httpx.Client.get", side_effect=AssertionError("No network")), \
+                patch("services.ats_detection.detector.detect_ats",
+                      side_effect=AssertionError("No rediscovery")):
+            with self.store.engine.connect() as c:
+                result = application_adapter_knowledge(
+                    c, "route", operation_mode="PERSONAL",
+                )
+        self.assertEqual(result["basis"], "ROUTE_AND_DISCOVERY")
+        self.assertEqual(result["ats_tenant_id"], tenant["id"])
+        self.assertEqual(result["provider"], "greenhouse")
+        self.assertEqual(result["adapter_key"], "greenhouse")
+        self.assertEqual(result["adapter_status"], "REVIEW_REQUIRED")
+        self.assertTrue(result["adapter_capabilities"]["route_normalization"])
+        self.assertTrue(result["adapter_capabilities"]["form_metadata_extraction"])
+        self.assertFalse(result["adapter_capabilities"]["submission"])
+        self.assertFalse(result["adapter_capabilities"]["live_form_interaction"])
+        self.assertFalse(result["adapter_capabilities"]["document_upload"])
+        self.assertFalse(result["external_submission_enabled"])
+
+    def test_route_adapter_resolution_fails_closed_for_non_adapter_url(self):
+        self.tenant()
+        with self.store.engine.begin() as c:
+            c.execute(update(m.routes).values(
+                provider="greenhouse",
+                tenant="acme",
+                url="https://jobs.example.test/apply/1",
+            ))
+        result = self.knowledge()
+        self.assertEqual(result["provider"], "greenhouse")
+        self.assertEqual(result["adapter_status"], "UNSUPPORTED")
+        self.assertIsNone(result["adapter_key"])
+        self.assertIsNone(result["adapter_capabilities"])
+
     def test_mock_knowledge_never_turns_a_real_route_into_a_fixture_adapter(self):
         self.tenant(provider="mock-ats")
         self.assertIsNone(self.knowledge()["adapter_key"])
