@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "kind": "b1-jit-runner-image-offline-qualification",
+  "source_commit": "caa4be09822583b5a6f6858a31d65e4afd80b50c",
+  "image": {
+    "local_tag": "mjobs-jit-runner:offline-b1-pilot-proxy-20261223",
+    "image_id": "sha256:65dcf04e74c75572720bd4bba150510adac14bb47571e608b3faf02e370a847d",
+    "size_bytes": 1802786476,
+    "layers": 20,
+    "created_utc": "2026-12-23T13:31:12.240095801Z",
+    "base": "mjobs-ci-runner@sha256:df6d78b6dccd153c131219803ab8e9ef8db4fee46711d3ddc3f7a46e3ce85481 (local, --pull=false)"
+  },
+  "recipe_hashes": {
+    "Dockerfile": "7c62ddd690722ab56f87bc4ef83ed7152937c6f2d3f4557d591626b9eae7793d",
+    "jit_config.py": "301133790b8f1c1945eafeba7ff013d944f181c643f0baf75688260c0f59a023",
+    "entrypoint.py": "7a0c2cb32a1c60c3c597f12db3e2c696f1bec3bf611cc353d3f767c4c711b66b",
+    "qualify.py": "c2cfd88ed14d843b2bc48b4feda41127400f65b8a6a0e8e4949d9f8dfa5526c7",
+    "job_started.py": "64ec41fd22a1d76ebd36c19e8f6d792fa6caffbdc0c8fe0cc7848e70b5c13017",
+    "job-started.sh": "9bb20b249ce6093973bb43a3fa7760f0dd0156c572e4f1da8491255c7ccbcb36"
+  },
+  "proxy": {
+    "alias_probed": "b1-pilot-proxy",
+    "image": "sha256:b71e2460b4e3ac385822fe75345006898e74d8951d643b9a9783ebd1ba3b9d25",
+    "subnet": "10.254.90.0/28",
+    "result": "PASS (egress_allowlist_proxy_qualified and egress_proxy_env_inherited_by_runner; single inner network only, three-network topology NOT covered)"
+  },
+  "summary": {
+    "total": 69,
+    "passed": 68,
+    "failed": 0,
+    "not_measured": 1,
+    "verdict": "PASS_LOCAL_CONTRACTS"
+  },
+  "not_measured": [
+    "resource_live_peak_not_measured",
+    "live JIT registration and job execution"
+  ],
+  "cleanup": "zero labeled containers and networks left (io.mjobs.jit-qualification=20261221)",
+  "full_receipt_path": "H:/DEV/MJobs-campaign/receipts/b1-runner-image-caa4be098-20261223T1343Z",
+  "full_receipt_files": {
+    "qualification.json_sha256": "230306b9bd0dd5bb719d72c250ef3eb4a73673266b8d376796bc4647b5a840ee",
+    "run-driver.log_sha256": "bcd1162f44315d62224a58b5a8a0faa84f7f274e13ce1c9ac3e38c459ccfbeb9"
+  },
+  "authority": "Offline local-contract qualification only. No runner registration, GitHub calls, pushes or pulls."
+}
