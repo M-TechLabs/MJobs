@@ -107,8 +107,10 @@ export function ApplicationCoverLetterReview({profileId, applicationId, jobId, a
     {error && <p role="alert">{error}</p>}
     {current && <>
       <p>Selected job: <strong>{current.context.jobTitle} at {current.context.company}</strong></p>
+      {current.context.omittedCoverLetter && <p role="alert" data-testid="cover-letter-omitted">
+        No cover letter was prepared for this application. {current.context.omittedCoverLetter.reason}</p>}
       <p>Current application document revision: {current.prepared ? current.saved?.version : current.context.application.document_version}</p>
-      {!current.saved && <>
+      {!current.saved && !current.context.omittedCoverLetter && <>
         <div className="toolbar">
           <label>Application cover letter style<select aria-label="Application cover letter style" value={style}
             disabled={locked || !!error} onChange={event => {

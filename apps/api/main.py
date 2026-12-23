@@ -3170,7 +3170,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         application = store.application(application_id)
         if application["profile_id"] != profile_id:
             raise NoResultFound("Application is not owned by this profile")
-        return {"documents": application_documents(store, application_id, output_dir)}
+        from services.documents.history import application_omitted_documents
+        return {"documents": application_documents(store, application_id, output_dir),
+                "omitted_documents": application_omitted_documents(store, application_id)}
 
     @app.get("/profiles/{profile_id}/applications/{application_id}/answers")
     def application_answer_bank(profile_id: str, application_id: str):

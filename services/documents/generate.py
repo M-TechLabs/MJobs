@@ -1077,6 +1077,8 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         publish_directory(staging, root)
         staged.append(root)
         current_records = [*records]
+        omitted_documents = ([{"kind": "cover-letter", "code": COVER_LETTER_COMPANY_UNVERIFIED_CODE,
+                               "reason": COMPANY_UNVERIFIED_MESSAGE}] if letter_blocked else [])
         if reviewed_cover_letter is not None:
             current_records.append(reviewed_cover_letter)
         if reprepare_audit is not None:
@@ -1091,6 +1093,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             # row. Both this event and the new pins commit atomically.
             store._audit(connection, application_id, "DOCUMENTS_PREPARED", {
                 "fact_ids": fact_ids, "profile_version": profile["version"],
+                "omitted_documents": omitted_documents,
                 "document_version": revision,
                 "route_ids": [option["preferred_route"]["id"]
                               for option in route_plan["selected"]],
@@ -1113,8 +1116,6 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                  **({'jd_quality_audit': r['generation_context']['jd_quality_audit']}
                     if r['kind'] == 'resume' else {})}
                 for r in current_records]})
-        omitted_documents = ([{"kind": "cover-letter", "code": COVER_LETTER_COMPANY_UNVERIFIED_CODE,
-                               "reason": COMPANY_UNVERIFIED_MESSAGE}] if letter_blocked else [])
         prepared_payload = {"fact_ids": fact_ids, "profile_version": profile["version"],
             "omitted_documents": omitted_documents,
             "document_version": revision, "route_ids": selected_route_ids,

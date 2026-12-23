@@ -40,6 +40,7 @@ function harness(selectedTarget: typeof target = target, factId = 'linux') {
       document_version: 1, profile_version: profileVersion, state: 'PREPARED'},
     profile: {...copy(profile), id: selectedTarget.profileId, facts: profile.facts.map(fact => ({...fact, id: factId}))},
     job: {...copy(job), id: selectedTarget.jobId}, documents: [] as DocumentRow[],
+    omittedDocuments: [] as Array<{kind: string; code: string; reason: string}>,
     loseApproval: false, losePrepare: false, badApprovalResponse: false, badDocumentReadback: false,
   };
   const api = vi.fn(async (path: string, init: RequestInit): Promise<unknown> => {
@@ -48,7 +49,7 @@ function harness(selectedTarget: typeof target = target, factId = 'linux') {
       if (path.endsWith('/documents')) {
         const documents = copy(state.documents);
         if (state.badDocumentReadback && documents.length) documents[0].application_id = 'f'.repeat(64);
-        return {documents};
+        return {documents, omitted_documents: copy(state.omittedDocuments)};
       }
       if (path === `/profiles/${encodeURIComponent(selectedTarget.profileId)}`) return copy(state.profile);
       if (path.startsWith('/jobs/')) return copy(state.job);
@@ -374,5 +375,54 @@ describe('mounted existing-application cover-letter controls', () => {
     expect((getByRole(container, 'button', {name: 'Load cover letter review'}) as HTMLButtonElement).disabled).toBe(true);
     await click('Load cover letter review');
     expect(h.api).not.toHaveBeenCalled();
+  });
+});
+
+const unverifiedReason = "Cover letters are blocked until this company's identity is verified from a verified company domain and career source; the posting's company name alone is not enough";
+describe('mounted cover-letter omission reason after a prepared package', () => {
+  let container: HTMLDivElement, root: Root;
+  beforeEach(() => {container = document.createElement('div'); document.body.append(container); root = createRoot(container);});
+  afterEach(async () => {await act(async () => root.unmount()); container.remove();});
+  async function render(props: ApplicationCoverLetterReviewProps) {
+    await act(async () => {root.render(<ApplicationCoverLetterReview {...props}/>);});
+  }
+  async function click(name: string) {
+    await act(async () => {(getByRole(container, 'button', {name}) as HTMLButtonElement).click();});
+    await waitFor(async () => {
+      await act(async () => {await yieldToNativeWork();});
+      expect(queryByText(container, 'Checking the selected application and its cover letter…', {exact: true})).toBeNull();
+    }, {timeout: 1000});
+  }
+
+  it('shows the company-verification reason for an unverified company and offers no letter preview, including after reload', async () => {
+    const h = harness();
+    h.state.omittedDocuments = [{kind: 'cover-letter', code: 'COVER_LETTER_COMPANY_UNVERIFIED', reason: unverifiedReason}];
+    await render({...target, api: h.api});
+    await click('Load cover letter review');
+    const alert = container.querySelector('[data-testid="cover-letter-omitted"]');
+    expect(alert?.textContent).toContain(unverifiedReason);
+    expect(queryByRole(container, 'button', {name: 'Preview letter for this application'})).toBeNull();
+
+    // Reload from saved status: the reason comes from the persisted documents read again.
+    await click('Check saved cover letter status');
+    expect(container.querySelector('[data-testid="cover-letter-omitted"]')?.textContent).toContain(unverifiedReason);
+    expect(queryByRole(container, 'button', {name: 'Preview letter for this application'})).toBeNull();
+
+    // A fresh mount of the same saved application shows the same reason.
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render({...target, api: h.api});
+    await click('Load cover letter review');
+    expect(container.querySelector('[data-testid="cover-letter-omitted"]')?.textContent).toContain(unverifiedReason);
+  });
+
+  it('offers the letter preview and shows no omission for a verified company', async () => {
+    const h = harness();
+    h.state.omittedDocuments = [];
+    await render({...target, api: h.api});
+    await click('Load cover letter review');
+    expect(container.querySelector('[data-testid="cover-letter-omitted"]')).toBeNull();
+    expect(queryByText(container, unverifiedReason)).toBeNull();
+    expect(getByRole(container, 'button', {name: 'Preview letter for this application'})).toBeTruthy();
   });
 });
