@@ -631,10 +631,13 @@ class DailyReviewInboxConnectedBrowserTests(unittest.TestCase):
                 context.route("**/*", local_only)
                 page = context.new_page()
                 page.set_default_timeout(10000)
+                page.clock.install(time=now)
                 page_errors = []
                 console_errors = []
                 page.on("pageerror", lambda error: page_errors.append(str(error)))
-                page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+                # The injected 500 below is expected; any other console error still fails the test.
+                page.on("console", lambda msg: console_errors.append(msg.text)
+                        if msg.type == "error" and not msg.text.startswith("Failed to load resource: the server responded with a status of 500") else None)
 
                 page.goto(origin, wait_until="domcontentloaded")
                 page.evaluate(
@@ -747,7 +750,33 @@ class DailyReviewInboxConnectedBrowserTests(unittest.TestCase):
                     f"Source link missing visible focus: {link_focus}",
                 )
 
-                # Activate Mark reviewed with keyboard Enter on the NEW_MATCH item.
+                # A rejected save must keep keyboard focus on the acted control and keep the item visible.
+                failed_once = {"used": False}
+                review_path = f"/profiles/{profile_id}/daily-review-inbox/{new_match_job_id}/decision"
+
+                def reject_first_review_save(route):
+                    if not failed_once["used"]:
+                        failed_once["used"] = True
+                        route.fulfill(status=500, content_type="application/json",
+                                      body='{"detail":"Synthetic save failure."}')
+                    else:
+                        route.fallback()
+
+                page.route(f"**{review_path}", reject_first_review_save)
+                new_match_article.get_by_role("button", name="Mark reviewed", exact=True).focus()
+                page.keyboard.press("Enter")
+                failed_alert = inbox.get_by_role("alert")
+                expect(failed_alert).to_contain_text("The review choice could not be saved. Try again.")
+                self.assertTrue(failed_once["used"])
+                focus_after_failed_save = page.evaluate(_ACTIVE_ARTICLE_SCRIPT)
+                self.assertEqual(focus_after_failed_save["tag"], "BUTTON", focus_after_failed_save)
+                self.assertEqual(focus_after_failed_save["text"], "Mark reviewed", focus_after_failed_save)
+                self.assertEqual(focus_after_failed_save["article"], "Senior Platform Engineer at Northstar Metrics",
+                                 focus_after_failed_save)
+                expect(inbox.get_by_role("article")).to_have_count(3)
+                page.unroute(f"**{review_path}")
+
+                # Activate Mark reviewed with keyboard Enter on the NEW_MATCH item; the retry must succeed.
                 new_match_article.get_by_role("button", name="Mark reviewed", exact=True).focus()
                 with page.expect_response(lambda response:
                         urlsplit(response.url).path == f"/profiles/{profile_id}/daily-review-inbox/{new_match_job_id}/decision"

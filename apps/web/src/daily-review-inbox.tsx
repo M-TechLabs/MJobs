@@ -112,6 +112,26 @@ function decisionErrorDetails(error: unknown): DecisionError {
   };
 }
 
+/**
+ * Decision control that never becomes natively disabled while a save is pending, so keyboard focus
+ * stays on the acted control (native disabled drops focus to BODY). Blocked clicks are ignored.
+ */
+function DecisionButton({ variant, busy, blocked, onClick, children }: {
+  variant: 'secondary' | 'quiet';
+  busy: boolean;
+  blocked: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return <button
+    type="button"
+    className={`ui-button ui-button-${variant} ui-button-small`}
+    aria-busy={busy || undefined}
+    aria-disabled={blocked || busy || undefined}
+    onClick={blocked || busy ? undefined : onClick}
+  >{children}</button>;
+}
+
 function summarizeKinds(items: DailyReviewItem[]): string {
   let newMatches = 0;
   let materialChanges = 0;
@@ -257,22 +277,18 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
                 <p className="daily-inbox-company">{item.company}</p>
               </div>
               <div className="daily-inbox-actions">
-                <Button
-                  type="button"
+                <DecisionButton
                   variant="secondary"
-                  size="small"
-                  loading={currentState.busy?.jobId === item.job_id && currentState.busy.status === 'REVIEWED'}
-                  disabled={currentState.busy !== null}
+                  busy={currentState.busy?.jobId === item.job_id && currentState.busy.status === 'REVIEWED'}
+                  blocked={currentState.busy !== null}
                   onClick={() => void decide(item.job_id, 'REVIEWED')}
-                >Mark reviewed</Button>
-                <Button
-                  type="button"
+                >Mark reviewed</DecisionButton>
+                <DecisionButton
                   variant="quiet"
-                  size="small"
-                  loading={currentState.busy?.jobId === item.job_id && currentState.busy.status === 'SNOOZED'}
-                  disabled={currentState.busy !== null}
+                  busy={currentState.busy?.jobId === item.job_id && currentState.busy.status === 'SNOOZED'}
+                  blocked={currentState.busy !== null}
                   onClick={() => void decide(item.job_id, 'SNOOZED')}
-                >Snooze</Button>
+                >Snooze</DecisionButton>
               </div>
             </div>
             <div className="daily-inbox-evidence">

@@ -497,3 +497,11 @@
     min-height: var(--height-control-touch);
   }
 }
+
+.daily-inbox-actions button[aria-disabled="true"] {
+  background: var(--color-disabled);
+  color: var(--color-disabled-text);
+  border-color: var(--color-disabled-border);
+  opacity: 1;
+  cursor: not-allowed;
+}
