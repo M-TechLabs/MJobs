@@ -50,7 +50,14 @@ workflow files in `.github/workflows/`.
   `github.token` or `secrets.*` step is present it is skipped and reported, never
   supplied.
 - **direct** (`docs`, `scoring`, `ai-settings`): runs the workflow job's own
-  steps in the runner image. `scoring` and `ai-settings` use this engine because
+  steps in the runner image. Steps whose actions cannot be reproduced locally
+  (`actions/checkout` reuse of the staged worktree, artifact upload/download)
+  are reported as `SKIPPED`, never `PASS`; job-level and step-level `if`
+  conditions are evaluated (a false job condition makes the run `SKIPPED`), and
+  `timeout-minutes` on jobs and steps is enforced (a timeout is `TIMEOUT`/`FAIL`,
+  never `PASS`). Use `--event-ref refs/heads/main` only when a job's guard, such
+  as the deployment candidate `if`, requires a simulated dispatch ref.
+  `scoring` and `ai-settings` use this engine because
   their workflow checks out with an explicit ref expression and act would fetch
   an unpushed commit from GitHub.
 - **direct with private Docker daemon** (`integration`, `compose`,
@@ -70,6 +77,27 @@ workflow files in `.github/workflows/`.
   falls back to the direct engine for that job. Test failures are not retried by
   a different engine.
 
+### Limits and isolation
+
+- Direct job container: `--cpus 2` / `--memory 4g` default, `--pids-limit 2048`,
+  `--restart no`, one-run labels and one-hour lease; `--cpus`/`--memory` may be
+  raised when the owner approves extra CPU for a test run.
+- Private Docker daemon: temporary privileged `mtl-local-dind:27-1` container,
+  `--dind-cpus 2` / `--dind-memory 4g` default, `--restart no`, one-run labels
+  and one-hour lease, removed after the run; no host socket is mounted.
+- Workflow `services:` (for example `integration` PostgreSQL/Redis): 1 CPU /
+  512 MB, `--pids-limit 256`, `--security-opt no-new-privileges`, `--restart no`,
+  loopback-only published ports, one-run labels; inside the private daemon for
+  `integration`, or bounded host-side containers if used without a private daemon.
+- act job container: `--cpus 2` / `--memory 4g` default via
+  `--container-options`, `--act-timeout 3600`, `--no-cache-server`, no host
+  Docker socket. act artifact relay: 0.25 CPU / 128 MB, removed after the job.
+- Windows host job: no VM or container; trusted code only; job timeout-minutes
+  enforced; child process receives only the minimal allowlisted Windows
+  environment plus workflow variables, never the full host environment.
+- All direct/DinD/service/relay resources carry exact-ID/token cleanup and a
+  detached one-hour watchdog; act containers use `--rm`.
+
 ## Safety
 
 - Trust boundary: run only code you own or have reviewed. The `fleet` job runs
@@ -85,9 +113,8 @@ workflow files in `.github/workflows/`.
   containers are present, the check records the observed load and proceeds
   under the same 2-CPU job cap. `--ignore-runner-load` overrides the check.
   The wrapper never stops or changes the runner containers.
-- Containers are limited to 2 CPUs / 4 GB for jobs and 2 CPUs / 4 GB for the
-  private daemon by default (`--cpus`, `--memory`, `--dind-cpus`,
-  `--dind-memory`).
+- Container resource limits are listed above (`--cpus`, `--memory`,
+  `--dind-cpus`, `--dind-memory`); `--act-timeout` bounds act.
 - Every service, job container, private daemon and network created by the direct
   engine carries ownership labels (`com.mjobs.local-ci.owner=local-ci`,
   `.job`, `.token`, `.expires`). Cleanup verifies the exact container/network ID
@@ -95,6 +122,10 @@ workflow files in `.github/workflows/`.
   one-hour lease if the wrapper is killed. Unproven cleanup reports
   `MANUAL_REVIEW_REQUIRED` and exits 3.
 - No secrets, settings, rulesets, routing, deletes or paid features are changed.
+  act receives empty `--secret-file`, `--var-file`, `--env-file` and
+  `--input-file` files and runs from the staged worktree; `.secrets`, `.vars`,
+  `.input`, `.env` and `.env.*` (except `.env.example`) are excluded from the
+  staged overlay.
 
 ## Results and reports
 

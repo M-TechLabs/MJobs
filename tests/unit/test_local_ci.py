@@ -53,6 +53,10 @@ class LocalCiExpressionTests(unittest.TestCase):
                                             local_ci._ExprState(failed=True)))
         self.assertEqual(local_ci.render("${{ format('shard-{0}', matrix.shard) }}",
                                          self.context, self.state), "shard-2")
+        self.assertFalse(local_ci.should_run(
+            {"if": "contains(github.event.pull_request.labels.*.name, 'audit-go')"},
+            self.context, self.state,
+        ))
 
     def test_render_leaves_plain_text(self) -> None:
         self.assertEqual(local_ci.render("plain text", self.context, self.state), "plain text")
@@ -97,6 +101,7 @@ class LocalCiSafetyTests(unittest.TestCase):
         command = local_ci.build_act_command(
             "act.exe", stage, spec, local_ci.DEFAULT_IMAGE, 2,
             Path("C:/artifacts"), cpus="2", memory="4g", artifact_port=45678,
+            io_dir=Path("C:/act-io"),
         )
         joined = " ".join(command)
         self.assertIn("--container-daemon-socket -", joined)
@@ -106,6 +111,10 @@ class LocalCiSafetyTests(unittest.TestCase):
         self.assertIn("--matrix shard:2", joined)
         self.assertIn("--no-cache-server", joined)
         self.assertIn("--rm", joined)
+        for flag, name in (("--secret-file", "secrets"), ("--var-file", "vars"),
+                           ("--env-file", "env"), ("--input-file", "input")):
+            index = command.index(flag)
+            self.assertEqual(Path(command[index + 1]).name, name)
         self.assertNotIn("docker.sock", joined)
         self.assertNotIn("/var/run/docker", joined)
 
@@ -200,6 +209,10 @@ class LocalCiStagingTests(unittest.TestCase):
             staged.mkdir()
             (repo / "tracked.txt").write_text("changed", encoding="utf-8")
             (repo / "new.txt").write_text("new", encoding="utf-8")
+            (repo / ".secrets").write_text("synthetic-secret", encoding="utf-8")
+            (repo / ".vars").write_text("synthetic-var", encoding="utf-8")
+            (repo / ".env").write_text("SYNTHETIC=1", encoding="utf-8")
+            (repo / ".env.local").write_text("SYNTHETIC=2", encoding="utf-8")
             (staged / "tracked.txt").write_text("old", encoding="utf-8")
             (staged / "deleted.txt").write_text("gone", encoding="utf-8")
             (repo / "deleted.txt").unlink(missing_ok=True)
@@ -209,7 +222,7 @@ class LocalCiStagingTests(unittest.TestCase):
                 if args[0] == "diff":
                     return "tracked.txt\0deleted.txt\0"
                 if args[0] == "ls-files":
-                    return "new.txt\0"
+                    return "new.txt\0.secrets\0.vars\0.env\0.env.local\0"
                 raise AssertionError(f"unexpected git args {args}")
 
             with mock.patch.object(local_ci, "_git", side_effect=fake_git):
@@ -217,6 +230,81 @@ class LocalCiStagingTests(unittest.TestCase):
             self.assertEqual((staged / "tracked.txt").read_text("utf-8"), "changed")
             self.assertEqual((staged / "new.txt").read_text("utf-8"), "new")
             self.assertFalse((staged / "deleted.txt").exists())
+            for sensitive in (".secrets", ".vars", ".env", ".env.local"):
+                self.assertFalse((staged / sensitive).exists())
+
+
+class LocalCiDirectReportingTests(unittest.TestCase):
+    def test_windows_child_environment_is_allowlisted(self) -> None:
+        merged = {"PATH": r"C:\safe\bin;c:\windows\system32", "GITHUB_SHA": "a" * 40,
+                  "CI": "true"}
+        host = {"SystemRoot": r"C:\Windows", "PATHEXT": ".CMD;.EXE",
+                "MY_SECRET_TOKEN": "do-not-leak", "PATH": r"C:\leak\path"}
+        env = local_ci._windows_child_env(merged, host)
+        self.assertEqual(env["SystemRoot"], r"C:\Windows")
+        self.assertEqual(env["PATHEXT"], ".CMD;.EXE")
+        self.assertEqual(env["GITHUB_SHA"], "a" * 40)
+        self.assertEqual(env["PATH"], r"C:\safe\bin;c:\windows\system32")
+        self.assertNotIn("MY_SECRET_TOKEN", env)
+
+    def test_direct_execute_steps_marks_skipped_steps_and_timestamps(self) -> None:
+        class FakeContext(local_ci._DirectContext):
+            def __init__(self, stage: Path, options: mock.Mock, report: local_ci.RunReport,
+                         log_path: Path):
+                super().__init__(stage, local_ci.JOBS["docs"], options, report, log_path,
+                                 "a" * 40, "test", {})
+                self.scripts: list[tuple[str, float | None]] = []
+                self.timeout_to_return = False
+
+            def run_step_script(self, script: str, env: dict[str, str],
+                                working_dir: str | None = None,
+                                timeout: int | None = None) -> int:
+                if timeout is None:
+                    timeout = self.current_timeout
+                self.scripts.append((script, timeout))
+                return 124 if self.timeout_to_return else 0
+
+            def read_env_files(self) -> None:
+                return
+
+            def truncate_output(self) -> None:
+                return
+
+        with tempfile.TemporaryDirectory() as temp:
+            stage = Path(temp)
+            options = mock.Mock(event_ref="", engine=None)
+            report = local_ci.RunReport(
+                job="docs", workflow="pages.yml", job_id="build", engine="direct",
+                head="a" * 40, branch="test", base="a" * 40, image="image", started_at="now",
+            )
+            ctx = FakeContext(stage, options, report, stage / "run.log")
+            job = {
+                "timeout-minutes": 10,
+                "steps": [
+                    {"uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"},
+                    {"uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"},
+                    {"name": "build", "run": "echo build"},
+                    {"name": "skipped", "if": "false", "run": "echo no"},
+                ],
+            }
+            rc = local_ci._execute_steps(ctx, job, report)
+            self.assertEqual(rc, 0)
+            by_name = {step.name: step.status for step in report.steps}
+            self.assertEqual(by_name["Use actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"], "SKIPPED")
+            self.assertEqual(by_name["Use actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"], "SKIPPED")
+            self.assertEqual(by_name["build"], "PASS")
+            self.assertEqual(by_name["skipped"], "SKIPPED")
+            self.assertEqual(ctx.scripts[0][1] is not None, True)
+            # A timed-out step is never reported PASS.
+            ctx.timeout_to_return = True
+            report2 = local_ci.RunReport(
+                job="docs", workflow="pages.yml", job_id="build", engine="direct",
+                head="a" * 40, branch="test", base="a" * 40, image="image", started_at="now",
+            )
+            rc2 = local_ci._execute_steps(ctx, {"timeout-minutes": 10,
+                                                "steps": [{"name": "slow", "run": "sleep"}]}, report2)
+            self.assertEqual(rc2, 1)
+            self.assertEqual(report2.steps[-1].status, "TIMEOUT")
 
 
 class LocalCiArtifactTests(unittest.TestCase):

@@ -60,6 +60,11 @@ GITHUB_REPOSITORY = "M-TechLabs/MJobs"
 RUNNER_USER = "1001:1001"
 LEASE_SECONDS = 60 * 60
 LOCK_DIR_NAME = "mjobs-local-ci"
+WINDOWS_SAFE_ENV_KEYS = (
+    "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "OS",
+    "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
+)
+SENSITIVE_STAGE_NAMES = {".secrets", ".vars", ".input"}
 
 
 class LocalCiError(RuntimeError):
@@ -279,6 +284,29 @@ def _cache_root() -> Path:
     return path
 
 
+def _windows_minimal_path() -> str:
+    """Build a child PATH from the tools this wrapper actually launches."""
+    directories: list[str] = []
+    for executable in ("pwsh", "git", "node", "npm"):
+        found = shutil.which(executable)
+        if found:
+            directories.append(str(Path(found).resolve().parent))
+    system_root = os.environ.get("SystemRoot") or r"C:\Windows"
+    directories.extend([
+        os.path.join(system_root, "System32"),
+        system_root,
+        os.path.join(system_root, "System32", "WindowsPowerShell", "v1.0"),
+    ])
+    return ";".join(dict.fromkeys(directories))
+
+
+def _windows_child_env(merged: dict[str, str], host_env: dict[str, str]) -> dict[str, str]:
+    """Return a minimal child environment without unrelated host variables."""
+    allowed = {key: host_env[key] for key in WINDOWS_SAFE_ENV_KEYS if key in host_env}
+    allowed.update(merged)
+    return allowed
+
+
 # ---------------------------------------------------------------------------
 # GitHub Actions expression subset
 # ---------------------------------------------------------------------------
@@ -288,7 +316,7 @@ _TOKEN_RE = re.compile(
       \s+
     | (?P<string>'(?:[^']|'')*')
     | (?P<number>-?\d+(?:\.\d+)?)
-    | (?P<op>\|\||&&|==|!=|<=|>=|[<>!(),.\[\]])
+    | (?P<op>\|\||&&|==|!=|<=|>=|[<>!(),.\[\]*])
     | (?P<ident>[A-Za-z_][A-Za-z0-9_-]*)
     """,
     re.VERBOSE,
@@ -497,7 +525,7 @@ class _Expression:
             if token and token[0] == "op" and token[1] == ".":
                 self._take()
                 key = self._take()
-                if key[0] != "ident":
+                if key[0] != "ident" and not (key[0] == "op" and key[1] == "*"):
                     raise LocalCiError("Expected property name after '.'")
                 value = self._property(value, key[1])
             elif token and token[0] == "op" and token[1] == "[":
@@ -893,6 +921,11 @@ def _overlay_worktree(repo: Path, staged: Path) -> None:
     untracked = _git(repo, "ls-files", "--others", "--exclude-standard", "-z")
     paths = {p for p in modified.split("\0") if p} | {p for p in untracked.split("\0") if p}
     for relative in sorted(paths):
+        name = Path(relative).name
+        if name in SENSITIVE_STAGE_NAMES or name == ".env" or (
+            name.startswith(".env.") and name != ".env.example"
+        ):
+            continue
         source = repo / relative
         target = staged / relative
         if source.is_file() or source.is_symlink():
@@ -951,14 +984,17 @@ def _step_label(step: dict, index: int) -> str:
     return first_line[0][:80] if first_line else f"Step {index + 1}"
 
 
-def _context_base(stage: Path, head: str, branch: str, *, windows: bool = False) -> dict:
+def _context_base(stage: Path, head: str, branch: str, *, windows: bool = False,
+                  event_ref: str | None = None) -> dict:
     now = _dt.datetime.now(_dt.timezone.utc)
     workspace = str(stage) if windows else "/github/workspace"
+    reference = event_ref or f"refs/heads/{branch}"
+    reference_name = reference.rsplit("/", 1)[-1]
     return {
         "github": {
             "sha": head,
-            "ref": f"refs/heads/{branch}",
-            "ref_name": branch,
+            "ref": reference,
+            "ref_name": reference_name,
             "event_name": "workflow_dispatch",
             "repository": GITHUB_REPOSITORY,
             "repository_owner": "M-TechLabs",
@@ -1217,7 +1253,7 @@ def find_act(explicit: str | None = None) -> str:
 
 def build_act_command(act: str, stage: Path, spec: JobSpec, image: str, shard: int,
                       artifact_dir: Path, *, cpus: str = "2", memory: str = "4g",
-                      artifact_port: int | None = None) -> list[str]:
+                      artifact_port: int | None = None, io_dir: Path | None = None) -> list[str]:
     command = [
         act, "workflow_dispatch",
         "-C", str(stage),
@@ -1238,6 +1274,13 @@ def build_act_command(act: str, stage: Path, spec: JobSpec, image: str, shard: i
         "--artifact-server-port", str(artifact_port or _free_tcp_port()),
         "--no-cache-server",
     ]
+    if io_dir is not None:
+        command.extend([
+            "--secret-file", str(io_dir / "secrets"),
+            "--var-file", str(io_dir / "vars"),
+            "--env-file", str(io_dir / "env"),
+            "--input-file", str(io_dir / "input"),
+        ])
     if spec.supports_shard:
         command.extend(["--matrix", f"shard:{shard}"])
     return command
@@ -1314,9 +1357,13 @@ def run_act_engine(stage: Path, spec: JobSpec, options: argparse.Namespace,
     deadline = int(time.time()) + LEASE_SECONDS
     relay_id = _start_act_relay(options.image, artifact_port, token, spec.name, deadline)
     relay_watchdog = _start_watchdog(token, [relay_id], [], deadline)
+    io_dir = Path(tempfile.mkdtemp(prefix="mjobs-act-io-"))
+    for name in ("secrets", "vars", "env", "input"):
+        (io_dir / name).write_text("", encoding="utf-8")
     command = build_act_command(
         act, stage, spec, options.image, options.shard, artifact_dir,
         cpus=options.cpus, memory=options.memory, artifact_port=artifact_port,
+        io_dir=io_dir,
     )
     report.notes.append("act command: " + " ".join(shlex.quote(part) for part in command))
     version = _run_capture([act, "--version"], timeout=30).stdout.strip()
@@ -1324,7 +1371,7 @@ def run_act_engine(stage: Path, spec: JobSpec, options: argparse.Namespace,
     started = time.monotonic()
     try:
         return_code, timed_out = _stream(
-            command, log_path, timeout=options.act_timeout, echo=True,
+            command, log_path, cwd=stage, timeout=options.act_timeout, echo=True,
         )
     finally:
         if relay_watchdog is not None:
@@ -1335,6 +1382,7 @@ def run_act_engine(stage: Path, spec: JobSpec, options: argparse.Namespace,
         problems = _remove_exact([relay_id], [], token)
         if problems:
             report.notes.append("act artifact relay cleanup problems: " + "; ".join(problems))
+        shutil.rmtree(io_dir, ignore_errors=True)
     _collect_junit_counts(artifact_dir, report)
     elapsed = time.monotonic() - started
     _record_step(report, "act job container run", "act", started,
@@ -1383,7 +1431,10 @@ class _DirectContext:
         self.windows = windows
         self.container = container
         self.token = secrets.token_hex(6)
-        self.context = _context_base(stage, head, branch, windows=windows)
+        self.event_ref = getattr(options, "event_ref", "") or f"refs/heads/{branch}"
+        self.event_ref_name = self.event_ref.rsplit("/", 1)[-1]
+        self.context = _context_base(stage, head, branch, windows=windows,
+                                     event_ref=self.event_ref)
         self.context["matrix"] = {"shard": options.shard} if spec.supports_shard else {}
         if spec.supports_shard:
             count = spec.shard_count
@@ -1400,6 +1451,7 @@ class _DirectContext:
         self.job_env: dict[str, str] = {}
         self.step_env: dict[str, str] = {}
         self.state = _ExprState(workspace=stage)
+        self.current_timeout: float | None = None
         self._prepare_base_env()
         self._evaluate_job_env()
 
@@ -1420,8 +1472,8 @@ class _DirectContext:
             "CI": "true",
             "GITHUB_ACTIONS": "true",
             "GITHUB_SHA": self.head,
-            "GITHUB_REF": f"refs/heads/{self.branch}",
-            "GITHUB_REF_NAME": self.branch,
+            "GITHUB_REF": self.event_ref,
+            "GITHUB_REF_NAME": self.event_ref_name,
             "GITHUB_EVENT_NAME": "workflow_dispatch",
             "GITHUB_REPOSITORY": GITHUB_REPOSITORY,
             "GITHUB_REPOSITORY_OWNER": "M-TechLabs",
@@ -1443,11 +1495,13 @@ class _DirectContext:
                 "/opt/hostedtoolcache/Python/3.12.16/x64/bin:"
                 "/opt/hostedtoolcache/node/24.24.0/x64/bin:"
                 "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-                if not self.windows else os.environ.get("PATH", "")
+                if not self.windows else _windows_minimal_path()
             ),
         }
         if self.windows:
             self.base_env["LOCALAPPDATA"] = str(self.env_dir / "localappdata")
+            self.base_env["USERPROFILE"] = str(self.env_dir)
+            self.base_env["APPDATA"] = str(self.env_dir / "appdata")
             self.base_env["TEMP"] = str(self.env_dir / "temp")
             self.base_env["TMP"] = str(self.env_dir / "temp")
         self.context["github"]["workflow"] = self.spec.workflow
@@ -1565,8 +1619,9 @@ class _DirectContext:
             env.update(extra)
         if self.path_prefix:
             path = env.get("PATH", "")
-            prefix = ":".join(self.path_prefix)
-            env["PATH"] = f"{prefix}:{path}" if path else prefix
+            separator = ";" if self.windows else ":"
+            prefix = separator.join(self.path_prefix)
+            env["PATH"] = f"{prefix}{separator}{path}" if path else prefix
         return env
 
 
@@ -1587,6 +1642,7 @@ class _DockerDirectContext(_DirectContext):
         self.dind_name = ""
         self.network_name = ""
         self.watchdog: subprocess.Popen | None = None
+        self._watchdog_warned = False
         self.deadline = int(time.time()) + LEASE_SECONDS
         self.image = options.image
         self.dind_image = options.dind_image
@@ -1604,6 +1660,7 @@ class _DockerDirectContext(_DirectContext):
                 )
             container_id = created.stdout.strip()
             self.containers.append(container_id)
+            self._arm_watchdog()
             names[service_name] = container_id
         for service_name, container_id in names.items():
             self._wait_service_healthy(service_name, container_id)
@@ -1724,6 +1781,7 @@ class _DockerDirectContext(_DirectContext):
         if created.returncode != 0:
             raise LocalCiError(f"Could not create private Docker network: {created.stderr[-800:]}")
         self.networks.append(self.network_name)
+        self._arm_watchdog()
         self.dind_name = f"mjobs-local-ci-dind-{self.token}"
         result = _docker(
             "run", "-d", "--name", self.dind_name, "--hostname", "dind",
@@ -1738,6 +1796,7 @@ class _DockerDirectContext(_DirectContext):
             raise LocalCiError(f"Could not start private Docker-in-Docker daemon: {result.stderr[-800:]}")
         self.dind_container = result.stdout.strip()
         self.containers.append(self.dind_container)
+        self._arm_watchdog()
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             probe = _docker("exec", self.dind_container, "docker", "info")
@@ -1775,6 +1834,7 @@ class _DockerDirectContext(_DirectContext):
             raise LocalCiError(f"Could not create job container: {created.stderr[-800:]}")
         self.job_container = created.stdout.strip()
         self.containers.append(self.job_container)
+        self._arm_watchdog()
         self.container = self.job_container
         started = _docker("start", self.job_container)
         if started.returncode != 0:
@@ -1819,6 +1879,8 @@ class _DockerDirectContext(_DirectContext):
                         timeout: int | None = None) -> int:
         if not self.container:
             raise LocalCiError("Job container is not running")
+        if timeout is None:
+            timeout = self.current_timeout
         merged = self.effective_env({**self.extra_env, **env})
         workdir = "/github/workspace"
         if working_dir:
@@ -1900,17 +1962,33 @@ class _DockerDirectContext(_DirectContext):
             self.watchdog = None
         return _remove_exact(self.containers, self.networks, self.token)
 
+    def _arm_watchdog(self) -> None:
+        """Register every newly created resource with the detached cleanup watchdog."""
+        if self.watchdog is not None:
+            try:
+                self.watchdog.terminate()
+            except OSError:
+                pass
+            self.watchdog = None
+        self.watchdog = _start_watchdog(self.token, self.containers, self.networks, self.deadline)
+        if self.watchdog is None and not self._watchdog_warned:
+            self.report.notes.append("warning: detached cleanup watchdog could not be started")
+            self._watchdog_warned = True
+
 
 class _WindowsDirectContext(_DirectContext):
     def __init__(self, stage: Path, spec: JobSpec, options: argparse.Namespace,
                  report: RunReport, log_path: Path, head: str, branch: str, job: dict):
         super().__init__(stage, spec, options, report, log_path, head, branch, job, windows=True)
+        self.pwsh_path = shutil.which("pwsh") or "pwsh"
         self._prepare_env_files()
 
     def _prepare_env_files(self) -> None:
         for name in ("github_env", "github_output", "github_summary", "github_path"):
             (self.env_dir / name).write_text("", encoding="utf-8")
         (self.env_dir / "temp").mkdir(parents=True, exist_ok=True)
+        (self.env_dir / "localappdata").mkdir(parents=True, exist_ok=True)
+        (self.env_dir / "appdata").mkdir(parents=True, exist_ok=True)
 
     def _truncate_outputs(self) -> None:
         (self.env_dir / "github_output").write_text("", encoding="utf-8")
@@ -1937,18 +2015,17 @@ class _WindowsDirectContext(_DirectContext):
 
     def run_step_script(self, script: str, env: dict[str, str], working_dir: str | None = None,
                         timeout: int | None = None) -> int:
+        if timeout is None:
+            timeout = self.current_timeout
         merged = self.effective_env(env)
-        process_env = dict(os.environ)
-        process_env.update(merged)
-        if self.path_prefix:
-            process_env["PATH"] = ";".join(self.path_prefix) + ";" + process_env.get("PATH", "")
+        process_env = _windows_child_env(merged, dict(os.environ))
         cwd = self.stage / (working_dir or "")
         script_path = _temp_path("local-ci-step-", ".ps1")
         try:
             script_path.write_text(script, encoding="utf-8-sig")
             self._truncate_outputs()
             command = [
-                "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive",
+                self.pwsh_path, "-NoLogo", "-NoProfile", "-NonInteractive",
                 "-ExecutionPolicy", "Bypass", "-File", str(script_path),
             ]
             rc, timed_out = _stream(command, self.log_path, cwd=cwd, env=process_env,
@@ -2010,6 +2087,13 @@ def _execute_steps(ctx: _DirectContext, job: dict, report: RunReport) -> int:
     steps = job.get("steps") or []
     if not isinstance(steps, list):
         raise LocalCiError("Workflow job has no steps list")
+    timeout_minutes = job.get("timeout-minutes")
+    job_deadline: float | None = None
+    if timeout_minutes not in (None, ""):
+        try:
+            job_deadline = time.monotonic() + float(timeout_minutes) * 60.0
+        except (TypeError, ValueError) as exc:
+            raise LocalCiError(f"Invalid job timeout-minutes: {timeout_minutes!r}") from exc
     job_failed = False
     for index, step in enumerate(steps):
         if not isinstance(step, dict):
@@ -2030,12 +2114,41 @@ def _execute_steps(ctx: _DirectContext, job: dict, report: RunReport) -> int:
             report.steps.append(StepResult(name, kind, "SKIPPED", 0.0, note))
             print(f"[local-ci] SKIP {name}: {note}", flush=True)
             continue
+        remaining_timeout: float | None = None
+        if job_deadline is not None:
+            remaining_timeout = job_deadline - time.monotonic()
+            if remaining_timeout <= 0:
+                note = f"job timeout-minutes={timeout_minutes} exceeded"
+                report.skipped.append({"name": name, "kind": kind, "reason": note})
+                report.steps.append(StepResult(name, kind, "TIMEOUT", 0.0, note))
+                report.notes.append(note)
+                print(f"[local-ci] TIMEOUT {name}: {note}", flush=True)
+                job_failed = True
+                ctx.state.failed = True
+                break
+        step_timeout = step.get("timeout-minutes")
+        if step_timeout not in (None, ""):
+            try:
+                step_limit = float(step_timeout) * 60.0
+            except (TypeError, ValueError) as exc:
+                raise LocalCiError(f"Invalid step timeout-minutes: {step_timeout!r}") from exc
+            remaining_timeout = step_limit if remaining_timeout is None else min(remaining_timeout, step_limit)
+        ctx.current_timeout = remaining_timeout
         print(f"[local-ci] RUN  {name}", flush=True)
         started = time.monotonic()
         ctx.render_step_env(step)
         ctx.truncate_output()
+        status_word = "ok"
+        note = ""
         if kind == "uses":
             rc, status_word, note = ctx.run_uses(step, index, name)
+            if rc == 0 and status_word == "skipped":
+                report.skipped.append({"name": name, "kind": kind, "reason": note})
+                report.steps.append(StepResult(name, kind, "SKIPPED", time.monotonic() - started, note))
+                report.notes.append(f"{name}: skipped - {note}")
+                print(f"[local-ci] SKIP {name}: {note}", flush=True)
+                ctx.current_timeout = None
+                continue
         else:
             script = render(step.get("run", ""), ctx.context, ctx.state)
             working_dir = step.get("working-directory")
@@ -2043,12 +2156,24 @@ def _execute_steps(ctx: _DirectContext, job: dict, report: RunReport) -> int:
             shell_name = str(step.get("shell", "bash")).strip()
             if not ctx.windows and shell_name not in {"bash", "sh"}:
                 report.steps.append(StepResult(name, kind, "FAILED", 0.0, f"unsupported shell {shell_name}"))
+                ctx.current_timeout = None
                 job_failed = True
+                ctx.state.failed = True
                 continue
-            rc = ctx.run_step_script(script, {}, working_dir=working_dir)
+            rc = ctx.run_step_script(script, {}, working_dir=working_dir,
+                                     timeout=ctx.current_timeout)
             status_word = "ok" if rc == 0 else "failed"
-            note = ""
-        _record_step(report, name, kind, started, "PASS" if rc == 0 else "FAIL", note)
+            if rc == 124:
+                note = f"step timed out after {ctx.current_timeout:.1f}s" if ctx.current_timeout else "step timed out"
+        ctx.current_timeout = None
+        if rc == 0 and status_word != "failed":
+            step_status = "PASS"
+        elif rc == 124:
+            step_status = "TIMEOUT"
+            note = note or "timed out"
+        else:
+            step_status = "FAIL"
+        _record_step(report, name, kind, started, step_status, note)
         if kind == "uses":
             ctx.report.notes.append(f"{name}: {status_word} - {note}")
         step_id = step.get("id")
@@ -2081,6 +2206,18 @@ def run_direct_engine(stage: Path, spec: JobSpec, options: argparse.Namespace,
     services = job.get("services") if isinstance(job.get("services"), dict) else None
     ctx = _DockerDirectContext(stage, spec, options, report, log_path, head, branch, job,
                                dind=dind, services=services)
+    condition = job.get("if")
+    if condition is not None and str(condition).strip() and not should_run(
+        {"if": condition}, ctx.context, ctx.state
+    ):
+        note = f"job-level if condition false: {condition}"
+        report.skipped.append({"name": f"job:{spec.job_id}", "kind": "job", "reason": note})
+        report.steps.append(StepResult(f"job:{spec.job_id}", "job", "SKIPPED", 0.0, note))
+        report.notes.append(note)
+        report.result = "SKIPPED"
+        report.exit_code = 0
+        print(f"[local-ci] SKIP job {spec.job_id}: {note}", flush=True)
+        return 0
     exit_code = 1
     cleanup_problems: list[str] = []
     try:
@@ -2096,9 +2233,6 @@ def run_direct_engine(stage: Path, spec: JobSpec, options: argparse.Namespace,
                 "(loopback-only, one-hour lease, ownership labels)"
             )
         ctx.start_job_container()
-        ctx.watchdog = _start_watchdog(ctx.token, ctx.containers, ctx.networks, ctx.deadline)
-        if ctx.watchdog is None:
-            ctx.report.notes.append("warning: detached cleanup watchdog could not be started")
         if dind and services:
             ctx.start_services_in_dind()
             ctx.report.notes.append(
@@ -2130,6 +2264,18 @@ def run_windows_engine(stage: Path, spec: JobSpec, options: argparse.Namespace,
         raise LocalCiError("The fleet/Windows job runs directly on Windows; this host is not Windows.")
     _, job = load_workflow_job(stage, spec)
     ctx = _WindowsDirectContext(stage, spec, options, report, log_path, head, branch, job)
+    condition = job.get("if")
+    if condition is not None and str(condition).strip() and not should_run(
+        {"if": condition}, ctx.context, ctx.state
+    ):
+        note = f"job-level if condition false: {condition}"
+        report.skipped.append({"name": f"job:{spec.job_id}", "kind": "job", "reason": note})
+        report.steps.append(StepResult(f"job:{spec.job_id}", "job", "SKIPPED", 0.0, note))
+        report.notes.append(note)
+        report.result = "SKIPPED"
+        report.exit_code = 0
+        print(f"[local-ci] SKIP job {spec.job_id}: {note}", flush=True)
+        return 0
     node_result = _run_capture(["node", "--version"], timeout=30)
     if node_result.returncode == 0:
         version = node_result.stdout.strip()
@@ -2240,7 +2386,7 @@ def _run_one(spec: JobSpec, options: argparse.Namespace) -> int:
             print(
                 f"[local-ci] small runners busy {len(busy)}/{total_runners} "
                 f"(refuse only when all five are busy); "
-                "proceeding with one heavy job on the spare 2-CPU budget",
+                f"proceeding with one heavy job (job cpus={options.cpus}, dind cpus={options.dind_cpus})",
                 flush=True,
             )
 
@@ -2289,7 +2435,8 @@ def _run_one(spec: JobSpec, options: argparse.Namespace) -> int:
                     report.engine_attempts.append({"engine": "direct", "exit_code": exit_code})
             else:
                 raise LocalCiError(f"Unsupported engine: {requested_engine}")
-            report.result = "PASS" if exit_code == 0 else "FAIL"
+            if report.result != "SKIPPED":
+                report.result = "PASS" if exit_code == 0 else "FAIL"
             report.exit_code = exit_code
             _extract_log_summaries(log_path, report)
         finally:
@@ -2344,6 +2491,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--engine", choices=("auto", "act", "direct", "direct-dind"), default=None,
                         help="override the default engine for this job")
     parser.add_argument("--shard", type=int, default=0, help="matrix shard index (default 0)")
+    parser.add_argument("--event-ref", default="",
+                        help="simulated workflow_dispatch git ref for github.ref (default refs/heads/<current branch>)")
     parser.add_argument("--image", default=os.environ.get("MJOBS_LOCAL_CI_IMAGE", DEFAULT_IMAGE),
                         help=f"runner image (default {DEFAULT_IMAGE})")
     parser.add_argument("--dind-image", default=os.environ.get("MJOBS_LOCAL_CI_DIND_IMAGE", DIND_IMAGE),
