@@ -34,10 +34,11 @@ def test_factory_run_once_ack_reopen_dedup_and_private_persistence(tmp_path):
     clock = Clock(); store = make_store(tmp_path); calls = []
     def receive(request):
         calls.append(request)
-        body = acknowledgement()
+        body = acknowledgement(webhook_id="98765432109876543")
         body["content"] = json.loads(request.content)["content"]
         return httpx.Response(200, json=body)
-    config = parse_config(config_data(tmp_path)); journal = DeliveryJournal(config, clock=clock)
+    config = parse_config(config_data(tmp_path, webhook_id="98765432109876543"))
+    journal = DeliveryJournal(config, clock=clock)
     provider = create_provider(config, transport=httpx.MockTransport(receive), environ={"DISCORD_SYNTHETIC_TOKEN": TOKEN})
     try:
         add_operation(store, clock, params={"private": "PRIVATE_DETAILS"})
@@ -45,13 +46,16 @@ def test_factory_run_once_ack_reopen_dedup_and_private_persistence(tmp_path):
         assert run_once(store, config, journal, provider)["outcome"] == "NOTIFICATION_SERVER_ACCEPTED"
         row = journal.status()["deliveries"][0]
         assert row["status"] == "DELIVERED" and row["message_id"] == "123456789012345678"
+        status_output = json.dumps(journal.status(), sort_keys=True)
+        for value in (TOKEN, config.webhook_id, "DISCORD_SYNTHETIC_TOKEN"):
+            assert value not in status_output
         assert _application_rows(store) == before, "Notification delivery changed application state"
         clock.advance(); reopened = DeliveryJournal(config, clock=clock)
         assert run_once(store, config, reopened, provider)["attempted"] == 0
         assert len(calls) == 1
         with sqlite3.connect(config.state_path) as db:
             persisted = "\n".join(db.iterdump())
-        for value in (TOKEN, "DISCORD_SYNTHETIC_TOKEN", "PRIVATE_DETAILS", "discord.com"):
+        for value in (TOKEN, config.webhook_id, "DISCORD_SYNTHETIC_TOKEN", "PRIVATE_DETAILS", "discord.com"):
             assert value not in persisted
     finally:
         store.engine.dispose()
