@@ -1,13 +1,14 @@
 """Offline contract for a future least-privilege browser MCP integration.
 
-This module deliberately has no MCP transport and no browser driver. It only
-validates a small, closed tool request and returns a reviewable proposal. A
-future host must supply its own authenticated local transport and execute only
-through the existing owned browser operation boundary.
+This module deliberately has no browser driver. It validates a small, closed
+tool request and returns a reviewable proposal. The optional local JSON-RPC
+transport lives in ``services.applications.browser_mcp_bridge``; execution,
+when ever implemented, must stay behind the existing owned browser operation
+boundary.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Mapping, Protocol
 from urllib.parse import urlsplit
 
@@ -45,6 +46,7 @@ class BrowserMcpProposal:
     review_required: bool
     execution_available: bool = False
     value_sha256: str | None = None
+    profile_scope: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +109,7 @@ class MockOwnedBrowserMcpAdapter:
         allowed_profiles = (OperationEphemeralBrowserProfile, ConfiguredPrivateBrowserProfile)
         if browser_profile is not None and not isinstance(browser_profile, allowed_profiles):
             raise ValueError("BROWSER_MCP_PROFILE_BINDING_INVALID")
-        if self._policy.enabled and browser_profile is None:
+        if self._policy.enabled is True and browser_profile is None:
             raise ValueError("BROWSER_MCP_PROFILE_BINDING_REQUIRED")
         self._browser_profile = browser_profile
 
@@ -115,12 +117,19 @@ class MockOwnedBrowserMcpAdapter:
     def capabilities(self) -> frozenset[str]:
         return self._capabilities
 
+    @property
+    def policy(self) -> BrowserMcpPolicy:
+        return self._policy
+
     def propose(self, tool: object, arguments: object) -> BrowserMcpProposal:
         proposal = validate_tool_call(tool, arguments, policy=self._policy)
         capability = _required_capability(tool, arguments)
         if capability not in self._capabilities:
             raise ValueError("BROWSER_MCP_CAPABILITY_DENIED")
-        return proposal
+        profile_scope = (
+            self._browser_profile.scope if self._browser_profile is not None else None
+        )
+        return replace(proposal, profile_scope=profile_scope)
 
 
 class InMemoryBrowserMcpTransport:
@@ -152,6 +161,35 @@ def tool_schemas() -> dict[str, dict[str, Any]]:
     }
 
 
+def proposal_payload(proposal: BrowserMcpProposal) -> dict[str, Any]:
+    """Return value-free, JSON-ready proposal metadata.
+
+    Only fixed proposal fields and the fill-value hash may cross a transport
+    boundary. Raw arguments, profile ids and filesystem paths never do.
+    """
+    if (not isinstance(proposal, BrowserMcpProposal)
+            or not isinstance(proposal.tool, str) or not isinstance(proposal.operation, str)
+            or proposal.review_required is not True
+            or proposal.execution_available is not False
+            or (proposal.value_sha256 is not None
+                and (not isinstance(proposal.value_sha256, str)
+                     or len(proposal.value_sha256) != 64))
+            or (proposal.profile_scope is not None
+                and not isinstance(proposal.profile_scope, str))):
+        raise ValueError("BROWSER_MCP_PROPOSAL_INVALID")
+    payload: dict[str, Any] = {
+        "tool": proposal.tool,
+        "operation": proposal.operation,
+        "review_required": True,
+        "execution_available": False,
+    }
+    if proposal.value_sha256 is not None:
+        payload["value_sha256"] = proposal.value_sha256
+    if proposal.profile_scope is not None:
+        payload["profile_scope"] = proposal.profile_scope
+    return payload
+
+
 def validate_tool_call(tool: object, arguments: object, *, policy: BrowserMcpPolicy | None = None
                        ) -> BrowserMcpProposal:
     """Validate an offline fixture call and return a review-only proposal.
@@ -161,7 +199,8 @@ def validate_tool_call(tool: object, arguments: object, *, policy: BrowserMcpPol
     credentials, query, or fragment. Fill values are never copied into a result.
     """
     active_policy = policy if policy is not None else BrowserMcpPolicy()
-    if not isinstance(active_policy, BrowserMcpPolicy) or not active_policy.enabled:
+    if (not isinstance(active_policy, BrowserMcpPolicy)
+            or active_policy.enabled is not True):
         raise ValueError("BROWSER_MCP_DISABLED")
     if (active_policy.local_only is not True or active_policy.review_only is not True
             or active_policy.external_submission is not False):

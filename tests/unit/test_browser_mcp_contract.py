@@ -3,7 +3,8 @@ import unittest
 
 from services.applications.browser_mcp_contract import (
     BrowserMcpPolicy, BrowserMcpRequest, InMemoryBrowserMcpTransport,
-    MockOwnedBrowserMcpAdapter, tool_schemas, validate_tool_call,
+    BrowserMcpProposal, MockOwnedBrowserMcpAdapter, proposal_payload,
+    tool_schemas, validate_tool_call,
 )
 from services.applications.application_adapter import (
     ConfiguredPrivateBrowserProfile, OperationEphemeralBrowserProfile,
@@ -17,6 +18,9 @@ class BrowserMcpContractTests(unittest.TestCase):
     def test_disabled_by_default_and_unknown_tools_fail_closed(self):
         with self.assertRaisesRegex(ValueError, "^BROWSER_MCP_DISABLED$"):
             validate_tool_call("mjobs.read", {"resource": "page_summary"})
+        with self.assertRaisesRegex(ValueError, "^BROWSER_MCP_DISABLED$"):
+            validate_tool_call("mjobs.read", {"resource": "page_summary"},
+                               policy=BrowserMcpPolicy(enabled=1))
         with self.assertRaisesRegex(ValueError, "^BROWSER_MCP_TOOL_INVALID$"):
             validate_tool_call("browser.evaluate", {"script": "1+1"}, policy=self.policy)
 
@@ -55,6 +59,7 @@ class BrowserMcpContractTests(unittest.TestCase):
         self.assertFalse(result.execution_available)
         self.assertIsNone(getattr(result, "value", None))
         self.assertEqual(len(result.value_sha256), 64)
+        self.assertNotIn("Alex", repr(result))
         with self.assertRaisesRegex(ValueError, "^BROWSER_MCP_SYNTHETIC_VALUE_REQUIRED$"):
             validate_tool_call("mjobs.fill", {"field": "email", "value": "person@example.com"},
                                policy=self.policy)
@@ -135,6 +140,31 @@ class BrowserMcpContractTests(unittest.TestCase):
                 )
                 proposal = adapter.propose("mjobs.read", {"resource": "page_summary"})
                 self.assertFalse(proposal.execution_available)
+                self.assertEqual(proposal.profile_scope, profile.scope)
+                payload = proposal_payload(proposal)
+                self.assertEqual(payload["profile_scope"], profile.scope)
+                serialized = str(payload)
+                self.assertNotIn("op-synthetic", serialized)
+                self.assertNotIn("app-synthetic", serialized)
+
+    def test_proposal_payload_is_value_free_and_review_only(self):
+        result = validate_tool_call("mjobs.fill", {
+            "field": "first_name", "value": "SYNTHETIC:PrivateMarker",
+        }, policy=self.policy)
+        payload = proposal_payload(result)
+        self.assertEqual(set(payload), {
+            "tool", "operation", "review_required", "execution_available", "value_sha256",
+        })
+        self.assertIs(payload["review_required"], True)
+        self.assertIs(payload["execution_available"], False)
+        self.assertNotIn("PrivateMarker", str(payload))
+        for broken in (
+            BrowserMcpProposal("mjobs.fill", "propose_fill", False),
+            BrowserMcpProposal("mjobs.fill", "propose_fill", True, execution_available=True),
+        ):
+            with self.subTest(proposal=broken), self.assertRaisesRegex(
+                    ValueError, "^BROWSER_MCP_PROPOSAL_INVALID$"):
+                proposal_payload(broken)
 
 
 if __name__ == "__main__":
