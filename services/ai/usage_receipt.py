@@ -57,11 +57,43 @@ def _finite_nonnegative(value):
     return float(value) if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
 
 
+def combine_cost_bases(bases):
+    """Merge estimate bases. Any unknown part makes the whole basis unknown."""
+    present = set(bases) - {"NO_RECORDED_PROVIDER_ATTEMPT"}
+    if not present:
+        return "NO_RECORDED_PROVIDER_ATTEMPT"
+    if "UNAVAILABLE" in present:
+        return "UNAVAILABLE"
+    return present.pop() if len(present) == 1 else "MIXED_PRICE_TABLE_AND_LOCAL_ZERO"
+
+
+def cost_provenance_fields(basis):
+    """Separate the local estimate from provider billing, which is never recorded."""
+    return {
+        "estimated_cost_basis": basis,
+        "actual_billed_cost_usd": None,
+        "actual_billed_cost_provenance": (
+            basis if basis == "NO_RECORDED_PROVIDER_ATTEMPT" else "UNAVAILABLE"
+        ),
+    }
+
+
+def _attempt_cost_basis(row):
+    basis = row.get("cost_provenance")
+    if row.get("estimated_cost_usd") is None or basis not in {"PRICE_TABLE_ESTIMATE", "LOCAL_ZERO"}:
+        return "UNAVAILABLE"
+    return basis
+
+
 def project_usage_receipts(candidate_states):
     """Return a bounded aggregate; unknown values remain explicitly incomplete."""
     attempts = []
+    unrecorded = False
     for state in candidate_states.values():
         receipt = state.get("usage_receipt") if isinstance(state, dict) else None
+        # A started or completed call without a receipt is unknown, not absent.
+        if isinstance(state, dict) and state.get("state") in ("CALL_STARTED", "COMPLETED") and not receipt:
+            unrecorded = True
         if isinstance(receipt, list):
             attempts.extend(receipt[:_MAX_ATTEMPTS])
     attempts = attempts[:75 * _MAX_ATTEMPTS]
@@ -71,7 +103,11 @@ def project_usage_receipts(candidate_states):
     cost_values = [row.get("estimated_cost_usd") for row in sent]
     cost_known = all(value is not None for value in cost_values)
     tokens_known = bool(sent) and all(p is not None and c is not None for p, c in zip(prompt_values, completion_values))
+    basis = combine_cost_bases(
+        [_attempt_cost_basis(row) for row in sent] + (["UNAVAILABLE"] if unrecorded else [])
+    )
     return {
+        **cost_provenance_fields(basis),
         "coverage": "COMPLETED_EVALUATION_ATTEMPTS_ONLY",
         "uncertain_calls_included": False,
         "attempt_count": len(attempts),

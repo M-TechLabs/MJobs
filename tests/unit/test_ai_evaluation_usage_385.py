@@ -37,6 +37,51 @@ class UsageProjectionTests(unittest.TestCase):
         self.assertEqual(unknown["cost_provenance"], "INCOMPLETE")
 
 
+class CostProvenanceTests(unittest.TestCase):
+    """Local estimate, unrecorded billed cost and no attempt stay distinct."""
+
+    def _state(self, *attempts):
+        engine = LLMTelemetryEngine(budget_ceiling_usd=None)
+        with capture_usage_receipt() as receipt:
+            for attempt in attempts:
+                engine.record_attempt(task="job_scoring", latency_ms=1, status="SUCCESS", **attempt)
+        return {"state": "COMPLETED", "usage_receipt": receipt}
+
+    def _assert_fields(self, states, basis, billed="UNAVAILABLE"):
+        result = project_usage_receipts(states)
+        self.assertEqual(result["estimated_cost_basis"], basis)
+        self.assertEqual(result["actual_billed_cost_provenance"], billed)
+        self.assertIsNone(result["actual_billed_cost_usd"])
+        return result
+
+    PRICED = {"provider": "openai-compatible", "model": "gpt-4o",
+              "prompt_tokens": 1000, "completion_tokens": 0}
+    LOCAL = {"provider": "ollama", "model": "synthetic", "prompt_tokens": 1, "completion_tokens": 1}
+    UNPRICED = {"provider": "openai-compatible", "model": "alias",
+                "prompt_tokens": 1, "completion_tokens": 1}
+
+    def test_estimate_bases_never_claim_a_billed_cost(self):
+        priced = self._assert_fields({"a": self._state(self.PRICED)}, "PRICE_TABLE_ESTIMATE")
+        self.assertEqual(priced["estimated_cost_usd"], 0.0025)
+        local = self._assert_fields({"a": self._state(self.LOCAL)}, "LOCAL_ZERO")
+        self.assertEqual(local["estimated_cost_usd"], 0)
+        self._assert_fields({"a": self._state(self.PRICED), "b": self._state(self.LOCAL)},
+                            "MIXED_PRICE_TABLE_AND_LOCAL_ZERO")
+        self._assert_fields({"a": self._state(self.PRICED, self.UNPRICED)}, "UNAVAILABLE")
+
+    def test_no_recorded_attempt_is_distinct_from_unknown_cost(self):
+        none = "NO_RECORDED_PROVIDER_ATTEMPT"
+        self._assert_fields({}, none, none)
+        self._assert_fields({"a": {"state": "PENDING"}, "b": {"state": "NOT_SENT"}}, none, none)
+        unsent = self._state({**self.PRICED, "request_sent": False})
+        unsent["state"] = "NOT_SENT"
+        self._assert_fields({"a": unsent}, none, none)
+        for state in ({"state": "CALL_STARTED"}, {"state": "COMPLETED"},
+                      {"state": "COMPLETED", "usage_receipt": []}):
+            self._assert_fields({"a": state}, "UNAVAILABLE")
+            self._assert_fields({"a": self._state(self.PRICED), "b": state}, "UNAVAILABLE")
+
+
 class ProfileBoundEvaluationUsageTests(unittest.TestCase):
     """Reuse the existing private SQLite/API harness but add no inherited tests."""
 

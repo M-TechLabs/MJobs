@@ -8,7 +8,9 @@ from packages.persistence import models as m
 from services.ai import telemetry as ai_telemetry
 from services.ai.providers import SUPPORTED_PROVIDER_NAMES
 from services.ai.tasks import AI_TASKS
-from services.ai.usage_receipt import project_usage_receipts
+from services.ai.usage_receipt import (
+    combine_cost_bases, cost_provenance_fields, project_usage_receipts,
+)
 
 
 _KNOWN_AI_PROVIDERS = tuple(
@@ -83,6 +85,7 @@ def aggregate_completed_usage(store, profile_id: str, limit: int = 100) -> dict:
         "cost_provenance": "COMPLETE" if cost_complete else "NOT_SENT" if not sent else "INCOMPLETE",
         "providers": sorted({value for row in projected for value in row["providers"]})[:8],
         "models": sorted({value for row in projected for value in row["models"]})[:8],
+        **cost_provenance_fields(combine_cost_bases(row["estimated_cost_basis"] for row in projected)),
         "budget_gates": _project_budget_gates(),
     }
 

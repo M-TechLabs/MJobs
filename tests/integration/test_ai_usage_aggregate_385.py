@@ -80,6 +80,26 @@ class AIUsageAggregateTests(unittest.TestCase):
         self.assertEqual(other["run_count"], 0)
         self.assertIsNone(other["prompt_tokens"])
         self.assertEqual(other["token_provenance"], "NOT_SENT")
+        self.assertEqual(result["estimated_cost_basis"], "PRICE_TABLE_ESTIMATE")
+        self.assertEqual(result["actual_billed_cost_provenance"], "UNAVAILABLE")
+        self.assertIsNone(result["actual_billed_cost_usd"])
+        self.assertEqual(other["estimated_cost_basis"], "NO_RECORDED_PROVIDER_ATTEMPT")
+        self.assertEqual(other["actual_billed_cost_provenance"], "NO_RECORDED_PROVIDER_ATTEMPT")
+        self.assertIsNone(other["actual_billed_cost_usd"])
+
+    def test_completed_run_without_receipt_is_unknown_not_unattempted(self):
+        operation_id = self._complete_run()
+        with self.h.store.engine.begin() as connection:
+            states = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                m.ai_evaluation_batches.c.id == operation_id)).scalar_one()
+            for state in states.values():
+                del state["usage_receipt"]
+            connection.execute(update(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id).values(candidate_states=states))
+        result = self.h.client.get("/profiles/fixture/ai-cost-plan/usage").json()
+        self.assertEqual(result["run_count"], 1)
+        self.assertEqual(result["estimated_cost_basis"], "UNAVAILABLE")
+        self.assertEqual(result["actual_billed_cost_provenance"], "UNAVAILABLE")
 
     def test_unknown_usage_is_not_reported_as_zero(self):
         operation_id = self._complete_run()
