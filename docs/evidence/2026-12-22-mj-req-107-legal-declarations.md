@@ -4,8 +4,9 @@ Status: **PARTIAL**. #108 stays open. Local branch only: not pushed, no PR, no h
 
 Base: `origin/main` `2254469b068561a6929b4ddad9d143f5d7f5d2ff`; merged current `origin/main`
 `7bae7457ab1732f949973dc68f0306feb50549a5` into `MulattoTech/dsh-108` (merge commit `74ff2f3cb`,
-no rebase or force) and resolved the `planning/SESSION_HANDOFF.md` docs conflict by preserving both
-sections. Carried unpublished #108 commits `d426d0d63` and `29ab65218` from
+no rebase or force), resolved the `planning/SESSION_HANDOFF.md` docs conflict by preserving both
+sections, and then merged latest `origin/main` `c5c5fc3db35d793b6473cb1a5d98aa311a3b59e0` (merge
+commit `f881e52fa`) without conflicts. Carried unpublished #108 commits `d426d0d63` and `29ab65218` from
 `MulattoTech/finish-108-luna` onto `MulattoTech/dsh-108`, leaving the original branch and worktree
 untouched. The tested source is the commit that updates this file.
 
