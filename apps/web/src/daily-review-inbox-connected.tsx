@@ -61,7 +61,9 @@ function validBatch(value: unknown, profileVersion?: string): DailyReviewBatch {
         !Array.isArray(item.source_evidence) || !item.source_evidence.every(source =>
           !!source && typeof source === 'object' && !Array.isArray(source) &&
           typeof (source as Record<string, unknown>).source === 'string' &&
-          ((source as Record<string, unknown>).url === undefined || typeof (source as Record<string, unknown>).url === 'string') &&
+          ((source as Record<string, unknown>).url === null ||
+            (source as Record<string, unknown>).url === undefined ||
+            typeof (source as Record<string, unknown>).url === 'string') &&
           ((source as Record<string, unknown>).posted_at === null ||
             (source as Record<string, unknown>).posted_at === undefined ||
             typeof (source as Record<string, unknown>).posted_at === 'string'))) {
@@ -174,11 +176,12 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     setState({ scope: expectedScope, generation: expectedGeneration, batch: latest.batch, loading: false, error: null });
   }, [load, profileId, request, scope, state]);
 
+  const refresh = useCallback(() => setRefreshToken(value => value + 1), []);
   const refreshAction = <Button
     type="button"
     variant="quiet"
     size="small"
-    onClick={() => setRefreshToken(value => value + 1)}
+    onClick={refresh}
   >Refresh daily inbox</Button>;
 
   if (!profile) return <section className="daily-inbox-section" aria-label="Daily matched jobs inbox">
@@ -192,7 +195,7 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
       title="Daily inbox unavailable"
       problem={visible.error}
       recovery="Verify local API availability and retry loading this window."
-      action={<Button type="button" variant="secondary" onClick={() => setRefreshToken(value => value + 1)}>Retry</Button>}
+      action={<Button type="button" variant="secondary" onClick={refresh}>Retry</Button>}
     /> : <div className="review-queue-loading" role="status">
       <p className="review-queue-loading-text">Loading daily matched jobs for the selected profile.</p>
       <div className="skeleton-rows" aria-hidden="true">
@@ -201,5 +204,5 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     </div>}
   </section>;
   return <DailyReviewInbox profileId={profileId} batchProfileId={profileId} batch={visible.batch}
-    snoozeUntil={nextLocalMidnight} onDecision={onDecision} headerAction={refreshAction} />;
+    snoozeUntil={nextLocalMidnight} onDecision={onDecision} onRefresh={refresh} headerAction={refreshAction} />;
 }

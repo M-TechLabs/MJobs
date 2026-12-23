@@ -165,4 +165,43 @@ describe('connected daily review inbox', () => {
     expect(localReviewDay(now)).toBe('2026-12-31');
     expect(nextLocalMidnight(now)).toBe(expected);
   });
+
+  it('accepts null source evidence URLs emitted when a posting has no source_url', async () => {
+    const baseItem = (payload().items as Record<string, unknown>[])[0];
+    const batch = payload({
+      items: [{
+        ...baseItem,
+        source_evidence: [{ source: 'Manual capture', url: null, posted_at: null }],
+      }],
+    });
+    const request = vi.fn(async (): Promise<unknown> => batch);
+    await render('profile-a', request);
+    const region = getByRole(container, 'region', { name: 'Daily matched jobs inbox' });
+    expect(getByText(region, 'Fixture engineer')).toBeTruthy();
+    expect(getByText(region, 'Manual capture').tagName).toBe('LI');
+    expect(region.querySelector('a')).toBeNull();
+  });
+
+  it('surfaces stale-profile recovery and reloads the batch when Reload batch is clicked', async () => {
+    const staleBatch = payload();
+    const freshVersion = 'c'.repeat(64);
+    const freshBatch = payload({ profile_version: freshVersion, items: [] });
+    let gets = 0;
+    const request = vi.fn(async (_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') {
+        throw Object.assign(new Error('stale'), { status: 409, code: 'DAILY_REVIEW_PROFILE_STALE' });
+      }
+      gets += 1;
+      return gets === 1 ? staleBatch : freshBatch;
+    });
+    await render('profile-a', request);
+    const region = getByRole(container, 'region', { name: 'Daily matched jobs inbox' });
+    await click(getByRole(region, 'button', { name: 'Mark reviewed' }));
+    expect(getByRole(region, 'alert').textContent).toContain('The active profile changed after this batch loaded');
+    await click(getByRole(region, 'button', { name: 'Reload batch' }));
+    expect(gets).toBe(2);
+    expect(getByRole(container, 'region', { name: 'Daily matched jobs inbox' }).textContent)
+      .toContain(`Batch version ${freshVersion}`);
+    expect(getByText(container, 'No new matched jobs or review items in this daily window.')).toBeTruthy();
+  });
 });
