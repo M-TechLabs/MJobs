@@ -30,7 +30,7 @@ class SalaryMinimumEligibilityTests(unittest.TestCase):
     def test_malformed_known_values_fail_closed(self):
         malformed = (
             True, False, "80000", "", [], {}, float("nan"),
-            float("inf"), float("-inf"), -1, -0.5,
+            float("inf"), float("-inf"), -1, -0.5, 10 ** 400,
         )
         for value in malformed:
             with self.subTest(value=repr(value)[:30]):

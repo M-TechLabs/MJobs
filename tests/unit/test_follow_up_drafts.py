@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import unittest
 from unittest.mock import patch
 
-from services.tracking.follow_up_drafts import draft_follow_up_candidates
+from services.tracking.follow_up_drafts import application_follow_up_draft, draft_follow_up_candidates
 
 
 NOW = datetime(2026, 10, 8, 12, 0, tzinfo=timezone.utc)
@@ -280,3 +280,51 @@ class FollowUpDraftTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FollowUpDraftIdentityTests(unittest.TestCase):
+    def draft(self, *, now, sequence=1):
+        store = Store({"p1": [application()]})
+        history = [status(sequence=sequence)]
+        with patch("services.tracking.follow_up_drafts.list_application_tracking",
+                   side_effect=lambda store, profile, ids: {app_id: {"history": history} for app_id in ids}):
+            return application_follow_up_draft(store, "p1", application(), now=now)
+
+    def test_identity_is_stable_as_time_passes_and_has_no_quiet_days_dependence(self):
+        early = self.draft(now=NOW)
+        later = self.draft(now=NOW + timedelta(days=30))
+        self.assertIsNotNone(early)
+        self.assertEqual(early[2], later[2])
+        self.assertNotEqual(early[0]["days_quiet"], later[0]["days_quiet"])
+
+    def test_identity_changes_with_the_bound_status_event(self):
+        first = self.draft(now=NOW, sequence=1)
+        second = self.draft(now=NOW, sequence=2)
+        self.assertNotEqual(first[2], second[2])
+        self.assertEqual(first[1], 1)
+        self.assertEqual(second[1], 2)
+
+    def test_identity_differs_when_truncated_draft_text_is_identical(self):
+        # Titles that differ only after the subject/body truncation point, and
+        # companies that differ, must not share a content-addressed draft ID.
+        long_a = "Engineer " + "x" * 470 + "A"
+        long_b = "Engineer " + "x" * 470 + "B"
+        store = Store({"p1": [application(title=long_a, company="Company A"),
+                              application(title=long_b, company="Company B")]})
+        history = [status()]
+        with patch("services.tracking.follow_up_drafts.list_application_tracking",
+                   side_effect=lambda store, profile, ids: {app_id: {"history": history} for app_id in ids}):
+            first = application_follow_up_draft(store, "p1", application(title=long_a, company="Company A"), now=NOW)
+            second = application_follow_up_draft(store, "p1", application(title=long_b, company="Company B"), now=NOW)
+            same_company = application_follow_up_draft(store, "p1", application(title=long_b, company="Company A"), now=NOW)
+        self.assertEqual(first[0]["email_subject"], second[0]["email_subject"])
+        self.assertNotEqual(first[2], second[2])
+        self.assertNotEqual(first[2], same_company[2])
+
+    def test_non_applied_status_yields_no_draft(self):
+        store = Store({"p1": [application()]})
+        history = [{"type": "status", "status": "INTERVIEW", "attribution": "USER_REPORTED",
+                    "timestamp": NOW.isoformat(), "sequence": 1}]
+        with patch("services.tracking.follow_up_drafts.list_application_tracking",
+                   side_effect=lambda store, profile, ids: {app_id: {"history": history} for app_id in ids}):
+            self.assertIsNone(application_follow_up_draft(store, "p1", application(), now=NOW))

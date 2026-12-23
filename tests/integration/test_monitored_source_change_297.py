@@ -334,3 +334,183 @@ class MonitoredSourceChangeIsolationTests(unittest.TestCase):
         with store.engine.connect() as connection:
             return dict(connection.execute(select(m.company_source_monitoring).where(
                 m.company_source_monitoring.c.source_id == source_id)).mappings().one())
+
+
+class StructuredHtmlSourceRevalidationTests(unittest.TestCase):
+    """A working structured HTML source stays healthy; a lost route queues rediscovery."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.url = f"sqlite:///{(self.root / 'html-source-change.db').as_posix()}"
+        self.store = Store(self.url)
+        self.store.migrate()
+        self.store.bind_workspace_mode("PERSONAL")
+        self.store.save_profile(copy.deepcopy(PROFILE))
+        save_search_profile(self.store, dict(
+            id="all-sources", profile_id="fixture", name="All sources", source_ids=[]))
+        self.env = dict(
+            MJOBS_DATABASE_URL=self.url,
+            MJOBS_OPERATION_MODE="PERSONAL",
+            MJOBS_REDIS_URL="redis://127.0.0.1:1/0",
+            MJOBS_OUTPUT_DIR=str(self.root / "out"),
+        )
+        self.origin = "https://html-monitored.example"
+        self.company = identity("public-company-origin", self.origin)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, dict(
+                id=self.company, name="Monitored HTML Employer", domain=""))
+        self.source = upsert_company_job_source(
+            self.store,
+            company_id=self.company,
+            provider="structured_html",
+            tenant_identifier=self.company,
+            career_url=self.origin + "/careers",
+            collection_strategy="PUBLIC_HTML",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=.88,
+        )
+        self.source_snapshot = {
+            key: self.source[key]
+            for key in ("id", "company_id", "provider", "tenant", "career_url",
+                        "endpoint", "collection_strategy", "enabled")
+        }
+        configure_monitoring(
+            self.store, self.source["id"], source_version(self.source), 0, 3600)
+
+    def tearDown(self):
+        self.store.engine.dispose()
+        self.temp.cleanup()
+
+    def test_ats_link_beside_still_parseable_structured_html_jobs_does_not_stop_it(self):
+        result, requests = self._refresh({
+            "/careers": self._page(
+                '<a href="https://boards.greenhouse.io/partner-board">Partner jobs</a>')
+        })
+
+        self.assertEqual(result["status"], "COMPLETED", result)
+        monitor = self._monitor()
+        self.assertEqual(monitor["status"], "HEALTHY")
+        self.assertIsNone(monitor["last_error"])
+        self.assertIsNone(monitor["rediscovery_operation_id"])
+        self.assertEqual(requests, [
+            self.origin + "/robots.txt", self.origin + "/careers"])
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+
+    def test_markup_ats_detection_cannot_read_does_not_stop_a_working_structured_html_source(self):
+        result, _ = self._refresh({
+            "/careers": self._page('<form action="http://[broken"></form>')
+        })
+
+        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(self._monitor()["status"], "HEALTHY")
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+
+    def test_lost_structured_html_page_with_new_ats_is_named_as_an_ats_change(self):
+        result, requests = self._refresh({
+            "/careers": (
+                '<html><body><iframe '
+                'src="https://employer.wd5.myworkdayjobs.com/External"></iframe></body></html>'
+            )
+        })
+
+        self._assert_queued_without_retargeting(result, "MONITOR_ATS_IDENTITY_CHANGED")
+        self.assertEqual(requests, [
+            self.origin + "/robots.txt", self.origin + "/careers"])
+
+    def test_lost_structured_html_page_without_ats_keeps_parser_code(self):
+        result, _ = self._refresh({
+            "/careers": "<html><body><h1>No structured postings remain</h1></body></html>"
+        })
+
+        self._assert_queued_without_retargeting(result, "COMPANY_STRUCTURED_HTML_INVALID")
+
+    def test_unreadable_ats_markup_still_queues_rediscovery_on_a_lost_structured_html_page(self):
+        result, _ = self._refresh({
+            "/careers": '<html><body><form action="http://[broken"></form></body></html>'
+        })
+
+        self._assert_queued_without_retargeting(result, "COMPANY_STRUCTURED_HTML_INVALID")
+
+    @staticmethod
+    def _posting():
+        return {
+            "@context": "https://schema.org",
+            "@type": "JobPosting",
+            "identifier": {"@type": "PropertyValue", "value": "html-role-1"},
+            "title": "Structured Python Engineer",
+            "url": "https://html-monitored.example/jobs/html-role-1",
+            "potentialAction": {
+                "@type": "ApplyAction",
+                "target": "https://html-monitored.example/apply/html-role-1",
+            },
+            "description": "Python services",
+            "datePosted": "2026-12-01",
+            "hiringOrganization": {
+                "@type": "Organization",
+                "name": "Monitored HTML Employer",
+                "url": "https://html-monitored.example/",
+            },
+            "jobLocation": {
+                "@type": "Place",
+                "address": {
+                    "@type": "PostalAddress",
+                    "addressLocality": "Remote",
+                    "addressCountry": "US",
+                },
+            },
+        }
+
+    def _page(self, extra_markup=""):
+        return (
+            '<html><body><h1>Open jobs</h1>'
+            '<script type="application/ld+json">'
+            + json.dumps(self._posting())
+            + "</script>" + extra_markup + "</body></html>"
+        )
+
+    def _refresh(self, pages):
+        source_id = self.source["id"]
+        scheduled = schedule_company_sources(self.store)["scheduled"]
+        self.assertEqual([row["source_id"] for row in scheduled], [source_id])
+        requests = []
+
+        def fetch(url, _deadline):
+            requests.append(url)
+            request = httpx.Request("GET", url)
+            path = request.url.path
+            if path == "/robots.txt":
+                return httpx.Response(
+                    200, text="User-agent: *\nAllow: /",
+                    headers={"content-type": "text/plain"}, request=request)
+            if path != "/careers":
+                self.fail(f"scheduled refresh fetched an unexpected URL: {url}")
+            return httpx.Response(
+                200, text=pages[path],
+                headers={"content-type": "text/html; charset=utf-8"}, request=request)
+
+        with patch.dict(os.environ, self.env), patch(
+                "services.company_discovery.public_client.PublicCompanyClient._request_once",
+                side_effect=fetch):
+            result = execute_operation(scheduled[0]["operation_id"])
+        return result, requests
+
+    def _assert_queued_without_retargeting(self, result, error_code):
+        monitor = self._monitor()
+        self.assertEqual(monitor["last_error"], error_code, result)
+        self.assertEqual(monitor["status"], "REDISCOVERY_REQUIRED")
+        with self.store.engine.connect() as connection:
+            persisted = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == self.source["id"])).mappings().one())
+            rediscovery = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == monitor["rediscovery_operation_id"])).mappings().one())
+        self.assertEqual({key: persisted[key] for key in self.source_snapshot}, self.source_snapshot)
+        self.assertEqual(rediscovery["state"], "QUEUED")
+        self.assertEqual(rediscovery["params"]["trigger_reason"], "KNOWN_SOURCE_BROKEN")
+        self.assertEqual(self.store.count("canonical_jobs"), 0)
+
+    def _monitor(self):
+        with self.store.engine.connect() as connection:
+            return dict(connection.execute(select(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.source["id"])).mappings().one())

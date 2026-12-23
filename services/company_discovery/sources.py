@@ -897,7 +897,7 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
                     m.audit.c.entity_id == profile_id,
                     m.audit.c.action.in_(("COMPANY_DISCOVERED", "COMPANY_SOURCE_ENROLLED")),
                     m.audit.c.payload["company_id"].as_string().in_(company_ids),
-                )).scalars())
+                ).distinct()).scalars())
         domains = {}
         for domain in c.execute(select(m.company_domains).where(
                 m.company_domains.c.company_id.in_(company_ids), m.company_domains.c.verified.is_(True))
@@ -938,14 +938,16 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
         source_key = m.audit.c.payload["company_source_id"].as_string()
         ranked = select(m.audit, source_key.label("source_id"), func.row_number().over(
             partition_by=source_key, order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc())).label("rank"))
-        ranked = ranked.where(source_key.in_(ids), m.audit.c.action.in_([
+        # Action comes first: SQLite then skips JSON parsing for every other audit row.
+        ranked = ranked.where(m.audit.c.action.in_([
             "COMPANY_SOURCE_DISCOVERED", "COMPANY_FEED_IMPORT_COMPLETE", "COMPANY_SOURCE_REFRESHED",
-            "COMPANY_SOURCE_REFRESH_FAILED", "COMPANY_SOURCE_MIGRATION_REVIEW", "COMPANY_SOURCE_MONITORING_REVIEWED"])).subquery()
+            "COMPANY_SOURCE_REFRESH_FAILED", "COMPANY_SOURCE_MIGRATION_REVIEW", "COMPANY_SOURCE_MONITORING_REVIEWED"]),
+            source_key.in_(ids)).subquery()
         events = {}
         projected_event_rows = []
         origin_contexts = []
         for event in c.execute(select(ranked).where(ranked.c.rank <= 20).order_by(
-                ranked.c.source_id, ranked.c.rank)).mappings():
+                ranked.c.source_id, ranked.c.rank).limit(len(ids) * 20)).mappings():
             projected = _view_event(event)
             source_row = rows_by_id.get(event["source_id"])
             if source_row is not None:
@@ -991,7 +993,7 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
         latest_availability = dict(c.execute(select(
             availability_ranked.c.company_source_id,
             availability_ranked.c.available,
-        ).where(availability_ranked.c.rank == 1)).all())
+        ).where(availability_ranked.c.rank == 1).limit(len(ids))).all())
         from services.company_discovery.monitoring import _validate, _profiles, source_version, supported_source
         from services.company_discovery.public_client import PublicFetchError
         monitors = {row['source_id']: dict(row) for row in c.execute(select(m.company_source_monitoring).where(

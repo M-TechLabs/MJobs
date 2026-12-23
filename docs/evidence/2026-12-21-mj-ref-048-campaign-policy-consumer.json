@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REF-048",
+  "github_issue": 459,
+  "status": "PARTIAL",
+  "scope": "Consume the saved campaign document policy during explicit application preparation and apply its per-company submission cap at the existing transactional admission gate.",
+  "base_commit": "feb47545a6e63b059370cc3f32f7d7edde6072f9",
+  "tested_commit": "b83856c60",
+  "implemented": [
+    "Optional campaign_id on the application preparation API request flows through the durable PREPARE operation to document generation.",
+    "Document generation requires an enabled campaign owned by the same profile, validates the effective configuration, and records its exact version in the DOCUMENTS_PREPARED receipt.",
+    "USER_REQUESTED_REVIEWED_DRAFTS is accepted only on an explicit campaign-linked preparation request; generated documents continue to use the existing review-first workflow.",
+    "Submission admission reloads the linked campaign and rejects disabled, wrong-profile, invalid, or version-changed policy receipts.",
+    "The campaign company cap is intersected with the current global company cap; campaign policy cannot enable external submission or raise global limits.",
+    "Legacy preparation receipts without campaign fields remain readable, and unlinked applications retain the existing global policy."
+  ],
+  "files_changed": [
+    "apps/api/main.py",
+    "services/applications/campaign_policy.py",
+    "services/applications/submission_admission.py",
+    "services/documents/generate.py",
+    "workers/tasks.py",
+    "tests/unit/test_campaign_policy.py",
+    "tests/integration/test_campaign_policy_consumers.py",
+    "tests/integration/test_api_queue.py",
+    "tests/integration/test_submission_route_preflight.py"
+  ],
+  "validation": {
+    "utc": "2026-12-21T23:37:56Z",
+    "command": "python -m pytest -q tests/unit/test_campaign_policy.py tests/unit/test_campaign_configuration.py tests/integration/test_campaign_policy_consumers.py tests/integration/test_submission_route_preflight.py::SubmissionRoutePreflightTests::test_campaign_company_cap_intersects_global_limit_before_route_probe tests/integration/test_api_queue.py::ApiQueueTests::test_campaign_policy_flows_from_application_request_through_worker_receipt tests/integration/test_campaign_daily_limit_scheduler.py tests/integration/test_campaign_discovery_lineage.py tests/integration/test_application_prepare_route_binding.py",
+    "result": "PASS: 61 passed, 60 subtests passed in 18.52s on tested_commit",
+    "after_review_fix": "python -m pytest -q tests/integration/test_campaign_policy_consumers.py tests/unit/test_campaign_policy.py tests/unit/test_campaign_configuration.py tests/integration/test_application_prepare_route_binding.py tests/integration/test_campaign_discovery_lineage.py: 46 passed, 35 subtests passed"
+  },
+  "checks": {
+    "catalogue": "PASS",
+    "progress_validate": "PASS",
+    "progress_dashboard_check": "PASS; dashboard current",
+    "compileall": "PASS",
+    "git_diff_check": "PASS",
+    "commit_provenance": "PASS for tested_commit; nine AI-authored source files"
+  },
+  "not_run": [
+    "Security secret scan: NOT_RUN because the pinned runner binary requires Linux x64 and this host is Windows.",
+    "PostgreSQL campaign daily-limit suite: NOT_RUN; no heavy-test slot was claimed.",
+    "Browser UI workflow: NOT_RUN; no web UI was changed and campaign selection has no new UI control.",
+    "Hosted CI, independent DeepSeek review, PR publication, and real provider/application submission: NOT_RUN; this dispatch is local-only and external submission remains OFF."
+  ],
+  "remaining_gaps": [
+    "Issue #459 remains PARTIAL; acceptance matrices and shared planning files were not changed.",
+    "Campaign selection is exposed on the application preparation API but not yet through a web UI control.",
+    "Only explicitly linked applications use campaign policy; ordinary unlinked applications retain global policy.",
+    "Prerequisite acceptance, full browser workflow, PostgreSQL concurrency proof on this commit, and hosted exact-head review remain open."
+  ],
+  "publication": "Local commit only; no push, PR update, merge, or external submission.",
+  "recorded_at_utc": "2026-12-21T23:37:56Z",
+  "superseded_commit": {
+    "0fe98362aa142df468b4c5c950d5492325362043": "pre-rebase feature commit; cherry-picked onto origin/main 6f47ce55d as b83856c60"
+  },
+  "review_fix": {
+    "scope": "Unchanged-document early return in services/documents/generate.py no longer swallows a campaign_id; campaign-linked preparation proceeds to write a DOCUMENTS_PREPARED receipt carrying campaign_id and campaign_configuration_version. The fix commit is the commit that adds this block; it cannot name its own hash, so the PR head is authoritative.",
+    "regression_test": "tests/integration/test_campaign_policy_consumers.py::test_identical_reprepare_with_new_campaign_link_records_campaign_receipt"
+  }
+}

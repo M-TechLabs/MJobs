@@ -420,6 +420,7 @@ class ResumeExtractionQueueInput(BaseModel):
 
 class ApplicationInput(DiscoveryBaseInput):
     job_id: str = Field(min_length=64, max_length=64)
+    campaign_id: str | None = Field(default=None, min_length=1, max_length=128)
     route_mode: Literal["DEFAULT", "THIS_ROUTE", "EMPLOYER_SITE", "ALL_DISTINCT"] = "DEFAULT"
     route_id: str | None = Field(default=None, min_length=1, max_length=128)
     tailor_resume: bool = Field(default=True, strict=True)
@@ -991,6 +992,9 @@ class JobsListQuery(JobsMembershipQuery):
             return payload["offset"]
         except (ValueError, TypeError, UnicodeDecodeError, binascii.Error):
             raise HTTPException(422, "Invalid jobs pagination cursor") from None
+
+
+COMPANY_CONTEXT_VIEW_LIMIT = 20
 
 
 def _company_sources_pagination_scope(profile_id: str | None) -> str:
@@ -2002,7 +2006,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         limit: int | None = Query(default=None, ge=1, le=100),
         cursor: str | None = Query(default=None, min_length=1, max_length=512),
     ):
-        from services.company_discovery.company_context import list_company_contexts
+        from services.company_discovery.company_context import list_company_contexts_page
         paginated = limit is not None or cursor is not None
         if not paginated:
             rows = list_company_source_view(store, profile_id)
@@ -2026,7 +2030,11 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 if overlay is not None:
                     row.update(overlay)
         for row in rows:
-            row["company_contexts"] = list_company_contexts(store, row["id"])
+            # Bounded history: the newest versions only; truncation is explicit.
+            contexts, truncated = list_company_contexts_page(
+                store, row["id"], limit=COMPANY_CONTEXT_VIEW_LIMIT)
+            row["company_contexts"] = contexts
+            row["company_contexts_truncated"] = truncated
         if not paginated:
             return {"company_sources": rows}
         has_more = (offset + len(rows)) < total_count
@@ -3077,6 +3085,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         priority = admission_snapshot(job, profile, now())
         operation = queued("PREPARE", value.profile_id, {
             "job_id": value.job_id, "profile_version": profile["version"], "request_id": value.request_id,
+            **({"campaign_id": value.campaign_id} if value.campaign_id is not None else {}),
             **({'ai_evaluation_run_id': value.ai_evaluation_run_id} if value.ai_evaluation_run_id else {}),
             "route_mode": value.route_mode, "route_id": value.route_id,
             "tailor_resume": value.tailor_resume,
