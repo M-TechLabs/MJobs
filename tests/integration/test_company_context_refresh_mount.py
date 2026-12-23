@@ -679,6 +679,7 @@ class CompanyContextRefreshMountTests(unittest.TestCase):
         self.assertEqual(self._revision_rows()[0], accepted_row)
 
         provider.raw = self._valid_summary("Acme expands regional infrastructure.")
+        self.pages = {"/about": "Acme expands regional infrastructure."}
         second = self._refresh_request(
             client, "fixture", self.source["id"],
             profile_version=self.profile_version, expected_revision=1,

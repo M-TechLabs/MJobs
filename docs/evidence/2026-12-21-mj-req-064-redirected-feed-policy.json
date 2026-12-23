@@ -1,0 +1,67 @@
+{
+  "requirement_id": "MJ-REQ-064",
+  "github_issue": 65,
+  "slice_status": "PASS",
+  "issue_status": "PARTIAL",
+  "scope": "Verify handling of dynamically fetched public feed endpoints that redirect within the authorized origin.",
+  "source": {
+    "branch": "MulattoTech/finish-65-luna",
+    "base_sha": "8751cf3178b45927c3a08ef8835ae8827922c4ef",
+    "implementation_commit": "cd335c52b7363659340961ad9412e5738c817abb",
+    "test_commit": "a4be71760087a05fe525c3f15fa9080ce2e7f006",
+    "tested_head": "a4be71760087a05fe525c3f15fa9080ce2e7f006",
+    "tested_tree": "bec84edcf4a3a675a658049687fc5a575e105cb5"
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "A successful 2xx feed at a bounded same-origin redirect target is parsed and recorded as ENDPOINT_AVAILABLE; the audit receipt records only that the endpoint redirected and the existing URL-only ATS advisory, without storing the redirected URL or response content."
+    },
+    {
+      "status": "PASS",
+      "scope": "A successful redirected feed leaves the configured company-source endpoint unchanged; the scoped Verify path creates no application submission."
+    },
+    {
+      "status": "PASS",
+      "scope": "A first consecutive Verify failure records ENDPOINT_UNAVAILABLE and a streak count of one; the second consecutive failure records ENDPOINT_CHANGED / MONITOR_FEED_CHANGED with a streak count of two."
+    },
+    {
+      "status": "PASS",
+      "scope": "A successful Verify resets the streak to zero; the next failure starts at one again."
+    },
+    {
+      "status": "PASS",
+      "scope": "Cross-origin redirects are rejected before the target request, and redirect loops are rejected before repeating a request."
+    }
+  ],
+  "validation": {
+    "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_public_company_client.py tests/unit/test_public_company_retry_classification.py tests/unit/test_public_company_response_cleanup.py tests/integration/test_public_company_discovery.py tests/integration/test_company_source_monitoring.py tests/integration/test_company_source_verification_82.py tests/integration/test_company_source_fetch_observation_064.py tests/unit/test_ats_verified_fetch_observations_064.py tests/unit/test_ats_detection_signals_064.py tests/unit/test_ats_detection.py tests/integration/test_ats_detection_flywheel_signals_064.py",
+    "result": "PASS: 186 passed, 409 subtests passed on a4be71760087a05fe525c3f15fa9080ce2e7f006 (tree bec84edcf4a3a675a658049687fc5a575e105cb5)"
+  },
+  "repository_checks": {
+    "catalogue": "PASS",
+    "progress_validate": "PASS",
+    "progress_dashboard_check": "PASS",
+    "compileall_changed_python": "PASS",
+    "git_diff_check": "PASS",
+    "commit_provenance": "PASS: 6 source files",
+    "ci_repository_policy": "PASS: python -m tools.ci.check_repository"
+  },
+  "not_run": [
+    "Current remote PR head 58a5d3d5: Integration / PostgreSQL and Redis run 50890100085 failed in Require all integration shards to have passed because RESULT=cancelled while the PR was draft; this is shard lifecycle cancellation, not a test failure. Ready-triggered run 50890646253 was queued and has no green result recorded here.",
+    "Exact-head hosted checks and fresh independent audit for local candidate a4be7176: NOT_RUN; current-head audit HOLD was for remote head 58a5d3d5 and A1 is closed, so no push or rerun was made.",
+    "Full local unit inventory at the final candidate: NOT_RUN; earlier complete unit run at 5cde628 was PARTIAL with 14 environment dependency failures.",
+    "Live provider and installed-deployment evidence: NOT_RUN; no real external submission, provider request, or secret was used."
+  ],
+  "recorded_at_utc": "2026-12-21T20:35:47Z",
+  "full_unit_validation": {
+    "command": "python -m pytest -q -p no:cacheprovider tests/unit",
+    "result": "PARTIAL: 11358 passed, 67 skipped, 2 xfailed, 14 failed, 10250 subtests passed; failures are unrelated environment mismatches: missing playwright._impl._transport/_connection (4 tests), installed RQ version is not 2.12 (10 tests).",
+    "run_head": "5cde628e65a68a8bc81b1ee1ef318bcfee5cf3b1"
+  },
+  "tested_source_scope": "Focused verification command ran after the test fix was committed at a4be71760087a05fe525c3f15fa9080ce2e7f006. The interleaved-profile row insert commits in engine.begin and a separate connection asserts it is visible before checking profile-specific streak isolation.",
+  "review_followup": {
+    "status": "LOCAL_FIX_COMMITTED; publication and fresh audit wait for A1 gate",
+    "summary": "The other-profile verification receipt is committed durably and explicitly proven visible on a new connection; the target-profile streak remains one. implementation_commit identifies the final executable source commit cd335c52; test_commit/tested_head/tree bind the exact focused test run. Coordinator-mandated second-failure classification remains ENDPOINT_CHANGED / MONITOR_FEED_CHANGED while a safe failure_reason is retained in the audit payload."
+  }
+}

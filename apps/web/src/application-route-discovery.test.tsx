@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { fireEvent, getByRole, queryByRole, queryByText } from '@testing-library/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApplicationRouteDiscovery, safeCandidateUrl,
+import { ApplicationRouteDiscovery, safeCandidateUrl, validateBlockedAtsDiscoveryReceipt,
   type ApplicationRouteDiscoveryResult, type BlockedAtsDiscoveryReceipt,
   type VerifiedRouteDiscoveryIntentReceipt } from './application-route-discovery';
 
@@ -529,5 +529,70 @@ describe('application route discovery', () => {
     expect(container.textContent).toContain('Discovery is not available for this provider');
     expect(container.textContent).not.toContain('is saved for this profile and job');
     expect(container.textContent).not.toContain('could not be saved');
+  });
+
+  it('validates reviewed blocked-ATS hints for every structurally qualified provider', async () => {
+    const base = {
+      profile_id: 'prof-1',
+      job_id: 'job-1',
+      route_id: destinationA.source_route_id,
+      status: 'BLOCKED',
+      discovery_request: {
+        id: 'req-1', state: 'NEEDS_ORIGIN_REVIEW', status: 'NEEDS_ORIGIN_REVIEW',
+        revision: 1, reasons: ['NEW_ATS_TENANT'],
+      },
+    };
+    for (const [provider, tenant] of [
+      ['greenhouse', 'newco'], ['lever', 'global:newco'], ['ashby', 'newco'],
+      ['workable', 'newco'], ['smartrecruiters', 'newco'], ['jobvite', 'newco'],
+      ['workday', 'newco'],
+    ] as const) {
+      const validated = validateBlockedAtsDiscoveryReceipt(
+        {...base, ats_hint: { provider, tenant, verified: false }},
+        destinationA.source_route_id, 'prof-1', 'job-1',
+      );
+      expect(validated, provider).not.toBeNull();
+      expect(validated!.ats_hint).toEqual({provider, tenant, verified: false});
+    }
+    for (const hint of [
+      {provider: 'icims', tenant: 'newco', verified: false},
+      {provider: 'lever', tenant: 'newco', verified: false},
+      {provider: 'greenhouse', tenant: 'embed', verified: false},
+      {provider: 'ashby', tenant: 'new/co', verified: false},
+      {provider: 'workday', tenant: 'new_co', verified: false},
+    ]) {
+      expect(validateBlockedAtsDiscoveryReceipt(
+        {...base, ats_hint: hint}, destinationA.source_route_id, 'prof-1', 'job-1',
+      )).toBeNull();
+    }
+  });
+
+  it('labels a non-Greenhouse blocked hint from the validated receipt', async () => {
+    const blockedResult: ApplicationRouteDiscoveryResult = {
+      source_route_id: destinationA.source_route_id,
+      status: 'BLOCKED',
+    };
+    const onDiscoverBlockedAts = vi.fn<NonNullable<Props['onDiscoverBlockedAts']>>()
+      .mockResolvedValue({
+        profile_id: 'prof-1',
+        job_id: 'job-1',
+        route_id: destinationA.source_route_id,
+        status: 'BLOCKED',
+        ats_hint: {provider: 'lever', tenant: 'global:newco', verified: false},
+        discovery_request: {
+          id: 'req-1', state: 'NEEDS_ORIGIN_REVIEW', status: 'NEEDS_ORIGIN_REVIEW',
+          revision: 1, reasons: ['NEW_ATS_TENANT'],
+        },
+      });
+    await render(props({
+      profileId: 'prof-1',
+      jobId: 'job-1',
+      onCheck: vi.fn(async () => blockedResult),
+      onDiscoverBlockedAts,
+    }));
+    await click(checkLabel);
+    await click('Request ATS discovery review');
+    expect(container.textContent).toContain('unverified Lever tenant “global:newco”');
+    expect(container.textContent).toContain('still requires origin review');
   });
 });

@@ -7,7 +7,6 @@ import pytest
 
 from services.credentials.vault import CredentialCipher
 
-
 CANARY = "synthetic-mj127-provider-secret-4d707d"
 HTTP_LOGGER = "httpx2"
 
@@ -30,7 +29,9 @@ def _assert_request_log(caplog, method, path, status):
 
 @pytest.fixture
 def credential_api():
-    from tests.integration.test_provider_credentials_api import ProviderCredentialApiTests
+    from tests.integration.test_provider_credentials_api import (
+        ProviderCredentialApiTests,
+    )
 
     api = ProviderCredentialApiTests()
     api.setUp()
@@ -73,3 +74,74 @@ def test_failed_credential_operation_is_sanitized_and_not_logged(caplog, credent
     _assert_request_log(
         caplog, "PUT", "/profiles/fixture/provider-credentials/openai", "503 Service Unavailable",
     )
+
+
+def test_rotation_restart_probe_and_delete_keep_logs_value_free(caplog, credential_api):
+    from fastapi.testclient import TestClient
+
+    from apps.api.main import create_app
+    from packages.persistence.store import Store
+
+    api = credential_api
+    path = "/profiles/fixture/provider-credentials/openai"
+    rotated = CANARY + "-rotated"
+    caplog.set_level(logging.DEBUG)
+    responses = []
+    for count, secret in enumerate((CANARY, rotated)):
+        response = api.client.put(path, json={"secret": secret})
+        responses.append(response)
+        assert response.status_code == 200
+        assert response.json()["rotation_count"] == count
+        assert response.json()["masked"] == "********"
+
+    api.client.close()
+    api.store.engine.dispose()
+    api.store = Store(f"sqlite:///{api.database.as_posix()}")
+    api.client = TestClient(create_app(
+        api.store, "http://127.0.0.1:8090", api.root,
+        "redis://127.0.0.1:1/0", operation_mode="PERSONAL"))
+    with patch("services.credentials.connection.test_provider_connection",
+               return_value={"status": "CONNECTED", "code": None}) as probe:
+        tested = api.client.post(path + "/test")
+    responses.append(tested)
+    assert tested.status_code == 200
+    assert tested.json()["status"] == "CONNECTED"
+    assert probe.call_count == 1
+    assert probe.call_args.args == ("openai", rotated)
+
+    deleted = api.client.delete(path)
+    responses.append(deleted)
+    assert deleted.status_code == 200
+    assert api.client.get("/profiles/fixture/provider-credentials").json()["credentials"] == []
+    with patch("services.credentials.connection.test_provider_connection") as probe:
+        missing = api.client.post(path + "/test")
+    responses.append(missing)
+    assert missing.status_code == 404
+    probe.assert_not_called()
+    for secret in (CANARY, rotated, api.key):
+        assert secret not in _formatted_records(caplog)
+        assert all(secret not in response.text for response in responses)
+        assert secret.encode() not in api.database.read_bytes()
+    _assert_request_log(caplog, "DELETE", path, "200 OK")
+
+
+@pytest.mark.parametrize("operation,method", [
+    ("save_provider_credential", "put"),
+    ("delete_provider_credential", "delete"),
+])
+def test_failed_rotation_or_delete_preserves_saved_value_without_logging(
+        caplog, credential_api, operation, method):
+    api = credential_api
+    path = "/profiles/fixture/provider-credentials/openai"
+    caplog.set_level(logging.DEBUG)
+    assert api.client.put(path, json={"secret": CANARY}).status_code == 200
+    before = api.store.encrypted_provider_credential("fixture", "openai")
+    with patch.object(api.store, operation, side_effect=RuntimeError(CANARY)):
+        kwargs = {"json": {"secret": CANARY + "-replacement"}} if method == "put" else {}
+        failed = getattr(api.client, method)(path, **kwargs)
+    assert failed.status_code == 503
+    assert failed.json() == {"detail": {"code": "CREDENTIAL_STORE_UNAVAILABLE"}}
+    assert api.store.encrypted_provider_credential("fixture", "openai") == before
+    assert api.store.provider_credentials("fixture")[0]["rotation_count"] == 0
+    _assert_request_log(caplog, method.upper(), path, "503 Service Unavailable")
+    assert api.key not in _formatted_records(caplog)

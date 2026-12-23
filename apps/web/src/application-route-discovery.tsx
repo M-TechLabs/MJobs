@@ -8,10 +8,36 @@ export type ApplicationRouteDiscoveryResult = {
   tenant?: string;
 };
 
+export const BLOCKED_ATS_HINT_PROVIDERS = [
+  'greenhouse', 'lever', 'ashby', 'workable', 'smartrecruiters', 'jobvite', 'workday',
+] as const;
+
+export type BlockedAtsHintProvider = typeof BLOCKED_ATS_HINT_PROVIDERS[number];
+
 export type BlockedAtsHint = {
-  provider: 'greenhouse';
+  provider: BlockedAtsHintProvider;
   tenant: string;
   verified: false;
+};
+
+const BLOCKED_ATS_PROVIDER_LABELS: Record<BlockedAtsHintProvider, string> = {
+  greenhouse: 'Greenhouse',
+  lever: 'Lever',
+  ashby: 'Ashby',
+  workable: 'Workable',
+  smartrecruiters: 'SmartRecruiters',
+  jobvite: 'Jobvite',
+  workday: 'Workday',
+};
+
+const BLOCKED_ATS_TENANT_PATTERNS: Record<BlockedAtsHintProvider, RegExp> = {
+  greenhouse: /^[a-z0-9][a-z0-9_-]{0,79}$/,
+  lever: /^(global|eu):[a-z0-9][a-z0-9_-]{0,79}$/,
+  ashby: /^[a-z0-9][a-z0-9_-]{0,127}$/,
+  workable: /^[a-z0-9][a-z0-9_-]{0,127}$/,
+  smartrecruiters: /^[a-z0-9][a-z0-9_-]{0,127}$/,
+  jobvite: /^[a-z0-9][a-z0-9_-]{0,127}$/,
+  workday: /^[a-z0-9][a-z0-9-]{0,79}$/,
 };
 
 export type DiscoveryRequestState = 'NEEDS_ORIGIN_REVIEW' | 'QUEUED' | 'DISMISSED';
@@ -205,18 +231,20 @@ export function validateBlockedAtsDiscoveryReceipt(
   if (raw.ats_hint !== undefined) {
     if (raw.status !== 'BLOCKED' || !raw.ats_hint || typeof raw.ats_hint !== 'object') return null;
     const hint = raw.ats_hint as Record<string, unknown>;
+    const provider = typeof hint.provider === 'string' ? hint.provider : '';
     if (
-      hint.provider !== 'greenhouse'
+      !(BLOCKED_ATS_HINT_PROVIDERS as readonly string[]).includes(provider)
       || hint.verified !== false
       || 'host' in hint
       || 'candidate_url' in hint
-      || typeof hint.tenant !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,79}$/.test(hint.tenant)
-      || hint.tenant === 'embed'
+      || typeof hint.tenant !== 'string'
+      || !BLOCKED_ATS_TENANT_PATTERNS[provider as BlockedAtsHintProvider].test(hint.tenant)
+      || (provider === 'greenhouse' && hint.tenant === 'embed')
     ) {
       return null;
     }
     validatedHint = {
-      provider: 'greenhouse',
+      provider: provider as BlockedAtsHintProvider,
       tenant: hint.tenant,
       verified: false,
     };
@@ -478,7 +506,7 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
           <p role="alert">ATS discovery review could not be requested. Your saved route and selection are unchanged; verify your current profile version and try again.</p>
         )}
         {discoveryReceipt && discoveryReceipt.discovery_request?.state === 'NEEDS_ORIGIN_REVIEW' && (
-          <p>ATS discovery review requested{discoveryReceipt.ats_hint ? ` for unverified Greenhouse board “${discoveryReceipt.ats_hint.tenant}”` : ''}. This still requires origin review before any route or authorization changes.</p>
+          <p>ATS discovery review requested{discoveryReceipt.ats_hint ? ` for unverified ${BLOCKED_ATS_PROVIDER_LABELS[discoveryReceipt.ats_hint.provider]} tenant “${discoveryReceipt.ats_hint.tenant}”` : ''}. This still requires origin review before any route or authorization changes.</p>
         )}
         {discoveryReceipt && discoveryReceipt.discovery_request && discoveryReceipt.discovery_request.state !== 'NEEDS_ORIGIN_REVIEW' && (
           <p>An existing discovery review is already recorded. Your saved route and authorization are unchanged; origin review remains separate.</p>

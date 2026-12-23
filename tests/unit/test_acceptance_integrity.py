@@ -417,6 +417,22 @@ def test_census_covers_all425_without_promoting_historical_results(
     assert {r["fresh_acceptance"] for r in report["requirements"]} == {"NOT_RUN"}
     assert report["requirements"][0]["id"].startswith("MJ-")
 
+
+def test_census_uses_reference_classification_overrides_without_index_drift():
+    root = Path(__file__).resolve().parents[2]
+    report = audit.build_census(root)
+    rows = {row["id"]: row for row in report["requirements"]}
+    for identifier, expected_area in (
+        ("MJ-REF-025", "operations_ux_ci"),
+        ("MJ-REF-033", "test_harness"),
+        ("MJ-REF-042", "orchestration_data_security"),
+    ):
+        row = rows[identifier]
+        assert row["area"] == expected_area
+        assert row["priority"] == "P3"
+        assert row["priority_basis"] == "CLASSIFICATION_OVERRIDE"
+        assert "INDEX_DRIFT" not in row["flags"]
+
 @pytest.fixture
 def owned_git_child(monkeypatch):
     """Replace only this test process's Git launch with finite owned children."""

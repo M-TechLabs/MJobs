@@ -3958,12 +3958,13 @@
     },
     {
       "requirement_id": "MJ-REQ-297",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-12-13-mj-req-297-autonomy-guards.json",
-        "docs/evidence/2026-12-14-mj-req-297-protected-autonomy-recheck.json"
+        "docs/evidence/2026-12-14-mj-req-297-protected-autonomy-recheck.json",
+        "docs/evidence/2026-12-20-mj-req-297/verification.md"
       ],
-      "note": "Selected automation and host-safety controls verified through 66 local synthetic test cases plus 35 subtests. Whole governance, live environment and future operator compliance remain open.\n\n2026-12-14. Exact protected 02947f6a repeats the six local autonomy selectors with 67 tests and 35 subtests, zero skips or errors. Operator and manual adherence remain outside the demonstrated contract.",
+      "note": "Local autonomy acceptance passed on tested PR candidate 67fc8282d448d0a51870b9ec915ca1884f34255e (capability implementation commit 8ef4fa9c1e0a6a0fb70ed5986f15dbc77c334a27), including latest origin/main 06d85745231007e36db9ad919a894a7090ffc37e. The five-file targeted suite passed 48 tests and 77 subtests; the broader ten-selector suite passed 128 tests and 114 subtests; the sensitive-answer policy suite passed 8 tests and 20 subtests. The host-declared registration policy explicitly classifies every capability; only LOCAL_JOB_TRACKING_WRITE and MOCK_FIXTURE_ACTION are allowed for side-effect tools, and APPLICATION_READ alone is rejected before schema exposure. This policy does not sandbox handler behavior or manual operations outside the registered tool boundary. Live runtime refusal/audit observation is NOT_RUN; exact commands and scope limits are in docs/evidence/2026-12-20-mj-req-297/verification.md.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
@@ -3979,11 +3980,11 @@
     },
     {
       "requirement_id": "MJ-REQ-299",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-13-mj-req-299-local-product-journey.json"
+        "docs/evidence/2026-12-20-mj-req-299-local-acceptance.json"
       ],
-      "note": "Mounted onboarding and a durable non-submitting synthetic company workflow pass. Real-provider continuous outcome remains open.",
+      "note": "Local synthetic acceptance passes the controlled end-to-end Finish Line 1.0 DoD in docs/spec/areas/delivery_control.md section 293. Installed production deployment, continuous-operation observation, official-domain, HAR, Cloudflare Access, production, and live-provider checks remain coordinator-tracked and are not claimed by this local PASS.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
