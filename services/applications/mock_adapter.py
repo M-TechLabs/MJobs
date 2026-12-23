@@ -1133,7 +1133,18 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     page.get_by_role("button", name="Review application", exact=True).click()
                     check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    page.locator('[data-validated="true"]').wait_for()
+                    # A login can expire after the form work but before review.
+                    # Detect that explicit boundary instead of misreporting it as
+                    # a validation/document failure; keep all completed phases.
+                    page.locator('[data-validated="true"], [data-auth-required]').first.wait_for()
+                    check()
+                    if page.locator("[data-auth-required]").count() > 0:
+                        store.transition(application_id, ["FILLING"], "AUTH_REQUIRED",
+                                         "AUTH_REQUIRED")
+                        if browser_profile is not None:
+                            record_browser_profile_auth_required(
+                                root, browser_profile, provider=route["provider"], site=client.origin)
+                        return store.application(application_id)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     start_step("ANSWER_CUSTOM")
                     page.get_by_label("Application ID", exact=True).fill(application_id)
