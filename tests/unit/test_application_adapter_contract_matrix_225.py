@@ -359,6 +359,43 @@ REMAINING_PROVIDER_JOURNEYS = frozenset({
     "teamtailor", "workday",
 })
 
+DECIDED_REVIEW_ONLY_PROVIDERS = frozenset({
+    "bamboohr", "generic_html", "icims", "teamtailor", "workday",
+})
+
+
+@pytest.mark.parametrize("provider", sorted(DECIDED_REVIEW_ONLY_PROVIDERS))
+def test_decided_review_only_providers_refuse_actions_and_handoff(provider):
+    """Pin Dylan's product decision without adding provider action behavior."""
+    adapter = get_provider(provider)
+    declared = capabilities(provider)
+    assert adapter is not None and declared is not None
+    assert adapter.requires_human_review({
+        "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        "fields": [{"id": "synthetic", "review_reason": "UNKNOWN_QUESTION"}],
+    }) is True
+    for capability in ("autofill", "mock_fixture_field_fill", "document_upload",
+                       "mock_fixture_upload", "live_form_interaction", "submission"):
+        assert declared.get(capability, False) is False, (provider, capability)
+    for operation in ("fill", "fill_mock_fixture_fields", "set_input_files",
+                      "click", "submit"):
+        assert not callable(getattr(adapter, operation, None)), (provider, operation)
+    confirmation = getattr(adapter, "detect_mock_fixture_confirmation", None)
+    poison = _ForbiddenFixtureInput()
+    if provider == "workday":
+        assert callable(confirmation)
+        with pytest.raises(ValueError, match="^WORKDAY_OWNED_FIXTURE_REQUIRED$"):
+            confirmation(SimpleNamespace(url="https://acme.wd5.myworkdayjobs.com/en-US/board/job/role_R123"))
+    else:
+        assert confirmation is None, provider
+    upload = getattr(adapter, "upload_mock_fixture_documents", None)
+    if provider == "workday":
+        assert callable(upload)
+        with pytest.raises(ValueError, match="^WORKDAY_FIXTURE_UPLOAD_UNAVAILABLE$"):
+            upload(_ForbiddenFixtureInput(), _ForbiddenFixtureInput(), _ForbiddenFixtureInput())
+    else:
+        assert upload is None, provider
+
 
 @pytest.mark.parametrize("provider", sorted(REMAINING_PROVIDER_JOURNEYS))
 def test_remaining_provider_fixture_journey_stays_review_only(provider):
