@@ -6,10 +6,15 @@ approved Documents to ``run_window``; this module has no entry point.
 from __future__ import annotations
 
 import base64
+import contextlib
+import ctypes
 import json
 import os
 import re
+import stat
 import subprocess
+import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -30,14 +35,137 @@ def _refuse(condition: bool, message: str) -> None:
         raise ReceiptRefused(message)
 
 
+def _object(value, subject):
+    _refuse(not isinstance(value, dict), f"{subject} malformed")
+    return value
+
+
+def _array(value, subject):
+    _refuse(not isinstance(value, list) or any(not isinstance(row, dict) for row in value),
+            f"{subject} malformed")
+    return value
+
+
+def _secure_open(path, access, *, creation="existing", append=False, mode=0o600):
+    """Open a final path component without following a reparse point or symlink."""
+    path = Path(path)
+    if os.name != "nt":
+        flags = access | getattr(os, "O_NOFOLLOW", 0)
+        if access == os.O_RDONLY:
+            flags |= getattr(os, "O_NONBLOCK", 0)
+        if creation == "new":
+            flags |= os.O_CREAT | os.O_EXCL
+        elif creation == "open_always":
+            flags |= os.O_CREAT
+        elif creation != "existing":
+            raise ValueError("invalid secure open mode")
+        if append:
+            flags |= os.O_APPEND
+        return os.open(path, flags, mode)
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_file = kernel32.CreateFileW
+    create_file.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                            wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create_file.restype = wintypes.HANDLE
+    desired = 0x80000000 | (0x40000000 if access == os.O_RDWR else 0)
+    disposition = {"new": 1, "open_always": 4, "existing": 3}.get(creation)
+    if disposition is None:
+        raise ValueError("invalid secure open mode")
+    handle = create_file(str(path), desired, 0x1 | 0x2, None, disposition,
+                         0x00200000, None)  # OPEN_REPARSE_POINT, no delete sharing
+    invalid = wintypes.HANDLE(-1).value
+    if handle == invalid:
+        raise OSError(ctypes.get_last_error(), "secure file open failed")
+    import msvcrt
+    flags = os.O_BINARY | (os.O_RDWR if access == os.O_RDWR else os.O_RDONLY)
+    if append:
+        flags |= os.O_APPEND
+    try:
+        return msvcrt.open_osfhandle(handle, flags)
+    except OSError:
+        kernel32.CloseHandle(handle)
+        raise
+
+
+def _bounded_process(argv, *, input_data=b"", env=None, timeout=60, limit=MAX_RAW,
+                     popen=subprocess.Popen):
+    """Drain both pipes while retaining at most limit bytes from either stream."""
+    try:
+        process = popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, env=env, shell=False)
+    except (OSError, subprocess.SubprocessError):
+        raise ReceiptRefused("subprocess unavailable") from None
+    buffers = {"stdout": bytearray(), "stderr": bytearray()}
+    overflow = threading.Event()
+
+    def drain(name, stream):
+        target = buffers[name]
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                return
+            available = limit + 1 - len(target)
+            if available > 0:
+                target.extend(chunk[:available])
+            if len(chunk) > available:
+                overflow.set()
+            if len(target) > limit:
+                overflow.set()
+
+    readers = [threading.Thread(target=drain, args=(name, getattr(process, name)), daemon=True)
+               for name in ("stdout", "stderr")]
+    for thread in readers:
+        thread.start()
+
+    write_error = []
+    def send_input():
+        try:
+            if input_data:
+                process.stdin.write(input_data)
+                process.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            write_error.append(type(exc).__name__)
+        finally:
+            try:
+                process.stdin.close()
+            except (OSError, ValueError):
+                pass
+
+    writer = threading.Thread(target=send_input, daemon=True)
+    writer.start()
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        for thread in readers:
+            thread.join()
+        writer.join(timeout=1)
+        raise ReceiptRefused("subprocess timed out") from None
+    for thread in readers:
+        thread.join()
+    writer.join(timeout=1)
+    if overflow.is_set():
+        raise ReceiptRefused("subprocess output exceeds bound")
+    _refuse(bool(write_error), "subprocess input failed")
+    return subprocess.CompletedProcess(argv, process.returncode, bytes(buffers["stdout"]),
+                                        bytes(buffers["stderr"]))
+
+
+def _invoke(popen, argv, *, input_data=b"", env=None, timeout=60, limit=MAX_RAW):
+    return _bounded_process(argv, input_data=input_data, env=env, timeout=timeout,
+                            limit=limit, popen=popen)
+
+
 class _DockerCli:
-    def __init__(self, run=subprocess.run, popen=subprocess.Popen):
-        self._run, self._popen = run, popen
+    def __init__(self, popen=subprocess.Popen):
+        self._popen = popen
 
     def call(self, operation: str, args: list[str], *, timeout=60, data=b"", check=True):
         try:
-            result = self._run(["docker", *args], input=data, capture_output=True,
-                               timeout=timeout, check=False)
+            result = _invoke(self._popen, ["docker", *args], input_data=data,
+                             timeout=timeout, limit=MAX_RAW)
         except (OSError, subprocess.SubprocessError):
             raise ReceiptRefused(f"Docker {operation} unavailable") from None
         if check and result.returncode:
@@ -56,7 +184,8 @@ class Docker(_DockerCli):
     def _container(self, ident):
         _refuse(not isinstance(ident, str) or not _ID.fullmatch(ident), "exact container ID required")
         rows = self.json("container inspect", ["inspect", "--type", "container", ident])
-        _refuse(not isinstance(rows, list) or len(rows) != 1 or rows[0].get("Id") != ident,
+        _refuse(not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+                or rows[0].get("Id") != ident,
                 "container inspect mismatch")
         return rows[0]
 
@@ -66,7 +195,8 @@ class Docker(_DockerCli):
     def inspect_network(self, network_id):
         _refuse(not isinstance(network_id, str) or not _ID.fullmatch(network_id), "exact network ID required")
         rows = self.json("network inspect", ["network", "inspect", network_id])
-        _refuse(not isinstance(rows, list) or len(rows) != 1 or rows[0].get("Id") != network_id,
+        _refuse(not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+                or rows[0].get("Id") != network_id,
                 "network inspect mismatch")
         return rows[0]
 
@@ -78,6 +208,8 @@ class Docker(_DockerCli):
         verify = self.call("inventory", ["ps", "-q", "--no-trunc"]).stdout.decode("ascii").split()
         _refuse(sorted(ids) != sorted(verify) or not isinstance(rows, list) or len(rows) != len(ids),
                 "container inventory changed")
+        _object(info, "Docker info")
+        _array(rows, "Docker inventory")
         cpus = info.get("NCPU")
         memory = info.get("MemTotal")
         _refuse(type(cpus) is not int or type(memory) is not int, "Docker capacity malformed")
@@ -98,13 +230,15 @@ class Docker(_DockerCli):
             rows = raw.decode("ascii").split()
         except UnicodeDecodeError:
             raise ReceiptRefused("Docker inventory malformed") from None
-        _refuse(any(not _ID.fullmatch(item) for item in rows), "Docker inventory malformed")
-        return len(set(rows))
+        _refuse(any(not _ID.fullmatch(item) for item in rows) or len(set(rows)) != len(rows),
+                "Docker inventory malformed")
+        return len(rows)
 
     def image_id(self, image_id):
         _refuse(not isinstance(image_id, str) or not _IMAGE.fullmatch(image_id), "immutable image ID required")
         rows = self.json("image inspect", ["image", "inspect", image_id])
-        _refuse(not isinstance(rows, list) or len(rows) != 1 or rows[0].get("Id") != image_id,
+        _refuse(not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+                or rows[0].get("Id") != image_id,
                 "Docker image readback mismatch")
         return rows[0]["Id"]
 
@@ -189,14 +323,21 @@ class Docker(_DockerCli):
 
     def container_exists(self, container_id):
         _refuse(not _ID.fullmatch(container_id), "exact container ID required")
-        return self.call("container presence", ["ps", "-a", "-q", "--no-trunc", "--filter",
-                      "id=" + container_id], check=False).stdout.decode("ascii", "ignore").strip() == container_id
+        raw = self.call("container presence", ["ps", "-a", "-q", "--no-trunc", "--filter",
+                          "id=" + container_id], check=False).stdout
+        try:
+            rows = raw.decode("ascii").split()
+        except UnicodeDecodeError:
+            raise ReceiptRefused("Docker presence read malformed") from None
+        _refuse(len(rows) > 1 or any(not _ID.fullmatch(item) for item in rows),
+                "Docker presence read malformed")
+        return rows == [container_id]
 
 
 class RootWriter:
     """Create/read bounded regular files as root inside an exact listener."""
-    def __init__(self, run=subprocess.run):
-        self._run = run
+    def __init__(self, popen=subprocess.Popen):
+        self._popen = popen
 
     def _read(self, file):
         _refuse(not _ID.fullmatch(file.container_id), "exact listener ID required")
@@ -209,7 +350,8 @@ class RootWriter:
         argv = ["docker", "exec", "--user", "0", "-i", file.container_id,
                 "python", "-I", "-c", script, file.path]
         try:
-            result = self._run(argv, input=b"", capture_output=True, timeout=30, check=False)
+            result = _invoke(self._popen, argv, timeout=30,
+                             limit=pilot.MAX_RECORD_BYTES * 2)
         except (OSError, subprocess.SubprocessError):
             raise ReceiptRefused("root file operation unavailable") from None
         _refuse(result.returncode != 0 or len(result.stdout) > pilot.MAX_RECORD_BYTES * 2,
@@ -219,17 +361,39 @@ class RootWriter:
     def create(self, file):
         _refuse(not isinstance(file, pilot.RootFile), "root file contract refused")
         # Content goes through stdin; no record bytes enter argv or the environment.
-        script = ("import os,stat,sys; p=sys.argv[1]; d=os.path.dirname(p); os.makedirs(d,mode=0o755,exist_ok=True); "
-                  "fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o444); "
-                  "os.fchown(fd,0,0); os.fchmod(fd,0o444); "
-                  "data=sys.stdin.buffer.read(4097); assert 0<len(data)<=4096; "
-                  "assert os.write(fd,data)==len(data); "
-                  "os.fsync(fd); os.close(fd); s=os.stat(p,follow_symlinks=False); "
-                  "assert stat.S_ISREG(s.st_mode) and (s.st_uid,s.st_gid,stat.S_IMODE(s.st_mode))==(0,0,0o444)")
+        script = """import os,stat,sys,tempfile
+p=sys.argv[1]
+d=os.path.dirname(p)
+st=os.lstat(d)
+assert stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode)
+fd,tmp=tempfile.mkstemp(prefix='.b1-record-',dir=d)
+try:
+ os.fchown(fd,0,0)
+ os.fchmod(fd,0o444)
+ data=sys.stdin.buffer.read(4097)
+ assert 0<len(data)<=4096
+ view=memoryview(data)
+ while view:
+  written=os.write(fd,view)
+  assert written>0
+  view=view[written:]
+ os.fsync(fd)
+ os.close(fd)
+ fd=-1
+ os.link(tmp,p,follow_symlinks=False)
+ dfd=os.open(d,os.O_RDONLY|getattr(os,'O_DIRECTORY',0))
+ try: os.fsync(dfd)
+ finally: os.close(dfd)
+finally:
+ if fd>=0: os.close(fd)
+ try: os.unlink(tmp)
+ except FileNotFoundError: pass
+"""
         argv = ["docker", "exec", "--user", "0", "-i", file.container_id,
                 "python", "-I", "-c", script, file.path]
         try:
-            result = self._run(argv, input=file.content, capture_output=True, timeout=30, check=False)
+            result = _invoke(self._popen, argv, input_data=file.content,
+                             timeout=30, limit=pilot.MAX_RECORD_BYTES * 2)
         except (OSError, subprocess.SubprocessError):
             raise ReceiptRefused("root file create unavailable") from None
         _refuse(result.returncode != 0, "root file create failed")
@@ -246,8 +410,31 @@ class RootWriter:
 
 class GitHub:
     """Bounded gh API caller. Mutating methods exist only for explicit supervisor calls."""
-    def __init__(self, run=subprocess.run):
-        self._run = run
+    def __init__(self, auth_config: Path, popen=subprocess.Popen):
+        self.auth_config = self._auth_dir(auth_config)
+        self._popen = popen
+
+    @staticmethod
+    def _auth_dir(path):
+        requested = Path(path)
+        _refuse(not requested.is_absolute(), "pinned GitHub auth directory must be absolute")
+        junction = getattr(os.path, "isjunction", None)
+        _refuse(any(part.is_symlink() or bool(junction and junction(part))
+                    for part in (requested, *requested.parents)), "GitHub auth path refused")
+        resolved = requested.resolve()
+        _refuse(not resolved.is_dir() or resolved == Path.cwd().resolve()
+                or resolved.is_relative_to(Path.cwd().resolve()), "pinned GitHub auth directory unavailable")
+        return resolved
+
+    def _environment(self):
+        _refuse(self._auth_dir(self.auth_config) != self.auth_config,
+                "pinned GitHub auth path changed")
+        # gh reads credentials only from this explicitly supplied config directory.
+        env = {"GH_CONFIG_DIR": str(self.auth_config), "GH_PROMPT_DISABLED": "1"}
+        for key in ("PATH", "SYSTEMROOT", "WINDIR"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        return env
 
     def _call(self, operation, path, *, method="GET", body=None, raw=False, limit=MAX_JSON):
         argv = ["gh", "api", "--hostname", "github.com", "--method", method, path]
@@ -255,29 +442,36 @@ class GitHub:
         if body is not None:
             argv += ["--input", "-"]
             payload = json.dumps(body, allow_nan=False, separators=(",", ":")).encode()
-        scrub = {"GH_DEBUG", "DEBUG", "GH_HOST", "GH_REPO"}
-        env = {k: v for k, v in os.environ.items() if k.upper() not in scrub}
         try:
-            result = self._run(argv, input=payload, capture_output=True, timeout=60,
-                               env=env, check=False)
+            result = _invoke(self._popen, argv, input_data=payload,
+                             env=self._environment(), timeout=60, limit=limit)
         except (OSError, subprocess.SubprocessError):
             raise ReceiptRefused(f"GitHub {operation} unavailable") from None
         _refuse(result.returncode != 0 or len(result.stdout) > limit, f"GitHub {operation} failed")
         if raw:
             return result.stdout
         try:
-            return json.loads(result.stdout) if result.stdout.strip() else None
+            decoded = json.loads(result.stdout) if result.stdout.strip() else None
+            if decoded is not None and not isinstance(decoded, (dict, list)):
+                raise ValueError("unexpected root type")
+            return decoded
         except (ValueError, RecursionError):
             raise ReceiptRefused(f"GitHub {operation} returned malformed data") from None
 
     def _pages(self, operation, path, field):
         found = []
+        total = None
         sep = "&" if "?" in path else "?"
         for page in range(1, 6):
             body = self._call(operation, f"{path}{sep}per_page=100&page={page}")
             _refuse(not isinstance(body, dict) or not isinstance(body.get(field), list)
+                    or any(not isinstance(row, dict) for row in body[field])
                     or type(body.get("total_count")) is not int, f"GitHub {operation} malformed")
+            _refuse(body["total_count"] < 0 or (total is not None and total != body["total_count"]),
+                    f"GitHub {operation} count changed")
+            total = body["total_count"]
             found.extend(body[field])
+            _refuse(len(found) > total, f"GitHub {operation} count inconsistent")
             if len(found) >= body["total_count"]:
                 return found
             if not body[field]:
@@ -285,8 +479,9 @@ class GitHub:
         raise ReceiptRefused(f"GitHub {operation} listing incomplete")
 
     def main_sha(self):
-        row = self._call("main read", f"{API}/git/ref/heads/main")
-        sha = row.get("object", {}).get("sha") if isinstance(row, dict) else None
+        row = _object(self._call("main read", f"{API}/git/ref/heads/main"), "GitHub main read")
+        obj = _object(row.get("object"), "GitHub main read object")
+        sha = obj.get("sha")
         _refuse(not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha), "GitHub main read malformed")
         return sha
 
@@ -296,48 +491,67 @@ class GitHub:
     def fast_lane_runners(self):
         count = 0
         for runner in self._runners():
+            _object(runner, "GitHub runner row")
             labels = runner.get("labels") or []
-            names = [item if isinstance(item, str) else item.get("name", "")
-                     for item in labels if isinstance(item, (str, dict))]
-            if "fast" in runner.get("name", "").lower() or any("fast" in item.lower() for item in names):
+            _array(labels, "GitHub runner labels")
+            names = [item.get("name") for item in labels]
+            _refuse(any(not isinstance(name, str) for name in names), "GitHub runner label malformed")
+            runner_name = runner.get("name")
+            _refuse(not isinstance(runner_name, str), "GitHub runner name malformed")
+            if "fast" in runner_name.lower() or any("fast" in item.lower() for item in names):
                 count += 1
         return count
 
     def pilot_runners(self):
-        return sum(1 for x in self._runners() if "b1-pilot" in (x.get("labels") or []))
+        count = 0
+        for runner in self._runners():
+            _object(runner, "GitHub runner row")
+            labels = _array(runner.get("labels"), "GitHub runner labels")
+            names = [label.get("name") for label in labels]
+            _refuse(any(not isinstance(name, str) for name in names), "GitHub runner label malformed")
+            count += int("mjobs-b1-pilot" in names)
+        return count
 
     def run(self, run_id):
         _refuse(type(run_id) is not int or run_id <= 0, "run ID refused")
-        return self._call("run read", f"{API}/actions/runs/{run_id}")
+        return _object(self._call("run read", f"{API}/actions/runs/{run_id}"), "GitHub run")
 
     def file_at(self, path, ref):
         _refuse(path != gates.WORKFLOW_PATH or not re.fullmatch(r"[0-9a-f]{40}", ref), "workflow ref refused")
         encoded = "/".join(__import__("urllib.parse", fromlist=["quote"]).quote(p, safe="") for p in path.split("/"))
-        body = self._call("workflow read", f"{API}/contents/{encoded}?ref={ref}")
+        body = _object(self._call("workflow read", f"{API}/contents/{encoded}?ref={ref}"),
+                       "GitHub workflow response")
         try:
-            data = base64.b64decode(body["content"], validate=False)
+            content = body["content"]
+            _refuse(not isinstance(content, str), "GitHub workflow content malformed")
+            data = base64.b64decode("".join(content.split()), validate=True)
         except (KeyError, TypeError, ValueError):
             raise ReceiptRefused("GitHub workflow read malformed") from None
         return data
 
     def generate_jitconfig(self, *, name, runner_group_id, labels):
-        _refuse(not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name) or type(runner_group_id) is not int
-                or runner_group_id <= 0 or not isinstance(labels, list), "runner registration refused")
+        _refuse(not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name)
+                or type(runner_group_id) is not int or runner_group_id <= 0
+                or not isinstance(labels, list) or any(not isinstance(x, str) for x in labels),
+                "runner registration refused")
         body = self._call("JIT registration", f"{API}/actions/runners/generate-jitconfig", method="POST",
                           body={"name": name, "runner_group_id": runner_group_id,
                                 "labels": labels, "work_folder": "_work"})
         try:
-            rid, secret = body["runner"]["id"], body["encoded_jit_config"]
+            _object(body, "GitHub JIT response")
+            runner = _object(body.get("runner"), "GitHub JIT runner")
+            rid, secret = runner["id"], body["encoded_jit_config"]
         except (KeyError, TypeError):
             raise ReceiptRefused("GitHub JIT response malformed") from None
-        _refuse(type(rid) is not int or rid <= 0 or body["runner"].get("name") != name
+        _refuse(type(rid) is not int or rid <= 0 or runner.get("name") != name
                 or not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9+/=]{16,65536}", secret),
                 "GitHub JIT response malformed")
         return rid, pilot.Secret(secret)
 
     def runner(self, runner_id):
         _refuse(type(runner_id) is not int or runner_id <= 0, "runner ID refused")
-        return self._call("runner read", f"{API}/actions/runners/{runner_id}")
+        return _object(self._call("runner read", f"{API}/actions/runners/{runner_id}"),
+                       "GitHub runner")
 
     def jobs(self, run_id, run_attempt):
         _refuse(type(run_id) is not int or run_id <= 0 or type(run_attempt) is not int or run_attempt <= 0,
@@ -367,11 +581,9 @@ class GitHub:
         _refuse(type(runner_id) is not int or runner_id <= 0, "runner ID refused")
         argv = ["gh", "api", "--hostname", "github.com", "--include", "--method", "GET",
                 f"{API}/actions/runners/{runner_id}"]
-        scrub = {"GH_DEBUG", "DEBUG", "GH_HOST", "GH_REPO"}
-        env = {k: v for k, v in os.environ.items() if k.upper() not in scrub}
         try:
-            result = self._run(argv, input=b"", capture_output=True, timeout=60,
-                               env=env, check=False)
+            result = _invoke(self._popen, argv, env=self._environment(),
+                             timeout=60, limit=8192)
         except (OSError, subprocess.SubprocessError):
             raise ReceiptRefused("GitHub runner status unavailable") from None
         match = re.search(rb"(?im)^HTTP/\d(?:\.\d)?\s+(\d{3})\b", result.stdout[:8192])
@@ -387,31 +599,126 @@ class Journal:
     def __init__(self, path: Path):
         requested = Path(path)
         _refuse(not requested.is_absolute(), "journal path must be absolute")
-        self.path = requested.resolve()
-        repository = Path.cwd().resolve()
-        _refuse(self.path == repository or self.path.is_relative_to(repository), "journal must be outside repository")
         junction = getattr(os.path, "isjunction", None)
         _refuse(any(part.is_symlink() or bool(junction and junction(part))
                     for part in (requested, *requested.parents)), "journal linked path refused")
+        self.path = requested.resolve(strict=False)
+        repository = Path.cwd().resolve()
+        _refuse(self.path == repository or self.path.is_relative_to(repository), "journal must be outside repository")
+        self._check_path()
 
-    def _read(self):
-        if not self.path.exists():
-            return []
-        _refuse(self.path.is_symlink() or not self.path.is_file(), "journal path refused")
+    def _check_path(self):
+        junction = getattr(os.path, "isjunction", None)
+        for path in (self.path, self.path.with_name(self.path.name + ".lock"), *self.path.parents):
+            _refuse(path.is_symlink() or bool(junction and junction(path)), "journal linked path refused")
+        _refuse(self.path.resolve(strict=False) != self.path or not self.path.parent.is_dir(),
+                "journal path changed or parent missing")
+
+    @contextlib.contextmanager
+    def _lock(self):
+        self._check_path()
+        lock_path = self.path.with_name(self.path.name + ".lock")
+        fd = None
         try:
-            raw = self.path.read_bytes()
+            fd = _secure_open(lock_path, os.O_RDWR, creation="open_always", mode=0o600)
+            info = os.fstat(fd)
+            _refuse(not stat.S_ISREG(info.st_mode), "journal lock is not regular")
+            if info.st_size == 0:
+                os.write(fd, b"\0")
+                os.fsync(fd)
+            os.lseek(fd, 0, os.SEEK_SET)
+            if os.name == "nt":
+                import msvcrt
+                deadline = time.monotonic() + 30
+                while True:
+                    try:
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise
+                        time.sleep(0.01)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX)
+        except ReceiptRefused:
+            if fd is not None:
+                os.close(fd)
+            raise
+        except (OSError, ImportError):
+            if fd is not None:
+                os.close(fd)
+            raise ReceiptRefused("journal lock unavailable") from None
+        try:
+            self._check_path()
+            yield
+        finally:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+    def _open_existing(self):
+        try:
+            fd = _secure_open(self.path, os.O_RDONLY)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            raise ReceiptRefused("journal open failed") from None
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            os.close(fd)
+            raise ReceiptRefused("journal is not regular")
+        try:
+            target = self.path.stat(follow_symlinks=False)
+        except OSError:
+            os.close(fd)
+            raise ReceiptRefused("journal path changed") from None
+        if (info.st_dev, info.st_ino) != (target.st_dev, target.st_ino):
+            os.close(fd)
+            raise ReceiptRefused("journal path changed")
+        return fd
+
+    def _read_locked(self):
+        try:
+            fd = self._open_existing()
+        except OSError:
+            raise ReceiptRefused("journal open failed") from None
+        if fd is None:
+            return []
+        try:
+            chunks = bytearray()
+            while len(chunks) <= 16 * 1024 * 1024:
+                data = os.read(fd, min(65536, 16 * 1024 * 1024 + 1 - len(chunks)))
+                if not data:
+                    break
+                chunks.extend(data)
+            raw = bytes(chunks)
             _refuse(len(raw) > 16 * 1024 * 1024, "journal too large")
             if raw and not raw.endswith(b"\n"):
                 raise ValueError
             rows = [json.loads(line) for line in raw.splitlines()]
         except (OSError, ValueError, RecursionError):
             raise ReceiptRefused("journal unreadable or corrupt") from None
-        _refuse(any(not isinstance(x, dict) or not isinstance(x.get("event"), str) for x in rows), "journal row malformed")
+        finally:
+            os.close(fd)
+        _refuse(any(not isinstance(x, dict) or not isinstance(x.get("event"), str) for x in rows),
+                "journal row malformed")
         return rows
 
     def unresolved(self):
+        with self._lock():
+            return self._unresolved_locked()
+
+    def _unresolved_locked(self):
         opened = set()
-        for row in self._read():
+        for row in self._read_locked():
             generation = row.get("generation")
             _refuse(not isinstance(generation, str), "journal generation missing")
             if row["event"] == "opened":
@@ -427,13 +734,71 @@ class Journal:
         try:
             data = json.dumps(event, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("ascii") + b"\n"
             _refuse(len(data) > 8192, "journal event too large")
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            _refuse(self.path.is_symlink(), "journal path refused")
-            with self.path.open("ab", buffering=0) as handle:
-                handle.write(data)
-                os.fsync(handle.fileno())
+            with self._lock():
+                if not self.path.exists():
+                    self._create_durable(data)
+                    return
+                fd = _secure_open(self.path, os.O_RDWR, append=True)
+                info = os.fstat(fd)
+                try:
+                    _refuse(not stat.S_ISREG(info.st_mode), "journal is not regular")
+                    target = self.path.stat(follow_symlinks=False)
+                    _refuse((info.st_dev, info.st_ino) != (target.st_dev, target.st_ino),
+                            "journal path changed")
+                except BaseException:
+                    os.close(fd)
+                    raise
+                start = os.lseek(fd, 0, os.SEEK_END)
+                try:
+                    view = memoryview(data)
+                    while view:
+                        written = os.write(fd, view)
+                        _refuse(written <= 0, "journal short write")
+                        view = view[written:]
+                    os.fsync(fd)
+                except BaseException:
+                    os.ftruncate(fd, start)
+                    os.fsync(fd)
+                    raise
+                finally:
+                    os.close(fd)
         except (OSError, TypeError, ValueError):
             raise ReceiptRefused("journal append failed") from None
+
+    def _create_durable(self, data):
+        fd, temporary = tempfile.mkstemp(prefix=".b1-journal-", dir=self.path.parent)
+        try:
+            view = memoryview(data)
+            while view:
+                written = os.write(fd, view)
+                _refuse(written <= 0, "journal short write")
+                view = view[written:]
+            os.fsync(fd)
+            os.close(fd)
+            fd = -1
+            if os.name == "nt":
+                from ctypes import wintypes
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                move = kernel32.MoveFileExW
+                move.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+                move.restype = wintypes.BOOL
+                _refuse(not move(temporary, str(self.path), 0x8), "journal durable create failed")
+                temporary = ""
+            else:
+                os.link(temporary, self.path, follow_symlinks=False)
+                dir_fd = os.open(self.path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+        finally:
+            if fd >= 0:
+                os.close(fd)
+            if temporary:
+                try:
+                    os.unlink(temporary)
+                except FileNotFoundError:
+                    pass
 
 
 class Clock:
