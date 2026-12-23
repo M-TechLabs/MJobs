@@ -1,6 +1,7 @@
-"""Opt-in activity notification delivery, sanitized status and explicitly safe retries.
+"""Opt-in activity notification delivery, sanitized status, safe retries and read-only validation.
 
 Use: python -m cli.notifications --config <private-file> run [--once]
+     python -m cli.notifications --config <private-file> validate
 """
 from __future__ import annotations
 
@@ -16,7 +17,9 @@ import time
 from services.notifications.configuration import load_config
 from services.notifications.contract import NotificationError
 from services.notifications.journal import DeliveryJournal
-from services.notifications.providers import capability_descriptors, create_provider
+from services.notifications.providers import (
+    capability_descriptors, create_provider, validate_provider,
+)
 from services.notifications.runner import run_once
 
 
@@ -36,6 +39,7 @@ def main(argv=None):
     retry.add_argument("event_key")
     commands.add_parser("health", help="Check notification-worker heartbeat without network calls")
     commands.add_parser("capabilities", help="Report implemented provider surfaces and limitations")
+    commands.add_parser("validate", help="Run one bounded read-only webhook validation probe")
     args = parser.parse_args(argv)
     if args.command == "capabilities":
         _print({"providers": capability_descriptors()})
@@ -45,6 +49,13 @@ def main(argv=None):
         if not config.enabled:
             _print({"enabled": False, "result": "DISABLED"})
             return 0
+        if args.command == "validate":
+            result = validate_provider(config)
+            _print({
+                "provider": config.provider, "result": result.status,
+                "code": result.code, "retry_after": result.retry_after,
+            })
+            return 0 if result.status == "VALIDATED" else 1
         if args.command != "run" and not Path(config.state_path).is_file():
             if args.command == "retry":
                 raise NotificationError("NOTIFICATION_EVENT_NOT_FOUND")

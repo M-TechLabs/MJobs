@@ -322,6 +322,25 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self._assert_no_application_or_operation_side_effect()
         self.assertEqual(self._read_state(), read_state)
 
+    def test_local_day_window_uses_timezone_and_dst_end_when_request_is_after_the_day(self):
+        # Clock is past the local day end, so cutoff_end must be the full local midnight.
+        self.client.close()
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: datetime(2026, 3, 9, 12, tzinfo=timezone.utc),
+        ))
+        self.client = TestClient(app)
+        response = self.client.get("/profiles/profile-a/daily-review-inbox", params={
+            "day": "2026-03-08", "timezone": ZONE, "limit": 25,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["day"], "2026-03-08")
+        self.assertEqual(payload["timezone"], ZONE)
+        self.assertEqual(payload["cutoff_start"], "2026-03-08T06:00:00+00:00")
+        self.assertEqual(payload["cutoff_end"], "2026-03-09T05:00:00+00:00")
+        self.assertEqual(payload["items"], [])
+
     def test_selection_uses_current_match_audit_and_exact_later_material_revision(self):
         profile_a = self.store.profile("profile-a")
         profile_b = self.store.profile("profile-b")

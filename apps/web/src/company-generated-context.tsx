@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { Button, ErrorState, StatusChip } from './ui/components';
+
+type EmployerStatementProvenance = {
+  statement_kind: 'ORGANIZATION_DESCRIPTION';
+  statement: string;
+  organization_name: string;
+  attribution: 'EMPLOYER_STRUCTURED_PAGE_STATEMENT';
+  canonical_url: string;
+  response_sha256: string;
+  statement_sha256: string;
+};
 
 type GeneratedSnapshot = {
   schema_version: number;
@@ -11,6 +22,7 @@ type GeneratedSnapshot = {
   fetched_at: string;
   text_length: number;
   text_excerpt: string;
+  employer_statement?: EmployerStatementProvenance;
 };
 
 export type GeneratedCompanyContextRevision = {
@@ -30,6 +42,9 @@ export type GeneratedCompanyContextRevision = {
   verified_domain: string;
   source_identity_method: string;
   identity_status: 'VERIFIED' | 'UNVERIFIED';
+  identity_status_recorded?: 'VERIFIED' | 'UNVERIFIED';
+  content_integrity?: 'VALID' | 'MISMATCH';
+  source_snapshot_integrity?: 'VALID' | 'MISMATCH';
   source_snapshot: GeneratedSnapshot;
   source_snapshot_sha256: string;
   approved_fact_ids: string[];
@@ -38,6 +53,7 @@ export type GeneratedCompanyContextRevision = {
   reviewed_at: string | null;
   created_at: string;
   profile_current?: boolean;
+  replayed?: boolean;
 };
 
 type GeneratedContextSource = {
@@ -69,6 +85,32 @@ function safeSourceUrl(value: string | null): string | null {
   }
 }
 
+function parseEmployerStatement(
+  value: unknown,
+  expectedResponseSha256: string,
+): EmployerStatementProvenance {
+  if (!isRecord(value)
+      || value.statement_kind !== 'ORGANIZATION_DESCRIPTION'
+      || value.attribution !== 'EMPLOYER_STRUCTURED_PAGE_STATEMENT'
+      || typeof value.statement !== 'string' || !value.statement.trim()
+      || typeof value.organization_name !== 'string' || !value.organization_name.trim()
+      || typeof value.canonical_url !== 'string' || !safeSourceUrl(value.canonical_url)
+      || typeof value.response_sha256 !== 'string' || !HEX64.test(value.response_sha256)
+      || value.response_sha256 !== expectedResponseSha256
+      || typeof value.statement_sha256 !== 'string' || !HEX64.test(value.statement_sha256)) {
+    throw new Error('Generated company context source evidence was invalid.');
+  }
+  return {
+    statement_kind: 'ORGANIZATION_DESCRIPTION',
+    statement: value.statement,
+    organization_name: value.organization_name,
+    attribution: 'EMPLOYER_STRUCTURED_PAGE_STATEMENT',
+    canonical_url: value.canonical_url,
+    response_sha256: value.response_sha256,
+    statement_sha256: value.statement_sha256,
+  };
+}
+
 function parseSnapshot(value: unknown): GeneratedSnapshot {
   if (!isRecord(value)
       || value.schema_version !== 1
@@ -82,6 +124,9 @@ function parseSnapshot(value: unknown): GeneratedSnapshot {
       || typeof value.text_excerpt !== 'string') {
     throw new Error('Generated company context source evidence was invalid.');
   }
+  const employerStatement = value.employer_statement !== undefined
+    ? parseEmployerStatement(value.employer_statement, value.response_sha256)
+    : undefined;
   return {
     schema_version: value.schema_version,
     source_url: value.source_url,
@@ -92,6 +137,7 @@ function parseSnapshot(value: unknown): GeneratedSnapshot {
     fetched_at: value.fetched_at,
     text_length: value.text_length,
     text_excerpt: value.text_excerpt,
+    ...(employerStatement ? { employer_statement: employerStatement } : {}),
   };
 }
 
@@ -149,6 +195,12 @@ function parseRevision(
     verified_domain: value.verified_domain,
     source_identity_method: value.source_identity_method,
     identity_status: value.identity_status as 'VERIFIED' | 'UNVERIFIED',
+    ...(typeof value.identity_status_recorded === 'string' && IDENTITY_STATES.has(value.identity_status_recorded)
+      ? { identity_status_recorded: value.identity_status_recorded as 'VERIFIED' | 'UNVERIFIED' } : {}),
+    ...(value.content_integrity === 'VALID' || value.content_integrity === 'MISMATCH'
+      ? { content_integrity: value.content_integrity } : {}),
+    ...(value.source_snapshot_integrity === 'VALID' || value.source_snapshot_integrity === 'MISMATCH'
+      ? { source_snapshot_integrity: value.source_snapshot_integrity } : {}),
     source_snapshot: parseSnapshot(value.source_snapshot),
     source_snapshot_sha256: value.source_snapshot_sha256,
     approved_fact_ids: [...value.approved_fact_ids],
@@ -158,6 +210,8 @@ function parseRevision(
     created_at: value.created_at,
     ...(typeof value.profile_current === 'boolean'
       ? {profile_current: value.profile_current} : {}),
+    ...(typeof value.replayed === 'boolean'
+      ? {replayed: value.replayed} : {}),
   };
 }
 
@@ -222,8 +276,18 @@ const ERROR_MESSAGES: Record<string, string> = {
     'The first-party source fetch failed. Existing approved generated context remains visible and unchanged.',
   COMPANY_CONTEXT_FETCH_INVALID:
     'The first-party source returned invalid evidence. Existing approved generated context remains visible and unchanged.',
+  COMPANY_CONTEXT_STATEMENT_INVALID:
+    'The structured employer statement in the source response was invalid. Existing approved generated context remains visible and unchanged.',
   COMPANY_CONTEXT_SUMMARY_INVALID:
     'The summarizer returned an invalid typed company summary. Existing approved generated context remains visible and unchanged.',
+  COMPANY_CONTEXT_SUMMARY_UNSUPPORTED:
+    'The summarizer returned claims not directly grounded in the captured source evidence. Existing approved generated context remains visible and unchanged.',
+  COMPANY_CONTEXT_SOURCE_STALE:
+    'The source identity changed during refresh. Reload the current revisions before trying again.',
+  COMPANY_CONTEXT_PROFILE_INVALID:
+    'Approved profile facts could not be validated for this refresh. Existing revisions remain unchanged.',
+  COMPANY_CONTEXT_REFRESH_CONFLICT:
+    'The refresh conflicted with another update. Reload the current revisions before trying again.',
   COMPANY_CONTEXT_REVISION_STALE:
     'The generated revision changed. Reload the current profile and revisions before trying again.',
   COMPANY_CONTEXT_PROFILE_STALE:
@@ -452,34 +516,79 @@ export function GeneratedCompanyContextPanel({
         This source is disabled. Refresh requests are rejected without fetching, and existing
         generated revisions remain unchanged.
       </p>}
-      <div className="toolbar">
-        <button type="button"
+      <div className="company-generated-toolbar">
+        <Button type="button" variant="secondary" size="small"
           disabled={busy || loading || refreshing || reviewing !== '' || !sourceUrl}
+          loading={refreshing}
           onClick={() => void refreshContext()}>
           {refreshing ? 'Refreshing generated context…' : 'Refresh generated context'}
-        </button>
-        <button type="button"
+        </Button>
+        <Button type="button" variant="secondary" size="small"
           disabled={busy || loading || refreshing || reviewing !== ''}
           onClick={() => void reloadContext()}>
           Reload generated context
-        </button>
+        </Button>
       </div>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <ErrorState
+          title="Generated context update refused"
+          problem={error}
+          recovery="Existing approved revisions remain visible and unchanged. Reload or adjust the source before retrying."
+        />
+      )}
       {revisions.length === 0
         ? <p className="muted">No generated company context revisions for this profile and source.</p>
-        : <ol>{revisions.map(revision => {
+        : <ol className="company-generated-revisions">{revisions.map(revision => {
           const summary = summaryContent(revision.content);
           const label = revision.review_state === 'APPROVED'
             ? 'APPROVED' : revision.review_state === 'REJECTED'
               ? 'REJECTED' : 'PENDING REVIEW';
-          return <li key={revision.id} data-generated-revision={revision.revision}>
-            <p><strong>Generated revision {revision.revision}</strong>
-              {' · '}<span className="tag">{label}</span></p>
+          const chipVariant = revision.review_state === 'APPROVED'
+            ? 'current' : revision.review_state === 'REJECTED'
+              ? 'degraded' : 'stale';
+          const chipIcon = revision.review_state === 'APPROVED'
+            ? 'check' : revision.review_state === 'REJECTED'
+              ? 'warning' : 'clock';
+          const integrityMismatch = revision.content_integrity === 'MISMATCH'
+            || revision.source_snapshot_integrity === 'MISMATCH';
+          const employerStatement = revision.source_snapshot.employer_statement;
+          return <li key={revision.id} data-generated-revision={revision.revision} className="company-generated-revision">
+            <div className="company-generated-revision-head">
+              <strong>Generated revision {revision.revision}</strong>
+              <div className="company-workspace-chips">
+                <StatusChip variant={chipVariant} icon={chipIcon}>{label}</StatusChip>
+                {revision.profile_current === false && (
+                  <StatusChip variant="stale" icon="clock">Profile version not current</StatusChip>
+                )}
+                {revision.identity_status !== 'VERIFIED' && (
+                  <StatusChip variant="degraded" icon="warning">Source identity unverified</StatusChip>
+                )}
+                {integrityMismatch && (
+                  <StatusChip variant="degraded" icon="warning">Integrity mismatch</StatusChip>
+                )}
+                {revision.replayed && (
+                  <StatusChip variant="attribute">Replayed</StatusChip>
+                )}
+              </div>
+            </div>
             {summary ? <div>
               <p><strong>{summary.company_name}</strong> · {summary.industry}</p>
               <p>{summary.summary}</p>
               {summary.key_signals.length > 0 && <p><strong>Key signals:</strong> {summary.key_signals.join('; ')}</p>}
             </div> : <p>{revision.content}</p>}
+            {employerStatement && (
+              <div className="company-employer-statement" aria-label="Employer-attributed statement">
+                <p className="company-employer-statement-heading">
+                  <strong>Employer-attributed statement</strong> (not independently verified)
+                </p>
+                <blockquote>{employerStatement.statement}</blockquote>
+                <p className="company-workspace-meta">
+                  Organization: {employerStatement.organization_name}
+                  {' '}· Attribution: <code>{employerStatement.attribution}</code>
+                  {' '}· Statement SHA256: <code>{employerStatement.statement_sha256}</code>
+                </p>
+              </div>
+            )}
             <p><small>
               {revision.content_origin} · CONTENT {revision.content_status} · SOURCE IDENTITY {revision.identity_status}
               {revision.profile_current === false ? ' · PROFILE VERSION NOT CURRENT' : ''}
@@ -506,8 +615,18 @@ export function GeneratedCompanyContextPanel({
                 {' '}· Status: {revision.source_snapshot.status_code}
                 {' '}· Content type: {revision.source_snapshot.content_type || 'Unknown'}
                 {' '}· Text length: {revision.source_snapshot.text_length}</p>
+              {employerStatement && (
+                <p>
+                  Employer statement canonical URL: {employerStatement.canonical_url}
+                  {' '}· Statement SHA256: <code>{employerStatement.statement_sha256}</code>
+                </p>
+              )}
               <pre>{revision.source_snapshot.text_excerpt}</pre>
             </details>
+            {integrityMismatch && <p role="status">
+              Integrity check mismatch detected (content: {revision.content_integrity || 'UNKNOWN'},
+              {' '}snapshot: {revision.source_snapshot_integrity || 'UNKNOWN'}); this revision cannot be approved.
+            </p>}
             {revision.identity_status !== 'VERIFIED' && <p role="status">
               Source identity is not verified; this generated proposal cannot be approved.
             </p>}
@@ -524,26 +643,28 @@ export function GeneratedCompanyContextPanel({
             {revision.review_state === 'REJECTED' && <p role="status">
               Rejected; retained in history but not approved.
             </p>}
-            {revision.review_state === 'PENDING' && <div>
-              <label>
+            {revision.review_state === 'PENDING' && <div className="company-generated-review">
+              <label className="company-source-checkbox-label">
                 <input type="checkbox" checked={!!acknowledged[revision.id]}
-                  disabled={busy || reviewing !== ''}
+                  disabled={busy || reviewing !== '' || integrityMismatch}
                   onChange={event => setAcknowledged(current => ({
                     ...current, [revision.id]: event.target.checked,
                   }))}/>
-                I reviewed this GENERATED context and its source evidence.
+                <span>I reviewed this GENERATED context and its source evidence.</span>
               </label>
-              <button type="button"
-                disabled={busy || reviewing !== '' || !acknowledged[revision.id]
-                  || revision.identity_status !== 'VERIFIED'}
-                onClick={() => void reviewRevision(revision, true)}>
-                Approve generated context
-              </button>
-              <button type="button"
-                disabled={busy || reviewing !== ''}
-                onClick={() => void reviewRevision(revision, false)}>
-                Reject proposal
-              </button>
+              <div className="company-context-actions">
+                <Button type="button" variant="secondary" size="small"
+                  disabled={busy || reviewing !== '' || !acknowledged[revision.id]
+                    || revision.identity_status !== 'VERIFIED' || integrityMismatch}
+                  onClick={() => void reviewRevision(revision, true)}>
+                  Approve generated context
+                </Button>
+                <Button type="button" variant="secondary" size="small"
+                  disabled={busy || reviewing !== ''}
+                  onClick={() => void reviewRevision(revision, false)}>
+                  Reject proposal
+                </Button>
+              </div>
             </div>}
           </li>;
         })}</ol>}
