@@ -1,4 +1,8 @@
 """Local, bounded question matching for reusable application answers."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
 import unittest
 
 from services.documents import answers
@@ -46,6 +50,22 @@ class AnswerMatchingTests(unittest.TestCase):
         self.assertGreaterEqual(result["score"], 0.75)
         self.assertLess(result["score"], 0.95)
 
+    def test_fuzzy_matching_rejects_distinct_content_substitutions(self):
+        cases = (
+            ("What is your current job title?", "What is your desired job title?"),
+            ("Are you available to work weekends?",
+             "Are you available to work weekdays?"),
+            ("Have you used Python in production?",
+             "Have you used Java in production?"),
+            ("Do you have experience with Python in production?",
+             "Do you have experience with Java in production?"),
+        )
+        matcher = self.matcher()
+        for question, saved_question in cases:
+            with self.subTest(question=question, saved_question=saved_question):
+                self.assertIsNone(matcher(question, saved_question))
+                self.assertIsNone(matcher(saved_question, question))
+
     def test_fuzzy_matching_rejects_opposite_positive_and_not_polarity(self):
         self.assertIsNone(self.matcher()(
             "Have you supported production systems?",
@@ -89,6 +109,83 @@ class AnswerMatchingTests(unittest.TestCase):
         )
 
         self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
+
+    def test_semantic_matching_normalizes_punctuation_before_curated_rewrites(self):
+        cases = (
+            ("Have you completed your bachelor\u2019s degree?",
+             "Have you earned a bachelor's degree?"),
+            ("Have you completed your bachelor\u2019s degree?",
+             "Have you earned a bachelor\u2019s degree?"),
+            ("What tech-stack have you worked with?",
+             "Which technology stack have you used?"),
+            ("What job-title do you currently have?",
+             "What position do you currently have?"),
+            ("Do you have experience, with Python in production?",
+             "Have you used Python in production?"),
+            ("Do you have experience, using Python in production?",
+             "Have you used Python in production?"),
+        )
+        for question, saved_question in cases:
+            with self.subTest(question=question):
+                self.assertEqual(self.matcher()(question, saved_question), {
+                    "method": "CURATED_SEMANTIC", "score": 0.95,
+                })
+
+    def test_python_and_browser_matchers_agree_across_languages(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node unavailable for cross-language matcher parity")
+        root = Path(__file__).resolve().parents[2]
+        matcher_path = root / "apps" / "web" / "src" / "answer-matching.ts"
+        cases = [
+            ["Have you completed your bachelor\u2019s degree?",
+             "Have you earned a bachelor's degree?"],
+            ["Have you completed your bachelor\u2019s degree?",
+             "Have you earned a bachelor\u2019s degree?"],
+            ["What tech-stack have you worked with?",
+             "Which technology stack have you used?"],
+            ["What job-title do you currently have?",
+             "What position do you currently have?"],
+            ["Do you have experience, with Python in production?",
+             "Have you used Python in production?"],
+            ["Do you have experience, using Python in production?",
+             "Have you used Python in production?"],
+            ["Are you available to work on weekends?", "Can you work weekends?"],
+            ["Are you open to relocation?", "Are you willing to relocate?"],
+            ["What CRM systems have you used?",
+             "Which customer relationship management systems have you used?"],
+            ["Which job titles have you held?", "Which positions have you held?"],
+            ["What is your current job title?", "What is your desired job title?"],
+            ["Are you available to work weekends?",
+             "Are you available to work weekdays?"],
+            ["Have you used Python in production?",
+             "Have you used Java in production?"],
+            ["Do you have experience with Python in production?",
+             "Do you have experience with Java in production?"],
+            ["How many years of professional experience have you had?",
+             "How many years of professional experience do you have?"],
+            ["Have you supported clients in Lackawanna County offices?",
+             "Have you supported clients in county offices?"],
+            ["How many years of experience?", "HOW MANY YEARS OF EXPERIENCE!"],
+            ["Are you legally authorized for employment in the United States?",
+             "Are you authorized to work in the US?"],
+        ]
+        script = (
+            "import fs from 'node:fs';\n"
+            f"import {{matchAnswerQuestion}} from {json.dumps(matcher_path.as_uri())};\n"
+            "const cases = JSON.parse(fs.readFileSync(0, 'utf8'));\n"
+            "console.log(JSON.stringify(cases.map(([q, s]) => matchAnswerQuestion(q, s))));\n"
+        )
+        result = subprocess.run(
+            [node, "--no-warnings", "--experimental-strip-types",
+             "--input-type=module", "-e", script],
+            cwd=root, input=json.dumps(cases), capture_output=True,
+            text=True, encoding="utf-8", timeout=30, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        browser_results = json.loads(result.stdout)
+        backend_results = [self.matcher()(question, saved) for question, saved in cases]
+        self.assertEqual(backend_results, browser_results)
 
     def test_cloud_provider_and_platform_wording_is_a_curated_ordinary_match(self):
         result = self.matcher()(

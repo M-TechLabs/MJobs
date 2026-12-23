@@ -37,6 +37,16 @@ _QUESTION_NEGATION = re.compile(
     r"wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|mustn['’]t)\b",
     re.IGNORECASE,
 )
+_FUZZY_FUNCTION_WORDS = frozenset("""
+a an the and or but nor if then than so as of in on at to for from by with without about
+into over under between through during before after above below up down out off again
+further once here there when where why how what which who whom whose this that these those
+it its i me my mine myself we us our ours ourselves you your yours yourself yourselves he him
+his himself she her hers herself they them their theirs themselves am is are was were be been
+being have has had having do does did doing done can could will would shall should may might
+must s t not no never also very too just only any all some each every both either neither many
+much more most few less least such own same other
+""".split())
 
 _EXPORT_LOCKS_GUARD = Lock()
 _EXPORT_LOCKS = {}
@@ -237,10 +247,22 @@ _SEMANTIC_QUESTION_REWRITES = (
 
 
 def _semantic_question_key(value):
-    canonical = value
+    # Normalize punctuation and case before the curated rewrites so browser and
+    # backend matchers agree on hyphenated, comma-separated and curly-apostrophe
+    # variants.
+    canonical = normalize_question(value)
     for pattern, replacement in _SEMANTIC_QUESTION_REWRITES:
         canonical = pattern.sub(replacement, canonical)
     return normalize_question(canonical)
+
+
+def _fuzzy_replaces_content_word(left_tokens, right_tokens):
+    left_only = set(left_tokens) - set(right_tokens)
+    right_only = set(right_tokens) - set(left_tokens)
+    if not left_only or not right_only:
+        return False
+    return not (left_only <= _FUZZY_FUNCTION_WORDS
+                and right_only <= _FUZZY_FUNCTION_WORDS)
 
 
 def _question_is_negated(value):
@@ -305,6 +327,11 @@ def match_answer_question(question, saved_question, minimum_confidence=0.75):
 
     left = normalized.split()
     right = saved_normalized.split()
+    # A single content-word edit can turn "Python" into "Java", "weekends"
+    # into "weekdays", or "current" into "desired" while staying above the
+    # fuzzy threshold. Only function-word substitutions are safe fuzzy edits.
+    if _fuzzy_replaces_content_word(left, right):
+        return None
     if max(len(left), len(right)) > 40 or min(len(left), len(right)) < 5:
         return None
     overlap = len(set(left) & set(right)) / len(set(left) | set(right))

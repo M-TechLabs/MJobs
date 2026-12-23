@@ -26,6 +26,16 @@ const sensitiveQuestion = /\b(race|ethnic\w*|gender|sex|sexual orientation|disab
 // Check ability wording independently so "not unable" still differs from "unable".
 const abilityNegation = /\b(?:unable|incapable|lack(?:s|ed|ing)?)\b/i;
 const questionNegation = /\b(?:no|not|never|without|neither|nor|unavailable|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|couldn['’]t|didn['’]t|doesn['’]t|don['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|mustn['’]t)\b/i;
+const fuzzyFunctionWords=new Set((
+  'a an the and or but nor if then than so as of in on at to for from by with without about '+
+  'into over under between through during before after above below up down out off again '+
+  'further once here there when where why how what which who whom whose this that these those '+
+  'it its i me my mine myself we us our ours ourselves you your yours yourself yourselves he him '+
+  'his himself she her hers herself they them their theirs themselves am is are was were be been '+
+  'being have has had having do does did doing done can could will would shall should may might '+
+  'must s t not no never also very too just only any all some each every both either neither many '+
+  'much more most few less least such own same other'
+).split(' '));
 const privateOrLegalQuestion = /\b(?:national origin|military service|served in the armed forces|social security(?: number)?|ssn|national id|arrest\w*|expected salary|expected compensation|salary requirements?|restrictive covenants?|legal certifications?|(?:at least |over |under )?\d{1,3}\s*(?:years?\s*(?:of age|old|or older)|\+\s*years?)|permi(?:tted|ssion) to work|allow\w* to work|medical\w*|health(?:care)?\s+(?:condition|status|history)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
 
 export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value);
@@ -35,6 +45,7 @@ export const normalizeAnswerQuestion = (value:string) => value.toLowerCase().mat
 
 const semanticQuestionKey = (value:string) => {
   const normalized=normalizeAnswerQuestion(value);
+  // Normalize before curated rewrites to match the backend matcher ordering.
   return normalizeAnswerQuestion(normalized
     // Curate only ordinary weekend-availability paraphrases. Weekday, negated,
     // and sensitive/legal questions stay outside this equivalence.
@@ -93,8 +104,15 @@ export function matchAnswerQuestion(question:string,savedQuestion:string):Answer
 
   const left=normalized.split(' ');
   const right=saved.split(' ');
-  if(Math.max(left.length,right.length)>40||Math.min(left.length,right.length)<5)return null;
   const leftWords=new Set(left),rightWords=new Set(right);
+  const leftOnly=[...leftWords].filter(word=>!rightWords.has(word));
+  const rightOnly=[...rightWords].filter(word=>!leftWords.has(word));
+  // Only function-word substitutions are safe fuzzy edits. Content swaps can
+  // turn Python into Java, weekends into weekdays, or current into desired.
+  if(leftOnly.length&&rightOnly.length&&
+     (!leftOnly.every(word=>fuzzyFunctionWords.has(word))||
+      !rightOnly.every(word=>fuzzyFunctionWords.has(word))))return null;
+  if(Math.max(left.length,right.length)>40||Math.min(left.length,right.length)<5)return null;
   let overlap=0;
   for(const word of leftWords)if(rightWords.has(word))overlap++;
   const union=new Set([...leftWords,...rightWords]).size;

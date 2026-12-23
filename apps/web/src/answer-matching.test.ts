@@ -14,6 +14,22 @@ describe('application answer question matching',()=>{
     )).toEqual({method:'FUZZY',score:0.778});
   });
 
+  it('does not fuzzy-match content substitutions for role intent, days, or skills',()=>{
+    const cases: [string,string][] = [
+      ['What is your current job title?','What is your desired job title?'],
+      ['Are you available to work weekends?','Are you available to work weekdays?'],
+      ['Have you used Python in production?','Have you used Java in production?'],
+      [
+        'Do you have experience with Python in production?',
+        'Do you have experience with Java in production?',
+      ],
+    ];
+    for (const [question,saved] of cases) {
+      expect(matchAnswerQuestion(question,saved)).toBeNull();
+      expect(matchAnswerQuestion(saved,question)).toBeNull();
+    }
+  });
+
   it('does not fuzzy-match skill experience against its opposite lack polarity',()=>{
     const positive='Do you have experience administering Linux servers in production?';
     const negative='Do you lack experience administering Linux servers in production?';
@@ -95,6 +111,39 @@ describe('application answer question matching',()=>{
       'What coding languages have you worked with?',
       'Which programming languages have you used?',
     )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+  });
+
+  it('normalizes punctuation before curated semantic rewrites like the backend',()=>{
+    const cases: [string,string][] = [
+      [
+        'Have you completed your bachelor\u2019s degree?',
+        "Have you earned a bachelor's degree?",
+      ],
+      [
+        'Have you completed your bachelor\u2019s degree?',
+        'Have you earned a bachelor\u2019s degree?',
+      ],
+      [
+        'What tech-stack have you worked with?',
+        'Which technology stack have you used?',
+      ],
+      [
+        'What job-title do you currently have?',
+        'What position do you currently have?',
+      ],
+      [
+        'Do you have experience, with Python in production?',
+        'Have you used Python in production?',
+      ],
+      [
+        'Do you have experience, using Python in production?',
+        'Have you used Python in production?',
+      ],
+    ];
+    for (const [question,saved] of cases) {
+      expect(matchAnswerQuestion(question,saved))
+        .toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    }
   });
 
   it('labels a safe cloud provider/platform paraphrase as curated semantic',()=>{
