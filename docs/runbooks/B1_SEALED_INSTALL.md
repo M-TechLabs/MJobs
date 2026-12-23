@@ -16,7 +16,24 @@ installer SHA-256 and source commit from the coordinator's reviewed exact-head
 handoff through a trusted channel. Copy the script into the existing
 Administrator/SYSTEM-only parent, compare the copied file's hash, and execute
 only that protected copy. These commands are examples; replace the two quoted
-pins with the coordinator's exact reviewed values:
+pins with the coordinator's exact reviewed values.
+
+### Step 1: create the source checkout (before the installer)
+
+The installer's `-RepositoryRoot` must be a detached checkout at exactly the
+pinned `$SourceCommit` (`d34161e3568a735869447803f5cf42393620b146`). Create it
+first, then verify it, then run the installer snippet below:
+
+```powershell
+New-Item -ItemType Directory -Force -Path 'H:\DEV\MJobs-install-src' | Out-Null
+git -C 'H:\DEV\MJobs-worktrees\b1-activation-gates' worktree add --detach 'H:\DEV\MJobs-install-src\d34161e35' d34161e3568a735869447803f5cf42393620b146
+git -C 'H:\DEV\MJobs-install-src\d34161e35' rev-parse HEAD   # must print d34161e3568a735869447803f5cf42393620b146
+```
+
+An existing empty directory is accepted by `git worktree add`. Do not reuse a
+directory that already holds another checkout.
+
+### Step 2: installer invocation
 
 ```powershell
 $org = 'C:\Program Files\M-TechLabs'
@@ -45,20 +62,10 @@ $expectedRuntimeManifestSha256 = '<independently verified bundle-manifest SHA-25
 
 ### Two checkouts: script and source
 
-The installer hard-requires that `-RepositoryRoot` is checked out at exactly the
-pinned `$SourceCommit` (`d34161e3568a735869447803f5cf42393620b146`, the canonical
-JIT image source). The script itself may come from a different checkout, so the
-script checkout and the source checkout are separate paths:
-
-1. Script checkout: any checkout whose `tools/local_runner/install_b1_sealed.ps1`
-   is the reviewed copy. Its hash is checked after copying to the protected path.
-2. Source checkout: a detached worktree at exactly the pinned commit, created
-   from the repository and used only as `-RepositoryRoot`:
-
-   ```powershell
-   git -C 'H:\DEV\MJobs-worktrees\b1-activation-gates' worktree add --detach 'H:\DEV\MJobs-install-src\d34161e35' d34161e3568a735869447803f5cf42393620b146
-   git -C 'H:\DEV\MJobs-install-src\d34161e35' rev-parse HEAD   # must print d34161e3568a735869447803f5cf42393620b146
-   ```
+The script and the source are separate paths. The script checkout is any
+checkout whose `tools/local_runner/install_b1_sealed.ps1` is the reviewed copy;
+its hash is checked after copying to the protected path. The source checkout is
+the detached worktree from Step 1, used only as `-RepositoryRoot`.
 
 The pin commit that carries the reviewed script is a descendant of the source
 commit and is not itself installable: the installer refuses any HEAD other than

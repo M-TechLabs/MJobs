@@ -228,9 +228,14 @@ authorization and fresh exact-head review:
 ## Build and qualify locally
 
 ```powershell
+# Run from the source checkout at d34161e3568a735869447803f5cf42393620b146.
+# The image tag and proxy are passed explicitly; DEFAULT_TAG is not used.
+# --evidence-dir keeps receipts outside the repository.
 python infra\local-runner\jit-runner\qualify.py --build `
-  --proxy-image 'mjobs-main-integration-proxy@sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3' `
-  --proxy-subnet 10.254.90.0/28
+  --image mjobs-jit-runner:offline-d34161e35-20261223 `
+  --proxy-image sha256:b71e2460b4e3ac385822fe75345006898e74d8951d643b9a9783ebd1ba3b9d25 `
+  --proxy-subnet 10.254.90.0/28 `
+  --evidence-dir 'H:\DEV\MJobs-campaign\receipts\b1-runner-image-d34161e35-<UTC-stamp>'
 python -m pytest -q tests/unit/test_jit_runner_image.py
 ```
 
