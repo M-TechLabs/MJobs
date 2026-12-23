@@ -122,6 +122,22 @@ class SourcePriorityRecomputeTests(unittest.TestCase):
         self.assertEqual(self.priority(pinned), 'USER_PINNED')
         self.assertNotEqual(self.priority(watched), 'HIGH')
 
+    def test_high_profile_priority_survives_watch_and_unpin_without_demotion(self):
+        src = self.source('watch-high')
+        for index in range(5):
+            self.job(src, f'watch-high{index}', score=95)
+        self.run_priority()
+        self.assertEqual(self.priority(src), 'HIGH')
+        sources.set_company_source_watch(self.store, src['id'], watched=True)
+        self.assertEqual(self.priority(src), 'HIGH')
+        self.assertEqual(self.run_priority(), [])
+        self.assertEqual(self.priority(src), 'HIGH')
+        sources.set_company_source_pin(self.store, src['id'], pinned=True)
+        self.assertEqual(self.priority(src), 'USER_PINNED')
+        sources.set_company_source_pin(self.store, src['id'], pinned=False)
+        self.run_priority()
+        self.assertEqual(self.priority(src), 'HIGH')
+
     def test_missing_foreign_profile_and_old_version_evidence_stays_conservative(self):
         src = self.source()
         self.job(src, 'old', score=100)  # score belongs to this profile, will be removed below

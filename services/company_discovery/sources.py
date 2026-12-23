@@ -1077,7 +1077,7 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
                 row, collector_sources.get(row['collector_source_id'])).as_dict(),
             "priority": (
                 profile_priorities.get(row["id"], "NORMAL")
-                if profile_id is not None and row["origin"] == "AUTO_DISCOVERED"
+                if profile_id is not None and row["discovered_automatically"]
                 and row["priority"] != "USER_PINNED" else row["priority"]
             ), "enabled": row["enabled"], "origin": row["origin"],
             "discovered_automatically": row["discovered_automatically"],
