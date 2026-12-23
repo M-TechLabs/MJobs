@@ -173,10 +173,14 @@ measure live Docker allocation plus incumbent containers.
   `docs/evidence/2026-12-21-mjobs-main-integration-proxy-image/`), local
   digest **`sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3`**
   (`mjobs-main-integration-proxy@sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3`).
-  The proxy is a shared workload-pair proxy (not per-job) in its qualified
-  contract; B1 must keep per-job isolation/network lifecycle and attribution
-  adapters until the coordinator approves any per-job variant. Do not reuse
-  the historical pilot proxy `be569d48...` or old-CIDR proxy candidates.
+  **Label: this is the separate main-integration workload-pair proxy, not the B1
+  pilot proxy.** It refused artifact-storage hosts with `dns_too_many_answers`.
+  B1 uses `sha256:b71e2460b4e3ac385822fe75345006898e74d8951d643b9a9783ebd1ba3b9d25`
+  (`pilot_gates.PROXY_IMAGE`, runner alias `b1-pilot-proxy`), which fixed the DNS
+  answer cap. The main-integration proxy is a shared workload-pair proxy (not per-job)
+  in its qualified contract; B1 must keep per-job isolation/network lifecycle and
+  attribution adapters until the coordinator approves any per-job variant. Do not
+  reuse the historical pilot proxy `be569d48...` or old-CIDR proxy candidates.
 - Proxy runtime: attach it to the internal runner network with alias
   `mjobs-main-integration-egress-proxy`, then connect it to a non-internal
   egress bridge `10.254.90.16/28`; no published port. Use its qualified
