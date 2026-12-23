@@ -310,6 +310,15 @@ def test_unset_or_unknown_variable_stays_hosted(variable):
             assert _runner_labels(job['runs-on'], event=event, variable=variable) == {'ubuntu-24.04'}, (name, job_id)
 
 
+@pytest.mark.parametrize('event', ['pull_request', 'merge_group', 'schedule', 'workflow_dispatch'])
+def test_integration_shards_stay_hosted_when_local_is_configured(event):
+    jobs = dict(_workflows())['integration.yml']['jobs']
+    assert jobs['shard']['name'] == 'Integration / shard ${{ matrix.shard }}'
+    assert _runner_labels(jobs['shard']['runs-on'], event=event, variable='mtl-local') == {'ubuntu-24.04'}
+    for job_id in ('changes', 'required'):
+        assert _runner_labels(jobs[job_id]['runs-on'], event=event, variable='mtl-local') == LOCAL_LABELS
+
+
 def test_required_fast_gate_stays_hosted():
     job = dict(_workflows())['ci.yml']['jobs']['required']
     assert job['name'] == 'CI / required'
