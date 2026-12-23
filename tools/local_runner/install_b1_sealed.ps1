@@ -6,7 +6,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$SourceCommit = 'ef1b9e2347c96a289dfb024fe8c692652f415411'
+$SourceCommit = 'd34161e3568a735869447803f5cf42393620b146'
 $Git = 'C:\Program Files\Git\cmd\git.exe'
 $Docker = 'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
 $Gh = 'C:\Program Files\GitHub CLI\gh.exe'

@@ -40,8 +40,29 @@ Copy-Item -LiteralPath $source -Destination $protectedCopy
 if ((Get-FileHash -LiteralPath $protectedCopy -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedScriptSha256) { throw 'Installer hash mismatch' }
 $runtimeBundle = 'D:\OwnerVerified\PythonRuntimeBundle'
 $expectedRuntimeManifestSha256 = '<independently verified bundle-manifest SHA-256>'
-& $protectedCopy -RepositoryRoot 'H:\DEV\MJobs-worktrees\b1-activation-gates' -RuntimeBundle $runtimeBundle -ExpectedRuntimeManifestSha256 $expectedRuntimeManifestSha256
+& $protectedCopy -RepositoryRoot 'H:\DEV\MJobs-install-src\d34161e35' -RuntimeBundle $runtimeBundle -ExpectedRuntimeManifestSha256 $expectedRuntimeManifestSha256
 ```
+
+### Two checkouts: script and source
+
+The installer hard-requires that `-RepositoryRoot` is checked out at exactly the
+pinned `$SourceCommit` (`d34161e3568a735869447803f5cf42393620b146`, the canonical
+JIT image source). The script itself may come from a different checkout, so the
+script checkout and the source checkout are separate paths:
+
+1. Script checkout: any checkout whose `tools/local_runner/install_b1_sealed.ps1`
+   is the reviewed copy. Its hash is checked after copying to the protected path.
+2. Source checkout: a detached worktree at exactly the pinned commit, created
+   from the repository and used only as `-RepositoryRoot`:
+
+   ```powershell
+   git -C 'H:\DEV\MJobs-worktrees\b1-activation-gates' worktree add --detach 'H:\DEV\MJobs-install-src\d34161e35' d34161e3568a735869447803f5cf42393620b146
+   git -C 'H:\DEV\MJobs-install-src\d34161e35' rev-parse HEAD   # must print d34161e3568a735869447803f5cf42393620b146
+   ```
+
+The pin commit that carries the reviewed script is a descendant of the source
+commit and is not itself installable: the installer refuses any HEAD other than
+the pinned commit. Do not point `-RepositoryRoot` at the script checkout.
 
 Before running it, the owner must obtain a runtime bundle whose manifest digest
 is independently pinned from the runtime/package source. The manifest lists
