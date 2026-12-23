@@ -42,6 +42,25 @@ class SourcePriorityEvaluatorTests(unittest.TestCase):
         self.assertEqual(run(offers=1, positive_outcomes=1, last_seen="2026-10-01T00:00:00+00:00")["priority"], "LOW")
         self.assertEqual(run(relevant_jobs=5, average_match=100, new_jobs_30d=5)["priority"], "HIGH")
 
+    def test_each_of_the_seven_signals_alone_changes_the_class(self):
+        aged = "2026-11-01T00:00:00+00:00"  # 47 days old: 5 recency points
+        low = {"average_match": 90, "last_seen": aged}  # 25 points, 5 short of NORMAL
+        for signal, change, expected in (
+            ("relevant_jobs", {"relevant_jobs": 1}, "NORMAL"),
+            ("new_job_frequency", {"new_jobs_30d": 2}, "NORMAL"),
+            ("application_success", {"positive_outcomes": 1}, "NORMAL"),
+            ("interview_outcomes", {"interviews": 1}, "NORMAL"),
+            ("user_preference", {"preference": "PREFERRED"}, "HIGH"),
+            ("recency", {"last_seen": SEEN}, "NORMAL"),
+        ):
+            with self.subTest(signal):
+                self.assertEqual(run(**low)["priority"], "LOW")
+                self.assertEqual(run(**{**low, **change})["priority"], expected)
+        with self.subTest("average_match"):
+            unmatched = {"last_seen": SEEN, "relevant_jobs": 2}  # 25 points without a match score
+            self.assertEqual(run(**unmatched)["priority"], "LOW")
+            self.assertEqual(run(**unmatched, average_match=60)["priority"], "NORMAL")
+
     def test_rejections_without_interview_lower_score_but_interviews_cancel_penalty(self):
         self.assertLess(run(rejections=2)["score"], run()["score"] + 1)
         self.assertEqual(run(rejections=2, interviews=1)["evidence"]["penalty"], 0)
