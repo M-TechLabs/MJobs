@@ -7,10 +7,10 @@
   "scope": "Locally verified SmartRecruiters application-adapter contract slice: exact capability declaration, deterministic synthetic DOM fixtures and projections, route/origin/challenge/review-policy hardening, bounded live read-only public-page reachability check, and recorded limitations. Formal acceptance state and issue closure remain with the integration owner.",
   "tested": {
     "base_revision": "64aa8f6f30a697969a78efa10113a1502f9c16d5",
-    "tested_revision": "be6070cc2e11fa2765d934500039728736cb8936",
+    "tested_revision": "ec14909e78b058978f95e728a57402f05615ee23",
     "source_sha256": {
-      "services/applications/adapters/smartrecruiters.py": "334292B2EF2C712D16FA3DFB34C87F2FABE6AB070D8B4421B0DB607D8C584E36",
-      "tests/unit/test_smartrecruiters_application_adapter.py": "2DE2D35FA3583610C9EFEF103AE5F0325AE34E34BD2755DEDB61040462F95B9E",
+      "services/applications/adapters/smartrecruiters.py": "4CFCEF8DA5A394B040D65454764955CA043530D35B2CEC121570D68BD732CD6C",
+      "tests/unit/test_smartrecruiters_application_adapter.py": "DD3AFD389AFE09CE7944190812EB2D15C8794F305D20CA54275C0C67614FC2D4",
       "tests/fixtures/smartrecruiters_adapter/expected_reports.json": "2EF070134025A8E708345C04EE4AFE28321C9BAA3B5D135BEC84C6E753FB9E65",
       "tests/fixtures/smartrecruiters_adapter/ambiguous_identity.html": "99D995C7418413250FAE63B0EB45EAC53B44CAE14504FA537D2DBD7093D51E07",
       "tests/fixtures/smartrecruiters_adapter/challenge.html": "DFF56D69DFD6CB4516E2C1F3E19DB37DC20F62A2CB875C181B67D4CD25F6D00F",
@@ -27,15 +27,15 @@
   "validation": {
     "focused_unit": {
       "command": "python -m pytest -q tests/unit/test_smartrecruiters_application_adapter.py -p no:cacheprovider",
-      "passed": 16,
+      "passed": 17,
       "subtests_passed": 74,
       "failed": 0,
       "skipped": 0
     },
     "focused_regression": {
       "command": "python -m pytest -q tests/unit/test_smartrecruiters_application_adapter.py tests/unit/test_adapter_operation_control.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_inspection_failure_225.py tests/unit/test_application_form_review_providers.py tests/unit/test_fleet_t07_a_provider_contracts.py tests/unit/test_fleet_t07_a_identity.py tests/unit/test_fleet_t05_registry.py tests/unit/test_fleet_t05_dispatch_identity.py tests/unit/test_fleet_t05_raw_route_identity.py tests/unit/test_extension_point_contracts.py tests/integration/test_adapter_contract_gap_225.py tests/integration/test_smartrecruiters_durable_review_225.py -p no:cacheprovider",
-      "passed": 468,
-      "subtests_passed": 161,
+      "passed": 470,
+      "subtests_passed": 164,
       "failed": 0,
       "skipped": 0
     },
@@ -48,6 +48,11 @@
       "Compose/E2E suite",
       "hosted CI (no push or PR per task instruction)"
     ]
+  },
+  "review_remediation": {
+    "prior_reviewed_head": "d46fb9fc395871219a429fe80415eb8690b80491",
+    "finding": "requires_human_review accepted a known name token before a non-empty unknown custom aria_label, so name=email with aria_label 'Why do you want to work here?' returned False.",
+    "resolution": "A non-empty aria_label is now authoritative for known-contact classification and fails closed when unrecognized or non-ASCII; non-ASCII name/id/placeholder metadata also fails closed. Direct predicate and DOM-analysis regression tests cover the mismatch."
   },
   "live_read_only_validation": {
     "status": "COMPLETED",
@@ -76,5 +81,5 @@
     "The bounded live check covered only public landing-page reachability without browser rendering; live provider job-route and challenge behavior remain unproven.",
     "Focused local tests only; heavy suites, hosted CI, independent review, and integration-owner publication remain pending."
   ],
-  "recorded_at_utc": "2026-12-23T17:32:11Z"
+  "recorded_at_utc": "2026-12-23T23:36:00Z"
 }
