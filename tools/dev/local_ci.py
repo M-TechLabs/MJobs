@@ -2009,7 +2009,9 @@ def _execute_steps(ctx: _DirectContext, job: dict, report: RunReport) -> int:
 def _step_needs_credentials(step: dict, context: dict, state: _ExprState) -> bool:
     raw = [step.get("run", ""), step.get("env") or {}, step.get("with") or {}]
     text = json.dumps(_json_safe(raw), default=str)
-    return "github.token" in text or "secrets." in text
+    # Match GitHub expressions only: Python's stdlib `secrets.token_hex(6)` in
+    # connected-acceptance.yml is not a GitHub secret reference.
+    return bool(re.search(r"\$\{\{[^}]*\b(?:github\.token|secrets\.)", text))
 
 
 def run_direct_engine(stage: Path, spec: JobSpec, options: argparse.Namespace,

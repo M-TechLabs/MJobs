@@ -156,6 +156,15 @@ class LocalCiSafetyTests(unittest.TestCase):
         self.assertTrue(local_ci._step_needs_credentials(step, {}, local_ci._ExprState()))
         self.assertFalse(local_ci._step_needs_credentials({"name": "plain", "run": "echo hi"},
                                                           {}, local_ci._ExprState()))
+        compose_step = {
+            "name": "Assign project",
+            "run": "python -c 'import secrets; print(secrets.token_hex(6))'",
+        }
+        self.assertFalse(local_ci._step_needs_credentials(
+            compose_step, {}, local_ci._ExprState()))
+        secret_step = {"name": "review", "env": {"KEY": "${{ secrets.API_KEY }}"}}
+        self.assertTrue(local_ci._step_needs_credentials(
+            secret_step, {}, local_ci._ExprState()))
 
     def test_cleanup_verifies_token_before_removal(self) -> None:
         calls: list[tuple[str, ...]] = []
