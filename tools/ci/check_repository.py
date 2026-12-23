@@ -25,7 +25,7 @@ LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
 # An edit to any of these workflows needs a fresh review and a replacement of its pin.
 PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
 LOCAL_RUNNER_WORKFLOW_HASHES = {
-    'b1-local-shard-qualification.yml': 'fee502458e6fc22405cf9f1d3de741a1f9962695417bf687f21b8b47401847da',
+    'b1-local-shard-qualification.yml': '7988b6a7d86f1527691e3c3c8e5ca5f8f4ce8424235bcebfe073c18ddd650c02',
     'local-runner-pilot.yml': '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd',
     'local-runner-benchmark.yml': '5fff8b2c7c18edc79af094b501de1f3b2a1ee08ac02a76dfb4d6a3c689bd8ef3',
     'local-runner-main-integration.yml': '72617a2aa1b3c7d4a92388d5cd7ff32592953544b56b0a93f2e3f8ba6cbb682b',

@@ -1,35 +1,38 @@
 # B1 pilot fallback design decision
 
-Status: design memo only, on `MulattoTech/b1-routing-fallback-pilot` at base
-`2e5df0d91710ab34d25ba2440df65493b355119e`. No workflow, permission, token,
-runner registration, repository setting, or live behavior changed.
+Status: disabled-by-default manual workflow candidate on
+`MulattoTech/b1-routing-fallback-pilot`, based on
+`2e5df0d91710ab34d25ba2440df65493b355119e`. Required workflow routing,
+permissions, tokens, runner registration, repository settings and live behavior
+are unchanged.
 
 ## Decision
 
 Use **Design A** for the smallest pilot consistent with the current approval:
 keep every required integration shard on GitHub-hosted runners, and use a
 separately named, manually approved, non-required `workflow_dispatch` run to
-qualify local shards 0 and 2. It is a qualification/evidence run, not failover
-and not a replacement status. If the local pool is offline or busy, the manual
-run may stay queued, but it cannot hold the PR or merge queue; an operator owns
-cancellation and the required hosted run remains authoritative. Do not route
-required jobs to local in this pilot.
+qualify local shards 5 and 4. It is a qualification/evidence run, not failover
+and not a replacement status. The workflow is disabled by default. If the local
+pool is offline or busy, a selected manual run may remain queued; the trusted
+supervisor must own the live release window and cancellation behavior. Those
+paths are NOT_RUN and no fast-fail or automatic fallback is promised. Required
+hosted checks remain authoritative and are not blocked by this separate run.
 
 Design B can meet automatic fallback semantics in principle, but needs a new
 broker/lease architecture and an explicitly approved network and authentication
 boundary. It is not implementable under this task's permission and live-work
 holds, and it has no current hosted-slot benefit: the hosted authoritative job
 must hold a hosted runner while it waits for the local work. Keep B as a design
-option only; do not add a workflow patch now.
+option only; do not add a Design B workflow patch now.
 
 ## Designs compared
 
 | Property | A. Manual local qualification | B. Hosted authoritative job with optional local lease |
 | --- | --- | --- |
 | Required PR and merge-queue jobs | Unchanged, hosted; existing names stay authoritative | One hosted job retains each existing required name and is the only status producer |
-| Local execution | Separate, explicitly dispatched qualification job for shards 0 and 2 | Hosted job sends a lease request; local pool may execute the shard; hosted job runs the tests itself if no acceptable local result arrives by deadline |
-| Pool offline/busy | Qualification is skipped/not dispatched or can remain queued; PR checks continue hosted | A bounded no-lease response or timeout falls through to hosted tests |
-| Local loss after selection | Qualification may fail or queue; cannot block required checks | Expire the lease, reject late results, and run hosted tests inside the same hosted job |
+| Local execution | Separate, explicitly dispatched qualification job for fixed shards 5 and 4 | Hosted job sends a lease request; local pool may execute the shard; hosted job runs the tests itself if no acceptable local result arrives by deadline |
+| Pool offline/busy | Qualification is disabled/not dispatched by default or can remain queued; PR checks continue hosted; queue and cancellation behavior are NOT_RUN | A bounded no-lease response or timeout falls through to hosted tests |
+| Local loss after selection | Qualification may fail or queue; cannot block required checks; supervisor recovery is NOT_RUN | Expire the lease, reject late results, and run hosted tests inside the same hosted job |
 | Result trust | Supplemental measurement only; never a merge signal | Hosted job validates source-bound runner/image receipt and test manifest before it may accept local results; otherwise it runs hosted tests |
 | Cost and hosted capacity | Adds a non-required local run, no required-job savings | Holds a hosted runner while leasing/waiting, so it does not remove the hosted slot; it may reduce test CPU on that slot but not its occupancy |
 | New capability needed | Existing manual dispatch and operator release after all runner gates; no additional workflow token scope is proposed | Broker reachable from hosted runner and local pool; per-run lease authentication, `id-token: write` or another approved short-lived credential, bounded receipt protocol, and a larger job execution timeout if fallback must fit after a local-result deadline |
@@ -42,9 +45,9 @@ option only; do not add a workflow patch now.
    for the pilot.
 2. Once the image, runner guard, admission and lifecycle gates are independently
    qualified and an operator explicitly releases a run, dispatch a separate
-   non-required qualification workflow for only shards 0 and 2. Give these
-   jobs distinct names such as `B1 qualification / shard 0` and
-   `B1 qualification / shard 2`; never reuse `Integration / shard N`.
+   non-required qualification workflow for only shards 5 and 4. Give these
+   jobs distinct names such as `B1 qualification / shard 5` and
+   `B1 qualification / shard 4`; never reuse `Integration / shard N`.
 3. Pin the qualification to the requested PR **merge SHA**, PR head SHA and base
    SHA, shard index/count, exact workflow/source version, dependency/profile
    digests, runner image digest, dispatch `run_id` and `run_attempt`. For a PR,
@@ -164,9 +167,9 @@ require Actions write. Avoid cancellation/dispatch in Design B.
 | Case | Expected behavior |
 | --- | --- |
 | Default variables unset/false; qualification not operator-released | Required jobs hosted; local guard refuses |
-| Same-repo PR with correct exact-head audit GO and all approved gates | Design A may qualify only on explicit dispatch; Design B may request a lease only for approved shard 0/2 |
+| Same-repo PR with correct exact-head audit GO and all approved gates | Design A may qualify only on explicit dispatch; Design B may request a lease only for approved shard 5/4 |
 | Fork PR, missing/deleted head repo, mixed/unrecognized event, `merge_group` | Hosted only; no local lease/request; guard refuses |
-| `postgres_template=true`, any Docker-service/Compose/connected job, web job, or shard outside 0/2 | Hosted only; no local request |
+| `postgres_template=true`, any Docker-service/Compose/connected job, web job, or shard outside 5/4 | Hosted only; no local request |
 | Pool disabled, offline, unreachable, busy, full, stale image/profile/receipt | A: required checks still hosted, qualification not treated as required; B: no lease and host runs tests within bound |
 | Pool changes state after route/offer; no worker claims by offer deadline | A: qualification may queue/fail without blocking required checks; B: reject unclaimed lease and host runs tests |
 | Worker disappears before claim, after claim, or mid-test | B: fixed deadline expires, cleanup/lease expiry, hosted fallback; no pending local-only required job |
@@ -189,134 +192,56 @@ require Actions write. Avoid cancellation/dispatch in Design B.
 
 ## Local validation and state
 
-Design review only; no tests, actionlint, workflow edits, permission changes,
-runner operations, dispatches, publishing or live checks performed. Existing
-required workflows remain unchanged and hosted by default. This memo is uncommitted
-and does not authorize implementation or activation.
+The manual candidate is `.github/workflows/b1-local-shard-qualification.yml`.
+It is `workflow_dispatch` only, defaults `pilot_enabled` to false, and has empty
+workflow permissions. Hosted admission rejects an unsafe repository, ref,
+workflow ref, run identity, or malformed requested SHA/release digest. The
+digest is only an opaque identifier; validation that it names an approved
+release and that source/image/profile/receipt are trusted remains the external
+root runtime's fail-closed responsibility.
 
-## Manual qualification workflow feasibility and blocker
+The non-required local matrix contains only shards 5 and 4, with `max-parallel`
+2 and `MJOBS_CI_POSTGRES_TEMPLATE=0`. Every job requires the six base labels
+`self-hosted`, `linux`, `x64`, `mjobs-local-pr`, `mjobs-local-pool`, and
+`mjobs-b1-pilot`, plus a fixed matrix label (`mjobs-b1-shard-5` or
+`mjobs-b1-shard-4`). No dispatch input controls a runner label, command, ref,
+template, or shard set. The local job invokes the root runtime through the
+absolute `/usr/local/bin/python` path and passes SHA, run ID, attempt, shard and
+public release digest as quoted environment-backed arguments. It has no
+Actions-write or OIDC permission. Required integration routing and names remain
+unchanged and hosted.
 
-The three current manual workflows do not provide the required exact PR-merge
-source and source-bound receipt contract without a workflow change:
+The root hook/runtime remains the sole same-repo/source/release admission,
+nonce-consumption and authenticated-receipt authority. The workflow never
+receives the nonce, credentials or JIT material. Local tests can validate the
+dispatch envelope and reject missing or malformed fields, but cannot prove the
+external release resolver, runner admission or authenticated receipt path; those
+remain `NOT_RUN` until the trusted adapter and release are separately qualified.
+An absent/offline/busy pool may leave the manually selected local job queued.
+Queue timeout, supervisor cancellation, lease cleanup and release-window
+behavior depend on the trusted supervisor and are `NOT_RUN`; this design makes
+no fast-fail, hosted-fallback or unattended-cancellation promise. Since this is
+a separate non-required workflow, it does not block or replace hosted required
+checks.
 
-- `.github/workflows/local-runner-pilot.yml` is a shell smoke test only.
-- `.github/workflows/local-runner-main-integration.yml` pins a protected-main
-  workload (`expected_main_sha == github.sha`) and reads its baked source; it
-  does not check out a requested PR merge commit or emit the runner owner's
-  source-bound receipt.
-- `.github/workflows/local-runner-benchmark.yml` pins historical SHA and
-  expected manifests for shards 1/2, not current-main PR merge SHA shards 0/2
-  and not the runner owner's receipt interface.
+The repository policy pins this workflow by exact path and SHA-256 while keeping
+existing local-runner pins and rejection rules. Focused tests cover disabled
+default, unsafe repository/ref/workflow ref, invalid run identity, missing and
+malformed SHA/digest, fixed shard-to-label mapping, stable non-required names,
+empty permissions, opaque digest pass-through, hosted integration routing, and
+rejection of modified bytes or a copy at another path.
 
-Therefore none is already admitted for the requested qualification. I did not
-add a workflow candidate: the runner owner has not yet documented the command,
-input names, receipt schema/signature, runner label/route identity or exact
-operator-release signal. Guessing these would break the agreed guard/receipt
-boundary and could create an apparently successful but unauthenticated result.
-There is also no workflow-level way to fail fast on an absent self-hosted pool
-before GitHub assigns the job; an explicitly dispatched non-required local job
-can remain queued for the platform queue limit. This cannot block required
-checks while all current required jobs stay hosted, but it must be explained to
-the operator who starts a qualification.
+Local checks on this candidate: `python -m pytest -q
+tests/unit/test_b1_local_shard_qualification.py tests/unit/test_public_ci_tools.py`
+passed (74 tests and 76 subtests); `python -m tools.ci.check_repository` passed;
+`actionlint` passed with only the five runner-specific labels exempted from its
+unknown-label lint; and `git diff --check` passed. Hosted CI, independent review
+of this updated head, runner release/admission, supervisor offline-pool,
+cancellation and live-window behavior, and any GitHub dispatch are `NOT_RUN`.
 
-The candidate contract to unblock is:
-
-1. Publish a new, separate `workflow_dispatch` workflow on the default `main`
-   branch first (GitHub only exposes manual dispatch for a workflow present on
-   the default branch). Future dispatches must select `refs/heads/main`, so the
-   workflow definition itself is the reviewed default-branch version; do not
-   dispatch a PR branch's workflow copy. No existing required workflow is
-   changed.
-2. Inputs are explicit PR number, exact lowercase 40-hex PR head SHA, base SHA,
-   synthetic PR merge SHA, and shard choice limited to `0` or `2`. Do not accept
-   a caller-supplied runner label, template toggle, workflow path, command,
-   repo, arbitrary ref or shard count. `workflow_dispatch`'s `github.sha` is
-   the selected branch tip (main), not the requested PR merge SHA; admission
-   must validate the PR against unauthenticated public PR metadata (fail closed
-   on API/rate-limit/unknown data), fetch the exact merge SHA and verify it
-   before invoking the runner command. Verify repository `M-TechLabs/MJobs`,
-   PR open/non-draft/base main, same-repository non-fork head, current head/base/
-   merge SHAs, exact `audit-go:<head SHA>`, and no template option.
-3. Keep it visibly non-required with distinct status names
-   `B1 qualification / shard 0` and `/ shard 2`; no `Integration / shard N`
-   name, no required aggregate dependency, no output consumed by existing CI.
-   Required integration and CI jobs remain on hosted runners for PR, queue,
-   fork, web, template and all other workloads.
-4. Before the candidate can be encoded, #1907 owner must provide the exact
-   machine-readable runner admission interface: requested source-SHA field,
-   `run_id`, `run_attempt`, shard field, approved-release proof, pool/image and
-   dependency/profile digest pins, local command, receipt schema and signature
-   verification. A workflow boolean or user input is not operator approval.
-   The workflow passes this interface unchanged to the root guard and rejects
-   any missing/extra/ambiguous value; it must not invent local env names or
-   receipt fields.
-5. Only after runner image/guard qualification, fresh non-author GO, operator
-   release and exact live window may a human dispatch this supplemental job.
-   Its failure, queueing or absence is `NOT_RUN`/qualification failure, never a
-   reason to alter the hosted required outcome. Do not auto-retry or convert an
-   ambiguous/missing receipt to PASS.
-
-Before any future dispatch, the candidate and its deterministic tests must
-prove rejection of unsafe workflow/ref, PR fork/repo/base/status, stale/wrong
-head/base/merge SHA, missing or stale exact-head audit GO, invalid/duplicate
-shard, unapproved operator release, stale run attempt, missing pool/runner
-receipt, wrong image/dependency/profile digest and malformed/duplicate receipt.
-For an absent pool, the only safe promise for this non-required design is that
-required hosted checks remain unaffected and the qualification is not counted;
-there is no tested fast-fail or automatic hosted reroute.
-
-**Exact next dependency:** obtain the #1907 owner's published guard command and
-receipt contract plus the operator-release representation. Then implement the
-separate disabled-by-default workflow and local policy tests on this branch,
-review them, and publish through an authorized ordinary PR. The file must land
-on default `main` before it can be manually dispatched. No part of that publish,
-dispatch, registration or activation is authorized in this task.
-
-## Update: local manual workflow candidate and verified interface
-
-The runner owner subsequently supplied the v1 command and receipt contract, and
-confirmed the exact selector labels. The previous feasibility blocker is
-partially resolved; the currently prepared local candidate is
-`.github/workflows/b1-local-shard-qualification.yml`.
-
-- It is `workflow_dispatch` only and has an explicit `pilot_enabled=false`
-  default. The hosted admission job checks repository, `refs/heads/main`, exact
-  workflow ref, positive run ID/attempt and strict SHA/digest formats. It treats
-  the operator digest only as an opaque public identifier.
-- The non-required local matrix is fixed to shards `[5, 4]`, max parallel 2,
-  template disabled (`MJOBS_CI_POSTGRES_TEMPLATE=0`), and the exact six labels
-  `self-hosted`, `linux`, `x64`, `mjobs-local-pr`, `mjobs-local-pool`,
-  `mjobs-b1-pilot`. It passes `requested_sha`, `GITHUB_RUN_ID`,
-  `GITHUB_RUN_ATTEMPT`, shard and operator digest to
-  `/opt/mjobs/b1/runtime.py job` as quoted environment-backed arguments. It
-  has no user command, template, ref, label or shard-count input and no
-  Actions write/OIDC permission. Existing required integration workflow stays
-  hosted and unchanged.
-- The root hook/runtime remains the sole authority for same-repo/source/release
-  admission, nonce consumption and authenticated receipt validation. It is
-  documented to reject until its trusted adapter and release are ready. The
-  workflow does not receive the nonce, credentials or JIT material. A formatted
-  but unapproved digest is not an approval; it must be refused by the root
-  resolver. This external refusal path is not locally executable and remains
-  `NOT_RUN`.
-- GitHub policy permits a local-runner workflow only by exact filename and
-  exact SHA-256 pin. The coordinator approved adding this one workflow path and
-  content pin while preserving all earlier pins. Before edit, the active Orca
-  worker roster was inspected and the active worktrees had no changes to
-  `tools/ci/check_repository.py` or `tests/unit/test_public_ci_tools.py`.
-- Focused deterministic tests cover disabled default, unsafe repository/ref/
-  workflow ref, malformed IDs/SHA/digest, fixed shard/label/name/perms contract,
-  opaque digest pass-through, unchanged hosted required integration routing,
-  and rejection of changed bytes or an identical workflow under another path.
-  An absent local pool cannot be detected from workflow code before GitHub
-  assigns a self-hosted job; the qualification can remain queued, but it is
-  separate and cannot block required hosted checks. Do not represent that as a
-  tested fast fail.
-
-The candidate is committed locally at
-`9cd7ed7cec16e16fe03f194c9c0870b0e4d61c5f`, unpublished and disabled by
-default. It is not live-ready: root adapter/release approval, independent review
-and an explicit live window remain required. GitHub does not permit manual
-dispatch until the workflow file is present on default `main`; it must first
-pass a normal reviewed PR and merge. No dispatch, registration, settings change,
-Docker work or activation occurred.
+This candidate is local and unpublished. It is not live-ready: adapter/release
+qualification, fresh exact-head independent review, operator approval and an
+explicit live window remain required. GitHub manual dispatch requires the
+workflow to exist on default `main`, so future use first requires an authorized
+reviewed PR and merge. No dispatch, runner registration, settings change, Docker
+work, publication or activation is included here.

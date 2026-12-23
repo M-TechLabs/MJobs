@@ -27,6 +27,10 @@ RUNNER_LABELS = [
     'mjobs-local-pool',
     'mjobs-b1-pilot',
 ]
+SHARD_RUNNER_LABELS = {
+    '5': 'mjobs-b1-shard-5',
+    '4': 'mjobs-b1-shard-4',
+}
 
 
 def workflow() -> dict:
@@ -38,7 +42,9 @@ def admission_script() -> str:
     return doc['jobs']['admission']['steps'][0]['run'].split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
 
 
-def run_admission(tmp_path: Path, **overrides: str) -> subprocess.CompletedProcess[str]:
+def run_admission(
+    tmp_path: Path, **overrides: str | None
+) -> subprocess.CompletedProcess[str]:
     values = {
         'PILOT_ENABLED': 'true',
         'REQUESTED_SHA': 'a' * 40,
@@ -53,7 +59,11 @@ def run_admission(tmp_path: Path, **overrides: str) -> subprocess.CompletedProce
     }
     environment = os.environ.copy()
     environment.update(values)
-    environment.update(overrides)
+    for key, value in overrides.items():
+        if value is None:
+            environment.pop(key, None)
+        else:
+            environment[key] = value
     return subprocess.run(
         [sys.executable, '-I', '-'],
         input=admission_script(),
@@ -111,9 +121,16 @@ def test_local_candidate_is_disabled_and_limited_to_fixed_shards():
     assert inputs['pilot_enabled']['default'] == 'false'
     assert set(inputs) == {'pilot_enabled', 'requested_sha', 'operator_release_sha256'}
     assert 'postgres_template' not in inputs
-    assert doc['jobs']['shard']['strategy']['matrix']['shard'] == ['5', '4']
+    matrix = doc['jobs']['shard']['strategy']['matrix']
+    assert matrix['include'] == [
+        {'shard': '5', 'runner_label': SHARD_RUNNER_LABELS['5']},
+        {'shard': '4', 'runner_label': SHARD_RUNNER_LABELS['4']},
+    ]
     assert doc['jobs']['shard']['strategy']['max-parallel'] == '2'
-    assert doc['jobs']['shard']['runs-on'] == RUNNER_LABELS
+    assert doc['jobs']['shard']['runs-on'] == RUNNER_LABELS + [
+        '${{ matrix.runner_label }}'
+    ]
+    assert 'inputs.' not in doc['jobs']['shard']['runs-on'][-1]
     assert doc['jobs']['shard']['name'] == 'B1 qualification / shard ${{ matrix.shard }}'
     assert doc['jobs']['shard']['env']['MJOBS_CI_POSTGRES_TEMPLATE'] == '0'
     assert "needs.admission.outputs.enabled == 'true'" in doc['jobs']['shard']['if']
@@ -141,7 +158,7 @@ def test_admission_outputs_validated_sha_and_opaque_release_digest_unchanged(tmp
         f'operator_release_sha256={"b" * 64}\n'
     )
     shard_step = workflow()['jobs']['shard']['steps'][0]['run']
-    assert 'python -I /opt/mjobs/b1/runtime.py job' in shard_step
+    assert '/usr/local/bin/python -I /opt/mjobs/b1/runtime.py job' in shard_step
     assert '--requested-sha "$B1_REQUESTED_SHA"' in shard_step
     assert '--run-id "$GITHUB_RUN_ID"' in shard_step
     assert '--run-attempt "$GITHUB_RUN_ATTEMPT"' in shard_step
@@ -158,15 +175,25 @@ def test_admission_outputs_validated_sha_and_opaque_release_digest_unchanged(tmp
         ('REF', 'refs/pull/12/merge'),
         ('WORKFLOW_REF', EXPECTED_WORKFLOW_REF.replace('refs/heads/main', 'refs/heads/attacker')),
         ('RUN_ID', '0'),
+        ('RUN_ID', None),
+        ('RUN_ID', '12x'),
+        ('RUN_ATTEMPT', None),
+        ('RUN_ATTEMPT', '0'),
         ('RUN_ATTEMPT', 'not-a-number'),
+        ('PILOT_ENABLED', None),
+        ('REQUESTED_SHA', None),
+        ('REQUESTED_SHA', ''),
         ('REQUESTED_SHA', 'A' * 40),
         ('REQUESTED_SHA', 'a' * 39),
+        ('OPERATOR_RELEASE_SHA256', None),
+        ('OPERATOR_RELEASE_SHA256', ''),
+        ('OPERATOR_RELEASE_SHA256', 'B' * 64),
         ('OPERATOR_RELEASE_SHA256', 'g' * 64),
         ('OPERATOR_RELEASE_SHA256', 'b' * 63),
     ],
 )
 def test_admission_rejects_unsafe_or_malformed_dispatch_values(
-    tmp_path: Path, field: str, value: str
+    tmp_path: Path, field: str, value: str | None
 ):
     result = run_admission(tmp_path, **{field: value})
     assert result.returncode != 0
@@ -185,6 +212,12 @@ def test_release_digest_is_only_passed_to_root_runtime_not_treated_as_approval()
     assert '--operator-release-sha256 "$B1_OPERATOR_RELEASE_SHA256"' in shard['steps'][0]['run']
     # External release resolution and refusal are root-hook behavior, not mocked
     # here; the candidate remains disabled and the runtime currently fails closed.
+
+
+def test_each_allowed_shard_has_its_own_fixed_runner_selector():
+    matrix = workflow()['jobs']['shard']['strategy']['matrix']['include']
+    assert {row['shard']: row['runner_label'] for row in matrix} == SHARD_RUNNER_LABELS
+    assert len({row['runner_label'] for row in matrix}) == 2
 
 
 def test_candidate_has_no_extra_github_write_or_persistent_credential_path():

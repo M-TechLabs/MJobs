@@ -89,13 +89,17 @@ jobs:
     name: B1 qualification / shard ${{ matrix.shard }}
     needs: admission
     if: needs.admission.outputs.enabled == 'true'
-    runs-on: [self-hosted, linux, x64, mjobs-local-pr, mjobs-local-pool, mjobs-b1-pilot]
+    runs-on: [self-hosted, linux, x64, mjobs-local-pr, mjobs-local-pool, mjobs-b1-pilot, "${{ matrix.runner_label }}"]
     timeout-minutes: 35
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        shard: [5, 4]
+        include:
+          - shard: 5
+            runner_label: mjobs-b1-shard-5
+          - shard: 4
+            runner_label: mjobs-b1-shard-4
     env:
       B1_REQUESTED_SHA: ${{ needs.admission.outputs.requested_sha }}
       B1_OPERATOR_RELEASE_SHA256: ${{ needs.admission.outputs.operator_release_sha256 }}
@@ -106,7 +110,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -I /opt/mjobs/b1/runtime.py job \
+          /usr/local/bin/python -I /opt/mjobs/b1/runtime.py job \
             --requested-sha "$B1_REQUESTED_SHA" \
             --run-id "$GITHUB_RUN_ID" \
             --run-attempt "$GITHUB_RUN_ATTEMPT" \
