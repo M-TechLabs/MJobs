@@ -69,6 +69,8 @@ METHOD_PRIORITY = {
         "CANDIDATE_DOMAIN_UNVERIFIED",
     ))
 }
+VERIFIED_NAME_CONFIRMATION_SOURCE = "USER_CONFIRMED_VERIFIED_DOMAIN"
+VERIFIED_NAME_CONFIRMATION_EVIDENCE = ["EXACT_CURRENT_COMPANY_NAME_CONFIRMED"]
 
 
 def normalize_domain(value):
@@ -347,13 +349,30 @@ def _record_verified_company_name(connection, company_id, timestamp, confirmed_c
         m.company_aliases.c.company_id == company_id,
         m.company_aliases.c.normalized_alias == normalized)).scalar_one_or_none()
     if existing is True:
+        source = connection.execute(select(m.company_aliases.c.source).where(
+            m.company_aliases.c.company_id == company_id,
+            m.company_aliases.c.normalized_alias == normalized)).scalar_one_or_none()
+        if source == VERIFIED_NAME_CONFIRMATION_SOURCE:
+            return
+        connection.execute(m.company_aliases.update().where(
+            m.company_aliases.c.company_id == company_id,
+            m.company_aliases.c.normalized_alias == normalized).values(
+                alias_type="VERIFIED_NAME",
+                source=VERIFIED_NAME_CONFIRMATION_SOURCE,
+                evidence=VERIFIED_NAME_CONFIRMATION_EVIDENCE,
+            ))
         return
     if existing is not None:
         connection.execute(m.company_aliases.update().where(
             m.company_aliases.c.company_id == company_id,
-            m.company_aliases.c.normalized_alias == normalized).values(verified=True))
+            m.company_aliases.c.normalized_alias == normalized).values(
+                alias_type="VERIFIED_NAME", verified=True,
+                source=VERIFIED_NAME_CONFIRMATION_SOURCE,
+                evidence=VERIFIED_NAME_CONFIRMATION_EVIDENCE,
+            ))
         return
     connection.execute(m.company_aliases.insert().values(
         id=identity("company-verified-name", company_id, normalized), company_id=company_id, alias=" ".join(str(name).split())[:200],
         normalized_alias=normalized, alias_type="VERIFIED_NAME", confidence=1.0,
-        verified=True, source="VERIFIED_COMPANY_DOMAIN", evidence=[], created_at=timestamp))
+        verified=True, source=VERIFIED_NAME_CONFIRMATION_SOURCE,
+        evidence=VERIFIED_NAME_CONFIRMATION_EVIDENCE, created_at=timestamp))

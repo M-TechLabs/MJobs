@@ -265,7 +265,7 @@ def company_identity_verified(connection, job_id, company_id):
 
 
 def company_name_verified(connection, company_id):
-    """True when the company's current name is one of its verified names or aliases."""
+    """True only when the current name was confirmed through domain verification."""
     from services.normalization.jobs import normalize_company_name
     current = connection.execute(select(m.companies.c.name).where(
         m.companies.c.id == company_id)).scalar_one_or_none()
@@ -274,6 +274,8 @@ def company_name_verified(connection, company_id):
         return False
     verified = set(connection.execute(select(m.company_aliases.c.normalized_alias).where(
         m.company_aliases.c.company_id == company_id,
+        m.company_aliases.c.alias_type == "VERIFIED_NAME",
+        m.company_aliases.c.source == "USER_CONFIRMED_VERIFIED_DOMAIN",
         m.company_aliases.c.verified.is_(True))).scalars())
     return normalized in verified
 

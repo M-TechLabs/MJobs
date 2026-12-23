@@ -19,6 +19,7 @@ from services.company_discovery.company_context_refresh import (
     review_generated_company_context,
 )
 from services.company_discovery.domains import record_company_domain
+from services.company_discovery.aliases import record_company_alias
 from services.company_discovery.sources import upsert_company_job_source
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
 from services.documents.generate import prepare
@@ -235,6 +236,49 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         self.assertEqual(approval.status_code, 422, approval.text)
         self.assertEqual(approval.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
         self.assertEqual((self.store.count("applications"), self.store.count("documents")), before)
+
+    def test_verified_noncurrent_alias_cannot_launder_a_renamed_company(self):
+        company_id = self.job["company_id"]
+        record_company_alias(
+            self.store, company_id, "Later Employer", alias_type="BRAND",
+            verified=True, source="OFFICIAL_CAREER_PAGE", evidence=["synthetic alias evidence"],
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(m.companies.c.id == company_id)
+                               .values(name="Later Employer"))
+        self.job = next(row for row in self.store.jobs("fixture") if row["id"] == self.job["id"])
+
+        preview = self.client.post(self._path(), json={
+            "expected_profile_version": self.profile["version"],
+            "expected_job_fingerprint": cover_letter_preview_fingerprint(self.job),
+            "style": "warm", "length": "concise",
+        })
+        self.assertEqual(preview.status_code, 422, preview.text)
+        self.assertEqual(preview.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
+
+        application_id = prepare(self.store, self.job["id"], "fixture", self.root / "documents")
+        with self.store.engine.connect() as connection:
+            document_kinds = set(connection.execute(select(m.documents.c.kind).where(
+                m.documents.c.application_id == application_id)).scalars())
+            prepared = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == application_id,
+                m.audit.c.action == "DOCUMENTS_PREPARED",
+            ).order_by(m.audit.c.timestamp.desc())).scalars().first()
+        self.assertEqual(document_kinds, {"resume"})
+        self.assertEqual(prepared["omitted_documents"][0]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
+
+        approval = self.client.post(
+            f"/profiles/fixture/applications/{application_id}/cover-letter-reviews",
+            json={
+                "expected_profile_version": self.profile["version"],
+                "expected_job_fingerprint": cover_letter_preview_fingerprint(self.job),
+                "expected_base_document_version": 1,
+                "preview_sha256": "0" * 64, "request_id": "alias-laundered-approval",
+                "style": "warm", "length": "concise",
+            },
+        )
+        self.assertEqual(approval.status_code, 422, approval.text)
+        self.assertEqual(approval.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
 
     def test_stale_profile_or_job_snapshot_is_rejected_with_stable_conflict(self):
         before = self._write_counts()
