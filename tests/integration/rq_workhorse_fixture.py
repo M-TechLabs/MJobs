@@ -287,6 +287,32 @@ def descendants(parent, *, proc=Path("/proc"), retain=None):
     return found
 
 
+def stable_descendants(owned, *, attempts=10, delay=0.02):
+    """Retry a bounded incomplete inventory when a child transitions or exits.
+
+    RQ deliberately changes a workhorse's process group and Chromium detaches
+    its session while the owning tree is being inventoried. A fresh complete
+    snapshot is safe to trust only after those transitions settle; never trust
+    or retain a partially checked snapshot.
+    """
+    transient = (
+        "Process identity changed during descendant inventory",
+        "Descendant ancestry changed during fixture snapshot",
+    )
+    last_error = None
+    for attempt in range(attempts):
+        try:
+            return descendants(owned)
+        except RuntimeError as error:
+            if not (isinstance(error, IncompleteInventory) or str(error) in transient):
+                raise
+            last_error = error
+            if attempt + 1 < attempts:
+                time.sleep(delay)
+    assert last_error is not None
+    raise last_error
+
+
 def process_snapshot(owned):
     """Small original-identity receipt; a reused PID is never a survivor."""
     value = {"pid": owned.pid, "group": owned.group, "session": owned.session,
@@ -458,7 +484,7 @@ class OwnedWorker:
     def registered(self):
         if self.process.poll() is not None:
             raise AssertionError("Owned production worker exited during startup")
-        self.remember(descendants(self.identity))
+        self.remember(stable_descendants(self.identity))
         for worker in Worker.all(connection=self.redis):
             if worker.pid == self.process.pid:
                 if worker.queue_names() != [self.queue]:
@@ -486,7 +512,7 @@ class OwnedWorker:
         executions = job.get_executions()
         if len(executions) != 1 or executions[0].worker_name != worker.name:
             raise AssertionError("Expected one RQ execution bound to the owned worker")
-        children = [child for child in descendants(self.identity)
+        children = [child for child in stable_descendants(self.identity)
                     if child.parent == self.identity.pid]
         if len(children) != 1:
             raise AssertionError("Expected exactly one production RQ workhorse")
@@ -495,10 +521,11 @@ class OwnedWorker:
         if ((horse.parent, horse.group, horse.session)
                 != (self.process.pid, horse.pid, self.process.pid)):
             raise AssertionError("Workhorse ancestry/session is not owned by this fixture")
+        children = stable_descendants(horse)
         self.horse = horse
         # A fixture browser may exist only beneath this verified workhorse.
         # Keep exact starttime-bound PIDs before killing their owning ancestor.
-        self.children = descendants(horse)
+        self.children = children
         self.remember([horse, *self.children])
         return executions[0]
 
@@ -512,7 +539,7 @@ class OwnedWorker:
         root = self.root.resolve(strict=True)
         if profile == root or not profile.is_relative_to(root) or not profile.is_dir():
             raise RuntimeError("Browser profile is outside the owned fixture directory")
-        self.children = descendants(self.horse)
+        self.children = stable_descendants(self.horse)
         self.remember([self.horse, *self.children])
         matches = []
         for child in self.children:
