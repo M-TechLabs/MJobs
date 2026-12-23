@@ -37,7 +37,7 @@ RELEASE = "b1-pilot-release"
 
 _BINDING_KEYS = frozenset({
     "schema_version", "kind", "repository", "decision_id", "owner", "workflow_path",
-    "workflow_blob_sha", "requested_sha", "source_tree", "recipe_sha", "runner_image_id",
+    "workflow_blob_sha", "requested_sha", "source_ref", "source_tree", "recipe_sha", "runner_image_id",
     "proxy_image_id", "proxy_config_digest", "proxy_binary_sha256", "profile_sha256",
     "input_binding_sha256", "input_receipt_sha256", "ownership_receipt_sha256",
 })
@@ -63,6 +63,13 @@ def _final_image(value: object) -> bool:
 
 def _positive(value: object) -> bool:
     return type(value) is int and value > 0
+
+
+def _source_ref(value: object) -> bool:
+    """Same branch grammar as the image's Request."""
+    return (core._match(value, r"refs/heads/[A-Za-z0-9][A-Za-z0-9_./-]{0,160}")
+            and not any(item in value for item in ("..", "//", "@{"))
+            and not value.endswith(("/", ".", ".lock")))
 
 
 def git_blob_sha(content: bytes) -> str:
@@ -101,6 +108,7 @@ def _verify_binding(binding: object, approval: object) -> str:
         or not all(_final(binding[key], 64) for key in
                    ("input_binding_sha256", "input_receipt_sha256", "ownership_receipt_sha256"))
         or not _final_image(binding["runner_image_id"]), "final pilot hashes pending")
+    core._refuse(not _source_ref(binding["source_ref"]), "approved source ref required")
     core._refuse(binding["runner_image_id"] in (TOOLS_IMAGE, RUNNER_TEMPLATE, PROXY_IMAGE),
                  "runner image is not a qualified pilot image")
     core._refuse(binding["proxy_image_id"] != PROXY_IMAGE
@@ -206,7 +214,8 @@ def admit(*, binding: object, binding_approval: object, ownership: object,
         "generation": ownership["generation"], "run_id": run["id"],
         "run_attempt": run["run_attempt"], "workflow_head_sha": run["head_sha"],
         "workflow_blob_sha": binding["workflow_blob_sha"],
-        "requested_sha": binding["requested_sha"], "source_tree": binding["source_tree"],
+        "requested_sha": binding["requested_sha"], "source_ref": binding["source_ref"],
+        "source_tree": binding["source_tree"],
         "runner_image_id": binding["runner_image_id"], "binding_sha256": binding_sha,
         "ownership_receipt_sha256": ownership_sha, "release_sha256": release_sha,
         "runner_group_id": ownership["runner_group_id"],
@@ -311,6 +320,7 @@ def verify_checkout(lease: dict, registration: dict, *, observed: object,
         not isinstance(request, dict) or runtime_report.get("app_sha") != lease["requested_sha"]
         or runtime_report.get("source_tree") != lease["source_tree"]
         or request.get("source_sha") != lease["requested_sha"]
+        or request.get("source_ref") != lease["source_ref"]
         or type(request.get("shard")) is not int or request["shard"] != expected["shard"],
         "runtime report mismatch; quarantine")
     return {"generation": lease["generation"], "slot": expected["slot"],

@@ -6,6 +6,14 @@ refuses to start without a separately approved supervisor configuration that
 pins these source bytes. A completed outcome means the callers' answers agreed;
 it is not live proof.
 
+Order per window: approved records, readbacks, nonce burn; per slot create,
+inspect, register, read back; start each listener with its JIT config on stdin;
+attribute each assigned job; write its admission record into that running
+container and read it back; wait for the job and then the container to stop;
+check the stopped container and artifact; remove by exact ID. No Docker writer
+exists: the credential boundary (job, tests and listener share UID 1001) is not
+yet reviewed, and the configuration must cite that review.
+
 The release expiry (at most 1800 s after issue) is the absolute stop. Work ends
 a teardown margin before it. Cleanup is never skipped, and finishing it after
 the stop quarantines the lease. Shared networks and the proxy are only read.
@@ -14,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,8 +36,12 @@ from tools.local_runner.activation_receipts import ReceiptRefused
 CONFIG = "b1-pilot-supervisor-config"
 _CONFIG_KEYS = frozenset({
     "schema_version", "kind", "adapter_sha256", "binding_sha256",
-    "teardown_margin_seconds", "poll_seconds",
+    "teardown_margin_seconds", "poll_seconds", "credential_boundary_review_sha256",
 })
+ADMISSION_PATH = "/opt/mjobs/b1/admission/admission.json"
+ADMISSION_KIND = "b1-pilot-job-admission"
+ENTRYPOINT = ["/usr/local/bin/python", "-I", "/opt/mjobs/b1/runtime.py"]
+STOPPED_GRACE_SECONDS = 60
 _SOURCES = ("activation_receipts.py", "pilot_gates.py", "pilot_job_receipt.py",
             "pilot_supervisor.py")
 CPU = 1_900_000_000
@@ -55,16 +68,32 @@ class Docker(Protocol):
     def inspect_network(self, network_id: str) -> dict: ...
     def create_runner(self, *, name: str, image_id: str, network_id: str,
                       generation: str) -> str: ...
-    def start_runner(self, container_id: str, stdin: Secret) -> None: ...
+    def start_runner(self, container_id: str, stdin: Secret) -> None:
+        """Start, write stdin once and close it."""
+        ...
+    def container_state(self, container_id: str) -> dict:
+        """Id, Running, ExitCode and OOMKilled from inspect."""
+        ...
+    def write_admission(self, container_id: str, path: str, content: bytes) -> None:
+        """Create once, root:root 0444, in this running container only."""
+        ...
+    def read_admission(self, container_id: str, path: str) -> dict:
+        """content, uid, gid, mode and regular, as the host finds them."""
+        ...
     def observe_checkout(self, container_id: str) -> dict:
-        """Host inspection of the slot's checkout; never job output."""
+        """Host inspection of the stopped slot's checkout; never job output.
+
+        The files are job-writable, so this is not independent of the job.
+        """
         ...
     def runtime_report(self, container_id: str) -> bytes: ...
     def copy_file(self, container_id: str, path: str, max_bytes: int) -> bytes:
         """Exact bytes of one regular file; refuse links and longer files."""
         ...
     def saved_log_sha256(self, container_id: str) -> str: ...
-    def remove_container(self, container_id: str) -> None: ...
+    def remove_container(self, container_id: str) -> None:
+        """Force removal, running or stopped."""
+        ...
     def container_exists(self, container_id: str) -> bool: ...
 
 
@@ -131,6 +160,9 @@ class _Slot:
     attribution: dict | None = None
     checkout: dict | None = None
     conclusion: str | None = None
+    admission_sha256: str | None = None
+    stopped_since: float | None = None
+    exit_code: int | None = None
     artifact_sha256: str | None = None
     job_claims: dict | None = None
     job_log_sha256: str | None = None
@@ -164,6 +196,8 @@ def _verify_config(documents: Documents) -> tuple[dict, dict]:
     margin, poll = config["teardown_margin_seconds"], config["poll_seconds"]
     core._refuse(type(margin) is not int or not 60 <= margin <= 900
                  or type(poll) is not int or not 1 <= poll <= 30, "configuration bounds refused")
+    core._refuse(not gates._final(config["credential_boundary_review_sha256"], 64),
+                 "credential boundary review required")
     return config, binding
 
 
@@ -190,6 +224,8 @@ def _verify_container(row: dict, *, container_id: str, image_id: str, network_id
     core._refuse(
         row["Id"] != container_id or row["Image"] != image_id or row["Name"] != "/" + name
         or config["User"] != "1001:1001" or host["Privileged"] is not False
+        or config["Entrypoint"] != ENTRYPOINT or config["Cmd"] != ["listen"]
+        or config["OpenStdin"] is not True
         or host["CapDrop"] != ["ALL"] or bool(host.get("CapAdd"))
         or "no-new-privileges:true" not in host["SecurityOpt"]
         or host["NanoCpus"] != CPU or not host["Memory"] == host["MemorySwap"] == MEMORY
@@ -201,6 +237,22 @@ def _verify_container(row: dict, *, container_id: str, image_id: str, network_id
         or len(networks) != 1
         or any(item["NetworkID"] != network_id for item in networks.values()),
         "container isolation mismatch")
+
+
+def admission_record(lease: dict, registration: dict, attribution: dict,
+                     stop_at: int) -> dict:
+    """The image's root-owned record, built only from approved and attributed values."""
+    return {
+        "schema_version": 1, "kind": ADMISSION_KIND, "repository": core.REPOSITORY,
+        "workflow_path": gates.WORKFLOW_PATH,
+        "workflow_head_sha": lease["workflow_head_sha"],
+        "workflow_blob_sha": lease["workflow_blob_sha"], "run_id": lease["run_id"],
+        "run_attempt": lease["run_attempt"], "job_id": attribution["job_id"],
+        "generation": lease["generation"], "slot": attribution["slot"],
+        "shard": attribution["shard"], "runner_name": registration["runner_name"],
+        "requested_sha": lease["requested_sha"], "source_ref": lease["source_ref"],
+        "source_tree": lease["source_tree"], "release_sha256": lease["release_sha256"],
+        "binding_sha256": lease["binding_sha256"], "stop_at": stop_at}
 
 
 def run_window(documents: Documents, *, run_id: int, docker: Docker, github: GitHub,
@@ -264,6 +316,7 @@ class _Window:
                 self.start(slot)
             self.follow_jobs()
             for slot in self.slots:
+                self.await_stopped(slot)
                 self.collect(slot)
         except BaseException as exc:  # noqa: BLE001 - cleanup must also follow an interrupt
             self.problems.append(_reason(exc))
@@ -312,6 +365,48 @@ class _Window:
         self.note("start-intent", slot=slot.spec["slot"])
         self.docker.start_runner(slot.container_id, self.secrets.pop(slot.spec["slot"]))
 
+    def state(self, slot: _Slot) -> dict:
+        state = self.docker.container_state(slot.container_id)
+        core._refuse(not isinstance(state, dict) or state.get("Id") != slot.container_id
+                     or type(state.get("Running")) is not bool, "container state unreadable")
+        return state
+
+    def pause(self) -> None:
+        self.clock.sleep(min(self.poll, max(0, self.work_stop - self.clock.now())))
+
+    def deliver_admission(self, slot: _Slot) -> None:
+        self.in_time()
+        core._refuse(not self.state(slot)["Running"], "container stopped before admission")
+        _verify_container(self.docker.inspect_container(slot.container_id),
+                          container_id=slot.container_id,
+                          image_id=self.lease["runner_image_id"],
+                          network_id=self.ownership["network_id"],
+                          name=slot.spec["runner_name"])
+        # Whole seconds, never past the work stop, so within the release window.
+        stop_at = int(self.work_stop)
+        core._refuse(not self.clock.now() < stop_at, "work deadline reached")
+        record = admission_record(self.lease, slot.registration, slot.attribution, stop_at)
+        content = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("ascii")
+        digest = hashlib.sha256(content).hexdigest()
+        self.note("admission-intent", slot=slot.spec["slot"], sha256=digest)
+        self.docker.write_admission(slot.container_id, ADMISSION_PATH, content)
+        found = self.docker.read_admission(slot.container_id, ADMISSION_PATH)
+        core._refuse(found != {"content": content, "uid": 0, "gid": 0, "mode": 0o444,
+                               "regular": True}, "admission readback mismatch")
+        slot.admission_sha256 = digest
+        self.note("admitted", slot=slot.spec["slot"], sha256=digest)
+
+    def await_stopped(self, slot: _Slot) -> None:
+        """The listener runs one job; inspect files only after the container stops."""
+        state = self.state(slot)
+        while state["Running"]:
+            self.in_time()
+            self.pause()
+            state = self.state(slot)
+        slot.exit_code = state.get("ExitCode")
+        core._refuse(type(slot.exit_code) is not int or slot.exit_code != 0
+                     or state.get("OOMKilled") is not False, "listener did not exit cleanly")
+
     def follow_jobs(self) -> None:
         """Attribute each job as soon as assigned and wait for both to finish."""
         run_id, attempt = self.lease["run_id"], self.lease["run_attempt"]
@@ -332,13 +427,25 @@ class _Window:
                              "runner changed jobs")
                 slot.attribution = record
                 self.repository_id = run["repository"].get("id")
+                if mine[0]["status"] == "in_progress" and slot.admission_sha256 is None:
+                    self.deliver_admission(slot)
                 if mine[0]["status"] == "completed":
+                    core._refuse(slot.admission_sha256 is None,
+                                 "job completed without an admission record")
                     conclusion = mine[0].get("conclusion")
                     core._refuse(not isinstance(conclusion, str) or not conclusion,
                                  "job conclusion missing")
                     slot.conclusion = conclusion
+            for slot in self.slots:
+                if slot.conclusion is None and not self.state(slot)["Running"]:
+                    # Allow the job record to lag behind the listener's exit.
+                    if slot.stopped_since is None:
+                        slot.stopped_since = self.clock.now()
+                    core._refuse(
+                        self.clock.now() - slot.stopped_since >= STOPPED_GRACE_SECONDS,
+                        "listener stopped before its job completed")
             if any(slot.conclusion is None for slot in self.slots):
-                self.clock.sleep(min(self.poll, max(0, self.work_stop - self.clock.now())))
+                self.pause()
 
     def collect(self, slot: _Slot) -> None:
         self.in_time()
@@ -429,6 +536,7 @@ class _Window:
                 "lease": self.lease, "cleanup": cleanup,
                 "jobs": [{**slot.spec, "attribution": slot.attribution,
                           "conclusion": slot.conclusion, "checkout": slot.checkout,
-                          "job_claims": slot.job_claims}
+                          "job_claims": slot.job_claims, "exit_code": slot.exit_code,
+                          "admission_sha256": slot.admission_sha256}
                          for slot in self.slots],
                 "proxy_log_sha256": self.proxy_log_sha256, "live_proof": gates.NOT_PROVEN}

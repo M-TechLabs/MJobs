@@ -100,6 +100,11 @@ def test_every_identity_must_match_the_host(world, key):
             match(world, {**world.receipt(0), key: value})
 
 
+def test_outcomes_digest_must_match_the_runtime_report(world):
+    with pytest.raises(Refused, match="differs from host"):
+        match(world, world.receipt(0, outcomes_sha256=fake("outcomes")))
+
+
 @pytest.mark.parametrize(("changes", "conclusion"), [
     ({"test_exit": 1}, "success"), ({"test_exit": None}, "success"),
     ({"reason": "tests"}, "success"), ({}, "failure"), ({"outcomes_sha256": None}, "success"),

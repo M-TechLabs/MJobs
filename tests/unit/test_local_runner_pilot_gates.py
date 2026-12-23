@@ -42,7 +42,8 @@ def bundle(consumed, *, binding_changes=None, ownership_changes=None, release_ch
         "decision_id": "synthetic-decision", "owner": "synthetic-owner",
         "workflow_path": gates.WORKFLOW_PATH,
         "workflow_blob_sha": gates.git_blob_sha(WORKFLOW), "requested_sha": APP,
-        "source_tree": fake("source", 40), "recipe_sha": fake("recipe", 40),
+        "source_ref": "refs/heads/main", "source_tree": fake("source", 40),
+        "recipe_sha": fake("recipe", 40),
         "runner_image_id": RUNNER, "proxy_image_id": gates.PROXY_IMAGE,
         "proxy_config_digest": gates.PROXY_CONFIG, "proxy_binary_sha256": gates.PROXY_BINARY,
         "profile_sha256": gates.PROFILE, "input_binding_sha256": fake("input-binding"),
@@ -80,7 +81,8 @@ def checkout(lease, registration, **changes):
 
 def report(lease, slot, **changes):
     return {"app_sha": APP, "source_tree": lease["source_tree"],
-            "request": {"source_sha": APP, "shard": gates.SHARDS[slot]}, **changes}
+            "request": {"source_sha": APP, "source_ref": "refs/heads/main",
+                        "shard": gates.SHARDS[slot]}, **changes}
 
 
 def runner(lease, slot, **changes):
@@ -173,6 +175,9 @@ def test_pending_final_hash_is_refused(tmp_path, key, pending):
     {"binding_changes": {"profile_sha256": fake("profile")}},
     {"binding_changes": {"workflow_path": ".github/workflows/ci.yml"}},
     {"binding_changes": {"extra": 1}},
+    {"binding_changes": {"source_ref": None}},
+    {"binding_changes": {"source_ref": "refs/tags/v1"}},
+    {"binding_changes": {"source_ref": "refs/heads/a..b"}},
     {"ownership_changes": {"owner": "someone-else"}},
     {"ownership_changes": {"egress_network_id": fake("network")}},
     {"ownership_changes": {"runner_group_id": True}},
@@ -265,7 +270,9 @@ def test_host_observed_checkout_must_match_the_binding(live, change):
 
 @pytest.mark.parametrize("change", [
     {"app_sha": MAIN}, {"app_sha": None}, {"source_tree": None}, {"request": None},
-    {"request": {"source_sha": MAIN, "shard": 5}}, {"request": {"source_sha": APP, "shard": 4}},
+    {"request": {"source_sha": MAIN, "source_ref": "refs/heads/main", "shard": 5}},
+    {"request": {"source_sha": APP, "source_ref": "refs/heads/main", "shard": 4}},
+    {"request": {"source_sha": APP, "source_ref": "refs/heads/other", "shard": 5}},
 ])
 def test_runtime_report_must_agree(live, change):
     lease, registration = live["lease"], live["registrations"][0]

@@ -148,16 +148,18 @@ def match(*, artifact_bytes: bytes, container_bytes: object, runtime_bytes: byte
         "binding_sha256": lease["binding_sha256"],
         "runtime_report_sha256": hashlib.sha256(runtime_bytes).hexdigest(),
     }
+    outcomes = runtime_report(runtime_bytes).get("outcomes")
+    core._refuse(not isinstance(outcomes, dict) or not outcomes, "runtime report lists no outcomes")
+    expected["outcomes_sha256"] = core.receipt_digest(outcomes)
     core._refuse(any(value[key] != item for key, item in expected.items()),
                  "job receipt differs from host records")
     passed = status == "EXECUTED_PENDING_COMPARISON"
     core._refuse(
         value["test_exit"] is None or (value["test_exit"] == 0) is not passed
         or value["reason"] not in ((None,) if passed else (None, "tests"))
-        or conclusion != ("success" if passed else "failure")
-        or value["outcomes_sha256"] is None, "job receipt contradicts itself or the job")
-    # outcomes_sha256 has no agreed definition yet, so it stays an unchecked claim.
+        or conclusion != ("success" if passed else "failure"),
+        "job receipt contradicts itself or the job")
     return {"source": "job-written", "status": status, "test_exit": value["test_exit"],
             "receipt_sha256": hashlib.sha256(artifact_bytes).hexdigest(),
-            "unverified_outcomes_sha256": value["outcomes_sha256"],
+            "outcomes_sha256": value["outcomes_sha256"],
             "live_proof": gates.NOT_PROVEN}
