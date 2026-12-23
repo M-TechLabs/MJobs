@@ -203,7 +203,9 @@ CONTROLLED_STATIC_FORMS = {
 # every fixture partitions the registered adapters exactly once.
 STATIC_OUTCOMES = {
     "standard_contact": {
-        ("ANALYZED", None): ("ashby", "greenhouse", "icims", "lever", "recruitee"),
+        ("ANALYZED", None): (
+            "ashby", "greenhouse", "icims", "jobvite", "lever", "recruitee",
+        ),
         ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
         ("REVIEW_REQUIRED", "MANUAL_REVIEW_REQUIRED"): ("breezy",),
         ("REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW"): ("generic_html",),
@@ -215,7 +217,7 @@ STATIC_OUTCOMES = {
     "custom_question": {
         ("ANALYZED", None): ("greenhouse",),
         ("REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW"): (
-            "ashby", "generic_html", "icims", "lever", "recruitee",
+            "ashby", "generic_html", "icims", "jobvite", "lever", "recruitee",
         ),
         ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
         ("REVIEW_REQUIRED", "MANUAL_REVIEW_REQUIRED"): ("breezy",),
@@ -226,7 +228,8 @@ STATIC_OUTCOMES = {
     },
     "credential": {
         ("REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW"): (
-            "ashby", "generic_html", "greenhouse", "icims", "lever", "recruitee",
+            "ashby", "generic_html", "greenhouse", "icims", "jobvite", "lever",
+            "recruitee",
         ),
         ("REVIEW_REQUIRED", "MANUAL_REVIEW_REQUIRED"): ("breezy",),
         ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
@@ -237,7 +240,8 @@ STATIC_OUTCOMES = {
     },
     "challenge": {
         ("REVIEW_REQUIRED", "CHALLENGE_PROTECTED"): (
-            "ashby", "breezy", "greenhouse", "icims", "lever", "recruitee", "workday",
+            "ashby", "breezy", "greenhouse", "icims", "jobvite", "lever",
+            "recruitee", "workday",
         ),
         ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
         ("REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW"): ("generic_html",),
@@ -247,7 +251,7 @@ STATIC_OUTCOMES = {
     },
     "malformed": {
         ("REVIEW_REQUIRED", "MARKUP_PARSE_FAILED"): (
-            "ashby", "breezy", "icims", "lever", "recruitee",
+            "ashby", "breezy", "icims", "jobvite", "lever", "recruitee",
         ),
         ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
         ("UNKNOWN", "FORM_STRUCTURE_UNSUPPORTED"): ("generic_html",),
@@ -572,7 +576,7 @@ def test_fixture_upload_and_owned_provider_allowlist_cover_every_registered_adap
     assert FIXTURE_PROVIDERS <= registered
     assert set(UPLOAD_REJECTIONS) <= registered
     without_upload_surface = registered - FIXTURE_PROVIDERS - set(UPLOAD_REJECTIONS)
-    assert len(without_upload_surface) == 7
+    assert len(without_upload_surface) == 8
     poison = _ForbiddenFixtureInput()
 
     for provider in sorted(registered):

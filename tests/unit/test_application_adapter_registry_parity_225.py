@@ -30,6 +30,7 @@ STATIC_FORM_PROVIDERS = frozenset({
     "breezy",
     "greenhouse",
     "icims",
+    "jobvite",
     "lever",
     "recruitee",
     "workday",

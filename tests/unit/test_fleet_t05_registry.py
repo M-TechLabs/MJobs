@@ -26,6 +26,8 @@ ROUTES = (
      {"tenant": "acme", "requisition": "389eb1b8c3ef"}),
     ("icims", "https://careers-example.icims.com/jobs/6534/hr-it--project-manager/job",
      {"tenant": "example", "requisition": "6534"}),
+    ("jobvite", "https://jobs.jobvite.com/example/job/oJxQhfwh",
+     {"tenant": "example", "requisition": "oJxQhfwh"}),
 )
 EXPECTED_PROVIDERS = tuple(provider for provider, _, _ in ROUTES)
 
@@ -71,6 +73,7 @@ def test_registry_capabilities_do_not_claim_submission_or_real_upload(provider, 
     ("workday", True),
     ("breezy", True),
     ("icims", True),
+    ("jobvite", True),
     ("bamboohr", False),
     # Metadata-only generic extraction shipped in PR #1544 (issue #123, MJ-REQ-122.A10).
     ("generic_html", True),
