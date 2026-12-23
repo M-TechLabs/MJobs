@@ -195,7 +195,7 @@ def _bounded_process(argv, *, input_data=b"", env=None, timeout=60, limit=MAX_RA
     return result
 
 
-def _spawn_windows_job(argv, *, env):
+def _spawn_windows_job(argv, *, env, assign_process=None):
     """Start a gated wrapper, assign it to a kill-on-close Job, then release it."""
     from ctypes import wintypes
 
@@ -242,23 +242,12 @@ def _spawn_windows_job(argv, *, env):
         limits.BasicLimitInformation.LimitFlags = 0x00002000  # KILL_ON_JOB_CLOSE
         ok = kernel32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
         _refuse(not ok, "Windows process job configuration failed")
-        bootstrap = r'''import ctypes,json,subprocess,sys
-k=ctypes.WinDLL("kernel32",use_last_error=True)
-k.WaitForSingleObject.argtypes=[ctypes.c_void_p,ctypes.c_uint32]
-k.CloseHandle.argtypes=[ctypes.c_void_p]
-e=int(sys.argv[2])
-k.WaitForSingleObject(e,0xffffffff)
-k.CloseHandle(e)
-args=json.loads(sys.argv[1])
-p=subprocess.Popen(args,stdin=sys.stdin.buffer,stdout=sys.stdout.buffer,stderr=sys.stderr.buffer,shell=False)
-raise SystemExit(p.wait())
-'''
         event_handle = int(event)
         os.set_handle_inheritable(event_handle, True)
         startup = subprocess.STARTUPINFO()
         startup.lpAttributeList = {"handle_list": [event_handle]}
         try:
-            process = subprocess.Popen([sys.executable, "-I", "-c", bootstrap,
+            process = subprocess.Popen([sys.executable, "-I", "-c", _WINDOWS_BOOTSTRAP,
                                         json.dumps(argv, separators=(",", ":")), str(event_handle)],
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE, env=env, shell=False,
@@ -266,7 +255,8 @@ raise SystemExit(p.wait())
                                        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
         finally:
             os.set_handle_inheritable(event_handle, False)
-        _refuse(not kernel32.AssignProcessToJobObject(job, process._handle),
+        assign = assign_process or kernel32.AssignProcessToJobObject
+        _refuse(not assign(job, process._handle),
                 "Windows process job assignment failed")
         process._mjobs_job_handle = job
         job = None
@@ -291,6 +281,20 @@ raise SystemExit(p.wait())
             kernel32.CloseHandle(event)
         if job:
             kernel32.CloseHandle(job)
+
+
+_WINDOWS_BOOTSTRAP = r'''import ctypes,json,subprocess,sys
+k=ctypes.WinDLL("kernel32",use_last_error=True)
+k.WaitForSingleObject.argtypes=[ctypes.c_void_p,ctypes.c_uint32]
+k.CloseHandle.argtypes=[ctypes.c_void_p]
+e=int(sys.argv[2])
+wait_result=k.WaitForSingleObject(e,0xffffffff)
+k.CloseHandle(e)
+if wait_result != 0: raise SystemExit(126)
+args=json.loads(sys.argv[1])
+p=subprocess.Popen(args,stdin=sys.stdin.buffer,stdout=sys.stdout.buffer,stderr=sys.stderr.buffer,shell=False)
+raise SystemExit(p.wait())
+'''
 
 
 def _close_job(process):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import ctypes
 import io
 import json
 import multiprocessing
@@ -47,6 +48,16 @@ class FakeProcess:
 
     def kill(self):
         self.returncode = -9
+
+
+class FakeWinFunction:
+    def __init__(self, callback):
+        self.callback = callback
+        self.argtypes = None
+        self.restype = None
+
+    def __call__(self, *args):
+        return self.callback(*args)
 
 
 class DescendantHeldPipe:
@@ -254,6 +265,44 @@ def test_direct_process_timeout_uses_tree_termination_and_bounded_reap(monkeypat
         adapters._bounded_process(["fake-child"], timeout=0.01,
                                   popen=lambda *a, **k: process)
     assert process.killed is True
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows event and Job Object contract")
+def test_windows_failed_wait_exits_before_launching_command(monkeypatch):
+    class FailedWaitApi:
+        def __init__(self):
+            self.closed = []
+            self.WaitForSingleObject = FakeWinFunction(lambda *a: 0xFFFFFFFF)
+            self.CloseHandle = FakeWinFunction(lambda handle: self.closed.append(handle) or 1)
+
+    api = FailedWaitApi()
+    launches = []
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **k: api)
+    monkeypatch.setattr(sys, "argv", ["-c", '["must-not-run"]', "456"])
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: launches.append(a) or None)
+    with pytest.raises(SystemExit) as error:
+        exec(adapters._WINDOWS_BOOTSTRAP, {"__name__": "__main__"})
+    assert error.value.code == 126
+    assert launches == []
+    assert api.closed == [456]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows event and Job Object contract")
+def test_windows_failed_job_assignment_never_runs_target(tmp_path):
+    marker = tmp_path / "target-ran.txt"
+    target = [sys.executable, "-c", "from pathlib import Path; import sys; Path(sys.argv[1]).write_text('ran')",
+              str(marker)]
+    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR") if key in os.environ}
+    assign_calls = []
+
+    def reject_assignment(*args):
+        assign_calls.append(args)
+        return 0
+
+    with pytest.raises(ReceiptRefused, match="job assignment failed"):
+        adapters._spawn_windows_job(target, env=env, assign_process=reject_assignment)
+    assert len(assign_calls) == 1
+    assert not marker.exists()
 
 
 def _pid_stopped(pid):
