@@ -261,7 +261,8 @@ def test_workflow_uses_pull_request_only_with_the_required_types():
     doc = workflow()
     triggers = doc[True] if True in doc else doc["on"]  # PyYAML parses bare `on` as True
     assert set(triggers) == {"pull_request"}
-    assert triggers["pull_request"]["types"] == ["opened", "synchronize", "reopened", "ready_for_review"]
+    assert triggers["pull_request"]["types"] == [
+        "opened", "synchronize", "reopened", "ready_for_review", "labeled", "unlabeled"]
     assert "pull_request_target" not in WORKFLOW.read_text("utf-8").replace("never pull_request_target", "")
 
 
@@ -285,7 +286,7 @@ def test_workflow_never_runs_pr_code_and_pins_actions():
     assert checkout["with"]["ref"] == "${{ github.event.repository.default_branch }}"
     assert checkout["with"]["persist-credentials"] is False
     assert all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", s["uses"]) for s in steps if "uses" in s)
-    assert "head.sha" not in WORKFLOW.read_text("utf-8")
+    assert "head.sha" not in json.dumps(steps)  # allowed only in the job-level audit gate
 
 
 def test_workflow_passes_repository_policy_check_and_is_not_part_of_ci_required():
@@ -769,14 +770,9 @@ def test_finish_reason_length_escalation_is_bounded_by_attempts(tmp_path):
     assert [call[2]["max_tokens"] for call in transport.deepseek_calls()] == [1000, 2000, 4000]
 
 
-def test_workflow_serializes_all_pr_runs_through_one_shared_global_group():
+def test_workflow_cancels_superseded_reviews_per_pr_after_audit_go():
     doc = workflow()
-    concurrency = doc["concurrency"]
-    assert isinstance(concurrency, dict)
-    group = str(concurrency["group"])
-    assert group == "deepseek-first-pass-review-global"
-    assert "pull_request" not in group and "github." not in group
-    assert concurrency["cancel-in-progress"] is False
-    text = WORKFLOW.read_text("utf-8")
-    assert "one running and one pending" in text
-    assert "cancel-in-progress: false" in text
+    concurrency = doc['concurrency']
+    assert 'github.event.pull_request.number' in concurrency['group']
+    assert concurrency['cancel-in-progress'] == "${{ github.event_name == 'pull_request' }}"
+    assert "format('audit-go:{0}', github.event.pull_request.head.sha)" in doc['jobs']['review']['if']

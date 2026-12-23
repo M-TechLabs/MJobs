@@ -67,11 +67,14 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    reasoning effort `high`; the workflow passes `vars.DEEPSEEK_REVIEW_MODEL`, and when
    it is unset or empty the script fails clearly with a non-zero exit instead of using
    an unverified fallback. Changing repository variables is owner-only and is never
-   done by the workflow or a worker. A missing `DEEPSEEK_API_KEY` is a clean skip. The workflow uses one
-   workflow-level concurrency group (`deepseek-first-pass-review-global`,
-   `cancel-in-progress: false`) shared by all PR runs, so GitHub keeps at most one
-   running and one pending review and a PR burst is serialized rather than running in
-   parallel (an older pending run is replaced by a newer one). Each run makes one
+   done by the workflow or a worker. A missing `DEEPSEEK_API_KEY` is a clean skip. The workflow uses a
+   per-PR concurrency group (`deepseek-first-pass-review-<PR number>`) with
+   cancellation enabled for superseded PR runs. It runs only after the coordinator
+   issues the exact-head `audit-go:<full SHA>` label; labeled/unlabeled events
+   reevaluate that gate. This replaces the former global serial group. It provides
+   no cross-PR provider semaphore: the coordinator must bound GO issuance to the
+   hosted-job budget and provider capacity, and must not issue concurrent GO labels
+   beyond those limits. Each run makes one
    review call with bounded retries: default 3 attempts, exponential backoff with jitter
    from a 2-second base capped at 30 seconds, `Retry-After` honored when present, and a
    420-second total DeepSeek time cap (configurable by environment for tests). Only HTTP
@@ -86,8 +89,8 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    are exhausted the script still posts
    one sanitized failure comment stating the sanitized cause (status code,
    empty/unreadable content or truncation), then exits non-zero so the job fails
-   instead of reporting a misleading green check. It keeps the same comment-only
-   permissions and triggers.
+   instead of reporting a misleading green check. It keeps comment-only
+   permissions; independent review must establish the initial GO separately.
 
 ## Read-only preflight and classification
 
@@ -155,14 +158,16 @@ skipped checks as PASS. A report without a candidate is inventory only;
 
 The repository ruleset was switched on 2026-12-18. This section describes the live state.
 
-- **Required check:** exactly **CI / required**. It passes only when the Python, Web and
-  Repository jobs succeed and the sibling hosted gates for the exact head, **Integration /
-  PostgreSQL and Redis**, **Disposable Compose / mock end-to-end**, **Dependencies /
-  introduced vulnerabilities** and **Security / secret scan**, each succeeded or were
-  legitimately skipped. Integration shards and Compose skip only for documentation-only
-  changes through a job-level `if` (never a workflow-level `paths:` filter), and their
-  aggregate jobs still report so a required check never stays pending. A failed, cancelled
-  or missing gate fails the aggregate.
+- **Required check:** exactly **CI / required**. On a PR before independent exact-head
+  audit GO, this is **light readiness only**, not proof of integration or acceptance.
+  Only CI-fast (including Python/unit, Web/build, Repository and its aggregate),
+  secret scan and dependency review allocate runners. Existing draft/docs-only
+  scoping within those light workflows remains. Heavy workflow records may appear
+  as SKIPPED; they are not PASS and are not left pending indefinitely.
+  After GO, integration and Compose aggregates enforce their original draft/docs-only
+  exceptions. On **every merge_group**, including docs-only groups, Python, Web,
+  integration shards, Compose, dependencies and secret scan must actually succeed;
+  a missing, failed, cancelled or skipped heavy gate fails the queue aggregate.
 - **Merge queue:** the active `MJobs verified pull-request integration` ruleset enables
   the `ALLGREEN` merge queue. It requires **CI / required**, allows up to five entries
   to build and merge, and starts a group after one entry or a one-minute wait. Queue
@@ -180,6 +185,52 @@ The repository ruleset was switched on 2026-12-18. This section describes the li
   protection, no-bypass rules, privacy, no real application submissions, independent
   review and truthful evidence. Workflow and documentation changes never edit rulesets,
   repository settings or secrets.
+
+## Exact-head audit GO and hosted scheduling
+
+The integration coordinator alone issues `audit-go:<full lowercase PR head SHA>`
+after a fresh independent non-author GO on that exact head. Heavy PR job conditions
+use GitHub's direct expression
+`contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))`.
+No PR-controlled script supplies or overrides this authorization. Generic `audit-go`,
+short hashes, old-head labels, comments and label substrings do not match. A new
+push invalidates the previous head's label; labeled/unlabeled events reevaluate.
+GitHub expressions compare strings **case-insensitively**, so an uppercase variant
+also matches. Canonical lowercase issuance is a coordinator convention, not an
+engine-enforced case-sensitive check. Collaborators able to apply labels are trusted;
+external fork authors cannot apply repository labels. Fork jobs remain hosted.
+
+Workflow YAML itself is editable in a PR. Protected review of all workflow changes
+and coordinator control of label issuance are prerequisites; this is not a sandbox
+against a collaborator who can modify workflows or label an unaudited head. This PR
+changes no rulesets, settings, secrets, runner activation or local routing. The live
+ruleset currently requires CI / required and ALLGREEN merge queue; it does not itself
+prove the independent audit. Do not bypass the queue or mistake pre-GO green for
+full validation. See [GitHub expression semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions).
+
+Before GO, **all jobs** in integration, connected acceptance, scoring acceptance,
+AI task settings acceptance, Codespaces, Fleet and automatic DeepSeek first-pass
+review are skipped without allocating a runner. After GO, existing PR path filters
+still apply to specialized workflows. All validation families run on merge_group
+without PR path/draft/docs filtering; DeepSeek remains PR-only and comment-only.
+The documentation verification comment is manual-only, preventing CI-fast completion
+from triggering a fourth pre-GO family. The first-pass DeepSeek run cannot establish
+the initial GO; independent review must happen separately before the coordinator labels.
+
+Each PR workflow cancels superseded work for the same PR. Non-PR validation groups
+include the unique run ID, with cancellation disabled, so even pending merge-group
+runs cannot supersede each other through a shared concurrency group.
+
+This item68 change overlaps PR #1906's item6 trusted-gate workflow edits. The
+integration owner must reconcile or supersede duplicate gating before either merges;
+#1906 and its B3 runner routing are not source inputs to this change. Local routing
+and activation remain unchanged. Apply fast-checks before the separate PR #1909
+web-only fastlane route; this change retains the existing fast-job conditions so
+the route can compose without a workflow conflict. Merge-group scope always emits
+heavy=true, including documentation-only groups. PR #1909 owns its runner policy
+exception and routing qualification; neither is included here. Publication requires fresh independent exact-head
+review, no active branch run and running + queued + expected hosted work below 25;
+auto-merge remains off and initial PR labels remain empty.
 
 ## Local evidence before publishing
 
