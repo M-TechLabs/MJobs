@@ -123,6 +123,12 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
             "What is your expected salary?",
             "Have you been arrested?",
             "Are you 18 years or older?",
+            "Are you 18 or older?",
+            "Are you 18+?",
+            "Have you ever been convicted of a misdemeanor?",
+            "Are you eligible for employment in this country?",
+            "Do you certify that the information provided is true and complete?",
+            "I certify that all information provided is true and complete.",
             "Do you have a disability?",
         ):
             with self.subTest(question=question):

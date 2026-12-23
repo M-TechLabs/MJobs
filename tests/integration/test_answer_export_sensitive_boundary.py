@@ -27,6 +27,23 @@ PARAPHRASES = (
     "What legal certifications do you hold?",
     "Are you at least 18 years old?",
     "Are you 18+ years old?",
+    "Are you 18 or older?",
+    "Are you eighteen and over?",
+    "Are you 18+?",
+    "Are you 18?",
+    "Are you 21 or older?",
+    "Are you at least eighteen (18) years old?",
+    "Are you 18 years of age or older?",
+    "Do you meet the minimum age requirement of 18?",
+    "Have you ever been convicted of a misdemeanor?",
+    "Are you eligible for employment in this country?",
+    "Do you certify that the information provided is true and complete?",
+    "Do you certify that the information provided is truthful?",
+    "Are you certifying that the information in this application is accurate and complete?",
+    "I certify that all information provided is true and complete.",
+    "Do you attest that the information provided is accurate and complete?",
+    "Do you confirm that the information provided is true and complete?",
+    "Under penalty of perjury, is the information provided true and complete?",
     "Which medical software have you used to track your own medical condition?",
 )
 
@@ -174,6 +191,10 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
         questions = (
             "Do you have 5+ years of Python experience?",
             "Which medical software have you used?",
+            "Do you have over 18 years of experience?",
+            "Do you have 18+ years of Python experience?",
+            "Do you have 18 years or more of experience?",
+            "Please confirm the information in your profile is current",
         )
         self._save_answers([approved_answer(f"ordinary-{index}", question)
                             for index, question in enumerate(questions)])

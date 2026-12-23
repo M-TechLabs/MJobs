@@ -252,7 +252,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
         profile = self.profile()
         profile["preferences"]["salary_expectations"] = "USD 90000-110000 annually"
         mismapped = self.evaluate(profile, question(
-            "What is your desired compensation?", "preferences.salary_expectations",
+            "What is your current compensation?", "preferences.salary_expectations",
             "unsupported-salary-prompt"))
         self.assertEqual(mismapped["result"], "UNKNOWN")
         self.assertEqual(mismapped["mappings"], [])

@@ -24,8 +24,8 @@ from services.documents.private_storage import (
 _SENSITIVE_TERMS = re.compile(
     r"\b(race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|"
     r"date of birth|birth date|age|marital|citizenship|citizen|authoriz\w*|work authorization|"
-    r"eligible to work|work eligibility|right to work|"
-    r"visa|sponsorship|criminal|convict\w*|felon\w*|background check|legally authorized|"
+    r"eligible to work|eligible for employment|work eligibility|right to work|"
+    r"visa|sponsorship|criminal|convict\w*|felon\w*|misdemeanor|background check|legally authorized|"
     r"salary expectation\w*|salary range|desired compensation|compensation expectation\w*|"
     r"non[ -]?compete|conflict\w* of interest|minimum age|attest\w*|certif\w* under penalty)\b", re.IGNORECASE)
 # Keep the existing guard independent so "not unable" still differs from "unable".

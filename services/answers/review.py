@@ -18,6 +18,7 @@ from services.documents.answers import (
     validate_answer_confidence_policy,
 )
 from services.documents.sensitive_answer_policy import classify_sensitive_category
+from services.answers.legal_question_patterns import matches_legal_question_wording
 
 
 _MEDICAL = re.compile(
@@ -109,6 +110,7 @@ def is_review_sensitive_question(question):
         _SENSITIVE_TERMS.search(question) or _MEDICAL.search(question)
         or _PERSONAL_HEALTH_CONTEXT.search(question)
         or _LEGAL_OR_PRIVATE.search(question)
+        or matches_legal_question_wording(question)
         or classify_sensitive_category(question) is not None
         or (_MEDICAL_SOFTWARE.search(question) and not _is_professional_medical_software_question(question))
     )

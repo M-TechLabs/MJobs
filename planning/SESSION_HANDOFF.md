@@ -1183,7 +1183,10 @@ Exact-source local verification on `ae649a8d`: `C:\Tools\Dev\MJobs\.venv\Scripts
 
 The live PR queue is above its soft cap (83 development PRs, 16 drafts); #1154 is already counted, and this is a bounded update to that existing PR, not a new PR. Independent Batch E review `https://github.com/MulattoTech/MJobs/pull/1154#pullrequestreview-6213421877` is `COMMENTED` on old SHA `22cb628005a33dfb11bd602337a20130af8e98c8`; current-head independent review remains NOT_RUN and requested through the orchestrator. Canonical MJ-REF-001 remains PARTIAL; shared acceptance matrices/index remain untouched. Preserve the ACTIVE native goal until focused checks and independent review pass. No ephemeral AO review runner was triggered.
 
-## 2026-12-22 — #108 / MJ-REQ-107 legal declaration controls (local, PARTIAL)
+## 2026-12-23 — #108 / MJ-REQ-107 legal declaration controls and paraphrase guards (local, PARTIAL)
 
-Branch `MulattoTech/finish-108-luna`: unpushed, no PR. Details, executed checks, open checklist and NOT_RUN gaps are in
-`docs/evidence/2026-12-22-mj-req-107-legal-declarations.md`. Next: connected browser save/reload check and independent review.
+Branch `MulattoTech/dsh-108` from `origin/main` `2254469b0`; carries unpublished #108 commits
+`d426d0d63` and `29ab65218` from `MulattoTech/finish-108-luna` without touching that branch or its
+worktree. Local only: unpushed, no PR. Details, executed checks, open checklist and NOT_RUN gaps are
+in `docs/evidence/2026-12-22-mj-req-107-legal-declarations.md`. Next: connected browser
+save/reload/withdraw run, independent review, hosted CI and integration.

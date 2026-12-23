@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {matchAnswerQuestion,suggestAnswers} from './answer-matching';
+import {isSensitiveAnswerQuestion,matchAnswerQuestion,suggestAnswers} from './answer-matching';
 
 describe('application answer question matching',()=>{
   it('normalizes punctuation and case without upgrading the match method',()=>{
@@ -156,6 +156,45 @@ describe('application answer question matching',()=>{
       'Are you legally authorized for employment in the United States?',
       'Are you authorized to work in the US?',
     )).toBeNull();
+  });
+
+  it('rejects age and truthfulness attestation paraphrases without over-classifying ordinary controls',()=>{
+    for(const question of [
+      'Are you 18 or older?',
+      'Are you eighteen and over?',
+      'Are you 18+?',
+      'Are you 18?',
+      'Are you 21 or older?',
+      'Are you at least eighteen (18) years old?',
+      'Are you 18 years of age or older?',
+      'Do you meet the minimum age requirement of 18?',
+      'Have you ever been convicted of a misdemeanor?',
+      'Are you eligible for employment in the United States?',
+      'Do you certify that the information provided is true and complete?',
+      'Do you certify that the information provided is truthful?',
+      'Are you certifying that the information in this application is accurate and complete?',
+      'I certify that all information provided is true and complete.',
+      'Do you attest that the information provided is accurate and complete?',
+      'Do you confirm that the information provided is true and complete?',
+      'Under penalty of perjury, is the information provided true and complete?',
+    ]){
+      expect(isSensitiveAnswerQuestion(question)).toBe(true);
+      expect(matchAnswerQuestion(question,question)).toBeNull();
+      expect(suggestAnswers(question,[{
+        id:'legal',question,text:'Synthetic legal answer',source:'Synthetic fixture',
+        confidence:100,verified:true,user_approved:true,
+      }])).toEqual([]);
+    }
+    for(const question of [
+      'Do you have over 18 years of experience?',
+      'Do you have 18+ years of Python experience?',
+      'Do you have 18 years or more of experience?',
+      'Please confirm the information in your profile is current',
+      'Do you have 5+ years of Python experience?',
+    ]){
+      expect(isSensitiveAnswerQuestion(question)).toBe(false);
+      expect(matchAnswerQuestion(question,question)).toEqual({method:'EXACT_NORMALIZATION',score:1});
+    }
   });
 
   it('suggests only eligible answers and ranks exact matches before weaker matches',()=>{

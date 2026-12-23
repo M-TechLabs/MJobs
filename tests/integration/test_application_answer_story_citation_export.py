@@ -146,24 +146,30 @@ class ApplicationAnswerStoryCitationExportTests(unittest.TestCase):
                              for row in history.json()["documents"]))
 
     def test_sensitive_question_rejects_citation_without_export_or_audit(self):
-        response = self.client.post(self.export_url, json={
-            "profile_id": "fixture",
-            "items": [{
-                "question": "Are you authorized to work in the United States?",
-                "text": "I will answer this separately.",
-                "reviewed": True,
-            }],
-            "citations": [self.citation],
-        })
-        self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual(response.json()["detail"], {
-            "code": "APPLICATION_ANSWER_STORY_CITATION_SENSITIVE_QUESTION",
-        })
-        with self.store.engine.connect() as connection:
-            self.assertEqual(connection.execute(select(m.audit.c.id).where(
-                m.audit.c.entity_id == self.application_id,
-                m.audit.c.action == "APPLICATION_ANSWER_STORY_CITATIONS_RECORDED",
-            )).all(), [])
+        for question in (
+            "Are you authorized to work in the United States?",
+            "Are you 18 or older?",
+            "Do you certify that the information provided is true and complete?",
+        ):
+            with self.subTest(question=question):
+                response = self.client.post(self.export_url, json={
+                    "profile_id": "fixture",
+                    "items": [{
+                        "question": question,
+                        "text": "I will answer this separately.",
+                        "reviewed": True,
+                    }],
+                    "citations": [self.citation],
+                })
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(response.json()["detail"], {
+                    "code": "APPLICATION_ANSWER_STORY_CITATION_SENSITIVE_QUESTION",
+                })
+                with self.store.engine.connect() as connection:
+                    self.assertEqual(connection.execute(select(m.audit.c.id).where(
+                        m.audit.c.entity_id == self.application_id,
+                        m.audit.c.action == "APPLICATION_ANSWER_STORY_CITATIONS_RECORDED",
+                    )).all(), [])
 
     def test_tampered_fact_fingerprint_is_rejected_before_export(self):
         tampered = {**self.citation, "fact_provenance": [{

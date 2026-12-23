@@ -341,4 +341,39 @@ describe('MJ-REQ-107 legal declarations', () => {
     await act(async () => { root.unmount(); });
     host.remove();
   });
+
+  it('shows saved declarations and reports clearing one as withdrawal', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const saved: Partial<ProfileRecord> = {
+      preferences: {
+        criminal_history_attestation: 'Saved disclosure',
+        minimum_age_attestation: 'Saved age declaration',
+        conflict_of_interest_disclosure: 'Saved conflict declaration',
+        legal_certifications: 'Saved certification declaration',
+        non_compete_obligations: 'Saved non-compete declaration',
+      },
+    };
+    const onPreferenceChange = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(<ProfileLedger {...makeProps({
+        editor: makeProfile(saved), baseline: makeProfile(saved), onPreferenceChange,
+      })} />);
+    });
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    for (const [id, key] of declarations) {
+      const input = host.querySelector<HTMLInputElement>(`#${id}`)!;
+      expect(input.value).not.toBe('');
+      await act(async () => {
+        setValue.call(input, '');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(onPreferenceChange).toHaveBeenLastCalledWith(key, '');
+    }
+    expect(onPreferenceChange).toHaveBeenCalledTimes(declarations.length);
+    await act(async () => { root.unmount(); });
+    host.remove();
+  });
 });
