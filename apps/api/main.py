@@ -420,6 +420,7 @@ class ResumeExtractionQueueInput(BaseModel):
 
 class ApplicationInput(DiscoveryBaseInput):
     job_id: str = Field(min_length=64, max_length=64)
+    campaign_id: str | None = Field(default=None, min_length=1, max_length=128)
     route_mode: Literal["DEFAULT", "THIS_ROUTE", "EMPLOYER_SITE", "ALL_DISTINCT"] = "DEFAULT"
     route_id: str | None = Field(default=None, min_length=1, max_length=128)
     tailor_resume: bool = Field(default=True, strict=True)
@@ -3084,6 +3085,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         priority = admission_snapshot(job, profile, now())
         operation = queued("PREPARE", value.profile_id, {
             "job_id": value.job_id, "profile_version": profile["version"], "request_id": value.request_id,
+            **({"campaign_id": value.campaign_id} if value.campaign_id is not None else {}),
             **({'ai_evaluation_run_id': value.ai_evaluation_run_id} if value.ai_evaluation_run_id else {}),
             "route_mode": value.route_mode, "route_id": value.route_id,
             "tailor_resume": value.tailor_resume,
