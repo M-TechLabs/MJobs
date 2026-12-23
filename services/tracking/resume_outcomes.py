@@ -158,6 +158,31 @@ def record_observed_outcome(store, profile_id: str, application_id: str,
             "kind": kind, "observed_at": observed_at, "attribution": "USER_REPORTED"}
 
 
+def read_resume_outcome_record(store, profile_id: str, application_id: str) -> dict:
+    """Read back one application's saved reports; no report means unknown, not negative."""
+    store.profile(profile_id)
+    binding_id = identity("resume-outcome-binding", profile_id, application_id)
+    with store.read_snapshot() as connection:
+        application = connection.execute(select(m.applications.c.profile_id).where(
+            m.applications.c.id == application_id)).mappings().one_or_none()
+        if application is None or application["profile_id"] != profile_id:
+            raise LookupError("Application is unavailable for this profile")
+        binding = connection.execute(select(bindings).where(
+            bindings.c.id == binding_id,
+            bindings.c.profile_id == profile_id)).mappings().one_or_none()
+        rows = [] if binding is None else list(connection.execute(select(events).where(
+            events.c.binding_id == binding_id)).mappings())
+    reported = sorted((_utc(row["observed_at"]), row["kind"]) for row in rows)
+    return {
+        "profile_id": profile_id,
+        "application_id": application_id,
+        "binding": None if binding is None else {
+            **_public_binding(binding), "reported_at": _utc(binding["reported_at"])},
+        "events": [{"kind": kind, "observed_at": observed_at, "attribution": "USER_REPORTED"}
+                   for observed_at, kind in reported],
+    }
+
+
 def analyze_resume_outcomes(store, profile_id: str, since: str | None = None,
                             until: str | None = None) -> dict:
     """Count observed milestones by immutable resume variant; absent evidence stays unknown."""

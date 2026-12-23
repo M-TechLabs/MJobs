@@ -245,6 +245,34 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
         at_event = analyze_resume_outcomes(self.store, "fixture", since="2026-11-01T10:00:00Z")
         self.assertEqual(at_event["sample_size"], 1)
 
+    def test_saved_reports_read_back_per_application_without_crossing_profiles(self):
+        base = f"/profiles/fixture/applications/{self.application_id}/resume-outcomes"
+        unreported = self.client.get(base)
+        self.assertEqual(unreported.status_code, 200, unreported.text)
+        self.assertIsNone(unreported.json()["binding"])
+        self.assertEqual(unreported.json()["events"], [])
+
+        bound = self.bind()
+        self.assertEqual(self.client.get(base).json()["events"], [])
+        for kind, observed_at, request_id in (
+            ("SCREEN", "2026-11-03T10:00:00Z", "screen"),
+            ("RESPONSE", "2026-11-02T10:00:00Z", "response"),
+        ):
+            record_observed_outcome(self.store, "fixture", self.application_id,
+                                    kind, observed_at, request_id)
+        saved = self.client.get(base).json()
+        self.assertEqual(saved["binding"]["document_id"], bound["document_id"])
+        self.assertEqual(saved["binding"]["attribution"], "USER_REPORTED")
+        self.assertEqual([event["kind"] for event in saved["events"]], ["RESPONSE", "SCREEN"])
+        self.assertNotIn("sha256", str(saved))
+        self.assertNotIn("request_id", str(saved))
+
+        foreign = self.client.get(base.replace("/fixture/", "/other/", 1))
+        self.assertEqual(foreign.status_code, 404)
+        self.assertNotIn(bound["document_id"], foreign.text)
+        missing = self.client.get("/profiles/fixture/applications/absent/resume-outcomes")
+        self.assertEqual(missing.status_code, 404)
+
     def test_foreign_profile_and_nonresume_document_cannot_be_bound_or_read(self):
         with self.store.engine.connect() as connection:
             cover_letter = connection.execute(select(m.documents).where(

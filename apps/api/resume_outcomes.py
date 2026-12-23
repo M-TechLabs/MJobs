@@ -9,6 +9,7 @@ from sqlalchemy.exc import NoResultFound
 from services.tracking.resume_outcomes import (
     ResumeOutcomeConflict,
     analyze_resume_outcomes,
+    read_resume_outcome_record,
     record_observed_outcome,
     report_submitted_resume_version,
 )
@@ -42,6 +43,14 @@ def _raise_service_error(error: Exception):
 
 def create_resume_outcomes_router(store) -> APIRouter:
     router = APIRouter()
+
+    @router.get("/profiles/{profile_id}/applications/{application_id}/resume-outcomes")
+    def read_record(profile_id: str, application_id: str):
+        """Read back the user's reports for one application."""
+        try:
+            return read_resume_outcome_record(store, profile_id, application_id)
+        except (NoResultFound, LookupError, ValueError) as error:
+            _raise_service_error(error)
 
     @router.post("/profiles/{profile_id}/applications/{application_id}/resume-outcomes/binding")
     def report_version(profile_id: str, application_id: str, value: ResumeVersionReportInput):
