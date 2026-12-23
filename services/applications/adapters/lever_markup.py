@@ -1,4 +1,18 @@
-"""Value-free, bounded extraction of static Lever form control metadata."""
+"""Value-free, bounded extraction of static Lever form control metadata.
+
+Implemented surface: one bounded static HTML form (or a projected control
+list) is inspected locally with the shared value-free analyzer. Only
+allow-listed control attributes, label copy, and option labels are retained;
+control values, answers, and selected options are discarded, and textarea
+content is treated as a raw value that is never read as label metadata or
+parsed as markup.
+
+Limitations: challenge-protected, malformed, multi-form, outside-control,
+non-native interactive, and over-limit markup fail closed with a fixed reason
+and no fields. This module performs no network request, browser navigation,
+document upload, form interaction, or submission, and adds no anti-bot or
+access-control circumvention.
+"""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -81,6 +95,9 @@ class _StaticFormParser(HTMLParser):
         self.form_count = 0
         self.active_form = False
         self.outside_form_controls = False
+        # HTML textarea content is a control value (raw text), not prompt copy
+        # or markup. Track it so it cannot leak into labels or add controls.
+        self.textarea_open = False
 
     def _challenge(self, value):
         text = str(value or "").casefold()
@@ -89,6 +106,8 @@ class _StaticFormParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         tag = tag.casefold()
+        if self.textarea_open:
+            return
         names = [str(key).casefold() for key, _ in attrs]
         if len(names) != len(set(names)):
             self.invalid_attributes = True
@@ -140,6 +159,8 @@ class _StaticFormParser(HTMLParser):
                 self.controls.append(control)
                 if tag == "select":
                     self.select_index = len(self.controls) - 1
+                if tag == "textarea":
+                    self.textarea_open = True
                 for label in self.label_stack:
                     label["wrapped_index"] = len(self.controls) - 1
 
@@ -154,6 +175,10 @@ class _StaticFormParser(HTMLParser):
 
     def handle_endtag(self, tag):
         tag = tag.casefold()
+        if self.textarea_open:
+            if tag == "textarea":
+                self.textarea_open = False
+            return
         if self.ignored_stack:
             if tag == self.ignored_stack[-1]:
                 self.ignored_stack.pop()
@@ -180,6 +205,9 @@ class _StaticFormParser(HTMLParser):
                     self.labels_by_id.setdefault(label["for"], []).append(text)
 
     def handle_data(self, data):
+        if self.textarea_open:
+            # Never retain or inspect a textarea's pre-filled control value.
+            return
         text = str(data or "").casefold()
         if any(marker in text for marker in _TEXT_CHALLENGE_MARKERS):
             self.challenge_protected = True
@@ -224,7 +252,7 @@ def analyze_lever_markup(source) -> dict:
         # partial response cannot establish that every question was inspected.
         if (parser.invalid_attributes or parser.active_form or parser.label_stack
                 or parser.ignored_stack or parser.select_index is not None
-                or parser.option_index is not None):
+                or parser.option_index is not None or parser.textarea_open):
             return _unknown("MARKUP_PARSE_FAILED")
         if parser.form_count == 0:
             return _unknown("NO_FORM")
