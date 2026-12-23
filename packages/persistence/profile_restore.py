@@ -272,6 +272,8 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
         raise ProfileRestoreInvalidPlan("Restore outcome history identity is invalid")
     binding_fields = {"id", "application_id", "document_id", "document_version",
                       "document_sha256", "variant_id", "reported_at", "created_at"}
+    documents_by_id = {row.get("id"): row for row in normalized_history["documents"]}
+    seen_binding_applications = set()
     for row in normalized_history["resume_outcome_bindings"]:
         if (set(row) - binding_fields
                 or row.get("application_id") not in application_ids
@@ -286,6 +288,16 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
                 or not isinstance(row.get("reported_at"), str)
                 or not isinstance(row.get("created_at"), str)):
             raise ProfileRestoreInvalidPlan("Restore outcome binding is invalid")
+        source_document = documents_by_id.get(row["document_id"])
+        if (source_document is not None
+                and (source_document.get("application_id") != row["application_id"]
+                     or source_document.get("kind") != "resume"
+                     or source_document.get("version") != row["document_version"]
+                     or source_document.get("sha256") != row["document_sha256"])):
+            raise ProfileRestoreInvalidPlan("Restore outcome binding is invalid")
+        if row["application_id"] in seen_binding_applications:
+            raise ProfileRestoreInvalidPlan("Restore outcome binding is duplicated")
+        seen_binding_applications.add(row["application_id"])
     event_fields = {"id", "binding_id", "kind", "observed_at", "created_at"}
     for row in normalized_history["resume_outcome_events"]:
         if (set(row) - event_fields

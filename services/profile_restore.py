@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import math
@@ -163,7 +163,8 @@ def _utc_timestamp(value):
         parsed = datetime.fromisoformat(value)
     except ValueError:
         _fail("RESTORE_LINKAGE_INVALID")
-    if parsed.tzinfo is None or parsed.utcoffset() != timedelta(0):
+    if (parsed.tzinfo is None or parsed.utcoffset() != timedelta(0)
+            or parsed > datetime.now(timezone.utc) + timedelta(minutes=5)):
         _fail("RESTORE_LINKAGE_INVALID")
     return parsed.isoformat(timespec="microseconds")
 
@@ -679,10 +680,22 @@ def _validate_original_history_links(rows, versions):
             else:
                 _string(row.get('state'), max_length=64)
                 _string(row.get('started_at'), max_length=64)
+    documents_by_id = {row.get('id'): row for row in rows['documents']}
     outcome_binding_ids = {row.get('id') for row in rows['resume_outcome_bindings']}
+    seen_outcome_applications = set()
     for row in rows['resume_outcome_bindings']:
-        if row.get('application_id') not in apps:
+        application_id = row.get('application_id')
+        document = documents_by_id.get(row.get('document_id'))
+        if (application_id not in apps or document is None
+                or document.get('application_id') != application_id
+                or document.get('kind') != 'resume'
+                or type(row.get('document_version')) is not int
+                or row.get('document_version') != document.get('version')
+                or row.get('document_sha256') != document.get('sha256')):
             _fail('RESTORE_LINKAGE_INVALID')
+        if application_id in seen_outcome_applications:
+            _fail('RESTORE_LINKAGE_INVALID')
+        seen_outcome_applications.add(application_id)
     for row in rows['resume_outcome_events']:
         if row.get('binding_id') not in outcome_binding_ids:
             _fail('RESTORE_LINKAGE_INVALID')
@@ -801,8 +814,7 @@ def _restore_history(payload, source_id, versions, generated_documents):
                        for key, digest in document_sha256.items())):
             _fail("RESTORE_LINKAGE_INVALID")
         source_document = source_documents_by_id.get(row["document_id"])
-        if (source_document is not None
-                and document_sha256 != source_document.get("sha256")):
+        if source_document is None or document_sha256 != source_document.get("sha256"):
             _fail("RESTORE_LINKAGE_INVALID")
         _string(row.get("variant_id"), max_length=128)
         outcome_bindings.append({

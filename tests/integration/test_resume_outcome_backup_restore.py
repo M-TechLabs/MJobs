@@ -209,6 +209,27 @@ class ResumeOutcomeBackupRestoreTests(unittest.TestCase):
         forged = copy.deepcopy(backup)
         forged["resume_outcome_events"][0]["kind"] = "PROVIDER_CONFIRMED"
         mutations.append(forged)
+        forged = copy.deepcopy(backup)
+        cover_letter = next(
+            row for row in forged["documents"] if row["kind"] == "cover-letter")
+        forged["resume_outcome_bindings"][0]["document_id"] = cover_letter["id"]
+        mutations.append(forged)
+        forged = copy.deepcopy(backup)
+        forged["resume_outcome_bindings"][0]["document_version"] += 1
+        mutations.append(forged)
+        forged = copy.deepcopy(backup)
+        forged["resume_outcome_bindings"][0]["reported_at"] = (
+            "2999-01-01T00:00:00+00:00")
+        mutations.append(forged)
+        forged = copy.deepcopy(backup)
+        forged["resume_outcome_events"][0]["observed_at"] = (
+            "2999-01-01T00:00:00+00:00")
+        mutations.append(forged)
+        forged = copy.deepcopy(backup)
+        duplicate = copy.deepcopy(forged["resume_outcome_bindings"][0])
+        duplicate["id"] = "duplicate-outcome-binding"
+        forged["resume_outcome_bindings"].append(duplicate)
+        mutations.append(forged)
         for index, forged in enumerate(mutations):
             with self.subTest(mutation=index):
                 with self.assertRaises(ProfileRestoreError):
@@ -243,33 +264,14 @@ class ResumeOutcomeBackupRestoreTests(unittest.TestCase):
                      preview["fingerprint"], self.document["id"]),
         )
 
-    def test_binding_survives_original_document_deletion_through_backup(self):
+    def test_binding_with_missing_document_row_is_rejected_before_restore(self):
         with self.store.engine.begin() as connection:
             connection.execute(m.documents.delete().where(
                 m.documents.c.id == self.document["id"]))
         backup = export_profile_backup(self.store, "fixture", output_dir=self.root)
         self.assertEqual(len(backup["resume_outcome_bindings"]), 1)
-        preview = preview_profile_restore(backup)
-        self.assertEqual(preview["counts"]["resume_outcome_bindings"], 1)
-        restored_store, profile_id = self._restore(backup, "deleted-document")
-        applications, documents, binding_rows, event_rows = self._restored_graph(
-            restored_store, profile_id)
-        self.assertEqual(len(applications), 1)
-        self.assertEqual({row["kind"] for row in documents}, {"cover-letter"})
-        self.assertEqual(len(binding_rows), 1)
-        self.assertEqual(len(event_rows), 3)
-        self.assertEqual(
-            binding_rows[0]["document_id"],
-            identity("restored-document-reference", profile_id,
-                     preview["fingerprint"], self.document["id"]),
-        )
-        analysis = analyze_resume_outcomes(
-            restored_store, profile_id, "2026-11-01T00:00:00+00:00",
-            "2026-11-05T00:00:00+00:00",
-        )
-        self.assertEqual(analysis["sample_size"], 1)
-        self.assertEqual(analysis["versions"][0]["document_versions"],
-                         [self.document["version"]])
+        with self.assertRaises(ProfileRestoreError):
+            preview_profile_restore(backup)
 
 
 if __name__ == "__main__":
