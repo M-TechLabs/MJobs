@@ -15,6 +15,7 @@ from unittest.mock import patch
 from services.applications.adapters.dayforce import (
     DayforceApplicationAdapter,
 )
+from services.applications.adapters.lever_markup import analyze_lever_markup
 from services.applications.form_review_providers import (
     analyze_application_form,
     normalize_application_route,
@@ -386,6 +387,195 @@ class DayforceApplicationAdapterTests(unittest.TestCase):
                         "labels": ["Email"], "aria_label": "Email address",
                         "placeholder": "Email"}],
         }))
+
+    def test_free_form_textarea_with_known_visible_label_requires_review(self):
+        markers = (
+            "PRIVATE_DF_TEXTAREA_NOTE",
+            "PRIVATE_DF_TEXTAREA_LABEL",
+        )
+        blocked = (
+            '<form><label for="note">Email</label>'
+            '<textarea id="note" name="note">PRIVATE_DF_TEXTAREA_NOTE</textarea></form>',
+            '<form><label>Email'
+            '<textarea name="note">PRIVATE_DF_TEXTAREA_NOTE</textarea></label></form>',
+            '<form><textarea id="note" name="note" aria-label="Email">'
+            'PRIVATE_DF_TEXTAREA_NOTE</textarea></form>',
+            '<form><textarea id="note" name="note" placeholder="Email">'
+            'PRIVATE_DF_TEXTAREA_NOTE</textarea></form>',
+            '<form><textarea id="email" name="email">'
+            'PRIVATE_DF_TEXTAREA_NOTE</textarea></form>',
+        )
+        first, second, browser = _offline()
+        with first, second, browser:
+            for markup in blocked:
+                with self.subTest(markup=markup):
+                    analysis = analyze_lever_markup(markup)
+                    self.assertEqual(analysis["status"], "PASS")
+                    self.assertTrue(
+                        self.adapter.requires_human_review(analysis)
+                    )
+                    report = analyze_application_form(
+                        "dayforce", markup, route_url=ROUTE,
+                    )
+                    self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                    self.assertEqual(
+                        report["reason"], "FORM_REQUIRES_HUMAN_REVIEW"
+                    )
+                    self.assertEqual(
+                        [field["review_reason"] for field in report["fields"]],
+                        ["UNKNOWN_QUESTION"],
+                    )
+                    self.assertEqual(report["fields"][0]["type"], "textarea")
+                    serialized = json.dumps(report)
+                    for marker in markers:
+                        self.assertNotIn(marker, serialized)
+
+            blocked_controls = (
+                '<form><label for="email">Email</label>'
+                '<input id="email" name="email" type="file" '
+                'aria-label="Email"></form>',
+                '<form><label for="email">Email</label>'
+                '<input id="email" name="email" type="hidden" '
+                'aria-label="Email"></form>',
+                '<form><label for="email">Email</label>'
+                '<input id="email" name="email" type="submit" '
+                'aria-label="Email"></form>',
+                '<form><label for="email">Email</label>'
+                '<input id="email" name="email" type="range" '
+                'aria-label="Email"></form>',
+                '<form><label for="email">Email</label>'
+                '<input id="email" name="email" type="password" '
+                'aria-label="Email"></form>',
+            )
+            for markup in blocked_controls:
+                with self.subTest(markup=markup):
+                    report = analyze_application_form(
+                        "dayforce", markup, route_url=ROUTE,
+                    )
+                    self.assertEqual(report["status"], "REVIEW_REQUIRED")
+
+            allowed = analyze_application_form(
+                "dayforce",
+                '<form><label for="country">Country</label>'
+                '<select id="country" name="country">'
+                '<option>United States</option></select>'
+                '<label for="email">Email</label>'
+                '<input id="email" name="email" type="email"></form>',
+                route_url=ROUTE,
+            )
+            self.assertEqual(allowed["status"], "ANALYZED", allowed)
+            self.assertIsNone(allowed["reason"])
+            self.assertEqual(
+                [field["review_reason"] for field in allowed["fields"]],
+                [None, None],
+            )
+
+    def test_self_closing_non_void_markup_keeps_raw_text_and_fails_closed(self):
+        with self.subTest(case="self-closing textarea with real end tag"):
+            markup = (
+                '<form><label>Cover note '
+                '<textarea name="note"/>PRIVATE_DF_SELF_CLOSING_VALUE</textarea>'
+                '</label></form>'
+            )
+            raw = analyze_lever_markup(markup)
+            self.assertEqual(raw["status"], "PASS")
+            self.assertEqual(
+                [field["name"] for field in raw["fields"]], ["note"]
+            )
+            self.assertEqual(raw["fields"][0]["labels"], ["Cover note"])
+            self.assertNotIn("PRIVATE_DF_SELF_CLOSING_VALUE", json.dumps(raw))
+            report = analyze_application_form(
+                "dayforce", markup, route_url=ROUTE,
+            )
+            self.assertEqual(report["status"], "REVIEW_REQUIRED")
+            self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+            self.assertEqual(report["fields"], [{
+                "id": None, "name": "note", "type": "textarea",
+                "required": False, "review_reason": "UNKNOWN_QUESTION",
+            }])
+            self.assertNotIn(
+                "PRIVATE_DF_SELF_CLOSING_VALUE", json.dumps(report)
+            )
+
+        with self.subTest(case="unclosed self-closing non-void elements"):
+            unclosed = (
+                '<form><textarea name="note"/></form>',
+                '<form><textarea name="note" /></form>',
+                '<form><textarea name="note"/>PRIVATE_DF_SELF_CLOSING_VALUE</form>',
+                '<form><label>Cover note <textarea name="note"/>'
+                'PRIVATE_DF_SELF_CLOSING_VALUE</label></form>',
+                '<form><label for="email"/><input id="email" name="email" '
+                'type="email"></form>',
+                '<form/><label for="email">Email</label>'
+                '<input id="email" name="email" type="email"/>',
+            )
+            for markup in unclosed:
+                with self.subTest(markup=markup):
+                    self.assertEqual(analyze_lever_markup(markup), {
+                        "status": "UNKNOWN",
+                        "reason": "MARKUP_PARSE_FAILED",
+                        "fields": [],
+                    })
+                    self.assertEqual(analyze_application_form(
+                        "dayforce", markup, route_url=ROUTE,
+                    ), {
+                        "status": "REVIEW_REQUIRED",
+                        "reason": "MARKUP_PARSE_FAILED",
+                        "fields": [],
+                    })
+
+        with self.subTest(case="self-closing raw-text elements stay inert"):
+            for tag in ("script", "style", "noscript", "template"):
+                with self.subTest(tag=tag):
+                    markup = (
+                        f'<form><{tag}/>PRIVATE_DF_RAW_TEXT'
+                        '<input id="phantom" name="phantom" type="email" '
+                        'aria-label="Email">'
+                        f'</{tag}><label for="email">Email</label>'
+                        '<input id="email" name="email" type="email"/></form>'
+                    )
+                    raw = analyze_lever_markup(markup)
+                    self.assertEqual(raw["status"], "PASS")
+                    self.assertEqual(
+                        [field["name"] for field in raw["fields"]], ["email"]
+                    )
+                    report = analyze_application_form(
+                        "dayforce", markup, route_url=ROUTE,
+                    )
+                    self.assertEqual(report["status"], "ANALYZED", report)
+                    self.assertEqual(
+                        [field["name"] for field in report["fields"]], ["email"]
+                    )
+                    serialized = json.dumps(report)
+                    self.assertNotIn("PRIVATE_DF_RAW_TEXT", serialized)
+                    self.assertNotIn("phantom", serialized)
+                    self.assertEqual(analyze_application_form(
+                        "dayforce",
+                        f'<form><{tag}/>PRIVATE_DF_RAW_TEXT</form>',
+                        route_url=ROUTE,
+                    ), {
+                        "status": "REVIEW_REQUIRED",
+                        "reason": "MARKUP_PARSE_FAILED",
+                        "fields": [],
+                    })
+
+        with self.subTest(case="self-closing form/label with real end tags and void input"):
+            real_form = analyze_application_form(
+                "dayforce",
+                '<form/><label for="email">Email</label>'
+                '<input id="email" name="email" type="email"/></form>',
+                route_url=ROUTE,
+            )
+            self.assertEqual(real_form["status"], "ANALYZED", real_form)
+            self.assertEqual(real_form["fields"][0]["name"], "email")
+            wrapped_void = analyze_application_form(
+                "dayforce",
+                '<form><label>Email<input id="email" name="email" '
+                'type="email"/></label></form>',
+                route_url=ROUTE,
+            )
+            self.assertEqual(wrapped_void["status"], "ANALYZED", wrapped_void)
+            self.assertEqual(wrapped_void["fields"][0]["name"], "email")
 
     def test_registered_route_normalization_never_touches_network_or_browser(self):
         first, second, browser = _offline()

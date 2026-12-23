@@ -43,6 +43,31 @@ _KNOWN_FIELDS = frozenset({
     "phone number", "portfolio", "postal code", "preferred name", "resume",
     "state", "surname", "website", "zip code",
 })
+_CONTACT_INPUT_TYPES = {
+    "text", "email", "tel", "url", "number", "date", "datetime-local", "time",
+    "month", "week", "search", "checkbox", "radio",
+}
+
+
+def _supported_contact_control(field) -> bool:
+    """Reject free-form and non-contact controls for review-free handling."""
+    if not isinstance(field, Mapping):
+        return False
+    tag = field.get("tag")
+    if tag is None:
+        return True
+    if not isinstance(tag, str):
+        return False
+    normalized_tag = tag.casefold()
+    if normalized_tag not in {"input", "select"}:
+        return False
+    input_type = field.get("input_type")
+    if normalized_tag == "select":
+        return input_type is None
+    if input_type is None:
+        return True
+    return (isinstance(input_type, str)
+            and input_type.casefold() in _CONTACT_INPUT_TYPES)
 
 
 def _normalized_prompt(value) -> str:
@@ -226,7 +251,8 @@ class DayforceApplicationAdapter:
             if (not isinstance(field, Mapping)
                     or field.get("ambiguous") is not False
                     or field.get("sensitivity") != "STANDARD"
-                    or not _known_contact_field(field)):
+                    or not _known_contact_field(field)
+                    or not _supported_contact_control(field)):
                 return True
         return False
 
