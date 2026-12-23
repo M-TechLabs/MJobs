@@ -370,9 +370,10 @@
       "requirements": [
         "MJ-REQ-084",
         "MJ-REQ-121",
+        "MJ-REQ-122.L05",
         "MJ-REQ-224"
       ],
-      "sha256": "e0ad4320089f5f12759e0ab9111e48450b202a9c400fb7e78c60921f7ef3f4cc"
+      "sha256": "8a68fe9d01c284f6750c3cf9c6cb02d2b1fa6fe8b0bd23b68c63d52426338114"
     },
     {
       "path": "services/ats_detection/AREA.md",
