@@ -80,6 +80,7 @@ class LocalCiParsingTests(unittest.TestCase):
     def test_aliases_and_not_reproducible_entries_are_consistent(self) -> None:
         self.assertIs(local_ci.JOBS[local_ci.ALIASES["windows"]], local_ci.JOBS["fleet"])
         self.assertIs(local_ci.JOBS[local_ci.ALIASES["repository"]], local_ci.JOBS["policy"])
+        self.assertEqual(local_ci.JOBS["integration"].engine, "direct-dind")
         for name in local_ci.NOT_REPRODUCIBLE:
             self.assertNotIn(name, local_ci.ALIASES)
         for name in ("beetlejuice",):

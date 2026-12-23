@@ -179,14 +179,15 @@ JOBS: dict[str, JobSpec] = {
         name="integration",
         workflow="integration.yml",
         job_id="shard",
-        engine="direct",
-        description="Integration / shard N (default 0 of 8) with guarded PostgreSQL and Redis",
+        engine="direct-dind",
+        description="Integration / shard N (default 0 of 8) with a private Docker daemon and PostgreSQL/Redis",
         supports_shard=True,
         shard_count=8,
         limitations=(
             "Direct engine because act 0.2.99 leaves strategy.job-total empty for a selected "
-            "matrix value; the workflow's SHARD_COUNT would be blank. PostgreSQL and Redis "
-            "are bounded, loopback-only, leased service containers."
+            "matrix value; the workflow's SHARD_COUNT would be blank. The job runs with its own "
+            "temporary privileged mtl-local-dind:27-1 daemon (never the host socket); PostgreSQL "
+            "and Redis run inside that daemon with loopback-only ports, bounds and one-run labels."
         ),
     ),
     "compose": JobSpec(
@@ -1595,35 +1596,7 @@ class _DockerDirectContext(_DirectContext):
         for service_name, service in self.services_config.items():
             if not isinstance(service, dict):
                 continue
-            image = str(service.get("image", ""))
-            if not image:
-                raise LocalCiError(f"Service {service_name} has no image")
-            container_name = f"mjobs-local-ci-{self.spec.name}-{self.token}-{service_name}"
-            args = [
-                "run", "-d", "--name", container_name,
-                "--hostname", service_name,
-                "--restart", "no",
-                "--cpus", "1", "--memory", "512m", "--pids-limit", "256",
-                "--security-opt", "no-new-privileges",
-                *_labels(self.spec.name, self.token, self.deadline),
-            ]
-            for key, value in (service.get("env") or {}).items():
-                args.extend(["-e", f"{key}={render(value, self.context, self.state)}"])
-            ports = service.get("ports") or []
-            if isinstance(ports, str):
-                ports = [ports]
-            for mapping in ports:
-                parts = str(mapping).split(":")
-                if len(parts) == 2:
-                    args.extend(["-p", f"127.0.0.1:{parts[0]}:{parts[1]}"])
-                elif len(parts) == 3 and parts[0] in {"127.0.0.1", "localhost"}:
-                    args.extend(["-p", f"127.0.0.1:{parts[1]}:{parts[2]}"])
-                else:
-                    args.extend(["-p", str(mapping)])
-            options_text = service.get("options")
-            if options_text:
-                args.extend(shlex.split(str(options_text)))
-            args.append(image)
+            container_name, args = self._service_run_args(service_name, service)
             created = _docker(*args)
             if created.returncode != 0:
                 raise LocalCiError(
@@ -1634,6 +1607,89 @@ class _DockerDirectContext(_DirectContext):
             names[service_name] = container_id
         for service_name, container_id in names.items():
             self._wait_service_healthy(service_name, container_id)
+
+    def _service_run_args(self, service_name: str, service: dict) -> tuple[str, list[str]]:
+        image = str(service.get("image", ""))
+        if not image:
+            raise LocalCiError(f"Service {service_name} has no image")
+        container_name = f"mjobs-local-ci-{self.spec.name}-{self.token}-{service_name}"
+        args = [
+            "run", "-d", "--name", container_name,
+            "--hostname", service_name,
+            "--restart", "no",
+            "--cpus", "1", "--memory", "512m", "--pids-limit", "256",
+            "--security-opt", "no-new-privileges",
+            *_labels(self.spec.name, self.token, self.deadline),
+        ]
+        for key, value in (service.get("env") or {}).items():
+            args.extend(["-e", f"{key}={render(value, self.context, self.state)}"])
+        ports = service.get("ports") or []
+        if isinstance(ports, str):
+            ports = [ports]
+        for mapping in ports:
+            parts = str(mapping).split(":")
+            if len(parts) == 2:
+                args.extend(["-p", f"127.0.0.1:{parts[0]}:{parts[1]}"])
+            elif len(parts) == 3 and parts[0] in {"127.0.0.1", "localhost"}:
+                args.extend(["-p", f"127.0.0.1:{parts[1]}:{parts[2]}"])
+            else:
+                args.extend(["-p", str(mapping)])
+        options_text = service.get("options")
+        if options_text:
+            args.extend(shlex.split(str(options_text)))
+        args.append(image)
+        return container_name, args
+
+    def _dind_exec(self, *args: str) -> subprocess.CompletedProcess[str]:
+        if not self.job_container:
+            raise LocalCiError("Job container is not running for private-daemon services")
+        return _docker(
+            "exec", "-e", "DOCKER_HOST=tcp://127.0.0.1:2375",
+            self.job_container, "docker", *args, timeout=120,
+        )
+
+    def start_services_in_dind(self) -> None:
+        """Start workflow services inside the job's own private Docker daemon."""
+        names: dict[str, str] = {}
+        for service_name, service in self.services_config.items():
+            if not isinstance(service, dict):
+                continue
+            _, args = self._service_run_args(service_name, service)
+            created = self._dind_exec(*args)
+            if created.returncode != 0:
+                raise LocalCiError(
+                    f"Could not start private-daemon service {service_name}: {created.stderr[-800:]}"
+                )
+            created_id = created.stdout.strip()
+            if not created_id:
+                raise LocalCiError(f"Private-daemon service {service_name} returned no container id")
+            names[service_name] = created_id
+        for service_name, created_id in names.items():
+            self._wait_service_healthy_in_dind(service_name, created_id)
+
+    def _wait_service_healthy_in_dind(self, name: str, container_id: str) -> None:
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            status = self._dind_exec(
+                "inspect", "--format",
+                "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",
+                container_id,
+            )
+            health = status.stdout.strip()
+            if health == "healthy":
+                return
+            if health == "unhealthy":
+                logs = self._dind_exec("logs", "--tail", "40", container_id)
+                raise LocalCiError(f"Private-daemon service {name} became unhealthy:\n{logs.stdout[-1500:]}")
+            if health in {"none", ""}:
+                running = self._dind_exec("inspect", "--format", "{{.State.Running}}", container_id)
+                if running.stdout.strip() == "true":
+                    time.sleep(1)
+                    if time.monotonic() + 3 >= deadline:
+                        return
+                    continue
+            time.sleep(0.75)
+        raise LocalCiError(f"Private-daemon service {name} did not become healthy within 180s")
 
     def _wait_service_healthy(self, name: str, container_id: str) -> None:
         deadline = time.monotonic() + 180
@@ -2043,6 +2099,12 @@ def run_direct_engine(stage: Path, spec: JobSpec, options: argparse.Namespace,
         ctx.watchdog = _start_watchdog(ctx.token, ctx.containers, ctx.networks, ctx.deadline)
         if ctx.watchdog is None:
             ctx.report.notes.append("warning: detached cleanup watchdog could not be started")
+        if dind and services:
+            ctx.start_services_in_dind()
+            ctx.report.notes.append(
+                f"workflow services inside the private Docker daemon: {', '.join(sorted(services))} "
+                "(temporary daemon is removed after the run; host Docker socket never passed)"
+            )
         exit_code = _execute_steps(ctx, job, report)
     finally:
         if ctx.job_container and _docker_ok("inspect", ctx.job_container):

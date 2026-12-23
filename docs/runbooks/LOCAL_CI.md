@@ -34,8 +34,8 @@ workflow files in `.github/workflows/`.
 
 ## Engines
 
-- **act** (`python`, `web`, `scoring`, `ai-settings`, `browser`, `policy`,
-  `scope`, `secret-scan`): runs the workflow job in the runner image through
+- **act** (`python`, `web`, `browser`, `policy`, `scope`, `secret-scan`): runs
+  the workflow job in the runner image through
   `act workflow_dispatch`, with `--pull=false`, `--container-daemon-socket -`
   (the host Docker socket is never mounted into the job) and
   `--container-options-policy restrict`. The local staged worktree is copied in
@@ -49,16 +49,20 @@ workflow files in `.github/workflows/`.
   steps directly on Windows without a VM. Only use this for trusted code. If a
   `github.token` or `secrets.*` step is present it is skipped and reported, never
   supplied.
-- **direct** (`integration`, `docs`): runs the workflow job's own steps in the
-  runner image. `integration` uses this engine because act 0.2.99 leaves
-  `strategy.job-total` empty when selecting one matrix value, which would break
-  the workflow's `SHARD_COUNT`. PostgreSQL and Redis are started from the
-  workflow's `services:` as bounded, loopback-only, non-restarting containers
-  with one-run ownership labels and a one-hour lease.
-- **direct with private Docker daemon** (`compose`, `devcontainer`,
-  `deployment`, `release`): runs the job container on a private Docker network
+- **direct** (`docs`, `scoring`, `ai-settings`): runs the workflow job's own
+  steps in the runner image. `scoring` and `ai-settings` use this engine because
+  their workflow checks out with an explicit ref expression and act would fetch
+  an unpushed commit from GitHub.
+- **direct with private Docker daemon** (`integration`, `compose`,
+  `devcontainer`, `deployment`, `release`): runs the job container on a private Docker network
   with `DOCKER_HOST` pointing at a disposable privileged `mtl-local-dind:27-1`
   container. The host Docker daemon/socket is never passed into the job.
+  `integration` uses this engine because act 0.2.99 leaves
+  `strategy.job-total` empty when selecting one matrix value, which would break
+  the workflow's `SHARD_COUNT`; PostgreSQL and Redis run from the workflow's
+  `services:` inside that temporary private daemon as bounded, loopback-only,
+  non-restarting containers. The privileged daemon container carries one-run
+  ownership labels and the one-hour lease and is removed after the run.
   Build-only jobs never push or sign, and online GitHub check/readiness steps are
   skipped because no GitHub token is supplied.
 - **auto** (default for act jobs): runs act; if act times out (`--act-timeout`,
