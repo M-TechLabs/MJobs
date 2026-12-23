@@ -2495,7 +2495,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         offset = JobsListQuery.decode_cursor(cursor, scope, max_offset=max_offset) if cursor is not None else 0
         if sort == "application_priority":
             candidates = store.jobs(
-                profile_id=profile_id, sort="score", limit=500, offset=0, **options,
+                profile_id=profile_id, sort="score", limit=500, offset=0,
+                application_registry=application_registry, **options,
             )
             from apps.api.application_priority import rank_jobs_by_application_priority
             try:
@@ -2514,7 +2515,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             )
         else:
             rows = store.jobs(
-                profile_id=profile_id, sort=sort, limit=limit + 1, offset=offset, **options,
+                profile_id=profile_id, sort=sort, limit=limit + 1, offset=offset,
+                application_registry=application_registry, **options,
             )
             if cursor is not None and not rows:
                 raise HTTPException(409, "Jobs pagination cursor points past available results; refresh the listing")
@@ -3143,6 +3145,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 )
             prepare(
                 store, application_row["job_id"], profile_id, output_dir,
+                application_registry=application_registry,
                 profile_version=value.expected_profile_version,
                 preserve_fact_ids=config.pop("preserve_fact_ids", None),
                 reviewed_cover_letter_document_id=value.reviewed_cover_letter_document_id,

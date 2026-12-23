@@ -372,7 +372,7 @@
         "MJ-REQ-121",
         "MJ-REQ-224"
       ],
-      "sha256": "e0ad4320089f5f12759e0ab9111e48450b202a9c400fb7e78c60921f7ef3f4cc"
+      "sha256": "84c95e3faaba750e91913db259f772588f37167f16f351cf6b6c88d20b22beba"
     },
     {
       "path": "services/ats_detection/AREA.md",

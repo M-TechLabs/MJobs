@@ -30,6 +30,8 @@ def _review_adapter(route, provider, registry):
                     if isinstance(key, str) and isinstance(value, bool)}
     # Advertise only review-first adapters. Any execution, upload or autofill
     # capability fails closed instead of becoming shared knowledge authority.
+    if declared.get("autofill", False) is not False:
+        return None, None
     if (capabilities.get("submission") is not False
             or capabilities.get("live_form_interaction") is not False
             or capabilities.get("document_upload") is not False

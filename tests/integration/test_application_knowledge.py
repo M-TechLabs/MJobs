@@ -142,6 +142,45 @@ class ApplicationKnowledgeTests(unittest.TestCase):
         self.assertIsNone(result["adapter_key"])
         self.assertIsNone(result["adapter_capabilities"])
 
+    def test_extension_adapter_with_autofill_true_is_not_advertised(self):
+        from services.applications.provider_registry import ApplicationAdapterRegistry
+
+        class AutofillAdapter:
+            provider = "jobvite"
+
+            def capabilities(self):
+                return {
+                    "route_normalization": True,
+                    "submission": False,
+                    "live_form_interaction": False,
+                    "document_upload": False,
+                    "human_review_for_uncertainty": True,
+                    "autofill": True,
+                }
+
+            def normalize_route(self, route):
+                return {"provider": "jobvite", "url": route.get("url")}
+
+        self.tenant(provider="jobvite")
+        with self.store.engine.begin() as c:
+            c.execute(update(m.routes).values(
+                provider="jobvite",
+                tenant="acme",
+                url="https://jobs.jobvite.com/acme/job/1",
+            ))
+        registry = ApplicationAdapterRegistry([("jobvite", lambda: AutofillAdapter())])
+        from services.applications.knowledge import application_adapter_knowledge
+        with self.store.engine.connect() as c:
+            result = application_adapter_knowledge(
+                c, "route", operation_mode="PERSONAL", registry=registry,
+            )
+        self.assertEqual(result["basis"], "ROUTE_AND_DISCOVERY")
+        self.assertEqual(result["provider"], "jobvite")
+        self.assertEqual(result["adapter_status"], "UNSUPPORTED")
+        self.assertIsNone(result["adapter_key"])
+        self.assertIsNone(result["adapter_capabilities"])
+        self.assertFalse(result["external_submission_enabled"])
+
     def test_mock_knowledge_never_turns_a_real_route_into_a_fixture_adapter(self):
         self.tenant(provider="mock-ats")
         self.assertIsNone(self.knowledge()["adapter_key"])
