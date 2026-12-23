@@ -196,6 +196,30 @@ def admit(*, binding: object, binding_approval: object, ownership: object,
           consumed_directory: Path, now: float) -> dict:
     """Check everything, then burn the release once and return the lease.
 
+    The checks are verify_admission; this only adds the one-use nonce burn.
+    """
+    lease = verify_admission(
+        binding=binding, binding_approval=binding_approval, ownership=ownership,
+        ownership_approval=ownership_approval, release=release,
+        release_approval=release_approval, input_receipt=input_receipt,
+        input_result=input_result, main_sha=main_sha, run=run,
+        workflow_content=workflow_content, workflow_ref_sha=workflow_ref_sha,
+        fast_lane_runners=fast_lane_runners, fast_lane_containers=fast_lane_containers,
+        now=now)
+    core.consume_release(consumed_directory, lease["release_sha256"], release["nonce"])
+    return lease
+
+
+def verify_admission(*, binding: object, binding_approval: object, ownership: object,
+                     ownership_approval: object, release: object, release_approval: object,
+                     input_receipt: object, input_result: object, main_sha: str, run: object,
+                     workflow_content: bytes, workflow_ref_sha: str,
+                     fast_lane_runners: int, fast_lane_containers: int, now: float) -> dict:
+    """Every admission check with no side effect: no nonce burn, no registration.
+
+    Shared by admit (which then burns the release) and the read-only readiness
+    harness, so both apply the same checks. Returns the lease description.
+
     run.head_sha is the dispatched workflow revision; requested_sha is the
     application under test, taken only from the approved binding and compared
     with the checkout later by verify_checkout. GitHub's run object does not
@@ -216,7 +240,6 @@ def admit(*, binding: object, binding_approval: object, ownership: object,
     core._refuse(workflow_ref_sha != run["head_sha"] or not isinstance(workflow_content, bytes)
                  or git_blob_sha(workflow_content) != binding["workflow_blob_sha"],
                  "workflow blob mismatch")
-    core.consume_release(consumed_directory, release_sha, release["nonce"])
     return {
         "generation": ownership["generation"], "run_id": run["id"],
         "run_attempt": run["run_attempt"], "workflow_head_sha": run["head_sha"],

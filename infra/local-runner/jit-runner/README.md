@@ -17,8 +17,8 @@ audited and merged**. Existing-image read-only verification and gaps are in
 | Field | Value |
 | --- | --- |
 | Local tag | `mjobs-jit-runner:20261221-e39331a` |
-| Image ID / RepoDigest to pin | `sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd` |
-| RepoDigest reference | `mjobs-jit-runner@sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd` |
+| Image ID / RepoDigest to pin | **None yet: requalification pending.** The `sha256:b6b4cf9a…` digest below is superseded; it was built before the root-owned job-started guard was baked in and must not be pinned. |
+| RepoDigest reference | **Pending**: `mjobs-jit-runner@sha256:<new digest from requalification>` |
 | Entrypoint | `["/usr/bin/python3.12", "-I", "-B", "/opt/mjobs/jit/entrypoint.py"]` |
 | User / group | `1001:1001` (`runner`) |
 | Size / layers / platform | 1,802,723,277 bytes / 18 / linux/amd64 |
@@ -51,7 +51,7 @@ docker run --rm -i --pull=never \
    -e https_proxy=http://mjobs-main-integration-egress-proxy:3128 \
    -e http_proxy=http://mjobs-main-integration-egress-proxy:3128 \
    -e NO_PROXY=localhost,127.0.0.1,::1 -e no_proxy=localhost,127.0.0.1,::1] \
-  mjobs-jit-runner@sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd \
+  mjobs-jit-runner@sha256:<requalified digest, pending> \
   < encoded_jit_config
 ```
 

@@ -330,6 +330,8 @@ class Qualifier:
                 'jit_config.py': sha256_file(JIT_DIR / 'jit_config.py'),
                 'entrypoint.py': sha256_file(JIT_DIR / 'entrypoint.py'),
                 'qualify.py': sha256_file(JIT_DIR / 'qualify.py'),
+                'job_started.py': sha256_file(JIT_DIR / 'job_started.py'),
+                'job-started.sh': sha256_file(JIT_DIR / 'job-started.sh'),
             },
             'proxy_image_argument': self.proxy_image,
         }
@@ -351,6 +353,12 @@ class Qualifier:
                      for item in config.get('Env', [])),
              'image environment has no ACTIONS_RUNNER_INPUT_* entry',
              config.get('Env')),
+            ('image_job_started_hook',
+             'ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/mjobs/jit/job-started.sh'
+             in config.get('Env', []),
+             'image environment bakes the root-owned job-started hook',
+             [item for item in config.get('Env', [])
+              if str(item).startswith('ACTIONS_RUNNER_HOOK')]),
         ]
         for check_id, ok, detail, observed in checks:
             self.add_check(check_id, 'image_metadata',
@@ -593,6 +601,8 @@ class Qualifier:
             'res["perms"] = {',
             '  "/opt/mjobs/jit/entrypoint.py": oct(stat.S_IMODE(os.stat("/opt/mjobs/jit/entrypoint.py").st_mode)),',
             '  "/opt/mjobs/jit/jit_config.py": oct(stat.S_IMODE(os.stat("/opt/mjobs/jit/jit_config.py").st_mode)),',
+            '  "/opt/mjobs/jit/job_started.py": oct(stat.S_IMODE(os.stat("/opt/mjobs/jit/job_started.py").st_mode)),',
+            '  "/opt/mjobs/jit/job-started.sh": oct(stat.S_IMODE(os.stat("/opt/mjobs/jit/job-started.sh").st_mode)),',
             '  "/var/lib/mjobs-jit": oct(stat.S_IMODE(os.stat("/var/lib/mjobs-jit").st_mode)),',
             '}',
             'res["writable"] = {p: os.access(p, os.W_OK | os.X_OK) for p in ["/var/lib/mjobs-jit", "/tmp", "/run"]}',
@@ -646,8 +656,10 @@ class Qualifier:
             'PASS' if (
                 data['perms']['/opt/mjobs/jit/entrypoint.py'] == '0o555' and
                 data['perms']['/opt/mjobs/jit/jit_config.py'] == '0o444' and
+                data['perms']['/opt/mjobs/jit/job_started.py'] == '0o555' and
+                data['perms']['/opt/mjobs/jit/job-started.sh'] == '0o555' and
                 data['perms']['/var/lib/mjobs-jit'] == '0o700') else 'FAIL',
-            'entrypoint 0555, config module 0444, runtime dir 0700',
+            'entrypoint and hook 0555, config module 0444, runtime dir 0700',
             observed=data['perms'])
         self.add_check(
             'tmpfs_detection_and_cleanup', 'permissions',

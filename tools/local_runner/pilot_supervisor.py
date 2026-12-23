@@ -59,7 +59,8 @@ MAX_OUTCOME_BYTES = 16 * 1024**2
 ENTRYPOINT = ["/usr/local/bin/python", "-I", "/opt/mjobs/b1/runtime.py"]
 STOPPED_GRACE_SECONDS = 60
 _SOURCES = ("activation_receipts.py", "pilot_gates.py", "pilot_job_receipt.py",
-            "pilot_supervisor.py", "pilot_adapters.py", "pilot_entrypoint.py")
+            "pilot_supervisor.py", "pilot_adapters.py", "pilot_entrypoint.py",
+            "pilot_qualification.py")
 # (command, NanoCpus, memory bytes) per role.
 ROLES = {"listener": ("listen", 500_000_000, 1024**3),
          "executor": ("qualify", 1_900_000_000, 4 * 1024**3)}

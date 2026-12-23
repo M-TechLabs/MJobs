@@ -85,8 +85,11 @@ def test_main_returns_nonzero_and_generic_message_without_payload_text(capsys, t
     event['pull_request']['head']['repo']['full_name'] = 'attacker/' + SECRET
     path = tmp_path / 'event.json'
     path.write_text(json.dumps(event))
+    killed = []
     code = guard.main(env('pull_request', GITHUB_EVENT_PATH=str(path)),
-                      verify=lambda: None, event_reader=guard.read_event)
+                      verify=lambda: None, event_reader=guard.read_event,
+                      terminate=lambda: killed.append(True))
+    assert killed == [True]
     captured = capsys.readouterr()
     assert code == 1
     assert captured.out == ''
@@ -95,13 +98,75 @@ def test_main_returns_nonzero_and_generic_message_without_payload_text(capsys, t
 
 
 def test_main_admits_and_returns_zero_for_workflow_dispatch():
-    assert guard.main(env('workflow_dispatch'), verify=lambda: None) == 0
+    killed = []
+    assert guard.main(env('workflow_dispatch'), verify=lambda: None,
+                      terminate=lambda: killed.append(True)) == 0
+    assert killed == []
 
 
-def test_main_fails_closed_when_hook_verification_fails():
+def test_main_fails_closed_and_terminates_when_hook_verification_fails():
     def untrusted():
         raise guard.Refused('untrusted hook path')
-    assert guard.main(env('workflow_dispatch'), verify=untrusted) == 1
+    killed = []
+    assert guard.main(env('workflow_dispatch'), verify=untrusted,
+                      terminate=lambda: killed.append(True)) == 1
+    assert killed == [True]
+
+
+@pytest.mark.parametrize('event', [
+    {'GITHUB_EVENT_NAME': 'workflow_dispatch'},          # repository absent
+    {'GITHUB_EVENT_NAME': 'push', 'GITHUB_REPOSITORY': ''},
+    {'GITHUB_EVENT_NAME': 'push', 'GITHUB_REPOSITORY': 'Other/Repo'},
+])
+def test_repository_binding_is_required_for_every_event(event):
+    with pytest.raises(guard.Refused):
+        guard.admit(event, reader_for({}))
+
+
+def test_absent_repository_refuses_pull_request_even_when_head_matches():
+    with pytest.raises(guard.Refused):
+        guard.admit({'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_EVENT_PATH': '/x'},
+                    reader_for(pull_event(REPO)))
+
+
+def test_refusal_kills_runner_worker_found_in_ancestry_so_always_steps_cannot_run():
+    ancestry = {50: ('bash', 40), 40: ('Runner.Worker', 30), 30: ('Runner.Listener', 1)}
+    killed = []
+    target = guard.terminate_runner_worker(
+        parent=50, kill=lambda pid, sig: killed.append((pid, sig)),
+        find=lambda start: guard.find_worker(
+            start, read_comm=lambda pid: ancestry[pid][0] if pid in ancestry else None,
+            read_ppid=lambda pid: ancestry[pid][1] if pid in ancestry else None))
+    assert target == 40
+    assert killed == [(40, guard.KILL_SIGNAL)]
+
+
+def test_no_worker_in_ancestry_falls_back_to_killing_the_parent():
+    killed = []
+    target = guard.terminate_runner_worker(
+        parent=50, kill=lambda pid, sig: killed.append(pid),
+        find=lambda start: None)
+    assert target == 50 and killed == [50]
+
+
+def test_terminate_refuses_when_no_process_is_identifiable():
+    with pytest.raises(guard.Refused):
+        guard.terminate_runner_worker(parent=1, kill=lambda pid, sig: None,
+                                      find=lambda start: None)
+
+
+def test_main_still_returns_nonzero_when_termination_itself_fails(capsys):
+    def boom():
+        raise OSError('no such process')
+    assert guard.main(env('merge_group'), verify=lambda: None, terminate=boom) == 1
+    assert capsys.readouterr().err.strip() == guard.REFUSED_MESSAGE
+
+
+def test_find_worker_stops_on_loops_and_missing_proc_entries():
+    cycle = {5: ('bash', 6), 6: ('sh', 5)}
+    assert guard.find_worker(
+        5, read_comm=lambda pid: cycle[pid][0], read_ppid=lambda pid: cycle[pid][1]) is None
+    assert guard.find_worker(7, read_comm=lambda pid: None, read_ppid=lambda pid: None) is None
 
 
 def test_read_event_is_bounded_and_rejects_non_object(tmp_path):
@@ -134,3 +199,13 @@ def test_dockerfile_bakes_guard_and_hook_env():
     assert '/opt/mjobs/jit/job_started.py /opt/mjobs/jit/job-started.sh' in instructions
     assert 'ACTIONS_RUNNER_INPUT' not in instructions
     assert 'chmod 0555 /opt/mjobs/jit/entrypoint.py /opt/mjobs/jit/job_started.py' in instructions
+
+
+def test_qualifier_covers_hook_artifacts_and_hook_environment():
+    source = (JIT_DIR / 'qualify.py').read_text(encoding='utf-8')
+    assert "'job_started.py': sha256_file(JIT_DIR / 'job_started.py')" in source
+    assert "'job-started.sh': sha256_file(JIT_DIR / 'job-started.sh')" in source
+    assert "'image_job_started_hook'" in source
+    assert "ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/mjobs/jit/job-started.sh" in source
+    assert "/opt/mjobs/jit/job_started.py\": oct" in source
+    assert "data['perms']['/opt/mjobs/jit/job-started.sh'] == '0o555'" in source

@@ -321,7 +321,9 @@ def run_readiness(documents: supervisor.Documents, run_id: int) -> dict:
     tools, env = _verified_tools()
     docker = adapters.Docker(executable=tools["docker"], env=env)
     github = adapters.GitHub(auth_config=root / "gh-config", executable=tools["gh"], env=env)
-    return qualification.check_readiness(documents, run_id=run_id, docker=docker, github=github)
+    return qualification.check_readiness(
+        documents, run_id=run_id, docker=docker, github=github,
+        consumed_directory=root / "consumed")
 
 
 def _load_installed_documents() -> supervisor.Documents:

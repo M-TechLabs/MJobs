@@ -49,7 +49,7 @@ the new digest arrives through the reviewed binding.
 
 | Gate | Requirement | Current evidence | Checkable without activation | Needs live window / approval | State |
 | --- | --- | --- | --- | --- | --- |
-| Artifact pins | Runner and proxy images match reviewed receipts | Runner `sha256:b6b4cf9a…`, receipt `a0f335bb…`; pool still pins old proxy `6bb2d7bd…`, binding `c86a8342…` | #1907 `launcher.py preflight` | Re-pin and fresh exact-head audit | **Blocked** |
+| Artifact pins | Runner and proxy images match reviewed receipts | Runner image `sha256:b6b4cf9a…` is superseded by the guard change and requalification is pending (no current pin), receipt `a0f335bb…`; pool still pins old proxy `6bb2d7bd…`, binding `c86a8342…` | #1907 `launcher.py preflight` | Re-pin and fresh exact-head audit | **Blocked** |
 | Proxy image | Proxy reaches artifact storage with deny checks intact | `b71e2460…` passed fast-lane qualification and a live upload | Source and policy comparison | B1 receipt, B1 requalification, independent audit | **B1 pending** |
 | Input qualification | Trusted PASS receipt, independent approval, current-main comparison | #1903 comparison code and tests. No PASS receipt. External `MainIntegrationPolicy.json` has all three image pins `null`; `snapshot()` refuses it | Comparison and refusals | Full qualification by the operator; owner approval | **Blocked** (see #1903 interface) |
 | Shared-pair ownership | Exact IDs, generation, owner label, group | Format and verifier added here. No receipt | Schema, approval and pin refusals | Pair must exist and be read back by exact ID | **Missing** |
