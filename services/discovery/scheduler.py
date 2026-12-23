@@ -410,13 +410,18 @@ def read_source_policy_schedule(store, source_rows, at=None):
 
 
 def _discovery_profile_on(store, connection, profile_id):
-    """Fail closed: a missing profile or an OFF Discovery switch skips scheduled work."""
+    """Fail closed for missing profiles or an OFF Discovery switch.
+
+    A profile whose current version snapshot is stale keeps the legacy
+    ordinary-collection path instead of being dropped as missing.
+    """
     if not isinstance(profile_id, str) or not profile_id:
         return False
     try:
         profile = store.profile(profile_id, connection=connection)
     except NoResultFound:
-        return False
+        return connection.execute(select(m.profiles.c.id).where(
+            m.profiles.c.id == profile_id)).scalar_one_or_none() is not None
     return discovery_profile_enabled(profile)
 
 
