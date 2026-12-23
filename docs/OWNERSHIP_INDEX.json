@@ -461,6 +461,20 @@
       "sha256": "c8eedb93d299167327d6c9b19265fe7972fbd184448513ae55d23e39905c4ed7"
     },
     {
+      "path": "services/notifications/AREA.md",
+      "title": "Notification providers",
+      "summary": "Owns the opt-in server-side notification worker, strict private provider configuration, generic profile-owned terminal-operation event selection, the durable SQLite delivery journal, and ntfy, Discord, Slack and SMTP email provider adapters.",
+      "requirements": [
+        "MJ-REQ-204",
+        "MJ-REQ-204.N01",
+        "MJ-REQ-204.N02",
+        "MJ-REQ-204.N03",
+        "MJ-REQ-204.N04",
+        "MJ-REQ-204.N05"
+      ],
+      "sha256": "11f0f963c955e23418f392a14646fec4d34978edd6d4760521ba096ef1b0ab01"
+    },
+    {
       "path": "tools/verification/AREA.md",
       "title": "Control-plane verification",
       "summary": "Own catalogue completeness, dependency consistency and executed evidence tooling. Requirements: MJ-REQ-007, MJ-REQ-008, MJ-REQ-281, MJ-REQ-290 through MJ-REQ-300. Public interface: validate_catalogue(root: Path) -> list[str]; module CLI exits nonzero on inconsistency. No GitHub mutations or product/personal data access. Dependencies: Python standard library. Tests: python -m unittest discover -s tests. New validators must test observable invalid inputs, not exact source text.",
