@@ -31,7 +31,8 @@ def bundle(consumed, *, binding_changes=None, ownership_changes=None, release_ch
     ownership = {
         "schema_version": 1, "kind": gates.OWNERSHIP, "decision_id": "synthetic-decision",
         "owner": "synthetic-owner", "repository": core.REPOSITORY,
-        "generation": fake("generation", 32), "network_id": fake("network"),
+        "generation": fake("generation", 32), "listener_network_id": fake("network"),
+        "executor_network_id": fake("executor-network"),
         "egress_network_id": fake("egress"), "proxy_container_id": fake("proxy"),
         "proxy_image_id": gates.PROXY_IMAGE, "runner_group_id": 1,
         "observed_at": "2030-01-01T00:00:00Z", **(ownership_changes or {})}
@@ -73,8 +74,12 @@ def bundle(consumed, *, binding_changes=None, ownership_changes=None, release_ch
     return values
 
 
+def executor_id(registration):
+    return fake(f"executor-{registration['slot']}")
+
+
 def checkout(lease, registration, **changes):
-    return {"container_id": registration["container_id"], "head_sha": APP,
+    return {"container_id": executor_id(registration), "head_sha": APP,
             "source_tree": lease["source_tree"], "clean": True,
             "observed_at": "2030-01-01T00:10:00Z", **changes}
 
@@ -111,11 +116,12 @@ def live(tmp_path):
         lease, registrations[slot], run=values["run"], job=job(lease, slot))
         for slot in gates.SHARDS]
     checkouts = [gates.verify_checkout(
-        lease, item, observed=checkout(lease, item),
+        lease, item, executor_container_id=executor_id(item), observed=checkout(lease, item),
         runtime_report=report(lease, item["slot"])) for item in registrations]
     observations = [{
         "slot": item["slot"], "runner_id": item["runner_id"],
         "container_id": item["container_id"], "container_present": False,
+        "executor_container_id": executor_id(item), "executor_present": False,
         "runner_http_status": 404, "artifact_sha256": fake("artifact"),
         "job_log_sha256": fake("log"), "observed_at": "2030-01-01T00:20:00Z"}
         for item in registrations]
@@ -180,6 +186,7 @@ def test_pending_final_hash_is_refused(tmp_path, key, pending):
     {"binding_changes": {"source_ref": "refs/heads/a..b"}},
     {"ownership_changes": {"owner": "someone-else"}},
     {"ownership_changes": {"egress_network_id": fake("network")}},
+    {"ownership_changes": {"executor_network_id": fake("network")}},
     {"ownership_changes": {"runner_group_id": True}},
     {"release_changes": {"purpose": "activation"}},
     {"release_changes": {"expires_at": "2030-01-01T00:30:01Z"}},
@@ -264,6 +271,7 @@ def test_host_observed_checkout_must_match_the_binding(live, change):
     lease, registration = live["lease"], live["registrations"][0]
     with pytest.raises(Refused, match="observed checkout"):
         gates.verify_checkout(lease, registration,
+                              executor_container_id=executor_id(registration),
                               observed=checkout(lease, registration, **change),
                               runtime_report=report(lease, 0))
 
@@ -277,14 +285,16 @@ def test_host_observed_checkout_must_match_the_binding(live, change):
 def test_runtime_report_must_agree(live, change):
     lease, registration = live["lease"], live["registrations"][0]
     with pytest.raises(Refused, match="runtime report"):
-        gates.verify_checkout(lease, registration, observed=checkout(lease, registration),
+        gates.verify_checkout(lease, registration,
+                              executor_container_id=executor_id(registration), observed=checkout(lease, registration),
                               runtime_report=report(lease, 0, **change))
 
 
 def test_runtime_report_alone_is_not_an_observation(live):
     lease, registration = live["lease"], live["registrations"][0]
     with pytest.raises(Refused):
-        gates.verify_checkout(lease, registration, observed=None,
+        gates.verify_checkout(lease, registration,
+                              executor_container_id=executor_id(registration), observed=None,
                               runtime_report=report(lease, 0))
 
 
@@ -301,6 +311,8 @@ def test_exact_cleanup_identity_is_accepted_but_not_called_proof(live):
     {"container_present": True}, {"container_present": None}, {"runner_http_status": 200},
     {"container_id": fake("elsewhere")}, {"runner_id": "99"}, {"job_log_sha256": None},
     {"artifact_sha256": "0" * 64}, {"slot": 1}, {"extra": 1},
+    {"executor_present": True}, {"executor_present": None},
+    {"executor_container_id": fake("elsewhere")},
 ])
 def test_unproven_or_foreign_cleanup_is_refused(live, change):
     first, second = live["observations"]
@@ -318,3 +330,11 @@ def test_cleanup_needs_both_slots_once(live, name):
     for bad in (live[name][:1], [live[name][0], live[name][0]]):
         with pytest.raises(Refused):
             gates.verify_cleanup(live["lease"], **{**records, name: bad})
+
+
+def test_executor_must_not_be_the_listener(live):
+    lease, registration = live["lease"], live["registrations"][0]
+    with pytest.raises(Refused, match="separate executor"):
+        gates.verify_checkout(
+            lease, registration, executor_container_id=registration["container_id"],
+            observed=checkout(lease, registration), runtime_report=report(lease, 0))

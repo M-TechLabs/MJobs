@@ -72,46 +72,71 @@ class FakeJournal:
 
 
 class World:
-    """Both fake clients. faults maps a method name to a replacement or exception."""
+    """All fake clients. faults maps a method name to a replacement or exception."""
 
     def __init__(self, values):
         self.values = values
         self.clock = FakeClock()
         self.ownership = values["ownership"]
-        self.containers, self.runners, self.started = {}, {}, []
-        self.admissions, self.removed_running = {}, []
-        self.calls, self.faults = [], {}
+        self.containers, self.runners, self.started = {}, {}, {}
+        self.files, self.requests, self.jit_targets = {}, {}, []
+        self.labels = {}
+        self.calls, self.faults, self.removed = [], {}, []
+        self.removed_running = []
         self.job_seconds = 600
+        self.test_exit = 0
         self.lease_release = core.receipt_digest(values["release"])
         self.lease_binding = core.receipt_digest(values["binding"])
 
+    def role(self, container_id):
+        return "executor" if self.containers[container_id].endswith("-exec") else "listener"
+
+    def slot(self, container_id):
+        return int(self.containers[container_id].removesuffix("-exec")[-1])
+
     def running(self, container_id):
-        for ident, _, at in self.started:
-            if ident == container_id:
-                return self.clock.now() - at < self.job_seconds
-        return False
+        if container_id not in self.started:
+            return False
+        if self.role(container_id) == "executor":
+            return self.clock.now() - self.started[container_id] < self.job_seconds
+        # The listener's job ends once it has the host's result.
+        return (container_id, supervisor.RESULT_PATH) not in self.files
+
+    def outputs(self):
+        return {"outputs/ci/synthetic.xml": b"<testsuite/>"}
 
     def outcomes(self):
-        return {"outputs/ci/synthetic.xml": fake("junit")}
+        return {path: hashlib.sha256(data).hexdigest()
+                for path, data in self.outputs().items()}
+
+    def status(self):
+        return "FAIL_TESTS" if self.test_exit else "EXECUTED_PENDING_COMPARISON"
+
+    def report(self, slot):
+        return {
+            "app_sha": fixtures.APP, "source_tree": fake("source", 40),
+            "status": self.status(), "test_exit": self.test_exit, "outcomes": self.outcomes(),
+            "request": {
+                "request_id": fake("generation", 32), "mode": "qualification",
+                "repository": core.REPOSITORY, "source_sha": fixtures.APP,
+                "source_ref": "refs/heads/main", "profile_sha256": gates.PROFILE,
+                "slot": slot, "shard": gates.SHARDS[slot], "run_id": 10, "run_attempt": 1,
+                "postgres_template": False}}
 
     def report_bytes(self, slot):
-        return json.dumps({
-            "app_sha": fixtures.APP, "source_tree": fake("source", 40),
-            "outcomes": self.outcomes(),
-            "request": {"source_sha": fixtures.APP, "source_ref": "refs/heads/main",
-                        "shard": gates.SHARDS[slot]}}).encode()
+        return json.dumps(self.report(slot)).encode()
 
     def receipt(self, slot, **changes):
         return {
-            "schema_version": 1, "kind": job_receipt.KIND,
-            "status": "EXECUTED_PENDING_COMPARISON", "reason": None,
+            "schema_version": 1, "kind": job_receipt.KIND, "status": self.status(),
+            "reason": "tests" if self.test_exit else None,
             "generation": fake("generation", 32), "slot": slot, "shard": gates.SHARDS[slot],
             "run_id": 10, "run_attempt": 1, "job_id": 20 + slot,
             "workflow_head_sha": fixtures.MAIN,
             "workflow_blob_sha": gates.git_blob_sha(fixtures.WORKFLOW),
             "requested_sha": fixtures.APP, "source_tree": fake("source", 40),
             "release_sha256": self.lease_release, "binding_sha256": self.lease_binding,
-            "test_exit": 0,
+            "test_exit": self.test_exit,
             "runtime_report_sha256": hashlib.sha256(self.report_bytes(slot)).hexdigest(),
             "outcomes_sha256": core.receipt_digest(self.outcomes()), **changes}
 
@@ -130,8 +155,22 @@ class World:
 
     def mutations(self):
         return [name for name in self.calls if name in (
-            "create_runner", "start_runner", "remove_container", "generate_jitconfig",
-            "delete_runner")]
+            "create_container", "start_listener", "start_executor", "write",
+            "remove_container", "generate_jitconfig", "delete_runner")]
+
+
+class FakeWriter:
+    def __init__(self, world):
+        self.w = world
+
+    def create(self, file):
+        key = (file.container_id, file.path)
+        assert self.w.running(file.container_id) and self.w.role(file.container_id) == "listener"
+        assert key not in self.w.files
+        self.w.call("write", lambda: self.w.files.update({key: file}), file)
+
+    def read(self, container_id, path):
+        return self.w.call("read", lambda: self.w.files[(container_id, path)], container_id)
 
 
 class FakeDocker:
@@ -141,14 +180,23 @@ class FakeDocker:
     def fast_lane_containers(self):
         return self.w.call("fast_lane_containers", lambda: 0)
 
+    def capacity(self):
+        proxy = {"Id": self.w.ownership["proxy_container_id"], "HostConfig": {
+            "NanoCpus": 500_000_000, "Memory": 256 * 1024**2}}
+        return self.w.call("capacity", lambda: {
+            "containers": [proxy], "cpus": 12, "memory": 40 * 1024**3,
+            "host_cpu_percent": 10, "free_memory": 30 * 1024**3})
+
     def image_id(self, image_id):
         return self.w.call("image_id", lambda: image_id)
 
     def inspect_network(self, network_id):
-        internal = network_id == self.w.ownership["network_id"]
+        own = self.w.ownership
         return self.w.call("inspect_network", lambda: {
-            "Id": network_id, "Driver": "bridge", "Internal": internal, "EnableIPv6": False},
-            network_id)
+            "Id": network_id, "Driver": "bridge",
+            "Internal": network_id != own["egress_network_id"], "EnableIPv6": False,
+            "Containers": {own["proxy_container_id"]: {}},
+            "Labels": {supervisor.OWNER_LABEL: own["generation"]}}, network_id)
 
     def inspect_container(self, container_id):
         return self.w.call("inspect_container", lambda: self._row(container_id), container_id)
@@ -157,73 +205,81 @@ class FakeDocker:
         own = self.w.ownership
         if container_id == own["proxy_container_id"]:
             return {"Id": container_id, "Image": gates.PROXY_IMAGE, "NetworkSettings": {
-                "Networks": {"a": {"NetworkID": own["network_id"]},
-                             "b": {"NetworkID": own["egress_network_id"]}}}}
-        name = self.w.containers[container_id]
+                "Networks": {key: {"NetworkID": own[key],
+                                   "Aliases": [supervisor.PROXY_ALIAS]} for key in (
+                    "listener_network_id", "executor_network_id", "egress_network_id")}}}
+        role = self.w.role(container_id)
+        command, cpu, memory = supervisor.ROLES[role]
         return {
-            "Id": container_id, "Image": fixtures.RUNNER, "Name": "/" + name, "Mounts": [],
+            "Id": container_id, "Image": fixtures.RUNNER,
+            "Name": "/" + self.w.containers[container_id], "Mounts": [],
             "Config": {"User": "1001:1001", "Entrypoint": list(supervisor.ENTRYPOINT),
-                       "Cmd": ["listen"], "OpenStdin": True},
-            "NetworkSettings": {"Networks": {"a": {"NetworkID": own["network_id"]}}},
+                       "Cmd": [command], "OpenStdin": True, "Env": ["PATH=/usr/bin"],
+                       "Labels": dict(self.w.labels[container_id])},
+            "NetworkSettings": {"Networks": {"a": {"NetworkID": own[role + "_network_id"]}}},
             "HostConfig": {
                 "Privileged": False, "CapDrop": ["ALL"], "CapAdd": None,
-                "SecurityOpt": ["no-new-privileges:true"], "NanoCpus": supervisor.CPU,
-                "Memory": supervisor.MEMORY, "MemorySwap": supervisor.MEMORY, "PidsLimit": 512,
-                "RestartPolicy": {"Name": "no"}, "IpcMode": "private"}}
+                "SecurityOpt": ["no-new-privileges:true"], "NanoCpus": cpu, "Memory": memory,
+                "MemorySwap": memory, "PidsLimit": 512, "RestartPolicy": {"Name": "no"},
+                "IpcMode": "private"}}
 
-    def create_runner(self, *, name, image_id, network_id, generation):
+    def create_container(self, *, role, name, image_id, network_id, labels):
         def create():
             ident = fake("container-" + name)
             self.w.containers[ident] = name
+            self.w.labels[ident] = labels
             return ident
-        return self.w.call("create_runner", create, name)
+        assert network_id == self.w.ownership[role + "_network_id"]
+        return self.w.call("create_container", create, role)
 
-    def start_runner(self, container_id, stdin):
-        self.w.call("start_runner", lambda: self.w.started.append(
-            (container_id, stdin.reveal(), self.w.clock.now())), container_id)
+    def start_listener(self, container_id, stdin):
+        def start():
+            self.w.jit_targets.append((self.w.role(container_id), stdin.reveal()))
+            self.w.started[container_id] = self.w.clock.now()
+        self.w.call("start_listener", start, container_id)
+
+    def start_executor(self, container_id, stdin):
+        def start():
+            self.w.requests[container_id] = stdin
+            self.w.started[container_id] = self.w.clock.now()
+        self.w.call("start_executor", start, container_id)
 
     def container_state(self, container_id):
+        code = self.w.test_exit and int(self.w.role(container_id) == "executor")
         return self.w.call("container_state", lambda: {
-            "Id": container_id, "Running": self.w.running(container_id), "ExitCode": 0,
+            "Id": container_id, "Running": self.w.running(container_id), "ExitCode": code,
             "OOMKilled": False}, container_id)
 
-    def write_admission(self, container_id, path, content):
-        assert path == supervisor.ADMISSION_PATH and self.w.running(container_id)
-        self.w.call("write_admission", lambda: self.w.admissions.setdefault(
-            container_id, content), container_id)
-
-    def read_admission(self, container_id, path):
-        return self.w.call("read_admission", lambda: {
-            "content": self.w.admissions[container_id], "uid": 0, "gid": 0, "mode": 0o444,
-            "regular": True}, container_id)
-
-    def _slot(self, container_id):
-        return int(self.w.containers[container_id][-1])
-
     def observe_checkout(self, container_id):
+        assert self.w.role(container_id) == "executor" and not self.w.running(container_id)
         return self.w.call("observe_checkout", lambda: {
             "container_id": container_id, "head_sha": fixtures.APP,
             "source_tree": fake("source", 40), "clean": True,
             "observed_at": "2030-01-01T00:15:00Z"}, container_id)
 
-    def runtime_report(self, container_id):
-        return self.w.call("runtime_report", lambda: self.w.report_bytes(
-            self._slot(container_id)), container_id)
-
     def copy_file(self, container_id, path, max_bytes):
-        assert (path, max_bytes) == (job_receipt.CONTAINER_PATH, 16384)
-        return self.w.call("copy_file", lambda: self.w.receipt_bytes(
-            self._slot(container_id)), container_id)
+        assert not self.w.running(container_id)
+        slot = self.w.slot(container_id)
+        if path == supervisor.RUNTIME_REPORT_PATH:
+            return self.w.call("runtime_report", lambda: self.w.report_bytes(slot), path)
+        if path == job_receipt.CONTAINER_PATH:
+            assert self.w.role(container_id) == "listener"
+            return self.w.call("copy_receipt", lambda: self.w.receipt_bytes(slot), path)
+        prefix = f"/work/{fake('generation', 32)}/source/"
+        return self.w.call("copy_output", lambda: self.w.outputs()[path.removeprefix(prefix)],
+                           path)
 
     def saved_log_sha256(self, container_id):
         return self.w.call("saved_log_sha256", lambda: fake("log-" + container_id),
                            container_id)
 
     def remove_container(self, container_id):
-        if self.w.running(container_id):
+        def remove():
+            self.w.removed.append(container_id)
+            self.w.containers.pop(container_id)
+        if container_id in self.w.containers and self.w.running(container_id):
             self.w.removed_running.append(container_id)
-        self.w.call("remove_container", lambda: self.w.containers.pop(container_id),
-                    container_id)
+        self.w.call("remove_container", remove, container_id)
 
     def container_exists(self, container_id):
         return self.w.call("container_exists", lambda: container_id in self.w.containers,
@@ -265,13 +321,16 @@ class FakeGitHub:
 
     def jobs(self, run_id, run_attempt):
         def jobs():
-            if len(self.w.started) < 2:
+            listeners = {self.w.slot(i): i for i in self.w.started
+                         if i in self.w.containers and self.w.role(i) == "listener"}
+            if len(listeners) < 2:
                 return []
-            done = self.w.clock.now() - self.w.started[0][2] >= self.w.job_seconds
+            done = {slot: not self.w.running(i) for slot, i in listeners.items()}
+            failed = "failure" if self.w.test_exit else "success"
             return [{
                 "id": 20 + slot, "run_id": 10, "run_attempt": 1, "head_sha": fixtures.MAIN,
-                "status": "completed" if done else "in_progress",
-                "conclusion": "success" if done else None,
+                "status": "completed" if done[slot] else "in_progress",
+                "conclusion": failed if done[slot] else None,
                 "name": f"B1 qualification / shard {gates.SHARDS[slot]}",
                 "runner_id": 30 + slot, "runner_name": self.w.runners[30 + slot]["name"],
                 "runner_group_id": 1, "labels": sorted(gates.slot_labels(slot))}
@@ -323,6 +382,7 @@ class Harness:
     def run(self):
         return supervisor.run_window(
             self.documents, run_id=10, docker=FakeDocker(self.world),
+            writer=FakeWriter(self.world),
             github=FakeGitHub(self.world), journal=self.journal, clock=self.world.clock,
             consumed_directory=self.consumed)
 
@@ -339,22 +399,83 @@ def assert_quarantined_and_removed(harness, result):
     assert harness.journal.open
 
 
+def lid(slot):
+    return fake("container-" + gates.runner_name(fake("generation", 32), slot))
+
+
+def eid(slot):
+    return fake("container-" + gates.executor_name(fake("generation", 32), slot))
+
+
+ADMISSION_KEYS = {
+    "schema_version", "kind", "repository", "workflow_path", "workflow_head_sha",
+    "workflow_blob_sha", "run_id", "run_attempt", "job_id", "generation", "slot", "shard",
+    "runner_name", "requested_sha", "source_ref", "source_tree", "release_sha256",
+    "binding_sha256", "stop_at"}
+RESULT_KEYS = {
+    "schema_version", "kind", "generation", "slot", "shard", "run_id", "run_attempt",
+    "job_id", "requested_sha", "source_tree", "release_sha256", "binding_sha256",
+    "executor_container_id", "executor_exit", "status", "test_exit",
+    "admission_sha256", "executor_image_id", "executor_network_id", "oom_killed",
+    "runtime_report_sha256", "outcomes_sha256"}
+
+
+def record(world, slot, path):
+    return json.loads(world.files[(lid(slot), path)].content)
+
+
 def test_full_sequence_completes_without_claiming_proof(harness):
     result = harness.run()
     world = harness.world
     assert result["status"] == "COMPLETED_UNPROVEN", result["problems"]
     assert result["live_proof"] == "NOT_ESTABLISHED"
-    assert [item["slot"] for item in result["cleanup"]["removed"]] == [0, 1]
-    assert [job["attribution"]["shard"] for job in result["jobs"]] == [5, 4]
-    assert [job["checkout"]["app_sha"] for job in result["jobs"]] == [fixtures.APP] * 2
-    assert result["lease"]["workflow_head_sha"] == fixtures.MAIN != fixtures.APP
+    assert result["cleanup"]["removed"][0]["executor_container_id"] == eid(0)
+    assert sorted(world.removed) == sorted([lid(0), lid(1), eid(0), eid(1)])
     assert not world.containers and not world.runners and not harness.journal.open
     assert len(list(harness.consumed.glob("*.consumed"))) == 1
+    assert world.jit_targets == [("listener", JIT)] * 2
+    assert JIT.encode() not in b"".join(world.requests.values())
     assert JIT not in json.dumps(result) + json.dumps(harness.journal.events)
-    assert JIT not in repr(supervisor.Secret(JIT))
     names = [event["event"] for event in harness.journal.events]
     assert names.index("create-intent") < names.index("created")
-    assert names.index("register-intent") < names.index("registered")
+
+
+def test_each_slot_gets_its_own_records_request_and_order(harness):
+    harness.run()
+    world = harness.world
+    for slot in gates.SHARDS:
+        admission = record(world, slot, supervisor.ADMISSION_PATH)
+        assert set(admission) == ADMISSION_KEYS
+        assert (admission["slot"], admission["shard"]) == (slot, gates.SHARDS[slot])
+        assert admission["stop_at"] == STOP - 300 and admission["stop_at"] - START <= 1800
+        request = json.loads(world.requests[eid(slot)])
+        assert request == world.report(slot)["request"]
+        assert len(world.requests[eid(slot)]) <= 8192
+        outcome = record(world, slot, supervisor.RESULT_PATH)
+        assert set(outcome) == RESULT_KEYS
+        assert outcome["executor_container_id"] == eid(slot)
+        raw = world.files[(lid(slot), supervisor.ADMISSION_PATH)].content
+        assert outcome["admission_sha256"] == hashlib.sha256(raw).hexdigest()
+        assert outcome["executor_image_id"] == fixtures.RUNNER
+        assert outcome["executor_network_id"] == world.ownership["executor_network_id"]
+        assert outcome["oom_killed"] is False
+        assert world.labels[eid(slot)] == supervisor.container_labels(
+            fake("generation", 32), "executor", slot)
+        assert (outcome["status"], outcome["test_exit"]) == ("EXECUTED_PENDING_COMPARISON", 0)
+    calls = world.calls
+    first = [calls.index(name) for name in (
+        "start_listener", "jobs", "write", "start_executor", "runtime_report",
+        "observe_checkout", "copy_output", "copy_receipt")]
+    assert first == sorted(first)
+    assert not world.removed_running
+
+
+def test_failed_tests_complete_as_failure_not_pass(harness):
+    harness.world.test_exit = 1
+    result = harness.run()
+    assert result["status"] == "COMPLETED_UNPROVEN", result["problems"]
+    assert [job["result"]["status"] for job in result["jobs"]] == ["FAIL_TESTS"] * 2
+    assert [job["conclusion"] for job in result["jobs"]] == ["failure"] * 2
 
 
 def test_second_window_cannot_replay_the_release(harness):
@@ -389,7 +510,7 @@ def test_unreviewed_configuration_touches_nothing(tmp_path, changes):
 @pytest.mark.parametrize(("name", "answer"), [
     ("pilot_runners", 1), ("fast_lane_runners", 1), ("fast_lane_containers", 1),
     ("image_id", "sha256:" + "1" * 64), ("main_sha", fixtures.APP), ("file_at", b"changed"),
-    ("inspect_network", {}), ("inspect_container", {}),
+    ("inspect_network", {}), ("inspect_container", {}), ("capacity", {}),
 ])
 def test_failed_preflight_neither_burns_the_nonce_nor_mutates(harness, name, answer):
     harness.world.faults[name] = lambda default, *args: answer
@@ -400,10 +521,28 @@ def test_failed_preflight_neither_burns_the_nonce_nor_mutates(harness, name, ans
 
 
 @pytest.mark.parametrize("change", [
+    {"cpus": 6}, {"memory": 13 * 1024**3}, {"host_cpu_percent": 70},
+    {"free_memory": 11 * 1024**3}, {"containers": []},
+])
+def test_capacity_counts_all_four_containers_and_the_reserve(harness, change):
+    harness.world.faults["capacity"] = lambda default: {**default(), **change}
+    with pytest.raises(Refused):
+        harness.run()
+    assert not harness.world.mutations()
+
+
+def test_foreign_member_on_an_internal_network_is_refused(harness):
+    harness.world.faults["inspect_network"] = lambda default, ident: {
+        **default(), "Containers": {fake("stranger"): {}}}
+    with pytest.raises(Refused, match="shared network"):
+        harness.run()
+
+
+@pytest.mark.parametrize("change", [
     {"runner_group_id": None}, {"runner_group_id": 2}, {"name": "other"}, {"id": 99},
     {"labels": []}, "missing-group",
 ])
-def test_bad_registration_readback_never_starts_a_runner(harness, change):
+def test_bad_registration_readback_never_starts_anything(harness, change):
     def alter(default, *args):
         row = default()
         if change == "missing-group":
@@ -412,21 +551,33 @@ def test_bad_registration_readback_never_starts_a_runner(harness, change):
         return {**row, **change}
     harness.world.faults["runner"] = alter
     result = harness.run()
-    assert "start_runner" not in harness.world.calls
+    assert not harness.world.started
     assert_quarantined_and_removed(harness, result)
 
 
-@pytest.mark.parametrize("key", ["Privileged", "PidsLimit", "Binds"])
-def test_unsafe_container_is_removed_before_registration(harness, key):
-    def alter(default, container_id):
+@pytest.mark.parametrize(("role", "section", "key", "value"), [
+    ("listener", "HostConfig", "Privileged", True),
+    ("listener", "HostConfig", "NanoCpus", 1_900_000_000),
+    ("listener", "HostConfig", "Binds", ["/:/host"]),
+    ("listener", "Config", "Cmd", ["qualify"]),
+    ("executor", "HostConfig", "Memory", 8 * 1024**3),
+    ("executor", "HostConfig", "Links", ["listener"]),
+    ("executor", "Config", "Env", ["GITHUB_TOKEN=x"]),
+    ("executor", "Config", "Env", ["ACTIONS_RUNTIME_TOKEN=x"]),
+    ("executor", "Config", "Labels", {}),
+    ("executor", "Config", "Cmd", ["listen"]),
+    ("executor", "NetworkSettings", "Networks", {"a": {"NetworkID": fake("network")}}),
+    ("executor", "NetworkSettings", "Networks", {}),
+])
+def test_unsafe_container_is_never_started(harness, role, section, key, value):
+    def alter(default, ident):
         row = default()
-        if "HostConfig" in row:
-            row["HostConfig"][key] = {"Privileged": True, "PidsLimit": 0,
-                                      "Binds": ["/:/host"]}[key]
+        if ident in harness.world.containers and harness.world.role(ident) == role:
+            row[section][key] = value
         return row
     harness.world.faults["inspect_container"] = alter
     result = harness.run()
-    assert "generate_jitconfig" not in harness.world.calls
+    assert f"start_{role}" not in harness.world.calls
     assert_quarantined_and_removed(harness, result)
 
 
@@ -434,37 +585,138 @@ def test_unsafe_container_is_removed_before_registration(harness, key):
     {"name": "B1 qualification / shard 4"}, {"runner_group_id": None},
     {"labels": sorted(gates.LABELS)}, {"head_sha": fixtures.APP},
 ])
-def test_mismatched_job_readback_quarantines(harness, change):
+def test_mismatched_job_readback_admits_nothing_for_it(harness, change):
     def alter(default):
         jobs = default()
         return [{**jobs[0], **change}, jobs[1]] if jobs else jobs
     harness.world.faults["jobs"] = alter
     assert_quarantined_and_removed(harness, harness.run())
+    assert not harness.world.files and not harness.world.requests
 
 
-@pytest.mark.parametrize(("name", "answer"), [
-    ("observe_checkout", None), ("runtime_report", b"{}"), ("artifacts", {}),
-    ("download_artifact", b""), ("copy_file", b""),
-    ("job_log_sha256", ""), ("saved_log_sha256", ""),
-])
-def test_missing_evidence_quarantines_but_still_removes(harness, name, answer):
-    harness.world.faults[name] = lambda default, *args: answer
-    assert_quarantined_and_removed(harness, harness.run())
-
-
-def test_jobs_not_finished_by_the_work_deadline_are_torn_down_in_time(harness):
-    harness.world.job_seconds = 10_000
+def test_no_executor_without_assignment(harness):
+    harness.world.faults["jobs"] = lambda default: []
     result = harness.run()
-    assert "work deadline reached" in result["problems"]
+    assert not harness.world.files and not harness.world.requests
     assert harness.world.clock.now() == STOP - 300
     assert_quarantined_and_removed(harness, result)
 
 
+@pytest.mark.parametrize("change", [
+    {"content": b"{}"}, {"mode": 0o644}, None,
+])
+def test_admission_readback_mismatch_blocks_the_executor(harness, change):
+    def alter(default, *args):
+        file = default()
+        if change is None:
+            return None
+        bad = object.__new__(supervisor.RootFile)
+        bad.__dict__.update({**file.__dict__, **change})
+        return bad
+    harness.world.faults["read"] = alter
+    result = harness.run()
+    assert "admission.json readback mismatch" in result["problems"]
+    assert not harness.world.requests
+    assert_quarantined_and_removed(harness, result)
+
+
+@pytest.mark.parametrize(("path", "content", "extra"), [
+    ("/etc/passwd", b"x", {}), (supervisor.ADMISSION_PATH, b"", {}),
+    (supervisor.ADMISSION_PATH, b"x" * 4097, {}), (supervisor.RESULT_PATH, b"x", {"uid": 1001}),
+    (supervisor.RESULT_PATH, b"x", {"mode": 0o644}),
+    (supervisor.RESULT_PATH, b"x", {"regular": False}),
+])
+def test_writer_contract_is_exact(path, content, extra):
+    with pytest.raises(Refused):
+        supervisor.RootFile(fake("container"), path, content, **extra)
+
+
+def report_fault(change):
+    def alter(default, path):
+        value = json.loads(default())
+        change(value)
+        return json.dumps(value).encode()
+    return alter
+
+
+@pytest.mark.parametrize(("name", "fault"), [
+    ("runtime_report", lambda default, path: b"{}"),
+    ("runtime_report", report_fault(lambda v: v["request"].update(run_id=9))),
+    ("runtime_report", report_fault(lambda v: v.update(outcomes={}))),
+    ("runtime_report", report_fault(lambda v: v.update(test_exit=None))),
+    ("runtime_report", report_fault(lambda v: v.update(status="FAIL_SETUP"))),
+    ("runtime_report", report_fault(lambda v: v.update(app_sha=fixtures.MAIN))),
+    ("runtime_report", report_fault(lambda v: v.update(outcomes={"../x": fake("x")}))),
+    ("copy_output", lambda default, path: b"changed"),
+    ("observe_checkout", lambda default, ident: {**default(), "clean": False}),
+])
+def test_stale_or_partial_executor_evidence_is_relayed_as_setup_failure(harness, name, fault):
+    harness.world.faults[name] = fault
+    result = harness.run()
+    assert any(item.startswith("executor evidence") for item in result["problems"])
+    written = [json.loads(file.content) for (_, path), file in harness.world.files.items()
+               if path == supervisor.RESULT_PATH]
+    assert written and all(item["status"] == "FAIL_SETUP" and item["test_exit"] is None
+                           and item["runtime_report_sha256"] is None for item in written)
+    assert result["cleanup"] is None
+    assert not harness.world.containers and not harness.world.runners and harness.journal.open
+
+
+@pytest.mark.parametrize(("name", "answer"), [
+    ("artifacts", {}), ("download_artifact", b""), ("copy_receipt", b""),
+    ("job_log_sha256", ""), ("saved_log_sha256", ""),
+])
+def test_missing_listener_evidence_quarantines_but_still_removes(harness, name, answer):
+    harness.world.faults[name] = lambda default, *args: answer
+    assert_quarantined_and_removed(harness, harness.run())
+
+
+@pytest.mark.parametrize("name", [
+    "start_listener", "start_executor", "jobs", "container_state", "write", "read",
+    "runtime_report", "copy_output", "observe_checkout", "copy_receipt",
+    "download_artifact",
+])
+def test_client_timeout_quarantines_and_removes(harness, name):
+    harness.world.faults[name] = TimeoutError("body " + JIT)
+    result = harness.run()
+    assert "TimeoutError" in result["problems"]
+    assert JIT not in json.dumps(result)
+    assert_quarantined_and_removed(harness, result)
+
+
+def test_executor_that_never_finishes_is_removed_before_the_stop(harness):
+    harness.world.job_seconds = 10_000
+    result = harness.run()
+    assert "work deadline reached" in result["problems"]
+    assert harness.world.clock.now() == STOP - 300
+    assert len(harness.world.removed_running) == 4
+    assert_quarantined_and_removed(harness, result)
+
+
+def test_job_that_completes_without_a_host_result_quarantines(harness):
+    def early(default):
+        return [{**job, "status": "completed", "conclusion": "success"} for job in default()]
+    harness.world.faults["jobs"] = early
+    result = harness.run()
+    assert "job completed without a host result" in result["problems"]
+    assert_quarantined_and_removed(harness, result)
+
+
+def test_listener_that_stops_without_a_job_is_not_waited_out(harness):
+    harness.world.faults["jobs"] = lambda default: []
+    harness.world.faults["container_state"] = lambda default, ident: {
+        **default(), "Running": False}
+    result = harness.run()
+    assert "listener stopped before its job completed" in result["problems"]
+    assert harness.world.clock.now() == START + supervisor.STOPPED_GRACE_SECONDS
+    assert_quarantined_and_removed(harness, result)
+
+
 def test_slow_creation_stops_before_registration(harness):
-    def slow(default, name):
+    def slow(default, role):
         harness.world.clock.time = STOP - 300
         return default()
-    harness.world.faults["create_runner"] = slow
+    harness.world.faults["create_container"] = slow
     result = harness.run()
     assert "generate_jitconfig" not in harness.world.calls
     assert_quarantined_and_removed(harness, result)
@@ -480,15 +732,15 @@ def test_cleanup_past_the_absolute_stop_is_not_reported_complete(harness):
     assert_quarantined_and_removed(harness, result)
 
 
-@pytest.mark.parametrize(("name", "kind"), [
-    ("remove_container", "container"), ("container_exists", "container"),
-    ("runner_status", "runner"),
+@pytest.mark.parametrize(("name", "kinds"), [
+    ("remove_container", ["executor", "listener"]),
+    ("container_exists", ["executor", "listener"]), ("runner_status", ["runner"]),
 ])
-def test_unproven_removal_leaves_exact_residue(harness, name, kind):
+def test_unproven_removal_leaves_exact_residue(harness, name, kinds):
     harness.world.faults[name] = OSError("response body with " + JIT)
     result = harness.run()
     assert result["status"] == "QUARANTINED" and result["cleanup"] is None
-    assert [item["kind"] for item in result["residue"]] == [kind] * 2
+    assert [item["kind"] for item in result["residue"]] == kinds * 2
     assert all(item["id"] for item in result["residue"])
     assert JIT not in json.dumps(result) + json.dumps(harness.journal.events)
     assert harness.journal.open
@@ -502,20 +754,25 @@ def test_already_removed_ephemeral_runner_is_accepted_on_readback(harness):
     assert harness.run()["status"] == "COMPLETED_UNPROVEN"
 
 
-@pytest.mark.parametrize(("name", "kind"), [
-    ("create_runner", "container"), ("generate_jitconfig", "runner"),
+@pytest.mark.parametrize(("method", "kind", "role"), [
+    ("create_container", "listener", "listener"), ("create_container", "executor", "executor"),
+    ("generate_jitconfig", "runner", None),
 ])
-def test_lost_mutation_response_is_residue_and_never_removed_by_name(harness, name, kind):
-    def lost(default, *args):
-        default()
-        raise TimeoutError
-    harness.world.faults[name] = lost
+def test_lost_mutation_response_is_residue_and_never_removed_by_name(
+        harness, method, kind, role):
+    def lost(default, argument):
+        value = default()
+        if role in (None, argument):
+            raise TimeoutError
+        return value
+    harness.world.faults[method] = lost
     result = harness.run()
     assert result["status"] == "QUARANTINED"
-    assert result["residue"] == [{"slot": 0, "kind": kind, "id": None,
-                                  "name": gates.runner_name(fake("generation", 32), 0)}]
+    assert [(item["kind"], item["id"]) for item in result["residue"]] == [(kind, None)]
+    assert result["residue"][0]["name"].endswith("-exec") is (kind == "executor")
     # The unknown resource is left for the operator.
-    assert len(harness.world.containers if kind == "container" else harness.world.runners) == 1
+    left = harness.world.runners if kind == "runner" else harness.world.containers
+    assert len(left) == 1
 
 
 def test_interrupt_cleans_up_then_propagates(harness):
@@ -527,122 +784,37 @@ def test_interrupt_cleans_up_then_propagates(harness):
 
 
 def test_shared_pair_is_never_removed(harness):
-    removed = []
-    harness.world.faults["remove_container"] = lambda default, ident: (
-        removed.append(ident), default())
     harness.run()
-    assert len(removed) == 2
-    assert harness.world.ownership["proxy_container_id"] not in removed
+    assert harness.world.ownership["proxy_container_id"] not in harness.world.removed
 
 
-RECORD_KEYS = {
-    "schema_version", "kind", "repository", "workflow_path", "workflow_head_sha",
-    "workflow_blob_sha", "run_id", "run_attempt", "job_id", "generation", "slot", "shard",
-    "runner_name", "requested_sha", "source_ref", "source_tree", "release_sha256",
-    "binding_sha256", "stop_at"}
-
-
-def test_each_owned_container_gets_only_its_own_admission(harness):
-    result = harness.run()
-    records = {ident: json.loads(raw) for ident, raw in harness.world.admissions.items()}
-    assert len(records) == 2
-    for job in result["jobs"]:
-        ident = fake("container-" + job["runner_name"])
-        record = records[ident]
-        assert set(record) == RECORD_KEYS
-        assert (record["slot"], record["shard"]) == (job["slot"], job["shard"])
-        assert record["job_id"] == job["attribution"]["job_id"]
-        assert record["runner_name"] == job["runner_name"]
-        assert (record["requested_sha"], record["source_ref"]) == (
-            fixtures.APP, "refs/heads/main")
-        assert record["workflow_head_sha"] == fixtures.MAIN
-        assert record["stop_at"] == STOP - 300 and 0 < record["stop_at"] - START <= 1800
-    calls = harness.world.calls
-    assert calls.index("start_runner") < calls.index("jobs") < calls.index("write_admission")
-    assert calls.index("write_admission") < calls.index("observe_checkout")
-    assert not harness.world.removed_running
-
-
-@pytest.mark.parametrize("change", [
-    {"content": b"{}"}, {"uid": 1001}, {"gid": 1001}, {"mode": 0o644}, {"regular": False},
-    {"extra": 1},
-])
-def test_admission_readback_mismatch_quarantines(harness, change):
-    harness.world.faults["read_admission"] = lambda default, *args: {**default(), **change}
-    result = harness.run()
-    assert "admission readback mismatch" in result["problems"]
-    assert_quarantined_and_removed(harness, result)
-    assert harness.world.removed_running
-
-
-@pytest.mark.parametrize("name", [
-    "start_runner", "jobs", "container_state", "write_admission", "read_admission",
-    "observe_checkout", "copy_file", "download_artifact",
-])
-def test_client_timeout_quarantines_and_removes(harness, name):
-    harness.world.faults[name] = TimeoutError("body " + JIT)
-    result = harness.run()
-    assert "TimeoutError" in result["problems"]
-    assert JIT not in json.dumps(result)
-    assert_quarantined_and_removed(harness, result)
-
-
-def test_no_admission_without_an_assigned_job(harness):
-    harness.world.faults["jobs"] = lambda default: []
-    harness.world.job_seconds = 10_000
-    result = harness.run()
-    assert "write_admission" not in harness.world.calls
-    assert harness.world.clock.now() == STOP - 300
-    assert_quarantined_and_removed(harness, result)
-
-
-def test_container_that_stops_without_a_job_is_not_waited_out(harness):
-    harness.world.faults["jobs"] = lambda default: []
-    harness.world.job_seconds = 0
-    result = harness.run()
-    assert "listener stopped before its job completed" in result["problems"]
-    assert harness.world.clock.now() == START + supervisor.STOPPED_GRACE_SECONDS
-    assert_quarantined_and_removed(harness, result)
-
-
-def test_job_finished_before_admission_quarantines(harness):
-    harness.world.job_seconds = 0
-    result = harness.run()
-    assert "job completed without an admission record" in result["problems"]
-    assert "write_admission" not in harness.world.calls
-    assert_quarantined_and_removed(harness, result)
-
-
-@pytest.mark.parametrize("change", [
-    {"ExitCode": 1}, {"ExitCode": None}, {"OOMKilled": True}, {"Id": "other"}, {"Running": None},
-])
-def test_bad_stopped_state_is_not_inspected(harness, change):
-    def alter(default, container_id):
+def test_oom_executor_is_reported_as_setup_failure(harness):
+    def alter(default, ident):
         state = default()
-        return state if state["Running"] else {**state, **change}
+        if harness.world.role(ident) == "executor" and not state["Running"]:
+            return {**state, "OOMKilled": True}
+        return state
     harness.world.faults["container_state"] = alter
     result = harness.run()
-    assert "observe_checkout" not in harness.world.calls
-    assert_quarantined_and_removed(harness, result)
+    written = [job["result"] for job in result["jobs"] if job["result"]]
+    assert written and all(item["status"] == "FAIL_SETUP" and item["oom_killed"] is True
+                           for item in written)
+    assert result["status"] == "QUARANTINED" and not harness.world.containers
 
 
-def test_container_still_running_after_its_job_hits_the_deadline(harness):
-    harness.world.faults["container_state"] = lambda default, ident: {
-        **default(), "Running": True}
-    result = harness.run()
-    assert "work deadline reached" in result["problems"]
-    assert "observe_checkout" not in harness.world.calls
-    assert harness.world.clock.now() == STOP - 300
-    assert_quarantined_and_removed(harness, result)
+@pytest.mark.parametrize("change", ["Labels", "Aliases"])
+def test_network_label_and_proxy_alias_are_required(harness, change):
+    def network(default, ident):
+        return {**default(), "Labels": {}}
 
-
-def test_image_without_the_listen_command_is_removed_before_registration(harness):
-    def alter(default, container_id):
+    def proxy(default, ident):
         row = default()
-        if "Config" in row:
-            row["Config"]["Cmd"] = ["qualify"]
+        for item in row["NetworkSettings"]["Networks"].values():
+            item["Aliases"] = []
         return row
-    harness.world.faults["inspect_container"] = alter
-    result = harness.run()
-    assert "generate_jitconfig" not in harness.world.calls
-    assert_quarantined_and_removed(harness, result)
+    name, fault = (("inspect_network", network) if change == "Labels"
+                   else ("inspect_container", proxy))
+    harness.world.faults[name] = fault
+    with pytest.raises(Refused):
+        harness.run()
+    assert not harness.world.mutations()

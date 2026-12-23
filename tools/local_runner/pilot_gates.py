@@ -1,7 +1,8 @@
 """Offline, fail-closed checks for the manual B1 database pilot (interface v1).
 
-Follows infra/local-runner/db-runner-pilot at 855ed27be, plus one shard label per
-slot, which that head and the workflow do not declare yet. Nothing here calls
+Follows infra/local-runner/db-runner-pilot and the approved two-container design:
+per slot a listener holding the runner registration and a credential-free
+executor, on separate internal networks. Nothing here calls
 GitHub or Docker, registers a runner or starts a container. The caller supplies
 receipts and raw readback objects; this module cannot tell an authenticated
 response from a fabricated one. A returned record therefore means the supplied
@@ -43,7 +44,8 @@ _BINDING_KEYS = frozenset({
 })
 _OWNERSHIP_KEYS = frozenset({
     "schema_version", "kind", "decision_id", "owner", "repository", "generation",
-    "network_id", "egress_network_id", "proxy_container_id", "proxy_image_id",
+    "listener_network_id", "executor_network_id", "egress_network_id",
+    "proxy_container_id", "proxy_image_id",
     "runner_group_id", "observed_at",
 })
 _RELEASE_KEYS = frozenset({
@@ -77,8 +79,12 @@ def git_blob_sha(content: bytes) -> str:
 
 
 def runner_name(generation: str, slot: int) -> str:
-    """Same value as the container name in contract.create_command."""
+    """Same value as the listener's container name."""
     return f"b1-pilot-{generation}-{slot}"
+
+
+def executor_name(generation: str, slot: int) -> str:
+    return runner_name(generation, slot) + "-exec"
 
 
 def slot_labels(slot: int) -> frozenset:
@@ -123,9 +129,10 @@ def _verify_ownership(receipt: object, approval: object, binding: dict) -> str:
     core._refuse(any(receipt[key] != binding[key] for key in
                      ("decision_id", "owner", "repository", "proxy_image_id"))
                  or digest != binding["ownership_receipt_sha256"], "pilot ownership mismatch")
-    ids = [receipt[key] for key in ("network_id", "egress_network_id", "proxy_container_id")]
+    ids = [receipt[key] for key in ("listener_network_id", "executor_network_id",
+                                    "egress_network_id", "proxy_container_id")]
     core._refuse(not _final(receipt["generation"], 32) or not all(_final(i, 64) for i in ids)
-                 or len(set(ids)) != 3, "exact distinct pilot identities required")
+                 or len(set(ids)) != 4, "exact distinct pilot identities required")
     core._refuse(not _positive(receipt["runner_group_id"]), "runner group required")
     core._timestamp(receipt["observed_at"])
     return digest
@@ -296,21 +303,24 @@ def attribute_assignment(lease: dict, registration: dict, *, run: object, job: o
             "binding_sha256": lease["binding_sha256"], "live_proof": NOT_PROVEN}
 
 
-def verify_checkout(lease: dict, registration: dict, *, observed: object,
-                    runtime_report: object) -> dict:
+def verify_checkout(lease: dict, registration: dict, *, executor_container_id: str,
+                    observed: object, runtime_report: object) -> dict:
     """Compare the approved application SHA with what actually ran.
 
-    observed must come from the host's own inspection of the slot container, not
+    observed must come from the host's own inspection of the stopped executor, not
     from job output, environment or dispatch inputs. runtime_report is the
     container's runtime.json: untrusted, so it must agree but never suffices.
     """
     expected = _slot(lease, registration.get("slot"))
     core._refuse(registration.get("generation") != lease["generation"],
                  "registration belongs to another lease")
+    core._refuse(not _final(executor_container_id, 64)
+                 or executor_container_id == registration["container_id"],
+                 "separate executor container required")
     core._refuse(
         not isinstance(observed, dict)
         or set(observed) != {"container_id", "head_sha", "source_tree", "clean", "observed_at"}
-        or observed["container_id"] != registration["container_id"]
+        or observed["container_id"] != executor_container_id
         or observed["head_sha"] != lease["requested_sha"]
         or observed["source_tree"] != lease["source_tree"]
         or observed["clean"] is not True, "observed checkout mismatch; quarantine")
@@ -325,6 +335,7 @@ def verify_checkout(lease: dict, registration: dict, *, observed: object,
         "runtime report mismatch; quarantine")
     return {"generation": lease["generation"], "slot": expected["slot"],
             "shard": expected["shard"], "container_id": registration["container_id"],
+            "executor_container_id": executor_container_id,
             "runner_id": registration["runner_id"], "app_sha": observed["head_sha"],
             "source_tree": observed["source_tree"],
             "runtime_report_sha256": receipt_digest(runtime_report), "live_proof": NOT_PROVEN}
@@ -332,9 +343,9 @@ def verify_checkout(lease: dict, registration: dict, *, observed: object,
 
 def verify_cleanup(lease: dict, *, registrations: list, attributions: list,
                    checkouts: list, observations: list) -> dict:
-    """Require absence of exactly the containers and runners of this lease.
+    """Require absence of exactly both containers and the runner of each slot.
 
-    Each observation is an inspect by container ID and a GET by runner ID, plus
+    Each observation is an inspect by each container ID and a GET by runner ID, plus
     digests of the saved artifact and job log. The digests are not opened here.
     """
     registered = _pair(registrations)
@@ -345,6 +356,9 @@ def verify_cleanup(lease: dict, *, registrations: list, attributions: list,
                      or any(item.get(key) != known[key] for key in ("runner_id", "container_id"))
                      for item, known in zip(checked, registered, strict=True)),
                  "checkout identity mismatch; quarantine")
+    containers = [item.get("container_id") for item in registered]
+    containers += [item.get("executor_container_id") for item in checked]
+    core._refuse(len(set(containers)) != 2 * len(SHARDS), "duplicate container identity")
     observed = _pair(observations)
     core._refuse(len({item.get("job_id") for item in attributed}) != len(SHARDS),
                  "duplicate job attribution")
@@ -356,16 +370,21 @@ def verify_cleanup(lease: dict, *, registrations: list, attributions: list,
             or any(item.get(key) != known.get(key) for item in (job, seen)
                    for key in ("runner_id", "container_id")),
             "cleanup identity mismatch; quarantine")
+        core._refuse(seen.get("executor_container_id")
+                     != checked[slot]["executor_container_id"],
+                     "cleanup identity mismatch; quarantine")
         core._refuse(
             set(seen) != {"slot", "runner_id", "container_id", "container_present",
-                          "runner_http_status", "artifact_sha256", "job_log_sha256",
+                          "executor_container_id", "executor_present", "runner_http_status", "artifact_sha256", "job_log_sha256",
                           "observed_at"}
             or seen["container_present"] is not False
+            or seen["executor_present"] is not False
             or type(seen["runner_http_status"]) is not int or seen["runner_http_status"] != 404
             or not _final(seen["artifact_sha256"], 64) or not _final(seen["job_log_sha256"], 64),
             "removal not proven; quarantine")
         core._timestamp(seen["observed_at"])
     return {"generation": lease["generation"], "release_sha256": lease["release_sha256"],
-            "removed": [{key: item[key] for key in ("slot", "runner_id", "container_id")}
-                        for item in registered],
+            "removed": [{**{key: item[key] for key in ("slot", "runner_id", "container_id")},
+                         "executor_container_id": other["executor_container_id"]}
+                        for item, other in zip(registered, checked, strict=True)],
             "live_proof": NOT_PROVEN}

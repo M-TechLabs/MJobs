@@ -39,7 +39,9 @@ def host_records(world):
              "release_sha256": world.lease_release, "binding_sha256": world.lease_binding}
     return {"lease": lease, "attribution": {"slot": 0, "shard": 5, "job_id": 20},
             "checkout": {"app_sha": fakes.fixtures.APP, "source_tree": fake("source", 40)},
-            "runtime_bytes": world.report_bytes(0), "conclusion": "success"}
+            "result": {key: world.receipt(0)[key] for key in
+                       ("status", "test_exit", "runtime_report_sha256", "outcomes_sha256")},
+            "conclusion": "success"}
 
 
 def match(world, receipt, **changes):
@@ -60,7 +62,9 @@ def test_matching_receipt_stays_a_job_claim(world):
 
 def test_failed_tests_are_recorded_not_passed(world):
     receipt = world.receipt(0, status="FAIL_TESTS", reason="tests", test_exit=1)
-    assert match(world, receipt, conclusion="failure")["status"] == "FAIL_TESTS"
+    result = {**host_records(world)["result"], "status": "FAIL_TESTS", "test_exit": 1}
+    assert match(world, receipt, conclusion="failure",
+                 result=result)["status"] == "FAIL_TESTS"
 
 
 @pytest.mark.parametrize("change", [
@@ -98,6 +102,14 @@ def test_every_identity_must_match_the_host(world, key):
     for value in (wrong, None):
         with pytest.raises(Refused, match="differs from host"):
             match(world, {**world.receipt(0), key: value})
+
+
+@pytest.mark.parametrize("key", ["status", "test_exit", "outcomes_sha256"])
+def test_receipt_must_equal_the_delivered_result(world, key):
+    wrong = {"status": "FAIL_TESTS", "test_exit": 1, "outcomes_sha256": fake("x")}[key]
+    result = {**host_records(world)["result"], key: wrong}
+    with pytest.raises(Refused, match="differs from host"):
+        match(world, world.receipt(0), result=result)
 
 
 def test_outcomes_digest_must_match_the_runtime_report(world):

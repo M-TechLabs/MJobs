@@ -1,28 +1,30 @@
 """Host-side sequence for one manual two-slot B1 pilot window. No live wiring.
 
-The Docker, GitHub, journal and clock callers are interfaces only: this module
-has no implementation of them, no entry point and no credential handling. It
-refuses to start without a separately approved supervisor configuration that
-pins these source bytes. A completed outcome means the callers' answers agreed;
-it is not live proof.
+Per slot a listener holds the runner registration and never runs candidate code;
+a credential-free executor runs the shard. They share no mount, socket or
+network, and the host is the only relay. The Docker, root writer, GitHub,
+journal and clock callers are interfaces only: no implementation, entry point or
+credential handling exists here.
 
-Order per window: approved records, readbacks, nonce burn; per slot create,
-inspect, register, read back; start each listener with its JIT config on stdin;
-attribute each assigned job; write its admission record into that running
-container and read it back; wait for the job and then the container to stop;
-check the stopped container and artifact; remove by exact ID. No Docker writer
-exists: the credential boundary (job, tests and listener share UID 1001) is not
-yet reviewed, and the configuration must cite that review.
+Order: approved records, readbacks and capacity, nonce burn; create, register and
+start both listeners (JIT on stdin); attribute each assigned job; write the
+root-owned admission into that listener; only then create and start its executor
+with one bounded request; read the stopped executor; write the result record into
+the listener; wait for the job and listener to finish; check the receipt and
+artifact; remove all four containers and both runners by exact ID.
 
-The release expiry (at most 1800 s after issue) is the absolute stop. Work ends
-a teardown margin before it. Cleanup is never skipped, and finishing it after
-the stop quarantines the lease. Shared networks and the proxy are only read.
+The release expiry (at most 1800 s after issue) is the absolute stop. Work ends a
+teardown margin before it. Cleanup is never skipped, and finishing it after the
+stop quarantines the lease. Shared networks and the proxy are only read. A
+completed outcome means the answers agreed; it is not live proof. Executor output
+shares a UID with the tests, so it can be forged by test code.
 """
 from __future__ import annotations
 
 import contextlib
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,12 +42,27 @@ _CONFIG_KEYS = frozenset({
 })
 ADMISSION_PATH = "/opt/mjobs/b1/admission/admission.json"
 ADMISSION_KIND = "b1-pilot-job-admission"
+RESULT_PATH = "/opt/mjobs/b1/admission/result.json"
+RESULT_KIND = "b1-pilot-executor-result"
+RUNTIME_REPORT_PATH = "/evidence/runtime.json"
+MAX_RECORD_BYTES = 4096
+MAX_REQUEST_BYTES = 8192
+MAX_OUTCOME_FILES = 20
+MAX_OUTCOME_BYTES = 16 * 1024**2
 ENTRYPOINT = ["/usr/local/bin/python", "-I", "/opt/mjobs/b1/runtime.py"]
 STOPPED_GRACE_SECONDS = 60
 _SOURCES = ("activation_receipts.py", "pilot_gates.py", "pilot_job_receipt.py",
             "pilot_supervisor.py")
-CPU = 1_900_000_000
-MEMORY = 4 * 1024**3
+# (command, NanoCpus, memory bytes) per role.
+ROLES = {"listener": ("listen", 500_000_000, 1024**3),
+         "executor": ("qualify", 1_900_000_000, 4 * 1024**3)}
+PROXY_CPU, PROXY_MEMORY = 500_000_000, 256 * 1024**2
+RESERVE_CPU, RESERVE_MEMORY = 1_500_000_000, 4 * 1024**3
+MIN_FREE_MEMORY = 12 * 1024**3
+OWNER_LABEL = "io.mjobs.b1-db-pilot"
+PROXY_ALIAS = "b1-pilot-proxy"
+CREDENTIAL_ENV = ("ACTIONS_RUNNER_INPUT_", "ACTIONS_RUNTIME_", "ACTIONS_ID_TOKEN_",
+                  "GITHUB_", "GH_")
 
 
 class Secret:
@@ -61,32 +78,63 @@ class Secret:
         return "Secret(<redacted>)"
 
 
+@dataclass(frozen=True)
+class RootFile:
+    """The only two files the host ever places in a container."""
+
+    container_id: str
+    path: str
+    content: bytes
+    uid: int = 0
+    gid: int = 0
+    mode: int = 0o444
+    regular: bool = True
+
+    def __post_init__(self):
+        core._refuse(not gates._final(self.container_id, 64)
+                     or self.path not in (ADMISSION_PATH, RESULT_PATH)
+                     or not isinstance(self.content, bytes)
+                     or not 0 < len(self.content) <= MAX_RECORD_BYTES
+                     or (self.uid, self.gid, self.mode, self.regular) != (0, 0, 0o444, True),
+                     "root file contract refused")
+
+
+class RootWriter(Protocol):
+    def create(self, file: RootFile) -> None:
+        """Atomically create in that running listener; fail if the path exists."""
+        ...
+    def read(self, container_id: str, path: str) -> RootFile:
+        """What the host finds there, without following links."""
+        ...
+
+
 class Docker(Protocol):
     def fast_lane_containers(self) -> int: ...
+    def capacity(self) -> dict:
+        """containers (running inspect rows), cpus, memory, host_cpu_percent, free_memory."""
+        ...
     def image_id(self, image_id: str) -> str: ...
     def inspect_container(self, container_id: str) -> dict: ...
     def inspect_network(self, network_id: str) -> dict: ...
-    def create_runner(self, *, name: str, image_id: str, network_id: str,
-                      generation: str) -> str: ...
-    def start_runner(self, container_id: str, stdin: Secret) -> None:
+    def create_container(self, *, role: str, name: str, image_id: str, network_id: str,
+                         labels: dict) -> str:
+        """Create only, with the role's fixed command, limits and these labels."""
+        ...
+    def start_listener(self, container_id: str, stdin: Secret) -> None:
         """Start, write stdin once and close it."""
+        ...
+    def start_executor(self, container_id: str, stdin: bytes) -> None:
+        """Start, write the one request and close stdin."""
         ...
     def container_state(self, container_id: str) -> dict:
         """Id, Running, ExitCode and OOMKilled from inspect."""
         ...
-    def write_admission(self, container_id: str, path: str, content: bytes) -> None:
-        """Create once, root:root 0444, in this running container only."""
-        ...
-    def read_admission(self, container_id: str, path: str) -> dict:
-        """content, uid, gid, mode and regular, as the host finds them."""
-        ...
     def observe_checkout(self, container_id: str) -> dict:
-        """Host inspection of the stopped slot's checkout; never job output.
+        """Host inspection of the stopped executor's checkout; never job output.
 
-        The files are job-writable, so this is not independent of the job.
+        The files are job-writable, so this is not independent of the tests.
         """
         ...
-    def runtime_report(self, container_id: str) -> bytes: ...
     def copy_file(self, container_id: str, path: str, max_bytes: int) -> bytes:
         """Exact bytes of one regular file; refuse links and longer files."""
         ...
@@ -153,19 +201,21 @@ class Documents:
 @dataclass
 class _Slot:
     spec: dict
-    container_id: str | None = None
+    containers: dict = field(default_factory=dict)  # role -> exact ID
     runner_id: int | None = None
     pending: set = field(default_factory=set)  # mutations whose result is unknown
     registration: dict | None = None
     attribution: dict | None = None
+    request: dict | None = None
     checkout: dict | None = None
+    result: dict | None = None
     conclusion: str | None = None
-    admission_sha256: str | None = None
     stopped_since: float | None = None
     exit_code: int | None = None
     artifact_sha256: str | None = None
     job_claims: dict | None = None
     job_log_sha256: str | None = None
+    admission_sha256: str | None = None
 
 
 def adapter_sha256() -> str:
@@ -202,41 +252,115 @@ def _verify_config(documents: Documents) -> tuple[dict, dict]:
 
 
 def _verify_shared(docker: Docker, ownership: dict) -> None:
-    for key in ("network_id", "egress_network_id"):
+    """Both internal networks must hold the proxy and nothing else right now."""
+    proxy_id = ownership["proxy_container_id"]
+    keys = ("listener_network_id", "executor_network_id", "egress_network_id")
+    for key in keys:
         row = docker.inspect_network(ownership[key])
+        internal = key != "egress_network_id"
         core._refuse(row.get("Id") != ownership[key] or row.get("Driver") != "bridge"
-                     or row.get("Internal") is not (key == "network_id")
-                     or row.get("EnableIPv6") is not False, "shared network readback mismatch")
-    proxy = docker.inspect_container(ownership["proxy_container_id"])
+                     or row.get("Internal") is not internal
+                     or row.get("EnableIPv6") is not False
+                     or (internal and (set(row.get("Containers", {})) != {proxy_id}
+                         or row.get("Labels", {}).get(OWNER_LABEL) != ownership["generation"])),
+                     "shared network readback mismatch")
+    proxy = docker.inspect_container(proxy_id)
     networks = proxy.get("NetworkSettings", {}).get("Networks", {})
     core._refuse(
-        proxy.get("Id") != ownership["proxy_container_id"]
-        or proxy.get("Image") != gates.PROXY_IMAGE
+        proxy.get("Id") != proxy_id or proxy.get("Image") != gates.PROXY_IMAGE
         or {item.get("NetworkID") for item in networks.values()}
-        != {ownership["network_id"], ownership["egress_network_id"]},
+        != {ownership[key] for key in keys}
+        or any(PROXY_ALIAS not in (item.get("Aliases") or [])
+               for item in networks.values()
+               if item.get("NetworkID") != ownership["egress_network_id"]),
         "shared proxy readback mismatch")
 
 
-def _verify_container(row: dict, *, container_id: str, image_id: str, network_id: str,
-                      name: str) -> None:
+def _verify_capacity(observed: dict, proxy_id: str) -> None:
+    """Room for both listeners and executors plus the host reserve."""
+    values = [observed.get(key) for key in
+              ("cpus", "memory", "host_cpu_percent", "free_memory")]
+    core._refuse(any(type(v) not in (int, float) or not math.isfinite(v) for v in values),
+                 "invalid capacity observations")
+    cpus, memory, host_cpu, free = values
+    used_cpu, used_memory, seen = 0, 0, set()
+    for row in observed["containers"]:
+        host = row["HostConfig"]
+        core._refuse(row["Id"] in seen or host["NanoCpus"] <= 0 or host["Memory"] <= 0,
+                     "ambiguous or uncapped inventory")
+        seen.add(row["Id"])
+        used_cpu += host["NanoCpus"]
+        used_memory += host["Memory"]
+        core._refuse(row["Id"] == proxy_id and (host["NanoCpus"] != PROXY_CPU
+                                                or host["Memory"] != PROXY_MEMORY),
+                     "shared proxy bounds mismatch")
+    used_cpu += 2 * sum(item[1] for item in ROLES.values()) + RESERVE_CPU
+    used_memory += 2 * sum(item[2] for item in ROLES.values()) + RESERVE_MEMORY
+    core._refuse(proxy_id not in seen or not 0 <= host_cpu < 70 or free < MIN_FREE_MEMORY
+                 or used_cpu > cpus * 1e9 or used_memory > memory, "capacity refused")
+
+
+def container_labels(generation: str, role: str, slot: int) -> dict:
+    return {OWNER_LABEL: generation, "io.mjobs.b1-role": role,
+            "io.mjobs.b1-slot": str(slot), "io.mjobs.b1-shard": str(gates.SHARDS[slot])}
+
+
+def _verify_container(row: dict, *, role: str, container_id: str, image_id: str,
+                      network_id: str, name: str, labels: dict) -> None:
+    command, cpu, memory = ROLES[role]
     host, config = row["HostConfig"], row["Config"]
     networks = row["NetworkSettings"]["Networks"]
     core._refuse(
         row["Id"] != container_id or row["Image"] != image_id or row["Name"] != "/" + name
         or config["User"] != "1001:1001" or host["Privileged"] is not False
-        or config["Entrypoint"] != ENTRYPOINT or config["Cmd"] != ["listen"]
+        or config["Entrypoint"] != ENTRYPOINT or config["Cmd"] != [command]
         or config["OpenStdin"] is not True
+        or any((config.get("Labels") or {}).get(key) != value for key, value in labels.items())
+        or any(item.upper().startswith(CREDENTIAL_ENV) for item in config.get("Env") or [])
         or host["CapDrop"] != ["ALL"] or bool(host.get("CapAdd"))
         or "no-new-privileges:true" not in host["SecurityOpt"]
-        or host["NanoCpus"] != CPU or not host["Memory"] == host["MemorySwap"] == MEMORY
+        or host["NanoCpus"] != cpu or not host["Memory"] == host["MemorySwap"] == memory
         or host["PidsLimit"] != 512 or host["RestartPolicy"]["Name"] != "no"
         or bool(row["Mounts"]) or any(host.get(key) for key in (
             "Binds", "Tmpfs", "PortBindings", "Devices", "DeviceRequests", "VolumesFrom",
-            "ExtraHosts", "PidMode"))
+            "ExtraHosts", "PidMode", "Links"))
         or host.get("IpcMode") not in ("private", "")
         or len(networks) != 1
         or any(item["NetworkID"] != network_id for item in networks.values()),
         "container isolation mismatch")
+
+
+def executor_request(lease: dict, attribution: dict) -> dict:
+    """The image's nonregistered request, built only from approved and attributed values."""
+    return {
+        "request_id": lease["generation"], "mode": "qualification",
+        "repository": core.REPOSITORY, "source_sha": lease["requested_sha"],
+        "source_ref": lease["source_ref"], "profile_sha256": gates.PROFILE,
+        "slot": attribution["slot"], "shard": attribution["shard"],
+        "run_id": lease["run_id"], "run_attempt": lease["run_attempt"],
+        "postgres_template": False}
+
+
+def executor_result(lease: dict, attribution: dict, *, admission_sha256: str,
+                    executor_container_id: str, executor_network_id: str,
+                    executor_exit: int, oom_killed: bool, status: str, source_tree: str | None,
+                    test_exit: int | None, runtime_report_sha256: str | None,
+                    outcomes_sha256: str | None) -> dict:
+    """The record the listener turns into its receipt."""
+    return {
+        "schema_version": 1, "kind": RESULT_KIND, "generation": lease["generation"],
+        "slot": attribution["slot"], "shard": attribution["shard"],
+        "run_id": lease["run_id"], "run_attempt": lease["run_attempt"],
+        "job_id": attribution["job_id"], "requested_sha": lease["requested_sha"],
+        "source_tree": source_tree, "release_sha256": lease["release_sha256"],
+        "binding_sha256": lease["binding_sha256"], "admission_sha256": admission_sha256,
+        "executor_container_id": executor_container_id,
+        "executor_image_id": lease["runner_image_id"],
+        "executor_network_id": executor_network_id, "executor_exit": executor_exit,
+        "oom_killed": oom_killed,
+        "status": status, "test_exit": test_exit,
+        "runtime_report_sha256": runtime_report_sha256,
+        "outcomes_sha256": outcomes_sha256}
 
 
 def admission_record(lease: dict, registration: dict, attribution: dict,
@@ -255,8 +379,9 @@ def admission_record(lease: dict, registration: dict, attribution: dict,
         "binding_sha256": lease["binding_sha256"], "stop_at": stop_at}
 
 
-def run_window(documents: Documents, *, run_id: int, docker: Docker, github: GitHub,
-               journal: Journal, clock: Clock, consumed_directory: Path) -> dict:
+def run_window(documents: Documents, *, run_id: int, docker: Docker, writer: RootWriter,
+               github: GitHub, journal: Journal, clock: Clock,
+               consumed_directory: Path) -> dict:
     """Run one window. Refusals before the nonce burn raise and mutate nothing."""
     config, binding = _verify_config(documents)
     ownership = core.load_receipt(documents.ownership)
@@ -269,6 +394,7 @@ def run_window(documents: Documents, *, run_id: int, docker: Docker, github: Git
                    gates._OWNERSHIP_KEYS)
     core._refuse(github.pilot_runners() != 0, "pilot runners already registered")
     _verify_shared(docker, ownership)
+    _verify_capacity(docker.capacity(), ownership["proxy_container_id"])
     image = binding["runner_image_id"]
     core._refuse(docker.image_id(image) != image, "pilot image is not present")
     run = github.run(run_id)
@@ -283,13 +409,15 @@ def run_window(documents: Documents, *, run_id: int, docker: Docker, github: Git
         workflow_ref_sha=run.get("head_sha"), fast_lane_runners=github.fast_lane_runners(),
         fast_lane_containers=docker.fast_lane_containers(),
         consumed_directory=consumed_directory, now=clock.now())
-    return _Window(lease, ownership, config, docker, github, journal, clock).execute()
+    return _Window(lease, ownership, config, docker, writer, github, journal,
+                   clock).execute()
 
 
 class _Window:
-    def __init__(self, lease, ownership, config, docker, github, journal, clock):
+    def __init__(self, lease, ownership, config, docker, writer, github, journal, clock):
         self.lease, self.ownership = lease, ownership
-        self.docker, self.github, self.journal, self.clock = docker, github, journal, clock
+        self.docker, self.writer, self.github = docker, writer, github
+        self.journal, self.clock = journal, clock
         self.stop = lease["expires_at"]
         self.work_stop = self.stop - config["teardown_margin_seconds"]
         self.poll = config["poll_seconds"]
@@ -313,7 +441,7 @@ class _Window:
             for slot in self.slots:
                 self.register(slot)
             for slot in self.slots:
-                self.start(slot)
+                self.start_listener(slot)
             self.follow_jobs()
             for slot in self.slots:
                 self.await_stopped(slot)
@@ -326,22 +454,42 @@ class _Window:
             raise interrupted
         return result
 
+    def names(self, slot: _Slot) -> dict:
+        return {"listener": slot.spec["runner_name"],
+                "executor": gates.executor_name(self.lease["generation"], slot.spec["slot"])}
+
+    def create(self, slot: _Slot, role: str) -> str:
+        """Create one exact owned container and check it before anything uses it."""
+        name, number = self.names(slot)[role], slot.spec["slot"]
+        network = self.ownership[role + "_network_id"]
+        self.in_time()
+        self.note("create-intent", slot=number, role=role, name=name)
+        slot.pending.add(role)
+        container_id = self.docker.create_container(
+            role=role, name=name, image_id=self.lease["runner_image_id"], network_id=network,
+            labels=container_labels(self.lease["generation"], role, number))
+        known = [ident for item in self.slots for ident in item.containers.values()]
+        core._refuse(not gates._final(container_id, 64) or container_id in known
+                     or container_id == self.ownership["proxy_container_id"],
+                     "exact distinct container ID required")
+        slot.containers[role] = container_id
+        slot.pending.discard(role)
+        self.note("created", slot=number, role=role, container_id=container_id)
+        self.verify_owned_container(slot, role)
+        return container_id
+
+    def verify_owned_container(self, slot: _Slot, role: str) -> None:
+        container_id = slot.containers[role]
+        _verify_container(self.docker.inspect_container(container_id), role=role,
+                          container_id=container_id, image_id=self.lease["runner_image_id"],
+                          network_id=self.ownership[role + "_network_id"],
+                          name=self.names(slot)[role],
+                          labels=container_labels(self.lease["generation"], role,
+                                                  slot.spec["slot"]))
+
     def register(self, slot: _Slot) -> None:
         name, number = slot.spec["runner_name"], slot.spec["slot"]
-        network = self.ownership["network_id"]
-        self.in_time()
-        self.note("create-intent", slot=number, name=name)
-        slot.pending.add("container")
-        container_id = self.docker.create_runner(
-            name=name, image_id=self.lease["runner_image_id"], network_id=network,
-            generation=self.lease["generation"])
-        core._refuse(not gates._final(container_id, 64), "exact container ID required")
-        slot.container_id = container_id
-        slot.pending.discard("container")
-        self.note("created", slot=number, container_id=container_id)
-        _verify_container(self.docker.inspect_container(container_id),
-                          container_id=container_id, image_id=self.lease["runner_image_id"],
-                          network_id=network, name=name)
+        container_id = self.create(slot, "listener")
         self.in_time()
         self.note("register-intent", slot=number, name=name)
         slot.pending.add("runner")
@@ -360,58 +508,115 @@ class _Window:
             now=self.clock.now())
         self.secrets[number] = slot_secret
 
-    def start(self, slot: _Slot) -> None:
+    def start_listener(self, slot: _Slot) -> None:
         self.in_time()
-        self.note("start-intent", slot=slot.spec["slot"])
-        self.docker.start_runner(slot.container_id, self.secrets.pop(slot.spec["slot"]))
+        self.note("start-intent", slot=slot.spec["slot"], role="listener")
+        self.docker.start_listener(slot.containers["listener"],
+                                   self.secrets.pop(slot.spec["slot"]))
 
-    def state(self, slot: _Slot) -> dict:
-        state = self.docker.container_state(slot.container_id)
-        core._refuse(not isinstance(state, dict) or state.get("Id") != slot.container_id
+    def state(self, container_id: str) -> dict:
+        state = self.docker.container_state(container_id)
+        core._refuse(not isinstance(state, dict) or state.get("Id") != container_id
                      or type(state.get("Running")) is not bool, "container state unreadable")
         return state
 
     def pause(self) -> None:
         self.clock.sleep(min(self.poll, max(0, self.work_stop - self.clock.now())))
 
-    def deliver_admission(self, slot: _Slot) -> None:
+    def place(self, slot: _Slot, path: str, record: dict) -> str:
+        """Write one root-owned record into this slot's running listener."""
+        container_id = slot.containers["listener"]
         self.in_time()
-        core._refuse(not self.state(slot)["Running"], "container stopped before admission")
-        _verify_container(self.docker.inspect_container(slot.container_id),
-                          container_id=slot.container_id,
-                          image_id=self.lease["runner_image_id"],
-                          network_id=self.ownership["network_id"],
-                          name=slot.spec["runner_name"])
+        core._refuse(not self.state(container_id)["Running"], "listener is not running")
+        self.verify_owned_container(slot, "listener")
+        content = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("ascii")
+        file = RootFile(container_id, path, content)
+        digest = hashlib.sha256(content).hexdigest()
+        name = path.rsplit("/", 1)[1]
+        self.note("write-intent", slot=slot.spec["slot"], file=name, sha256=digest)
+        self.writer.create(file)
+        core._refuse(self.writer.read(container_id, path) != file,
+                     name + " readback mismatch")
+        self.note("written", slot=slot.spec["slot"], file=name, sha256=digest)
+        return digest
+
+    def admit_and_execute(self, slot: _Slot) -> None:
         # Whole seconds, never past the work stop, so within the release window.
         stop_at = int(self.work_stop)
         core._refuse(not self.clock.now() < stop_at, "work deadline reached")
-        record = admission_record(self.lease, slot.registration, slot.attribution, stop_at)
-        content = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("ascii")
-        digest = hashlib.sha256(content).hexdigest()
-        self.note("admission-intent", slot=slot.spec["slot"], sha256=digest)
-        self.docker.write_admission(slot.container_id, ADMISSION_PATH, content)
-        found = self.docker.read_admission(slot.container_id, ADMISSION_PATH)
-        core._refuse(found != {"content": content, "uid": 0, "gid": 0, "mode": 0o444,
-                               "regular": True}, "admission readback mismatch")
-        slot.admission_sha256 = digest
-        self.note("admitted", slot=slot.spec["slot"], sha256=digest)
+        slot.admission_sha256 = self.place(slot, ADMISSION_PATH, admission_record(
+            self.lease, slot.registration, slot.attribution, stop_at))
+        container_id = self.create(slot, "executor")
+        slot.request = executor_request(self.lease, slot.attribution)
+        raw = json.dumps(slot.request, sort_keys=True, separators=(",", ":")).encode("ascii")
+        core._refuse(len(raw) > MAX_REQUEST_BYTES, "executor request too large")
+        self.in_time()
+        self.note("start-intent", slot=slot.spec["slot"], role="executor")
+        self.docker.start_executor(container_id, raw)
 
-    def await_stopped(self, slot: _Slot) -> None:
-        """The listener runs one job; inspect files only after the container stops."""
-        state = self.state(slot)
-        while state["Running"]:
-            self.in_time()
-            self.pause()
-            state = self.state(slot)
-        slot.exit_code = state.get("ExitCode")
-        core._refuse(type(slot.exit_code) is not int or slot.exit_code != 0
-                     or state.get("OOMKilled") is not False, "listener did not exit cleanly")
+    def read_executor(self, slot: _Slot) -> tuple[str, str, int, dict]:
+        """Verify the stopped executor's report, checkout and every listed output."""
+        container_id = slot.containers["executor"]
+        raw = self.docker.copy_file(container_id, RUNTIME_REPORT_PATH, 1024**2)
+        report = job_receipt.runtime_report(raw)
+        core._refuse(report.get("request") != slot.request, "stale or foreign runtime report")
+        slot.checkout = gates.verify_checkout(
+            self.lease, slot.registration, executor_container_id=container_id,
+            observed=self.docker.observe_checkout(container_id), runtime_report=report)
+        outcomes = report.get("outcomes")
+        core._refuse(not isinstance(outcomes, dict)
+                     or not 0 < len(outcomes) <= MAX_OUTCOME_FILES, "test outputs missing")
+        for path, digest in outcomes.items():
+            core._refuse(not core._match(path, r"outputs/ci/[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
+                         or not gates._final(digest, 64), "test output entry refused")
+            data = self.docker.copy_file(
+                container_id, f"/work/{self.lease['generation']}/source/{path}",
+                MAX_OUTCOME_BYTES)
+            core._refuse(not isinstance(data, bytes)
+                         or hashlib.sha256(data).hexdigest() != digest,
+                         "test output differs from report")
+        core._refuse(type(report.get("test_exit")) is not int
+                     or not isinstance(report.get("status"), str), "runtime report incomplete")
+        return (hashlib.sha256(raw).hexdigest(), core.receipt_digest(outcomes),
+                report["test_exit"], report["status"])
+
+    def relay_result(self, slot: _Slot, state: dict) -> None:
+        """The host alone chooses the status. Anything unverified is FAIL_SETUP."""
+        exit_code, oom = state.get("ExitCode"), state.get("OOMKilled")
+        core._refuse(type(exit_code) is not int or type(oom) is not bool,
+                     "executor exit state missing")
+        status, report_sha, outcomes_sha, test_exit = "FAIL_SETUP", None, None, None
+        try:
+            core._refuse(oom, "executor was OOM-killed")
+            found_report, found_outcomes, found_exit, claimed = self.read_executor(slot)
+            passed = exit_code == 0 and found_exit == 0 and claimed == (
+                "EXECUTED_PENDING_COMPARISON")
+            failed = exit_code == 1 and found_exit != 0 and claimed == "FAIL_TESTS"
+            core._refuse(not passed and not failed, "executor exit and report disagree")
+            status = claimed
+            report_sha, outcomes_sha, test_exit = found_report, found_outcomes, found_exit
+        except ReceiptRefused as exc:
+            self.problems.append(f"executor evidence: {exc}")
+        slot.result = executor_result(
+            self.lease, slot.attribution, admission_sha256=slot.admission_sha256,
+            executor_container_id=slot.containers["executor"],
+            executor_network_id=self.ownership["executor_network_id"],
+            executor_exit=exit_code, oom_killed=oom, status=status,
+            source_tree=slot.checkout["source_tree"] if slot.checkout else None,
+            test_exit=test_exit, runtime_report_sha256=report_sha,
+            outcomes_sha256=outcomes_sha)
+        self.place(slot, RESULT_PATH, slot.result)
 
     def follow_jobs(self) -> None:
-        """Attribute each job as soon as assigned and wait for both to finish."""
+        """Drive each slot from assignment through executor, result and job end."""
         run_id, attempt = self.lease["run_id"], self.lease["run_attempt"]
         while any(slot.conclusion is None for slot in self.slots):
             self.in_time()
+            for slot in self.slots:
+                if slot.request is not None and slot.result is None:
+                    state = self.state(slot.containers["executor"])
+                    if not state["Running"]:
+                        self.relay_result(slot, state)
             run = self.github.run(run_id)
             jobs = self.github.jobs(run_id, attempt)
             for slot in self.slots:
@@ -427,17 +632,18 @@ class _Window:
                              "runner changed jobs")
                 slot.attribution = record
                 self.repository_id = run["repository"].get("id")
-                if mine[0]["status"] == "in_progress" and slot.admission_sha256 is None:
-                    self.deliver_admission(slot)
+                if mine[0]["status"] == "in_progress" and slot.request is None:
+                    self.admit_and_execute(slot)
                 if mine[0]["status"] == "completed":
-                    core._refuse(slot.admission_sha256 is None,
-                                 "job completed without an admission record")
+                    core._refuse(slot.result is None,
+                                 "job completed without a host result")
                     conclusion = mine[0].get("conclusion")
                     core._refuse(not isinstance(conclusion, str) or not conclusion,
                                  "job conclusion missing")
                     slot.conclusion = conclusion
             for slot in self.slots:
-                if slot.conclusion is None and not self.state(slot)["Running"]:
+                if (slot.conclusion is None
+                        and not self.state(slot.containers["listener"])["Running"]):
                     # Allow the job record to lag behind the listener's exit.
                     if slot.stopped_since is None:
                         slot.stopped_since = self.clock.now()
@@ -447,13 +653,22 @@ class _Window:
             if any(slot.conclusion is None for slot in self.slots):
                 self.pause()
 
+    def await_stopped(self, slot: _Slot) -> None:
+        """Inspect the listener's files only after it has stopped."""
+        container_id = slot.containers["listener"]
+        state = self.state(container_id)
+        while state["Running"]:
+            self.in_time()
+            self.pause()
+            state = self.state(container_id)
+        slot.exit_code = state.get("ExitCode")
+        core._refuse(type(slot.exit_code) is not int or slot.exit_code != 0
+                     or state.get("OOMKilled") is not False, "listener did not exit cleanly")
+
     def collect(self, slot: _Slot) -> None:
         self.in_time()
-        runtime_bytes = self.docker.runtime_report(slot.container_id)
-        slot.checkout = gates.verify_checkout(
-            self.lease, slot.registration,
-            observed=self.docker.observe_checkout(slot.container_id),
-            runtime_report=job_receipt.runtime_report(runtime_bytes))
+        core._refuse(slot.checkout is None or slot.result is None,
+                     "no verified executor result")
         job_id, run_id = slot.attribution["job_id"], self.lease["run_id"]
         name = job_receipt.artifact_name(run_id, self.lease["run_attempt"], slot.spec["shard"])
         record = job_receipt.select_artifact(
@@ -464,9 +679,10 @@ class _Window:
         slot.job_claims = job_receipt.match(
             artifact_bytes=job_receipt.read_archive(archive, record),
             container_bytes=self.docker.copy_file(
-                slot.container_id, job_receipt.CONTAINER_PATH, job_receipt.MAX_JSON_BYTES),
-            runtime_bytes=runtime_bytes, lease=self.lease, attribution=slot.attribution,
-            checkout=slot.checkout, conclusion=slot.conclusion)
+                slot.containers["listener"], job_receipt.CONTAINER_PATH,
+                job_receipt.MAX_JSON_BYTES),
+            lease=self.lease, attribution=slot.attribution, checkout=slot.checkout,
+            result=slot.result, conclusion=slot.conclusion)
         slot.artifact_sha256 = record["digest"][7:]
         slot.job_log_sha256 = self.github.job_log_sha256(job_id)
 
@@ -485,21 +701,25 @@ class _Window:
             "proxy log", lambda: self.docker.saved_log_sha256(
                 self.ownership["proxy_container_id"]))
         for slot in self.slots:
-            number = slot.spec["slot"]
+            number, names = slot.spec["slot"], self.names(slot)
             residue += [{"slot": number, "kind": kind, "id": None,
-                         "name": slot.spec["runner_name"]} for kind in sorted(slot.pending)]
-            present, status = None, None
-            if slot.container_id is not None:
-                self.attempt("container log",
-                             lambda s=slot: self.docker.saved_log_sha256(s.container_id))
-                self.attempt("container removal",
-                             lambda s=slot: self.docker.remove_container(s.container_id))
-                present = self.attempt(
-                    "container readback",
-                    lambda s=slot: self.docker.container_exists(s.container_id))
-                if present is not False:
-                    residue.append({"slot": number, "kind": "container",
-                                    "id": slot.container_id})
+                         "name": names.get(kind, slot.spec["runner_name"])}
+                        for kind in sorted(slot.pending)]
+            present = {"executor": None, "listener": None}
+            for role in ("executor", "listener"):  # Executor first: it runs candidate code.
+                container_id = slot.containers.get(role)
+                if container_id is None:
+                    continue
+                self.attempt(role + " log",
+                             lambda i=container_id: self.docker.saved_log_sha256(i))
+                self.attempt(role + " removal",
+                             lambda i=container_id: self.docker.remove_container(i))
+                present[role] = self.attempt(
+                    role + " readback",
+                    lambda i=container_id: self.docker.container_exists(i))
+                if present[role] is not False:
+                    residue.append({"slot": number, "kind": role, "id": container_id})
+            status = None
             if slot.runner_id is not None:
                 # An ephemeral runner may already be gone; only the readback counts.
                 with contextlib.suppress(Exception):
@@ -511,7 +731,10 @@ class _Window:
                                     "id": str(slot.runner_id)})
             observations.append({
                 "slot": number, "runner_id": str(slot.runner_id),
-                "container_id": slot.container_id, "container_present": present,
+                "container_id": slot.containers.get("listener"),
+                "container_present": present["listener"],
+                "executor_container_id": slot.containers.get("executor"),
+                "executor_present": present["executor"],
                 "runner_http_status": status, "artifact_sha256": slot.artifact_sha256,
                 "job_log_sha256": slot.job_log_sha256, "observed_at": _stamp(self.clock.now())})
         self.attempt("shared pair", lambda: _verify_shared(self.docker, self.ownership))
@@ -537,6 +760,7 @@ class _Window:
                 "jobs": [{**slot.spec, "attribution": slot.attribution,
                           "conclusion": slot.conclusion, "checkout": slot.checkout,
                           "job_claims": slot.job_claims, "exit_code": slot.exit_code,
+                          "containers": slot.containers, "result": slot.result,
                           "admission_sha256": slot.admission_sha256}
                          for slot in self.slots],
                 "proxy_log_sha256": self.proxy_log_sha256, "live_proof": gates.NOT_PROVEN}

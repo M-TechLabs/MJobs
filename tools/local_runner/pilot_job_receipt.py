@@ -1,7 +1,8 @@
 """Validate the job-written pilot receipt (runner owner contract v1). Pure.
 
-The receipt, its artifact and the runtime report are written by the job, so they
-are claims. GitHub's artifact record only shows which bytes that run stored.
+The listener writes the receipt from the host's result record, but the file and
+artifact remain job-side, and the executor output behind the result shares a UID
+with the tests. So they are claims. GitHub's artifact record only shows which bytes that run stored.
 Acceptance means the claims agree with what the host observed; no status is a
 PASS. GitHub marks digest, workflow_run and the timestamps nullable, so a null
 quarantines. The record carries no run attempt: only the name does.
@@ -130,9 +131,12 @@ def runtime_report(raw: object) -> dict:
     return value
 
 
-def match(*, artifact_bytes: bytes, container_bytes: object, runtime_bytes: bytes,
-          lease: dict, attribution: dict, checkout: dict, conclusion: str) -> dict:
-    """Compare the job's claims with the host's own records. Refusal quarantines."""
+def match(*, artifact_bytes: bytes, container_bytes: object, lease: dict,
+          attribution: dict, checkout: dict, result: dict, conclusion: str) -> dict:
+    """Compare the listener's receipt with the host's own records. Refusal quarantines.
+
+    result is the record the host delivered to the listener.
+    """
     core._refuse(artifact_bytes != container_bytes, "artifact differs from container copy")
     value = parse(artifact_bytes)
     status = value["status"]
@@ -146,20 +150,18 @@ def match(*, artifact_bytes: bytes, container_bytes: object, runtime_bytes: byte
         "workflow_blob_sha": lease["workflow_blob_sha"], "requested_sha": checkout["app_sha"],
         "source_tree": checkout["source_tree"], "release_sha256": lease["release_sha256"],
         "binding_sha256": lease["binding_sha256"],
-        "runtime_report_sha256": hashlib.sha256(runtime_bytes).hexdigest(),
+        **{key: result[key] for key in
+           ("status", "test_exit", "runtime_report_sha256", "outcomes_sha256")},
     }
-    outcomes = runtime_report(runtime_bytes).get("outcomes")
-    core._refuse(not isinstance(outcomes, dict) or not outcomes, "runtime report lists no outcomes")
-    expected["outcomes_sha256"] = core.receipt_digest(outcomes)
     core._refuse(any(value[key] != item for key, item in expected.items()),
                  "job receipt differs from host records")
     passed = status == "EXECUTED_PENDING_COMPARISON"
     core._refuse(
         value["test_exit"] is None or (value["test_exit"] == 0) is not passed
         or value["reason"] not in ((None,) if passed else (None, "tests"))
-        or conclusion != ("success" if passed else "failure"),
+        or conclusion != ("success" if passed else "failure")
+        or value["runtime_report_sha256"] is None or value["outcomes_sha256"] is None,
         "job receipt contradicts itself or the job")
     return {"source": "job-written", "status": status, "test_exit": value["test_exit"],
             "receipt_sha256": hashlib.sha256(artifact_bytes).hexdigest(),
-            "outcomes_sha256": value["outcomes_sha256"],
-            "live_proof": gates.NOT_PROVEN}
+            "outcomes_sha256": value["outcomes_sha256"], "live_proof": gates.NOT_PROVEN}
