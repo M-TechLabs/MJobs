@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from datetime import datetime, timedelta
 import hashlib
 import json
 import math
@@ -154,6 +155,17 @@ def _identifier(value, *, maximum=128):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]*", value):
         _fail()
     return value
+
+
+def _utc_timestamp(value):
+    value = _string(value, max_length=64)
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        _fail("RESTORE_LINKAGE_INVALID")
+    if parsed.tzinfo is None or parsed.utcoffset() != timedelta(0):
+        _fail("RESTORE_LINKAGE_INVALID")
+    return parsed.isoformat(timespec="microseconds")
 
 
 def _list(value, *, name):
@@ -570,6 +582,9 @@ _HISTORY_FIELDS = {
     "resume_workspace_revisions": {"id", "job_id", "version", "profile_version", "job_fingerprint",
                                    "template_id", "sections", "preview_fingerprint", "rendered_text",
                                    "source_refs", "created_at"},
+    "resume_outcome_bindings": {"id", "application_id", "document_id", "document_version",
+                                "document_sha256", "variant_id", "reported_at", "created_at"},
+    "resume_outcome_events": {"id", "binding_id", "kind", "observed_at", "created_at"},
     "interview_prep_packs": {"id", "job_id", "pack_version", "profile_version", "job_fingerprint",
                              "selected_story_revision_ids", "questions", "talking_points", "star_prompts",
                              "missing_evidence", "export_text", "created_at"},
@@ -664,6 +679,13 @@ def _validate_original_history_links(rows, versions):
             else:
                 _string(row.get('state'), max_length=64)
                 _string(row.get('started_at'), max_length=64)
+    outcome_binding_ids = {row.get('id') for row in rows['resume_outcome_bindings']}
+    for row in rows['resume_outcome_bindings']:
+        if row.get('application_id') not in apps:
+            _fail('RESTORE_LINKAGE_INVALID')
+    for row in rows['resume_outcome_events']:
+        if row.get('binding_id') not in outcome_binding_ids:
+            _fail('RESTORE_LINKAGE_INVALID')
 
 
 def _restore_history(payload, source_id, versions, generated_documents):
@@ -764,6 +786,44 @@ def _restore_history(payload, source_id, versions, generated_documents):
             continue
         attempts.append(row)
 
+    source_documents_by_id = {row["id"]: row for row in rows["documents"]}
+    outcome_bindings = []
+    for row in rows["resume_outcome_bindings"]:
+        if row["application_id"] not in app_ids:
+            continue
+        document_version = row.get("document_version")
+        if type(document_version) is not int or document_version < 1:
+            _fail("RESTORE_LINKAGE_INVALID")
+        document_sha256 = row.get("document_sha256")
+        if (not isinstance(document_sha256, dict) or not document_sha256
+                or any(not isinstance(key, str) or not key or len(key) > 16
+                       or not isinstance(digest, str) or len(digest) > 128
+                       for key, digest in document_sha256.items())):
+            _fail("RESTORE_LINKAGE_INVALID")
+        source_document = source_documents_by_id.get(row["document_id"])
+        if (source_document is not None
+                and document_sha256 != source_document.get("sha256")):
+            _fail("RESTORE_LINKAGE_INVALID")
+        _string(row.get("variant_id"), max_length=128)
+        outcome_bindings.append({
+            **row,
+            "reported_at": _utc_timestamp(row.get("reported_at")),
+            "created_at": _string(row.get("created_at"), max_length=64),
+        })
+    outcome_binding_ids = {row["id"] for row in outcome_bindings}
+    outcome_events = []
+    for row in rows["resume_outcome_events"]:
+        if row["binding_id"] not in outcome_binding_ids:
+            continue
+        kind = row.get("kind")
+        if kind not in {"RESPONSE", "SCREEN", "INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN"}:
+            _fail("RESTORE_LINKAGE_INVALID")
+        outcome_events.append({
+            **row,
+            "observed_at": _utc_timestamp(row.get("observed_at")),
+            "created_at": _string(row.get("created_at"), max_length=64),
+        })
+
     stories = rows["career_stories"]
     for row in stories:
         for key, maximum in (("story_key", 128), ("kind", 32), ("title", 200), ("text", 8000),
@@ -833,6 +893,10 @@ def _restore_history(payload, source_id, versions, generated_documents):
     if (len(evaluations) != len(rows["ai_job_evaluations"])
             or len(reviews) != len(rows["ai_document_reviews"])):
         omitted_sections.append("ai_job_evaluation_history_without_safe_jobs")
+    if (len(outcome_bindings) != len(rows["resume_outcome_bindings"])
+            or len(outcome_events) != len(rows["resume_outcome_events"])):
+        omitted_sections.append(
+            "resume_outcome_history_without_safe_applications_or_documents")
 
     return {
         "jobs": jobs,
@@ -845,6 +909,8 @@ def _restore_history(payload, source_id, versions, generated_documents):
         "attempts": attempts,
         "career_stories": stories,
         "resume_workspace_revisions": workspace,
+        "resume_outcome_bindings": outcome_bindings,
+        "resume_outcome_events": outcome_events,
         "interview_prep_packs": interview,
         "ai_evaluation_runs": runs,
         "ai_job_evaluations": evaluations,
@@ -1044,7 +1110,8 @@ def _validate_restored_capacity(payload, result):
     # Include the complete native graph, not only profile rows. Restored IDs
     # and foreign keys grow to SHA-256 width even when source IDs were short.
     remapped_fields = {"id", "job_id", "company_id", "application_id", "route_id",
-                       "run_id", "candidate_id", "upload_id", "series_id", "profile_version"}
+                       "binding_id", "document_id", "run_id", "candidate_id", "upload_id",
+                       "series_id", "profile_version", "variant_id"}
     for section, fields in _HISTORY_FIELDS.items():
         if section == "uploaded_resumes":
             continue
@@ -1095,6 +1162,12 @@ def _validate_restored_capacity(payload, result):
         # Persistence normalizes these timestamps through datetime.isoformat.
         if isinstance(row["created_at"], str) and len(row["created_at"]) < len(timestamp):
             row["created_at"] = timestamp
+    for section, field in (
+            ("resume_outcome_bindings", "reported_at"),
+            ("resume_outcome_events", "observed_at")):
+        for row in projected[section]:
+            # Restore canonicalizes observed/reported timestamps to fixed microseconds.
+            row[field] = timestamp
 
     projected["company_discovery_requests"] = []
     projected["company_discovery_history"] = [
@@ -1229,6 +1302,8 @@ def _validated(payload):
         "search_profiles": len(searches),
         "ai_task_settings": len(safe_settings["ai_task_settings"]),
         "company_discovery_history": len(history["company_discovery_history"]),
+        "resume_outcome_bindings": len(history["resume_outcome_bindings"]),
+        "resume_outcome_events": len(history["resume_outcome_events"]),
     }
     result = {
         "fingerprint": fingerprint,
