@@ -12,7 +12,9 @@ import httpx
 from services.discovery.sources.http_transport import SourceTransport
 from services.discovery.sources.retry_after import retry_after_seconds
 from services.notifications.configuration import _valid_discord_token, read_token
-from services.notifications.contract import DeliveryResult, NotificationError, ProviderCapabilities
+from services.notifications.contract import (
+    DeliveryResult, NotificationError, ProviderCapabilities, ValidationResult,
+)
 from services.notifications.providers.private_http import private_webhook_http
 
 
@@ -137,6 +139,13 @@ def _matching_ack(acknowledgement, webhook_id, message):
                for name in ("mention_channels", "components"))
 
 
+def _matching_webhook_metadata(metadata, webhook_id):
+    return (type(metadata) is dict
+            and metadata.get("id") == webhook_id
+            and type(metadata.get("type")) is int
+            and metadata.get("type") == 1)
+
+
 class DiscordProvider:
     def __init__(self, config, *, transport=None, environ=None):
         if not config.enabled or config.provider != "discord":
@@ -153,10 +162,13 @@ class DiscordProvider:
                     "operation_review_required"),
             authentication=("operator_managed_webhook_token_env_or_file",),
             guarantees=("generic_text_only", "bounded_request", "no_redirects",
-                        "server_acknowledgement_only", "mentions_disabled"),
+                        "server_acknowledgement_only", "mentions_disabled",
+                        "read_only_webhook_validation"),
             unsupported=("device_delivery_receipt", "exactly_once_delivery", "attachments",
                          "embeds", "user_or_role_mentions", "thread_routing", "email",
-                         "direct_application_submission", "historical_event_stream"),
+                         "direct_application_submission", "historical_event_stream",
+                         "channel_follower_webhooks", "message_readback",
+                         "message_edit_or_delete", "webhook_metadata_mutation"),
         )
 
     def send(self, event):
@@ -232,3 +244,73 @@ class DiscordProvider:
                 elif isinstance(exc, (_DeadlineExpired, httpx.TimeoutException)):
                     return DeliveryResult("UNKNOWN", "NOTIFICATION_DELIVERY_TIMEOUT")
                 return DeliveryResult("UNKNOWN", "NOTIFICATION_TRANSPORT_UNCERTAIN")
+
+    def validate(self):
+        """Perform one bounded, read-only Get Webhook with Token metadata request."""
+        try:
+            token = read_token(self.config, environ=self.environ)
+        except NotificationError:
+            return ValidationResult("REJECTED", "NOTIFICATION_CREDENTIAL_UNAVAILABLE")
+        if not _valid_discord_token(token):
+            return ValidationResult("REJECTED", "NOTIFICATION_CREDENTIAL_UNAVAILABLE")
+
+        url = (f"https://discord.com/api/webhooks/{self.config.webhook_id}/"
+               f"{quote(token, safe='')}")
+        headers = {
+            "Accept": "application/json",
+            "Accept-Encoding": "identity",
+            "User-Agent": "MJobs-Notifications/1.0",
+        }
+        with private_webhook_http():
+            deadline = _Deadline(self.config.request_timeout)
+            response_started = False
+            confirmed_rejection = None
+            try:
+                transport = self.transport if self.transport is not None else SourceTransport(deadline)
+                with httpx.Client(
+                    transport=transport, timeout=self.config.request_timeout,
+                    follow_redirects=False, trust_env=False, headers=headers,
+                ) as client:
+                    deadline()
+                    with client.stream("GET", url) as response:
+                        response_started = True
+                        if response.status_code in (401, 403):
+                            confirmed_rejection = ValidationResult(
+                                "REJECTED", "NOTIFICATION_AUTH_REJECTED")
+                            return confirmed_rejection
+                        if response.status_code == 404:
+                            confirmed_rejection = ValidationResult(
+                                "REJECTED", "NOTIFICATION_DESTINATION_REJECTED")
+                            return confirmed_rejection
+                        if response.status_code == 429:
+                            rate = _rate_limit(response, deadline)
+                            confirmed_rejection = ValidationResult(
+                                rate.status, rate.code, rate.retry_after)
+                            return confirmed_rejection
+                        if response.status_code != 200:
+                            return ValidationResult(
+                                "UNKNOWN", "NOTIFICATION_VALIDATION_UNCONFIRMED")
+                        if response.headers.get("content-encoding", "").strip().lower() not in ("", "identity"):
+                            return ValidationResult(
+                                "UNKNOWN", "NOTIFICATION_VALIDATION_ENCODING_UNSUPPORTED")
+                        try:
+                            metadata = _response_json(response, deadline)
+                        except _AcknowledgementTooLarge:
+                            return ValidationResult(
+                                "UNKNOWN", "NOTIFICATION_VALIDATION_TOO_LARGE")
+                        except _InvalidAcknowledgement:
+                            return ValidationResult(
+                                "UNKNOWN", "NOTIFICATION_VALIDATION_INVALID")
+                        if not _matching_webhook_metadata(metadata, self.config.webhook_id):
+                            return ValidationResult(
+                                "UNKNOWN", "NOTIFICATION_VALIDATION_INVALID")
+                        return ValidationResult("VALIDATED", "NOTIFICATION_WEBHOOK_VALIDATED")
+            except Exception as exc:
+                if confirmed_rejection is not None:
+                    return confirmed_rejection
+                if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+                    if self.transport is None and not response_started:
+                        return ValidationResult("REJECTED", "NOTIFICATION_NOT_CONNECTED")
+                elif isinstance(exc, (_DeadlineExpired, httpx.TimeoutException)):
+                    return ValidationResult("UNKNOWN", "NOTIFICATION_VALIDATION_TIMEOUT")
+                return ValidationResult("UNKNOWN", "NOTIFICATION_VALIDATION_UNCERTAIN")
