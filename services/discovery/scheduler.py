@@ -18,6 +18,7 @@ from packages.domain.operation_mode import operation_mode_from_env
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
 from services.automation.global_switches import discovery_profile_enabled
+from services.discovery.pause import discovery_pause_reason, paused_queued_discovery
 from services.discovery.campaign_configuration import (
     MAX_GLOBAL_LIMIT,
     effective_campaign_actions,
@@ -287,12 +288,17 @@ def read_source_policy_schedule(store, source_rows, at=None):
                 select(
                     m.operations.c.kind,
                     m.operations.c.state,
+                    m.operations.c.entity_id,
+                    m.operations.c.params,
                     operation_source_id.label("source_id"),
                 ).where(
                     m.operations.c.state.in_(ACTIVE_STATES),
                 ).order_by(m.operations.c.kind, m.operations.c.state)
                 .limit(MAX_SOURCE_POLICY_ACTIVE_OPERATIONS + 1)
             ).mappings())
+            # Paused queued discovery does not hold its source's collection lane.
+            active = [row for row in active
+                      if not paused_queued_discovery(store, connection, row)]
         active_overflow = active_overflow or len(active) > MAX_SOURCE_POLICY_ACTIVE_OPERATIONS
         active = active[:MAX_SOURCE_POLICY_ACTIVE_OPERATIONS]
 
@@ -456,8 +462,10 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
                                            m.search_profiles.c.profile_id.in_(profile_ids))).mappings()]
         receipts = [dict(row) for row in connection.execute(select(m.audit).where(
             m.audit.c.action == "SEARCH_PROFILE_SCHEDULE_ENQUEUED")).mappings()]
-        active = list(connection.execute(select(m.operations).where(
-            m.operations.c.state.in_(ACTIVE_STATES))).mappings())
+        # A paused queued discovery is not active work and must not block its source.
+        active = [row for row in connection.execute(select(m.operations).where(
+            m.operations.c.state.in_(ACTIVE_STATES))).mappings()
+            if not paused_queued_discovery(store, connection, row)]
         campaign_ids = {
             row["id"] for row in profiles
             if isinstance(row.get("criteria"), dict)
@@ -658,8 +666,9 @@ def schedule_due_sources(store, at=None, global_limits=None):
             if pid not in discovery_on:
                 discovery_on[pid] = _discovery_profile_on(store, connection, pid)
         profiles = [row for row in profiles if discovery_on[row["profile_id"]]]
-        active = list(connection.execute(select(m.operations).where(
-            m.operations.c.state.in_(ACTIVE_STATES))).mappings())
+        active = [row for row in connection.execute(select(m.operations).where(
+            m.operations.c.state.in_(ACTIVE_STATES))).mappings()
+            if not paused_queued_discovery(store, connection, row)]
     active_sources = {
         row["params"].get("source_id")
         for row in active

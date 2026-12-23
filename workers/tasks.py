@@ -60,6 +60,7 @@ from services.discovery.search_history import record_search_history
 from services.discovery.search_history_events import build_search_history_record
 from services.discovery.search_profiles import FixtureSearchUnavailable
 from services.operations.progress import record_running_operation_progress
+from services.discovery.pause import DISCOVERY_PAUSE_CODES, discovery_pause_reason
 from workers.operations import (
     claim, check_cancelled, check_source_transport_cancelled, company_refresh_saved, dry_run_saved,
     register_operation_cancellation, unregister_operation_cancellation,
@@ -127,17 +128,8 @@ def _paused_application_operation(store, operation_id):
     return None
 
 
-DISCOVERY_PAUSE_CODES = frozenset({
-    "AUTOMATION_DISCOVERY_DISABLED", "SEARCH_PROFILE_PAUSED", "SOURCE_PAUSED",
-})
-
-
 def _paused_discovery_operation(store, operation_id):
     """Leave a queued DISCOVER operation untouched while its profile, search or source is paused."""
-    from sqlalchemy.orm.exc import NoResultFound
-
-    from services.automation.global_switches import discovery_profile_enabled
-
     with store.engine.connect() as connection:
         operation = connection.execute(select(
             m.operations.c.kind, m.operations.c.entity_id,
@@ -147,32 +139,27 @@ def _paused_discovery_operation(store, operation_id):
         if (operation is None or operation["kind"] != "DISCOVER"
                 or operation["state"] != "QUEUED" or operation["cancel_requested"]):
             return None
-        params = operation["params"] if isinstance(operation["params"], dict) else {}
-        profile_ids = {operation["entity_id"]}
-        listed = params.get("profile_ids")
-        if isinstance(listed, list):
-            profile_ids.update(pid for pid in listed if isinstance(pid, str) and pid)
-        for profile_id in sorted(pid for pid in profile_ids if isinstance(pid, str) and pid):
-            try:
-                profile = store.profile(profile_id, connection=connection)
-            except NoResultFound:
-                # Unknown profiles keep the existing worker validation outcome.
-                continue
-            if not discovery_profile_enabled(profile):
-                return "AUTOMATION_DISCOVERY_DISABLED"
-        search_profile_id = params.get("search_profile_id")
-        if isinstance(search_profile_id, str) and search_profile_id:
-            enabled = connection.execute(select(m.search_profiles.c.enabled).where(
-                m.search_profiles.c.id == search_profile_id)).scalar_one_or_none()
-            if enabled is not None and not enabled:
-                return "SEARCH_PROFILE_PAUSED"
-        source_id = params.get("source_id")
-        if isinstance(source_id, str) and source_id:
-            source_enabled = connection.execute(select(m.job_sources.c.enabled).where(
-                m.job_sources.c.id == source_id)).scalar_one_or_none()
-            if source_enabled is not None and not source_enabled:
-                return "SOURCE_PAUSED"
-    return None
+        return discovery_pause_reason(
+            store, connection, operation["kind"], operation["entity_id"], operation["params"])
+
+
+def _discovery_pause_now(store, operation):
+    with store.engine.connect() as connection:
+        return discovery_pause_reason(
+            store, connection, operation["kind"], operation["entity_id"], operation["params"])
+
+
+def _requeue_paused_discovery(store, operation_id, reason):
+    """Return a claimed DISCOVER to the queue with its attempt history intact."""
+    timestamp = now()
+    with store.engine.begin() as connection:
+        connection.execute(update(m.operations).where(
+            m.operations.c.id == operation_id, m.operations.c.state == "RUNNING",
+        ).values(
+            state="QUEUED", error=reason, lease_expires_at=None, next_attempt_at=None,
+            current_step="PAUSED", completed_at=None, updated_at=timestamp,
+            recovery_metadata={"action": "RESUME"},
+        ))
 
 
 def _classify_unexpected_failure(error):
@@ -321,7 +308,9 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
             )
             failure.malformed_campaign_snapshot = True
             raise failure from None
-        if current_configured and campaign_snapshot != current_snapshot:
+        # updated_at alone changes on pause/resume edits; the campaign policy is unchanged.
+        if current_configured and {k: v for k, v in campaign_snapshot.items() if k != "updated_at"} != {
+                k: v for k, v in current_snapshot.items() if k != "updated_at"}:
             from services.discovery.search_profiles import FixtureSearchUnavailable
             raise FixtureSearchUnavailable(
                 "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
@@ -426,6 +415,13 @@ def execute_operation(operation_id, *, registry_module=None,
                 "error_category": refusal_code,
                 "failure": {"code": refusal_code, "category": refusal_category},
             }
+        if operation["kind"] == "DISCOVER":
+            # A pause committed after the pre-claim check requeues before any search work.
+            claimed_pause = _discovery_pause_now(store, operation)
+            if claimed_pause:
+                _requeue_paused_discovery(store, operation_id, claimed_pause)
+                return {"operation_id": operation_id, "status": "PAUSED",
+                        "error": claimed_pause}
         local_cancellation = register_operation_cancellation(operation_id)
         started_at = time.monotonic()
         params = operation["params"] if isinstance(operation.get("params"), dict) else {}
@@ -1020,6 +1016,14 @@ def execute_operation(operation_id, *, registry_module=None,
                 history_counts = {}
                 if collection_budget is not None:
                     collection_stop_reason = error
+            if (operation["kind"] == "DISCOVER" and state in {"FAILED", "BLOCKED"}
+                    and not pause_rescheduled):
+                # A pause that lands mid-run can surface as a disabled search or source
+                # error; keep the durable operation queued for resume instead of failing it.
+                paused_now = discovery_pause_reason(
+                    store, connection, operation["kind"], operation["entity_id"], operation["params"])
+                if paused_now:
+                    state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
             if retry is not None:
                 state, error = "QUEUED", retry["error"]
             if state == "FAILED":
