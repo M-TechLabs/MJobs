@@ -1017,6 +1017,29 @@ def _verify_career_ats_observation(page_detection, response, source, operation, 
     }
 
 
+def _lost_route_code(detection):
+    """Name why a reviewed route is gone, after that has already been decided.
+
+    Monitored sources are employer feeds or pages with no ATS binding, so ATS
+    evidence alone never stops one whose route still works. On a lost route it
+    labels a probable ATS change for review; it enrolls and replaces nothing.
+    """
+    return 'MONITOR_ATS_IDENTITY_CHANGED' if detection.status == 'MATCH' else 'MONITOR_FEED_CHANGED'
+
+
+def _detect_career_ats(careers):
+    return detect_ats(str(careers.url), careers.text,
+        redirect_chain=[str(response.url) for response in getattr(careers, 'history', ())])
+
+
+def _lost_feed_code(careers):
+    """Label an already lost feed; unreadable ATS markup must not change that outcome."""
+    try:
+        return _lost_route_code(_detect_career_ats(careers))
+    except (ValueError, RecursionError):
+        return 'MONITOR_FEED_CHANGED'
+
+
 def _verify_endpoint_ats_observation(page_detection, response, source, operation, spec):
     """Project advice only from the dynamically requested public source endpoint."""
     return produce_verify_observation(
@@ -1406,12 +1429,13 @@ def refresh_company_source(store, operation, check=None):
                 if source['endpoint'] != source['career_url']:
                     raise PublicFetchError('MONITOR_FEED_CHANGED')
                 feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
-                detected = detect_ats(str(careers.url), careers.text,
-                    redirect_chain=[str(response.url) for response in getattr(careers, 'history', ())])
+                detected = _detect_career_ats(careers)
                 # A newly appeared higher-precedence endpoint or conflicting ATS
                 # never silently retargets an existing monitored source.
-                if feeds or detected.status != 'NO_MATCH':
+                if feeds:
                     raise PublicFetchError('MONITOR_FEED_CHANGED')
+                if detected.status != 'NO_MATCH':
+                    raise PublicFetchError(_lost_route_code(detected))
                 feed_attempted = True
                 media_type = (careers.headers.get('content-type') or '').split(';', 1)[0].strip().casefold()
                 if media_type not in {'text/html', 'application/xhtml+xml'}:
@@ -1426,7 +1450,7 @@ def refresh_company_source(store, operation, check=None):
                 feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
                 if not any(_url(feed['url'], 'ENDPOINT') == source['endpoint'] and
                            feed['strategy'] == source['collection_strategy'] for feed in feeds):
-                    raise PublicFetchError('MONITOR_FEED_CHANGED')
+                    raise PublicFetchError(_lost_feed_code(careers))
                 feed_attempted = True
                 response = client.get(source['endpoint'])
                 available = True
@@ -1499,7 +1523,7 @@ def refresh_company_source(store, operation, check=None):
             pass
     except Exception as failure:
         code = failure.code if isinstance(failure, PublicFetchError) else str(failure) if isinstance(failure, ValueError) and str(failure).isidentifier() else type(failure).__name__
-        structural = (code in {'MONITOR_FEED_CHANGED', 'MONITOR_CAREER_URL_CHANGED', 'COMPANY_JOB_FEED_INVALID', 'COMPANY_JOB_FEED_STRATEGY_INVALID', 'REDIRECT_BLOCKED'}
+        structural = (code in {'MONITOR_FEED_CHANGED', 'MONITOR_CAREER_URL_CHANGED', 'MONITOR_ATS_IDENTITY_CHANGED', 'COMPANY_JOB_FEED_INVALID', 'COMPANY_JOB_FEED_STRATEGY_INVALID', 'REDIRECT_BLOCKED'}
                       or code.startswith('COMPANY_STRUCTURED_HTML_')
                       or isinstance(failure, HTTPStatusError) and failure.status_code in {404,410})
         retryable = (isinstance(failure, HTTPStatusError) and failure.status_code >= 500) or code in {
