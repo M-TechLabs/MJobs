@@ -30,7 +30,7 @@ jobs:
       # The watchdog on the runner host keeps MJOBS_LOCAL_UNTIL ahead of the clock.
       - id: route
         env:
-          MJOBS_PYTHON_RUNS_ON: ${{ vars.MJOBS_PYTHON_RUNS_ON }}
+          MJOBS_LOCAL_SWITCH: ${{ vars.MJOBS_PYTHON_RUNS_ON }}
           MJOBS_LOCAL_UNTIL: ${{ vars.MJOBS_LOCAL_UNTIL }}
         run: python -m tools.ci.local_route
   python:

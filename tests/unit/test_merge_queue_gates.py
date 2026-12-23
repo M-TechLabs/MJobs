@@ -310,8 +310,8 @@ def test_changes_job_publishes_the_availability_answer():
     assert job['outputs']['local'] == '${{ steps.route.outputs.local }}'
     step = next(step for step in job['steps'] if step.get('id') == 'route')
     assert step['run'] == 'python -m tools.ci.local_route'
-    assert step['env'] == {name: '${{ vars.' + name + ' }}'
-                           for name in ('MJOBS_PYTHON_RUNS_ON', 'MJOBS_LOCAL_UNTIL')}
+    assert step['env'] == {'MJOBS_LOCAL_SWITCH': '${{ vars.MJOBS_PYTHON_RUNS_ON }}',
+                           'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_UNTIL }}'}
 
 
 @pytest.mark.parametrize('until', ['', '0', 'soon', '-1', ' 1', str(NOW), str(NOW - 1), str(NOW + 3601), '²'])
@@ -322,7 +322,7 @@ def test_missing_expired_or_implausible_heartbeat_stays_hosted(until):
 def test_route_writes_the_job_output(tmp_path, monkeypatch):
     output = tmp_path / 'out'
     monkeypatch.setenv('GITHUB_OUTPUT', str(output))
-    monkeypatch.setenv('MJOBS_PYTHON_RUNS_ON', 'mtl-local')
+    monkeypatch.setenv('MJOBS_LOCAL_SWITCH', 'mtl-local')
     monkeypatch.setenv('MJOBS_LOCAL_UNTIL', str(int(time.time()) + 900))
     assert local_route.main() == 0
     monkeypatch.delenv('MJOBS_LOCAL_UNTIL')

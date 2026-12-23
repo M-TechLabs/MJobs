@@ -20,7 +20,7 @@ def local_available(switch: str, until: str, now: float) -> bool:
 
 
 def main() -> int:
-    local = local_available(os.environ.get('MJOBS_PYTHON_RUNS_ON', ''),
+    local = local_available(os.environ.get('MJOBS_LOCAL_SWITCH', ''),
                             os.environ.get('MJOBS_LOCAL_UNTIL', ''), time.time())
     line = f'local={str(local).lower()}'
     print(line)
