@@ -43,7 +43,7 @@ describe('resume outcome recorder', () => {
 
   async function open(request: (path: string, init?: RequestInit) => Promise<unknown>) {
     await act(async () => {
-      root.render(<ResumeOutcomeRecorder profileId="p1" applicationId="a1"
+      root.render(<ResumeOutcomeRecorder profileId="p1" applicationId="a1" target="REAL"
         documents={documents} request={request} />);
     });
     await click('Show resume and outcome reports');
@@ -66,7 +66,7 @@ describe('resume outcome recorder', () => {
       return saved ? bound : empty;
     });
     await act(async () => {
-      root.render(<ResumeOutcomeRecorder profileId="p1" applicationId="a1"
+      root.render(<ResumeOutcomeRecorder profileId="p1" applicationId="a1" target="REAL"
         documents={documents} request={request} />);
     });
     expect(request).not.toHaveBeenCalled();
@@ -130,5 +130,23 @@ describe('resume outcome recorder', () => {
     await click('Save resume report');
     expect(getByRole(container, 'alert').textContent).toContain('already saved');
     expect(container.textContent).toContain('You reported using resume revision 2.');
+  });
+  it('renders no reads or saves for a practice or external application', async () => {
+    const request = vi.fn(async () => empty);
+    await act(async () => {
+      root.render(<ResumeOutcomeRecorder profileId="p1" applicationId="a1" target="MOCK"
+        documents={documents} request={request} />);
+    });
+    expect(container.textContent).toContain('only for real applications');
+    expect(queryByRole(container, 'button', { name: 'Show resume and outcome reports' })).toBeNull();
+    expect(queryByRole(container, 'button', { name: 'Save outcome report' })).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('explains a service refusal for a non-real application', async () => {
+    await open(async () => {
+      throw Object.assign(new Error('refused'), { code: 'RESUME_OUTCOME_NOT_REAL' });
+    });
+    expect(getByRole(container, 'alert').textContent).toContain('only for real applications');
   });
 });

@@ -29,6 +29,9 @@ function failureMessage(reason: unknown): string {
   if (code === 'RESUME_OUTCOME_CONFLICT') {
     return 'A different report is already saved. Check the saved reports shown here.';
   }
+  if (code === 'RESUME_OUTCOME_NOT_REAL') {
+    return 'Resume outcomes are recorded only for real applications.';
+  }
   if (code === 'RESUME_OUTCOME_INVALID') {
     return 'The report was not accepted. Check that the date and time are not in the future.';
   }
@@ -36,10 +39,11 @@ function failureMessage(reason: unknown): string {
 }
 
 export function ResumeOutcomeRecorder({
-  profileId, applicationId, documents, disabled = false, request = defaultRequest,
+  profileId, applicationId, target, documents, disabled = false, request = defaultRequest,
 }: {
   profileId: string;
   applicationId: string;
+  target: string;
   documents: GeneratedDocument[];
   disabled?: boolean;
   request?: ResumeOutcomeRecordRequest;
@@ -148,6 +152,14 @@ export function ResumeOutcomeRecorder({
 
   const locked = disabled || busy;
   const binding = record?.binding;
+
+  // Practice (MOCK) and externally reported applications are refused here and by the service.
+  if (target !== 'REAL') {
+    return <section className="panel application-tracking" aria-label="Resume used and outcomes">
+      <h3>Resume used and outcomes</h3>
+      <p>Resume outcomes are recorded only for real applications. This application is not real, so no report can be saved for it.</p>
+    </section>;
+  }
 
   return <section className="panel application-tracking" aria-label="Resume used and outcomes">
     <h3>Resume used and outcomes</h3>

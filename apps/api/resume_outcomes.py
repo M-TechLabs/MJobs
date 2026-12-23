@@ -8,6 +8,7 @@ from sqlalchemy.exc import NoResultFound
 
 from services.tracking.resume_outcomes import (
     ResumeOutcomeConflict,
+    ResumeOutcomeNotReal,
     analyze_resume_outcomes,
     read_resume_outcome_record,
     record_observed_outcome,
@@ -36,6 +37,8 @@ def _raise_service_error(error: Exception):
         raise HTTPException(409, {"code": "RESUME_OUTCOME_CONFLICT"}) from None
     if isinstance(error, (NoResultFound, LookupError)):
         raise HTTPException(404, {"code": "RESUME_OUTCOME_NOT_FOUND"}) from None
+    if isinstance(error, ResumeOutcomeNotReal):
+        raise HTTPException(422, {"code": "RESUME_OUTCOME_NOT_REAL"}) from None
     if isinstance(error, ValueError):
         raise HTTPException(422, {"code": "RESUME_OUTCOME_INVALID"}) from None
     raise error

@@ -15,7 +15,9 @@ from packages.persistence import models as m
 from packages.persistence.resume_outcomes import bindings, events
 from packages.persistence.store import Store
 from services.tracking.resume_outcomes import (
+    ResumeOutcomeNotReal,
     analyze_resume_outcomes,
+    read_resume_outcome_record,
     record_observed_outcome,
     report_submitted_resume_version,
 )
@@ -23,9 +25,15 @@ from tests.integration import test_document_generation_audit as fixture
 
 
 class ResumeOutcomeObservationTests(unittest.TestCase):
-    setUp = fixture.DocumentGenerationAuditTests.setUp
     _client = fixture.DocumentGenerationAuditTests._client
     tearDown = fixture.DocumentGenerationAuditTests.tearDown
+
+    def setUp(self):
+        fixture.DocumentGenerationAuditTests.setUp(self)
+        # Outcomes are recorded only for real applications; the fixture starts as practice.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id).values(target="REAL"))
 
     def _new_store(self):
         """Exercise the deployed migration path, not metadata.create_all."""
@@ -416,6 +424,57 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
         self.assertEqual(invalid_request.status_code, 422)
         self.assertEqual(self.client.get("/profiles/other/resume-outcomes").json()["sample_size"], 0)
         self.assertEqual(self.client.get("/profiles/fixture/resume-outcomes").json()["sample_size"], 1)
+
+    def _set_target(self, target):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id).values(target=target))
+
+    def test_practice_and_external_applications_are_refused_by_the_service(self):
+        for target in ("MOCK", "EXTERNAL_REPORTED"):
+            with self.subTest(target=target):
+                self._set_target(target)
+                document_id = self.resume_document()["id"]
+                with self.assertRaises(ResumeOutcomeNotReal):
+                    report_submitted_resume_version(
+                        self.store, "fixture", self.application_id, document_id,
+                        "2026-11-01T10:00:00+00:00", f"refused-{target}")
+                with self.assertRaises(ResumeOutcomeNotReal):
+                    record_observed_outcome(self.store, "fixture", self.application_id,
+                                            "RESPONSE", "2026-11-02T10:00:00+00:00",
+                                            f"refused-event-{target}")
+                with self.assertRaises(ResumeOutcomeNotReal):
+                    read_resume_outcome_record(self.store, "fixture", self.application_id)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(bindings)).mappings().all(), [])
+            self.assertEqual(connection.execute(select(events)).mappings().all(), [])
+
+    def test_reports_stored_before_an_application_became_practice_never_count(self):
+        self.bind()
+        record_observed_outcome(self.store, "fixture", self.application_id,
+                                "RESPONSE", "2026-11-02T10:00:00+00:00", "before-practice")
+        self._set_target("MOCK")
+        analysis = analyze_resume_outcomes(self.store, "fixture")
+        self.assertEqual(analysis["sample_size"], 0)
+        self.assertEqual(analysis["totals"]["counts"]["response"], 0)
+        self.assertEqual(analysis["versions"], [])
+
+    def test_api_refuses_practice_applications_with_a_distinct_code(self):
+        self._set_target("MOCK")
+        base = f"/profiles/fixture/applications/{self.application_id}/resume-outcomes"
+        responses = [
+            self.client.post(base + "/binding", json={
+                "document_id": self.resume_document()["id"],
+                "reported_at": "2026-11-01T10:00:00+00:00", "request_id": "api-mock-binding"}),
+            self.client.post(base + "/events", json={
+                "kind": "RESPONSE", "observed_at": "2026-11-02T10:00:00+00:00",
+                "request_id": "api-mock-event"}),
+            self.client.get(base),
+        ]
+        for response in responses:
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertEqual(response.json()["detail"]["code"], "RESUME_OUTCOME_NOT_REAL")
+        self.assertEqual(self.client.get("/profiles/fixture/resume-outcomes").json()["sample_size"], 0)
 
 
 class ResumeOutcomeMigrationTests(unittest.TestCase):

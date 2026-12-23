@@ -24,6 +24,18 @@ class ResumeOutcomeConflict(ValueError):
     """A replay attempts to change an already recorded observation."""
 
 
+class ResumeOutcomeNotReal(ValueError):
+    """Only real applications carry resume outcomes; practice and external reports are refused."""
+
+
+REAL_TARGET = "REAL"
+
+
+def _require_real(application) -> None:
+    if application["target"] != REAL_TARGET:
+        raise ResumeOutcomeNotReal("Resume outcomes are recorded only for real applications")
+
+
 def _utc(value: str) -> str:
     if not isinstance(value, str) or len(value) > 64:
         raise ValueError("Observation time must be a bounded UTC timestamp")
@@ -98,6 +110,7 @@ def report_submitted_resume_version(store, profile_id: str, application_id: str,
             m.applications.c.id == application_id).with_for_update()).mappings().one_or_none()
         if application is None or application["profile_id"] != profile_id:
             raise LookupError("Application is unavailable for this profile")
+        _require_real(application)
         existing = connection.execute(select(bindings).where(
             bindings.c.id == binding_id)).mappings().one_or_none()
         if existing is not None:
@@ -140,6 +153,11 @@ def record_observed_outcome(store, profile_id: str, application_id: str,
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+        application = connection.execute(select(m.applications.c.profile_id, m.applications.c.target).where(
+            m.applications.c.id == application_id)).mappings().one_or_none()
+        if application is None or application["profile_id"] != profile_id:
+            raise LookupError("Application is unavailable for this profile")
+        _require_real(application)
         binding = connection.execute(select(bindings).where(
             bindings.c.id == binding_id,
             bindings.c.profile_id == profile_id).with_for_update()).mappings().one_or_none()
@@ -164,10 +182,11 @@ def read_resume_outcome_record(store, profile_id: str, application_id: str) -> d
     store.profile(profile_id)
     binding_id = identity("resume-outcome-binding", profile_id, application_id)
     with store.read_snapshot() as connection:
-        application = connection.execute(select(m.applications.c.profile_id).where(
+        application = connection.execute(select(m.applications.c.profile_id, m.applications.c.target).where(
             m.applications.c.id == application_id)).mappings().one_or_none()
         if application is None or application["profile_id"] != profile_id:
             raise LookupError("Application is unavailable for this profile")
+        _require_real(application)
         binding = connection.execute(select(bindings).where(
             bindings.c.id == binding_id,
             bindings.c.profile_id == profile_id)).mappings().one_or_none()
@@ -200,8 +219,13 @@ def analyze_resume_outcomes(store, profile_id: str, since: str | None = None,
         return (since is None or value >= since) and (until is None or value <= until)
 
     with store.read_snapshot() as connection:
+        # Reports stored for an application that is no longer real never count.
+        real_ids = {row["id"] for row in connection.execute(select(
+            m.applications.c.id).where(m.applications.c.profile_id == profile_id,
+                                       m.applications.c.target == REAL_TARGET)).mappings()}
         selected = [row for row in connection.execute(select(bindings).where(
-            bindings.c.profile_id == profile_id)).mappings() if in_window(row["reported_at"])]
+            bindings.c.profile_id == profile_id)).mappings()
+            if row["application_id"] in real_ids and in_window(row["reported_at"])]
         event_rows = [row for row in connection.execute(select(events).where(
             events.c.binding_id.in_([row["id"] for row in selected]))).mappings()
             if in_window(row["observed_at"])] if selected else []
