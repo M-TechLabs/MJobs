@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from html.parser import HTMLParser
 
 from services.applications.form_analysis import analyze_controls
+from services.applications.form_html_context import StaticFormContext
 
 
 MAX_MARKUP_LENGTH = 100_000
@@ -81,6 +82,7 @@ class _StaticFormParser(HTMLParser):
         self.form_count = 0
         self.active_form = False
         self.outside_form_controls = False
+        self.context = StaticFormContext()
 
     def _challenge(self, value):
         text = str(value or "").casefold()
@@ -104,6 +106,8 @@ class _StaticFormParser(HTMLParser):
 
         if tag in _IGNORED_CONTENT:
             self.ignored_stack.append(tag)
+            if self.active_form and len(self.ignored_stack) == 1:
+                self.context.start_tag(tag, all_attrs)
             return
         if self.ignored_stack:
             return
@@ -111,6 +115,8 @@ class _StaticFormParser(HTMLParser):
         if tag == "form":
             self.form_count += 1
             self.active_form = True
+            if self.form_count == 1:
+                self.context.start_form()
             return
         if not self.active_form:
             if tag in {"input", "select", "textarea"}:
@@ -123,6 +129,7 @@ class _StaticFormParser(HTMLParser):
                     and all_attrs["contenteditable"].casefold() != "false")):
             self.unsupported_interactive_control = True
 
+        control = None
         if tag in {"input", "select", "textarea"}:
             if len(self.controls) < 101:
                 control = {"tag": tag, "labels": [], "options": []}
@@ -142,7 +149,6 @@ class _StaticFormParser(HTMLParser):
                     self.select_index = len(self.controls) - 1
                 for label in self.label_stack:
                     label["wrapped_index"] = len(self.controls) - 1
-
         if tag == "label":
             self.label_stack.append({
                 "for": attr_map.get("for"), "wrapped_index": None, "text": []
@@ -151,14 +157,20 @@ class _StaticFormParser(HTMLParser):
             self.option_index = self.select_index
             if self.option_index < len(self.controls):
                 self.controls[self.option_index]["options"].append("")
+        self.context.start_tag(tag, all_attrs, control=control)
+
 
     def handle_endtag(self, tag):
         tag = tag.casefold()
         if self.ignored_stack:
             if tag == self.ignored_stack[-1]:
                 self.ignored_stack.pop()
+                if self.active_form and not self.ignored_stack:
+                    self.context.end_tag(tag)
             return
         if tag == "form":
+            if self.active_form:
+                self.context.end_form()
             self.active_form = False
             return
         if not self.active_form:
@@ -178,6 +190,7 @@ class _StaticFormParser(HTMLParser):
                     self.controls[wrapped]["labels"].append(text)
                 if label["for"]:
                     self.labels_by_id.setdefault(label["for"], []).append(text)
+        self.context.end_tag(tag)
 
     def handle_data(self, data):
         text = str(data or "").casefold()
@@ -187,6 +200,7 @@ class _StaticFormParser(HTMLParser):
             return
         if not self.active_form:
             return
+        self.context.data(data)
         for label in self.label_stack:
             label["text"].append(data)
         if self.option_index is not None and self.option_index < len(self.controls):
@@ -226,6 +240,9 @@ def analyze_lever_markup(source) -> dict:
                 or parser.ignored_stack or parser.select_index is not None
                 or parser.option_index is not None):
             return _unknown("MARKUP_PARSE_FAILED")
+        ready, _reason = parser.context.finish()
+        if not ready:
+            return _unknown("MARKUP_PARSE_FAILED")
         if parser.form_count == 0:
             return _unknown("NO_FORM")
         if parser.form_count != 1:
@@ -236,10 +253,15 @@ def analyze_lever_markup(source) -> dict:
             return _unknown("CHALLENGE_PROTECTED")
         if parser.unsupported_interactive_control:
             return _unknown("UNSUPPORTED_INTERACTIVE_CONTROL")
+        for control in controls:
+            if isinstance(control, dict):
+                control.update(parser.context.metadata_for(control))
         requiredness = parser.requiredness
+        static_html = True
     else:
         controls = source
         requiredness = None
+        static_html = False
     projected, projected_requiredness = _project_controls(controls)
     if requiredness is None:
         requiredness = projected_requiredness
@@ -250,4 +272,9 @@ def analyze_lever_markup(source) -> dict:
             if isinstance(field, dict):
                 field["required"] = (requiredness[index]
                                      if index < len(requiredness) else False)
+                if static_html:
+                    # Static page context is used only transiently for review
+                    # classification and is never returned by this analyzer.
+                    for key in ("nearby_text", "section_heading", "fieldset_legend"):
+                        field[key] = None
     return analysis

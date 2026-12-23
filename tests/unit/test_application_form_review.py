@@ -89,6 +89,139 @@ class ApplicationFormReviewTests(unittest.TestCase):
         self.assertEqual(report["fields"][0]["review_reason"], "UNSAFE_IDENTIFIER")
         self.assertNotIn("dylan@example.com", json.dumps(report))
 
+    def test_all_ten_metadata_sources_drive_review_without_returning_context_text(self):
+        cases = (
+            ("label",
+             '<form><label for="q1">Social Security number</label>'
+             '<input id="q1" name="q1" type="text"></form>',
+             "SENSITIVE_FIELD", "Social Security number"),
+            ("name",
+             '<form><input id="q1" name="work_authorization" type="text"></form>',
+             "SENSITIVE_FIELD", None),
+            ("id",
+             '<form><input id="candidateSSN" name="q1" type="text"></form>',
+             "SENSITIVE_FIELD", None),
+            ("placeholder",
+             '<form><input id="q1" name="q1" type="text" '
+             'placeholder="Date of birth"></form>',
+             "SENSITIVE_FIELD", "Date of birth"),
+            ("aria_label",
+             '<form><input id="q1" name="q1" type="text" '
+             'aria-label="Work authorization"></form>',
+             "SENSITIVE_FIELD", "Work authorization"),
+            ("input_type",
+             '<form><input id="q1" name="q1" type="password"></form>',
+             "CREDENTIAL_FIELD", None),
+            ("nearby_text",
+             '<form><p>Enter your Social Security number</p>'
+             '<input id="q1" name="q1" type="text"></form>',
+             "SENSITIVE_FIELD", "Social Security number"),
+            ("section_heading",
+             '<form><section><h2>Social Security number</h2>'
+             '<input id="q1" name="q1" type="text"></section></form>',
+             "SENSITIVE_FIELD", "Social Security number"),
+            ("fieldset_legend",
+             '<form><fieldset><legend>Work authorization</legend>'
+             '<input id="q1" name="q1" type="text"></fieldset></form>',
+             "SENSITIVE_FIELD", "Work authorization"),
+            ("options",
+             '<form><select id="q1" name="q1">'
+             '<option value="private-g">Gender</option>'
+             '<option value="private-o">Other</option></select></form>',
+             "SENSITIVE_FIELD", "Gender"),
+        )
+        for source, html, expected_reason, marker in cases:
+            with self.subTest(source=source):
+                report = analyze_form_html("greenhouse", html, route_url=self.route_url)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                self.assertEqual(report["fields"][0]["review_reason"], expected_reason)
+                serialized = json.dumps(report)
+                if marker is not None:
+                    self.assertNotIn(marker, serialized)
+                self.assertNotIn("private-g", serialized)
+                self.assertNotIn("private-o", serialized)
+
+    def test_benign_static_context_remains_analyzed_and_value_free(self):
+        html = (
+            '<form><section><h2>Contact details</h2>'
+            '<fieldset><legend>Applicant information</legend>'
+            '<p>Use an address you check regularly</p>'
+            '<label for="email">Work email</label>'
+            '<input id="email" name="email" type="email" placeholder="name@example.test" '
+            'aria-label="Email address" value="PRIVATE_VALUE">'
+            '<select id="country" name="country"><option>United States</option>'
+            '<option>Canada</option></select>'
+            '</fieldset></section></form>'
+        )
+        report = analyze_form_html("greenhouse", html, route_url=self.route_url)
+
+        self.assertEqual(report["status"], "ANALYZED")
+        self.assertIsNone(report["reason"])
+        self.assertEqual(report["fields"], [
+            {"id": "email", "name": "email", "type": "email", "required": False,
+             "review_reason": None},
+            {"id": "country", "name": "country", "type": "select", "required": False,
+             "review_reason": None},
+        ])
+        serialized = json.dumps(report)
+        for context in (
+            "Contact details", "Applicant information", "Use an address",
+            "Work email", "name@example.test", "Email address",
+            "United States", "Canada", "PRIVATE_VALUE",
+        ):
+            self.assertNotIn(context, serialized)
+
+    def test_context_sources_are_scoped_to_their_section_and_do_not_bleed(self):
+        html = (
+            '<form><section><h2>Contact details</h2>'
+            '<p>Email address</p><input id="email" name="email" type="email"></section>'
+            '<section><h2>Voluntary self-identification</h2>'
+            '<p>Social Security number</p><input id="q1" name="q1" type="text"></section>'
+            '</form>'
+        )
+        report = analyze_form_html("greenhouse", html, route_url=self.route_url)
+
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        by_id = {field["id"]: field for field in report["fields"]}
+        self.assertIsNone(by_id["email"]["review_reason"])
+        self.assertEqual(by_id["q1"]["review_reason"], "SENSITIVE_FIELD")
+
+    def test_nested_context_markup_uses_credential_precedence_without_echo(self):
+        html = (
+            '<form><section><h2><span>Social</span> Security number</h2>'
+            '<fieldset><legend><em>Work</em> authorization</legend>'
+            '<p><span>Candidate</span> password</p>'
+            '<input id="q1" name="q1" type="text"></fieldset></section></form>'
+        )
+        report = analyze_form_html("greenhouse", html, route_url=self.route_url)
+
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["fields"][0]["review_reason"], "CREDENTIAL_FIELD")
+        serialized = json.dumps(report)
+        for marker in (
+            "Social Security number", "Work authorization", "Candidate password",
+        ):
+            self.assertNotIn(marker, serialized)
+
+    def test_oversized_static_context_fails_closed_without_echo(self):
+        private_text = "PRIVATE_HEADING_" + ("x" * 500)
+        cases = (
+            f'<form><h2>{private_text}</h2><input id="q1" name="q1"></form>',
+            f'<form><fieldset><legend>{private_text}</legend>'
+            '<input id="q1" name="q1"></fieldset></form>',
+            f'<form><p>{private_text}</p><input id="q1" name="q1"></form>',
+        )
+        for html in cases:
+            with self.subTest(html=html[:80]):
+                report = analyze_form_html("greenhouse", html, route_url=self.route_url)
+                self.assertEqual(report, {
+                    "status": "REVIEW_REQUIRED",
+                    "reason": "INVALID_FORM_METADATA",
+                    "fields": [],
+                })
+                self.assertNotIn("PRIVATE_HEADING_", json.dumps(report))
+
 
 if __name__ == "__main__":
     unittest.main()

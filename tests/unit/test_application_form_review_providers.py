@@ -99,6 +99,41 @@ class ApplicationFormReviewProvidersTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_VALUE", json.dumps(report))
         self.assertNotIn("Email address", json.dumps(report))
 
+    def test_static_context_sources_promote_review_for_static_providers(self):
+        routes = (
+            ("greenhouse", self.greenhouse_route),
+            ("lever", self.lever_route),
+            ("recruitee", self.recruitee_route),
+            ("ashby", "https://jobs.ashbyhq.com/fixture/engineering-123"),
+            ("icims", "https://careers-example.icims.com/jobs/6534/hr-it-project-manager/job"),
+        )
+        snippets = (
+            ("heading", "<section><h2>Social Security number</h2>", "</section>",
+             "Social Security number"),
+            ("legend", "<fieldset><legend>Work authorization</legend>", "</fieldset>",
+             "Work authorization"),
+            ("nearby", "<p>Candidate password</p>", "", "Candidate password"),
+        )
+        for provider, route_url in routes:
+            for source, prefix, suffix, marker in snippets:
+                with self.subTest(provider=provider, source=source):
+                    html = (
+                        f"<form>{prefix}"
+                        '<input id="email" name="email" type="text">'
+                        f"{suffix}</form>"
+                    )
+                    report = analyze_application_form(
+                        provider, html, route_url=route_url,
+                    )
+                    self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                    self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                    expected_reason = (
+                        "CREDENTIAL_FIELD" if source == "nearby" else "SENSITIVE_FIELD"
+                    )
+                    self.assertEqual(report["fields"][0]["review_reason"],
+                                     expected_reason)
+                    self.assertNotIn(marker, json.dumps(report))
+
     def test_analyzes_lever_markup_into_the_same_value_free_report_shape(self):
         markup = (
             '<form><label for="name">Full name</label>'

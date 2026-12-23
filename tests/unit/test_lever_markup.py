@@ -108,6 +108,60 @@ class LeverMarkupTests(unittest.TestCase):
         self.assertEqual(outside["status"], "UNKNOWN")
         self.assertEqual(outside["reason"], "AMBIGUOUS_FORM")
 
+    def test_static_heading_legend_and_nearby_text_classify_without_echo(self):
+        cases = (
+            ("nearby",
+             '<form><p>Candidate password</p>'
+             '<input id="email" name="email"></form>',
+             "CREDENTIAL", "Candidate password"),
+            ("heading",
+             '<form><section><h2>Work authorization</h2>'
+             '<input id="email" name="email"></section></form>',
+             "SENSITIVE", "Work authorization"),
+            ("legend",
+             '<form><fieldset><legend>Social Security number</legend>'
+             '<input id="email" name="email"></fieldset></form>',
+             "SENSITIVE", "Social Security number"),
+        )
+        for source, markup, expected, marker in cases:
+            with self.subTest(source=source):
+                result = analyze_lever_markup(markup)
+                self.assertEqual(result["status"], "PASS")
+                field = result["fields"][0]
+                self.assertEqual(field["sensitivity"], expected)
+                self.assertIsNone(field["nearby_text"])
+                self.assertIsNone(field["section_heading"])
+                self.assertIsNone(field["fieldset_legend"])
+                self.assertNotIn(marker, json.dumps(result))
+
+        benign = analyze_lever_markup(
+            '<form><section><h2>Contact details</h2>'
+            '<fieldset><legend>Applicant</legend>'
+            '<p>Use an email address you check regularly</p>'
+            '<input id="email" name="email"></fieldset></section></form>'
+        )
+        self.assertEqual(benign["status"], "PASS")
+        self.assertEqual(benign["fields"][0]["sensitivity"], "STANDARD")
+        self.assertNotIn("Contact details", json.dumps(benign))
+        self.assertNotIn("Applicant", json.dumps(benign))
+        self.assertNotIn("Use an email address", json.dumps(benign))
+
+    def test_oversized_static_context_fails_closed(self):
+        marker = "PRIVATE_CONTEXT_" + ("x" * 500)
+        cases = (
+            f'<form><h2>{marker}</h2><input id="email" name="email"></form>',
+            f'<form><fieldset><legend>{marker}</legend>'
+            '<input id="email" name="email"></fieldset></form>',
+            f'<form><p>{marker}</p><input id="email" name="email"></form>',
+        )
+        for markup in cases:
+            with self.subTest(markup=markup[:80]):
+                result = analyze_lever_markup(markup)
+                self.assertEqual(result["status"], "UNKNOWN")
+                self.assertEqual(result["reason"], "MARKUP_PARSE_FAILED")
+                self.assertEqual(result["fields"], [])
+                self.assertNotIn("PRIVATE_CONTEXT_", json.dumps(result))
+
 
 if __name__ == "__main__":
     unittest.main()

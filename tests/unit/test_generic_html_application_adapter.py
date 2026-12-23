@@ -122,6 +122,46 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
             "status": "UNKNOWN", "reason": "HTML_TOO_LARGE", "fields": [],
         })
 
+    def test_static_heading_legend_and_nearby_context_require_review_without_echo(self):
+        cases = (
+            ("heading",
+             "<form><section><h2>Work authorization</h2>"
+             "<input id='email' name='email' type='email'></section></form>",
+             "SENSITIVE_FIELD", "Work authorization"),
+            ("legend",
+             "<form><fieldset><legend>Social Security number</legend>"
+             "<input id='email' name='email' type='email'></fieldset></form>",
+             "SENSITIVE_FIELD", "Social Security number"),
+            ("nearby",
+             "<form><p>Candidate password</p>"
+             "<input id='email' name='email' type='email'></form>",
+             "CREDENTIAL_FIELD", "Candidate password"),
+        )
+        for source, markup, expected_reason, marker in cases:
+            with self.subTest(source=source):
+                report = self.adapter.analyze_form(markup)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                self.assertEqual(report["fields"], [{
+                    "id": "email", "name": "email", "type": "email",
+                    "required": False, "review_reason": expected_reason,
+                }])
+                serialized = json.dumps(report)
+                self.assertNotIn(marker, serialized)
+                self.assertNotIn("value", serialized.casefold())
+
+    def test_oversized_static_context_fails_closed_without_echo(self):
+        marker = "PRIVATE_CONTEXT_" + ("x" * 500)
+        report = self.adapter.analyze_form(
+            f"<form><h2>{marker}</h2><input name='email'></form>"
+        )
+        self.assertEqual(report, {
+            "status": "UNKNOWN",
+            "reason": "FORM_STRUCTURE_UNSUPPORTED",
+            "fields": [],
+        })
+        self.assertNotIn("PRIVATE_CONTEXT_", json.dumps(report))
+
 
 if __name__ == "__main__":
     unittest.main()
