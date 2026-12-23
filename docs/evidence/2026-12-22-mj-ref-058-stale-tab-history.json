@@ -18,19 +18,51 @@
     "dependency_source": "Existing shared apps/web/node_modules with an identical package-lock.json, linked by a temporary junction that was removed after the run. Nothing was installed."
   },
   "results_on_source_commit": [
-    {"command": "vitest run mock-interview interview-feedback interview-preparation --coverage.enabled=false", "result": "PASS, 9 files, 129 tests"},
-    {"command": "vitest run --coverage.enabled=false", "result": "PASS, 244 files, 2593 tests"},
-    {"command": "tsc --noEmit", "result": "PASS"},
-    {"command": "eslint on the four changed files", "result": "PASS"},
-    {"command": "node scripts/lint.mjs", "result": "PASS, 460 files"},
-    {"command": "vite build to a scratch output directory", "result": "PASS"}
+    {
+      "command": "vitest run mock-interview interview-feedback interview-preparation --coverage.enabled=false",
+      "result": "PASS, 9 files, 129 tests"
+    },
+    {
+      "command": "vitest run --coverage.enabled=false",
+      "result": "PASS, 244 files, 2593 tests"
+    },
+    {
+      "command": "tsc --noEmit",
+      "result": "PASS"
+    },
+    {
+      "command": "eslint on the four changed files",
+      "result": "PASS"
+    },
+    {
+      "command": "node scripts/lint.mjs",
+      "result": "PASS, 460 files"
+    },
+    {
+      "command": "vite build to a scratch output directory",
+      "result": "PASS"
+    }
   ],
   "results_before_commit_on_equivalent_source": [
-    {"command": "python -m tools.verification.catalogue", "result": "PASS"},
-    {"command": "python -m tools.verification.progress validate", "result": "PASS"},
-    {"command": "python -m tools.verification.progress_dashboard --check", "result": "CURRENT"},
-    {"command": "python -m tools.ci.check_repository", "result": "PASS, 0 errors"},
-    {"note": "A single orphaned source comment was removed after these four runs."}
+    {
+      "command": "python -m tools.verification.catalogue",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress validate",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress_dashboard --check",
+      "result": "CURRENT"
+    },
+    {
+      "command": "python -m tools.ci.check_repository",
+      "result": "PASS, 0 errors"
+    },
+    {
+      "note": "A single orphaned source comment was removed after these four runs."
+    }
   ],
   "acceptance_checklist": [
     {
@@ -60,5 +92,43 @@
     "A durable recording finished in a tab after another tab merely stopped the session is still saved to that session.",
     "The chronology check in 709c5692b rejects a whole stored collection if an earlier build saved a timestamp before the session start. New writes are clamped; existing data is not repaired."
   ],
-  "recorded_at_utc": "2026-12-22T21:09:00Z"
+  "recorded_at_utc": "2026-12-22T21:09:00Z",
+  "follow_up": {
+    "source_commit": "bbd70bd87abbd822dfbefd60db8d4f9d1eb2f964",
+    "scope": "Local feedback in a stale tab now scores the stored record plus that tab's unsaved answers, and a session stopped elsewhere is closed on screen before evaluating.",
+    "source_sha256_of_committed_blobs": {
+      "apps/web/src/interview-preparation.tsx": "07c2f2c5dfe848e15a8861543c2e14e48ce3f3e63ba1240a56a54ca1bb4729c8",
+      "apps/web/src/mock-interview-session.test.tsx": "88cf1f9d794dbb0b6a060963373f183d8b86ef874a50623010f1b7fc360e2946"
+    },
+    "defect_reproduction": "Both added two-mount tests failed against 885774eb7 (2 failed, 38 passed in mock-interview-session.test.tsx). One remounts the component to stand in for a restart.",
+    "results": [
+      {
+        "command": "vitest run mock-interview interview-feedback interview-preparation --coverage.enabled=false",
+        "result": "PASS, 9 files, 131 tests"
+      },
+      {
+        "command": "tsc --noEmit",
+        "result": "PASS"
+      },
+      {
+        "command": "eslint on the two changed files",
+        "result": "PASS"
+      },
+      {
+        "command": "node scripts/lint.mjs",
+        "result": "PASS, 460 files"
+      }
+    ],
+    "not_run": [
+      "Whole web suite",
+      "vite build",
+      "Any browser run",
+      "Hosted CI",
+      "Independent non-author review"
+    ],
+    "limitations": [
+      "After evaluating, a stale tab's answer box can still show its older text while the feedback reflects the stored answer."
+    ],
+    "recorded_at_utc": "2026-12-23T01:19:00Z"
+  }
 }
