@@ -38,8 +38,13 @@ workflow files in `.github/workflows/`.
   `scope`, `secret-scan`): runs the workflow job in the runner image through
   `act workflow_dispatch`, with `--pull=false`, `--container-daemon-socket -`
   (the host Docker socket is never mounted into the job) and
-  `--container-options-policy restrict`. The local staged worktree is copied in;
-  `actions/checkout` is skipped by act so unpushed commits are tested.
+  `--container-options-policy restrict`. The local staged worktree is copied in
+  with LF line endings matching a Linux checkout, and `actions/checkout` is
+  skipped by act so unpushed commits are tested. `--no-cache-server` skips the
+  shared cache service (Stage 2 bakes packages into the image instead). A short
+  lived host-network relay container lets `actions/upload-artifact` reach act's
+  loopback-only artifact server on Docker Desktop; it has no mounts and is
+  removed after the job.
 - **Windows host** (`fleet`/`windows`): runs the workflow's PowerShell and Node
   steps directly on Windows without a VM. Only use this for trusted code. If a
   `github.token` or `secrets.*` step is present it is skipped and reported, never
@@ -93,6 +98,8 @@ Each run writes:
 - `outputs/local-ci/<UTC>-<job>.json`: head/base, engine attempts, result,
   elapsed time, step list, notes and skipped steps.
 - `outputs/local-ci/<UTC>-<job>.log`: full command output.
+- `outputs/local-ci/artifacts/`: uploaded act artifacts (zip) or copied direct
+  job `outputs/` for JUnit test counts.
 
 `--print-plan` stages the worktree and prints the resolved workflow job without
 running it. `--keep-stage` keeps the temporary staged clone for inspection.

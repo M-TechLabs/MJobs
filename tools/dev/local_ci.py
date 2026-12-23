@@ -113,15 +113,25 @@ JOBS: dict[str, JobSpec] = {
         name="scoring",
         workflow="scoring-acceptance.yml",
         job_id="scoring-browser",
-        engine="act",
+        engine="direct",
         description="Scoring / browser acceptance",
+        limitations=(
+            "Direct engine: the workflow checks out with an explicit ref expression; "
+            "act would fetch that unpushed commit from GitHub instead of using the local "
+            "worktree, so the job's steps run in the runner image directly."
+        ),
     ),
     "ai-settings": JobSpec(
         name="ai-settings",
         workflow="ai-task-settings-acceptance.yml",
         job_id="settings",
-        engine="act",
+        engine="direct",
         description="Seven independent task settings / API + Chromium",
+        limitations=(
+            "Direct engine: the workflow checks out with an explicit ref expression; "
+            "act would fetch that unpushed commit from GitHub instead of using the local "
+            "worktree, so the job's steps run in the runner image directly."
+        ),
     ),
     "browser": JobSpec(
         name="browser",
@@ -1161,7 +1171,7 @@ def _extract_log_summaries(log_path: Path, report: RunReport) -> None:
     lines = log_path.read_text("utf-8", errors="replace").splitlines()[-400:]
     summaries: list[str] = []
     for line in lines:
-        stripped = line.strip()
+        stripped = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line).strip()
         if re.search(r"^\{\"ok\":(?:true|false),\"passed\":\d+", stripped):
             summaries.append(stripped)
         elif re.search(r"(?:=+ .*\b\d+ (?:passed|failed|skipped|error)\b.* =+|^Tests\s+\d+|^\s*\d+ passed(?:, \d+ failed)?(?:, \d+ skipped)?(?: in [0-9.]+s)?$)", stripped):
@@ -1337,6 +1347,7 @@ def run_act_engine(stage: Path, spec: JobSpec, options: argparse.Namespace,
 _ACT_INFRA_PATTERNS = (
     "panic:",
     "not located inside a git repository",
+    "upload-pack: not our ref",
     "failed to download action",
     "unable to locate action",
     "error: failed to",
