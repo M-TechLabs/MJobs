@@ -13,6 +13,12 @@ from services.applications.form_review_providers import (
     analyze_application_form,
     normalize_application_route,
 )
+from services.applications.form_source_precedence import (
+    MANUAL_REVIEW_REQUIRED,
+    OCR_FALLBACK_ELIGIBLE,
+    SOURCE_DATA_AVAILABLE,
+    derive_form_source_precedence,
+)
 from services.applications.rehearsal_store import require_application_unpaused
 from services.applications.workday_dynamic_review import validate_workday_dynamic_review
 from workers.operations import OperationCancelled, OperationTimedOut
@@ -21,6 +27,15 @@ from workers.operations import OperationCancelled, OperationTimedOut
 _KIND = "APPLICATION_FORM_REVIEW"
 _AUDIT_ACTION = "APPLICATION_FORM_REVIEW"
 _MAX_HTML_BYTES = 2 * 1024 * 1024
+# Static HTML review observes form metadata only. Rendered DOM and
+# accessibility trees have no trusted observer here, and no trusted
+# application-form OCR execution path is configured.
+_DOM_SOURCE_AVAILABLE = None
+_ACCESSIBILITY_TREE_AVAILABLE = None
+_TRUSTED_SERVER_OCR_CAPABILITY = False
+_SOURCE_PRECEDENCE_CODES = {
+    MANUAL_REVIEW_REQUIRED, OCR_FALLBACK_ELIGIBLE, SOURCE_DATA_AVAILABLE,
+}
 _SHA256 = re.compile(r"[a-f0-9]{64}\Z")
 _SAFE_IDENTIFIER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:\-\[\]]{0,99}\Z")
 _CODE = re.compile(r"[A-Z][A-Z0-9_]{0,79}\Z")
@@ -104,10 +119,15 @@ def _existing_result(connection, application_id, operation_id, request_id,
                        for key in ("profile_id", "route_id", "provider"))):
             raise FormReviewError("FORM_REVIEW_IDEMPOTENCY_CONFLICT")
         analysis = _safe_report(payload["analysis"], provider=frozen.get("provider"))
+        source_precedence = payload.get("source_precedence", MANUAL_REVIEW_REQUIRED)
+        if (type(source_precedence) is not str
+                or source_precedence not in _SOURCE_PRECEDENCE_CODES):
+            raise FormReviewError("FORM_REVIEW_ANALYSIS_INVALID")
         return {
             "operation_id": operation_id,
             "status": analysis["status"],
             "analysis": analysis,
+            "source_precedence": source_precedence,
         }
     return None
 
@@ -324,6 +344,32 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None):
         raise FormReviewError("FORM_REVIEW_ANALYSIS_FAILED") from None
     check()
 
+    source_precedence = derive_form_source_precedence(
+        analysis,
+        provider_id=params["provider"],
+        form_id=application_id,
+        observation_id=operation_id or params["input_fingerprint"],
+        dom_available=_DOM_SOURCE_AVAILABLE,
+        accessibility_available=_ACCESSIBILITY_TREE_AVAILABLE,
+        trusted_server_ocr_capability=_TRUSTED_SERVER_OCR_CAPABILITY,
+    )
+    if source_precedence not in _SOURCE_PRECEDENCE_CODES:
+        source_precedence = MANUAL_REVIEW_REQUIRED
+    if not analysis["fields"]:
+        if analysis["status"] == "ANALYZED":
+            # An empty structured observation is not an analyzed form; keep
+            # review-only until structured fields or a trusted OCR fallback
+            # are actually available.
+            analysis = {
+                **analysis,
+                "status": "REVIEW_REQUIRED",
+                "reason": ("OCR_FALLBACK_NOT_INVOKED"
+                           if source_precedence == OCR_FALLBACK_ELIGIBLE
+                           else "NO_STRUCTURED_FORM_FIELDS"),
+            }
+        elif analysis["status"] == "REVIEW_REQUIRED" and analysis["reason"] is None:
+            analysis = {**analysis, "reason": "NO_STRUCTURED_FORM_FIELDS"}
+
     payload = {
         "operation_id": operation_id,
         "request_id": params["request_id"],
@@ -332,6 +378,7 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None):
         "route_id": params["route_id"],
         "provider": params["provider"],
         "analysis": analysis,
+        "source_precedence": source_precedence,
     }
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
@@ -350,4 +397,4 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None):
         _validate_application(connection, operation, params, registry=registry)
         store._audit(connection, application_id, _AUDIT_ACTION, payload)
     return {"operation_id": operation_id, "status": analysis["status"],
-            "analysis": analysis}
+            "analysis": analysis, "source_precedence": source_precedence}
