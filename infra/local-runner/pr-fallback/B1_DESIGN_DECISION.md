@@ -224,16 +224,37 @@ no fast-fail, hosted-fallback or unattended-cancellation promise. Since this is
 a separate non-required workflow, it does not block or replace hosted required
 checks.
 
+After the runtime step, an `always()` upload step uses only the pinned
+`actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` action and
+the exact runner-owner path `/work/listener/_work/_b1-receipt/b1-pilot-receipt.json`.
+The action uses `if-no-files-found: error`; no workspace glob, logs, environment,
+secrets, nonce, JIT data or unrestricted archive are collected. A missing or
+missing receipt file makes the upload fail. The runner contract requires exactly
+one UTF-8 JSON object no larger than 16,384 bytes with a closed schema and
+whitelisted values; invalid or oversized content is quarantined by the
+supervisor after retrieval, and receipt presence is not PASS. A hook refusal
+before a runner job starts or container loss may prevent upload and must be
+recorded as `NOT_RUN` separately.
+
+The fixed artifact name is
+`b1-pilot-receipt-<github.run_id>-<github.run_attempt>-shard-<matrix.shard>`.
+Live collection must use authenticated GitHub readback to resolve the workflow
+run, exact attempt, attributed job ID and matching single shard artifact, then
+verify the artifact digest and receipt fields against that job. Artifact/log
+retrieval, digest parity, and exact job binding through the live supervisor are
+`NOT_RUN`; a locally valid workflow definition does not prove them.
+
 The repository policy pins this workflow by exact path and SHA-256 while keeping
 existing local-runner pins and rejection rules. Focused tests cover disabled
 default, unsafe repository/ref/workflow ref, invalid run identity, missing and
 malformed SHA/digest, fixed shard-to-label mapping, stable non-required names,
-empty permissions, opaque digest pass-through, hosted integration routing, and
-rejection of modified bytes or a copy at another path.
+empty permissions, opaque digest pass-through, hosted integration routing,
+exact bounded artifact path/name/action/failure behavior, and rejection of
+modified bytes or a copy at another path.
 
 Local checks on this candidate: `python -m pytest -q
 tests/unit/test_b1_local_shard_qualification.py tests/unit/test_public_ci_tools.py`
-passed (74 tests and 76 subtests); `python -m tools.ci.check_repository` passed;
+passed (75 tests and 76 subtests); `python -m tools.ci.check_repository` passed;
 `actionlint` passed with only the five runner-specific labels exempted from its
 unknown-label lint; and `git diff --check` passed. Hosted CI, independent review
 of this updated head, runner release/admission, supervisor offline-pool,

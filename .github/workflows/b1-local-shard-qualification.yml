@@ -116,3 +116,10 @@ jobs:
             --run-attempt "$GITHUB_RUN_ATTEMPT" \
             --shard "$B1_SHARD" \
             --operator-release-sha256 "$B1_OPERATOR_RELEASE_SHA256"
+      - name: Upload the bounded sanitized B1 job receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: b1-pilot-receipt-${{ github.run_id }}-${{ github.run_attempt }}-shard-${{ matrix.shard }}
+          path: /work/listener/_work/_b1-receipt/b1-pilot-receipt.json
+          if-no-files-found: error

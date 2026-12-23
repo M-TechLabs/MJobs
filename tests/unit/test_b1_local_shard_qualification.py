@@ -220,6 +220,26 @@ def test_each_allowed_shard_has_its_own_fixed_runner_selector():
     assert len({row['runner_label'] for row in matrix}) == 2
 
 
+def test_job_receipt_upload_is_exact_bounded_and_bound_to_run_attempt_and_shard():
+    steps = workflow()['jobs']['shard']['steps']
+    uploads = [step for step in steps if 'uses' in step]
+    assert uploads == [{
+        'name': 'Upload the bounded sanitized B1 job receipt',
+        'if': 'always()',
+        'uses': 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
+        'with': {
+            'name': (
+                'b1-pilot-receipt-${{ github.run_id }}-${{ github.run_attempt }}-'
+                'shard-${{ matrix.shard }}'
+            ),
+            'path': '/work/listener/_work/_b1-receipt/b1-pilot-receipt.json',
+            'if-no-files-found': 'error',
+        },
+    }]
+    assert '*' not in uploads[0]['with']['path']
+    assert 'GITHUB_TOKEN' not in str(uploads[0])
+
+
 def test_candidate_has_no_extra_github_write_or_persistent_credential_path():
     source = WORKFLOW_PATH.read_text('utf-8')
     assert not re.search(r'\bsecrets\.', source)
