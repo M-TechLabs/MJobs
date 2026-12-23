@@ -428,16 +428,12 @@ class Harness:
         return self.run_entry(self.window_loader, factory=factory)
 
     def run_entry(self, loader, *, factory=None):
-        old_loader = entrypoint._TRUSTED_APPROVAL_LOADER
-        entrypoint._TRUSTED_APPROVAL_LOADER = loader
-        try:
-            return entrypoint.run_approved_window(
-                documents=self.documents, run_id=10, consumed_directory=self.consumed,
-                auth_config=Path("unused"), journal_path=Path("unused-journal"),
-                adapter_factory=factory, head_provider=lambda: fixtures.MAIN,
-                clock=self.world.clock)
-        finally:
-            entrypoint._TRUSTED_APPROVAL_LOADER = old_loader
+        return entrypoint.run_approved_window(
+            documents=self.documents, run_id=10, approval_loader=loader,
+            consumed_directory=self.consumed,
+            auth_config=Path("unused"), journal_path=Path("unused-journal"),
+            adapter_factory=factory, head_provider=lambda: fixtures.MAIN,
+            clock=self.world.clock, elevated_check=lambda: True)
 
 
 @pytest.fixture
@@ -536,14 +532,27 @@ def test_missing_or_unapproved_window_receipt_refuses_before_adapter_constructio
     assert not harness.world.calls and not harness.factory_calls
 
 
-def test_direct_supervisor_run_refuses_without_one_shot_window_authorization(harness):
-    with pytest.raises(Refused, match="trusted owner approval"):
+def test_supervisor_rechecks_elevation_before_consuming_or_constructing_adapters(harness):
+    class ForbiddenLoader:
+        def consume(self, **_kwargs):
+            pytest.fail("approval consumption crossed elevation gate")
+
+    with pytest.raises(Refused, match="elevated administrator"):
         supervisor.run_window(
-            harness.documents, run_id=10, docker=FakeDocker(harness.world),
-            writer=FakeWriter(harness.world), github=FakeGitHub(harness.world),
-            journal=harness.journal, clock=harness.world.clock,
-            consumed_directory=harness.consumed)
+            harness.documents, run_id=10, approval_loader=ForbiddenLoader(),
+            current_head=fixtures.MAIN,
+            adapter_factory=lambda: pytest.fail("adapter construction crossed gate"),
+            clock=harness.world.clock, consumed_directory=harness.consumed,
+            elevated_check=lambda: False)
     assert not harness.world.calls
+
+
+def test_windows_approval_loader_refuses_on_non_windows_without_touching_store():
+    loader = entrypoint.WindowsAdminApprovalLoader()
+    if __import__("os").name != "nt":
+        with pytest.raises(Refused, match="Windows owner approval store"):
+            loader.consume(current_head=fixtures.MAIN, run_id=10,
+                           documents_sha256="0" * 64, now=START)
 
 
 def test_self_hashed_forged_approval_cannot_configure_trust_loader(harness):

@@ -22,9 +22,11 @@ shares a UID with the tests, so it can be forged by test code.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import hashlib
 import json
 import math
+import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -202,16 +204,24 @@ class WindowApprovalLoader(Protocol):
     def consume(self, *, current_head: str, run_id: int, documents_sha256: str,
                 now: float) -> tuple[bytes, core.Approval]: ...
 
-
-_WINDOW_AUTH_SEAL = object()
-
-
-class _WindowAuthorization:
-    __slots__ = ("run_id", "_used", "_seal")
-
-    def __init__(self, seal, run_id):
-        core._refuse(seal is not _WINDOW_AUTH_SEAL, "trusted owner approval required")
-        self.run_id, self._used, self._seal = run_id, False, seal
+def process_is_elevated() -> bool:
+    """Check the effective Windows token; non-Windows hosts always refuse."""
+    if os.name != "nt":
+        return False
+    from ctypes import wintypes
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    token = wintypes.HANDLE()
+    if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+        return False
+    try:
+        elevation = wintypes.DWORD()
+        size = wintypes.DWORD()
+        ok = advapi.GetTokenInformation(token, 20, ctypes.byref(elevation),
+                                        ctypes.sizeof(elevation), ctypes.byref(size))
+        return bool(ok and elevation.value == 1)
+    finally:
+        kernel.CloseHandle(token)
 
 
 @dataclass(frozen=True)
@@ -514,16 +524,26 @@ def admission_record(lease: dict, registration: dict, attribution: dict,
         "binding_sha256": lease["binding_sha256"], "stop_at": stop_at}
 
 
-def run_window(documents: Documents, *, run_id: int, docker: Docker, writer: RootWriter,
-               github: GitHub, journal: Journal, clock: Clock,
-               consumed_directory: Path,
-               window_authorization: _WindowAuthorization | None = None) -> dict:
+def run_window(documents: Documents, *, run_id: int,
+               approval_loader: WindowApprovalLoader, current_head: str,
+               adapter_factory, clock: Clock, consumed_directory: Path,
+               elevated_check=process_is_elevated) -> dict:
     """Run one window. Refusals before the nonce burn raise and mutate nothing."""
-    core._refuse(not isinstance(window_authorization, _WindowAuthorization)
-                 or window_authorization._seal is not _WINDOW_AUTH_SEAL
-                 or window_authorization.run_id != run_id or window_authorization._used,
-                 "trusted owner approval required or already consumed")
-    window_authorization._used = True
+    core._refuse(not elevated_check(), "elevated administrator process required")
+    core._refuse(not callable(getattr(approval_loader, "consume", None)),
+                 "trusted owner approval store is not configured")
+    try:
+        approval_receipt, owner_approval = approval_loader.consume(
+            current_head=current_head, run_id=run_id,
+            documents_sha256=documents_sha256(documents), now=clock.now())
+    except Exception:
+        raise ReceiptRefused("trusted owner approval unavailable") from None
+    verify_window_approval(approval_receipt, owner_approval, documents,
+                           current_head=current_head, run_id=run_id, now=clock.now())
+    try:
+        docker, writer, github, journal, clock = adapter_factory()
+    except Exception:
+        raise ReceiptRefused("pilot adapters unavailable") from None
     config, binding = _verify_config(documents)
     ownership = core.load_receipt(documents.ownership)
     release = core.load_receipt(documents.release)
