@@ -21,6 +21,7 @@ from typing import Protocol
 
 from tools.local_runner import activation_receipts as core
 from tools.local_runner import pilot_gates as gates
+from tools.local_runner import pilot_job_receipt as job_receipt
 from tools.local_runner.activation_receipts import ReceiptRefused
 
 CONFIG = "b1-pilot-supervisor-config"
@@ -28,7 +29,8 @@ _CONFIG_KEYS = frozenset({
     "schema_version", "kind", "adapter_sha256", "binding_sha256",
     "teardown_margin_seconds", "poll_seconds",
 })
-_SOURCES = ("activation_receipts.py", "pilot_gates.py", "pilot_supervisor.py")
+_SOURCES = ("activation_receipts.py", "pilot_gates.py", "pilot_job_receipt.py",
+            "pilot_supervisor.py")
 CPU = 1_900_000_000
 MEMORY = 4 * 1024**3
 
@@ -57,7 +59,10 @@ class Docker(Protocol):
     def observe_checkout(self, container_id: str) -> dict:
         """Host inspection of the slot's checkout; never job output."""
         ...
-    def runtime_report(self, container_id: str) -> dict: ...
+    def runtime_report(self, container_id: str) -> bytes: ...
+    def copy_file(self, container_id: str, path: str, max_bytes: int) -> bytes:
+        """Exact bytes of one regular file; refuse links and longer files."""
+        ...
     def saved_log_sha256(self, container_id: str) -> str: ...
     def remove_container(self, container_id: str) -> None: ...
     def container_exists(self, container_id: str) -> bool: ...
@@ -73,7 +78,12 @@ class GitHub(Protocol):
                            labels: list[str]) -> tuple[int, Secret]: ...
     def runner(self, runner_id: int) -> dict: ...
     def jobs(self, run_id: int, run_attempt: int) -> list[dict]: ...
-    def artifact_sha256(self, run_id: int, job_id: int) -> str: ...
+    def artifacts(self, run_id: int, name: str) -> dict:
+        """Raw list-run-artifacts response filtered by exact name."""
+        ...
+    def download_artifact(self, artifact_id: int, max_bytes: int) -> bytes:
+        """The ZIP as served, stopping beyond max_bytes. No extraction."""
+        ...
     def job_log_sha256(self, job_id: int) -> str: ...
     def delete_runner(self, runner_id: int) -> None: ...
     def runner_status(self, runner_id: int) -> int:
@@ -122,6 +132,7 @@ class _Slot:
     checkout: dict | None = None
     conclusion: str | None = None
     artifact_sha256: str | None = None
+    job_claims: dict | None = None
     job_log_sha256: str | None = None
 
 
@@ -233,6 +244,7 @@ class _Window:
         self.slots = [_Slot(spec) for spec in lease["slots"]]
         self.problems: list[str] = []
         self.proxy_log_sha256 = None
+        self.repository_id = None
         self.secrets: dict[int, Secret] = {}
 
     def note(self, event: str, **values) -> None:
@@ -319,6 +331,7 @@ class _Window:
                              and slot.attribution["job_id"] != record["job_id"],
                              "runner changed jobs")
                 slot.attribution = record
+                self.repository_id = run["repository"].get("id")
                 if mine[0]["status"] == "completed":
                     conclusion = mine[0].get("conclusion")
                     core._refuse(not isinstance(conclusion, str) or not conclusion,
@@ -329,12 +342,25 @@ class _Window:
 
     def collect(self, slot: _Slot) -> None:
         self.in_time()
+        runtime_bytes = self.docker.runtime_report(slot.container_id)
         slot.checkout = gates.verify_checkout(
             self.lease, slot.registration,
             observed=self.docker.observe_checkout(slot.container_id),
-            runtime_report=self.docker.runtime_report(slot.container_id))
-        job_id = slot.attribution["job_id"]
-        slot.artifact_sha256 = self.github.artifact_sha256(self.lease["run_id"], job_id)
+            runtime_report=job_receipt.runtime_report(runtime_bytes))
+        job_id, run_id = slot.attribution["job_id"], self.lease["run_id"]
+        name = job_receipt.artifact_name(run_id, self.lease["run_attempt"], slot.spec["shard"])
+        record = job_receipt.select_artifact(
+            self.github.artifacts(run_id, name), name=name, run_id=run_id,
+            head_sha=self.lease["workflow_head_sha"], repository_id=self.repository_id,
+            now=self.clock.now())
+        archive = self.github.download_artifact(record["id"], job_receipt.MAX_ZIP_BYTES)
+        slot.job_claims = job_receipt.match(
+            artifact_bytes=job_receipt.read_archive(archive, record),
+            container_bytes=self.docker.copy_file(
+                slot.container_id, job_receipt.CONTAINER_PATH, job_receipt.MAX_JSON_BYTES),
+            runtime_bytes=runtime_bytes, lease=self.lease, attribution=slot.attribution,
+            checkout=slot.checkout, conclusion=slot.conclusion)
+        slot.artifact_sha256 = record["digest"][7:]
         slot.job_log_sha256 = self.github.job_log_sha256(job_id)
 
     def attempt(self, what: str, action):
@@ -402,6 +428,7 @@ class _Window:
         return {"status": status, "problems": self.problems, "residue": residue,
                 "lease": self.lease, "cleanup": cleanup,
                 "jobs": [{**slot.spec, "attribution": slot.attribution,
-                          "conclusion": slot.conclusion, "checkout": slot.checkout}
+                          "conclusion": slot.conclusion, "checkout": slot.checkout,
+                          "job_claims": slot.job_claims}
                          for slot in self.slots],
                 "proxy_log_sha256": self.proxy_log_sha256, "live_proof": gates.NOT_PROVEN}

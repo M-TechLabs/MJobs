@@ -1,13 +1,17 @@
 """Fake clients only. Nothing here is evidence that any B1 gate has passed."""
 from __future__ import annotations
 
+import hashlib
+import io
 import json
+import zipfile
 
 import pytest
 
 from tests.unit import test_local_runner_pilot_gates as fixtures
 from tools.local_runner import activation_receipts as core
 from tools.local_runner import pilot_gates as gates
+from tools.local_runner import pilot_job_receipt as job_receipt
 from tools.local_runner import pilot_supervisor as supervisor
 
 fake = fixtures.fake
@@ -15,6 +19,25 @@ Refused = core.ReceiptRefused
 START = fixtures.NOW
 STOP = core._timestamp("2030-01-01T00:30:00Z")
 JIT = "synthetic-jit-value"
+REPOSITORY_ID = 42
+
+
+def zipped(entries):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in entries:
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def artifact_record(name, data, **changes):
+    return {"id": 500 + int(name[-1]), "name": name, "size_in_bytes": len(data),
+            "digest": "sha256:" + hashlib.sha256(data).hexdigest(), "expired": False,
+            "created_at": "2030-01-01T00:12:00Z", "updated_at": "2030-01-01T00:12:00Z",
+            "expires_at": "2030-04-01T00:00:00Z", "workflow_run": {
+                "id": 10, "repository_id": REPOSITORY_ID,
+                "head_repository_id": REPOSITORY_ID, "head_branch": "main",
+                "head_sha": fixtures.MAIN}, **changes}
 
 
 class FakeClock:
@@ -55,6 +78,33 @@ class World:
         self.containers, self.runners, self.started = {}, {}, []
         self.calls, self.faults = [], {}
         self.job_seconds = 600
+        self.lease_release = core.receipt_digest(values["release"])
+        self.lease_binding = core.receipt_digest(values["binding"])
+
+    def report_bytes(self, slot):
+        return json.dumps({
+            "app_sha": fixtures.APP, "source_tree": fake("source", 40),
+            "request": {"source_sha": fixtures.APP, "shard": gates.SHARDS[slot]}}).encode()
+
+    def receipt(self, slot, **changes):
+        return {
+            "schema_version": 1, "kind": job_receipt.KIND,
+            "status": "EXECUTED_PENDING_COMPARISON", "reason": None,
+            "generation": fake("generation", 32), "slot": slot, "shard": gates.SHARDS[slot],
+            "run_id": 10, "run_attempt": 1, "job_id": 20 + slot,
+            "workflow_head_sha": fixtures.MAIN,
+            "workflow_blob_sha": gates.git_blob_sha(fixtures.WORKFLOW),
+            "requested_sha": fixtures.APP, "source_tree": fake("source", 40),
+            "release_sha256": self.lease_release, "binding_sha256": self.lease_binding,
+            "test_exit": 0,
+            "runtime_report_sha256": hashlib.sha256(self.report_bytes(slot)).hexdigest(),
+            "outcomes_sha256": fake("outcomes"), **changes}
+
+    def receipt_bytes(self, slot):
+        return json.dumps(self.receipt(slot)).encode()
+
+    def archive(self, slot):
+        return zipped([(job_receipt.FILE_NAME, self.receipt_bytes(slot))])
 
     def call(self, name, default, *args):
         self.calls.append(name)
@@ -126,10 +176,13 @@ class FakeDocker:
             "observed_at": "2030-01-01T00:15:00Z"}, container_id)
 
     def runtime_report(self, container_id):
-        shard = gates.SHARDS[self._slot(container_id)]
-        return self.w.call("runtime_report", lambda: {
-            "app_sha": fixtures.APP, "source_tree": fake("source", 40),
-            "request": {"source_sha": fixtures.APP, "shard": shard}}, container_id)
+        return self.w.call("runtime_report", lambda: self.w.report_bytes(
+            self._slot(container_id)), container_id)
+
+    def copy_file(self, container_id, path, max_bytes):
+        assert (path, max_bytes) == (job_receipt.CONTAINER_PATH, 16384)
+        return self.w.call("copy_file", lambda: self.w.receipt_bytes(
+            self._slot(container_id)), container_id)
 
     def saved_log_sha256(self, container_id):
         return self.w.call("saved_log_sha256", lambda: fake("log-" + container_id),
@@ -158,7 +211,9 @@ class FakeGitHub:
         return self.w.call("pilot_runners", lambda: len(self.w.runners))
 
     def run(self, run_id):
-        return self.w.call("run", lambda: dict(self.w.values["run"]))
+        repo = {**self.w.values["run"]["repository"], "id": REPOSITORY_ID}
+        return self.w.call("run", lambda: {
+            **self.w.values["run"], "repository": repo, "head_repository": repo})
 
     def file_at(self, path, ref):
         return self.w.call("file_at", lambda: fixtures.WORKFLOW)
@@ -190,8 +245,16 @@ class FakeGitHub:
                 for slot in gates.SHARDS]
         return self.w.call("jobs", jobs)
 
-    def artifact_sha256(self, run_id, job_id):
-        return self.w.call("artifact_sha256", lambda: fake(f"artifact-{job_id}"), job_id)
+    def artifacts(self, run_id, name):
+        data = self.w.archive(list(gates.SHARDS.values()).index(int(name[-1])))
+        return self.w.call("artifacts", lambda: {
+            "total_count": 1, "artifacts": [artifact_record(name, data)]}, name)
+
+    def download_artifact(self, artifact_id, max_bytes):
+        assert max_bytes == 32768
+        shard = artifact_id - 500
+        return self.w.call("download_artifact", lambda: self.w.archive(
+            list(gates.SHARDS.values()).index(shard)), artifact_id)
 
     def job_log_sha256(self, job_id):
         return self.w.call("job_log_sha256", lambda: fake(f"joblog-{job_id}"), job_id)
@@ -344,7 +407,8 @@ def test_mismatched_job_readback_quarantines(harness, change):
 
 
 @pytest.mark.parametrize(("name", "answer"), [
-    ("observe_checkout", None), ("runtime_report", {}), ("artifact_sha256", None),
+    ("observe_checkout", None), ("runtime_report", b"{}"), ("artifacts", {}),
+    ("download_artifact", b""), ("copy_file", b""),
     ("job_log_sha256", ""), ("saved_log_sha256", ""),
 ])
 def test_missing_evidence_quarantines_but_still_removes(harness, name, answer):
