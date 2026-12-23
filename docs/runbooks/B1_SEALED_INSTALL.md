@@ -21,13 +21,13 @@ pins with the coordinator's exact reviewed values.
 ### Step 1: create the source checkout (before the installer)
 
 The installer's `-RepositoryRoot` must be a detached checkout at exactly the
-pinned `$SourceCommit` (`d34161e3568a735869447803f5cf42393620b146`). Create it
+pinned `$SourceCommit` (`caa4be09822583b5a6f6858a31d65e4afd80b50c`). Create it
 first, then verify it, then run the installer snippet below:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path 'H:\DEV\MJobs-install-src' | Out-Null
-git -C 'H:\DEV\MJobs-worktrees\b1-activation-gates' worktree add --detach 'H:\DEV\MJobs-install-src\d34161e35' d34161e3568a735869447803f5cf42393620b146
-git -C 'H:\DEV\MJobs-install-src\d34161e35' rev-parse HEAD   # must print d34161e3568a735869447803f5cf42393620b146
+git -C 'H:\DEV\MJobs-worktrees\b1-activation-gates' worktree add --detach 'H:\DEV\MJobs-install-src\caa4be098' caa4be09822583b5a6f6858a31d65e4afd80b50c
+git -C 'H:\DEV\MJobs-install-src\caa4be098' rev-parse HEAD   # must print caa4be09822583b5a6f6858a31d65e4afd80b50c
 ```
 
 An existing empty directory is accepted by `git worktree add`. Do not reuse a
@@ -57,7 +57,7 @@ Copy-Item -LiteralPath $source -Destination $protectedCopy
 if ((Get-FileHash -LiteralPath $protectedCopy -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedScriptSha256) { throw 'Installer hash mismatch' }
 $runtimeBundle = 'D:\OwnerVerified\PythonRuntimeBundle'
 $expectedRuntimeManifestSha256 = '<independently verified bundle-manifest SHA-256>'
-& $protectedCopy -RepositoryRoot 'H:\DEV\MJobs-install-src\d34161e35' -RuntimeBundle $runtimeBundle -ExpectedRuntimeManifestSha256 $expectedRuntimeManifestSha256
+& $protectedCopy -RepositoryRoot 'H:\DEV\MJobs-install-src\caa4be098' -RuntimeBundle $runtimeBundle -ExpectedRuntimeManifestSha256 $expectedRuntimeManifestSha256
 ```
 
 ### Two checkouts: script and source

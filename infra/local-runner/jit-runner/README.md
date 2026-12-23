@@ -16,9 +16,9 @@ audited and merged**. Existing-image read-only verification and gaps are in
 
 | Field | Value |
 | --- | --- |
-| Local tag | `mjobs-jit-runner:offline-d34161e35-20261223` (pass with `--image`; `DEFAULT_TAG` in `qualify.py` is intentionally unchanged) |
-| Image ID / RepoDigest to pin | `sha256:c4afc945bbaabeda6aa7cc7e78c52c0c58d46d0bea0554ca07474ec0e5f5ac40` (offline receipt `docs/evidence/2026-12-23-b1-jit-image-d34161e35/RECEIPT.json`; full receipt `H:\DEV\MJobs-campaign\receipts\b1-runner-image-d34161e35-20261223T1331Z\`, 68 PASS / 0 FAIL / 1 NOT_MEASURED; live registration and job execution NOT_MEASURED). Supersedes `sha256:c45de3f8…` (ef1b9e234 image, whose `job_started.py` bytes differ) and `sha256:b6b4cf9a…`. |
-| RepoDigest reference | `mjobs-jit-runner@sha256:c4afc945bbaabeda6aa7cc7e78c52c0c58d46d0bea0554ca07474ec0e5f5ac40` |
+| Local tag | `mjobs-jit-runner:offline-b1-pilot-proxy-20261223` (pass with `--image`; `DEFAULT_TAG` in `qualify.py` matches this tag) |
+| Image ID / RepoDigest to pin | `sha256:65dcf04e74c75572720bd4bba150510adac14bb47571e608b3faf02e370a847d` (offline receipt `docs/evidence/2026-12-23-b1-jit-image-caa4be098/RECEIPT.json`; full receipt `H:\DEV\MJobs-campaign\receipts\b1-runner-image-caa4be098-20261223T1343Z\`, 68 PASS / 0 FAIL / 1 NOT_MEASURED; live registration and job execution NOT_MEASURED). Supersedes `sha256:c4afc945…` (d34161e35 image, whose qualifier probed the old proxy alias), `sha256:c45de3f8…` (ef1b9e234 image, whose `job_started.py` bytes differ) and `sha256:b6b4cf9a…`. |
+| RepoDigest reference | `mjobs-jit-runner@sha256:65dcf04e74c75572720bd4bba150510adac14bb47571e608b3faf02e370a847d` |
 | Entrypoint | `["/usr/bin/python3.12", "-I", "-B", "/opt/mjobs/jit/entrypoint.py"]` |
 | User / group | `1001:1001` (`runner`) |
 | Size / layers / platform | 1,802,786,476 bytes / 20 / linux/amd64 |
@@ -51,7 +51,7 @@ docker run --rm -i --pull=never \
    -e https_proxy=http://b1-pilot-proxy:3128 \
    -e http_proxy=http://b1-pilot-proxy:3128 \
    -e NO_PROXY=localhost,127.0.0.1,::1 -e no_proxy=localhost,127.0.0.1,::1] \
-  mjobs-jit-runner@sha256:c4afc945bbaabeda6aa7cc7e78c52c0c58d46d0bea0554ca07474ec0e5f5ac40 \
+  mjobs-jit-runner@sha256:65dcf04e74c75572720bd4bba150510adac14bb47571e608b3faf02e370a847d \
   < encoded_jit_config
 ```
 
@@ -232,14 +232,14 @@ authorization and fresh exact-head review:
 ## Build and qualify locally
 
 ```powershell
-# Run from the source checkout at d34161e3568a735869447803f5cf42393620b146.
+# Run from the source checkout at caa4be09822583b5a6f6858a31d65e4afd80b50c.
 # The image tag and proxy are passed explicitly; DEFAULT_TAG is not used.
 # --evidence-dir keeps receipts outside the repository.
 python infra\local-runner\jit-runner\qualify.py --build `
-  --image mjobs-jit-runner:offline-d34161e35-20261223 `
+  --image mjobs-jit-runner:offline-b1-pilot-proxy-20261223 `
   --proxy-image sha256:b71e2460b4e3ac385822fe75345006898e74d8951d643b9a9783ebd1ba3b9d25 `
   --proxy-subnet 10.254.90.0/28 `
-  --evidence-dir 'H:\DEV\MJobs-campaign\receipts\b1-runner-image-d34161e35-<UTC-stamp>'
+  --evidence-dir 'H:\DEV\MJobs-campaign\receipts\b1-runner-image-caa4be098-<UTC-stamp>'
 python -m pytest -q tests/unit/test_jit_runner_image.py
 ```
 
