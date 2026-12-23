@@ -167,7 +167,9 @@ try {
     foreach ($entry in $manifest.files) {
         if ($entry.path -isnot [string] -or $entry.sha256 -notmatch '^[0-9a-f]{64}$') { throw 'Runtime file record malformed.' }
         $relative = $entry.path.Replace('/', '\')
-        if ([IO.Path]::IsPathRooted($relative) -or $relative.Split('\') -contains '..' -or $seen.ContainsKey($relative)) {
+        if ([IO.Path]::IsPathRooted($relative) -or $relative.Contains(':') -or
+            $relative.Split('\') -contains '..' -or $relative.Split('\') -contains '.' -or
+            $relative.Split('\') -contains '' -or $seen.ContainsKey($relative)) {
             throw 'Runtime file path refused.'
         }
         $seen[$relative] = $true
