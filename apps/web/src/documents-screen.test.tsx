@@ -150,8 +150,31 @@ describe('DocumentsScreen (Career Ledger)', () => {
     expect(host.textContent).toContain('Currículos y cartas de presentación');
     expect(host.textContent).toContain('Archivos subidos');
     expect(host.textContent).toContain('Solo local · sin verificar hasta su revisión');
+    expect(host.querySelector('.documents-scope-strip')?.getAttribute('aria-label'))
+      .toBe('Resumen del inventario de documentos');
     expect(localStorage.getItem('mjobs.ui.locale')).toBe('es');
+    expect(document.documentElement.lang).toBe('es');
     expect(host.querySelector('select[aria-label="Idioma"]')).not.toBeNull();
+  });
+
+  it('uses the browser language when no locale is stored and exposes it on the document root', async () => {
+    const language = vi.spyOn(window.navigator, 'language', 'get').mockReturnValue('es-MX');
+    await renderScreen();
+    expect(host.textContent).toContain('Currículos y cartas de presentación');
+    expect(localStorage.getItem('mjobs.ui.locale')).toBe('es');
+    expect(document.documentElement.lang).toBe('es');
+    language.mockRestore();
+  });
+
+  it('localizes the empty profile state after the locale changes', async () => {
+    await renderScreen({ profileId: '', profileSaved: false });
+    const selector = host.querySelector<HTMLSelectElement>('select[aria-label="Language"]')!;
+    selector.value = 'es';
+    await act(async () => selector.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(host.textContent).toContain('Ningún perfil seleccionado');
+    expect(host.textContent).toContain('Selecciona o crea un perfil para ver sus documentos.');
+    expect(host.textContent).toContain('Abrir perfil');
+    expect(host.querySelector('.documents-screen')?.getAttribute('aria-label')).toBe('Pantalla de documentos');
   });
 
   it('filters archive revisions between All, Active, and Archived', async () => {

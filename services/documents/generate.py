@@ -50,9 +50,13 @@ PREPARATION_CONFIG_KEYS = (
     "cover_letter_story_job_fingerprint", "resume_story_ids",
     "resume_story_job_fingerprint", "expected_job_fingerprint",
     "ai_evaluation_run_id", "preserve_fact_ids", "resolved_route_id", "ai_resume_review",
+    "source_language", "document_language",
 )
 REQUIRED_PREPARATION_CONFIG_KEYS = frozenset(
-    key for key in PREPARATION_CONFIG_KEYS if key not in {"resolved_route_id", "ai_resume_review"}
+    key for key in PREPARATION_CONFIG_KEYS
+    if key not in {
+        "resolved_route_id", "ai_resume_review", "source_language", "document_language",
+    }
 )
 
 
@@ -140,7 +144,8 @@ def preparation_config(*, route_mode, route_id, tailor_resume, tailor_fact_ids,
                        cover_letter_story_ids, cover_letter_story_job_fingerprint,
                        resume_story_ids, resume_story_job_fingerprint,
                        expected_job_fingerprint, ai_evaluation_run_id,
-                       preserve_fact_ids=None, resolved_route_id=None, ai_resume_review=None):
+                       preserve_fact_ids=None, resolved_route_id=None, ai_resume_review=None,
+                       source_language="en", document_language=None):
     values = locals()
     return {key: values[key] for key in PREPARATION_CONFIG_KEYS}
 
@@ -504,6 +509,8 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         preserve_fact_ids=preserve_fact_ids,
         resolved_route_id=None,
         ai_resume_review=ai_resume_review,
+        source_language=language_metadata["source_language"],
+        document_language=language_metadata["document_language"],
     )
     check = check or (lambda: None)
     with uncommitted_files() as staged, store.engine.begin() as connection:

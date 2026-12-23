@@ -35,6 +35,18 @@ export type DocumentsScreenProps = {
   onOpenProfile?: () => void;
 };
 
+function initialLocale(): SupportedLocale {
+  try {
+    const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+    if (stored) return supportedLocale(stored);
+  } catch { /* Fall through to the browser language when storage is unavailable. */ }
+  try {
+    return supportedLocale(window.navigator.language);
+  } catch {
+    return 'en';
+  }
+}
+
 export function DocumentsScreen({
   profileId,
   profileSaved,
@@ -52,16 +64,20 @@ export function DocumentsScreen({
   onRestoreDocument,
   onOpenProfile,
 }: DocumentsScreenProps) {
-  const [locale, setLocale] = useState<SupportedLocale>(() => {
-    try { return supportedLocale(window.localStorage.getItem(LOCALE_STORAGE_KEY)); }
-    catch { return 'en'; }
-  });
+  const [locale, setLocale] = useState<SupportedLocale>(initialLocale);
   const [librarySummary, setLibrarySummary] = useState<DocumentLibrarySummary | null>(null);
   const [archiveFilter, setArchiveFilter] = useState<DocumentArchiveFilter>('all');
   const uploadAnchorRef = useRef<HTMLElement>(null);
   useEffect(() => {
+    const root = document.documentElement;
+    const previous = root.getAttribute('lang');
+    root.lang = locale;
     try { window.localStorage.setItem(LOCALE_STORAGE_KEY, locale); }
     catch { /* Keep the selected locale for this view when storage is unavailable. */ }
+    return () => {
+      if (previous === null) root.removeAttribute('lang');
+      else root.setAttribute('lang', previous);
+    };
   }, [locale]);
 
   const counts = useMemo(() => {
@@ -89,7 +105,7 @@ export function DocumentsScreen({
   }
 
   return (
-    <section id="documents" className="documents-screen" aria-label="Documents screen">
+    <section id="documents" className="documents-screen" aria-label={message(locale, 'documentsScreen')}>
       <PageHeader
         headingLevel={2}
         title={message(locale, 'title')}
@@ -116,19 +132,19 @@ export function DocumentsScreen({
 
       {!profileId ? (
         <EmptyState
-          title="No profile selected"
-          reason="Select or create a profile to view its documents."
+          title={message(locale, 'noProfileTitle')}
+          reason={message(locale, 'noProfileReason')}
           action={
             onOpenProfile ? (
               <Button variant="secondary" onClick={onOpenProfile}>
-                Open profile
+                {message(locale, 'openProfile')}
               </Button>
             ) : undefined
           }
         />
       ) : (
         <>
-          <dl className="documents-scope-strip" aria-label="Document inventory summary">
+          <dl className="documents-scope-strip" aria-label={message(locale, 'inventorySummary')}>
             <div>
               <dt>{message(locale, 'uploadedFiles')}</dt>
               <dd className="num">{librarySummary ? librarySummary.uploadedCount : '—'}</dd>
@@ -168,7 +184,7 @@ export function DocumentsScreen({
           {archiveLoading && archiveDocuments.length === 0 && (
             <LedgerSection
               title={message(locale, 'archive')}
-              description="Loading active and archived document revisions…"
+              description={message(locale, 'loadingArchive')}
             >
               <SkeletonRows count={3} />
             </LedgerSection>
@@ -177,16 +193,16 @@ export function DocumentsScreen({
           {archiveError && (
             <div className="documents-error-slot">
               <ErrorState
-                title="Could not load the document archive"
+                title={message(locale, 'archiveErrorTitle')}
                 problem={archiveError}
-                recovery="Refresh the document archive to confirm the latest saved revision states."
+                recovery={message(locale, 'archiveErrorRecovery')}
                 action={
                   <Button
                     variant="secondary"
                     disabled={archiveLoading || archiveBusy}
                     onClick={onRefreshArchive}
                   >
-                    Refresh document archive
+                    {message(locale, 'refreshArchive')}
                   </Button>
                 }
               />
@@ -202,8 +218,8 @@ export function DocumentsScreen({
               emptyReason={
                 archiveDocuments.length > 0
                   ? archiveFilter === 'archived'
-                    ? 'No archived document revisions yet.'
-                    : 'No active document revisions match this filter.'
+                    ? message(locale, 'noArchivedRevisions')
+                    : message(locale, 'noActiveRevisions')
                   : undefined
               }
               filterControl={
@@ -211,7 +227,7 @@ export function DocumentsScreen({
                   <div
                     className="documents-filter-group"
                     role="group"
-                    aria-label={locale === 'es' ? 'Filtrar revisiones del archivo' : 'Filter archive revisions'}
+                    aria-label={message(locale, 'filterArchive')}
                   >
                     {(
                       [

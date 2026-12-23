@@ -1,0 +1,214 @@
+"""End-to-end non-English document preparation and language persistence."""
+from copy import deepcopy
+import hashlib
+import os
+import tempfile
+import unittest
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+
+from docx import Document
+from docx.oxml.ns import qn
+from fastapi.testclient import TestClient
+from fixtures.mock_server import fixture_server
+from pypdf import PdfReader
+from sqlalchemy import select
+
+from apps.api.main import create_app
+from packages.persistence import models as m
+from packages.persistence.store import Store, identity
+from services.discovery.pipeline import discover
+from tests.integration.test_spine import PROFILE
+from workers.tasks import execute_operation
+
+
+class DocumentLanguageEndToEndTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="mjobs-document-language-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.store = Store(f"sqlite:///{(self.root / 'language.db').as_posix()}")
+        self.addCleanup(self.store.engine.dispose)
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        fixture_context = fixture_server()
+        self.origin = fixture_context.__enter__()
+        self.addCleanup(fixture_context.__exit__, None, None, None)
+        profile = deepcopy(PROFILE)
+        profile["facts"][0] = {
+            **profile["facts"][0],
+            "text": "Python; administración de sistemas Linux",
+        }
+        self.store.save_profile(profile)
+        discover(self.store, self.origin, "fixture")
+        self.job_id = next(
+            row["id"] for row in self.store.jobs("fixture")
+            if row.get("requisition") == "B"
+        )
+        self.application_id = identity(self.job_id, "fixture")
+        with self.store.engine.begin() as connection:
+            self.route_id = connection.execute(
+                select(m.routes.c.id).where(m.routes.c.job_id == self.job_id)
+                .order_by(m.routes.c.id),
+            ).scalar_one()
+        environment = {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OUTPUT_DIR": str(self.root),
+            "MJOBS_MOCK_ORIGIN": self.origin,
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_NOTIFICATIONS_ENABLED": "0",
+        }
+        self.environment = patch.dict(os.environ, environment)
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.client = TestClient(create_app(
+            self.store, self.origin, self.root, operation_mode="FIXTURE",
+        ))
+        self.addCleanup(self.client.close)
+
+    def prepare_request(self, request_id, **overrides):
+        payload = {
+            "profile_id": "fixture",
+            "job_id": self.job_id,
+            "request_id": request_id,
+            **overrides,
+        }
+        return self.client.post("/applications", json=payload)
+
+    def documents(self):
+        response = self.client.get(
+            f"/profiles/fixture/applications/{self.application_id}/documents",
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["documents"]
+
+    def assert_spanish_artifacts(self, rows, expected_document_language="es"):
+        for row in rows:
+            with self.subTest(kind=row["kind"], version=row["version"]):
+                context = row["generation_context"]
+                self.assertEqual(context["source_language"], "es-mx")
+                self.assertEqual(context["document_language"], expected_document_language)
+                outputs = {}
+                for file_format in ("txt", "docx", "pdf"):
+                    response = self.client.get(
+                        f"/profiles/fixture/documents/{row['id']}/{file_format}",
+                    )
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(
+                        hashlib.sha256(response.content).hexdigest(),
+                        row["sha256"][file_format],
+                    )
+                    outputs[file_format] = response.content
+                text = outputs["txt"].decode("utf-8").strip()
+                self.assertIn("administración de sistemas Linux", text)
+                self.assertNotIn("administracion de sistemas Linux", text)
+                docx = Document(BytesIO(outputs["docx"]))
+                docx_text = "\n".join(paragraph.text for paragraph in docx.paragraphs)
+                self.assertEqual(text, docx_text)
+                self.assertTrue(docx.paragraphs)
+                for paragraph in docx.paragraphs:
+                    for run in paragraph.runs:
+                        language = run._element.rPr.find(qn("w:lang"))
+                        self.assertIsNotNone(language)
+                        self.assertEqual(language.get(qn("w:val")), expected_document_language)
+                pdf = PdfReader(BytesIO(outputs["pdf"]))
+                self.assertEqual(
+                    str(pdf.trailer["/Root"]["/Lang"]), expected_document_language,
+                )
+                pdf_text = "\n".join(
+                    page.extract_text() or "" for page in pdf.pages
+                ).strip()
+                self.assertEqual(text.split(), pdf_text.split())
+
+    def test_spanish_document_path_survives_api_worker_and_artifact_readback(self):
+        response = self.prepare_request(
+            "spanish-document-path",
+            source_language="es-MX", document_language="es",
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        operation_id = response.json()["operation_id"]
+        operation = self.client.get(f"/operations/{operation_id}").json()
+        self.assertEqual(operation["params"]["source_language"], "es-mx")
+        self.assertEqual(operation["params"]["document_language"], "es")
+        result = execute_operation(operation_id)
+        self.assertEqual(result["status"], "COMPLETED", result)
+        rows = self.documents()
+        self.assertEqual({row["kind"] for row in rows}, {"resume", "cover-letter"})
+        self.assert_spanish_artifacts(rows)
+
+    def test_omitted_document_language_falls_back_and_invalid_tags_are_rejected(self):
+        response = self.prepare_request(
+            "spanish-fallback-path", source_language="es-MX",
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        operation = self.client.get(
+            f"/operations/{response.json()['operation_id']}",
+        ).json()
+        self.assertEqual(operation["params"]["source_language"], "es-mx")
+        self.assertEqual(operation["params"]["document_language"], "es-mx")
+
+        for field, value in (
+            ("source_language", "English"),
+            ("source_language", "en_US"),
+            ("source_language", ""),
+            ("document_language", "es_ES"),
+            ("document_language", "e"),
+        ):
+            with self.subTest(field=field, value=value):
+                invalid = self.prepare_request(
+                    f"invalid-language-{field}-{len(value)}",
+                    **{field: value},
+                )
+                self.assertEqual(invalid.status_code, 422, invalid.text)
+
+    def test_reprepare_preserves_declared_languages_and_spanish_artifacts(self):
+        response = self.prepare_request(
+            "spanish-reprepare-source",
+            source_language="es-MX", document_language="es",
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        result = execute_operation(response.json()["operation_id"])
+        self.assertEqual(result["status"], "COMPLETED", result)
+        first_version = self.documents()[0]["version"]
+        application = self.client.get(
+            f"/profiles/fixture/applications/{self.application_id}",
+        ).json()
+        profile = deepcopy(self.store.profile("fixture"))
+        profile["name"] = "Ana Ejemplo"
+        self.store.save_profile(profile)
+        latest_profile = self.store.profile("fixture")
+        reprepared = self.client.post(
+            f"/profiles/fixture/applications/{self.application_id}/reprepare",
+            json={
+                "expected_document_version": application["document_version"],
+                "expected_application_profile_version": application["profile_version"],
+                "expected_profile_version": latest_profile["version"],
+                "expected_state": application["state"],
+            },
+        )
+        self.assertEqual(reprepared.status_code, 200, reprepared.text)
+        current_version = reprepared.json()["document_version"]
+        self.assertGreater(current_version, first_version)
+        current_rows = [
+            row for row in self.documents() if row["version"] == current_version
+        ]
+        self.assertEqual({row["kind"] for row in current_rows}, {"resume", "cover-letter"})
+        self.assert_spanish_artifacts(current_rows)
+        with self.store.engine.connect() as connection:
+            events = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == "DOCUMENTS_PREPARED",
+            ).order_by(m.audit.c.id.desc())).mappings().all()
+        event = next(
+            row for row in events
+            if row["payload"].get("document_version") == current_version
+        )
+        self.assertIsNotNone(event)
+        saved_config = event["payload"]["preparation_config"]
+        self.assertEqual(saved_config["source_language"], "es-mx")
+        self.assertEqual(saved_config["document_language"], "es")
+
+
+if __name__ == "__main__":
+    unittest.main()
