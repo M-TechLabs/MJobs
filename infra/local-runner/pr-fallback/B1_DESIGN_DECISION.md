@@ -313,9 +313,10 @@ partially resolved; the currently prepared local candidate is
   separate and cannot block required hosted checks. Do not represent that as a
   tested fast fail.
 
-The candidate is local-only, uncommitted and disabled by default. It is not
-live-ready: root adapter/release approval, independent review and an explicit
-live window remain required. GitHub does not permit manual dispatch until the
-workflow file is present on default `main`; it must first pass a normal reviewed
-PR and merge. No dispatch, registration, settings change, Docker work or
-activation occurred.
+The candidate is committed locally at
+`9cd7ed7cec16e16fe03f194c9c0870b0e4d61c5f`, unpublished and disabled by
+default. It is not live-ready: root adapter/release approval, independent review
+and an explicit live window remain required. GitHub does not permit manual
+dispatch until the workflow file is present on default `main`; it must first
+pass a normal reviewed PR and merge. No dispatch, registration, settings change,
+Docker work or activation occurred.
