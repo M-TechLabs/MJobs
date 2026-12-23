@@ -376,6 +376,54 @@ class SourcePolicySchedulerTests(unittest.TestCase):
             self.assertEqual(connection.execute(select(m.operations.c.id).where(
                 m.operations.c.kind == "DISCOVER")).all(), [])
 
+    def test_stale_discovery_off_profile_stays_fail_closed(self):
+        at = datetime(2026, 10, 1, 12, 0, tzinfo=timezone.utc)
+        legacy_source = configure_source(
+            self.store, "stale-off-legacy", poll_interval=900, jitter_seconds=0)
+        saved_source = configure_source(
+            self.store, "stale-off-saved", poll_interval=900, jitter_seconds=0)
+        self.add_source_policy_search("stale-off-legacy-search", legacy_source)
+        self.add_source_policy_search(
+            "stale-off-saved-search", saved_source,
+            scheduler={"enabled": True, "interval_seconds": 600})
+        self.set_discovery_switch(False)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.profiles).where(
+                m.profiles.c.id == "fixture").values(version="e" * 64))
+
+        for source_id in (legacy_source, saved_source):
+            self.assertEqual(self.source_schedule(source_id, at), {
+                "source_id": source_id, "state": "NO_ELIGIBLE_PROFILE",
+                "eligible_after": None, "basis": "SOURCE_POLICY",
+            })
+        result = schedule_due_sources(self.store, at)
+        self.assertEqual(result["scheduled"], [])
+        self.assertEqual(result["saved_searches"]["scheduled"], [])
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.operations.c.id).where(
+                m.operations.c.kind == "DISCOVER")).all(), [])
+
+    def test_stale_profile_with_unknown_discovery_switch_fails_closed(self):
+        at = datetime(2026, 10, 1, 12, 0, tzinfo=timezone.utc)
+        source_id = configure_source(
+            self.store, "stale-unknown", poll_interval=900, jitter_seconds=0)
+        self.add_source_policy_search("stale-unknown-search", source_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.profiles).where(
+                m.profiles.c.id == "fixture").values(version="e" * 64))
+            connection.execute(m.profile_versions.delete().where(
+                m.profile_versions.c.profile_id == "fixture"))
+
+        self.assertEqual(self.source_schedule(source_id, at), {
+            "source_id": source_id, "state": "NO_ELIGIBLE_PROFILE",
+            "eligible_after": None, "basis": "SOURCE_POLICY",
+        })
+        result = schedule_due_sources(self.store, at)
+        self.assertEqual(result["scheduled"], [])
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.operations.c.id).where(
+                m.operations.c.kind == "DISCOVER")).all(), [])
+
     def test_source_declares_typed_capabilities_and_persists_complete_policy(self):
         source_id = configure_source(
             self.store, "example", poll_interval=1800, concurrency=2,

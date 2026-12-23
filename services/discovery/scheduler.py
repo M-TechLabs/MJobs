@@ -410,18 +410,35 @@ def read_source_policy_schedule(store, source_rows, at=None):
 
 
 def _discovery_profile_on(store, connection, profile_id):
-    """Fail closed for missing profiles or an OFF Discovery switch.
+    """Fail closed for missing profiles or OFF/unknown Discovery switch state.
 
-    A profile whose current version snapshot is stale keeps the legacy
-    ordinary-collection path instead of being dropped as missing.
+    A stale profile keeps the legacy ordinary-collection path only while every
+    persisted version snapshot shows the Discovery switch enabled.
     """
     if not isinstance(profile_id, str) or not profile_id:
         return False
     try:
         profile = store.profile(profile_id, connection=connection)
     except NoResultFound:
-        return connection.execute(select(m.profiles.c.id).where(
-            m.profiles.c.id == profile_id)).scalar_one_or_none() is not None
+        if connection.execute(select(m.profiles.c.id).where(
+                m.profiles.c.id == profile_id)).scalar_one_or_none() is None:
+            return False
+        snapshots = connection.execute(select(m.profile_versions.c.contact).where(
+            m.profile_versions.c.profile_id == profile_id)).scalars().all()
+        if not snapshots:
+            return False
+        for contact in snapshots:
+            if not isinstance(contact, dict):
+                return False
+            preferences = contact.get("preferences")
+            if not isinstance(preferences, dict):
+                return False
+            try:
+                if not discovery_profile_enabled({"preferences": preferences}):
+                    return False
+            except (TypeError, ValueError):
+                return False
+        return True
     return discovery_profile_enabled(profile)
 
 
