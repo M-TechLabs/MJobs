@@ -31,7 +31,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[3]
 JIT_DIR = Path(__file__).resolve().parent
-DEFAULT_TAG = 'mjobs-jit-runner:20261221-e39331a'
+DEFAULT_TAG = 'mjobs-jit-runner:offline-b1-pilot-proxy-20261223'
 DEFAULT_EVIDENCE_DIR = (
     ROOT / 'docs' / 'evidence' / '2026-12-21-jit-runner-image-qualification'
 )
@@ -1274,9 +1274,9 @@ class Qualifier:
                 'res["direct_public_8_8_8_8_443"] = try_connect("8.8.8.8", 443)',
                 'res["subnet_gateway"] = os.environ.get("QUAL_GATEWAY")',
                 'res["direct_gateway_80"] = try_connect(os.environ.get("QUAL_GATEWAY"), 80)',
-                'res["proxy_hostname"] = "mjobs-main-integration-egress-proxy"',
+                'res["proxy_hostname"] = "b1-pilot-proxy"',
                 'try:',
-                '  info = socket.getaddrinfo("mjobs-main-integration-egress-proxy", 3128, proto=socket.IPPROTO_TCP)',
+                '  info = socket.getaddrinfo("b1-pilot-proxy", 3128, proto=socket.IPPROTO_TCP)',
                 '  res["proxy_resolved"] = sorted({item[4][0] for item in info})',
                 '  res["direct_proxy_3128"] = try_connect(res["proxy_resolved"][0], 3128)',
                 'except Exception as exc:',
@@ -1336,10 +1336,10 @@ class Qualifier:
         """Verify launcher-supplied proxy env reaches Runner.Listener without credentials."""
         name = 'mjobs-jitqual-env-' + uuid.uuid4().hex[:8]
         env = {
-            'HTTP_PROXY': 'http://mjobs-main-integration-egress-proxy:3128',
-            'HTTPS_PROXY': 'http://mjobs-main-integration-egress-proxy:3128',
-            'http_proxy': 'http://mjobs-main-integration-egress-proxy:3128',
-            'https_proxy': 'http://mjobs-main-integration-egress-proxy:3128',
+            'HTTP_PROXY': 'http://b1-pilot-proxy:3128',
+            'HTTPS_PROXY': 'http://b1-pilot-proxy:3128',
+            'http_proxy': 'http://b1-pilot-proxy:3128',
+            'https_proxy': 'http://b1-pilot-proxy:3128',
             'NO_PROXY': 'localhost,127.0.0.1,::1',
             'no_proxy': 'localhost,127.0.0.1,::1',
         }
@@ -1460,7 +1460,7 @@ class Qualifier:
                 '--tmpfs', '/var/spool/squid:rw,noexec,nosuid,size=16m',
                 '--tmpfs', '/run:rw,noexec,nosuid,size=8m',
                 '--network', inner_network,
-                '--network-alias', 'mjobs-main-integration-egress-proxy',
+                '--network-alias', 'b1-pilot-proxy',
                 self.proxy_image,
             ], timeout=60)
             if proxy.returncode != 0:
@@ -1508,7 +1508,7 @@ class Qualifier:
                 '  except Exception as exc:',
                 '    return type(exc).__name__ + ": " + str(exc)[:120]',
                 'res["direct_public_1_1_1_1_443"] = try_connect("1.1.1.1", 443)',
-                'res["direct_proxy_3128"] = try_connect("mjobs-main-integration-egress-proxy", 3128)',
+                'res["direct_proxy_3128"] = try_connect("b1-pilot-proxy", 3128)',
                 'def fetch(url):',
                 '  try:',
                 '    with urllib.request.urlopen(url, timeout=15) as response:',
@@ -1522,10 +1522,10 @@ class Qualifier:
                 'print("__JSON__" + json.dumps(res))',
             ])
             proxy_env = {
-                'HTTP_PROXY': 'http://mjobs-main-integration-egress-proxy:3128',
-                'HTTPS_PROXY': 'http://mjobs-main-integration-egress-proxy:3128',
-                'http_proxy': 'http://mjobs-main-integration-egress-proxy:3128',
-                'https_proxy': 'http://mjobs-main-integration-egress-proxy:3128',
+                'HTTP_PROXY': 'http://b1-pilot-proxy:3128',
+                'HTTPS_PROXY': 'http://b1-pilot-proxy:3128',
+                'http_proxy': 'http://b1-pilot-proxy:3128',
+                'https_proxy': 'http://b1-pilot-proxy:3128',
                 'NO_PROXY': 'localhost,127.0.0.1,::1',
                 'no_proxy': 'localhost,127.0.0.1,::1',
             }
