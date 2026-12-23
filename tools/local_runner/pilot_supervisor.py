@@ -216,6 +216,7 @@ class _Slot:
     job_claims: dict | None = None
     job_log_sha256: str | None = None
     admission_sha256: str | None = None
+    observed_executor: dict | None = None
 
 
 def adapter_sha256() -> str:
@@ -276,6 +277,54 @@ def _verify_shared(docker: Docker, ownership: dict) -> None:
         "shared proxy readback mismatch")
 
 
+def _verify_topology(docker: Docker, ownership: dict, slots: list[_Slot],
+                     image_id: str) -> None:
+    """Compare every owned network membership with host-observed owned containers."""
+    proxy_id = ownership["proxy_container_id"]
+    expected = {
+        "listener_network_id": {proxy_id},
+        "executor_network_id": {proxy_id},
+        "egress_network_id": {proxy_id},
+    }
+    for slot in slots:
+        for role, container_id in slot.containers.items():
+            expected[role + "_network_id"].add(container_id)
+    for key, members in expected.items():
+        row = docker.inspect_network(ownership[key])
+        internal = key != "egress_network_id"
+        core._refuse(
+            not isinstance(row, dict) or row.get("Id") != ownership[key]
+            or row.get("Driver") != "bridge" or row.get("Internal") is not internal
+            or row.get("EnableIPv6") is not False
+            or not isinstance(row.get("Containers"), dict)
+            or set(row["Containers"]) != members
+            or (internal and (not isinstance(row.get("Labels"), dict)
+                              or row["Labels"].get(OWNER_LABEL) != ownership["generation"])),
+            "owned network topology mismatch")
+    proxy = docker.inspect_container(proxy_id)
+    proxy_networks = proxy.get("NetworkSettings", {}).get("Networks", {})
+    core._refuse(
+        proxy.get("Id") != proxy_id or proxy.get("Image") != gates.PROXY_IMAGE
+        or len(proxy_networks) != 3
+        or {item.get("NetworkID") for item in proxy_networks.values()}
+        != {ownership[key] for key in expected}
+        or any(PROXY_ALIAS not in (item.get("Aliases") or [])
+               for item in proxy_networks.values()
+               if item.get("NetworkID") != ownership["egress_network_id"]),
+        "shared proxy readback mismatch")
+    for slot in slots:
+        for role, container_id in slot.containers.items():
+            observed = _verify_container(
+                docker.inspect_container(container_id), role=role, container_id=container_id,
+                image_id=image_id, network_id=ownership[role + "_network_id"],
+                name=slot.spec["runner_name"] if role == "listener" else
+                gates.executor_name(ownership["generation"], slot.spec["slot"]),
+                labels=container_labels(ownership["generation"], role, slot.spec["slot"]))
+            if role == "executor":
+                core._refuse(observed != slot.observed_executor,
+                             "executor host identity changed")
+
+
 def _verify_capacity(observed: dict, proxy_id: str) -> None:
     """Room for both listeners and executors plus the host reserve."""
     values = [observed.get(key) for key in
@@ -306,7 +355,7 @@ def container_labels(generation: str, role: str, slot: int) -> dict:
 
 
 def _verify_container(row: dict, *, role: str, container_id: str, image_id: str,
-                      network_id: str, name: str, labels: dict) -> None:
+                      network_id: str, name: str, labels: dict) -> dict:
     command, cpu, memory = ROLES[role]
     host, config = row["HostConfig"], row["Config"]
     networks = row["NetworkSettings"]["Networks"]
@@ -328,6 +377,8 @@ def _verify_container(row: dict, *, role: str, container_id: str, image_id: str,
         or len(networks) != 1
         or any(item["NetworkID"] != network_id for item in networks.values()),
         "container isolation mismatch")
+    return {"container_id": row["Id"], "image_id": row["Image"],
+            "network_id": next(iter(networks.values()))["NetworkID"]}
 
 
 def executor_request(lease: dict, attribution: dict) -> dict:
@@ -342,7 +393,8 @@ def executor_request(lease: dict, attribution: dict) -> dict:
 
 
 def executor_result(lease: dict, attribution: dict, *, admission_sha256: str,
-                    executor_container_id: str, executor_network_id: str,
+                    executor_container_id: str, executor_image_id: str,
+                    executor_network_id: str,
                     executor_exit: int, oom_killed: bool, status: str, source_tree: str | None,
                     test_exit: int | None, runtime_report_sha256: str | None,
                     outcomes_sha256: str | None) -> dict:
@@ -355,7 +407,7 @@ def executor_result(lease: dict, attribution: dict, *, admission_sha256: str,
         "source_tree": source_tree, "release_sha256": lease["release_sha256"],
         "binding_sha256": lease["binding_sha256"], "admission_sha256": admission_sha256,
         "executor_container_id": executor_container_id,
-        "executor_image_id": lease["runner_image_id"],
+        "executor_image_id": executor_image_id,
         "executor_network_id": executor_network_id, "executor_exit": executor_exit,
         "oom_killed": oom_killed,
         "status": status, "test_exit": test_exit,
@@ -480,12 +532,15 @@ class _Window:
 
     def verify_owned_container(self, slot: _Slot, role: str) -> None:
         container_id = slot.containers[role]
-        _verify_container(self.docker.inspect_container(container_id), role=role,
-                          container_id=container_id, image_id=self.lease["runner_image_id"],
-                          network_id=self.ownership[role + "_network_id"],
-                          name=self.names(slot)[role],
-                          labels=container_labels(self.lease["generation"], role,
-                                                  slot.spec["slot"]))
+        observed = _verify_container(
+            self.docker.inspect_container(container_id), role=role,
+            container_id=container_id, image_id=self.lease["runner_image_id"],
+            network_id=self.ownership[role + "_network_id"], name=self.names(slot)[role],
+            labels=container_labels(self.lease["generation"], role, slot.spec["slot"]))
+        if role == "executor":
+            slot.observed_executor = observed
+        _verify_topology(self.docker, self.ownership, self.slots,
+                         self.lease["runner_image_id"])
 
     def register(self, slot: _Slot) -> None:
         name, number = slot.spec["runner_name"], slot.spec["slot"]
@@ -582,11 +637,28 @@ class _Window:
 
     def relay_result(self, slot: _Slot, state: dict) -> None:
         """The host alone chooses the status. Anything unverified is FAIL_SETUP."""
+        container_id = slot.containers["executor"]
         exit_code, oom = state.get("ExitCode"), state.get("OOMKilled")
         core._refuse(type(exit_code) is not int or type(oom) is not bool,
                      "executor exit state missing")
         status, report_sha, outcomes_sha, test_exit = "FAIL_SETUP", None, None, None
         try:
+            observed = _verify_container(
+                self.docker.inspect_container(container_id), role="executor",
+                container_id=container_id, image_id=self.lease["runner_image_id"],
+                network_id=self.ownership["executor_network_id"],
+                name=self.names(slot)["executor"],
+                labels=container_labels(self.lease["generation"], "executor",
+                                        slot.spec["slot"]))
+            core._refuse(observed != slot.observed_executor,
+                         "executor host identity changed")
+            _verify_topology(self.docker, self.ownership, self.slots,
+                             self.lease["runner_image_id"])
+            core._refuse(not isinstance(observed, dict)
+                         or observed != {"container_id": container_id,
+                                         "image_id": self.lease["runner_image_id"],
+                                         "network_id": self.ownership["executor_network_id"]},
+                         "executor host identity mismatch")
             core._refuse(oom, "executor was OOM-killed")
             found_report, found_outcomes, found_exit, claimed = self.read_executor(slot)
             passed = exit_code == 0 and found_exit == 0 and claimed == (
@@ -599,8 +671,9 @@ class _Window:
             self.problems.append(f"executor evidence: {exc}")
         slot.result = executor_result(
             self.lease, slot.attribution, admission_sha256=slot.admission_sha256,
-            executor_container_id=slot.containers["executor"],
-            executor_network_id=self.ownership["executor_network_id"],
+            executor_container_id=(slot.observed_executor or {}).get("container_id", ""),
+            executor_image_id=(slot.observed_executor or {}).get("image_id", ""),
+            executor_network_id=(slot.observed_executor or {}).get("network_id", ""),
             executor_exit=exit_code, oom_killed=oom, status=status,
             source_tree=slot.checkout["source_tree"] if slot.checkout else None,
             test_exit=test_exit, runtime_report_sha256=report_sha,

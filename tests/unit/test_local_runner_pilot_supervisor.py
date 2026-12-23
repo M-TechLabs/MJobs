@@ -192,10 +192,15 @@ class FakeDocker:
 
     def inspect_network(self, network_id):
         own = self.w.ownership
+        members = {own["proxy_container_id"]: {}}
+        for container_id in self.w.containers:
+            role = self.w.role(container_id)
+            if own[role + "_network_id"] == network_id:
+                members[container_id] = {}
         return self.w.call("inspect_network", lambda: {
             "Id": network_id, "Driver": "bridge",
             "Internal": network_id != own["egress_network_id"], "EnableIPv6": False,
-            "Containers": {own["proxy_container_id"]: {}},
+            "Containers": members,
             "Labels": {supervisor.OWNER_LABEL: own["generation"]}}, network_id)
 
     def inspect_container(self, container_id):
@@ -536,6 +541,62 @@ def test_foreign_member_on_an_internal_network_is_refused(harness):
         **default(), "Containers": {fake("stranger"): {}}}
     with pytest.raises(Refused, match="shared network"):
         harness.run()
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("Driver", "overlay"), ("Internal", False), ("EnableIPv6", True),
+])
+def test_owned_network_topology_readback_is_exact(harness, field, value):
+    calls = 0
+    def alter(default, ident):
+        nonlocal calls
+        calls += 1
+        row = default()
+        if calls > 3 and ident == harness.world.ownership["listener_network_id"]:
+            row[field] = value
+        return row
+    harness.world.faults["inspect_network"] = alter
+    result = harness.run()
+    assert "owned network topology mismatch" in result["problems"]
+    assert_quarantined_and_removed(harness, result)
+
+
+def test_extra_role_attachment_after_creation_quarantines(harness):
+    calls = 0
+    def alter(default, ident):
+        nonlocal calls
+        calls += 1
+        row = default()
+        if calls > 3 and ident == harness.world.ownership["executor_network_id"]:
+            row["Containers"][fake("unexpected-role-container")] = {}
+        return row
+    harness.world.faults["inspect_network"] = alter
+    result = harness.run()
+    assert "owned network topology mismatch" in result["problems"]
+    assert_quarantined_and_removed(harness, result)
+
+
+@pytest.mark.parametrize("field", ["Image", "network"])
+def test_executor_result_uses_stable_host_observed_identity(harness, field):
+    calls = {}
+    def alter(default, ident):
+        row = default()
+        if ident in harness.world.containers and harness.world.role(ident) == "executor":
+            calls[ident] = calls.get(ident, 0) + 1
+            if calls[ident] > 2:
+                if field == "Image":
+                    row["Image"] = fake("different-image")
+                else:
+                    row["NetworkSettings"]["Networks"]["a"]["NetworkID"] = fake("other-network")
+        return row
+    harness.world.faults["inspect_container"] = alter
+    result = harness.run()
+    assert result["status"] == "QUARANTINED"
+    assert any("executor host identity" in problem or "container isolation" in problem
+               for problem in result["problems"])
+    written = [job["result"] for job in result["jobs"] if job["result"]]
+    assert all(item["status"] == "FAIL_SETUP" for item in written)
+    assert_quarantined_and_removed(harness, result)
 
 
 @pytest.mark.parametrize("change", [
