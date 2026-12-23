@@ -77,6 +77,22 @@ host does not establish employer or ATS authority. The exact public-access scope
 two-request limits, manual routes and qualification state are documented in
 docs/sources/USAJOBS.md.
 
+## Working Nomads blocked evaluation — MJ-REQ-017.S05
+
+No `workingnomads` source is registered. No first-party documented public
+unauthenticated jobs API or feed contract was found, and the Terms of Service
+(last updated 11 March 2025) limit access to the intended purpose (section 2.2)
+and prohibit accessing or using the Service to build a competitive product or
+service (section 3.1(d)). The footer API link points to an undocumented route.
+Four bounded unauthenticated reads of `terms-and-conditions`, `robots.txt`,
+`faq`, and `about-us` returned HTTP 200; no retries, alternate headers, browser
+emulation, proxies, session state, or jobs/API endpoint requests were
+attempted. All capabilities remain unsupported and undeclared. Deterministic
+contract fixtures live in `tests/fixtures/workingnomads_source_assessment.json`
+and `tests/unit/test_workingnomads_source.py`; the full blocker and
+re-evaluation condition are documented in `docs/sources/WORKINGNOMADS.md` and
+`docs/evidence/2026-12-23-mj-req-017-s05-workingnomads-evaluation.json`.
+
 ## Explicit source controls during collection
 
 Configured Greenhouse/Lever collectors reject disabled linked company sources before
