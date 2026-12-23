@@ -253,4 +253,70 @@ describe('mounted local interview feedback', () => {
       expect(container.textContent).not.toContain('Saved interview feedback');
     } finally { await act(async () => root.unmount()); container.remove(); }
   });
+
+  it('tracks longitudinal feedback across sessions, resets quality on clear, and propagates deletions', async () => {
+    const container = document.createElement('div'); document.body.append(container);
+    let root = createRoot(container);
+    const firstAnswer = 'I led the migration because outages mattered.';
+    const secondAnswer = 'Um, I led the migration because outages mattered.';
+    const webVtt = `WEBVTT\n\n00:00:00.000 --> 00:00:12.000\n${secondAnswer}`;
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={fetcher}/>));
+      // Session 1: untimed typed response.
+      await startSession(container);
+      await answerAndStop(container, firstAnswer);
+      const firstCard = () => Array.from(container.querySelectorAll('article[aria-label^="Practice session"]'))
+        .find(el => (el.querySelector('textarea') as HTMLTextAreaElement | null)?.value === firstAnswer) as HTMLElement;
+      await act(async () => fireEvent.click(getByRole(firstCard(), 'button', {name: 'Evaluate local feedback'})));
+
+      // Session 2: verify clearing transcript resets quality back to HIGH.
+      const checkbox = getByRole(container, 'checkbox', {name: 'Describe a migration challenge.'}) as HTMLInputElement;
+      if (!checkbox.checked) await act(async () => fireEvent.click(checkbox));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Start text-only practice session'})));
+      const active2 = await waitFor(() => {
+        const card = Array.from(container.querySelectorAll('article[aria-label^="Practice session"]'))
+          .find(el => el.textContent?.includes('Session in progress')) as HTMLElement | undefined;
+        if (!card) throw new Error('active session not found');
+        return card;
+      });
+      await act(async () => fireEvent.change(getByRole(active2, 'textbox', {name: 'Describe a migration challenge.'}), {target: {value: secondAnswer}}));
+      await act(async () => fireEvent.click(getByRole(active2, 'button', {name: 'Stop practice session'})));
+      const secondCard = () => Array.from(container.querySelectorAll('article[aria-label^="Practice session"]'))
+        .find(el => (el.querySelector('textarea') as HTMLTextAreaElement | null)?.value === secondAnswer) as HTMLElement;
+      const transcriptBox = () => getByRole(secondCard(), 'textbox', {name: 'Optional timed transcript (WebVTT)'});
+      await act(async () => fireEvent.change(transcriptBox(), {target: {value: webVtt}}));
+      await act(async () => fireEvent.change(getByRole(secondCard(), 'combobox', {name: 'Transcript quality'}), {target: {value: 'LOW'}}));
+      await act(async () => fireEvent.click(getByRole(secondCard(), 'button', {name: 'Clear transcript text'})));
+      await act(async () => fireEvent.change(transcriptBox(), {target: {value: webVtt}}));
+      expect((getByRole(secondCard(), 'combobox', {name: 'Transcript quality'}) as HTMLSelectElement).value).toBe('HIGH');
+      await act(async () => fireEvent.click(getByRole(secondCard(), 'button', {name: 'Evaluate local feedback'})));
+
+      const history = () => getByRole(container, 'region', {name: 'Local interview feedback history'});
+      expect(history().querySelectorAll('li')).toHaveLength(2);
+      expect(history().textContent).toContain('Pace: 40 WPM');
+      expect(history().textContent).toContain('Filler: 1');
+      expect(history().textContent).toContain('Pace: unavailable');
+      expect(history().textContent).toContain('Complete, non-overlapping segment timing is unavailable.');
+      expect(history().textContent).toContain('rubric mj-local-practice v1');
+      expect(history().textContent).not.toContain(firstAnswer);
+      expect(history().textContent).not.toContain(secondAnswer);
+
+      // Reload restores longitudinal history from localStorage.
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={fetcher}/>));
+      await waitFor(() => expect(history().querySelectorAll('li')).toHaveLength(2));
+
+      // Deleting session 1 removes only session 1 from longitudinal history.
+      await act(async () => fireEvent.click(getByRole(firstCard(), 'button', {name: 'Delete session'})));
+      expect(history().querySelectorAll('li')).toHaveLength(1);
+      expect(history().textContent).toContain('Pace: 40 WPM');
+      expect(history().textContent).not.toContain('Complete, non-overlapping segment timing is unavailable.');
+
+      // Deleting local feedback from session 2 removes the history panel while keeping the session text.
+      await act(async () => fireEvent.click(getByRole(secondCard(), 'button', {name: 'Delete local feedback'})));
+      expect(container.querySelector('section[aria-label="Local interview feedback history"]')).toBeNull();
+      expect((secondCard().querySelector('textarea') as HTMLTextAreaElement).value).toBe(secondAnswer);
+    } finally { if (root) await act(async () => root.unmount()); container.remove(); }
+  });
 });

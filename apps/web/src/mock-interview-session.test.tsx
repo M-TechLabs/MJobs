@@ -89,7 +89,7 @@ describe('mock interview session UI', () => {
       await act(async () => root.unmount());
       root = createRoot(container);
       await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={storage} fetcher={fetcher}/>));
-      expect((await waitFor(() => getByRole(container, 'textbox')) as HTMLTextAreaElement).value)
+      expect((await waitFor(() => getByRole(container, 'textbox', {name: /^Describe a challenge\./})) as HTMLTextAreaElement).value)
         .toBe('I resolved a deployment issue.');
     } finally { if (root) await act(async () => root.unmount()); container.remove(); }
   });
@@ -458,10 +458,10 @@ describe('mock interview session UI', () => {
       expect(sessions).toHaveLength(2);
       const predecessor = sessions.find(session => session.textContent?.includes('Stopped '))!;
       const successor = sessions.find(session => session.textContent?.includes('Session in progress'))!;
-      const predecessorAnswer = getByRole(predecessor, 'textbox') as HTMLTextAreaElement;
+      const predecessorAnswer = getByRole(predecessor, 'textbox', {name: /^Describe a challenge\./}) as HTMLTextAreaElement;
       expect(predecessorAnswer.readOnly).toBe(true);
       expect(predecessorAnswer.value).toBe(predecessorText);
-      const successorAnswer = getByRole(successor, 'textbox') as HTMLTextAreaElement;
+      const successorAnswer = getByRole(successor, 'textbox', {name: /^Describe a challenge\./}) as HTMLTextAreaElement;
       expect(successorAnswer.readOnly).toBe(false);
       expect(successorAnswer.value).toBe('Successor session text remains available.');
       expect(stale.track.stop).toHaveBeenCalledTimes(1);
