@@ -222,6 +222,74 @@ class ApplicationFormReviewTests(unittest.TestCase):
                 })
                 self.assertNotIn("PRIVATE_HEADING_", json.dumps(report))
 
+    def test_context_alias_conflicts_cannot_demote_sensitive_fields(self):
+        cases = (
+            ("nearby",
+             '<form><label for="q1">Willing to travel</label><p>Contact email</p>'
+             '<input id="q1" name="q1" type="text"></form>'),
+            ("heading",
+             '<form><section><h2>Contact email</h2>'
+             '<label for="q1">Willing to relocate</label>'
+             '<input id="q1" name="q1" type="text"></section></form>'),
+            ("legend",
+             '<form><fieldset><legend>Contact email</legend>'
+             '<label for="q1">Upload resume</label>'
+             '<input id="q1" name="q1" type="text"></fieldset></form>'),
+            ("context-sensitive",
+             '<form><label for="q1">Contact email</label><p>Willing to travel</p>'
+             '<input id="q1" name="q1" type="text"></form>'),
+        )
+        for source, html in cases:
+            with self.subTest(source=source):
+                report = analyze_form_html("greenhouse", html, route_url=self.route_url)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                self.assertEqual(report["fields"][0]["review_reason"],
+                                 "SENSITIVE_FIELD")
+                serialized = json.dumps(report)
+                for marker in ("Willing to travel", "Willing to relocate",
+                               "Contact email", "Upload resume"):
+                    self.assertNotIn(marker, serialized)
+
+    def test_nested_section_heading_does_not_bleed_to_enclosing_form_or_section(self):
+        html = (
+            '<form><section>'
+            '<input id="outside" name="outside" type="text">'
+            '<section><h2>Social Security number</h2>'
+            '<input id="inside" name="inside" type="text"></section>'
+            '</section>'
+            '<input id="form_level" name="form_level" type="text"></form>'
+        )
+        report = analyze_form_html("greenhouse", html, route_url=self.route_url)
+
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        by_id = {field["id"]: field for field in report["fields"]}
+        self.assertEqual(by_id["inside"]["review_reason"], "SENSITIVE_FIELD")
+        self.assertIsNone(by_id["outside"]["review_reason"])
+        self.assertIsNone(by_id["form_level"]["review_reason"])
+
+    def test_nearby_text_does_not_cross_into_another_fields_wrapper(self):
+        wrapped = (
+            '<form>'
+            '<div><input id="email" name="email" type="email"></div>'
+            '<div><p>Social Security number</p>'
+            '<input id="q1" name="q1" type="text"></div>'
+            '</form>'
+        )
+        direct = (
+            '<form><input id="email" name="email" type="email">'
+            '<p>Social Security number</p>'
+            '<input id="q1" name="q1" type="text"></form>'
+        )
+        for markup in (wrapped, direct):
+            with self.subTest(markup=markup):
+                report = analyze_form_html("greenhouse", markup,
+                                           route_url=self.route_url)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                by_id = {field["id"]: field for field in report["fields"]}
+                self.assertIsNone(by_id["email"]["review_reason"])
+                self.assertEqual(by_id["q1"]["review_reason"], "SENSITIVE_FIELD")
+
 
 if __name__ == "__main__":
     unittest.main()

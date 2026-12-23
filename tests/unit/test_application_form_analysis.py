@@ -160,6 +160,25 @@ class ApplicationFormAnalysisTests(unittest.TestCase):
                 self.assertEqual(analysis["fields"][0]["sensitivity"], "STANDARD")
                 self.assertFalse(GreenhouseApplicationAdapter.requires_human_review(analysis))
 
+    def test_conflicting_context_alias_cannot_demote_sensitive_taxonomy_field(self):
+        cases = (
+            {"labels": ["Willing to travel"], "nearby_text": "Contact email"},
+            {"labels": ["Willing to relocate"], "section_heading": "Contact email"},
+            {"labels": ["Upload resume"], "fieldset_legend": "Contact email"},
+            {"labels": ["Contact email"], "nearby_text": "Willing to travel"},
+        )
+        for metadata in cases:
+            with self.subTest(metadata=metadata):
+                analysis = analyze_controls([{
+                    "tag": "input", "id": "q1", "name": "q1",
+                    "input_type": "text", **metadata,
+                }])
+                self.assertEqual(analysis["status"], "PASS")
+                field = analysis["fields"][0]
+                self.assertEqual(field["sensitivity"], "SENSITIVE")
+                self.assertFalse(field["offline_eligible"])
+                self.assertTrue(GreenhouseApplicationAdapter.requires_human_review(analysis))
+
 
 if __name__ == "__main__":
     unittest.main()

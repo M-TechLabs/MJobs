@@ -162,6 +162,40 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
         })
         self.assertNotIn("PRIVATE_CONTEXT_", json.dumps(report))
 
+    def test_context_alias_conflicts_cannot_demote_sensitive_fields(self):
+        markup = (
+            '<form><label for="q1">Willing to travel</label>'
+            '<p>Contact email</p>'
+            '<input id="q1" name="q1" type="text"></form>'
+        )
+        report = self.adapter.analyze_form(markup)
+
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(report["fields"][0]["review_reason"], "SENSITIVE_FIELD")
+        serialized = json.dumps(report)
+        for marker in ("Willing to travel", "Contact email"):
+            self.assertNotIn(marker, serialized)
+
+    def test_nested_section_and_nearby_wrapper_context_stay_scoped(self):
+        heading = self.adapter.analyze_form(
+            '<form><section><h2>Social Security number</h2>'
+            '<input id="inside" name="inside" type="text"></section>'
+            '<input id="outside" name="outside" type="text"></form>'
+        )
+        by_id = {field["id"]: field for field in heading["fields"]}
+        self.assertEqual(by_id["inside"]["review_reason"], "SENSITIVE_FIELD")
+        self.assertEqual(by_id["outside"]["review_reason"], "UNKNOWN_QUESTION")
+
+        nearby = self.adapter.analyze_form(
+            '<form><div><input id="email" name="email"></div>'
+            '<div><p>Social Security number</p>'
+            '<input id="q1" name="q1"></div></form>'
+        )
+        by_id = {field["id"]: field for field in nearby["fields"]}
+        self.assertEqual(by_id["email"]["review_reason"], "UNKNOWN_QUESTION")
+        self.assertEqual(by_id["q1"]["review_reason"], "SENSITIVE_FIELD")
+
 
 if __name__ == "__main__":
     unittest.main()

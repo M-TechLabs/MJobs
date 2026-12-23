@@ -134,6 +134,31 @@ class ApplicationFormReviewProvidersTests(unittest.TestCase):
                                      expected_reason)
                     self.assertNotIn(marker, json.dumps(report))
 
+    def test_context_alias_conflict_cannot_demote_sensitive_provider_field(self):
+        html = (
+            '<form><label for="q1">Willing to travel</label>'
+            '<p>Contact email</p>'
+            '<input id="q1" name="q1" type="text"></form>'
+        )
+        routes = (
+            ("greenhouse", self.greenhouse_route),
+            ("lever", self.lever_route),
+            ("recruitee", self.recruitee_route),
+            ("ashby", "https://jobs.ashbyhq.com/fixture/engineering-123"),
+            ("icims", "https://careers-example.icims.com/jobs/6534/hr-it-project-manager/job"),
+            ("generic_html", "https://careers.example/jobs/42"),
+        )
+        for provider, route_url in routes:
+            with self.subTest(provider=provider):
+                report = analyze_application_form(
+                    provider, html, route_url=route_url,
+                )
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                self.assertEqual(report["fields"][0]["review_reason"],
+                                 "SENSITIVE_FIELD")
+                self.assertNotIn("Contact email", json.dumps(report))
+
     def test_analyzes_lever_markup_into_the_same_value_free_report_shape(self):
         markup = (
             '<form><label for="name">Full name</label>'

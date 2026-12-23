@@ -169,10 +169,11 @@ class StaticFormContext:
             if child["tag"] in _HEADING_TAGS:
                 text = self._frame_text(child, skip_nearby_children=False)
                 if text:
-                    for ancestor in path:
-                        if (ancestor["tag"] in _CONTAINER_TAGS
-                                and ancestor["heading"] is None):
-                            ancestor["heading"] = text
+                    for ancestor in reversed(path):
+                        if ancestor["tag"] in _CONTAINER_TAGS:
+                            if ancestor["heading"] is None:
+                                ancestor["heading"] = text
+                            break
             elif child["tag"] == "legend":
                 text = self._frame_text(child, skip_nearby_children=False)
                 if text:
@@ -182,6 +183,26 @@ class StaticFormContext:
                                 ancestor["legend"] = text
                             break
             self._assign_context(child, path)
+
+    def _contains_control(self, frame):
+        stack = [frame]
+        while stack:
+            node = stack.pop()
+            for item in node["children"]:
+                if item["kind"] == "control":
+                    return True
+                if item["kind"] == "node":
+                    stack.append(item["frame"])
+        return False
+
+    def _has_later_control(self, children, position):
+        for item in children[position + 1:]:
+            if item["kind"] == "control":
+                return True
+            if (item["kind"] == "node"
+                    and self._contains_control(item["frame"])):
+                return True
+        return False
 
     def _sibling_text(self, parent, entry, step):
         frame = parent
@@ -205,15 +226,22 @@ class StaticFormContext:
                     if text:
                         if len(text) > MAX_CONTEXT_LENGTH:
                             raise ValueError("CONTEXT_METADATA_TOO_LONG")
+                        if step > 0 and self._has_later_control(children, position):
+                            break
                         return text
                 elif item["kind"] == "node":
                     child = item["frame"]
+                    if self._contains_control(child):
+                        break
                     if (not child["skip_nearby"]
                             and child["tag"] not in _NEARBY_BOUNDARY_TAGS):
                         text = self._frame_text(
                             child, skip_nearby_children=True,
                         )
                         if text:
+                            if (step > 0
+                                    and self._has_later_control(children, position)):
+                                break
                             return text
                 position += step
             if frame["tag"] in _NEARBY_BOUNDARY_TAGS:
