@@ -127,6 +127,54 @@ def _paused_application_operation(store, operation_id):
     return None
 
 
+DISCOVERY_PAUSE_CODES = frozenset({
+    "AUTOMATION_DISCOVERY_DISABLED", "SEARCH_PROFILE_PAUSED", "SOURCE_PAUSED",
+})
+
+
+def _paused_discovery_operation(store, operation_id):
+    """Leave a queued DISCOVER operation untouched while its profile, search or source is paused."""
+    from sqlalchemy.orm.exc import NoResultFound
+
+    from services.automation.global_switches import discovery_profile_enabled
+
+    with store.engine.connect() as connection:
+        operation = connection.execute(select(
+            m.operations.c.kind, m.operations.c.entity_id,
+            m.operations.c.params, m.operations.c.state,
+            m.operations.c.cancel_requested,
+        ).where(m.operations.c.id == operation_id)).mappings().one_or_none()
+        if (operation is None or operation["kind"] != "DISCOVER"
+                or operation["state"] != "QUEUED" or operation["cancel_requested"]):
+            return None
+        params = operation["params"] if isinstance(operation["params"], dict) else {}
+        profile_ids = {operation["entity_id"]}
+        listed = params.get("profile_ids")
+        if isinstance(listed, list):
+            profile_ids.update(pid for pid in listed if isinstance(pid, str) and pid)
+        for profile_id in sorted(pid for pid in profile_ids if isinstance(pid, str) and pid):
+            try:
+                profile = store.profile(profile_id, connection=connection)
+            except NoResultFound:
+                # Unknown profiles keep the existing worker validation outcome.
+                continue
+            if not discovery_profile_enabled(profile):
+                return "AUTOMATION_DISCOVERY_DISABLED"
+        search_profile_id = params.get("search_profile_id")
+        if isinstance(search_profile_id, str) and search_profile_id:
+            enabled = connection.execute(select(m.search_profiles.c.enabled).where(
+                m.search_profiles.c.id == search_profile_id)).scalar_one_or_none()
+            if enabled is not None and not enabled:
+                return "SEARCH_PROFILE_PAUSED"
+        source_id = params.get("source_id")
+        if isinstance(source_id, str) and source_id:
+            source_enabled = connection.execute(select(m.job_sources.c.enabled).where(
+                m.job_sources.c.id == source_id)).scalar_one_or_none()
+            if source_enabled is not None and not source_enabled:
+                return "SOURCE_PAUSED"
+    return None
+
+
 def _classify_unexpected_failure(error):
     """Persist only fixed timeout categories; keep legacy names ambiguous."""
     return timeout_failure_code(error) or type(error).__name__
@@ -358,11 +406,13 @@ def execute_operation(operation_id, *, registry_module=None,
                 raise ValueError("FIXTURE_MOCK_SESSION_APPLY_MOCK_ONLY")
             if fixture_browser_session.operation_id != operation_id:
                 raise ValueError("FIXTURE_MOCK_SESSION_OPERATION_MISMATCH")
-        pause_refusal = _paused_application_operation(store, operation_id)
+        pause_refusal = (_paused_application_operation(store, operation_id)
+                         or _paused_discovery_operation(store, operation_id))
         if pause_refusal:
+            paused = (pause_refusal == "APPLICATION_AUTOMATION_PAUSED"
+                      or pause_refusal in DISCOVERY_PAUSE_CODES)
             return {"operation_id": operation_id,
-                    "status": ("PAUSED" if pause_refusal == "APPLICATION_AUTOMATION_PAUSED"
-                               else "BLOCKED"),
+                    "status": "PAUSED" if paused else "BLOCKED",
                     "error": pause_refusal}
         operation = claim(store, operation_id, _return_diagnostic_refusal=True)
         if operation is None:
