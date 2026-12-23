@@ -47,12 +47,14 @@ class SmartRecruitersApplicationAdapterTests(unittest.TestCase):
             "provider": "smartrecruiters", "url": url, "requisition": "743999123456788",
         }))
 
-    def test_declares_only_review_and_metadata_capabilities(self):
+    def test_declares_only_review_metadata_and_owned_fixture_capabilities(self):
         self.assertEqual(self.adapter.capabilities(), {
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
-            "mock_fixture_upload": False,
+            "mock_fixture_field_fill": True,
+            "mock_fixture_confirmation": True,
+            "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,
             "submission": False,

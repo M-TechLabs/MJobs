@@ -12,7 +12,9 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
-from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
+from services.applications.adapters.greenhouse import (
+    GreenhouseApplicationAdapter, owned_fixture_review_required,
+)
 from services.applications.form_analysis import (
     analyze_controls, analyze_form_page, call_bounded_browser_operation,
     count_page_selector,
@@ -71,6 +73,7 @@ _CONTACT_IDENTIFIER_ALIASES = {
     "website": "website",
 }
 _SUPPORTED_INPUT_TYPES = {"text", "email", "tel", "file"}
+_REVIEWABLE_INPUT_TYPES = {"text", "email", "tel"}
 _SAFE_CONTROL_TAGS = {"input", "select", "textarea"}
 _FORM_ANALYSIS_FIELD_KEYS = {
     "index", "tag", "labels", "name", "id", "placeholder", "aria_label",
@@ -536,7 +539,7 @@ class BreezyApplicationAdapter:
         current = self.analyze_page(page, check=check)
         if analysis is not None and current != analysis:
             return {"status": "UNKNOWN", "reason": "FORM_CHANGED"}
-        if self.requires_human_review(current):
+        if self._review_required_for_page(page, current):
             return {"status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW"}
         try:
             validity = call_bounded_browser_operation(
@@ -557,7 +560,7 @@ class BreezyApplicationAdapter:
             check()
         _require_owned_fixture(page)
         current = self.analyze_page(page, check=check)
-        if current != analysis or self.requires_human_review(current):
+        if current != analysis or owned_fixture_review_required(self, current):
             raise ValueError("BREEZY_FORM_REQUIRES_HUMAN_REVIEW")
         if not isinstance(approved_values, dict) or not approved_values:
             raise ValueError("BREEZY_REVIEWED_VALUES_INVALID")
@@ -594,6 +597,14 @@ class BreezyApplicationAdapter:
         if self.validate_page(page, current, check=check).get("status") != "PASS":
             raise ValueError("BREEZY_REQUIRED_FIELDS_INVALID")
         return {"status": "FILLED", "field_count": len(allowed)}
+
+    def _review_required_for_page(self, page, analysis) -> bool:
+        """Strict public gate; owned Breezy fixtures alone accept document fields."""
+        try:
+            _require_owned_fixture(page)
+        except ValueError:
+            return self.requires_human_review(analysis)
+        return owned_fixture_review_required(self, analysis)
 
     def upload_mock_fixture_documents(self, page, analysis, snapshots, *, check=None):
         """Attach verified synthetic documents to an owned Breezy fixture."""
@@ -932,18 +943,6 @@ class BreezyApplicationAdapter:
         for field in analysis["fields"]:
             if not isinstance(field, Mapping):
                 return True
-            if field.get("tag") == "input" and field.get("input_type") == "file":
-                semantic = map_semantic_field(field)
-                semantic_id = semantic["id"] if semantic else None
-                if (semantic_id not in {"resume_upload", "cover_letter_upload"}
-                        or field.get("semantic_contract_version") != semantic_contract_version()
-                        or field.get("semantic_field_id") != semantic_id
-                        or field.get("sensitivity") != "SENSITIVE"
-                        or field.get("offline_eligible") is not False
-                        or field.get("user_visible") is not True
-                        or field.get("user_editable") is not True):
-                    return True
-                continue
             if field.get("tag") != "input":
                 return True
             input_type = field.get("input_type") or "text"
@@ -953,7 +952,7 @@ class BreezyApplicationAdapter:
                     or field.get("user_editable") is not True
                     or field.get("unrecognized_metadata") is True
                     or not isinstance(input_type, str)
-                    or input_type.casefold() not in _SUPPORTED_INPUT_TYPES
+                    or input_type.casefold() not in _REVIEWABLE_INPUT_TYPES
                     or not BreezyApplicationAdapter._known_contact_prompt(field)):
                 return True
         return False

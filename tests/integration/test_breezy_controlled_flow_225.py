@@ -45,7 +45,8 @@ class BreezyControlledFlow225Tests(unittest.TestCase):
                 page.goto("http://127.0.0.1:8769/ats/native/breezy/A")
                 analysis = adapter.analyze_page(page)
                 self.assertEqual(analysis["status"], "PASS", analysis)
-                self.assertFalse(adapter.requires_human_review(analysis), analysis)
+                self.assertTrue(adapter.requires_human_review(analysis), analysis)
+                self.assertFalse(adapter._review_required_for_page(page, analysis), analysis)
                 self.assertEqual(adapter.validate_page(page, analysis), {
                     "status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID",
                 })

@@ -12,12 +12,11 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
-from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
+from services.applications.adapters.greenhouse import (
+    GreenhouseApplicationAdapter, owned_fixture_review_required,
+)
 from services.applications.form_analysis import (
     analyze_form_page, call_bounded_browser_operation, count_page_selector,
-)
-from services.applications.semantic_fields import (
-    map_semantic_field, semantic_contract_version,
 )
 from workers.operations import (
     OperationCancelled, OperationControlUnavailable, OperationTimedOut,
@@ -188,7 +187,7 @@ class SmartRecruitersApplicationAdapter:
         current = self.analyze_page(page, check=check)
         if analysis is not None and current != analysis:
             return {"status": "UNKNOWN", "reason": "FORM_CHANGED"}
-        if self.requires_human_review(current):
+        if self._review_required_for_page(page, current):
             return {"status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW"}
         try:
             valid = call_bounded_browser_operation(
@@ -209,7 +208,7 @@ class SmartRecruitersApplicationAdapter:
             check()
         _require_owned_fixture(page)
         current = self.analyze_page(page, check=check)
-        if current != analysis or self.requires_human_review(current):
+        if current != analysis or owned_fixture_review_required(self, current):
             raise ValueError("SMARTRECRUITERS_FORM_REQUIRES_HUMAN_REVIEW")
         if not isinstance(approved_values, dict) or not approved_values:
             raise ValueError("SMARTRECRUITERS_REVIEWED_VALUES_INVALID")
@@ -244,6 +243,14 @@ class SmartRecruitersApplicationAdapter:
         if self.validate_page(page, current, check=check).get("status") != "PASS":
             raise ValueError("SMARTRECRUITERS_REQUIRED_FIELDS_INVALID")
         return {"status": "FILLED", "field_count": len(allowed)}
+
+    def _review_required_for_page(self, page, analysis) -> bool:
+        """Strict public gate; owned SmartRecruiters fixtures alone accept document fields."""
+        try:
+            _require_owned_fixture(page)
+        except ValueError:
+            return self.requires_human_review(analysis)
+        return owned_fixture_review_required(self, analysis)
 
     def upload_mock_fixture_documents(self, page, analysis, snapshots, *, check=None):
         """Attach verified synthetic documents to an owned fixture form."""
@@ -285,19 +292,9 @@ class SmartRecruitersApplicationAdapter:
                 or not isinstance(analysis.get("fields"), list)
                 or not analysis["fields"]):
             return True
-        for field in analysis["fields"]:
-            if (isinstance(field, Mapping) and field.get("tag") == "input"
-                    and field.get("input_type") == "file"):
-                semantic = map_semantic_field(field)
-                semantic_id = semantic["id"] if semantic else None
-                if (semantic_id not in {"resume_upload", "cover_letter_upload"}
-                        or field.get("semantic_contract_version") != semantic_contract_version()
-                        or field.get("semantic_field_id") != semantic_id
-                        or field.get("sensitivity") != "SENSITIVE"
-                        or field.get("offline_eligible") is not False):
-                    return True
-                continue
-            if (not isinstance(field, Mapping) or field.get("ambiguous") is not False
-                    or field.get("sensitivity") != "STANDARD"):
-                return True
-        return False
+        return any(
+            not isinstance(field, Mapping)
+            or field.get("ambiguous") is not False
+            or field.get("sensitivity") != "STANDARD"
+            for field in analysis["fields"]
+        )

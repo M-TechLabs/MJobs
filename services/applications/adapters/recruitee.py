@@ -12,7 +12,9 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
-from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
+from services.applications.adapters.greenhouse import (
+    GreenhouseApplicationAdapter, owned_fixture_review_required,
+)
 from services.applications.form_analysis import (
     call_bounded_browser_operation,
     count_page_selector,
@@ -80,6 +82,14 @@ class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
                                     parsed.path)):
             raise ValueError("RECRUITEE_OWNED_FIXTURE_REQUIRED")
 
+    def _review_required_for_page(self, page, analysis) -> bool:
+        """Strict public gate; owned Recruitee fixtures alone accept document fields."""
+        try:
+            self._require_owned_fixture_page(page)
+        except ValueError:
+            return self.requires_human_review(analysis)
+        return owned_fixture_review_required(self, analysis)
+
     def fill_mock_fixture_fields(self, page, analysis, approved_values, *, check=None):
         """Fill only explicitly supplied standard controls on an owned fixture.
 
@@ -91,13 +101,15 @@ class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
             check()
         self._require_owned_fixture_page(page)
         current = self.analyze_page(page, check=check)
-        if current != analysis or self.requires_human_review(current):
+        if current != analysis or owned_fixture_review_required(self, current):
             raise ValueError("RECRUITEE_FORM_REQUIRES_HUMAN_REVIEW")
         fields = current.get("fields")
         if not isinstance(approved_values, dict) or not approved_values:
             raise ValueError("RECRUITEE_REVIEWED_VALUES_INVALID")
         allowed = {}
         for field in fields:
+            if field.get("tag") == "input" and field.get("input_type") == "file":
+                continue
             field_id = field.get("id")
             if (field.get("tag") != "input"
                     or field.get("input_type") not in {"text", "email", "tel"}

@@ -45,7 +45,8 @@ class WorkableControlledFlow225Tests(unittest.TestCase):
                 page.goto("http://127.0.0.1:8767/ats/native/workable/A")
                 analysis = adapter.analyze_page(page)
                 self.assertEqual(analysis["status"], "PASS", analysis)
-                self.assertFalse(adapter.requires_human_review(analysis))
+                self.assertTrue(adapter.requires_human_review(analysis))
+                self.assertFalse(adapter._review_required_for_page(page, analysis))
                 self.assertEqual(adapter.validate_page(page, analysis), {
                     "status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID",
                 })
@@ -64,3 +65,20 @@ class WorkableControlledFlow225Tests(unittest.TestCase):
                 })
             finally:
                 browser.close()
+
+    def test_public_workable_page_rejects_every_fixture_action(self):
+        class PublicPage:
+            url = "https://apply.workable.com/acme/j/ABC123DEF/"
+
+            def locator(self, _selector):
+                raise AssertionError("public Workable page must not be inspected")
+
+        adapter = WorkableApplicationAdapter()
+        page = PublicPage()
+        analysis = {"status": "PASS", "fields": []}
+        with self.assertRaisesRegex(ValueError, "^WORKABLE_OWNED_FIXTURE_REQUIRED$"):
+            adapter.fill_mock_fixture_fields(page, analysis, {"email": "synthetic@example.invalid"})
+        with self.assertRaisesRegex(ValueError, "^WORKABLE_OWNED_FIXTURE_REQUIRED$"):
+            adapter.upload_mock_fixture_documents(page, analysis, [])
+        with self.assertRaisesRegex(ValueError, "^WORKABLE_OWNED_FIXTURE_REQUIRED$"):
+            adapter.detect_mock_fixture_confirmation(page)

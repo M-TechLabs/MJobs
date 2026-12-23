@@ -46,7 +46,8 @@ class SmartRecruitersControlledFlow225Tests(unittest.TestCase):
                 page.goto("http://127.0.0.1:8768/ats/native/smartrecruiters/A")
                 analysis = adapter.analyze_page(page)
                 self.assertEqual(analysis["status"], "PASS", analysis)
-                self.assertFalse(adapter.requires_human_review(analysis))
+                self.assertTrue(adapter.requires_human_review(analysis))
+                self.assertFalse(adapter._review_required_for_page(page, analysis))
                 self.assertEqual(adapter.validate_page(page, analysis), {
                     "status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID",
                 })

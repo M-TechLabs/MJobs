@@ -1,11 +1,13 @@
 """Owned-loopback Recruitee field-fill and fixture confirmation contract."""
 from __future__ import annotations
 
+import hashlib
 import unittest
 
 from playwright.sync_api import sync_playwright
 
 from services.applications.adapters.recruitee import RecruiteeApplicationAdapter
+from services.applications.upload_integrity import snapshot_bytes
 
 
 class RecruiteeControlledFillConfirmation225Tests(unittest.TestCase):
@@ -148,3 +150,65 @@ class RecruiteeControlledFillConfirmation225Tests(unittest.TestCase):
                 })
             finally:
                 browser.close()
+
+    def test_owned_fixture_document_upload_attaches_verified_files_only(self):
+        adapter = RecruiteeApplicationAdapter()
+        form = '''<!doctype html><html><body><form method="post"
+          action="/ats/native/recruitee/C/confirmation">
+          <input id="full_name" name="full_name" aria-label="Full name" required>
+          <input id="email" name="email" aria-label="Email" type="email" required>
+          <input id="resume_upload" name="resume" aria-label="Resume" type="file" required>
+          <input id="cover_letter_upload" name="cover_letter" aria-label="Cover letter" type="file">
+          <button type="submit">Submit fixture</button>
+        </form></body></html>'''
+        resume, letter = b"%PDF-1.4\nsynthetic resume\n", b"%PDF-1.4\nsynthetic letter\n"
+        snapshots = [
+            snapshot_bytes("resume", "fixture-resume", "resume.pdf", "application/pdf",
+                           resume, hashlib.sha256(resume).hexdigest()),
+            snapshot_bytes("cover-letter", "fixture-letter", "letter.pdf", "application/pdf",
+                           letter, hashlib.sha256(letter).hexdigest()),
+        ]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+
+                def serve(route):
+                    if route.request.url == "http://127.0.0.1:8770/ats/native/recruitee/C":
+                        route.fulfill(status=200, content_type="text/html", body=form)
+                    else:
+                        raise AssertionError("fixture attempted a non-owned browser request")
+
+                page.route("**/*", serve)
+                page.goto("http://127.0.0.1:8770/ats/native/recruitee/C")
+                analysis = adapter.analyze_page(page)
+                self.assertEqual(analysis["status"], "PASS", analysis)
+                # The public review gate still asks for review of document fields;
+                # only the owned fixture page may clear them for attachment.
+                self.assertTrue(adapter.requires_human_review(analysis))
+                self.assertFalse(adapter._review_required_for_page(page, analysis))
+                self.assertEqual(adapter.fill_mock_fixture_fields(page, analysis, {
+                    "full_name": "Synthetic Applicant", "email": "synthetic@example.invalid",
+                }), {"status": "FILLED", "field_count": 2})
+                analysis = adapter.analyze_page(page)
+                self.assertEqual(adapter.validate_page(page, analysis), {
+                    "status": "PASS", "reason": None,
+                })
+                uploaded = adapter.upload_mock_fixture_documents(page, analysis, snapshots)
+                self.assertEqual(len(uploaded), 2)
+                self.assertEqual(page.locator('input[type="file"]').evaluate_all(
+                    "nodes => nodes.map(node => node.files.length)"), [1, 1])
+            finally:
+                browser.close()
+
+    def test_public_recruitee_upload_is_rejected_before_any_inspection(self):
+        class PublicPage:
+            url = "https://acme.recruitee.com/o/software-engineer"
+
+            def locator(self, _selector):
+                raise AssertionError("public Recruitee page must not be inspected")
+
+        adapter = RecruiteeApplicationAdapter()
+        with self.assertRaisesRegex(ValueError, "^RECRUITEE_OWNED_FIXTURE_REQUIRED$"):
+            adapter.upload_mock_fixture_documents(PublicPage(), {"status": "PASS", "fields": []}, [])

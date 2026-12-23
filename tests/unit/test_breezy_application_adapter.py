@@ -67,12 +67,14 @@ class BreezyApplicationAdapterTests(unittest.TestCase):
             with self.subTest(route=route):
                 self.assertIsNone(self.adapter.normalize_route(route))
 
-    def test_capabilities_are_inspection_only(self):
+    def test_capabilities_are_inspection_and_owned_fixture_only(self):
         self.assertEqual(self.adapter.capabilities(), {
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
-            "mock_fixture_upload": False,
+            "mock_fixture_field_fill": True,
+            "mock_fixture_confirmation": True,
+            "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,
             "submission": False,

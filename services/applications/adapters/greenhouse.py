@@ -51,6 +51,57 @@ def _loopback_http_url(page):
     return parsed
 
 
+# File controls are never classified as text-interactive by the browser probes, so the
+# document gate requires only visibility and editability; "interactive" is not applicable.
+_FIXTURE_CONTROL_STATE_KEYS = ("visible", "editable", "user_visible", "user_editable")
+
+
+def is_file_input(field) -> bool:
+    """Return True for an analyzer file-input record."""
+    return (isinstance(field, Mapping) and field.get("tag") == "input"
+            and field.get("input_type") == "file")
+
+
+def owned_fixture_review_required(adapter, analysis) -> bool:
+    """Review gate used only after an owned loopback fixture page is verified.
+
+    Resume and cover-letter file controls are accepted only when they match the
+    sensitive document contract and report visible, editable and interactive
+    state. Every other field goes through the adapter's strict public gate.
+    Public pages never reach this function.
+    """
+    if (not isinstance(analysis, Mapping) or analysis.get("status") != "PASS"
+            or not isinstance(analysis.get("fields"), list) or not analysis["fields"]):
+        return True
+    fields = analysis["fields"]
+    if any(not isinstance(field, Mapping) for field in fields):
+        return True
+    documents = [field for field in fields if is_file_input(field)]
+    others = [field for field in fields if not is_file_input(field)]
+    if not documents:
+        return adapter.requires_human_review(analysis)
+    if not others:
+        return True
+    seen = set()
+    for field in documents:
+        semantic = map_semantic_field(field)
+        semantic_id = semantic["id"] if semantic else None
+        if (semantic_id not in _DOCUMENT_UPLOAD_FIELD_IDS or semantic_id in seen
+                or type(field.get("semantic_contract_version")) is not int
+                or field["semantic_contract_version"] != semantic_contract_version()
+                or field.get("semantic_field_id") != semantic_id
+                or field.get("semantic_classification") != "sensitive"
+                or semantic["classification"] != "sensitive"
+                or field.get("sensitivity") != "SENSITIVE"
+                or type(field.get("offline_eligible")) is not bool
+                or field["offline_eligible"] is not False
+                or any(key in field and field[key] is not True
+                       for key in _FIXTURE_CONTROL_STATE_KEYS)):
+            return True
+        seen.add(semantic_id)
+    return adapter.requires_human_review({**analysis, "fields": others})
+
+
 class GreenhouseApplicationAdapter:
     """Recognize Greenhouse job routes and inspect forms without acting on them."""
 
@@ -128,7 +179,7 @@ class GreenhouseApplicationAdapter:
         current = self.analyze_page(page, check=check)
         if analysis is not None and current != analysis:
             return {"status": "UNKNOWN", "reason": "FORM_CHANGED"}
-        if self.requires_human_review(current):
+        if self._review_required_for_page(page, current):
             return {"status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW"}
         if check is not None:
             check()
@@ -161,6 +212,10 @@ class GreenhouseApplicationAdapter:
             return {"status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID"}
         return {"status": "PASS", "reason": None}
 
+    def _review_required_for_page(self, page, analysis) -> bool:
+        """Strict public review gate; owned-fixture subclasses may relax document fields."""
+        return self.requires_human_review(analysis)
+
     def upload_mock_fixture_documents(self, page, analysis, snapshots, *, check=None):
         """Select verified resume and letter bytes only on a loopback fixture page.
 
@@ -175,7 +230,7 @@ class GreenhouseApplicationAdapter:
             raise ValueError("GREENHOUSE_FIXTURE_ORIGIN_REQUIRED")
 
         current = self.analyze_page(page, check=check)
-        if current != analysis or self.requires_human_review(current):
+        if current != analysis or self._review_required_for_page(page, current):
             raise ValueError("GREENHOUSE_FORM_REQUIRES_HUMAN_REVIEW")
         validation = self.validate_page(page, current, check=check)
         if validation["status"] != "PASS":
