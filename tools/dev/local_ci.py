@@ -1408,9 +1408,13 @@ class _DirectContext:
             temp.mkdir(parents=True, exist_ok=True)
             self.env_dir = temp
             workspace = str(self.stage)
+            runner_temp = str(self.env_dir / "temp")
         else:
             self.env_dir = Path("/var/run/local-ci")
             workspace = "/github/workspace"
+            # Avoid /var/run (a symlink to /run on Ubuntu) under RUNNER_TEMP:
+            # the backup acceptance refuses destinations with a symlink ancestor.
+            runner_temp = "/tmp/mjobs-local-ci/temp"
         self.base_env = {
             "CI": "true",
             "GITHUB_ACTIONS": "true",
@@ -1429,7 +1433,7 @@ class _DirectContext:
             "GITHUB_OUTPUT": str(self.env_dir / "github_output") if self.windows else "/var/run/local-ci/github_output",
             "GITHUB_STEP_SUMMARY": str(self.env_dir / "github_summary") if self.windows else "/var/run/local-ci/github_summary",
             "GITHUB_PATH": str(self.env_dir / "github_path") if self.windows else "/var/run/local-ci/github_path",
-            "RUNNER_TEMP": str(self.env_dir / "temp") if self.windows else "/var/run/local-ci/temp",
+            "RUNNER_TEMP": runner_temp,
             "RUNNER_OS": "Windows" if self.windows else "Linux",
             "RUNNER_ARCH": "X64",
             "HOME": str(self.env_dir) if self.windows else "/home/runner",
@@ -1447,6 +1451,7 @@ class _DirectContext:
             self.base_env["TMP"] = str(self.env_dir / "temp")
         self.context["github"]["workflow"] = self.spec.workflow
         self.context["github"]["job"] = self.spec.job_id
+        self.context["runner"]["temp"] = runner_temp
 
     def _evaluate_job_env(self) -> None:
         raw_env = self.job.get("env") or {}
@@ -1721,10 +1726,10 @@ class _DockerDirectContext(_DirectContext):
             raise LocalCiError(f"Could not start job container: {started.stderr[-800:]}")
         setup = _docker(
             "exec", "-u", "0", self.job_container, "bash", "-lc",
-            "mkdir -p /github/workspace /var/run/local-ci/temp && "
+            "mkdir -p /github/workspace /var/run/local-ci/temp /tmp/mjobs-local-ci/temp && "
             "touch /var/run/local-ci/github_env /var/run/local-ci/github_output "
             "/var/run/local-ci/github_summary /var/run/local-ci/github_path && "
-            "chown -R 1001:1001 /github /var/run/local-ci",
+            "chown -R 1001:1001 /github /var/run/local-ci /tmp/mjobs-local-ci",
         )
         if setup.returncode != 0:
             raise LocalCiError(f"Could not initialize job container: {setup.stderr[-800:]}")
