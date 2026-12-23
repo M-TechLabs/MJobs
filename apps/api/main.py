@@ -2497,7 +2497,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         offset = JobsListQuery.decode_cursor(cursor, scope, max_offset=max_offset) if cursor is not None else 0
         if sort == "application_priority":
             candidates = store.jobs(
-                profile_id=profile_id, sort="score", limit=500, offset=0, **options,
+                profile_id=profile_id, sort="score", limit=500, offset=0,
+                application_registry=application_registry, **options,
             )
             from apps.api.application_priority import rank_jobs_by_application_priority
             try:
@@ -2516,7 +2517,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             )
         else:
             rows = store.jobs(
-                profile_id=profile_id, sort=sort, limit=limit + 1, offset=offset, **options,
+                profile_id=profile_id, sort=sort, limit=limit + 1, offset=offset,
+                application_registry=application_registry, **options,
             )
             if cursor is not None and not rows:
                 raise HTTPException(409, "Jobs pagination cursor points past available results; refresh the listing")
@@ -2549,7 +2551,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 routes = qualify_route_authority(connection, raw_routes)
                 card_routes = []
                 adapter_knowledge = application_adapter_knowledge_many(
-                    connection, routes, operation_mode=operation_mode)
+                    connection, routes, operation_mode=operation_mode,
+                    registry=application_registry)
                 for route, knowledge in zip(routes, adapter_knowledge):
                     card_routes.append({
                         "id": route["id"],
@@ -2586,7 +2589,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         routes = load_job_routes(store, job_id, profile_id)
         with store.engine.connect() as connection:
             for route in routes:
-                route["adapter_knowledge"] = application_adapter_knowledge(connection, route["id"], operation_mode=operation_mode)
+                route["adapter_knowledge"] = application_adapter_knowledge(
+                    connection, route["id"], operation_mode=operation_mode,
+                    registry=application_registry)
         plan = plan_application_routes(routes, "ALL_DISTINCT")
         with store.engine.connect() as connection:
             postings = [dict(row) for row in connection.execute(select(m.postings).where(m.postings.c.job_id == job_id).order_by(m.postings.c.id)).mappings()]
@@ -3143,6 +3148,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 )
             prepare(
                 store, application_row["job_id"], profile_id, output_dir,
+                application_registry=application_registry,
                 profile_version=value.expected_profile_version,
                 preserve_fact_ids=config.pop("preserve_fact_ids", None),
                 reviewed_cover_letter_document_id=value.reviewed_cover_letter_document_id,
@@ -3171,7 +3177,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.applications.review_queue import derive_review_blockers
         data["review_blockers"] = derive_review_blockers(store, data, operation_mode)
         with store.engine.connect() as connection:
-            data["adapter_knowledge"] = application_adapter_knowledge(connection, data["route_id"], operation_mode=operation_mode)
+            data["adapter_knowledge"] = application_adapter_knowledge(
+                connection, data["route_id"], operation_mode=operation_mode,
+                registry=application_registry)
             data["attempts"] = [dict(row) for row in connection.execute(select(m.attempts).where(m.attempts.c.application_id == application_id).order_by(m.attempts.c.started_at)).mappings()]
         data["route_choices"] = list_route_choices(store, application_id)
         has_route_plan = bool(data.get("job_id"))

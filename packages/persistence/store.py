@@ -911,7 +911,7 @@ class Store:
              ats_provider=None, application_link_status=None, application_pipeline_status=None,
              application_capability=None, exclude_company_ids=None, job_ids=None, search_criteria=None,
              row_filter=None, exclude_closed=False, arrangement_basis="STORED", search_at=None,
-             connection=None, offset=0):
+             connection=None, offset=0, application_registry=None):
         """Query canonical jobs with bounded SQL/Python slicing and deduplicated current matches.
 
         Offset pagination is stateless across requests: concurrent job inserts,
@@ -1362,7 +1362,8 @@ class Store:
                     selected_limit = None if limit is None else offset + limit
                     ordered_rows = self._select_job_rows(
                         connection, ordered_rows, application_capability, selected_limit, search_criteria, row_filter,
-                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis, search_at=search_at,
+                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
+                        search_at=search_at, application_registry=application_registry,
                     )
                 return ordered_rows[offset:] if limit is None else ordered_rows[offset:offset + limit]
             elif sort in {"salary_high", "salary_low"}:
@@ -1416,7 +1417,8 @@ class Store:
                     rows = (canonical_job_view(dict(row)) for row in result.mappings())
                     selected = self._select_job_rows(
                         connection, rows, application_capability, selected_limit, search_criteria, row_filter,
-                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis, search_at=search_at,
+                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
+                        search_at=search_at, application_registry=application_registry,
                     )
                 return selected[offset:] if limit is None else selected[offset:offset + limit]
             bounded_statement = statement if limit is None else statement.limit(limit)
@@ -1426,7 +1428,8 @@ class Store:
 
     @staticmethod
     def _select_job_rows(connection, rows, expected, limit, search_criteria=None, row_filter=None,
-                         *, scoped_arrangement=None, arrangement_basis="STORED", search_at=None):
+                         *, scoped_arrangement=None, arrangement_basis="STORED", search_at=None,
+                         application_registry=None):
         """Apply semantic, capability and caller visibility filters before LIMIT."""
         if limit is not None and limit <= 0:
             return []
@@ -1439,7 +1442,9 @@ class Store:
                 if expected is not None and route_id is None:
                     # Fail closed if the exact route identity is missing.
                     continue
-                if expected is not None and effective_application_capability(connection, route_id) != expected:
+                if expected is not None and effective_application_capability(
+                        connection, route_id,
+                        application_registry=application_registry) != expected:
                     continue
                 result = dict(row)
                 result.pop("application_route_id", None)

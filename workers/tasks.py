@@ -823,6 +823,7 @@ def execute_operation(operation_id, *, registry_module=None,
                 )
             elif operation["kind"] == "PREPARE":
                 prepare(store, operation["params"]["job_id"], operation["entity_id"], Path(os.environ["MJOBS_OUTPUT_DIR"]),
+                        application_registry=application_registry,
                         ai_evaluation_run_id=operation['params'].get('ai_evaluation_run_id'),
                         expected_job_fingerprint=(operation["params"].get("preparation_priority") or {}).get("job_fingerprint"),
                         check=check, profile_version=operation["params"].get("profile_version"),
