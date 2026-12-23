@@ -1,17 +1,21 @@
-# Flips the MJOBS_LINUX_RUNS_ON repository variable between the local mtl-local runners and
-# GitHub-hosted. Uses the signed-in gh CLI; reads, stores and prints no token.
+# Keeps the MJOBS_LOCAL_UNTIL heartbeat ahead of the clock while local runners can take jobs.
+# When this host or the watchdog stops, the heartbeat expires and new runs go GitHub-hosted.
+# MJOBS_PYTHON_RUNS_ON is the manual switch: -Install sets it to mtl-local, and the loop never
+# changes it. Uses the signed-in gh CLI; reads, stores and prints no token.
 #   pwsh -File watchdog.ps1            run the loop
 #   pwsh -File watchdog.ps1 -Once      one check
-#   pwsh -File watchdog.ps1 -Install   start at every logon (scheduled task)
+#   pwsh -File watchdog.ps1 -Install   turn local routing on and start at every logon
 param([switch]$Once, [switch]$Install, [int]$PollSeconds = 60,
     [int]$MaxWaitMinutes = 10, [int]$HoldMinutes = 30)
 
 $Repo = 'M-TechLabs/MJobs'
-$Variable = 'MJOBS_PYTHON_RUNS_ON'
-$Local = 'mtl-local'   # the only value the workflows treat as local
-$Hosted = 'hosted'
+$Heartbeat = 'MJOBS_LOCAL_UNTIL'   # epoch seconds; 0 means hosted
+$Lifetime = 900                    # written this far ahead
+$Refresh = 600                     # rewritten once less than this remains
 
 if ($Install) {
+    gh variable set MJOBS_PYTHON_RUNS_ON --repo $Repo --body 'mtl-local'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not set MJOBS_PYTHON_RUNS_ON.' }
     $action = New-ScheduledTaskAction -Execute (Get-Command pwsh).Source -Argument "-NoProfile -WindowStyle Hidden -File `"$PSCommandPath`""
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
@@ -33,7 +37,7 @@ function Get-StaleLocalRuns {
     }
 }
 
-# A queued job keeps its labels, but a re-run of the whole run reads the variable again.
+# A queued job keeps its labels, but a re-run of the whole run reads the heartbeat again.
 # Returns $true only when GitHub accepted the re-run.
 function Restart-OnHosted($id) {
     $status = gh run view $id --repo $Repo --json status --jq .status
@@ -72,30 +76,38 @@ while ($true) {
         # Ephemeral runners re-register between jobs: fall back only after two empty checks.
         $misses = if ($online -gt 0) { 0 } else { $misses + 1 }
         $held = [DateTimeOffset]::UtcNow -lt $holdUntil
-        $wanted = if ($held) { $Hosted } elseif ($misses -eq 0) { $Local } elseif ($misses -ge 2 -or $Once) { $Hosted } else { $null }
-        if ($wanted) {
-            $current = gh variable get $Variable --repo $Repo 2>$null
-            if ($current -ne $wanted) {
-                gh variable set $Variable --repo $Repo --body $wanted
-                if ($LASTEXITCODE -eq 0) { Write-Host "$(Get-Date -Format o) online=$online -> $wanted"; $current = $wanted }
+        $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $until = 0L
+        [void][long]::TryParse("$(gh variable get $Heartbeat --repo $Repo 2>$null)", [ref]$until)
+        $wanted = $null   # nothing to write
+        $expired = $false
+        if ($held -or $misses -ge 2 -or ($Once -and $misses -gt 0)) {
+            if ($until -ne 0) { $wanted = 0L } else { $expired = $true }
+        }
+        elseif ($misses -eq 0 -and $until - $now -lt $Refresh) { $wanted = $now + $Lifetime }
+        if ($null -ne $wanted) {
+            gh variable set $Heartbeat --repo $Repo --body "$wanted"
+            if ($LASTEXITCODE -eq 0) {
+                $expired = $wanted -eq 0
+                if ($expired) { Write-Host "$(Get-Date -Format o) online=$online -> hosted" }
             }
-            # Only after the variable reads hosted, so the re-run cannot pick local again.
-            if ($current -eq $Hosted -and $wanted -eq $Hosted) {
-                foreach ($id in @($retry.Keys)) {
-                    if ((Restart-OnHosted $id) -contains $true) {
-                        Write-Host "$(Get-Date -Format o) re-ran stuck run $id on hosted"
-                        $retry.Remove($id)
-                    }
-                    elseif (++$retry[$id] -ge 5) {
-                        Write-Warning "Run $id is still stuck after 5 attempts. Re-run it by hand: gh run rerun $id --repo $Repo"
-                        $retry.Remove($id)
-                    }
-                    else { Write-Warning "Could not re-run $id (attempt $($retry[$id])); will retry." }
+        }
+        # Only once the heartbeat reads expired, so the re-run cannot pick local again.
+        if ($expired) {
+            foreach ($id in @($retry.Keys)) {
+                if ((Restart-OnHosted $id) -contains $true) {
+                    Write-Host "$(Get-Date -Format o) re-ran stuck run $id on hosted"
+                    $retry.Remove($id)
                 }
+                elseif (++$retry[$id] -ge 5) {
+                    Write-Warning "Run $id is still stuck after 5 attempts. Re-run it by hand: gh run rerun $id --repo $Repo"
+                    $retry.Remove($id)
+                }
+                else { Write-Warning "Could not re-run $id (attempt $($retry[$id])); will retry." }
             }
         }
     }
-    else { Write-Warning 'Runner lookup failed; variable left unchanged.' }
+    else { Write-Warning 'Runner lookup failed; heartbeat left to expire.' }
     if ($Once) { return }
     Start-Sleep -Seconds $PollSeconds
 }
