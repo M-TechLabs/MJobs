@@ -86,14 +86,35 @@ def _known_contact_field(field: Mapping) -> bool:
         ]
     if visible_labels:
         return all(label in _KNOWN_CONTACT_FIELDS for label in visible_labels)
-    for key in ("placeholder", "aria_label"):
-        prompts = field.get(key)
-        if isinstance(prompts, str):
-            prompts = [prompts]
-        if isinstance(prompts, list) and any(
-                isinstance(prompt, str) and not prompt.isascii() for prompt in prompts):
+    for key in ("name", "id", "placeholder"):
+        values = field.get(key)
+        if isinstance(values, str):
+            values = [values]
+        if isinstance(values, list) and any(
+                isinstance(value, str) and not value.isascii() for value in values):
             return False
-    for key in ("name", "id", "placeholder", "aria_label"):
+    aria_label = field.get("aria_label")
+    if isinstance(aria_label, str) and aria_label.strip():
+        if not aria_label.isascii():
+            return False
+        normalized_aria = re.sub(r"[^a-z0-9]+", " ", aria_label.casefold()).strip()
+        return normalized_aria in _KNOWN_CONTACT_FIELDS
+    if isinstance(aria_label, list):
+        aria_labels = [
+            item for item in aria_label if isinstance(item, str) and item.strip()
+        ]
+        if len(aria_labels) != len(aria_label) or any(
+                not item.isascii() for item in aria_labels):
+            return False
+        if aria_labels:
+            return all(
+                re.sub(r"[^a-z0-9]+", " ", item.casefold()).strip()
+                in _KNOWN_CONTACT_FIELDS
+                for item in aria_labels
+            )
+    elif aria_label is not None and not isinstance(aria_label, str):
+        return False
+    for key in ("name", "id", "placeholder"):
         values = field.get(key)
         if isinstance(values, str):
             values = [values]
