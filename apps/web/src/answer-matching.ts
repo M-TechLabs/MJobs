@@ -35,11 +35,10 @@ export const normalizeAnswerQuestion = (value:string) => value.toLowerCase().mat
 
 const semanticQuestionKey = (value:string) => {
   const normalized=normalizeAnswerQuestion(value);
-  // This is a deliberately exact, ordinary availability paraphrase. Do not
-  // generalize it to adjacent scheduling questions or infer an answer.
-  if(normalized==='are you available to work weekends'||normalized==='are you available on weekends'||normalized==='can you work weekends'||normalized==='can you work on weekends')
-    return 'can you work weekends';
   return normalizeAnswerQuestion(normalized
+    // Curate only ordinary weekend-availability paraphrases. Weekday, negated,
+    // and sensitive/legal questions stay outside this equivalence.
+    .replace(/\b(?:are you available (?:to work )?(?:on )?weekends|can you work (?:on )?weekends)\b/gi,'can you work weekends')
     // Keep relocation willingness distinct from travel and location terms.
     .replace(/\b(?:are you open to relocation|are you willing to relocate)\b/gi,'are you willing to relocate')
     .replace(/\b(coding|software development)\s+languages?\b/gi,'programming languages')
@@ -59,7 +58,9 @@ const semanticQuestionKey = (value:string) => {
     // Match only when the skill and every contextual word remain identical.
     .replace(/\bdo you have experience (?:with|using)\b/gi,'have you used')
     .replace(/\b(what|which)\b/gi,'which')
-    .replace(/\bworked with\b/gi,'used'));
+    .replace(/\bworked with\b/gi,'used')
+    // Whole-phrase shorthand only, matching the backend matcher.
+    .replace(/\btech stack\b/gi,'technology stack'));
 };
 
 const tokenEditDistance = (left:string[],right:string[]) => {

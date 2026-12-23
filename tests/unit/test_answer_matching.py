@@ -102,6 +102,8 @@ class AnswerMatchingTests(unittest.TestCase):
         for question in (
             "Are you available to work weekends?",
             "Are you available on weekends?",
+            "Are you available to work on weekends?",
+            "Are you available weekends?",
         ):
             with self.subTest(question=question):
                 self.assertEqual(self.matcher()(

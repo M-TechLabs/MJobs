@@ -120,6 +120,17 @@ describe('application answer question matching',()=>{
     }])).toMatchObject([{answer:{id:'itsm-tools'},match:{method:'CURATED_SEMANTIC',score:0.95}}]);
   });
 
+  it('labels tech stack shorthand as curated semantic and rejects a different stack topic',()=>{
+    expect(matchAnswerQuestion(
+      'What tech stack have you worked with?',
+      'Which technology stack have you used?',
+    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    expect(matchAnswerQuestion(
+      'What tech stack have you worked with?',
+      'Which software license stack have you used?',
+    )).toBeNull();
+  });
+
   it('labels the CRM acronym expansion as curated semantic and rejects a different expansion',()=>{
     const query='What CRM systems have you used?';
     const expanded='Which customer relationship management systems have you used?';
@@ -212,6 +223,14 @@ describe('application answer question matching',()=>{
     expect(matchAnswerQuestion(
       'Are you available on weekends?',
       'Can you work on weekends?',
+    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    expect(matchAnswerQuestion(
+      'Are you available to work on weekends?',
+      'Can you work weekends?',
+    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    expect(matchAnswerQuestion(
+      'Are you available weekends?',
+      'Can you work weekends?',
     )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
     expect(matchAnswerQuestion(
       'Are you available to work weekends?',
