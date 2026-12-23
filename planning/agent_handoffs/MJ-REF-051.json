@@ -2,28 +2,37 @@
   "schema_version": 1,
   "task_id": "MJ-REF-051",
   "objective": "Issue 462: evidence-bound resume compatibility profiles and scoring",
-  "owner": "claude-sonnet-5-6",
-  "branch": "MulattoTech/finish-462-luna",
-  "head_sha": "cf1a0866569b98f278f7dd775305e808ebb28f0e",
+  "owner": "deepseek-flash",
+  "branch": "MulattoTech/dsh-462",
+  "head_sha": "5ac543266493ec2d723172c24fedfb3e758ee5ca",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "Independent audit of cf1a08665, then push and draft PR (Refs #462) when the coordinator permits",
+  "next_action": "Independent review of 5ac543266 on MulattoTech/dsh-462; publish draft PR (Refs #462) when the coordinator permits; keep #462 OPEN/PARTIAL pending verified provider evidence and the MJ-REQ-112 applicability resolver",
   "created_at": "2026-12-22T21:07:34.531660+00:00",
   "requirements": [],
   "tests": [
     {
-      "command": "pytest ATS and resume extraction: 60 passed",
+      "command": "pytest tests/unit/test_ats_resume_compatibility_462.py tests/integration/test_ats_resume_compatibility_462_api.py tests/integration/test_ats_compatibility_app_mount.py: 30 passed, 8 subtests passed",
       "result": "PASS"
     },
     {
-      "command": "vitest ATS and documents screen: 12 passed; web typecheck, lint, build",
+      "command": "pytest tests/unit/test_resume_extraction.py tests/unit/test_resume_ocr.py tests/unit/test_resume_extraction_control_failures.py: 85 passed, 7 subtests passed",
       "result": "PASS"
     },
     {
-      "command": "PG/Redis, browser, Compose, hosted CI",
+      "command": "vitest apps/web/src/ats-resume-compatibility.test.tsx and documents-screen.test.tsx: 14 passed; web lint, typecheck and build",
+      "result": "PASS"
+    },
+    {
+      "command": "catalogue, progress validate, progress_dashboard --check, commit_provenance and git diff --check",
+      "result": "PASS"
+    },
+    {
+      "command": "PostgreSQL/Redis, browser, Compose, hosted CI",
       "result": "NOT_RUN"
     }
   ],
   "blockers": [
-    "Provider-specific rules need verified vendor evidence and an employer/tenant applicability resolver (MJ-REQ-112 PARTIAL)"
+    "Provider-specific rules need verified vendor evidence and an employer/tenant applicability resolver (MJ-REQ-112 PARTIAL)",
+    "Browser proof, full unit suite, PostgreSQL/Redis and Compose checks remain NOT_RUN"
   ]
 }
