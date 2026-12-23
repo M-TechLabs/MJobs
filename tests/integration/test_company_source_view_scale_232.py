@@ -6,6 +6,7 @@ returned rows, never elapsed time.
 import copy
 from pathlib import Path
 import random
+import sqlite3
 import tempfile
 import unittest
 
@@ -214,6 +215,27 @@ class CompanySourceViewScaleTests(unittest.TestCase):
                              [_event_id(row["id"], index) for index in newest])
             self.assertEqual({item["details"]["company_source_id"] for item in row["provenance"]["events"]},
                              {row["id"]})
+
+    def test_history_query_does_not_parse_payloads_of_uncounted_actions(self):
+        statement, parameters, _rows = next(item for item in self.large if _is_history(item[0]))
+        parsed = []
+        parser = sqlite3.connect(":memory:")
+        reader = sqlite3.connect(self.store.engine.url.database)
+
+        def counting_json_extract(document, path):
+            parsed.append("company_source_id" in document)
+            return parser.execute("SELECT json_extract(?, ?)", (document, path)).fetchone()[0]
+
+        try:
+            reader.create_function("json_extract", 2, counting_json_extract)
+            returned = len(reader.execute(statement, tuple(parameters)).fetchall())
+        finally:
+            reader.close()
+            parser.close()
+        self.assertEqual(returned, PAGE_SIZE * HISTORY_CAP)
+        self.assertTrue(parsed)
+        # Enrollment payloads carry no source key and their action is not history.
+        self.assertEqual(parsed.count(False), 0)
 
     def test_latest_current_endpoint_availability_decides_review(self):
         statuses = {row["id"]: row["status"] for row in self.body["company_sources"]}

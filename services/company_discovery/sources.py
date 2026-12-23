@@ -929,9 +929,11 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
         source_key = m.audit.c.payload["company_source_id"].as_string()
         ranked = select(m.audit, source_key.label("source_id"), func.row_number().over(
             partition_by=source_key, order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc())).label("rank"))
-        ranked = ranked.where(source_key.in_(ids), m.audit.c.action.in_([
+        # Action comes first: SQLite then skips JSON parsing for every other audit row.
+        ranked = ranked.where(m.audit.c.action.in_([
             "COMPANY_SOURCE_DISCOVERED", "COMPANY_FEED_IMPORT_COMPLETE", "COMPANY_SOURCE_REFRESHED",
-            "COMPANY_SOURCE_REFRESH_FAILED", "COMPANY_SOURCE_MIGRATION_REVIEW", "COMPANY_SOURCE_MONITORING_REVIEWED"])).subquery()
+            "COMPANY_SOURCE_REFRESH_FAILED", "COMPANY_SOURCE_MIGRATION_REVIEW", "COMPANY_SOURCE_MONITORING_REVIEWED"]),
+            source_key.in_(ids)).subquery()
         events = {}
         projected_event_rows = []
         origin_contexts = []

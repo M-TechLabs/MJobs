@@ -34,6 +34,24 @@ replaying it under `SELECT COUNT(*)`.
 The script that produced the three-version comparison was a throwaway probe and is not committed.
 The committed test asserts the "this change" column's row limits and the 42-versus-3,000 equality.
 
+## Follow-up: history query filters action before parsing JSON
+
+The history query tested the JSON source key before `action`, so SQLite parsed the payload of
+audit rows that can never be history. The `action` filter now comes first. Returned rows,
+paging (top 20 per source, `LIMIT` page size x 20) and profile scoping are unchanged.
+
+In this fixture, the history query parsed 30,002 payloads without a `company_source_id` before
+the change and 0 after. `test_history_query_does_not_parse_payloads_of_uncounted_actions` counts
+this; it failed on 9b894082 and passes now.
+
+- This does not remove either `SCAN audit_events`. A page still makes two full scans (history and
+  profile-company). Removing them needs an index, so a migration, whose order is not assigned.
+- The saving depends on the share of non-history audit rows. No timing was measured.
+- The effect relies on SQLite evaluating these terms in written order. PostgreSQL: NOT_RUN and no
+  improvement is claimed there.
+- 38 unit and integration files that use the source view or list: 509 passed, 25 skipped,
+  470 subtests passed (SQLite).
+
 ## Still open for MJ-REQ-231
 
 - **Database work still grows with history.** SQLite `EXPLAIN QUERY PLAN` shows a full
