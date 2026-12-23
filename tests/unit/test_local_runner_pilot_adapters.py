@@ -102,6 +102,24 @@ def test_docker_inspect_is_exact_id_and_parses_recorded_fixture():
         docker.inspect_container("short")
 
 
+def test_sealed_adapter_paths_and_environment_are_explicit(tmp_path):
+    ident = "b" * 64
+    calls = []
+    env = {"PATH": r"C:\Windows\System32;C:\Program Files\Docker\bin",
+           "SYSTEMROOT": r"C:\Windows", "DOCKER_CONFIG": r"C:\ProgramData\MJobs\B1Pilot\sealed\docker-config"}
+
+    def popen(argv, **kwargs):
+        calls.append((argv, kwargs))
+        return FakeProcess(json.dumps([{"Id": ident, "State": {"Running": False,
+                                    "ExitCode": 0, "OOMKilled": False}}]).encode())
+
+    docker = adapters.Docker(popen=popen, executable=r"C:\Program Files\Docker\Docker\resources\bin\docker.exe",
+                             env=env)
+    docker.container_state(ident)
+    assert calls[0][0][0] == r"C:\Program Files\Docker\Docker\resources\bin\docker.exe"
+    assert calls[0][1]["env"] == env
+
+
 def test_docker_create_reconciliation_filters_exact_name_and_labels():
     ident = hashlib.sha256(b"reconciled-container").hexdigest()
     labels = {"io.mjobs.b1-db-pilot": "a" * 32, "io.mjobs.b1-role": "listener"}

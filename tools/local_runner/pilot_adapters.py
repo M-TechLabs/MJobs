@@ -363,13 +363,15 @@ def _invoke(popen, argv, *, input_data=b"", env=None, timeout=60, limit=MAX_RAW)
 
 
 class _DockerCli:
-    def __init__(self, popen=None):
+    def __init__(self, popen=None, *, executable="docker", env=None):
         self._popen = popen
+        self._executable = executable
+        self._env = env
 
     def call(self, operation: str, args: list[str], *, timeout=60, data=b"", check=True):
         try:
-            result = _invoke(self._popen, ["docker", *args], input_data=data,
-                             timeout=timeout, limit=MAX_RAW)
+            result = _invoke(self._popen, [self._executable, *args], input_data=data,
+                             env=self._env, timeout=timeout, limit=MAX_RAW)
         except (OSError, subprocess.SubprocessError):
             raise ReceiptRefused(f"Docker {operation} unavailable") from None
         if check and result.returncode:
@@ -492,8 +494,12 @@ class Docker(_DockerCli):
     def _start(self, ident, payload):
         _refuse(not _ID.fullmatch(ident), "exact container ID required")
         try:
-            p = self._popen(["docker", "start", "--attach", "--interactive", ident],
-                            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            kwargs = {"stdin": subprocess.PIPE, "stdout": subprocess.DEVNULL,
+                      "stderr": subprocess.DEVNULL, "env": self._env}
+            if os.name == "nt":
+                kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            p = (self._popen or subprocess.Popen)(
+                [self._executable, "start", "--attach", "--interactive", ident], **kwargs)
             p.stdin.write(payload)
             p.stdin.close()
         except (OSError, ValueError, AttributeError):
@@ -565,8 +571,10 @@ class Docker(_DockerCli):
 
 class RootWriter:
     """Create/read bounded regular files as root inside an exact listener."""
-    def __init__(self, popen=None):
+    def __init__(self, popen=None, *, executable="docker", env=None):
         self._popen = popen
+        self._executable = executable
+        self._env = env
 
     def _read(self, file):
         _refuse(not _ID.fullmatch(file.container_id), "exact listener ID required")
@@ -576,10 +584,10 @@ class RootWriter:
                   "s=os.fstat(fd); assert stat.S_ISREG(s.st_mode) and (s.st_uid,s.st_gid,stat.S_IMODE(s.st_mode))==(0,0,0o444); "
                   "data=os.read(fd,4097); os.close(fd); assert len(data)<=4096; "
                   "sys.stdout.write(base64.b64encode(data).decode('ascii'))")
-        argv = ["docker", "exec", "--user", "0", "-i", file.container_id,
+        argv = [self._executable, "exec", "--user", "0", "-i", file.container_id,
                 "python", "-I", "-c", script, file.path]
         try:
-            result = _invoke(self._popen, argv, timeout=30,
+            result = _invoke(self._popen, argv, env=self._env, timeout=30,
                              limit=pilot.MAX_RECORD_BYTES * 2)
         except (OSError, subprocess.SubprocessError):
             raise ReceiptRefused("root file operation unavailable") from None
@@ -618,10 +626,10 @@ finally:
  try: os.unlink(tmp)
  except FileNotFoundError: pass
 """
-        argv = ["docker", "exec", "--user", "0", "-i", file.container_id,
+        argv = [self._executable, "exec", "--user", "0", "-i", file.container_id,
                 "python", "-I", "-c", script, file.path]
         try:
-            result = _invoke(self._popen, argv, input_data=file.content,
+            result = _invoke(self._popen, argv, input_data=file.content, env=self._env,
                              timeout=30, limit=pilot.MAX_RECORD_BYTES * 2)
         except (OSError, subprocess.SubprocessError):
             raise ReceiptRefused("root file create unavailable") from None
@@ -639,9 +647,11 @@ finally:
 
 class GitHub:
     """Bounded gh API caller. Mutating methods exist only for explicit supervisor calls."""
-    def __init__(self, auth_config: Path, popen=None):
+    def __init__(self, auth_config: Path, popen=None, *, executable="gh", env=None):
         self.auth_config = self._auth_dir(auth_config)
         self._popen = popen
+        self._executable = executable
+        self._base_env = env
 
     @staticmethod
     def _auth_dir(path):
@@ -660,13 +670,16 @@ class GitHub:
                 "pinned GitHub auth path changed")
         # gh reads credentials only from this explicitly supplied config directory.
         env = {"GH_CONFIG_DIR": str(self.auth_config), "GH_PROMPT_DISABLED": "1"}
-        for key in ("PATH", "SYSTEMROOT", "WINDIR"):
-            if key in os.environ:
-                env[key] = os.environ[key]
+        if self._base_env is not None:
+            env.update(self._base_env)
+        else:
+            for key in ("PATH", "SYSTEMROOT", "WINDIR"):
+                if key in os.environ:
+                    env[key] = os.environ[key]
         return env
 
     def _call(self, operation, path, *, method="GET", body=None, raw=False, limit=MAX_JSON):
-        argv = ["gh", "api", "--hostname", "github.com", "--method", method, path]
+        argv = [self._executable, "api", "--hostname", "github.com", "--method", method, path]
         payload = b""
         if body is not None:
             argv += ["--input", "-"]
@@ -821,7 +834,7 @@ class GitHub:
 
     def runner_status(self, runner_id):
         _refuse(type(runner_id) is not int or runner_id <= 0, "runner ID refused")
-        argv = ["gh", "api", "--hostname", "github.com", "--include", "--method", "GET",
+        argv = [self._executable, "api", "--hostname", "github.com", "--include", "--method", "GET",
                 f"{API}/actions/runners/{runner_id}"]
         try:
             result = _invoke(self._popen, argv, env=self._environment(),

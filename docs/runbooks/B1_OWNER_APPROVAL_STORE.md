@@ -1,6 +1,7 @@
 # B1 owner approval store
 
-The loader accepts one `approval.json` under `C:\ProgramData\MJobs\B1Pilot`.
+The loader accepts one `approval.json` under
+`C:\Program Files\M-TechLabs\MJobs\B1Pilot\sealed`.
 Its object is `{"approval_receipt":{...},"approval":{"kind":"b1-pilot-window-approval","receipt_sha256":"<sha256 of canonical approval_receipt>"}}`.
 It checks Windows token elevation, the fixed directory chain, owner and write
 ACEs on each directory and file, rejects reparse points, then atomically renames
@@ -11,8 +12,8 @@ From an elevated Administrator PowerShell, the owner can provision the store
 with these commands (they were not run while preparing this change):
 
 ```powershell
-$base = 'C:\ProgramData\MJobs'
-$root = Join-Path $base 'B1Pilot'
+$base = 'C:\Program Files\M-TechLabs\MJobs\B1Pilot'
+$root = Join-Path $base 'sealed'
 $consumed = Join-Path $root 'consumed'
 New-Item -ItemType Directory -Force -Path $consumed | Out-Null
 foreach ($path in @($base, $root, $consumed)) {
@@ -28,11 +29,12 @@ foreach ($path in @($base, $root, $consumed)) {
 }
 ```
 
-Write the reviewed JSON approval to `C:\ProgramData\MJobs\B1Pilot\approval.json`
-and set its owner to Administrators with only SYSTEM and Administrators granted
-write access. Do not run the pilot from this agent-writable checkout. The
-entrypoint currently has no command-line document loader, so there is no
-supported PowerShell launch command for a complete pilot yet.
+Write the reviewed JSON approval to
+`C:\Program Files\M-TechLabs\MJobs\B1Pilot\sealed\approval.json` and set its
+owner to Administrators with only SYSTEM and Administrators granted write
+access. Do not run the pilot from this agent-writable checkout. See
+[B1 sealed owner installation](B1_SEALED_INSTALL.md) for the installer
+verification and single launch command.
 
 An in-process elevation check cannot prevent elevated Python code from calling
 Docker or `gh` directly. It also cannot make writable repository code, Python

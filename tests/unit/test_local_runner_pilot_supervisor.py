@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import inspect
 import json
 import zipfile
 from pathlib import Path
@@ -428,7 +429,7 @@ class Harness:
         return self.run_entry(self.window_loader, factory=factory)
 
     def run_entry(self, loader, *, factory=None):
-        return entrypoint.run_approved_window(
+        return entrypoint._run_approved_window(
             documents=self.documents, run_id=10, approval_loader=loader,
             consumed_directory=self.consumed,
             auth_config=Path("unused"), journal_path=Path("unused-journal"),
@@ -553,6 +554,17 @@ def test_windows_approval_loader_refuses_on_non_windows_without_touching_store()
         with pytest.raises(Refused, match="Windows owner approval store"):
             loader.consume(current_head=fixtures.MAIN, run_id=10,
                            documents_sha256="0" * 64, now=START)
+
+
+def test_production_entrypoint_has_no_loader_elevation_or_factory_parameters():
+    assert tuple(inspect.signature(entrypoint.run_approved_window).parameters) == (
+        "documents", "run_id")
+
+
+def test_production_entrypoint_refuses_before_tool_or_adapter_loading_when_not_elevated(harness, monkeypatch):
+    monkeypatch.setattr(supervisor, "process_is_elevated", lambda: False)
+    with pytest.raises(Refused, match="elevated administrator"):
+        entrypoint.run_approved_window(harness.documents, 10)
 
 
 def test_self_hashed_forged_approval_cannot_configure_trust_loader(harness):
