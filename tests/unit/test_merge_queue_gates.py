@@ -319,6 +319,13 @@ def test_integration_shards_stay_hosted_when_local_is_configured(event):
         assert _runner_labels(jobs[job_id]['runs-on'], event=event, variable='mtl-local') == LOCAL_LABELS
 
 
+@pytest.mark.parametrize('workflow, job_id', [
+    ('connected-acceptance.yml', 'full-stack'), ('codespaces.yml', 'devcontainer-smoke')])
+def test_nested_docker_web_test_jobs_stay_hosted(workflow, job_id):
+    job = dict(_workflows())[workflow]['jobs'][job_id]
+    assert _runner_labels(job['runs-on'], event='merge_group', variable='mtl-local') == {'ubuntu-24.04'}
+
+
 def test_required_fast_gate_stays_hosted():
     job = dict(_workflows())['ci.yml']['jobs']['required']
     assert job['name'] == 'CI / required'
