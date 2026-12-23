@@ -119,7 +119,8 @@ Keys: `schema_version`, `kind` (`b1-pilot-job-receipt`), `status`, `reason`,
 `workflow_head_sha`, `workflow_blob_sha`, `requested_sha`, `source_tree`,
 `release_sha256`, `binding_sha256`, `test_exit`, `runtime_report_sha256`,
 `outcomes_sha256`. Unknown values are null; refusals carry no identity. No logs,
-errors, commands, paths, environment or secrets. No status is a PASS: the host must
+errors, commands, paths, environment or secrets. A failed finish or a missing,
+unwritable or mismatched runtime report is `FAIL_SETUP` and nonzero. No status is a PASS: the host must
 verify the artifact digest from authenticated records, compare the bytes with its
 own copy from the exact container and match every identity. Missing or invalid
 evidence quarantines. The workflow has no upload step yet.

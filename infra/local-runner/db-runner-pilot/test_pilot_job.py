@@ -215,7 +215,8 @@ def job(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, 'verify_owned', lambda *a, **k: None)
     for name, value in job_env(record).items():
         monkeypatch.setenv(name, value)
-    state = SimpleNamespace(record=record, admitted=admitted, runs=0, code=0, error=None)
+    state = SimpleNamespace(record=record, admitted=admitted, runs=0, code=0, error=None,
+                            finish_error=None, written=None)
 
     class Fake(runtime.Qualification):
         def __init__(self, request, **kwargs):
@@ -223,6 +224,7 @@ def job(tmp_path, monkeypatch):
 
         def execute(self):
             state.runs += 1
+            self.owns_data = True
             assert self.expected_tree == 'e' * 40 and 0 < self.limit <= 1500
             if state.error:
                 raise state.error
@@ -232,7 +234,12 @@ def job(tmp_path, monkeypatch):
                                outcomes={'outputs/ci/x.xml': '2' * 64})
 
         def finish(self):
-            (self.evidence / 'runtime.json').write_text('{"error":"private"}')
+            report = json.dumps(dict(self.report, error='private'))
+            if state.finish_error:
+                raise state.finish_error
+            if state.written is not False:
+                (self.evidence / 'runtime.json').write_text(
+                    report if state.written is None else state.written)
 
     monkeypatch.setattr(runtime, 'Qualification', Fake)
     state.receipt = lambda: json.loads(pilot_job.RECEIPT.read_text())
@@ -289,6 +296,37 @@ def test_refused_job_executes_nothing(job, monkeypatch, case, reason):
     value = job.receipt()
     assert set(value) == KEYS and value['status'] == 'REFUSED' and value['reason'] == reason
     assert all(value[key] is None for key in pilot_job.RECEIPT_IDENTITY)
+
+
+@pytest.mark.parametrize('case', ['finish-oserror', 'finish-other', 'missing', 'empty',
+                                  'truncated', 'other-status', 'other-request',
+                                  'unwritable'])
+@pytest.mark.parametrize('code', [0, 1])
+def test_incomplete_runtime_report_is_fail_setup(job, tmp_path, case, code):
+    job.code = code
+    if case == 'finish-oserror':
+        job.finish_error = OSError('private disk detail')
+    elif case == 'finish-other':
+        job.finish_error = TypeError('private serialization detail')
+    elif case == 'unwritable':
+        # A directory in the report's place; execute() here skips the freshness check.
+        (tmp_path / 'evidence/runtime.json').mkdir()
+    else:
+        job.written = {'missing': False, 'empty': '', 'truncated': '{"status":',
+                       'other-status': '{"status":"FAIL_SETUP","request":{}}',
+                       'other-request': '{"status":"%s","request":{}}' % (
+                           'FAIL_TESTS' if code else 'EXECUTED_PENDING_COMPARISON')}[case]
+    assert runtime.main(command()) == 1
+    value = job.receipt()
+    assert value['status'] == 'FAIL_SETUP' and value['reason'] == 'setup'
+    assert value['runtime_report_sha256'] is None
+    assert b'private' not in pilot_job.RECEIPT.read_bytes()
+
+
+def test_stale_report_is_never_attributed_to_a_run_without_data(job, tmp_path):
+    (tmp_path / 'evidence/runtime.json').write_text('{"status":"FAIL_SETUP"}')
+    qualification = runtime.Qualification(pilot_job.request_for(job.record))
+    assert runtime.finished_report(qualification) is None
 
 
 def test_unwritable_receipt_fails_an_otherwise_successful_job(job):

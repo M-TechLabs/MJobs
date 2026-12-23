@@ -328,6 +328,22 @@ def listen(stream):
     return 0 if code == 0 else 1
 
 
+def finished_report(qualification):
+    """Finish, then return this run's complete runtime report bytes, or None."""
+    try:
+        qualification.finish()
+        if not qualification.owns_data:  # Anything on disk belongs to another run.
+            return None
+        raw = (qualification.evidence / 'runtime.json').read_bytes()
+        value = json.loads(raw)
+        if (value['status'] != qualification.report['status']
+                or value['request'] != qualification.request.__dict__):
+            return None
+        return raw
+    except Exception:  # noqa: BLE001 - a failed finish must still produce a receipt
+        return None
+
+
 def run_job(identity):
     """Execute once, only when the root-owned admission matches this exact job."""
     record, reason = None, 'admission'
@@ -356,11 +372,9 @@ def run_job(identity):
             reason = 'deadline'
     finally:
         if qualification:
-            try:
-                qualification.finish()
-                raw = (qualification.evidence / 'runtime.json').read_bytes()
-            except OSError:
-                pass
+            raw = finished_report(qualification)
+        if raw is None:  # Without a complete report there is no result to claim.
+            status, reason = 'FAIL_SETUP', 'deadline' if reason == 'deadline' else 'setup'
         digest_value = pilot_job.write_receipt(pilot_job.receipt(
             status, reason, record, qualification.report if qualification else None, raw))
     if digest_value is None:
