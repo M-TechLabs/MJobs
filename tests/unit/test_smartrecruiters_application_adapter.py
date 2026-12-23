@@ -474,6 +474,9 @@ class SmartRecruitersApplicationAdapterTests(unittest.TestCase):
             _control("account_password", "password", aria_label="Password"),
         ]}))
         self.assertTrue(self.adapter.requires_human_review({"status": "PASS", "fields": [
+            _control("email", aria_label="Why do you want to work here?"),
+        ]}))
+        self.assertTrue(self.adapter.requires_human_review({"status": "PASS", "fields": [
             {"sensitivity": "STANDARD", "ambiguous": False},
         ]}))
         self.assertTrue(self.adapter.requires_human_review({"status": "PASS", "fields": [
@@ -487,10 +490,49 @@ class SmartRecruitersApplicationAdapterTests(unittest.TestCase):
             _control("phone", "tel", aria_label="Phone number"),
             _control("country", tag="select", aria_label="Country"),
         ]}))
+        self.assertFalse(self.adapter.requires_human_review({"status": "PASS", "fields": [
+            _control("internal_field_1", aria_label="Email address"),
+        ]}))
         self.assertTrue(self.adapter.requires_human_review({"status": "PASS", "fields": [
             _control("email", "email", aria_label="Email address"),
             _control("custom_q", aria_label="Why do you want to work here?"),
         ]}))
+
+    def test_nonempty_aria_label_is_authoritative_for_unknown_prompt_review(self):
+        class SyntheticPage:
+            url = _ROUTE
+
+            def locator(self, selector):
+                if selector == "form":
+                    class FormLocator:
+                        @property
+                        def first(inner_self):
+                            return inner_self
+
+                        def count(inner_self):
+                            return 1
+
+                        def evaluate(inner_self, script, *args, **kwargs):
+                            control = _control(
+                                "email",
+                                aria_label="Why do you want to work here?",
+                            )
+                            control.pop("sensitivity")
+                            control.pop("ambiguous")
+                            return [control]
+
+                    return FormLocator()
+                return _ZeroCountLocator()
+
+        analysis = self.adapter.analyze_page(SyntheticPage())
+        self.assertEqual(analysis["status"], "PASS")
+        self.assertIsNone(analysis["reason"])
+        self.assertEqual(analysis["fields"][0]["name"], "email")
+        self.assertEqual(analysis["fields"][0]["aria_label"],
+                         "Why do you want to work here?")
+        self.assertEqual(analysis["fields"][0]["sensitivity"], "STANDARD")
+        self.assertIs(analysis["fields"][0]["ambiguous"], False)
+        self.assertTrue(self.adapter.requires_human_review(analysis))
 
     def test_untrusted_form_origins_stop_before_challenge_or_form_inspection(self):
         class UntrustedPage:
