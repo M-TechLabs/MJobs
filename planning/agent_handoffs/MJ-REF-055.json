@@ -1,33 +1,38 @@
 {
   "schema_version": 1,
   "task_id": "MJ-REF-055",
-  "objective": "Refs #466: record resume version and outcomes from application details",
+  "objective": "Refs #466: record resume version and outcomes (web control on REAL applications only)",
   "owner": "orca_session_id:8b8175d5-f6f5-4d67-b86c-966593332a80",
   "branch": "MulattoTech/finish-466-resume-outcome-analytics",
-  "head_sha": "077dc63ef4b2e626f5db91d42e205c40ef091c05",
+  "head_sha": "7fdae0095c56bb8cbba65db81bc2caf281534718",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "Independent exact-head audit, then draft PR (Refs #466) when the coordinator admits a push",
-  "created_at": "2026-12-23T01:34:16.071361+00:00",
+  "next_action": "Decide REAL-only scope, run the later gates in docs/evidence/2026-12-22-mj-ref-055-rate-eligibility.md, independent exact-head audit, then draft PR (Refs #466) when a push is admitted",
+  "created_at": "2026-12-23T01:47:17.775485+00:00",
   "requirements": [],
   "tests": [
     {
-      "command": "SQLite resume outcome integration 16 passed",
+      "command": "At 077dc63ef: SQLite resume outcome integration 16 passed; vitest resume-outcome 11 passed; tsc, eslint, lint.mjs",
       "result": "PASS"
     },
     {
-      "command": "vitest resume-outcome 11 passed; tsc, eslint, lint.mjs",
+      "command": "Docs correction: repository policy, progress validate, diff check, provenance",
       "result": "PASS"
     },
     {
-      "command": "catalogue, progress, dashboard, repository policy, diff check, provenance",
-      "result": "PASS"
+      "command": "PostgreSQL retry suite",
+      "result": "NOT_RUN"
     },
     {
-      "command": "PostgreSQL retry suite, Chromium browser, full build, full suite, ruff (not installed), secret scan (gitleaks not installed), hosted CI, audit",
+      "command": "Chromium connected test (does not use the recording control)",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "Hosted CI, independent audit of final head, web build at 077dc63ef, ruff, secret scan, full suite",
       "result": "NOT_RUN"
     }
   ],
   "blockers": [
-    "#466 PARTIAL: offer/rejection/withdrawal merged in analytics; variant rows share labels; outcome history missing from profile export/restore; no report correction; windows use report time; MJ-REQ-121 PARTIAL"
+    "Scope mismatch: issue #466 and API do not limit to REAL; web control excludes MOCK and EXTERNAL_REPORTED applications; production unchanged, decision open",
+    "#466 PARTIAL: outcome categories merged; variant rows share labels; no export/restore of outcome history; no report correction; windows use report time; MJ-REQ-121 PARTIAL"
   ]
 }
