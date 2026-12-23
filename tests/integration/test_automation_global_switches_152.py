@@ -140,6 +140,12 @@ class AutomationGlobalSwitchesApiTests(unittest.TestCase):
             ("application_prep_enabled", "POST", "/applications", {
                 "profile_id": self.profile_id, "job_id": "b" * 64,
             }),
+            ("document_generation_enabled", "POST",
+             f"/profiles/{self.profile_id}/applications/answer-export-case/answers/export", {
+                 "profile_id": self.profile_id,
+                 "items": [{"question": "Why this role?", "text": "Relevant work.",
+                            "reviewed": True}],
+             }),
         ]
         for switch_name, method, path, body in cases:
             with self.subTest(switch=switch_name):
