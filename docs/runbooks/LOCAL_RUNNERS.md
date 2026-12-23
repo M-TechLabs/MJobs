@@ -6,9 +6,10 @@ Fork workflows from outside contributors need approval before they run.
 
 ## Routing
 
-Routed jobs use `runs-on: ${{ fromJSON(vars.MJOBS_LINUX_RUNS_ON || '"ubuntu-24.04"') }}`.
-An unset variable means GitHub-hosted. `ops/local-runners/watchdog.ps1` sets the variable to the
-local labels while at least one `mtl-local` runner is online, and back to hosted otherwise.
+Routed jobs use `runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}`.
+Only the value `mtl-local` selects the local runners; unset or any other value means GitHub-hosted.
+`ops/local-runners/watchdog.ps1` sets `mtl-local` while at least one `mtl-local` runner is online,
+and `hosted` otherwise.
 
 Stays hosted: `CI / required` (it waits for sibling checks and would hold a local runner while they
 queue), Windows jobs (`fleet-control.yml`), release, Pages, deployment candidate, DeepSeek review,

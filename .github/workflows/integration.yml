@@ -26,7 +26,7 @@ jobs:
   changes:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))
     name: Scope / heavy jobs needed
-    runs-on: ${{ fromJSON(vars.MJOBS_LINUX_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.scope.outputs.heavy }}
@@ -43,7 +43,7 @@ jobs:
     name: Integration / shard ${{ matrix.shard }}
     needs: changes
     if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')
-    runs-on: ${{ fromJSON(vars.MJOBS_LINUX_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -146,7 +146,7 @@ jobs:
     name: Integration / PostgreSQL and Redis
     needs: [changes, shard]
     if: always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))
-    runs-on: ${{ fromJSON(vars.MJOBS_LINUX_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     env:
       RESULT: ${{ needs.shard.result }}

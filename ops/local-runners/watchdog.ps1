@@ -7,8 +7,8 @@ param([switch]$Once, [switch]$Install, [int]$PollSeconds = 60)
 
 $Repo = 'M-TechLabs/MJobs'
 $Variable = 'MJOBS_LINUX_RUNS_ON'
-$Local = '["self-hosted","linux","x64","mtl-local"]'
-$Hosted = '"ubuntu-24.04"'
+$Local = 'mtl-local'   # the only value the workflows treat as local
+$Hosted = 'hosted'
 
 if ($Install) {
     $action = New-ScheduledTaskAction -Execute (Get-Command pwsh).Source -Argument "-NoProfile -WindowStyle Hidden -File `"$PSCommandPath`""
@@ -21,10 +21,12 @@ if ($Install) {
 
 $misses = 0
 while ($true) {
-    $online = gh api 'orgs/M-TechLabs/actions/runners?per_page=100' --jq '[.runners[] | select(.status == "online" and any(.labels[]; .name == "mtl-local"))] | length'
+    # One output line per online mtl-local runner, across every page.
+    $names = @(gh api --paginate 'orgs/M-TechLabs/actions/runners?per_page=100' --jq '.runners[] | select(.status == "online" and any(.labels[]; .name == "mtl-local")) | .name')
     if ($LASTEXITCODE -eq 0) {
+        $online = $names.Count
         # Ephemeral runners re-register between jobs: fall back only after two empty checks.
-        $misses = if ([int]$online -gt 0) { 0 } else { $misses + 1 }
+        $misses = if ($online -gt 0) { 0 } else { $misses + 1 }
         $wanted = if ($misses -eq 0) { $Local } elseif ($misses -ge 2 -or $Once) { $Hosted } else { $null }
         if ($wanted) {
             $current = gh variable get $Variable --repo $Repo 2>$null
