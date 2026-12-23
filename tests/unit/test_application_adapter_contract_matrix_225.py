@@ -19,6 +19,7 @@ remains OFF.
 from __future__ import annotations
 
 import json
+import re
 from subprocess import Popen
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -348,6 +349,190 @@ def test_static_matrix_covers_detection_and_route_normalization_boundaries():
             for key in ("submission", "document_upload", "live_form_interaction",
                         "autofill", "confirmation"):
                 assert declared.get(key, False) is False, (provider, key)
+
+
+REMAINING_PROVIDER_JOURNEYS = frozenset({
+    "bamboohr", "breezy", "generic_html", "icims", "recruitee",
+    "smartrecruiters", "teamtailor", "workable", "workday",
+})
+
+
+@pytest.mark.parametrize("provider", sorted(REMAINING_PROVIDER_JOURNEYS))
+def test_remaining_provider_fixture_journey_stays_review_only(provider):
+    """Walk a sanitized provider-shaped route and form through review gates."""
+    assert REMAINING_PROVIDER_JOURNEYS < set(providers())
+    route = normalize_route(
+        provider,
+        {"provider": provider, "url": CANONICAL_ROUTES[provider]},
+    )
+    assert route is not None
+    assert route["provider"] == provider
+    assert route["url"].startswith("https://")
+
+    first, second, browser = _offline_sentinels()
+    with first, second, browser:
+        report = analyze_application_form(
+            provider,
+            '<form><label for="custom_q">Unrecognized synthetic question</label>'
+            '<textarea id="custom_q" name="custom_q" required>'
+            'SYNTHETIC_ANSWER_225</textarea></form>',
+            route_url=route["url"],
+        )
+        repeat = analyze_application_form(
+            provider,
+            '<form><label for="custom_q">Unrecognized synthetic question</label>'
+            '<textarea id="custom_q" name="custom_q" required>'
+            'SYNTHETIC_ANSWER_225</textarea></form>',
+            route_url=route["url"],
+        )
+    assert report == repeat, provider
+    assert report["status"] in {"REVIEW_REQUIRED", "UNKNOWN"}, (provider, report)
+    assert "SYNTHETIC_ANSWER_225" not in json.dumps(report, sort_keys=True)
+    assert all("value" not in field for field in report["fields"])
+
+    adapter = get_provider(provider)
+    assert adapter is not None
+    review = getattr(adapter, "requires_human_review", None)
+    assert callable(review) and review(report), (provider, report)
+    declared = capabilities(provider)
+    assert declared is not None
+    assert declared.get("mock_fixture_upload", False) is False, provider
+    assert declared.get("document_upload", False) is False, provider
+    assert declared.get("live_form_interaction", False) is False, provider
+    assert declared.get("submission", False) is False, provider
+
+    # The journey records explicit closed outcomes for action stages. A
+    # provider-specific upload stub may reject before inspecting any fixture
+    # input; providers without that surface must not grow one accidentally.
+    for operation in ("fill", "click", "set_input_files", "submit", "confirm"):
+        assert not callable(getattr(adapter, operation, None)), (provider, operation)
+    upload = getattr(adapter, "upload_mock_fixture_documents", None)
+    poison = _ForbiddenFixtureInput()
+    if provider in UPLOAD_REJECTIONS:
+        assert callable(upload), provider
+        checked = []
+        with pytest.raises(ValueError, match="^" + re.escape(UPLOAD_REJECTIONS[provider]) + "$"):
+            upload(poison, poison, poison,
+                   check=lambda: (checked.append("check") or True))
+        assert checked == ["check"], provider
+    else:
+        assert upload is None, provider
+
+    validate = getattr(adapter, "validate_page", None)
+    if provider == "recruitee":
+        assert callable(validate), provider
+        validation_page = _SyntheticFormPage(
+            _contact_controls(), [{"validates": True, "valid": True}],
+        )
+        validation_analysis = adapter.analyze_page(validation_page)
+        assert validate(validation_page, validation_analysis) == {
+            "status": "PASS", "reason": None,
+        }
+    elif provider == "workday":
+        assert callable(validate), provider
+        assert validate(poison) == {
+            "status": "UNKNOWN", "reason": "WORKDAY_DOM_INSPECTION_UNAVAILABLE",
+        }
+    else:
+        assert validate is None, provider
+
+
+def test_seven_stage_contract_matrix_accounts_for_every_registered_adapter():
+    """Pin the locally testable boundary for every requirement stage.
+
+    Provider journeys remain outside this offline contract. Each registered
+    adapter must still be explicitly accounted for at all seven stages, and
+    unsupported actions must not appear as callable adapter operations.
+    """
+    registered = set(providers())
+    stage_providers = {
+        "ats_detection": registered - {"generic_html"},
+        "navigation": registered,
+        "field_fill": FIXTURE_PROVIDERS | {"recruitee"},
+        "upload": set(FIXTURE_PROVIDERS),
+        "question_handling": registered,
+        "validation": set(VALIDATION_PROVIDERS),
+        "confirmation": FIXTURE_PROVIDERS | {"recruitee"},
+    }
+    assert set(stage_providers) == {
+        "ats_detection", "navigation", "field_fill", "upload",
+        "question_handling", "validation", "confirmation",
+    }
+
+    for stage, supported in stage_providers.items():
+        assert supported <= registered, (stage, supported - registered)
+
+    for provider in sorted(registered):
+        adapter = get_provider(provider)
+        declared = capabilities(provider)
+        assert adapter is not None and declared is not None, provider
+
+        detected = detect_ats(CANONICAL_ROUTES[provider])
+        if provider == "generic_html":
+            assert (detected.status, detected.provider) == ("NO_MATCH", None)
+        else:
+            assert (detected.status, detected.provider) == ("MATCH", provider)
+
+        assert normalize_route(
+            provider, {"provider": provider, "url": CANONICAL_ROUTES[provider]},
+        ) is not None, ("navigation", provider)
+
+        # Fill and confirmation are limited to owned fixtures; public capabilities
+        # remain disabled even when that fixture-only contract is available.
+        assert not declared.get("autofill", False), ("field_fill", provider)
+        assert not declared.get("live_form_interaction", False), ("field_fill", provider)
+        assert not declared.get("confirmation", False), ("confirmation", provider)
+        for operation in ("fill", "click", "set_input_files", "submit", "confirm"):
+            assert not callable(getattr(adapter, operation, None)), (operation, provider)
+
+        # Metadata analysis is the local question contract; ambiguity remains
+        # behind a human review gate rather than becoming an automatic answer.
+        report = analyze_application_form(
+            provider,
+            '<form><textarea name="custom_q" aria-label="Unrecognized question">'
+            'SYNTHETIC_ANSWER</textarea></form>',
+            route_url=CANONICAL_ROUTES[provider],
+        )
+        assert report["status"] in {"ANALYZED", "REVIEW_REQUIRED", "UNKNOWN"}, (
+            "question_handling", provider, report,
+        )
+        assert adapter.requires_human_review(report), (
+            "question_handling", provider, report,
+        )
+        _assert_value_free(report, provider)
+        assert "SYNTHETIC_ANSWER" not in json.dumps(report, sort_keys=True)
+
+        assert declared.get("mock_fixture_upload", False) is (
+            provider in stage_providers["upload"]
+        ), ("upload", provider)
+        assert declared.get("mock_fixture_field_fill", False) is (
+            provider in stage_providers["field_fill"]
+        ), ("field_fill", provider)
+        assert declared.get("mock_fixture_confirmation", False) is (
+            provider in stage_providers["confirmation"]
+        ), ("confirmation", provider)
+        assert callable(getattr(adapter, "validate_page", None)) is (
+            provider in stage_providers["validation"] or provider == "workday"
+        ), ("validation", provider)
+        if provider == "workday":
+            assert adapter.validate_page(_ForbiddenFixtureInput()) == {
+                "status": "UNKNOWN", "reason": "WORKDAY_DOM_INSPECTION_UNAVAILABLE",
+            }
+
+
+@pytest.mark.parametrize("provider", sorted(CANONICAL_ROUTES))
+@pytest.mark.parametrize("route_kind", ("lookalike_host", "http_scheme"))
+def test_navigation_route_normalization_rejects_lookalike_or_downgraded_url(
+    provider, route_kind,
+):
+    canonical = CANONICAL_ROUTES[provider]
+    if route_kind == "lookalike_host":
+        supplied_url = f"https://{provider}.lookalike.invalid/apply"
+    else:
+        supplied_url = canonical.replace("https://", "http://", 1)
+    assert normalize_route(
+        provider, {"provider": provider, "url": supplied_url},
+    ) is None, (provider, route_kind)
 
 
 class _ForbiddenFixtureInput:

@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "task_id": "MJ-REQ-224",
+  "objective": "Continue controlled application-adapter journey acceptance for issue #225 without closing unsupported stages",
+  "owner": "luna-225 Claude",
+  "branch": "MulattoTech/finish-225-impl",
+  "head_sha": "99f495df0327f300bb246f0d428240436e76ec96",
+  "routing_state": "VERIFY",
+  "next_action": "Once the fast lane releases Chromium, run test_owned_ats_execution, test_ashby_owned_dry_run_225, test_greenhouse_controlled_flow_225 and test_recruitee_controlled_fill_confirmation_225 on the exact head. Publish only when the coordinator allows a push. Then Recruitee fixture upload, the one stage it still lacks.",
+  "created_at": "2026-12-22T21:23:02.728139+00:00",
+  "requirements": [
+    "MJ-REQ-224"
+  ],
+  "tests": [
+    {
+      "command": "Adapter-related tests/unit modules plus 6 light integration tests on the source head after merging origin/main 96c4e06a: 1363 passed, 10 skipped, 1504 subtests",
+      "result": "PASS"
+    },
+    {
+      "command": "catalogue, progress validate, progress_dashboard --check, check_repository, reference_provenance, scan_secrets (0 findings), git diff --check, commit_provenance",
+      "result": "PASS"
+    },
+    {
+      "command": "Chromium tests for owned ATS execution, Ashby dry run, Greenhouse and Recruitee controlled flows",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "Full tests/unit, PostgreSQL/Redis shards, Compose, web build",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "Local only: draft PR #1838 is still at 799aea8a; no push or hosted run while the hosted budget is full.",
+    "Ashby receipt recognition is proven only on a synthetic page because the Ashby fixture rejects submission.",
+    "Recruitee lacks fixture upload. BambooHR, Breezy, Generic HTML, iCIMS, SmartRecruiters, Teamtailor, Workable and Workday lack field fill, upload, confirmation and real validation. #225 stays PARTIAL."
+  ]
+}
