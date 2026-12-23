@@ -48,6 +48,16 @@ SPLIT_IDENTITIES = {
 }
 SPLIT_FILES = CLOCK_FILES
 
+# Files whose entire test inventory consists of the scheduled split nodes.
+# Only these files may legitimately produce a collection-only remainder target
+# with an empty selected/completed set when sibling shards own the split nodes.
+# Mixed files always contain non-split tests and must never be accepted empty.
+SPLIT_ONLY_FILES = frozenset({
+    'tests/integration/test_rq_ack_redis_reconnect_sustain_009.py',
+    'tests/integration/test_source_trust_construction_recovery_004.py',
+    'tests/integration/test_discover_workhorse_deadline_403.py',
+})
+
 # Conservative fallbacks only used if a refreshed profile omits a node. The
 # committed profile records every split node's measured duration.
 DEFAULT_CASE_SECONDS = {

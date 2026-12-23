@@ -11,6 +11,7 @@ import pytest
 from tools.ci import run_shard
 from tools.ci.integration_split import CLOCK_FILES, SPLIT_NODES
 from tools.ci.run_shard import (
+    _allowed_missing_targets,
     _group_plan,
     _merge_manifests,
     invocation,
@@ -116,6 +117,10 @@ def test_full_split_matrix_reconcile_finds_every_test_exactly_once(tmp_path):
         *CLOCK_FILES['tests/integration/test_rq_workhorse_recovery.py'],
         'tests/integration/test_rq_workhorse_recovery.py::WorkhorseFixtureAdmissionTests::test_fixture',
     ]
+    nodes_by_file['tests/integration/test_company_monitoring_policy_transport.py'] = [
+        *CLOCK_FILES['tests/integration/test_company_monitoring_policy_transport.py'],
+        'tests/integration/test_company_monitoring_policy_transport.py::ControlReadDiagnosticsTests::test_fixture',
+    ]
     for file, nodes in nodes_by_file.items():
         path = tmp_path / file
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -169,6 +174,19 @@ def test_full_split_matrix_reconcile_finds_every_test_exactly_once(tmp_path):
     expected_nodes = {node for nodes in nodes_by_file.values() for node in nodes}
     assert all_nodes == expected_nodes
     assert reconcile(artifacts, 'integration', count, root=tmp_path) == len(expected_nodes)
+
+
+def test_missing_time_targets_only_allow_split_only_remainders():
+    recovery = CLOCK_FILES['tests/integration/test_rq_workhorse_recovery.py']
+    mixed_manifest = {
+        'inventory': list(recovery), 'excluded': list(recovery), 'selected': [],
+    }
+    assert _allowed_missing_targets(mixed_manifest, {
+        'tests/integration/test_rq_workhorse_recovery.py'}) == set()
+    split_file = 'tests/integration/test_rq_ack_redis_reconnect_sustain_009.py'
+    nodes = CLOCK_FILES[split_file]
+    split_manifest = {'inventory': list(nodes), 'excluded': list(nodes), 'selected': []}
+    assert _allowed_missing_targets(split_manifest, {split_file}) == {split_file}
 
 
 def test_parallel_groups_run_isolated_and_merge_exact_evidence(tmp_path, monkeypatch):

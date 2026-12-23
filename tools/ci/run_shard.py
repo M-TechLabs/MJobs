@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 
 from tools.ci.integration_split import (
     SPLIT_NODES,
+    SPLIT_ONLY_FILES,
     invocation,
     target_weights,
 )
@@ -371,7 +372,7 @@ def _allowed_missing_targets(manifest: dict, missing: set[str]) -> set[str]:
         if row.get('nodeid') in SPLIT_NODES
     }
     for target in missing:
-        if target in SPLIT_NODES:
+        if target in SPLIT_NODES or target not in SPLIT_ONLY_FILES:
             continue
         nodes = {node for node in inventory if node.split('::', 1)[0] == target}
         if nodes and nodes <= excluded | scheduled:

@@ -124,6 +124,19 @@ def test_empty_remainder_split_file_is_covered_only_when_all_its_nodes_are_owned
         verify_shard(empty, p, [file], split=True)
 
 
+@pytest.mark.parametrize("file", [
+    RECOVERY_FILE,
+    "tests/integration/test_company_monitoring_policy_transport.py",
+])
+def test_mixed_split_file_cannot_be_collection_only(tmp_path, file):
+    nodes = CLOCK_FILES[file]
+    p = tmp_path/"integration-0.xml"
+    m = evidence(nodes, nodes)
+    write_report(p, m)
+    with pytest.raises(ValueError, match="collection or completion"):
+        verify_shard(m, p, [file], split=True)
+
+
 def test_full_matrix_fails_on_missing_shard_and_mismatched_metadata(tmp_path):
     root = tmp_path/"repo"
     folder = root/"tests/browser"
