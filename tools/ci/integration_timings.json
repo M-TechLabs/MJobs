@@ -686,7 +686,14 @@
   },
   "case_seconds": {
     "tests/integration/test_rq_workhorse_recovery.py::RqWorkhorseRecoveryTests::test_abandoned_execution_maintenance_redelivers_to_fresh_production_workhorse": 153.058,
-    "tests/integration/test_rq_workhorse_recovery.py::RqWorkhorseRecoveryTests::test_abandoned_mock_submit_with_unavailable_receipt_remains_uncertain_without_resubmission": 153.318
+    "tests/integration/test_rq_workhorse_recovery.py::RqWorkhorseRecoveryTests::test_abandoned_mock_submit_with_unavailable_receipt_remains_uncertain_without_resubmission": 153.318,
+    "tests/integration/test_rq_workhorse_recovery.py::RqWorkhorseRecoveryTests::test_frozen_workhorse_timeout_reaps_captured_browser_descendants": 92.223,
+    "tests/integration/test_rq_workhorse_recovery.py::RqWorkhorseRecoveryTests::test_frozen_mock_browser_timeout_reaps_captured_descendants": 33.093,
+    "tests/integration/test_rq_ack_redis_reconnect_sustain_009.py::RqAckRedisReconnectRecoveryTests::test_proxy_disconnect_natural_expiry_reclaims_and_fences_stale_attempt": 183.491,
+    "tests/integration/test_rq_ack_redis_reconnect_sustain_009.py::RqAckRedisReconnectRecoveryTests::test_terminal_commit_before_rq_ack_is_idempotent_after_natural_retry": 182.603,
+    "tests/integration/test_source_trust_construction_recovery_004.py::SourceTrustConstructionRecovery004Tests::test_cold_ssl_constructor_is_hard_timed_out_then_durably_requeued": 90.663,
+    "tests/integration/test_discover_workhorse_deadline_403.py::TestDiscoverWorkhorseDeadline::test_rq_timeout_signal_maps_to_durable_discover_failure": 31.282,
+    "tests/integration/test_company_monitoring_policy_transport.py::CompanyMonitoringPolicyTransportTests::test_real_tls_floor_fifteen_rpm_five_samples_save_receipt": 31.021
   },
   "previous_source_run": 51162774228,
   "previous_source_head": "76d927eb3d792ecc97b15ebdc501daddd99067ba",
