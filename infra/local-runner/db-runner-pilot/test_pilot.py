@@ -78,13 +78,13 @@ def test_request_accepts_only_the_fixed_slot_shard(request_value, slot, shard):
 
 
 def test_creation_has_no_mounts_ports_or_tokens(request_value):
-    args = contract.create_command(request_value, contract.TOOLS_IMAGE, 'c' * 64)
-    assert args[-1] == 'qualify'
+    args = contract.create_command('executor', request_value, contract.TOOLS_IMAGE, 'c' * 64)
+    assert args[-1] == 'qualify' and args[args.index('--cpus') + 1] == '1.9'
     assert '--cap-drop=ALL' in args and '--security-opt=no-new-privileges:true' in args
     assert args[args.index('--memory') + 1] == args[args.index('--memory-swap') + 1] == '4294967296'
     assert not any(x in args for x in ('-v', '--mount', '--publish', '--privileged', '--env'))
     with pytest.raises(contract.Refusal):
-        contract.create_command(request_value, 'mutable:latest', 'c' * 64)
+        contract.create_command('executor', request_value, 'mutable:latest', 'c' * 64)
 
 
 def inventory(ident='d' * 64, cpu=1_000_000_000, memory=1024**3):
@@ -98,7 +98,7 @@ def test_capacity_reserve_and_existing_proxy_exact_id():
     present = contract.capacity([inventory(), proxy], 12, 42_061_246_464, 50, 12 * 1024**3,
                                 proxy_id=proxy['Id'])
     assert absent == present
-    assert present == {'cpu_with_reserve': 6.8, 'memory_with_reserve': 13 * 1024**3 + 256 * 1024**2}
+    assert present == {'cpu_with_reserve': 7.8, 'memory_with_reserve': 15 * 1024**3 + 256 * 1024**2}
     with pytest.raises(contract.Refusal):
         contract.capacity([inventory()], 12, 42_061_246_464, 50, 12 * 1024**3, proxy_id=proxy['Id'])
 
@@ -117,13 +117,15 @@ def test_capacity_refuses(rows, cpus, memory, cpu, free):
         contract.capacity(rows, cpus, memory, cpu, free)
 
 
-def container(request_value):
-    return {'Image': contract.TOOLS_IMAGE, 'Mounts': [], 'Config': {
-        'User': '1001:1001', 'OpenStdin': True,
+def container(request_value, role='executor'):
+    bounds = contract.ROLES[role]
+    return {'Image': contract.TOOLS_IMAGE, 'Mounts': [],
+            'Name': '/' + contract.container_name(role, request_value), 'Config': {
+        'User': '1001:1001', 'OpenStdin': True, 'Env': ['PATH=/usr/bin'],
         'Entrypoint': ['/usr/local/bin/python', '-I', '/opt/mjobs/b1/runtime.py'],
-        'Cmd': ['qualify'], 'Labels': {contract.OWNER_LABEL: request_value.request_id}},
-        'HostConfig': {'NanoCpus': contract.CPU, 'Memory': contract.MEMORY,
-                       'MemorySwap': contract.MEMORY, 'PidsLimit': 512, 'CapDrop': ['ALL'],
+        'Cmd': [bounds['command']], 'Labels': contract.role_labels(role, request_value)},
+        'HostConfig': {'NanoCpus': bounds['cpu'], 'Memory': bounds['memory'],
+                       'MemorySwap': bounds['memory'], 'PidsLimit': 512, 'CapDrop': ['ALL'],
                        'SecurityOpt': ['no-new-privileges:true'], 'Privileged': False,
                        'RestartPolicy': {'Name': 'no'}, 'IpcMode': 'private'},
         'NetworkSettings': {'Networks': {'internal': {'NetworkID': 'c' * 64}}}}
@@ -136,10 +138,41 @@ def container(request_value):
                                      ('SecurityOpt', []), ('ExtraHosts', ['host:1.2.3.4'])])
 def test_inspection_rejects_isolation_drift(request_value, key, value):
     row = container(request_value)
-    contract.verify_container(row, request_value, contract.TOOLS_IMAGE, 'c' * 64)
+    contract.verify_container(row, 'executor', request_value, contract.TOOLS_IMAGE, 'c' * 64)
     row['HostConfig'][key] = value
     with pytest.raises(contract.Refusal):
-        contract.verify_container(row, request_value, contract.TOOLS_IMAGE, 'c' * 64)
+        contract.verify_container(row, 'executor', request_value, contract.TOOLS_IMAGE, 'c' * 64)
+
+
+@pytest.mark.parametrize('role,other', [('listener', 'executor'), ('executor', 'listener')])
+def test_roles_have_their_own_create_and_inspect_bounds(request_value, role, other):
+    check = lambda row, as_role: contract.verify_container(
+        row, as_role, request_value, contract.TOOLS_IMAGE, 'c' * 64)
+    check(container(request_value, role), role)
+    with pytest.raises(contract.Refusal):
+        check(container(request_value, role), other)
+    for change in (lambda r: r['Config']['Env'].append('ACTIONS_RUNNER_INPUT_JITCONFIG=x'),
+                   lambda r: r['Config']['Env'].append('GITHUB_TOKEN=x'),
+                   lambda r: r['Config']['Labels'].update({'io.mjobs.b1-shard': '4'}),
+                   lambda r: r['HostConfig'].update(Links=['peer:peer']),
+                   lambda r: r.update(Name='/other')):
+        row = container(request_value, role)
+        change(row)
+        with pytest.raises(contract.Refusal):
+            check(row, role)
+    args = contract.create_command(role, request_value, contract.TOOLS_IMAGE, 'c' * 64)
+    assert args[-1] == contract.ROLES[role]['command']
+    assert args[args.index('--memory') + 1] == str(contract.ROLES[role]['memory'])
+    assert args[args.index('--cpus') + 1] == {'listener': '0.5', 'executor': '1.9'}[role]
+
+
+def test_role_networks_must_differ():
+    contract.verify_role_networks('a' * 64, 'b' * 64)
+    for pair in (('a' * 64, 'a' * 64), ('a' * 64, 'short')):
+        with pytest.raises(contract.Refusal):
+            contract.verify_role_networks(*pair)
+    with pytest.raises(contract.Refusal):
+        contract.container_name('proxy', None)
 
 
 def test_network_requires_owned_internal_identity():

@@ -85,29 +85,53 @@ Workflow command, refused without a matching admission:
   --operator-release-sha256 "$B1_OPERATOR_RELEASE_SHA256"
 ```
 
-## Proposed supervisor handshake (no host side exists)
+## Two roles per slot (host side not yet built for this)
 
-1. Create the slot from the qualified image with command `listen` and an open stdin,
-   on the owned internal network, with the existing limits. Write the JIT config to
-   stdin and close it. `listen` verifies the root-owned hooks and runner template,
-   copies the runner to `/work/listener`, runs `Runner.Listener run` once with the
-   config only in that child's initial environment, then deletes the runner
-   credential files. It never takes the config from argv, container env or a file.
+One image, two containers, never sharing a mount, socket or network.
+
+| Role | Command | Name | Limits | Holds |
+| --- | --- | --- | --- | --- |
+| listener | `listen` | `b1-pilot-<generation>-<slot>` (runner name) | 0.5 CPU / 1 GiB | JIT config and job tokens; never fetches or runs app code |
+| executor | `qualify` | same, plus `-exec` | 1.9 CPU / 4 GiB | one request; no config, token or admission |
+
+Both: UID 1001, no extra swap, 512 PIDs, all capabilities dropped, nnp, labels from
+`role_labels()`. Listeners and executors use two different internal networks, with
+the fixed proxy on both and on egress. `create_command(role, ...)` and
+`verify_container(row, role, ...)` hold the per-role bounds; `capacity()` counts all
+four containers with the host reserve unchanged. The executor refuses to run if it
+sees listener state, an admission or a credential variable.
+
+1. Start the listener, write the JIT config to stdin and close it. `listen` verifies
+   the root-owned hooks and runner template, runs `Runner.Listener run` once with the
+   config only in that child's initial environment, then deletes the credential files.
 2. GitHub assigns the job; the hook waits up to 300 seconds.
-3. After authenticated run/job readback and `attribute_assignment`, the host creates
-   `/opt/mjobs/b1/admission/admission.json` in that exact container, owned by root,
-   mode 0444. The directory is root-owned, so UID 1001 cannot create or change it.
+3. After authenticated readback and `attribute_assignment`, create
+   `/opt/mjobs/b1/admission/admission.json` in that listener, root-owned, 0444.
+4. Start the executor and send the request built from that admission
+   (`request_id` = generation, `source_sha` = `requested_sha`).
+5. From the stopped executor, read exit code, OOM state, `/evidence/runtime.json`,
+   outputs and checkout.
+6. Create `/opt/mjobs/b1/admission/result.json` in the listener, root-owned, 0444.
+   `runtime.py job` waits for it until `stop_at`, then writes the receipt.
 
-The record has exactly these keys: `schema_version` (1), `kind`
+The admission has exactly these keys: `schema_version` (1), `kind`
 (`b1-pilot-job-admission`), `repository`, `workflow_path`, `workflow_head_sha`,
 `workflow_blob_sha`, `run_id`, `run_attempt`, `job_id`, `generation`, `slot`,
 `shard`, `runner_name`, `requested_sha`, `source_ref`, `source_tree`,
 `release_sha256`, `binding_sha256`, `stop_at` (integer UTC epoch seconds, at most
-1800 ahead; it shortens the command deadline and never extends it).
+1800 ahead).
 
-The hook checks the record against the runner's repository, event, ref, workflow
-ref and SHA, run, attempt and runner name. The `job` command checks them again with
-its arguments, runs once per container, and refuses a source tree that differs.
+The result (at most 4096 bytes) has exactly: `schema_version` (1), `kind`
+(`b1-pilot-executor-result`), `generation`, `slot`, `shard`, `run_id`,
+`run_attempt`, `job_id`, `requested_sha`, `release_sha256`, `binding_sha256`,
+`admission_sha256` (of the exact admission bytes), `executor_container_id`,
+`executor_image_id`, `executor_network_id`, `executor_exit`, `oom_killed`, `status`,
+`test_exit`, `source_tree`, `runtime_report_sha256`, `outcomes_sha256`.
+`EXECUTED_PENDING_COMPARISON` needs exit 0, no OOM, test exit 0, the admitted tree
+and both hashes. `FAIL_TESTS` needs exit 1, no OOM, a nonzero test exit, the tree and
+the report hash. Anything else is `FAIL_SETUP`. A missing or late result gives a
+`FAIL_SETUP` receipt with reason `deadline`; a complete but invalid one, reason `setup`.
+A file that is unreadable, partial, oversized or not root-owned 0444 counts as missing.
 
 ## Job receipt
 
@@ -119,8 +143,9 @@ Keys: `schema_version`, `kind` (`b1-pilot-job-receipt`), `status`, `reason`,
 `workflow_head_sha`, `workflow_blob_sha`, `requested_sha`, `source_tree`,
 `release_sha256`, `binding_sha256`, `test_exit`, `runtime_report_sha256`,
 `outcomes_sha256`. Unknown values are null; refusals carry no identity. No logs,
-errors, commands, paths, environment or secrets. A failed finish or a missing,
-unwritable or mismatched runtime report is `FAIL_SETUP` and nonzero. No status is a PASS: the host must
+errors, commands, paths, environment or secrets. The observed fields come from the
+host result. The executor exits nonzero on a failed finish or an incomplete runtime
+report. No status is a PASS: the host must
 verify the artifact digest from authenticated records, compare the bytes with its
 own copy from the exact container and match every identity. Missing or invalid
 evidence quarantines. The workflow has no upload step yet.
@@ -160,14 +185,14 @@ and qualified. Its required sequence is:
    duplicate slot/shard identities, concurrent leases and an unknown journal state.
 2. Read current host/Docker inventory. Reject uncapped/duplicate running resources,
    host CPU >=70%, free RAM <12 GiB, or totals exceeding the Docker VM. Reserve
-   1.5 CPU and 4 GiB RAM. Add two 1.9 CPU / 4 GiB runners and one 0.5 CPU / 256 MiB
+   1.5 CPU and 4 GiB RAM. Add two 1.9 CPU / 4 GiB executors, two 0.5 CPU / 1 GiB listeners and one 0.5 CPU / 256 MiB
    proxy. An already-running proxy is counted once only by exact verified ID.
    Keep operator-stopped incumbents stopped; never restore or resize them.
 3. Recheck fixed image IDs, installed input/version binding, empty registrations,
    fast-lane teardown and free approved CIDRs. Create/verify one owned internal
    bridge reachable only through the fixed proxy. Proxy uses its separately owned
    egress bridge. Verify every network/container ID before proceeding.
-4. Use `create_command()` only with the **new qualified pilot image ID**, not its
+4. Use `create_command(role, ...)` only with the **new qualified pilot image ID**, not its
    tools base. Inspect the created container before starting: UID/GID 1001,
    1.9 CPU, 4 GiB memory and identical swap limit (no extra swap), 512 PIDs,
    all capabilities dropped, no-new-privileges, no restart, no host ports,

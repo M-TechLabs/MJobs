@@ -1,4 +1,4 @@
-"""Disposable shard runtime: qualification, listener and admitted job. Default refuses.
+"""Two roles from one image: listener relays, executor qualifies. Default refuses.
 
 The supervisor owns image/network admission, deadline enforcement and evidence
 collection. Container-generated measurements are observations, not approvals.
@@ -20,7 +20,8 @@ import time
 # -I prevents job-controlled PYTHONPATH/user-site imports. Only baked siblings
 # are imported here; verify_hooks checks their ownership before executing work.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from contract import Request, Refusal, TIMEOUT, TOOLS_IMAGE, exact_hex  # noqa: E402
+from contract import (CREDENTIAL_ENV, ROLES, Request, Refusal, TIMEOUT,  # noqa: E402
+                      TOOLS_IMAGE, exact_hex)
 from guard import verify_hooks, verify_owned  # noqa: E402
 import pilot_job  # noqa: E402
 
@@ -151,13 +152,14 @@ def shard_environment(root, request):
     return env
 
 
-def check_cgroup(root=Path('/sys/fs/cgroup'), proc=Path('/proc/self/status')):
-    if (root.joinpath('memory.max').read_text().strip() != '4294967296'
+def check_cgroup(root=Path('/sys/fs/cgroup'), proc=Path('/proc/self/status'), role='executor'):
+    bounds = ROLES[role]
+    if (root.joinpath('memory.max').read_text().strip() != str(bounds['memory'])
             or root.joinpath('memory.swap.max').read_text().strip() != '0'
             or root.joinpath('pids.max').read_text().strip() != '512'):
         raise Refusal('runtime memory/swap/pid bounds')
     quota, period = map(int, root.joinpath('cpu.max').read_text().split())
-    if quota * 10 != period * 19:
+    if quota * 1_000_000_000 != period * bounds['cpu']:
         raise Refusal('runtime CPU bound')
     status = dict(line.split(':', 1) for line in proc.read_text().splitlines() if ':' in line)
     if (any(int(status[k].strip(), 16) for k in ('CapInh', 'CapPrm', 'CapEff', 'CapBnd', 'CapAmb'))
@@ -165,12 +167,16 @@ def check_cgroup(root=Path('/sys/fs/cgroup'), proc=Path('/proc/self/status')):
         raise Refusal('runtime capabilities')
 
 
+def refuse_listener_state(environ=None):
+    """App code never runs where a runner config, admission or token could exist."""
+    environ = os.environ if environ is None else environ
+    if (pilot_job.LISTENER.exists() or pilot_job.ADMISSION.exists()
+            or any(key.upper().startswith(CREDENTIAL_ENV) for key in environ)):
+        raise Refusal('executor must hold no listener state or credential')
+
+
 class Qualification:
-    def __init__(self, request, work=Path('/work'), evidence=Path('/evidence'),
-                 expected_tree=None, stop_at=None):
-        self.expected_tree = expected_tree
-        # An admission stop can only shorten the command deadline.
-        self.limit = TIMEOUT if stop_at is None else min(TIMEOUT, stop_at - time.time())
+    def __init__(self, request, work=Path('/work'), evidence=Path('/evidence')):
         self.request = request
         self.directory = work / request.request_id
         self.root = self.directory / 'source'
@@ -182,9 +188,9 @@ class Qualification:
                        'artifact_upload': 'NOT_RUN', 'job_log_download': 'NOT_RUN'}
 
     def run(self, args, *, env=None, cwd=None, check=True):
-        remaining = self.limit - (time.monotonic() - self.start)
+        remaining = TIMEOUT - (time.monotonic() - self.start)
         if remaining <= 0:
-            raise Refusal('command deadline exceeded')
+            raise Refusal('35-minute deadline exceeded')
         started = time.monotonic()
         # Logs stay in the disposable container for exact-ID supervisor copy-out.
         log = self.evidence / f'step-{len(self.report["steps"]):03d}.log'
@@ -197,7 +203,7 @@ class Qualification:
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
-                raise Refusal('command deadline exceeded') from None
+                raise Refusal('35-minute command deadline exceeded') from None
         self.report['steps'].append({'command': args, 'exit': code,
                                      'seconds': time.monotonic() - started, 'log': log.name})
         if check and code:
@@ -209,6 +215,7 @@ class Qualification:
         request.validate()
         verify_hooks()
         check_cgroup()
+        refuse_listener_state()
         if Path('/var/run/docker.sock').exists() or Path('/opt/mjobs-main-integration/source').exists():
             raise Refusal('socket or baked source present')
         if any(self.evidence.iterdir()):
@@ -235,8 +242,6 @@ class Qualification:
                 or self.run(['git', 'rev-parse', '--is-shallow-repository'], cwd=self.root)[1] != 'false'):
             raise Refusal('source identity or clean/full checkout mismatch')
         self.report['source_tree'] = self.run(['git', 'rev-parse', 'HEAD^{tree}'], cwd=self.root)[1]
-        if self.expected_tree not in (None, self.report['source_tree']):
-            raise Refusal('source tree differs from admission')
         self.run(['git', 'show-ref'], cwd=self.root)
         if digest(self.root / 'tools/ci/integration_timings.json') != request.profile_sha256:
             raise Refusal('scheduling profile drift')
@@ -318,7 +323,7 @@ def listener_environment():
 def listen(stream):
     try:
         verify_hooks()
-        check_cgroup()
+        check_cgroup(role='listener')
         pilot_job.verify_tree(pilot_job.TEMPLATE)
         Path('/work/home').mkdir(mode=0o700)
         code = pilot_job.start_listener(stream, os.environ, listener_environment())
@@ -345,7 +350,7 @@ def finished_report(qualification):
 
 
 def run_job(identity):
-    """Execute once, only when the root-owned admission matches this exact job."""
+    """Relay the host's executor result for this exact job. Runs no application code."""
     record, reason = None, 'admission'
     try:
         verify_hooks()
@@ -359,24 +364,19 @@ def run_job(identity):
         pilot_job.write_receipt(pilot_job.receipt('REFUSED', reason))
         print('b1: job refused: ' + reason, file=sys.stderr)
         return 2
-    qualification, status, reason, raw = None, 'FAIL_SETUP', 'setup', None
+    result, status, reason = None, 'FAIL_SETUP', 'setup'
     try:
-        qualification = Qualification(pilot_job.request_for(record),
-                                      expected_tree=record['source_tree'],
-                                      stop_at=record['stop_at'])
-        qualification.execute()
-        status = qualification.report['status']
-        reason = None if status == 'EXECUTED_PENDING_COMPARISON' else 'tests'
+        _, admission_sha256 = pilot_job.read_record(verify_owned, pilot_job.ADMISSION)
+        value = pilot_job.wait_for_result(
+            lambda: pilot_job.read_record(verify_owned, pilot_job.RESULT)[0], record['stop_at'])
+        result = pilot_job.validate_result(value, record, admission_sha256)
+        status = result['status']
+        reason = {'EXECUTED_PENDING_COMPARISON': None, 'FAIL_TESTS': 'tests'}.get(status, 'setup')
+    except pilot_job.Late:
+        reason = 'deadline'
     except Exception:  # noqa: BLE001 - every failure still produces a receipt
-        if qualification and time.monotonic() - qualification.start >= qualification.limit:
-            reason = 'deadline'
-    finally:
-        if qualification:
-            raw = finished_report(qualification)
-        if raw is None:  # Without a complete report there is no result to claim.
-            status, reason = 'FAIL_SETUP', 'deadline' if reason == 'deadline' else 'setup'
-        digest_value = pilot_job.write_receipt(pilot_job.receipt(
-            status, reason, record, qualification.report if qualification else None, raw))
+        pass
+    digest_value = pilot_job.write_receipt(pilot_job.receipt(status, reason, record, result))
     if digest_value is None:
         print('b1: receipt not written', file=sys.stderr)
         return 1
@@ -403,7 +403,12 @@ def main(argv=None, stream=None):
         request = Request.parse((stream or sys.stdin.buffer).read(8193))
         qualification = Qualification(request)
         qualification.execute()
-        return 0 if qualification.report['test_exit'] == 0 else 1
+        code = 0 if qualification.report['test_exit'] == 0 else 1
+        finishing, qualification = qualification, None
+        if finished_report(finishing) is None:
+            print('b1: runtime report incomplete', file=sys.stderr)
+            return 1
+        return code
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         if qualification:
             qualification.report['error'] = str(exc)

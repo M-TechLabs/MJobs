@@ -13,6 +13,13 @@ PROFILE = '0d799225232f029698bc6d8a5fddef2564c2351e05ea99d75f8b994d60b11606'
 CPU = 1_900_000_000
 MEMORY = 4 * 1024**3
 PIDS = 512
+LISTENER_CPU = 500_000_000
+LISTENER_MEMORY = 1024**3
+# Listener holds the runner config and never runs app code; executor holds no credential.
+ROLES = {'listener': {'command': 'listen', 'cpu': LISTENER_CPU, 'memory': LISTENER_MEMORY},
+         'executor': {'command': 'qualify', 'cpu': CPU, 'memory': MEMORY}}
+CREDENTIAL_ENV = ('ACTIONS_RUNNER_INPUT_', 'ACTIONS_RUNTIME_', 'ACTIONS_ID_TOKEN_', 'GITHUB_',
+                  'GH_')
 TIMEOUT = 2100
 OWNER_LABEL = 'io.mjobs.b1-db-pilot'
 PILOT_LABELS = ('self-hosted', 'linux', 'x64', 'mjobs-local-pr', 'mjobs-local-pool', 'mjobs-b1-pilot')
@@ -108,36 +115,64 @@ class Request:
             raise Refusal('template and dump work stays hosted')
 
 
-def create_command(request, image, network):
+def container_name(role, request):
+    """The listener's name is also its runner name."""
+    if role not in ROLES:
+        raise Refusal('unknown role')
+    name = f'b1-pilot-{request.request_id}-{request.slot}'
+    return name if role == 'listener' else name + '-exec'
+
+
+def role_labels(role, request):
+    return {OWNER_LABEL: request.request_id, 'io.mjobs.b1-role': role,
+            'io.mjobs.b1-slot': str(request.slot), 'io.mjobs.b1-shard': str(request.shard)}
+
+
+def verify_role_networks(listener, executor):
+    if not exact_hex(listener, 64) or not exact_hex(executor, 64) or listener == executor:
+        raise Refusal('two distinct internal networks required')
+
+
+def create_command(role, request, image, network):
     request.validate()
+    name = container_name(role, request)
     if not image_id(image) or not exact_hex(network, 64):
         raise Refusal('immutable image and exact network required')
-    return ['docker', 'create', '-i', '--pull=never', '--restart=no',
-            '--name', f'b1-pilot-{request.request_id}-{request.slot}',
-            '--label', f'{OWNER_LABEL}={request.request_id}',
-            '--label', 'io.mjobs.ttl-seconds=3600', '--network', network,
-            '--user', '1001:1001', '--cap-drop=ALL', '--security-opt=no-new-privileges:true',
-            '--cpus', '1.9', '--memory', str(MEMORY), '--memory-swap', str(MEMORY),
-            '--pids-limit', str(PIDS), image, 'qualify']
+    bounds = ROLES[role]
+    command = ['docker', 'create', '-i', '--pull=never', '--restart=no', '--name', name]
+    for key, value in role_labels(role, request).items():
+        command += ['--label', f'{key}={value}']
+    return command + [
+        '--label', 'io.mjobs.ttl-seconds=3600', '--network', network,
+        '--user', '1001:1001', '--cap-drop=ALL', '--security-opt=no-new-privileges:true',
+        '--cpus', str(bounds['cpu'] / 1e9), '--memory', str(bounds['memory']),
+        '--memory-swap', str(bounds['memory']), '--pids-limit', str(PIDS),
+        image, bounds['command']]
 
 
-def verify_container(row, request, image, network):
+def verify_container(row, role, request, image, network):
     request.validate()
+    name = container_name(role, request)
     if not image_id(image) or not exact_hex(network, 64):
         raise Refusal('invalid image/network identity')
-    host = row['HostConfig']
-    checks = [row['Image'] == image, row['Config']['User'] == '1001:1001',
-              row['Config']['Entrypoint'] == ['/usr/local/bin/python', '-I', '/opt/mjobs/b1/runtime.py'],
-              row['Config']['Cmd'] == ['qualify'], row['Config']['OpenStdin'] is True,
-              row['Config'].get('Labels', {}).get(OWNER_LABEL) == request.request_id,
-              host['NanoCpus'] == CPU, host['Memory'] == host['MemorySwap'] == MEMORY,
+    bounds, host, config = ROLES[role], row['HostConfig'], row['Config']
+    labels = config.get('Labels') or {}
+    checks = [row['Image'] == image, row['Name'] == '/' + name, config['User'] == '1001:1001',
+              config['Entrypoint'] == ['/usr/local/bin/python', '-I', '/opt/mjobs/b1/runtime.py'],
+              config['Cmd'] == [bounds['command']], config['OpenStdin'] is True,
+              all(labels.get(key) == value
+                  for key, value in role_labels(role, request).items()),
+              not any(item.upper().startswith(CREDENTIAL_ENV)
+                      for item in config.get('Env') or []),
+              host['NanoCpus'] == bounds['cpu'],
+              host['Memory'] == host['MemorySwap'] == bounds['memory'],
               host['PidsLimit'] == PIDS, host['CapDrop'] == ['ALL'], not host.get('CapAdd'),
               'no-new-privileges:true' in host['SecurityOpt'], not host['Privileged'],
               not row['Mounts'], not host.get('Binds'), not host.get('Tmpfs'),
               not host.get('PortBindings'), not host.get('Devices'), not host.get('DeviceRequests'),
-              not host.get('VolumesFrom'), not host.get('ExtraHosts'),
+              not host.get('VolumesFrom'), not host.get('ExtraHosts'), not host.get('Links'),
               host['RestartPolicy']['Name'] == 'no',
-              set(row['NetworkSettings']['Networks']) and len(row['NetworkSettings']['Networks']) == 1,
+              len(row['NetworkSettings']['Networks']) == 1,
               all(n['NetworkID'] == network for n in row['NetworkSettings']['Networks'].values()),
               host.get('PidMode', '') == '', host.get('IpcMode') in ('private', ''),
               host.get('NetworkMode') != 'host']
@@ -199,8 +234,10 @@ def capacity(rows, docker_cpus, docker_memory, host_cpu, free_memory, proxy_id=N
             proxy_seen = True
     if proxy_id is not None and not proxy_seen:
         raise Refusal('shared proxy not present')
-    cpu += 2 * CPU + 1_500_000_000 + (0 if proxy_seen else 500_000_000)
-    memory += 2 * MEMORY + 4 * 1024**3 + (0 if proxy_seen else 256 * 1024**2)
+    # Two slots of both roles; the 1.5 CPU / 4 GiB host reserve is unchanged.
+    cpu += 2 * (CPU + LISTENER_CPU) + 1_500_000_000 + (0 if proxy_seen else 500_000_000)
+    memory += (2 * (MEMORY + LISTENER_MEMORY) + 4 * 1024**3
+               + (0 if proxy_seen else 256 * 1024**2))
     if (not math.isfinite(host_cpu) or not 0 <= host_cpu < 70 or free_memory < 12 * 1024**3
             or cpu > docker_cpus * 1e9 or memory > docker_memory):
         raise Refusal('capacity refused')

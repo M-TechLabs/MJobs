@@ -1,8 +1,10 @@
 """Container side of the pilot job: admission, one-use listener and public receipt.
 
-Admission is one root-owned record that the host writes after it has authenticated
-the job assignment. Job input and environment can only narrow it. No host writer
-exists yet, so every job path refuses by default.
+The listener holds the runner config and never fetches or runs application code.
+The host admits the authenticated job with one root-owned record, runs the shard in a
+separate credential-free container, and returns a second root-owned result record.
+The job step only relays it. Job input and environment can only narrow the records,
+and every job path refuses without them.
 """
 import hashlib
 import json
@@ -14,12 +16,13 @@ import stat
 import subprocess
 import time
 
-from contract import PROFILE, REPOSITORY, Refusal, Request, exact_hex, unique
+from contract import PROFILE, REPOSITORY, Refusal, Request, exact_hex, image_id, unique
 
 WORKFLOW_PATH = '.github/workflows/b1-local-shard-qualification.yml'
 ADMISSION = Path('/opt/mjobs/b1/admission/admission.json')
 ADMISSION_WAIT = 300
-MAX_ADMISSION_BYTES = 4096
+MAX_ADMISSION_BYTES = 4096  # Also bounds the result.
+RESULT = ADMISSION.with_name('result.json')
 MAX_STOP_SECONDS = 1800  # The existing release limit; never extended here.
 TEMPLATE = Path('/opt/mjobs/runner-template')
 LISTENER = Path('/work/listener')
@@ -34,6 +37,12 @@ ADMISSION_KEYS = ('schema_version', 'kind', 'repository', 'workflow_path', 'work
                   'workflow_blob_sha', 'run_id', 'run_attempt', 'job_id', 'generation', 'slot',
                   'shard', 'runner_name', 'requested_sha', 'source_ref', 'source_tree',
                   'release_sha256', 'binding_sha256', 'stop_at')
+RESULT_JOB_KEYS = ('generation', 'slot', 'shard', 'run_id', 'run_attempt', 'job_id',
+                   'requested_sha', 'release_sha256', 'binding_sha256')
+RESULT_OBSERVED = ('source_tree', 'test_exit', 'runtime_report_sha256', 'outcomes_sha256')
+RESULT_KEYS = (*RESULT_JOB_KEYS, *RESULT_OBSERVED, 'schema_version', 'kind',
+               'admission_sha256', 'executor_container_id', 'executor_image_id',
+               'executor_network_id', 'executor_exit', 'oom_killed', 'status')
 RECEIPT_IDENTITY = ('generation', 'slot', 'shard', 'run_id', 'run_attempt', 'job_id',
                     'workflow_head_sha', 'workflow_blob_sha', 'requested_sha',
                     'release_sha256', 'binding_sha256')
@@ -66,16 +75,71 @@ def validate_admission(record, now):
     return record
 
 
-def load_admission(verify, path=None, now=None):
+def read_record(verify, path):
     """verify is guard.verify_owned: root-owned, unwritable ancestors, exact mode."""
-    path = path or ADMISSION
     verify(path, mode=0o444)
     with open(path, 'rb') as stream:
         raw = stream.read(MAX_ADMISSION_BYTES + 1)
     if len(raw) > MAX_ADMISSION_BYTES:
-        raise Refusal('admission size')
-    return validate_admission(json.loads(raw, object_pairs_hook=unique),
-                              time.time() if now is None else now)
+        raise Refusal('record size')
+    return json.loads(raw, object_pairs_hook=unique), hashlib.sha256(raw).hexdigest()
+
+
+def load_admission(verify, path=None, now=None):
+    record, _ = read_record(verify, path or ADMISSION)
+    return validate_admission(record, time.time() if now is None else now)
+
+
+class Late(Refusal):
+    pass
+
+
+def wait_for_result(load, stop_at, clock=time.time, sleep=time.sleep):
+    """Bounded by the admission stop; a result seen at or after it is refused."""
+    while True:
+        if clock() >= stop_at:
+            raise Late('no result before the admission stop')
+        try:
+            value = load()
+        except (OSError, ValueError):  # Absent or partly written.
+            sleep(1)
+            continue
+        if clock() >= stop_at:
+            raise Late('result arrived after the admission stop')
+        return value
+
+
+def validate_result(value, record, admission_sha256):
+    """Bind the host's executor result to this exact admission and job."""
+    if (not isinstance(value, dict) or set(value) != set(RESULT_KEYS)
+            or type(value['schema_version']) is not int or value['schema_version'] != 1
+            or value['kind'] != 'b1-pilot-executor-result'):
+        raise Refusal('result shape')
+    if (value['admission_sha256'] != admission_sha256
+            or any(type(value[key]) is not type(record[key]) or value[key] != record[key]
+                   for key in RESULT_JOB_KEYS)):
+        raise Refusal('result belongs to another authorization or job')
+    status, code, test_exit = value['status'], value['executor_exit'], value['test_exit']
+    tree, report = value['source_tree'], value['runtime_report_sha256']
+    outcomes = value['outcomes_sha256']
+    if (not exact_hex(value['executor_container_id'], 64)
+            or not image_id(value['executor_image_id'])
+            or not exact_hex(value['executor_network_id'], 64)
+            or type(value['oom_killed']) is not bool
+            or any(item is not None and type(item) is not int for item in (code, test_exit))
+            or tree not in (None, record['source_tree'])
+            or any(item is not None and not exact_hex(item, 64) for item in (report, outcomes))):
+        raise Refusal('result field')
+    complete = value['oom_killed'] is False and tree is not None and report is not None
+    consistent = {
+        'EXECUTED_PENDING_COMPARISON':
+            complete and code == 0 and test_exit == 0 and outcomes is not None,
+        'FAIL_TESTS': complete and code == 1 and test_exit not in (None, 0),
+        'FAIL_SETUP': True,
+    }
+    if not isinstance(status, str) or not consistent.get(status, False):
+        raise Refusal('result status contradicts itself')
+    return value
 
 
 def check_environment(record, env):
@@ -180,22 +244,14 @@ def start_listener(stream, inherited, environment, template=None, target=None,
             (target / name).unlink(missing_ok=True)
 
 
-def receipt(status, reason, record=None, report=None, runtime_report=None):
+def receipt(status, reason, record=None, result=None):
     """Whitelisted public fields only: no paths, commands, logs or error text."""
     if status not in STATUSES or reason not in REASONS:
         raise Refusal('receipt vocabulary')
-    report = report or {}
     value = {'schema_version': 1, 'kind': 'b1-pilot-job-receipt', 'status': status,
              'reason': reason}
     value.update({key: record[key] if record else None for key in RECEIPT_IDENTITY})
-    outcomes = report.get('outcomes')
-    value.update(
-        source_tree=report.get('source_tree'), test_exit=report.get('test_exit'),
-        runtime_report_sha256=(hashlib.sha256(runtime_report).hexdigest()
-                               if runtime_report else None),
-        outcomes_sha256=(hashlib.sha256(json.dumps(
-            outcomes, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-            if outcomes else None))
+    value.update({key: result[key] if result else None for key in RESULT_OBSERVED})
     return value
 
 

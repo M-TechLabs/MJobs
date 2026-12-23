@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from contract import (MEMORY, PROFILE, PROXY_IMAGE, RUNNER_TEMPLATE, SLOT_SHARDS, TOOLS_IMAGE,
+from contract import (PROFILE, PROXY_IMAGE, ROLES, RUNNER_TEMPLATE, SLOT_SHARDS, TOOLS_IMAGE,
                       Refusal, slot_labels)
 
 PROXY_CONFIG = 'sha256:04520fc6c9c6ec2c37b18522f6683f40cf81235deb0216a18aee971d71c2af38'
@@ -24,7 +24,7 @@ def plan():
                               for name in files},
             'jit_config_sha256': hashlib.sha256(
                 (root.parent / 'jit-runner/jit_config.py').read_bytes()).hexdigest(),
-            'slots': 2, 'runner_cpu': 1.9, 'runner_memory_bytes': MEMORY,
+            'slots': 2, 'roles': ROLES, 'networks': ['listener', 'executor', 'egress'],
             'slot_shards': {str(slot): shard for slot, shard in SLOT_SHARDS.items()},
             'slot_labels': {str(slot): list(slot_labels(slot)) for slot in SLOT_SHARDS},
             'deadline_seconds': 2100, 'registration': 'NOT_IMPLEMENTED_IN_THIS_LANE',

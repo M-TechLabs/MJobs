@@ -200,48 +200,41 @@ def test_hooks_cover_job_and_jit_modules(monkeypatch):
     assert {'pilot_job.py', 'jit_config.py', 'guard.py', 'runtime.py'} <= set(checked)
 
 
+def result(record, digest, **changes):
+    value = {key: record[key] for key in pilot_job.RESULT_JOB_KEYS}
+    value.update(schema_version=1, kind='b1-pilot-executor-result',
+                 admission_sha256=digest, executor_container_id='3' * 64,
+                 executor_image_id='sha256:' + '4' * 64, executor_network_id='5' * 64,
+                 executor_exit=0, oom_killed=False, status='EXECUTED_PENDING_COMPARISON',
+                 test_exit=0, source_tree='e' * 40, runtime_report_sha256='6' * 64,
+                 outcomes_sha256='7' * 64)
+    return dict(value, **changes)
+
+
 @pytest.fixture
 def job(tmp_path, monkeypatch):
-    """A fake admitted container: trusted record, matching context, fake shard run."""
+    """A fake listener: trusted records, matching context and no executor or Docker."""
     record = admission(stop_at=int(runtime.time.time()) + 1500)
     admitted = tmp_path / 'admission.json'
     admitted.write_text(json.dumps(record))
     (tmp_path / '_work').mkdir()
-    (tmp_path / 'evidence').mkdir()
     monkeypatch.setattr(pilot_job, 'ADMISSION', admitted)
+    monkeypatch.setattr(pilot_job, 'RESULT', tmp_path / 'result.json')
     monkeypatch.setattr(pilot_job, 'CLAIM', tmp_path / 'claimed')
     monkeypatch.setattr(pilot_job, 'RECEIPT', tmp_path / '_work/_b1-receipt/receipt.json')
     monkeypatch.setattr(runtime, 'verify_hooks', lambda: None)
     monkeypatch.setattr(runtime, 'verify_owned', lambda *a, **k: None)
     for name, value in job_env(record).items():
         monkeypatch.setenv(name, value)
-    state = SimpleNamespace(record=record, admitted=admitted, runs=0, code=0, error=None,
-                            finish_error=None, written=None)
-
-    class Fake(runtime.Qualification):
-        def __init__(self, request, **kwargs):
-            super().__init__(request, work=tmp_path, evidence=tmp_path / 'evidence', **kwargs)
-
-        def execute(self):
-            state.runs += 1
-            self.owns_data = True
-            assert self.expected_tree == 'e' * 40 and 0 < self.limit <= 1500
-            if state.error:
-                raise state.error
-            self.report.update(source_tree='e' * 40, test_exit=state.code,
-                               status='FAIL_TESTS' if state.code else
-                               'EXECUTED_PENDING_COMPARISON',
-                               outcomes={'outputs/ci/x.xml': '2' * 64})
-
-        def finish(self):
-            report = json.dumps(dict(self.report, error='private'))
-            if state.finish_error:
-                raise state.finish_error
-            if state.written is not False:
-                (self.evidence / 'runtime.json').write_text(
-                    report if state.written is None else state.written)
-
-    monkeypatch.setattr(runtime, 'Qualification', Fake)
+    for name in ('run', 'Popen'):
+        monkeypatch.setattr(runtime.subprocess, name,
+                            lambda *a, **k: pytest.fail('listener must not run a command'))
+    monkeypatch.setattr(runtime, 'Qualification',
+                        lambda *a, **k: pytest.fail('listener must not run the app'))
+    state = SimpleNamespace(record=record, admitted=admitted,
+                            sha=runtime.digest(admitted), result=tmp_path / 'result.json')
+    state.deliver = lambda **changes: state.result.write_text(
+        json.dumps(result(record, state.sha, **changes)))
     state.receipt = lambda: json.loads(pilot_job.RECEIPT.read_text())
     return state
 
@@ -258,23 +251,119 @@ KEYS = {'schema_version', 'kind', 'status', 'reason', 'source_tree', 'test_exit'
         'runtime_report_sha256', 'outcomes_sha256', *pilot_job.RECEIPT_IDENTITY}
 
 
-@pytest.mark.parametrize('code,error,status,reason,exit_code', [
-    (0, None, 'EXECUTED_PENDING_COMPARISON', None, 0),
-    (1, None, 'FAIL_TESTS', 'tests', 1),
-    (0, RuntimeError('private detail'), 'FAIL_SETUP', 'setup', 1),
+FAILED = {'status': 'FAIL_TESTS', 'executor_exit': 1, 'test_exit': 1}
+BROKEN = {'status': 'FAIL_SETUP', 'executor_exit': 137, 'oom_killed': True, 'test_exit': None,
+          'source_tree': None, 'runtime_report_sha256': None, 'outcomes_sha256': None}
+
+
+@pytest.mark.parametrize('changes,status,reason,exit_code', [
+    ({}, 'EXECUTED_PENDING_COMPARISON', None, 0),
+    (FAILED, 'FAIL_TESTS', 'tests', 1),
+    (BROKEN, 'FAIL_SETUP', 'setup', 1),
 ])
-def test_admitted_job_runs_once_and_writes_sanitized_receipt(job, capsys, code, error, status,
-                                                            reason, exit_code):
-    job.code, job.error = code, error
+def test_job_relays_host_result_into_sanitized_receipt(job, capsys, changes, status, reason,
+                                                      exit_code):
+    job.deliver(**changes)
     assert runtime.main(command()) == exit_code
     value = job.receipt()
     assert set(value) == KEYS and value['status'] == status and value['reason'] == reason
-    assert value['job_id'] == 9 and len(value['runtime_report_sha256']) == 64
+    assert value['job_id'] == 9
+    assert value['runtime_report_sha256'] == (None if changes is BROKEN else '6' * 64)
     raw = pilot_job.RECEIPT.read_bytes()
-    assert b'private' not in raw and b'outputs/' not in raw
+    assert b'executor' not in raw.lower().replace(b'executed', b'')
     assert runtime.digest(pilot_job.RECEIPT) in capsys.readouterr().out
-    assert runtime.main(command()) == 2 and job.runs == 1
+    assert runtime.main(command()) == 2
     assert pilot_job.RECEIPT.read_bytes() == raw  # Replay cannot replace evidence.
+
+
+@pytest.mark.parametrize('changes', [
+    {'schema_version': True}, {'kind': 'other'}, {'extra': 1}, {'job_id': 10},
+    {'slot': False}, {'generation': 'b' * 32}, {'requested_sha': 'c' * 40},
+    {'release_sha256': '0' * 64}, {'binding_sha256': '0' * 64},
+    {'admission_sha256': '0' * 64}, {'executor_container_id': 'short'},
+    {'executor_image_id': 'latest'}, {'executor_network_id': None}, {'oom_killed': 0},
+    {'oom_killed': True}, {'executor_exit': 1}, {'executor_exit': None}, {'test_exit': 1},
+    {'test_exit': False}, {'source_tree': 'f' * 40}, {'source_tree': None},
+    {'runtime_report_sha256': None}, {'outcomes_sha256': None}, {'status': 'REFUSED'},
+    {'status': ['FAIL_SETUP']}, dict(FAILED, test_exit=0), dict(FAILED, executor_exit=137),
+])
+def test_bad_result_is_fail_setup_without_claims(job, changes):
+    job.deliver(**changes)
+    assert runtime.main(command()) == 1
+    value = job.receipt()
+    assert value['status'] == 'FAIL_SETUP' and value['reason'] == 'setup'
+    assert all(value[key] is None for key in pilot_job.RESULT_OBSERVED)
+
+
+@pytest.mark.parametrize('present', [False, True])
+def test_missing_or_late_result_is_fail_setup_deadline(job, monkeypatch, present):
+    if present:
+        job.deliver()
+    real = pilot_job.wait_for_result
+    ticks = iter([0, job.record['stop_at']])
+    monkeypatch.setattr(pilot_job, 'wait_for_result', lambda load, stop: real(
+        load, stop, clock=lambda: next(ticks), sleep=lambda _: None))
+    assert runtime.main(command()) == 1
+    value = job.receipt()
+    assert value['status'] == 'FAIL_SETUP' and value['reason'] == 'deadline'
+    assert value['test_exit'] is None
+
+
+def test_partly_written_result_is_retried_until_complete():
+    values = iter([ValueError(), FileNotFoundError(), {'ok': 1}])
+
+    def load():
+        item = next(values)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    assert pilot_job.wait_for_result(load, 10, clock=lambda: 0, sleep=lambda _: None) == {'ok': 1}
+
+
+@pytest.mark.parametrize('state', ['listener', 'admission', 'ACTIONS_RUNNER_INPUT_JITCONFIG',
+                                   'ACTIONS_RUNTIME_TOKEN', 'GITHUB_TOKEN'])
+def test_executor_refuses_listener_state_and_credentials(tmp_path, monkeypatch, state):
+    monkeypatch.setattr(pilot_job, 'LISTENER', tmp_path / 'listener')
+    monkeypatch.setattr(pilot_job, 'ADMISSION', tmp_path / 'admission.json')
+    runtime.refuse_listener_state({'PATH': 'x', 'ACTIONS_RUNNER_HOOK_JOB_STARTED': 'x'})
+    env = {}
+    if state == 'listener':
+        pilot_job.LISTENER.mkdir()
+    elif state == 'admission':
+        pilot_job.ADMISSION.write_text('{}')
+    else:
+        env = {state: 'x'}
+    with pytest.raises(contract.Refusal):
+        runtime.refuse_listener_state(env)
+
+
+@pytest.mark.parametrize('report,code', [(b'{}', 0), (None, 1)])
+def test_executor_exit_is_nonzero_without_a_complete_report(monkeypatch, report, code):
+    class Fake:
+        report = {'test_exit': 0}
+
+        def __init__(self, request):
+            pass
+
+        def execute(self):
+            pass
+
+    monkeypatch.setattr(runtime, 'Qualification', Fake)
+    monkeypatch.setattr(runtime, 'finished_report', lambda _: report)
+    raw = json.dumps(pilot_job.request_for(admission()).__dict__).encode()
+    assert runtime.main(['qualify'], io.BytesIO(raw)) == code
+
+
+def test_listener_bounds(tmp_path):
+    for name, value in {'memory.max': '1073741824', 'memory.swap.max': '0', 'pids.max': '512',
+                        'cpu.max': '50000 100000'}.items():
+        (tmp_path / name).write_text(value)
+    proc = tmp_path / 'status'
+    proc.write_text('CapInh:\t0\nCapPrm:\t0\nCapEff:\t0\nCapBnd:\t0\nCapAmb:\t0\nNoNewPrivs:\t1\n')
+    runtime.check_cgroup(tmp_path, proc, role='listener')
+    with pytest.raises(contract.Refusal):
+        runtime.check_cgroup(tmp_path, proc)
 
 
 @pytest.mark.parametrize('case,reason', [('absent', 'admission'), ('invalid', 'admission'),
@@ -292,46 +381,38 @@ def test_refused_job_executes_nothing(job, monkeypatch, case, reason):
         monkeypatch.setenv('GITHUB_RUN_ID', '8')
     else:
         args = command(requested_sha='c' * 40)
-    assert runtime.main(args) == 2 and job.runs == 0
+    assert runtime.main(args) == 2
     value = job.receipt()
     assert set(value) == KEYS and value['status'] == 'REFUSED' and value['reason'] == reason
     assert all(value[key] is None for key in pilot_job.RECEIPT_IDENTITY)
 
 
-@pytest.mark.parametrize('case', ['finish-oserror', 'finish-other', 'missing', 'empty',
-                                  'truncated', 'other-status', 'other-request',
-                                  'unwritable'])
-@pytest.mark.parametrize('code', [0, 1])
-def test_incomplete_runtime_report_is_fail_setup(job, tmp_path, case, code):
-    job.code = code
-    if case == 'finish-oserror':
-        job.finish_error = OSError('private disk detail')
-    elif case == 'finish-other':
-        job.finish_error = TypeError('private serialization detail')
-    elif case == 'unwritable':
-        # A directory in the report's place; execute() here skips the freshness check.
-        (tmp_path / 'evidence/runtime.json').mkdir()
-    else:
-        job.written = {'missing': False, 'empty': '', 'truncated': '{"status":',
-                       'other-status': '{"status":"FAIL_SETUP","request":{}}',
-                       'other-request': '{"status":"%s","request":{}}' % (
-                           'FAIL_TESTS' if code else 'EXECUTED_PENDING_COMPARISON')}[case]
-    assert runtime.main(command()) == 1
-    value = job.receipt()
-    assert value['status'] == 'FAIL_SETUP' and value['reason'] == 'setup'
-    assert value['runtime_report_sha256'] is None
-    assert b'private' not in pilot_job.RECEIPT.read_bytes()
+@pytest.mark.parametrize('case', ['ok', 'finish-oserror', 'finish-other', 'no-data', 'missing',
+                                  'empty', 'truncated', 'other-status', 'other-request'])
+def test_only_this_runs_complete_report_is_returned(tmp_path, case):
+    qualification = runtime.Qualification(pilot_job.request_for(admission()),
+                                          work=tmp_path, evidence=tmp_path)
+    qualification.owns_data = case != 'no-data'
+    good = json.dumps(qualification.report).encode()
+    written = {'missing': None, 'empty': b'', 'truncated': good[:-2],
+               'other-status': good.replace(b'FAIL_SETUP', b'FAIL_TESTS'),
+               'other-request': b'{"status":"FAIL_SETUP","request":{}}'}.get(case, good)
+    errors = {'finish-oserror': OSError('x'), 'finish-other': TypeError('x')}
 
+    def finish():
+        if case in errors:
+            raise errors[case]
+        if written is not None:
+            (tmp_path / 'runtime.json').write_bytes(written)
 
-def test_stale_report_is_never_attributed_to_a_run_without_data(job, tmp_path):
-    (tmp_path / 'evidence/runtime.json').write_text('{"status":"FAIL_SETUP"}')
-    qualification = runtime.Qualification(pilot_job.request_for(job.record))
-    assert runtime.finished_report(qualification) is None
+    qualification.finish = finish
+    assert runtime.finished_report(qualification) == (good if case == 'ok' else None)
 
 
 def test_unwritable_receipt_fails_an_otherwise_successful_job(job):
+    job.deliver()
     pilot_job.RECEIPT.parent.parent.rmdir()
-    assert runtime.main(command()) == 1 and job.runs == 1
+    assert runtime.main(command()) == 1
 
 
 def test_hook_admits_matching_job_and_receipts_refusal(job, monkeypatch):

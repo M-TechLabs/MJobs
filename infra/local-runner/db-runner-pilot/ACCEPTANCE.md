@@ -20,7 +20,7 @@ images, all Phase 1 evidence and paused #1907 worktrees.
 | Network ownership | Fresh exact internal/egress network IDs, unused approved CIDRs, inspected labels/membership and proxy ID; no unrelated resources modified | NOT_RUN |
 | Proxy | Image, actual config_digest and binary_sha256, 0.5 CPU/256 MiB, DNS raw-answer cap 64, every-answer deny_cidrs, unchanged allowlist, CONNECT to productionresultssa0 through productionresultssa19 from **both** slots, saved logs before cleanup | NOT_RUN fresh |
 | Negative network probes | Direct public/metadata/host egress fails; forbidden CONNECT destinations fail; both slots' peer, loopback DB and host reachability measured honestly | NOT_RUN |
-| Container isolation | UID1001, caps all zero, nnp, 1.9 CPU/4 GiB/no extra swap/512 PIDs, no mounts/ports/socket/devices/host namespaces, root guard immutable, only lease-scoped disposable writable data | NOT_RUN on new image |
+| Container isolation | UID1001, caps all zero, nnp, per-role CPU and memory (listener 0.5/1 GiB, executor 1.9/4 GiB), no extra swap, 512 PIDs, separate role networks, no mounts/ports/socket/devices/host namespaces, root guard immutable, only lease-scoped disposable writable data | NOT_RUN on new image |
 | Exact source/application | Full branches/tags, requested ref and SHA, clean checkout/tree, profile hash, dependency refusal controls, SPA built from requested SHA, output hashes, no baked checkout consumed | NOT_RUN on new image |
 | DB behavior | PG17 and Redis7 loopback only, locale en_US.utf8, SCRAM positive/negative controls, seven disposable test DBs, clean test env without proxies, template=0/dump container empty | NOT_RUN on new image |
 | Paired outcomes | Default 5/4; authenticated hosted baseline for same app SHA/profile; full collection identity/order/exclusion equality and JUnit name/outcome/skip reasons; failed shard stays failed separately | NOT_RUN on new image |
@@ -76,7 +76,8 @@ non-required live qualification window**, not activation or continuous operation
 1. Approve the named final source/workflow/blob/image/config/input/ownership
    binding and independent audit reference, the operator identity and external
    digest-only approval store/consumption mechanism. Fill in real values first.
-2. Approve two ephemeral 1.9 CPU / 4 GiB slots, shared proxy 0.5 CPU / 256 MiB,
+2. Approve two ephemeral slots, each a 0.5 CPU / 1 GiB listener and a 1.9 CPU /
+   4 GiB executor on separate internal networks, shared proxy 0.5 CPU / 256 MiB,
    exact group/labels/network ownership and measured peer-access terms. Keep
    the 1.5 CPU / 4 GiB host reserve and fresh admission checks.
 3. Name UTC start/end, registration cutoff, maximum one dispatch with matrix
