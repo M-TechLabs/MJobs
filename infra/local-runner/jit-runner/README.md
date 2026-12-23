@@ -46,10 +46,10 @@ docker run --rm -i --pull=never \
   --tmpfs /var/lib/mjobs-jit:rw,nosuid,nodev,exec,uid=1001,gid=1001,mode=0700,size=1024m \
   --tmpfs /tmp:rw,nosuid,nodev,noexec,uid=1001,gid=1001,mode=0700,size=64m \
   --tmpfs /run:rw,nosuid,nodev,noexec,uid=1001,gid=1001,mode=0700,size=16m \
-  [-e HTTPS_PROXY=http://mjobs-main-integration-egress-proxy:3128 \
-   -e HTTP_PROXY=http://mjobs-main-integration-egress-proxy:3128 \
-   -e https_proxy=http://mjobs-main-integration-egress-proxy:3128 \
-   -e http_proxy=http://mjobs-main-integration-egress-proxy:3128 \
+  [-e HTTPS_PROXY=http://b1-pilot-proxy:3128 \
+   -e HTTP_PROXY=http://b1-pilot-proxy:3128 \
+   -e https_proxy=http://b1-pilot-proxy:3128 \
+   -e http_proxy=http://b1-pilot-proxy:3128 \
    -e NO_PROXY=localhost,127.0.0.1,::1 -e no_proxy=localhost,127.0.0.1,::1] \
   mjobs-jit-runner@sha256:c4afc945bbaabeda6aa7cc7e78c52c0c58d46d0bea0554ca07474ec0e5f5ac40 \
   < encoded_jit_config
@@ -181,8 +181,8 @@ measure live Docker allocation plus incumbent containers.
   in its qualified contract; B1 must keep per-job isolation/network lifecycle and
   attribution adapters until the coordinator approves any per-job variant. Do not
   reuse the historical pilot proxy `be569d48...` or old-CIDR proxy candidates.
-- Proxy runtime: attach it to the internal runner network with alias
-  `mjobs-main-integration-egress-proxy`, then connect it to a non-internal
+- Proxy runtime: for B1, attach it to the internal runner network with alias
+  `b1-pilot-proxy` (the runner's `runtime.PROXY` value), then connect it to a non-internal
   egress bridge `10.254.90.16/28`; no published port. Use its qualified
   runtime flags (`--read-only --cap-drop ALL --security-opt
   no-new-privileges:true --user 1002:1002 --cpus 0.5 --memory 256m
@@ -216,7 +216,7 @@ performed (no secrets/live registration allowed). Operator step after explicit
 authorization and fresh exact-head review:
 
 1. Create a fresh per-job internal network `10.254.90.0/28` and attach only
-   the qualified proxy (alias `mjobs-main-integration-egress-proxy`) plus
+   the qualified proxy (alias `b1-pilot-proxy`) plus
    egress bridge `10.254.90.16/28`; confirm no other containers/ports.
 2. Generate a single-use JIT config with a dedicated fine-grained PAT (do not
    use agent tokens in repo/PR/argv/logs) and pipe `encoded_jit_config`
