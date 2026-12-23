@@ -309,7 +309,8 @@ def consume_release(directory: Path, release_sha256: str, nonce: str) -> None:
 
 
 def attribute_job(run: object, job: object, *, runner_id: str, runner_name: str,
-                  runner_group_id: int, release_sha256: str) -> dict:
+                  runner_group_id: int, release_sha256: str,
+                  allowed_labels: frozenset = POOL_LABELS) -> dict:
     """Bind the job GitHub actually assigned to the runner this lease registered.
 
     Inputs are raw REST run and job objects fetched by the trusted adapter. This
@@ -339,7 +340,7 @@ def attribute_job(run: object, job: object, *, runner_id: str, runner_name: str,
             or job.get("runner_group_id") != runner_group_id, "job ran on a different runner")
     labels = job.get("labels")
     _refuse(not isinstance(labels, list) or not all(isinstance(item, str) for item in labels)
-            or POOL_LABEL not in labels or not set(labels) <= POOL_LABELS,
+            or POOL_LABEL not in labels or not set(labels) <= allowed_labels,
             "job did not request the pool labels")
     _refuse(not _match(run.get("path"), r"\.github/workflows/[A-Za-z0-9._-]+\.yml(@.+)?"),
             "workflow path required")
