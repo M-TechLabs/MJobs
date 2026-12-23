@@ -10,6 +10,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import event, inspect, select, text
 
+from packages.persistence import models as m
 from packages.persistence.resume_outcomes import bindings, events
 from packages.persistence.store import Store, identity
 from services.tracking.resume_outcomes import (
@@ -41,7 +42,30 @@ class ResumeOutcomeRetryPostgresTests(unittest.TestCase):
         self.other_application_id = "application-" + uuid4().hex
         self.other_binding = self._binding(self.other_application_id)
         with self.store.engine.begin() as connection:
+            # Bindings reference real applications; outcomes are recorded only for REAL ones.
+            for application_id in (self.application_id, self.other_application_id):
+                self._insert_real_application(connection, application_id)
             connection.execute(bindings.insert(), [self.binding, self.other_binding])
+
+    def _insert_real_application(self, connection, application_id):
+        suffix = application_id
+        company_id = f"company-{suffix}"
+        job_id = f"job-{suffix}"
+        route_id = f"route-{suffix}"
+        requisition = f"REQ-{suffix}"
+        connection.execute(m.companies.insert().values(
+            id=company_id, name="Synthetic company", domain=f"{suffix}.example.test"))
+        connection.execute(m.jobs.insert().values(
+            id=job_id, company_id=company_id, requisition=requisition, title="Synthetic role",
+            description="Synthetic description", skills=[], location="Remote", remote_type="REMOTE"))
+        connection.execute(m.routes.insert().values(
+            id=route_id, job_id=job_id, company_id=company_id, provider="fixture",
+            tenant="synthetic", requisition=requisition,
+            url="https://synthetic.example.test/jobs/1"))
+        connection.execute(m.applications.insert().values(
+            id=application_id, job_id=job_id, route_id=route_id, profile_id=self.profile_id,
+            profile_version="1", state="PREPARED", target="REAL", fact_ids=[], trace=[],
+            created_at="2026-11-01T00:00:00+00:00", document_version=1))
 
     def _binding(self, application_id):
         binding_id = identity("resume-outcome-binding", self.profile_id, application_id)

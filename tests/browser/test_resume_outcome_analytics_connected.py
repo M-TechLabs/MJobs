@@ -14,7 +14,7 @@ from fixtures.browser_ports import bound_browser_socket
 from fixtures.mock_server import fixture_server
 from playwright.sync_api import expect, sync_playwright
 import uvicorn
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -51,6 +51,11 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                 discover(store, fixture_origin, "fixture")
                 job = next(row for row in store.jobs("fixture") if row["requisition"] == "B")
                 application_id = prepare(store, job["id"], "fixture", root / "outputs")
+            # Outcomes are recorded only for real applications. Mark this synthetic one REAL;
+            # nothing is submitted, and the mounted API still performs the recording.
+            with store.engine.begin() as connection:
+                connection.execute(update(m.applications).where(
+                    m.applications.c.id == application_id).values(target="REAL"))
             with store.engine.connect() as connection:
                 resume = connection.execute(select(m.documents).where(
                     m.documents.c.application_id == application_id,

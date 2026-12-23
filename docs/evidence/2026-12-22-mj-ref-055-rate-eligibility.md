@@ -1,9 +1,9 @@
 # MJ-REF-055 (#466): rate eligibility and observation-time guards
 
 Result: **PARTIAL**. #466 stays open. Synthetic fixtures only; no submissions or provider calls.
-"Changed behaviour" and "Checks" describe `e69995c76`, the commit that added this file. The
-recording control was added later, at `342ad0d13` (see "Recording control"). The checklist and
-gaps describe `342ad0d13`.
+"Changed behaviour" and the early "Checks" describe `e69995c76`, the commit that added this
+file. The recording control was added at `342ad0d13`; its section below describes the REAL-only
+scope decided later. The checklist and gaps describe the current branch.
 
 ## Changed behaviour
 
@@ -34,45 +34,49 @@ gaps describe `342ad0d13`.
 
 The 2026-12-14 browser receipt covers earlier source and does not prove this view.
 
-## Recording control (`342ad0d13`)
+## Recording control (REAL-only, owner decision item 82)
 
-Mounted scope: "Resume used and outcomes" in the application details pane, shown only when the
-application belongs to the active profile and its `target` is `REAL`. The application gets
-`REAL` when it is prepared for a route other than `mock-ats`; the value does not mean that
-anything was submitted.
+Owner decision: resume outcomes are recorded for **real** applications only. Practice (`MOCK`,
+including `mock-ats` fixtures) and externally reported (`EXTERNAL_REPORTED`) applications are
+refused in every layer:
 
-- Reads nothing until the user opens it. Saving a resume revision needs a confirmation checkbox.
-- Offers the application's prepared resume revisions, then six outcome kinds with a date and time.
-- Reads back through `GET /profiles/{profile_id}/applications/{application_id}/resume-outcomes`.
-- Saved reports cannot be edited or removed.
+- Service (`services/tracking/resume_outcomes.py`): version reports, observed outcomes and
+  per-application readback raise `ResumeOutcomeNotReal` for any other target. Analytics count only
+  reports whose application is still `REAL`, so reports stored before a target change do not count.
+- API (`apps/api/resume_outcomes.py`): the refusal returns 422 with code
+  `RESUME_OUTCOME_NOT_REAL`.
+- UI (`apps/web/src/main.tsx`, `resume-outcome-recorder.tsx`): the "Resume used and outcomes"
+  panel is mounted for every application in the active profile. For a non-`REAL` application it
+  shows a refusal and makes no requests, so the refusal is reachable from the details pane.
 
-Not shown for `MOCK` applications, which include `mock-ats` fixture applications, or for
-manually logged external applications (`EXTERNAL_REPORTED`).
+For `REAL` applications the panel offers the application's prepared resume revisions, then six
+outcome kinds with a date and time. It reads nothing until opened, saving a resume revision needs
+a confirmation checkbox, and saved reports cannot be edited or removed. The `REAL` target is set
+when an application is prepared for a route other than `mock-ats`; it does not mean that anything
+was submitted.
 
-**Mismatch with the issue contract (flagged, production unchanged):** #466 asks to link
-applications to immutable resume versions and does not limit this to `REAL`. The service and API
-accept any target that has a prepared resume document. The web control is narrower than both.
-The Analytics empty state now names the panel and says it covers only the applications that
-panel supports, so it no longer tells users to record reports for excluded applications. Widening
-or keeping the limit is an open decision.
+Scope is now settled as REAL-only. The issue text (#466) does not itself limit scope to REAL; the
+owner decision narrows it, and the acceptance checklist below notes that.
 
-| Check at `342ad0d13` (Windows, Python 3.12, SQLite) | Result |
+| Check (Windows, Python 3.12, SQLite; branch head containing this document) | Result |
 | --- | --- |
-| `pytest tests/integration/test_resume_outcome_observations.py` | 16 passed |
-| `vitest run resume-outcome` (two files) | 11 passed |
-| `tsc --noEmit`, `eslint` on changed web sources, `scripts/lint.mjs` | PASS |
-| catalogue, progress, dashboard, repository policy, diff check, provenance | PASS |
+| `pytest tests/integration/test_resume_outcome_observations.py` | 19 passed, 2 subtests passed |
+| `vitest run resume-outcome` (two files) | 13 passed |
+| `tsc --noEmit` (`npm --prefix apps/web run typecheck`) | exit 0 |
+| `python -m tools.verification.progress validate` | PASS |
+| `python -m tools.verification.commit_provenance --commit HEAD` | PASS |
+| Ruff | NOT_RUN (not installed) |
 | Web build, control seen in a running app | NOT_RUN |
-| PostgreSQL retry suite | NOT_RUN |
-| Connected Chromium test | NOT_RUN; it posts to the API and does not use the control |
+| PostgreSQL retry suite `tests/integration/test_resume_outcome_retries_postgres.py` | NOT_RUN: needs `MJOBS_TEST_POSTGRES_URL` and a fixture slot grant. Its setup now inserts REAL application rows; the helper was checked only against SQLite. |
+| Connected Chromium test `tests/browser/test_resume_outcome_analytics_connected.py` | NOT_RUN: needs a built `apps/web/dist` and Playwright; it skips without the build. It now marks its synthetic application REAL and posts to the API. |
 | Hosted checks, independent audit of the final head | NOT_RUN |
-| Ruff, dedicated secret scanner, full unit suite | NOT_RUN |
+| Full unit suite | NOT_RUN |
 
 ## Acceptance checklist
 
 - [ ] Link applications to immutable versions and timestamped outcomes. The service and API
-  do this. The web control covers `REAL` applications only, and prerequisite MJ-REQ-121 is
-  PARTIAL.
+  do this for `REAL` applications only, per the owner decision; practice and external reports
+  are refused. Prerequisite MJ-REQ-121 is PARTIAL.
 - [ ] Counts/rates with time windows, sample sizes and unknowns. Present, with the guards
   above. Offer, rejection and withdrawal are still merged into one "outcome" category.
 - [ ] Observational labelling without causal claims. Covered by service and component tests;

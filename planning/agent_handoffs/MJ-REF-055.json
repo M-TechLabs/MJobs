@@ -1,38 +1,46 @@
 {
   "schema_version": 1,
   "task_id": "MJ-REF-055",
-  "objective": "Refs #466: record resume version and outcomes (web control on REAL applications only)",
+  "objective": "Refs #466: record resume version and outcomes for real applications only (owner decision, item 82)",
   "owner": "orca_session_id:1fa085d6-ef4b-4a86-b14a-2c2a157180a2",
   "branch": "MulattoTech/mj-466-resume-outcome-takeover",
-  "head_sha": "86b37bdb4 (before the stale-metadata and replay fix commit)",
+  "head_sha": "e7f8d0a2c (before the REAL-only review fixes; this commit records them)",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "Owner decision: REAL-only web control vs any-target service scope. Then run the later gates in docs/evidence/2026-12-22-mj-ref-055-rate-eligibility.md, independent exact-head audit, then draft PR (Refs #466) when a push is admitted",
+  "next_action": "Independent exact-head review of the REAL-only fixes; run the NOT_RUN gates (PostgreSQL retry suite and Chromium connected test under a slot grant, web build, hosted checks); then draft PR (Refs #466) when a push is admitted",
   "created_at": "2026-12-23T01:47:17.775485+00:00",
   "requirements": [],
   "tests": [
     {
-      "command": "At 077dc63ef: SQLite resume outcome integration 16 passed; vitest resume-outcome 11 passed; tsc, eslint, lint.mjs",
+      "command": "pytest tests/integration/test_resume_outcome_observations.py (SQLite, Windows, Python 3.12)",
+      "result": "PASS: 19 passed, 2 subtests passed"
+    },
+    {
+      "command": "npm --prefix apps/web run test -- resume-outcome",
+      "result": "PASS: 13 passed"
+    },
+    {
+      "command": "npm --prefix apps/web run typecheck",
+      "result": "PASS: exit 0"
+    },
+    {
+      "command": "python -m tools.verification.progress validate",
       "result": "PASS"
     },
     {
-      "command": "Docs correction: repository policy, progress validate, diff check, provenance",
-      "result": "PASS"
+      "command": "PostgreSQL retry suite tests/integration/test_resume_outcome_retries_postgres.py",
+      "result": "NOT_RUN: needs MJOBS_TEST_POSTGRES_URL and a fixture slot grant; setup inserts REAL application rows (helper checked against SQLite only)"
     },
     {
-      "command": "PostgreSQL retry suite",
-      "result": "NOT_RUN"
+      "command": "Connected Chromium test tests/browser/test_resume_outcome_analytics_connected.py",
+      "result": "NOT_RUN: needs built apps/web/dist and Playwright and a slot grant"
     },
     {
-      "command": "Chromium connected test (does not use the recording control)",
-      "result": "NOT_RUN"
-    },
-    {
-      "command": "Hosted CI, independent audit of final head, web build at 077dc63ef, ruff, secret scan, full suite",
+      "command": "Ruff, web build, hosted checks, independent audit, full unit suite",
       "result": "NOT_RUN"
     }
   ],
   "blockers": [
-    "Scope mismatch: issue #466 and API do not limit to REAL; web control excludes MOCK and EXTERNAL_REPORTED applications; production unchanged, decision open",
-    "#466 PARTIAL: outcome categories merged; variant rows share labels; no export/restore of outcome history; no report correction; windows use report time; MJ-REQ-121 PARTIAL"
+    "#466 PARTIAL: outcome categories merged; variant rows share labels; no export/restore of outcome history; no report correction; windows use report time; MJ-REQ-121 PARTIAL",
+    "Owner decision (item 82) is REAL-only; practice and external applications are refused in service, API and UI."
   ]
 }
