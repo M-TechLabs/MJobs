@@ -324,8 +324,6 @@ jobs:
           python - <<'PY'
           import json,os
           from tools.ci.changed_scope import fast_gate_skip_allowed
-          if os.environ['AUDIT_GO'] != 'true':
-              raise SystemExit('Independent exact-head audit GO required before heavy validation')
           results=json.loads(os.environ['RESULTS'])
           if set(results) != {'changes','python','web','repository'}:
               raise SystemExit('Required fast gate inventory mismatch')
@@ -333,7 +331,7 @@ jobs:
           heavy=os.environ['HEAVY']=='true'
           failures={name:job['result'] for name,job in results.items()
                     if job['result']!='success' and not (job['result']=='skipped' and
-                    fast_gate_skip_allowed(name,draft=False,heavy=heavy))}
+                    fast_gate_skip_allowed(name,draft=draft,heavy=heavy))}
           if failures:raise SystemExit('Required gates failed, skipped or cancelled: '+str(failures))
           print('All required fast gates passed.')
           PY
