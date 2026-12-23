@@ -5,20 +5,21 @@
   "parent_requirement_id": "MJ-REQ-122",
   "github_issue": 361,
   "issue_title": "[MJ-REQ-122.L06] Later application adapter: Dayforce",
-  "recorded_at_utc": "2026-12-23T23:43:12Z",
+  "recorded_at_utc": "2026-12-23T23:56:10Z",
   "status": "PARTIAL",
   "candidate_verdict": "REVIEW_ONLY_ROUTE_AND_STATIC_FORM_CONTRACT_DEMONSTRATED_LOCALLY_LIVE_READ_ONLY_VALIDATION_NOT_RUN",
-  "scope": "Dayforce is independently traceable as a review-first application adapter: strict public route normalization on https://<environment>.dayforcehcm.com/CandidatePortal/<locale>/<tenant> with an optional numeric /Posting/View/<id> requisition, value-free static markup form metadata extraction through the shared analyzer, embedded-challenge refusal, and human-review gating for required, unknown, custom, sensitive, credential, and ambiguous controls. Every non-empty label, aria-label, and placeholder must normalize to a known contact prompt. Document upload, mock fixture upload, live form interaction, and submission remain unsupported and declared false. External submission and all live provider calls were kept OFF for this dispatch; deterministic fixtures and offline sentinels are used.",
+  "scope": "Dayforce is independently traceable as a review-first application adapter: strict public route normalization on https://<environment>.dayforcehcm.com/CandidatePortal/<locale>/<tenant> with an optional numeric /Posting/View/<id> requisition, value-free static markup form metadata extraction through the shared analyzer, embedded-challenge refusal, and human-review gating for required, unknown, custom, sensitive, credential, and ambiguous controls. Every non-empty label, aria-label, and placeholder must normalize to a known contact prompt, and free-form/unsupported controls stay in review even with known prompts. Document upload, mock fixture upload, live form interaction, and submission remain unsupported and declared false. External submission and all live provider calls were kept OFF for this dispatch; deterministic fixtures and offline sentinels are used.",
   "repository": "M-TechLabs/MJobs",
   "source": {
     "branch": "MulattoTech/r-361",
     "base_commit": "64aa8f6f30a697969a78efa10113a1502f9c16d5",
-    "tested_commit": "84616f18809003b2c5bef31aadab8b40c4eeb22f",
+    "tested_commit": "a535bbec9a7cd38c06838165373246adcd551818",
     "evidence_only_on_top": true,
     "slice_changed_files": [
       "docs/OWNERSHIP_INDEX.json",
       "services/applications/AREA.md",
       "services/applications/adapters/dayforce.py",
+      "services/applications/adapters/lever_markup.py",
       "services/applications/form_review_providers.py",
       "services/applications/provider_registry.py",
       "tests/fixtures/adapter_361/dayforce/challenge.html",
@@ -42,7 +43,8 @@
     "source_sha256": {
       "docs/OWNERSHIP_INDEX.json": "F42D3DBD7858FA8BDAD6C24A06757C31BFA95791B07477E92B647E64640203DF",
       "services/applications/AREA.md": "7D6CC5BEB5B474594697488B9F234CBFFA916884F32D1D20F3E53D398B1DCEF9",
-      "services/applications/adapters/dayforce.py": "DBF34F4BC180B25240F5CEF173DE473A235D1B2EBEDD14FFAC1F39EA4A8F1715",
+      "services/applications/adapters/dayforce.py": "FB5BB1038A08B3D7AEB1FB0D9F6279054BC28F1FC3E2CB2C726DCC2689DBADFA",
+      "services/applications/adapters/lever_markup.py": "68E849CD7EEA8E778D9C2F747E7A6670B94F15FE14771B3E8393EE1D8EE6E602",
       "services/applications/form_review_providers.py": "CEACD7FE516656C4B4F5313EEDF320BEFE92F57BF679E201725FA37586B99DA4",
       "services/applications/provider_registry.py": "046CE60F2CABC9715F83A42DF59A0751D91D83237E3FCAB1023884A750DC2C2E",
       "tests/fixtures/adapter_361/dayforce/challenge.html": "CB5E3F44D192D3EAB882E9DE48D337B8A086F42C02EACEB2763C453FE1F5D148",
@@ -59,9 +61,38 @@
       "tests/unit/test_application_adapter_contract_matrix_225.py": "F4C5793EA478A2DF93607D27E10B97AF653FEAF4F473C296DE78CCBA84004B7D",
       "tests/unit/test_application_adapter_contract_sustain_225.py": "24D42D5EC945D176121FC7CA7E6DA2132AEA2D005E8DDD2B6E5B478209B6C95F",
       "tests/unit/test_application_adapter_registry_parity_225.py": "98CE30D5BC76680C7F4B72E94686A10219CEC55B73240C6FC6B4DEE9A0BA7D44",
-      "tests/unit/test_dayforce_adapter_contract_361.py": "8E3DF1402427D402BCD0C36522904C0BD6174629E65159D79C09CFA56954F290",
+      "tests/unit/test_dayforce_adapter_contract_361.py": "4C139115621B400495588C7A5EB7172FE185C32A567903D0C1BDB33CDF97B404",
       "tests/unit/test_extension_point_contracts.py": "16808C781C99330C8552DFF3DB48F209A221229860507F1B00CB7C7FFAECE7D3",
       "tests/unit/test_fleet_t05_registry.py": "8E369923EA2D39A9D90E5B7855B1529DB65173BC7AA2CD08FCCAA7CFD218FBBE"
+    }
+  },
+  "review_followup": {
+    "no_go_revision": "057ca6c424cf989eb9912c61ba4e00f6ab182dec",
+    "findings": [
+      {
+        "finding": "Dayforce reused the unhardened lever_markup parser: self-closing textarea/script/template/label and raw-text markup could leak applicant values into labels, create phantom fields, and return ANALYZED.",
+        "status": "ADDRESSED",
+        "fix": "Synced services/applications/adapters/lever_markup.py byte-for-byte to PR #2001 head bea208eae8df5bfd3703b549cb1454696d200b92 (hardening commit fe66e87b3c7a3efa7fab6e6550c723f1dbf94034, PR #2001 armed) instead of writing a second parser fix: textarea content is raw and never read as label metadata or markup, self-closing slashes never close non-void elements, raw-text containers stay inert until their real end tag, and unclosed elements fail closed with MARKUP_PARSE_FAILED.",
+        "regression_tests": [
+          "tests/unit/test_dayforce_adapter_contract_361.py::DayforceApplicationAdapterTests::test_self_closing_non_void_markup_keeps_raw_text_and_fails_closed covers self-closing textarea with a real end tag (value never leaks, labels stay cover note), unclosed self-closing textarea/textarea-with-value/label/form shapes returning MARKUP_PARSE_FAILED through both analyze_lever_markup and analyze_application_form, self-closing script/style/noscript/template raw-text with embedded phantom input staying inert and not leaking values or phantom fields, unclosed raw-text containers failing closed, and self-closing form/label with real end tags plus void input remaining valid."
+        ]
+      },
+      {
+        "finding": "A free-form textarea with a visible known label (for example Email) returned ANALYZED instead of REVIEW_REQUIRED.",
+        "status": "ADDRESSED",
+        "fix": "Adopted PR #2001's supported-contact-control gate in Dayforce requires_human_review: only input controls with contact input types and select controls without input_type can avoid human review; free-form textareas, file/hidden/submit/unknown input types, and non-input/select tags require review even when a visible or accessible prompt is a known contact prompt.",
+        "regression_tests": [
+          "tests/unit/test_dayforce_adapter_contract_361.py::DayforceApplicationAdapterTests::test_free_form_textarea_with_known_visible_label_requires_review covers textarea with visible Email label, wrapped known label, aria-label Email, placeholder Email, and familiar email name/id, plus file/hidden/submit/range/password controls with known Email prompts; all require review with no private values leaked, while supported contact input/select controls still analyze as ANALYZED."
+        ]
+      }
+    ],
+    "pr_2001_dependency": {
+      "pr": 2001,
+      "issue": 347,
+      "pr_head": "bea208eae8df5bfd3703b549cb1454696d200b92",
+      "hardening_commit": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+      "shared_file": "services/applications/adapters/lever_markup.py",
+      "note": "No changes were made to PR #2001's branch; the identical hardened lever_markup.py content was adopted so this branch builds on that fix and does not duplicate it."
     }
   },
   "declared_capabilities": {
@@ -88,11 +119,11 @@
       "result": "PASS",
       "evidence": [
         "tests/fixtures/adapter_361/dayforce/ contains nine synthetic HTML fixtures (standard contact, custom question, required contact, protected password field, sensitive identity, documents, embedded challenge, malformed markup, no form) and expected_reports.json pinning exact value-free reports.",
-        "tests/unit/test_dayforce_adapter_contract_361.py adds offline contract tests for route normalization rejection shapes, metadata consistency, prompt authority, ambiguous controls, malformed/oversized/non-UTF-8 inputs, fixture report determinism, private marker suppression, and network/browser sentinels.",
+        "tests/unit/test_dayforce_adapter_contract_361.py adds offline contract tests for route normalization rejection shapes, metadata consistency, prompt authority, ambiguous controls, malformed/oversized/non-UTF-8 inputs, fixture report determinism, private marker suppression, and network/browser sentinels, plus NO-GO regressions for self-closing/raw-text parser leaks and free-form/unsupported controls with known prompts.",
         "Existing registry-wide contracts were updated to register Dayforce: test_application_adapter_contract.py, test_application_adapter_contract_sustain_225.py, test_application_adapter_contract_matrix_225.py, test_application_adapter_registry_parity_225.py, test_fleet_t05_registry.py, and test_extension_point_contracts.py.",
-        "Focused adapter/contract suite passed: 226 passed, 124 subtests passed in 8.42s.",
-        "Broader affected adapter, form-review, detection, and route unit suite passed: 828 passed, 1250 subtests passed in 48.84s.",
-        "Affected integration suites (application adapter context, adapter contract gap, application knowledge, ATS knowledge handoff, fleet provider dispatch, BambooHR adapter, fleet provider identity) passed: 55 passed, 13 subtests passed in 73.64s."
+        "Focused adapter/contract suite on tested source commit passed: 228 passed, 148 subtests passed in 6.13s.",
+        "Broader affected adapter, form-review, detection, and route unit suite passed: 830 passed, 1274 subtests passed in 46.32s.",
+        "Affected integration suites (application adapter context, adapter contract gap, application knowledge, ATS knowledge handoff, fleet provider dispatch, BambooHR adapter, fleet provider identity, Lever form-review flow/security) passed: 68 passed, 9 skipped (PostgreSQL opt-in NOT_RUN), 28 subtests passed in 92.22s."
       ]
     },
     {
@@ -107,7 +138,7 @@
       "criterion": "Record limitations and last-tested evidence.",
       "result": "PASS",
       "evidence": [
-        "This evidence record binds the exact tested commit, source hashes, executed commands/results, limitations, and remaining NOT_RUN item.",
+        "This evidence record binds the exact tested commit, source hashes, executed commands/results, limitations, review follow-up, and remaining NOT_RUN item.",
         "services/applications/AREA.md records the Dayforce review-only boundary under MJ-REQ-122.L06 and docs/OWNERSHIP_INDEX.json was regenerated and checked current.",
         "No canonical acceptance matrix, planning index, progress dashboard, issue state, setting, or ruleset was modified."
       ]
@@ -118,7 +149,8 @@
       "evidence": [
         "No anti-bot or access-control bypass code was added.",
         "tests/fixtures/adapter_361/dayforce/challenge.html pins fail-closed CHALLENGE_PROTECTED behavior without leaking fixture site keys or values; tests/fixtures/adapter_361/dayforce/protected_field.html pins CREDENTIAL_FIELD review.",
-        "Capabilities declare submission, live_form_interaction, document_upload, and mock_fixture_upload false; no live execution path exists."
+        "Capabilities declare submission, live_form_interaction, document_upload, and mock_fixture_upload false; no live execution path exists.",
+        "The adopted lever_markup hardening only fails closed more strictly and keeps raw applicant values out of static metadata; it adds no bypass or interaction capability."
       ]
     }
   ],
@@ -135,22 +167,22 @@
     {
       "command": "python -m pytest -q tests/unit/test_dayforce_adapter_contract_361.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_fleet_t05_registry.py tests/unit/test_extension_point_contracts.py tests/unit/test_application_form_review_providers.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_adapter_capability_225.py",
       "result": "PASS",
-      "summary": "226 passed, 124 subtests passed in 8.42s"
+      "summary": "228 passed, 148 subtests passed in 6.13s"
     },
     {
       "command": "python -m pytest -q <54 affected tests/unit files: *adapter*, *form_review*, *ats_detection*, *fleet_t05*, *fleet_t07*, *fleet_t08*, *application_form_input_security*, *extension_point_contracts*>",
       "result": "PASS",
-      "summary": "828 passed, 1250 subtests passed in 48.84s"
+      "summary": "830 passed, 1274 subtests passed in 46.32s"
     },
     {
-      "command": "python -m pytest -q tests/integration/test_application_adapter_context_122.py tests/integration/test_application_adapter_ordinary_context_122.py tests/integration/test_adapter_contract_gap_225.py tests/integration/test_application_knowledge.py tests/integration/test_ats_knowledge_handoff_085.py tests/integration/test_fleet_t05_provider_dispatch.py tests/integration/test_bamboohr_adapter_354.py tests/integration/test_fleet_t08_provider_identity.py",
-      "result": "PASS",
-      "summary": "55 passed, 13 subtests passed in 73.64s"
+      "command": "python -m pytest -q tests/integration/test_application_adapter_context_122.py tests/integration/test_application_adapter_ordinary_context_122.py tests/integration/test_adapter_contract_gap_225.py tests/integration/test_application_knowledge.py tests/integration/test_ats_knowledge_handoff_085.py tests/integration/test_fleet_t05_provider_dispatch.py tests/integration/test_bamboohr_adapter_354.py tests/integration/test_fleet_t08_provider_identity.py tests/integration/test_lever_form_review_flow.py tests/integration/test_lever_form_review_security.py",
+      "result": "PARTIAL",
+      "summary": "68 passed, 9 skipped (PostgreSQL opt-in NOT_RUN), 28 subtests passed in 92.22s"
     },
     {
-      "command": "python -m tools.ownership_index --write && python -m tools.ownership_index --check",
+      "command": "python -m tools.ownership_index --check",
       "result": "PASS",
-      "summary": "Ownership index: UPDATED; Ownership index current: docs/OWNERSHIP_INDEX.json"
+      "summary": "Ownership index current: docs/OWNERSHIP_INDEX.json"
     },
     {
       "command": "python -m tools.ci.check_repository",
@@ -183,25 +215,31 @@
       "summary": "PASS: provenance complete for 19 source files"
     },
     {
-      "command": "gitleaks 8.30.1 git . --log-opts=origin/main..HEAD --redact --no-banner --gitleaks-ignore-path .gitleaksignore",
+      "command": "python -m tools.verification.commit_provenance --commit a535bbec9a7cd38c06838165373246adcd551818",
       "result": "PASS",
-      "summary": "source commit scanned: 1 commit, no leaks found"
+      "summary": "PASS: provenance complete for 3 source files"
+    },
+    {
+      "command": "docker run --rm --network none --mount type=bind,source=<temp-clone>,target=/repo -w /repo ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git /repo --log-opts=origin/main..HEAD --redact --no-banner --report-format json --report-path /repo/gitleaks-report.json --gitleaks-ignore-path /repo/.gitleaksignore",
+      "result": "PASS",
+      "summary": "tested source HEAD a535bbec9: 3 commits scanned, no leaks found, report findings=0 on temporary clone"
     }
   ],
   "limits": [
     "Route normalization accepts only https://<environment>.dayforcehcm.com/CandidatePortal/<locale>/<tenant> with an optional numeric /Posting/View/<id> requisition; non-identity tracking query keys are stripped, while route-bearing or repeated keys, malformed queries, missing or invalid locale/tenant, non-HTTPS schemes, explicit ports, userinfo, fragments, backslashes, non-ASCII URLs, www/root/extra-subdomain hosts, path case variants, extra path segments, and conflicting tenant, requisition, host, or locale metadata are rejected.",
     "Shared jobs.dayforcehcm.com boards, root /CandidatePortal or /CandidatePortal/apply paths, /mydayforce/ internal portals, dayforce.com hosts, custom career domains, and legacy path shapes are not accepted by route normalization; those remain detection-only until observed safely.",
     "The adapter is review-first static markup analysis only: there are no fill, upload, validation, submit, or confirmation methods; capabilities document_upload, mock_fixture_upload, live_form_interaction, and submission are false.",
-    "Static markup analysis cannot establish rendered visibility or interactivity. Required contact fields, credentials, sensitive identity fields, custom prompts, ambiguous identities, malformed markup, and challenge-protected forms stay in REVIEW_REQUIRED; every non-empty label, aria-label, and placeholder must normalize to a known contact prompt.",
+    "Static markup analysis cannot establish rendered visibility or interactivity. Required contact fields, credentials, sensitive identity fields, custom prompts, ambiguous identities, malformed markup, challenge-protected forms, free-form textareas, and unsupported controls stay in REVIEW_REQUIRED even when a visible or accessible prompt is a known contact prompt.",
+    "services/applications/adapters/lever_markup.py is currently identical to PR #2001's hardened file (head bea208eae8df5bfd3703b549cb1454696d200b92). PR #2001 remains open and armed at the time of this record; if PR #2001 merges first, this shared file should merge cleanly or be rechecked against its merged content.",
     "No live Dayforce page, tenant, posting, form, upload, submission, or confirmation was inspected. The issue acceptance item for bounded live read-only validation remains NOT_RUN due to the dispatch network ban, so this record is PARTIAL.",
-    "The adapter remains compatible with PR #1990 (open) review-first knowledge resolution: route_normalization is true, submission/document_upload/live_form_interaction are false, autofill is absent/false, human_review_for_uncertainty is true, and normalize_route returns a canonical mapping.",
     "Full tests/unit, browser tests, PostgreSQL/Redis integration, web build, hosted CI, independent non-author review, and publication remain NOT_RUN or pending in this slice; open PR #1995 and PR #1998 branches were left untouched.",
-    "Shared-file edits are limited to services/applications/provider_registry.py (one builtin entry), services/applications/form_review_providers.py (ASCII route provider entry and dispatch branch), services/applications/AREA.md (new section), docs/OWNERSHIP_INDEX.json (regenerated), and registry contract test provider lists."
+    "Shared-file edits are limited to services/applications/provider_registry.py (one builtin entry), services/applications/form_review_providers.py (ASCII route provider entry and dispatch branch), services/applications/adapters/lever_markup.py (identical adoption of PR #2001 hardening), services/applications/AREA.md (new section), docs/OWNERSHIP_INDEX.json (regenerated), and registry contract test provider lists."
   ],
   "controls": [
     "All new tests use synthetic fixture markup and in-process calls only.",
     "No network request, browser process, credentials, accounts, secrets, settings change, external form interaction, or submission occurred during test execution.",
     "Offline tests patch socket and subprocess.Popen to fail if any provider resolution or analysis attempts network or browser activity.",
-    "Offline tests assert decoy private fixture values and custom prompt copy never appear in analysis output and every projected field contains only id, name, type, required, and review_reason."
+    "Offline tests assert decoy private fixture values and custom prompt copy never appear in analysis output and every projected field contains only id, name, type, required, and review_reason.",
+    "Gitleaks validation used the pinned ghcr.io/gitleaks/gitleaks container digest on a disposable temporary clone with --network none; no binaries from C:\\Tools\\Diagnostics or old evidence folders were opened or executed."
   ]
 }
