@@ -10,6 +10,10 @@ from services.company_discovery.contact_proposals import (
     read_contact_proposal,
     review_contact_proposal,
 )
+from services.company_discovery.public_contact_proposals import (
+    MAX_PUBLIC_SOURCES,
+    create_public_source_contact_proposals,
+)
 
 
 class _Input(BaseModel):
@@ -48,6 +52,22 @@ class ContactProposalDismiss(_Input):
     dismissed_at: str = Field(min_length=1, max_length=64)
 
 
+class PublicSourceInput(_Input):
+    source_id: str = Field(min_length=1, max_length=128)
+    source_type: str = Field(min_length=1, max_length=80)
+    url: str = Field(min_length=1, max_length=2000)
+    enabled: bool = False
+
+
+class ContactProposalPublicSourcesCreate(_Input):
+    company_id: str = Field(min_length=1, max_length=128)
+    company_purpose: str = Field(min_length=1, max_length=200)
+    job_id: str = Field(min_length=1, max_length=128)
+    job_role: str = Field(min_length=1, max_length=200)
+    sources: list[PublicSourceInput] = Field(min_length=1, max_length=MAX_PUBLIC_SOURCES)
+    request_id: str = Field(min_length=1, max_length=128)
+
+
 def _call(operation):
     try:
         return operation()
@@ -59,7 +79,7 @@ def _call(operation):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def create_contact_proposals_router(store) -> APIRouter:
+def create_contact_proposals_router(store, *, public_client_factory=None) -> APIRouter:
     router = APIRouter(tags=["contact-proposals"])
 
     @router.post("/profiles/{profile_id}/contact-proposals", status_code=201)
@@ -67,6 +87,13 @@ def create_contact_proposals_router(store) -> APIRouter:
         body = value.model_dump()
         body["evidence"] = [dict(item) for item in body["evidence"]]
         return _call(lambda: create_contact_proposals(store, profile_id, body))
+
+    @router.post("/profiles/{profile_id}/contact-proposals/public-sources", status_code=201)
+    def create_public_proposals(profile_id: str, value: ContactProposalPublicSourcesCreate):
+        body = value.model_dump()
+        body["sources"] = [dict(item) for item in body["sources"]]
+        return _call(lambda: create_public_source_contact_proposals(
+            store, profile_id, body, client_factory=public_client_factory))
 
     @router.get("/profiles/{profile_id}/contact-proposals")
     def list_proposals(profile_id: str, company_id: str | None = None,

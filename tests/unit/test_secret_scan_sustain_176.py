@@ -752,8 +752,10 @@ class SecretScanSustain176Tests(unittest.TestCase):
         doc = yaml.load(path.read_text("utf-8"), Loader=yaml.BaseLoader)
         self.assertIsInstance(doc, dict)
         triggers = doc["on"]
-        for trigger in ("pull_request", "push", "schedule"):
+        for trigger in ("workflow_call", "push", "schedule", "workflow_dispatch"):
             self.assertIn(trigger, triggers)
+        self.assertNotIn("pull_request", triggers)
+        self.assertNotIn("merge_group", triggers)
         self.assertNotIn("pull_request_target", triggers)
         self.assertEqual(doc["permissions"], {"contents": "read"})
         steps = doc["jobs"]["scan"]["steps"]

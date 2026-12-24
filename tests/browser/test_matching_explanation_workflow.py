@@ -880,7 +880,7 @@ class SignedMatchEvidenceBrowserTests(unittest.TestCase):
                         has_text="Preferred Systems Engineer",
                     ).click()
                     expect(page.locator(".job-detail")).to_contain_text(
-                        "Unscored — select a profile and refresh matches to calculate a score.",
+                        "Unscored — refresh matches to calculate a score.",
                     )
                     with page.expect_response(lambda response:
                         response.request.method == "POST"

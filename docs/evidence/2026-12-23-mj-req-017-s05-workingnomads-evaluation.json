@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-017.S05",
+  "parent_requirement": "MJ-REQ-017",
+  "issue": 306,
+  "provider": "workingnomads",
+  "recorded_at_utc": "2026-12-23T17:50:16Z",
+  "result": "BLOCKED",
+  "scope": "Global job-source adapter evaluation for Working Nomads under MJ-REQ-017.S05; no adapter is registered because no permitted collection contract exists and the Terms restrict competitive use.",
+  "adapter": {
+    "registered": false,
+    "enabled": false,
+    "collection_strategy": "DISABLED",
+    "health_state": "DISABLED",
+    "normalization_state": "NOT_IMPLEMENTED",
+    "raw_provenance_state": "NOT_COLLECTED"
+  },
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "assessment": "No first-party documented public unauthenticated jobs API or feed contract was found. The Working Nomads Terms of Service, last updated 11 March 2025, grant only a limited right to access and use the Platform and its functionalities for their intended purpose (section 2.2) and prohibit accessing or using the Service to build a competitive product or service (section 3.1(d)). The footer 'API' link points directly to /api/exposed_jobs/ with no documentation, request limits, or grant of collection rights, and the FAQ does not describe an API. The 2026-11-05 issue #306 checkpoint left the same permission boundary unresolved. Four bounded unauthenticated GETs to public policy pages returned HTTP 200; robots.txt permits generic crawling but does not grant API or competitive collection rights. No jobs/API endpoint was requested and no scraping or circumvention was attempted.",
+  "policy_findings": {
+    "terms_url": "https://www.workingnomads.com/terms-and-conditions",
+    "terms_last_updated": "11 March 2025",
+    "license_scope_section": "2.2",
+    "restricted_use_section": "3.1(d)",
+    "restricted_use_text": "Access or use the Service to build a competitive product or service.",
+    "official_api_or_feed_contract_found": false,
+    "footer_api_link": "https://www.workingnomads.com/api/exposed_jobs/",
+    "footer_api_link_documented": false,
+    "prior_issue_checkpoint": "2026-11-05 issue #306 read-only source feasibility checkpoint; unresolved permission boundary"
+  },
+  "bounded_live_check": {
+    "performed_at_utc": "2026-12-23T17:50:16Z",
+    "request_count": 4,
+    "method": "GET",
+    "authentication": "none",
+    "cookies_sent": false,
+    "custom_headers_sent": false,
+    "follow_redirects": false,
+    "timeout_seconds": 6,
+    "retry_count": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "requests": [
+      {
+        "url": "https://www.workingnomads.com/terms-and-conditions",
+        "http_status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "server": "nginx",
+        "response_bytes": 63837
+      },
+      {
+        "url": "https://www.workingnomads.com/robots.txt",
+        "http_status": 200,
+        "content_type": "text/plain",
+        "server": "nginx",
+        "response_bytes": 76
+      },
+      {
+        "url": "https://www.workingnomads.com/faq",
+        "http_status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "server": "nginx",
+        "response_bytes": 57899
+      },
+      {
+        "url": "https://www.workingnomads.com/about-us",
+        "http_status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "server": "nginx",
+        "response_bytes": 37042
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "title": "Working Nomads Terms of Service",
+      "url": "https://www.workingnomads.com/terms-and-conditions",
+      "finding": "Last updated 11 March 2025. Section 2.2 grants a limited right to access and use the Platform and its functionalities for their intended purpose; section 3.1(d) prohibits accessing or using the Service to build a competitive product or service. No grant of automated collection or developer API rights was found."
+    },
+    {
+      "title": "Working Nomads robots.txt",
+      "url": "https://www.workingnomads.com/robots.txt",
+      "finding": "One bounded unauthenticated GET returned HTTP 200 text/plain with 'User-agent: *', an empty Disallow, and a sitemap URL. Generic crawler allowance is not an API/feed contract or permission to collect for a competitive service."
+    },
+    {
+      "title": "Working Nomads FAQ",
+      "url": "https://www.workingnomads.com/faq",
+      "finding": "Bounded GET returned HTTP 200. The FAQ describes job search, Premium, account safety, and employer posting, with no API documentation, request limits, or developer collection grant."
+    },
+    {
+      "title": "Working Nomads About Us",
+      "url": "https://www.workingnomads.com/about-us",
+      "finding": "Bounded GET returned HTTP 200. The page describes the job board and its curation mission and contains no API documentation or collection permission."
+    },
+    {
+      "title": "MJ-REQ-017.S05 issue #306",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/306",
+      "finding": "Child requirement acceptance requires exact capability declarations, deterministic fixtures/contract tests, safe bounded live validation, recorded limitations, and no anti-bot or access-control circumvention; the 2026-11-05 checkpoint records the unresolved permission boundary."
+    }
+  ],
+  "criteria": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior.",
+      "status": "PASS",
+      "evidence": "No workingnomads adapter is registered. All seven source capabilities are false, the collection strategy is DISABLED, and source_adapter rejects the provider with SOURCE_UNSUPPORTED."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests.",
+      "status": "PASS",
+      "evidence": "tests/fixtures/workingnomads_source_assessment.json and tests/unit/test_workingnomads_source.py verify the unregistered provider refusal, disabled capabilities, bounded-check limits, and absence of collection authority."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe.",
+      "status": "PASS",
+      "evidence": "Four single unauthenticated GETs to public policy URLs with a 6-second timeout, no cookies or custom headers, redirects disabled, and no retries; all returned HTTP 200 and were recorded without probing the undocumented jobs/API endpoint."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence.",
+      "status": "PASS",
+      "evidence": "docs/sources/WORKINGNOMADS.md and this evidence record document the blocker, capability state, limits, and re-evaluation condition."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
+      "status": "PASS",
+      "evidence": "No retry, alternate headers, browser emulation, proxy, cookie/session state, or other access-control workaround was attempted, no jobs/API endpoint was requested, and no adapter or collection path was added."
+    }
+  ],
+  "verification": {
+    "focused_command": "python -m pytest -q tests/unit/test_workingnomads_source.py tests/unit/test_company_source_capabilities.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py",
+    "focused_result": "PASS: 45 passed, 65 subtests passed",
+    "live_source": "BLOCKED: four policy-page GETs returned HTTP 200; no permitted API/feed contract; no jobs/API endpoint request attempted"
+  },
+  "limitations": [
+    "No Working Nomads jobs can be collected, normalized, or persisted while no permitted collection contract exists; the Terms restrict competitive use (3.1(d)) and limit access to the intended purpose (2.2).",
+    "robots.txt allows generic crawling but is not provider authorization or a jobs API/feed contract.",
+    "The footer API link (/api/exposed_jobs/) is undocumented and was not requested because permission is unresolved; its availability, schema, and rate limits remain unverified.",
+    "No live job data was retrieved, retained, normalized, or persisted; the evidence covers policy pages only.",
+    "Re-evaluate only if Working Nomads publishes first-party documentation for a public unauthenticated jobs API/feed with permitted automated collection terms and request limits, or grants express written permission."
+  ]
+}

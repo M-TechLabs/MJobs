@@ -1,10 +1,11 @@
-"""Read-only assembly of an Application Kit manifest from saved local records.
+"""Read and persist Application Kit manifests from saved local records.
 
-Reads the application's current documents, the profile's career facts and the
-saved job, then delegates to the pure ``build_application_kit_manifest``. It
-persists nothing, generates nothing and never authorizes a submission or send.
-Draft answers and follow-up drafts have no persisted artifact yet, so they are
-reported as ``missing`` rather than invented.
+The preview builder reads the application's current documents, the profile's
+career facts and the saved job, then delegates to the pure
+``build_application_kit_manifest``. Explicit preparation persists an immutable,
+versioned snapshot; repeated preparation with identical inputs reuses that
+version. Nothing here generates documents or authorizes a submission or send.
+Missing artifacts are reported as ``missing`` rather than invented.
 """
 from __future__ import annotations
 
@@ -15,7 +16,9 @@ from sqlalchemy import select
 
 from apps.api.application_kit_manifest import build_application_kit_manifest
 from packages.persistence import models as m
-from services.documents.cover_letter_preview import cover_letter_preview_fingerprint_for_store
+from packages.persistence.store import identity, now
+from services.company_discovery.company_context import approved_company_context_for_job
+from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
 from services.tracking.follow_up_drafts import application_follow_up_draft
 
 # documents.kind -> manifest artifact name
@@ -24,6 +27,10 @@ _ANSWER_EXPORT_KIND = "application-answer-export"
 
 
 class ApplicationKitNotFound(LookupError):
+    pass
+
+
+class ApplicationKitManifestNotFound(LookupError):
     pass
 
 
@@ -53,34 +60,58 @@ def _source_catalog(profile: dict) -> dict:
     return catalog
 
 
-def build_application_kit_manifest_for_application(store, profile_id: str, application_id: str) -> dict:
-    with store.engine.connect() as connection:
-        application = connection.execute(select(m.applications).where(
-            m.applications.c.id == application_id,
-            m.applications.c.profile_id == profile_id,
-        )).mappings().one_or_none()
-        if application is None:
-            raise ApplicationKitNotFound(application_id)
-        job = connection.execute(
-            select(m.jobs, m.companies.c.name.label("company")).select_from(
-                m.jobs.join(m.companies, m.jobs.c.company_id == m.companies.c.id)
-            ).where(m.jobs.c.id == application["job_id"]),
-        ).mappings().one_or_none()
-        if job is None:
-            raise ApplicationKitNotFound(application_id)
-        documents = list(connection.execute(select(m.documents).where(
-            m.documents.c.application_id == application_id,
-            m.documents.c.version == application["document_version"],
-            m.documents.c.kind.in_(tuple(_DOCUMENT_KINDS)),
-        ).order_by(m.documents.c.id)).mappings())
-        answer_export = connection.execute(select(m.documents).where(
-            m.documents.c.application_id == application_id,
-            m.documents.c.kind == _ANSWER_EXPORT_KIND,
-        ).order_by(m.documents.c.version.desc()).limit(1)).mappings().one_or_none()
-    profile = store.profile(profile_id)
+def _load_application(connection, profile_id: str, application_id: str, *, lock: bool = False):
+    query = select(m.applications).where(
+        m.applications.c.id == application_id,
+        m.applications.c.profile_id == profile_id,
+    )
+    if lock and connection.dialect.name == "postgresql":
+        query = query.with_for_update()
+    application = connection.execute(query).mappings().one_or_none()
+    if application is None:
+        raise ApplicationKitNotFound(application_id)
+    return application
+
+
+def _load_job(connection, application_id: str, job_id: str):
+    job = connection.execute(
+        select(m.jobs, m.companies.c.name.label("company")).select_from(
+            m.jobs.join(m.companies, m.jobs.c.company_id == m.companies.c.id)
+        ).where(m.jobs.c.id == job_id),
+    ).mappings().one_or_none()
+    if job is None:
+        raise ApplicationKitNotFound(application_id)
+    return job
+
+
+def _job_fingerprint(store, connection, job: dict, profile_id: str) -> str:
+    # Resolve reviewed company context through the same transaction and store so
+    # the persisted job fingerprint matches the existing preview authority.
+    context = approved_company_context_for_job(
+        connection, job.get("id"), job.get("company_id"), profile_id, store=store,
+    )
+    return cover_letter_preview_fingerprint(
+        dict(job), approved_company_context=context,
+    )
+
+
+def _build_manifest_on_connection(store, connection, profile_id: str,
+                                  application_id: str, application=None) -> dict:
+    if application is None:
+        application = _load_application(connection, profile_id, application_id)
+    job = _load_job(connection, application_id, application["job_id"])
+    documents = list(connection.execute(select(m.documents).where(
+        m.documents.c.application_id == application_id,
+        m.documents.c.version == application["document_version"],
+        m.documents.c.kind.in_(tuple(_DOCUMENT_KINDS)),
+    ).order_by(m.documents.c.id)).mappings())
+    answer_export = connection.execute(select(m.documents).where(
+        m.documents.c.application_id == application_id,
+        m.documents.c.kind == _ANSWER_EXPORT_KIND,
+    ).order_by(m.documents.c.version.desc()).limit(1)).mappings().one_or_none()
+    profile = store.profile(profile_id, connection=connection)
     catalog = _source_catalog(profile)
-    job_fingerprint = cover_letter_preview_fingerprint_for_store(
-        store, dict(job), profile_id)
+    job_fingerprint = _job_fingerprint(store, connection, dict(job), profile_id)
 
     artifacts = {}
     for document in documents:
@@ -114,6 +145,125 @@ def build_application_kit_manifest_for_application(store, profile_id: str, appli
         job={"id": application["job_id"], "fingerprint": job_fingerprint},
         artifacts=artifacts, source_facts=catalog,
     )
+
+
+def build_application_kit_manifest_for_application(store, profile_id: str, application_id: str) -> dict:
+    """Read-only preview of the current application kit inputs."""
+    with store.engine.connect() as connection:
+        return _build_manifest_on_connection(
+            store, connection, profile_id, application_id)
+
+
+def _present_persisted(row) -> dict:
+    manifest = dict(row["manifest"])
+    return {
+        **manifest,
+        "application_id": row["application_id"],
+        "manifest_version": row["manifest_version"],
+        "created_at": row["created_at"],
+    }
+
+
+def prepare_application_kit_manifest_for_application(store, profile_id: str, application_id: str) -> dict:
+    """Persist an immutable manifest version, reusing an identical latest version.
+
+    SQLite uses an immediate write transaction and PostgreSQL locks the profile
+    and application rows, so concurrent identical preparations serialize and
+    return one version. Any build or insert failure rolls back completely; a
+    retry starts from clean state. Preparation never changes application state
+    or authorizes submission or sending.
+    """
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            profile_exists = connection.execute(select(m.profiles.c.id).where(
+                m.profiles.c.id == profile_id)).scalar_one_or_none()
+        elif connection.dialect.name == "postgresql":
+            profile_exists = connection.execute(select(m.profiles.c.id).where(
+                m.profiles.c.id == profile_id).with_for_update()).scalar_one_or_none()
+        else:
+            raise ValueError("Unsupported persistence backend")
+        if profile_exists is None:
+            raise ApplicationKitNotFound(profile_id)
+        application = _load_application(
+            connection, profile_id, application_id, lock=True)
+        manifest = _build_manifest_on_connection(
+            store, connection, profile_id, application_id, application=application)
+        if (manifest.get("mode") != "PREPARATION_ONLY"
+                or manifest.get("submission_authorized") is not False
+                or manifest.get("send_authorized") is not False):
+            raise ValueError("Application kit manifest authorization invariant failed")
+        latest = connection.execute(select(m.application_kit_manifests).where(
+            m.application_kit_manifests.c.application_id == application_id,
+            m.application_kit_manifests.c.profile_id == profile_id,
+        ).order_by(m.application_kit_manifests.c.manifest_version.desc()).limit(1)).mappings().one_or_none()
+        if (latest is not None
+                and latest["manifest_id"] == manifest["manifest_id"]
+                and latest["manifest"] == manifest):
+            return _present_persisted(latest)
+        manifest_version = 1 if latest is None else latest["manifest_version"] + 1
+        created_at = now()
+        row = {
+            "id": identity("application-kit-manifest", application_id, manifest_version),
+            "application_id": application_id,
+            "profile_id": profile_id,
+            "manifest_version": manifest_version,
+            "manifest_id": manifest["manifest_id"],
+            "profile_version": manifest["profile"]["version"],
+            "job_id": manifest["job"]["id"],
+            "job_fingerprint": manifest["job"]["fingerprint"],
+            "manifest": manifest,
+            "created_at": created_at,
+        }
+        connection.execute(m.application_kit_manifests.insert().values(**row))
+        store._audit(connection, application_id, "APPLICATION_KIT_PREPARED", {
+            "manifest_id": manifest["manifest_id"],
+            "manifest_version": manifest_version,
+            "profile_version": row["profile_version"],
+            "job_fingerprint": row["job_fingerprint"],
+            "review_required": bool(manifest.get("review_required")),
+            "artifact_states": {
+                name: artifact.get("state")
+                for name, artifact in manifest["artifacts"].items()
+            },
+            "mode": manifest["mode"],
+            "submission_authorized": False,
+            "send_authorized": False,
+        })
+        return _present_persisted(row)
+
+
+def _persisted_row(connection, profile_id: str, application_id: str,
+                   manifest_version: int | None = None):
+    _load_application(connection, profile_id, application_id)
+    query = select(m.application_kit_manifests).where(
+        m.application_kit_manifests.c.application_id == application_id,
+        m.application_kit_manifests.c.profile_id == profile_id,
+    )
+    if manifest_version is None:
+        query = query.order_by(m.application_kit_manifests.c.manifest_version.desc()).limit(1)
+    else:
+        query = query.where(m.application_kit_manifests.c.manifest_version == manifest_version)
+    row = connection.execute(query).mappings().one_or_none()
+    if row is None:
+        raise ApplicationKitManifestNotFound(application_id)
+    return row
+
+
+def get_latest_application_kit_manifest(store, profile_id: str, application_id: str) -> dict:
+    with store.engine.connect() as connection:
+        return _present_persisted(
+            _persisted_row(connection, profile_id, application_id))
+
+
+def get_application_kit_manifest_version(store, profile_id: str, application_id: str,
+                                         manifest_version: int) -> dict:
+    if (isinstance(manifest_version, bool)
+            or not isinstance(manifest_version, int) or manifest_version < 1):
+        raise ApplicationKitManifestNotFound(application_id)
+    with store.engine.connect() as connection:
+        return _present_persisted(_persisted_row(
+            connection, profile_id, application_id, manifest_version))
 
 
 def _draft_answers_artifact(document, *, profile_id: str, job_id: str) -> dict:

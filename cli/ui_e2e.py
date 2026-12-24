@@ -2159,7 +2159,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 profile = request("/profiles/" + profile_id)
                 python_fact_id, sql_fact_id = "python", "sql"
             select_data_job()
-            expect(page.locator(".big-score")).to_have_text("100% · Exceptional")
+            expect(page.locator(".big-score")).to_have_text("100/100 — Exceptional Match")
             if acceptance_run_id is not None and onboarding:
                 matching = request("/jobs?profile_id=" + profile_id).get("jobs", [])
                 data_job = next(row for row in matching
@@ -2216,7 +2216,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 else:
                     assert current_fact == previous_fact
             select_data_job()
-            expect(page.locator(".big-score")).to_have_text("50% · Weak")
+            expect(page.locator(".big-score")).to_have_text("50/100 — Weak Match")
             # Preparation tailors the resume by default; this flow's first versions are the
             # untailored base resumes, and tailoring is opted into explicitly further below.
             page.get_by_label('Order approved skills for this job',exact=True).uncheck()
@@ -2416,7 +2416,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
             fact_editor("SQL").get_by_label("I approve its use in documents", exact=True).check()
             save_profile()
             select_data_job()
-            expect(page.locator(".big-score")).to_have_text("100% · Exceptional")
+            expect(page.locator(".big-score")).to_have_text("100/100 — Exceptional Match")
             page.get_by_label('Order approved skills for this job',exact=True).uncheck()
             prepare()
             revised = request("/profiles/" + profile_id + "/applications/" + identifier)
