@@ -28,6 +28,7 @@ from services.discovery.search_profiles import save_search_profile
 from services.discovery.sources.collect import collect_source, configure_source
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.greenhouse import Greenhouse
+from services.discovery.sources.lever import Lever, endpoint as lever_endpoint
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
@@ -129,6 +130,21 @@ class FirstPartySourceFailure57Tests(unittest.TestCase):
                 with self.assertRaises(Exception):
                     collect_source(self.store, self.collector["id"], profile_id)
 
+    def _fail_httpx(self, *, collector_id=None, adapter=None, times=1):
+        collector_id = collector_id or self.collector["id"]
+        adapter = adapter or Greenhouse
+        for _ in range(times):
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.job_sources).where(
+                    m.job_sources.c.id == collector_id,
+                ).values(last_attempt="2000-01-01T00:00:00+00:00", backoff_until=None))
+            with patch.object(
+                    adapter, "_get",
+                    side_effect=httpx.ConnectError("provider-token=PRIVATE-CAUSE")):
+                with self.assertRaises(Exception) as raised:
+                    collect_source(self.store, collector_id, "fixture")
+            self.assertNotIn("PRIVATE-CAUSE", repr(raised.exception))
+
     def _operations(self):
         with self.store.engine.connect() as connection:
             return [dict(row) for row in connection.execute(select(m.operations).where(
@@ -218,6 +234,77 @@ class FirstPartySourceFailure57Tests(unittest.TestCase):
         authorize_source_broken_rediscovery(self.store, operations[0])
         self._fail("SOURCE_HTTP_503")
         self.assertEqual(len(self._operations()), 1)
+
+    def test_raw_httpx_retryable_failures_queue_and_complete_rediscovery(self):
+        self._fail_httpx(times=2)
+        self.assertEqual(self._operations(), [])
+        collector = self._collector()
+        self.assertEqual(collector["consecutive_failures"], 2)
+        self.assertEqual(collector["health_status"], "FAILED")
+        self.assertEqual(collector["last_error"], "NETWORK_ERROR")
+        self.assertEqual(collector["last_failure_kind"], "RETRYABLE")
+        self._fail_httpx()
+        operations = self._operations()
+        self.assertEqual(len(operations), 1)
+        operation = operations[0]
+        self.assertEqual(
+            operation["params"]["source_broken_failure_kind"], "RETRYABLE")
+        collector = self._collector()
+        self.assertEqual(collector["consecutive_failures"], 3)
+        self.assertEqual(collector["health_status"], "FAILED")
+        self.assertEqual(collector["last_error"], "NETWORK_ERROR")
+        self.assertEqual(collector["last_failure_kind"], "RETRYABLE")
+        authorize_source_broken_rediscovery(self.store, operation)
+        result = self._execute(operation["id"])
+        self.assertEqual(result["status"], "COMPLETED", result)
+        after = self._collector()
+        self.assertEqual(after["health_status"], "HEALTHY")
+        self.assertEqual(after["consecutive_failures"], 0)
+        self.assertIsNone(after["last_error"])
+        self.assertIsNone(after["last_failure_kind"])
+        self.assertIsNone(after["backoff_until"])
+
+    def test_lever_raw_httpx_retryable_failures_queue_rediscovery(self):
+        collector_id = configure_source(
+            self.store, "global:example", provider="lever")
+        endpoint = lever_endpoint("global:example")
+        career_url = "https://employer.example/careers"
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.company_sources, {
+                "id": "canonical-employer-lever-example",
+                "company_id": "canonical-employer",
+                "provider": "lever",
+                "tenant": "global:example",
+                "endpoint": endpoint,
+                "public_api_url": endpoint,
+                "career_url": career_url,
+                "collection_strategy": "API",
+                "confidence": 0.99,
+                "enabled": True,
+                "discovered_automatically": True,
+                "collector_source_id": collector_id,
+            })
+        self._fail_httpx(collector_id=collector_id, adapter=Lever, times=2)
+        self.assertEqual(self._operations(), [])
+        self._fail_httpx(collector_id=collector_id, adapter=Lever)
+        operations = self._operations()
+        self.assertEqual(len(operations), 1)
+        operation = operations[0]
+        self.assertEqual(operation["params"]["source_broken_collector_id"], collector_id)
+        self.assertEqual(
+            operation["params"]["source_broken_failure_kind"], "RETRYABLE")
+        self.assertEqual(operation["params"]["candidate"]["ats_provider"], "lever")
+        self.assertEqual(operation["params"]["candidate"]["ats_tenant"], "global:example")
+        with self.store.engine.connect() as connection:
+            collector = dict(connection.execute(select(m.job_sources).where(
+                m.job_sources.c.id == collector_id)).mappings().one())
+        self.assertEqual(collector["consecutive_failures"], 3)
+        self.assertEqual(collector["health_status"], "FAILED")
+        self.assertEqual(collector["last_error"], "NETWORK_ERROR")
+        self.assertEqual(collector["last_failure_kind"], "RETRYABLE")
+        authorize_source_broken_rediscovery(self.store, operation)
+        with self.store.engine.connect() as connection:
+            validate_source_broken_dispatch(connection, self.store, operation)
 
     def test_unbound_aggregator_and_profileless_failures_do_not_queue(self):
         self._fail("SOURCE_HTTP_404", profile_id=None)

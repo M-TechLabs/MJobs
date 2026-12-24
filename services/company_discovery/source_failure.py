@@ -138,6 +138,17 @@ def _verified_employer_resolution(store, connection, company, bound, *, lock):
     return resolved
 
 
+def _network_failure_code(code):
+    """Accept both legacy provider codes and the persisted public category.
+
+    Raw httpx failures are persisted as the canonical ``NETWORK_ERROR``
+    category, while SourceError network/timeout codes map to it.
+    """
+    return (isinstance(code, str)
+            and (code == "NETWORK_ERROR"
+                 or source_collection_error_category(code) == "NETWORK_ERROR"))
+
+
 def _stored_failure_matches(collector, failure_kind, *, allow_collecting=False):
     status = collector["health_status"]
     if status not in {"FAILED", "RATE_LIMITED"} and not (
@@ -151,8 +162,7 @@ def _stored_failure_matches(collector, failure_kind, *, allow_collecting=False):
     code = collector["last_error"]
     if failure_kind == "RETRYABLE":
         return (failures >= MAX_RETRYABLE_FAILURES
-                and isinstance(code, str)
-                and source_collection_error_category(code) == "NETWORK_ERROR")
+                and _network_failure_code(code))
     if failure_kind != "STRUCTURAL":
         return False
     # Some provider errors (for example SOURCE_HTTP_404) are sanitized to a
