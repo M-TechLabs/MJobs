@@ -1,9 +1,13 @@
-"""Retain immutable job decision brief versions (MJ-REF-053, #464)."""
+"""Retain immutable job decision brief versions (MJ-REF-053, #464).
+
+Revision ID: 20261224jd01
+Revises: 20261224ro01
+"""
 import sqlalchemy as sa
 from alembic import op
 
 revision = "20261224jd01"
-down_revision = "20261222au01"
+down_revision = "20261224ro01"
 branch_labels = None
 depends_on = None
 
