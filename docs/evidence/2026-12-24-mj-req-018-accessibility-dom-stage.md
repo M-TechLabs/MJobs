@@ -127,3 +127,13 @@ and `git diff --check`.
   provenance, and broader provider coverage; this slice is a `Refs #19`
   partial-rung implementation and does not close issue #19 or change
   canonical acceptance records.
+
+## Main merge reconciliation (2026-12-24 UTC)
+
+Merged `origin/main` at `1519ffc12ed200a688e6e8368f67de34fa332213` into the
+branch without conflicts. The new MJ-REQ-017 initial-sources registry
+reconciliation fixture and test now include the registered `accessibility`
+provider with its `ACCESSIBILITY` strategy and `DISCOVERY`-only declaration,
+without relaxing the exact registry-membership or capability checks. Targeted
+registry, capability, provider-mirror and accessibility/DOM tests were rerun on
+the merged revision; the PR records the resulting pushed head.
