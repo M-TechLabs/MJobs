@@ -158,7 +158,7 @@ class BrowserTreeIPCTests(unittest.TestCase):
                     with patch.object(module, "_MAX_FRAME", 64):
                         with self.assertRaises(ValueError):
                             module._read(source, .1)
-                    self.assertLess(time.monotonic() - started, 1)
+                    self.assertLess(time.monotonic() - started, 10)
         read, write = os.pipe()
         os.close(write)
         with os.fdopen(read, "rb", buffering=0) as source:

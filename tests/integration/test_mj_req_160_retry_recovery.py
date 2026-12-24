@@ -13,6 +13,7 @@ from services.ai.durable_evaluation import queue_evaluation
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.applications.run_requests import queue_mock_run
+from tests.ai_processing_fixture import with_ai_processing
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.operations import claim, recover_expired
@@ -25,7 +26,7 @@ class Requirement160RetryRecoveryTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(dict(PROFILE))
+        self.store.save_profile(with_ai_processing(dict(PROFILE)))
         self.store.save_ai_task_settings(
             "fixture", {"job_scoring": {"provider": "ollama", "model": "synthetic"}}
         )

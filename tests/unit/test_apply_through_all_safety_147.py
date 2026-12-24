@@ -234,6 +234,63 @@ class ApplyThroughAllSafety147Tests(unittest.TestCase):
         self.assertEqual(listing["reason"], "UNMATCHED_SOURCE_RECORD")
         self.assertIn("could not be matched to a saved route", explanation["explanation"])
 
+    def test_destinations_sharing_url_key_each_list_both_source_listings(self):
+        routes = [
+            verified_route(
+                "route-company-a", requisition="opaque-a",
+                url="https://boards.greenhouse.io/acme/jobs/123",
+            ),
+            verified_route(
+                "route-company-b", requisition="opaque-b", company_id="company-b",
+                url="https://boards.greenhouse.io/acme/jobs/123",
+            ),
+        ]
+        postings = [
+            {
+                "id": "listing-dice",
+                "source": "dice",
+                "source_job_id": "dice-1",
+                "application_url": (
+                    "https://boards.greenhouse.io/acme/jobs/123?utm_source=dice"
+                ),
+            },
+            {
+                "id": "listing-hiring",
+                "source": "hiringcafe",
+                "source_job_id": "hiring-1",
+                "application_url": (
+                    "https://boards.greenhouse.io/acme/jobs/123?gh_src=hiring"
+                ),
+            },
+        ]
+        explanation = application_destination_explanation(routes, postings)
+        self.assertEqual(explanation["destination_count"], 2)
+        self.assertEqual(explanation["source_listing_count"], 2)
+        self.assertEqual(explanation["unmatched_source_listing_count"], 0)
+        self.assertNotIn("could not be matched", explanation["explanation"])
+        destination_keys = {
+            "ats:company-a:greenhouse:acme:123",
+            "ats:company-b:greenhouse:acme:123",
+        }
+        self.assertEqual(
+            {item["destination_key"] for item in explanation["destinations"]},
+            destination_keys,
+        )
+        for destination in explanation["destinations"]:
+            self.assertEqual(destination["source_listing_count"], 2)
+            self.assertEqual(
+                destination["source_posting_ids"],
+                ["listing-dice", "listing-hiring"],
+            )
+            self.assertIn(
+                "2 source listing(s) resolve to this destination",
+                destination["explanation"],
+            )
+        for listing in explanation["source_listings"]:
+            self.assertIsNone(listing["destination_key"])
+            self.assertEqual(set(listing["destination_keys"]), destination_keys)
+            self.assertEqual(listing["reason"], "MATCHED_SAVED_ROUTE_URL")
+
     def test_workday_cluster_is_part_of_canonical_destination_identity(self):
         first = verified_route(
             "wd1-route", provider="workday", tenant="acme",

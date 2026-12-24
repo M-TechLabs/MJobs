@@ -1,0 +1,91 @@
+{
+  "requirement_id": "MJ-REF-058",
+  "github_issue": 469,
+  "status": "PARTIAL",
+  "scope": "Closes two remaining MJ-REF-058 gaps on current main without overlapping the files in queued PR #2056: (1) retention expiry and session removal in the private audio store now bump the deleted session's consent generation in the same IndexedDB transaction, so a late clip write authorized under the old generation cannot restore deleted audio; (2) a headless Chromium journey on a local loopback fixture proves unavailable media APIs, explicit microphone permission denial and unexpected track interruption preserve text and never claim a durable recording exists.",
+  "source_commit": "d8a8de978593a4d207838b6f195d86cf2ab31ef4",
+  "source_sha256_of_committed_blobs": {
+    "apps/web/src/private-audio-store.ts": "f59c11c2edc51585eaa30ce2d6244cc6b7b0202a1046f5977477bb63627f7d33",
+    "apps/web/src/private-audio-store.test.ts": "0e38b2c19afc8a059f738c6365512e629c8e266ac222789a620bc33b26e6d606",
+    "tests/browser/test_mock_interview_media_failures_469.py": "750effdfdf202ea778e3455f2c8fe6e6610c5637b308c89b24e4ee17b7362ca4"
+  },
+  "defect_reproduction": "Before the private-audio-store change, the new reconcile test failed on current main with 'expected +0 to be 1' at the first deleted session's generation assertion: reconcile deleted expired and orphaned clips without bumping their consent generations. The test then also proves a late put authorized under the pre-reconcile generation is rejected with PrivateAudioSuperseded.",
+  "environment": {
+    "os": "Windows 11",
+    "node": "v27.0.0-alpha.0.0.0",
+    "vitest": "5.0.3",
+    "python": "3.12.10",
+    "dependencies": "npm ci --ignore-scripts --no-audit --no-fund from apps/web/package-lock.json in this worktree",
+    "browser": "Headless Playwright Chromium, per-run local SQLite FIXTURE API, loopback only, synthetic media, no OS microphone or external traffic"
+  },
+  "results_on_source_commit": [
+    {
+      "command": "npx vitest run src/private-audio-store.test.ts --coverage.enabled=false",
+      "result": "PASS, 1 file, 17 tests"
+    },
+    {
+      "command": "npx vitest run src/private-audio-store.test.ts src/mock-interview-session.test.tsx src/mock-interview-history.test.ts --coverage.enabled=false",
+      "result": "PASS, 3 files, 77 tests"
+    },
+    {
+      "command": "python -m pytest -q tests/browser/test_mock_interview_media_failures_469.py",
+      "result": "PASS, 1 test (unavailable media API, permission denial, track-ended interruption, explicit partial export, stop and reload; exact synthetic partial bytes exported; no durable clip stored; text and timestamps preserved; no external requests)"
+    },
+    {
+      "command": "npm run build (tsc --noEmit && vite build)",
+      "result": "PASS"
+    },
+    {
+      "command": "npx eslint src/private-audio-store.ts src/private-audio-store.test.ts",
+      "result": "PASS"
+    },
+    {
+      "command": "node scripts/lint.mjs",
+      "result": "PASS, 485 files"
+    },
+    {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; python -m tools.verification.reference_provenance; git diff --check",
+      "result": "PASS, PASS, CURRENT, PASS (0 errors), PASS, clean"
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit fe52afbf5; python -m tools.verification.commit_provenance --commit d8a8de978",
+      "result": "PASS for both source commits"
+    }
+  ],
+  "built_asset_sha256": {
+    "index.html": "7b3b98a76278763b3ecb938793e5d19a819334e9cdbb9c54e3b358aa40210226",
+    "index-Cwkzlomg.css": "012385fbb5fdd99e972cd6d2f221ed759ba84f440e7eff3f767621562d4c8b8c",
+    "index-RtX1E0Az.js": "05e0f4af39d604c67eefff7c799f10e33fdf9eff772a020ae122593524bd256d"
+  },
+  "acceptance_checklist": [
+    {
+      "criterion": "Sessions with selected questions, response history and timestamps; recording optional and explicitly authorized.",
+      "state": "Already covered by main's mock-interview component tests and connected Chromium test; the new Chromium test also selects the first pack question, stores the response with started/updated ISO timestamps, and verifies explicit opt-in/start controls."
+    },
+    {
+      "criterion": "Visible start/stop and durable local/private storage with retention, export and deletion controls.",
+      "state": "Main already implements the controls. This slice closes the retention/session-removal consent-generation gap in the durable audio store; a late write can no longer restore an expired or orphaned clip. Queued PR #2056 covers the real two-tab Chromium retention/export/delete proof and the deleted-in-memory-record export guard in apps/web/src/interview-preparation.tsx, which this branch intentionally does not duplicate."
+    },
+    {
+      "criterion": "Permission refusal, interruption or unavailable media must not lose text responses or imply a recording exists.",
+      "state": "Covered in component tests on main and now re-proven in real headless Chromium on this source commit: unavailable navigator.mediaDevices and permission denial show truthful messages without calling getUserMedia or creating a recorder; track-ended interruption stops the synthetic track, keeps text, stores no durable clip, and offers only an explicit partial volatile export; after stop and reload the text remains and no audio is claimed."
+    }
+  ],
+  "not_run": [
+    "Python unit, integration and PostgreSQL/Redis suites",
+    "Full web Vitest suite",
+    "Hosted CI and secret-scan job",
+    "Docker gitleaks (not invoked locally)",
+    "Independent non-author review",
+    "A real operating-system microphone or any browser other than Chromium",
+    "Acceptance matrix update (single-writer integration decision; MJ-REF-058 stays PARTIAL)"
+  ],
+  "limitations": [
+    "Interruption is synthetic track-ended media failure, not a physical device unplug or permission revocation.",
+    "Browser text history remains unencrypted localStorage; opt-in audio remains browser-local IndexedDB until exported.",
+    "The pre-existing two-tab browser proof and audio export/delete UI fix live in queued PR #2056 and are not merged on main at this source commit.",
+    "No distributed cross-tab write lock exists; concurrent localStorage read-change-write races can still drop an edit.",
+    "The private audio store retains boundary consent generations for deleted sessions until site data is cleared, as documented in the UI."
+  ],
+  "recorded_at_utc": "2026-12-24T10:42:33Z"
+}

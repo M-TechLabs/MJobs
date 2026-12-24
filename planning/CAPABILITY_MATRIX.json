@@ -4655,9 +4655,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-12-06-discord-notifications.json",
+        "docs/evidence/2026-12-23-discord-notifications-recheck.json",
         "docs/NOTIFICATIONS.md"
       ],
-      "note": "Scoped N03 verification candidate on origin/main 6b12b477e8a80b2e191418d55126435ed5896d38: 205 notification unit tests and 9 subtests, 13 integration passed/2 PostgreSQL-only skipped, 5 connected Vitest tests, 2 Chromium tests, CLI capabilities and web build passed. Discord offers read-only Get Webhook with Token, but no configured credential was available; live GET remains NOT_RUN and no POST was made. N03 stays PARTIAL; parent MJ-REQ-204 is unchanged.",
+      "note": "Scoped N03 verification candidate on tested code revision b048446360c96d814ef571630f9d13938641418a (tree 43565d341bd56ae306ac141e6161041dd635a7ab; documentation/evidence/ownership delta follows on the branch head): 1214 notification unit tests passed with 1 Windows POSIX-only skip and 9 subtests, 245 notification integration tests passed with 3 skips (2 PostgreSQL-only, 1 opt-in ntfy smoke) and 5 subtests, CLI capabilities and repository/ownership/dashboard checks passed. Discord read-only Get Webhook with Token validation and destination/secret privacy hardening are implemented and covered by mock and owned-loopback tests; live GET remains NOT_RUN under the no-network/no-credential task scope and no external Discord request was made. N03 stays PARTIAL; parent MJ-REQ-204 is unchanged.",
       "priority": "P6",
       "area": "web_api_analytics",
       "category": "major-feature"

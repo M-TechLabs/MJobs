@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "github_issue": 350,
+  "requirement_id": "MJ-REQ-122.A05",
+  "adapter": "workable",
+  "recorded_at_utc": "2026-12-24T09:56:23Z",
+  "authorization": "Owner-approved bounded unauthenticated read-only check of one public posting per site, only where site rules allow it",
+  "client_user_agent": "MJobs-ReadOnlyCheck/1.0",
+  "posting_host": "apply.workable.com",
+  "rule_basis": {
+    "test_applied": "Fetch only if robots.txt explicitly allows the path and no published term plausibly restricts a visitor's automated read",
+    "robots": [
+      {
+        "url": "https://apply.workable.com/robots.txt",
+        "checked_at_utc": "2026-12-24T09:52:52Z",
+        "result": "User-agent * with an empty Disallow; Content-Signal search=yes, ai-input=yes, ai-train=no"
+      }
+    ],
+    "terms": [
+      {
+        "url": "https://www.workable.com/terms",
+        "checked_at_utc": "2026-12-24T09:53:21Z",
+        "stated_date": "Last updated 24 November 2026",
+        "result": "Customer agreement; no automated-access clause found by keyword search"
+      },
+      {
+        "url": "https://www.workable.com/candidate-terms",
+        "checked_at_utc": "2026-12-24T09:53:21Z",
+        "stated_date": null,
+        "result": "Served a recruitment privacy notice template, not terms of use for visitors"
+      }
+    ],
+    "decision": "FETCHED_ONCE",
+    "reason": "robots.txt allows every path and signals ai-input=yes; no visitor restriction on automated reading was found."
+  },
+  "outcome": "ROUTE_RECOGNISED_NO_FORM",
+  "live_check": {
+    "url": "https://apply.workable.com/fuseenergy/j/6616C5D130/",
+    "requested_at_utc": "2026-12-24T09:54:35Z",
+    "method": "single HTTPS GET, no cookies, no redirects followed, no retry, no authentication",
+    "http_status": 200,
+    "content_type": "text/html; charset=utf-8",
+    "bytes": 2235,
+    "response_sha256": "a09ab37b1ed3d8513c90c92ff650d423292c5d42a9e7551d0f853db310987e53",
+    "raw_response_committed": false,
+    "detection": {
+      "harness": "headless Chromium, JavaScript disabled, saved bytes served at the posting URL, all other requests aborted",
+      "adapter_revision": "1f862c888a28e05194adbede5ed956b264b10c1b",
+      "route": {
+        "provider": "workable",
+        "tenant": "fuseenergy",
+        "requisition": "6616c5d130",
+        "url": "https://apply.workable.com/fuseenergy/j/6616c5d130"
+      },
+      "status": "UNKNOWN",
+      "reason": "NO_FORM",
+      "field_count": 0,
+      "field_tags": {},
+      "field_sensitivity": {},
+      "requires_human_review": true,
+      "dom": {
+        "forms": 0,
+        "controls": 0,
+        "password_inputs": 0,
+        "captcha_or_challenge_nodes": 0
+      }
+    }
+  },
+  "adapter_source": {
+    "pull_request": 2033,
+    "state_at_check": "open",
+    "pr_head": "1f862c888a28e05194adbede5ed956b264b10c1b"
+  },
+  "issue_criteria": {
+    "declared_capabilities": "an earlier version is on main; unmerged PR #2033 changes it",
+    "deterministic_fixtures_and_tests": "an earlier version is on main; unmerged PR #2033 changes it; not re-run for this record",
+    "bounded_live_read_only_validation": "PARTLY: route recognition and fail-closed behaviour only",
+    "limitations_and_last_tested_evidence": "recorded here",
+    "no_circumvention": "held: no challenge, login or access control was bypassed",
+    "all_met": false
+  },
+  "limitations": [
+    "The static response is a JavaScript application shell (2235 bytes) with no form or control, so no form metadata extraction was exercised.",
+    "The shell configuration names a Turnstile widget for the application flow; no challenge was presented to this request and no application page was requested.",
+    "The adapter's canonical URL lowercases the posting shortcode (6616C5D130 to 6616c5d130). Whether Workable serves the lowercased URL was not tested.",
+    "Terms were checked by keyword search and reading the relevant sections; this is not a legal review."
+  ]
+}

@@ -9,7 +9,8 @@ from services.ai import telemetry as ai_telemetry
 from services.ai.providers import SUPPORTED_PROVIDER_NAMES
 from services.ai.tasks import AI_TASKS
 from services.ai.usage_receipt import (
-    combine_cost_bases, cost_provenance_fields, project_usage_receipts,
+    combine_billed_costs, combine_cost_bases, cost_provenance_fields,
+    project_usage_receipts,
 )
 
 
@@ -71,6 +72,7 @@ def aggregate_completed_usage(store, profile_id: str, limit: int = 100) -> dict:
     cost_incomplete = any(row["cost_provenance"] == "INCOMPLETE" for row in projected)
     token_complete = sent > 0 and not token_incomplete
     cost_complete = sent > 0 and not cost_incomplete
+    billed = combine_billed_costs(projected)
     return {
         "profile_id": profile_id,
         "coverage": "LATEST_COMPLETED_EVALUATION_RUNS",
@@ -89,7 +91,11 @@ def aggregate_completed_usage(store, profile_id: str, limit: int = 100) -> dict:
         "cost_provenance": "COMPLETE" if cost_complete else "INCOMPLETE" if cost_incomplete else "NOT_SENT",
         "providers": sorted({value for row in projected for value in row["providers"]})[:8],
         "models": sorted({value for row in projected for value in row["models"]})[:8],
-        **cost_provenance_fields(combine_cost_bases(row["estimated_cost_basis"] for row in projected)),
+        **cost_provenance_fields(
+            combine_cost_bases(row["estimated_cost_basis"] for row in projected),
+            actual_billed_cost_usd=billed["actual_billed_cost_usd"],
+            actual_billed_cost_provenance=billed["actual_billed_cost_provenance"],
+        ),
         "budget_gates": _project_budget_gates(),
     }
 

@@ -134,6 +134,7 @@ class PublicCompanyClient:
         self._robots_delay = 0.0
         self._closed = False
         self._sockets = set()
+        self._blocked_redirect = None
 
     def _check(self):
         if self._closed:
@@ -464,8 +465,20 @@ class PublicCompanyClient:
             self._capacity.release()
 
     def _record_blocked_redirect(self, current, location, *, target=None, duplicate_location=False):
-        """Hook for subclasses that opt into bounded, sanitized blocked-redirect diagnostics."""
-        return None
+        """Retain only local denied-redirect details for caller-side review.
+
+        Callers must validate any Location/target through the canonical blocked
+        hint helpers before persisting anything; nothing is fetched from here.
+        """
+        self._blocked_redirect = {
+            "location": location,
+            "target": target,
+            "duplicate_location": bool(duplicate_location),
+        }
+
+    def blocked_redirect(self):
+        """Return a shallow copy of the last denied redirect details, if any."""
+        return dict(self._blocked_redirect) if self._blocked_redirect is not None else None
 
     def _get(self, url):
         self._check()

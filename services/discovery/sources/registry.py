@@ -47,6 +47,19 @@ def _browser_factory(source, *, transport=None, check=None):
     )
 
 
+def _accessibility_factory(source, *, transport=None, check=None):
+    # The DOM/accessibility stage shares the browser collector's trusted-origin
+    # configuration and bounded runtime; callers still cannot select a URL.
+    if transport is not None:
+        raise SourceError("SOURCE_TRANSPORT_UNSUPPORTED")
+    from services.discovery.sources.accessibility_dom import AccessibilityDomCollection
+    return AccessibilityDomCollection(
+        source.get("tenant"), check=check,
+        request_timeout=source.get("request_timeout", 10),
+        rate_limit=source.get("rate_limit", 60),
+    )
+
+
 def _remote_rocketship_factory(source, *, transport=None, check=None):
     # The only permitted mode is an explicit no-key sandbox preview. Live access
     # is paid/authenticated and is intentionally not implemented here.
@@ -73,6 +86,7 @@ _BUILTINS = (
     ("usajobs", _factory("services.discovery.sources.usajobs", "USAJobs", default_tenant=True)),
     ("remoterocketship", _remote_rocketship_factory),
     ("browser", _browser_factory),
+    ("accessibility", _accessibility_factory),
 )
 
 
