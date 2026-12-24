@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-135-PRE-SUBMIT-VALIDATION-E2E-20261224",
+  "recorded_at_utc": "2026-12-24T14:29:46Z",
+  "requirement_id": "MJ-REQ-135",
+  "github_issue": 136,
+  "issue_title": "[MJ-REQ-135] Application Validation",
+  "status": "PARTIAL",
+  "scope": "One headless end-to-end mock ATS test covering all ten MJ-REQ-135 pre-submit checks, plus fail-closed fixes for two pre-submit gaps it exposed: rendered identity/contact readback against the prepared profile snapshot and access-barrier/CAPTCHA checks on the review/confirmation stage.",
+  "repository": "M-TechLabs/MJobs",
+  "source": {
+    "branch": "MulattoTech/finish-136-pre-submit-validation-e2e",
+    "base_commit": "cfaa53fdde7b69d051e68e74e3c899ed61c7cc7a",
+    "tested_commit": "8458399b034be1ed93c256e285f41cac3df8db78",
+    "tested_tree": "47cd800e232eec232b8c5a08089fe7ffc4c60dcd",
+    "evidence_only_on_top": true,
+    "changed_paths": [
+      "services/applications/mock_adapter.py",
+      "tests/browser/test_mock_application_validation_135.py",
+      "tests/integration/test_ambiguous_submission_145.py"
+    ],
+    "source_sha256": {
+      "services/applications/mock_adapter.py": "6F6E7FD00DA0A5AEAB96067B1FC3E32C8B4C2DE7A039C22BAC4C7038FFF7B2E0",
+      "services/applications/preflight.py": "E22936336AD2AC14CA489628D4ACB51BFFE06D3B08B67F13848B93943F504AF9",
+      "tests/browser/test_mock_application_validation_135.py": "8A6B487962A689590ED8F04BA887A718ACD7CC704093517A762E035183B67297",
+      "tests/integration/test_ambiguous_submission_145.py": "98F70E64F661E3D399B076A7872DA4A1E49445FD9913BF1F4A9A1F3F5DBE6279"
+    }
+  },
+  "test_environment": {
+    "os": "Windows",
+    "python": "3.12.10",
+    "database": "isolated temporary SQLite",
+    "ats": "local synthetic loopback mock-ats fixture",
+    "browser": "headless Playwright Chromium owned profile; no visible window"
+  },
+  "gaps_exposed_and_fixed": [
+    {
+      "check": "no CAPTCHA",
+      "observation": "On base cfaa53fdd, a CAPTCHA marker injected into the review/confirmation response (data-sitekey) was ignored and the flow reached CONFIRMED with review=1, submit=1.",
+      "fix": "mock_adapter now classifies auth and CAPTCHA/intervention barriers using the shared selector contract on initial, review, and confirmation stages, stopping before any submit click.",
+      "verified": "The E2E test now observes USER_INTERVENTION_REQUIRED with trace CAPTCHA_REQUIRED, attempt USER_INTERVENTION_REQUIRED, review=1, submit=0, no receipt, and no SUBMITTING audit."
+    },
+    {
+      "check": "correct identity and correct contact information",
+      "observation": "On base cfaa53fdd, page-script changes to the rendered Name and Email values after autofill were not detected and the flow reached CONFIRMED.",
+      "fix": "mock_adapter now reads back rendered Name and Email before the review POST and compares them with the prepared profile snapshot, failing closed with review required and no review/submit requests.",
+      "verified": "The E2E test now observes REVIEW_REQUIRED with ApplicationValidationError, review=0, submit=0, no receipt, and no SUBMITTING audit."
+    }
+  ],
+  "ten_pre_submit_checks": {
+    "required_fields_complete": "Preflight PASS with missing=[], all required fixture question mappings present, review/submit requests contain all required fields.",
+    "correct_identity": "Submitted multipart Name equals the prepared profile snapshot name; post-autofill mutation is blocked before review.",
+    "correct_contact_information": "Submitted multipart Email equals the prepared profile snapshot email; post-autofill mutation is blocked before review.",
+    "correct_resume": "RESUME_VALIDATED_BEFORE_USE audit matches the persisted document id and sha256; submitted PDF bytes hash matches the persisted resume PDF and start with %PDF-.",
+    "correct_cover_letter": "COVER_LETTER_VALIDATED_BEFORE_USE audit matches the persisted document id and sha256; submitted PDF bytes hash matches the persisted cover-letter PDF and start with %PDF-.",
+    "known_questions_resolved": "Preflight mappings resolve country, remote, fixture_question, and application-id; submitted values equal the approved synthetic answers and application id.",
+    "no_mandatory_field_errors": "APPLICATION_FORM_CLASSIFICATION_RECEIPT result PASS exists; review and submit responses are HTTP 200 and request counts are review=1, submit=1.",
+    "no_unexpected_sensitive_question": "Preflight reason is null, no answer_review gate requires review, and the final trace contains no unexpected-sensitive-question stop.",
+    "no_CAPTCHA": "Happy path has no intervention; an injected review-stage CAPTCHA marker stops as USER_INTERVENTION_REQUIRED/CAPTCHA_REQUIRED with zero submit clicks.",
+    "automation_policy_permits_submission": "Captured authorize_submission decision is allowed with external_submissions_enabled=false; one SUBMITTING audit is bound to the attempt and confirmation succeeds."
+  },
+  "executed_checks": [
+    {
+      "command": "python -m pytest -q tests/browser/test_mock_application_validation_135.py tests/browser/test_mock_application.py tests/integration/test_application_preflight.py tests/integration/test_application_validation_135.py tests/integration/test_ambiguous_submission_145.py tests/unit/test_mock_dynamic_review.py -p no:cacheprovider",
+      "result": "PASS",
+      "tests": 59,
+      "subtests": 95,
+      "details": "Runs on the exact tested tree 47cd800e232eec232b8c5a08089fe7ffc4c60dcd; includes the new E2E mock validation test and adjacent mock/browser/preflight tests."
+    },
+    {
+      "command": "python -m tools.verification.catalogue && python -m tools.verification.progress validate && python -m tools.verification.progress_dashboard --check && python -m tools.ci.check_repository && python -m py_compile services/applications/mock_adapter.py tests/browser/test_mock_application_validation_135.py tests/integration/test_ambiguous_submission_145.py && git diff --check",
+      "result": "PASS",
+      "details": "Catalogue PASS; progress journal validation PASS; progress dashboard CURRENT; public repository policy PASS (0 errors); py_compile PASS; git diff --check clean."
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit HEAD",
+      "result": "PASS",
+      "details": "Provenance complete for 3 source files on source commit 8458399b034be1ed93c256e285f41cac3df8db78."
+    }
+  ],
+  "not_run_or_limited": {
+    "hosted_ci_required": "NOT_RUN",
+    "independent_review": "NOT_RUN",
+    "postgresql": "NOT_RUN",
+    "live_native_ats_or_external_network": "NOT_RUN",
+    "full_repository_suites": "NOT_RUN",
+    "docker_fixture": "NOT_RUN; no Docker or Compose stack was started",
+    "gitleaks": "NOT_RUN locally; only the CI secret-scan job or approved Docker temp-clone path is authorized and no local binary was used",
+    "external_application_submission": "OFF"
+  },
+  "limitations": [
+    "MJ-REQ-135 and issue #136 remain PARTIAL; this record verifies only the bounded local headless mock ATS pre-submit validation slice and the two gaps fixed above.",
+    "Live provider/native ATS behavior, hosted CI / required, independent non-author review, PostgreSQL concurrency and full repository suites are not claimed.",
+    "Canonical acceptance matrices and single-writer planning files were not changed; coordinator/integration owner retains acceptance, PR arming/merge, and issue closure."
+  ],
+  "safety": {
+    "external_application_submission": "OFF",
+    "live_providers_or_network": "NONE; loopback synthetic fixture only",
+    "personal_data": "NOT_USED; explicit fictional fixture profile only",
+    "gui_or_desktop_window": "NONE; headless Chromium only",
+    "old_evidence_folders": "NOT_ACCESSED; C:\\Tools\\Diagnostics and other old evidence folders were not opened or executed",
+    "docker_or_long_lived_processes": "NONE_STARTED",
+    "secret_or_settings_changes": "NONE"
+  }
+}
