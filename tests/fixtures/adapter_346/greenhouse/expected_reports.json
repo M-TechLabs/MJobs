@@ -1,0 +1,138 @@
+{
+  "fixture_route": "https://boards.greenhouse.io/example/jobs/1234",
+  "reports": {
+    "ambiguous_controls.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+      "fields": [
+        {
+          "id": "dup",
+          "name": "email",
+          "type": "text",
+          "required": false,
+          "review_reason": "AMBIGUOUS_FIELD"
+        },
+        {
+          "id": "dup",
+          "name": "other",
+          "type": "text",
+          "required": false,
+          "review_reason": "AMBIGUOUS_FIELD"
+        }
+      ]
+    },
+    "ambiguous_form.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "AMBIGUOUS_FORM",
+      "fields": []
+    },
+    "challenge.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "CHALLENGE_PROTECTED",
+      "fields": []
+    },
+    "credential.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+      "fields": [
+        {
+          "id": "password",
+          "name": "password",
+          "type": "password",
+          "required": false,
+          "review_reason": "CREDENTIAL_FIELD"
+        }
+      ]
+    },
+    "custom_question.html": {
+      "status": "ANALYZED",
+      "reason": null,
+      "fields": [
+        {
+          "id": "motivation",
+          "name": "motivation",
+          "type": "textarea",
+          "required": true,
+          "review_reason": null
+        }
+      ]
+    },
+    "documents.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+      "fields": [
+        {
+          "id": "email",
+          "name": "email",
+          "type": "email",
+          "required": false,
+          "review_reason": null
+        },
+        {
+          "id": "resume",
+          "name": "resume",
+          "type": "file",
+          "required": false,
+          "review_reason": "SENSITIVE_FIELD"
+        },
+        {
+          "id": "cover_letter",
+          "name": "cover_letter",
+          "type": "file",
+          "required": false,
+          "review_reason": "SENSITIVE_FIELD"
+        }
+      ]
+    },
+    "invalid_metadata.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "INVALID_FORM_METADATA",
+      "fields": []
+    },
+    "no_controls.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "NO_FORM_CONTROLS",
+      "fields": []
+    },
+    "sensitive_identity.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+      "fields": [
+        {
+          "id": "ssn",
+          "name": "ssn",
+          "type": "text",
+          "required": false,
+          "review_reason": "SENSITIVE_FIELD"
+        }
+      ]
+    },
+    "standard_contact.html": {
+      "status": "ANALYZED",
+      "reason": null,
+      "fields": [
+        {
+          "id": "email",
+          "name": "email",
+          "type": "email",
+          "required": true,
+          "review_reason": null
+        },
+        {
+          "id": "full_name",
+          "name": "full_name",
+          "type": "text",
+          "required": true,
+          "review_reason": null
+        },
+        {
+          "id": "phone",
+          "name": "phone",
+          "type": "tel",
+          "required": false,
+          "review_reason": null
+        }
+      ]
+    }
+  }
+}

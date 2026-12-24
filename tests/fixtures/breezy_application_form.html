@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Breezy application fixture</title></head>
+<body>
+  <form id="breezy-application" method="post">
+    <label for="email">Email address</label>
+    <input id="email" name="email" type="email" required value="PRIVATE-BREEZY-EMAIL">
+    <label for="phone">Why do you want to work here?</label>
+    <input id="phone" name="phone" type="tel" aria-label="Tell us about your experience"
+           placeholder="Describe your relevant experience" value="PRIVATE-BREEZY-CUSTOM-ANSWER">
+    <button id="submit-application" type="submit">Submit application</button>
+  </form>
+  <script>
+    window.fixtureActions = {clicks: 0, changes: 0, submits: 0};
+    document.addEventListener('click', () => window.fixtureActions.clicks++);
+    document.addEventListener('change', () => window.fixtureActions.changes++);
+    document.querySelector('#breezy-application').addEventListener('submit', event => {
+      event.preventDefault();
+      window.fixtureActions.submits++;
+    });
+  </script>
+</body>
+</html>

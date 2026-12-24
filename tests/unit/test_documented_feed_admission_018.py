@@ -1,0 +1,243 @@
+"""MJ-REQ-018 (#19): documented-feed verification and admission with synthetic fixtures."""
+from __future__ import annotations
+
+from copy import deepcopy
+import json
+
+import pytest
+
+from services.company_discovery.endpoints import (
+    documented_feed_admission,
+    machine_readable_job_endpoints,
+    verify_documented_feed,
+)
+from services.discovery.sources.contract import (
+    CollectionStrategy,
+    collection_precedence_order,
+    collection_precedence_tier,
+)
+
+
+ORIGIN = "https://employer.example"
+CAREERS = f"{ORIGIN}/careers"
+JSON_FEED_BODY = json.dumps({
+    "version": "https://jsonfeed.org/version/1.1",
+    "items": [{
+        "id": "fixture-1",
+        "title": "Platform Engineer",
+        "url": f"{ORIGIN}/jobs/fixture-1",
+        "content_text": "Build Python services.",
+    }],
+})
+RSS_BODY = (
+    "<rss version='2.0'><channel><item>"
+    "<title>Platform Engineer</title>"
+    f"<link>{ORIGIN}/jobs/fixture-rss</link>"
+    "</item></channel></rss>"
+)
+ATOM_BODY = (
+    "<feed xmlns='http://www.w3.org/2005/Atom'><entry>"
+    "<title>Platform Engineer</title>"
+    f"<link rel='alternate' href='{ORIGIN}/jobs/fixture-atom'/>"
+    "</entry></feed>"
+)
+
+
+def declared(media_type, href="/jobs"):
+    return machine_readable_job_endpoints(
+        CAREERS,
+        f'<link rel="alternate" type="{media_type}" title="Documented Jobs" href="{href}">',
+        include_provenance=True,
+    )[0]
+
+
+@pytest.mark.parametrize(
+    ("media_type", "response_type", "body", "observed_media", "observed_format"),
+    [
+        ("application/feed+json", "application/feed+json; charset=utf-8",
+         JSON_FEED_BODY, "JSON_FEED", "JSON_FEED"),
+        ("application/feed+json", "application/json",
+         JSON_FEED_BODY, "JSON", "JSON_FEED"),
+        ("application/json", "application/json",
+         JSON_FEED_BODY, "JSON", "JSON_FEED"),
+        ("application/rss+xml", "application/rss+xml",
+         RSS_BODY, "RSS", "RSS"),
+        ("application/rss+xml", "application/xml; charset=utf-8",
+         RSS_BODY, "XML", "RSS"),
+        ("application/atom+xml", "application/atom+xml; charset=utf-8",
+         ATOM_BODY, "ATOM", "ATOM"),
+        ("application/atom+xml", "text/xml",
+         ATOM_BODY, "XML", "ATOM"),
+    ],
+)
+def test_declared_feed_admitted_only_when_same_origin_response_matches(
+    media_type, response_type, body, observed_media, observed_format
+):
+    feed = declared(media_type)
+    result = verify_documented_feed(
+        feed, body=body, response_media_type=response_type, final_url=feed["url"])
+
+    assert result["verified"] is True
+    assert result["reasons"] == []
+    assert result["precedence_tier"] == "DOCUMENTED_PUBLIC_FEED"
+    assert result["precedence_order"] == 2
+    assert result["observed_media_type"] == observed_media
+    assert result["observed_format"] == observed_format
+    assert result["declaration"]["endpoint_documentation_verified"] is True
+    assert result["declaration"]["verification"]["status"] == "VERIFIED"
+    assert result["declaration"]["verification"]["basis"] == (
+        "SAME_ORIGIN_DECLARATION_AND_OBSERVED_FORMAT")
+    assert result["declaration"]["verification"]["observed_format"] == observed_format
+    assert result["declaration"]["page_url"] == CAREERS
+    assert result["declaration"]["media_type"] == media_type
+
+
+@pytest.mark.parametrize(
+    ("media_type", "response_type", "body", "expected_reason", "tier", "order"),
+    [
+        ("application/feed+json", "text/html; charset=utf-8", JSON_FEED_BODY,
+         "RESPONSE_MEDIA_TYPE_MISMATCH", "PUBLIC_STRUCTURED_JSON", 4),
+        ("application/feed+json", None, JSON_FEED_BODY,
+         "RESPONSE_MEDIA_TYPE_MISSING", "PUBLIC_STRUCTURED_JSON", 4),
+        ("application/rss+xml", "application/rss+xml", ATOM_BODY,
+         "FEED_FORMAT_MISMATCH", "RSS_ATOM", 3),
+        ("application/atom+xml", "application/atom+xml", RSS_BODY,
+         "FEED_FORMAT_MISMATCH", "RSS_ATOM", 3),
+        ("application/json", "application/json", '{"jobs": []}',
+         "FEED_FORMAT_MISMATCH", "PUBLIC_STRUCTURED_JSON", 4),
+        ("application/rss+xml", "application/rss+xml",
+         "<html><body>not a feed</body></html>",
+         "FEED_FORMAT_MISMATCH", "RSS_ATOM", 3),
+    ],
+)
+def test_unverified_declaration_falls_back_to_lower_machine_readable_tier(
+    media_type, response_type, body, expected_reason, tier, order
+):
+    feed = declared(media_type)
+    result = verify_documented_feed(
+        feed, body=body, response_media_type=response_type, final_url=feed["url"])
+
+    assert result["verified"] is False
+    assert expected_reason in result["reasons"]
+    assert result["precedence_tier"] == tier
+    assert result["precedence_order"] == order
+    assert result["declaration"]["endpoint_documentation_verified"] is False
+    assert result["declaration"]["verification"]["status"] == "UNVERIFIED"
+
+    admission = documented_feed_admission(
+        feed, body=body, response_media_type=response_type, final_url=feed["url"])
+    assert admission["documented"] is False
+    assert admission["precedence_tier"] == tier
+    assert admission["feed"]["declaration"]["verification"]["reasons"] == result["reasons"]
+
+
+@pytest.mark.parametrize(
+    ("change", "expected_reason"),
+    [
+        (lambda declaration, feed: declaration.update(
+            page_url="https://other.example/careers"), "DECLARATION_ORIGIN_MISMATCH"),
+        (lambda declaration, feed: declaration.update(
+            media_type="text/html"), "DECLARATION_MEDIA_TYPE_INVALID"),
+        (lambda declaration, feed: declaration.update(
+            basis="GENERIC_JSON"), "DECLARATION_BASIS_MISMATCH"),
+        (lambda declaration, feed: declaration.update(
+            endpoint_documentation_verified="yes"), "DECLARATION_INVALID"),
+        (lambda declaration, feed: feed.update(
+            url="https://other.example/jobs"), "DECLARATION_ORIGIN_MISMATCH"),
+    ],
+)
+def test_tampered_declaration_is_never_admitted_as_documented(change, expected_reason):
+    feed = declared("application/feed+json")
+    change(feed["declaration"], feed)
+    result = verify_documented_feed(
+        feed, body=JSON_FEED_BODY,
+        response_media_type="application/feed+json", final_url=None)
+    assert result["verified"] is False
+    assert expected_reason in result["reasons"]
+    assert result["declaration"]["endpoint_documentation_verified"] is False
+
+
+def test_declaration_strategy_mismatch_is_unverified():
+    feed = declared("application/feed+json")
+    mismatched = {**feed, "strategy": "RSS"}
+    result = verify_documented_feed(
+        mismatched, body=JSON_FEED_BODY,
+        response_media_type="application/feed+json", final_url=None)
+    assert result["verified"] is False
+    assert "DECLARATION_STRATEGY_MISMATCH" in result["reasons"]
+    assert result["precedence_tier"] == "RSS_ATOM"
+
+
+def test_missing_declaration_is_unverified_and_kept_absent():
+    feed = declared("application/feed+json")
+    without_declaration = {"url": feed["url"], "strategy": feed["strategy"]}
+    admission = documented_feed_admission(
+        without_declaration, body=JSON_FEED_BODY,
+        response_media_type="application/feed+json", final_url=None)
+    assert admission["documented"] is False
+    assert admission["verification"]["reasons"] == ["DECLARATION_MISSING"]
+    assert "declaration" not in admission["feed"]
+    assert admission["precedence_tier"] == "PUBLIC_STRUCTURED_JSON"
+
+
+def test_cross_origin_final_url_is_unverified():
+    feed = declared("application/rss+xml")
+    result = verify_documented_feed(
+        feed, body=RSS_BODY, response_media_type="application/rss+xml",
+        final_url="https://other.example/jobs.xml")
+    assert result["verified"] is False
+    assert "RESPONSE_FINAL_URL_MISMATCH" in result["reasons"]
+    assert result["precedence_tier"] == "RSS_ATOM"
+
+
+def test_client_claim_cannot_spoof_endpoint_documentation_verification():
+    feed = deepcopy(declared("application/feed+json"))
+    feed["declaration"]["endpoint_documentation_verified"] = True
+    result = verify_documented_feed(
+        feed, body=JSON_FEED_BODY, response_media_type="text/html", final_url=feed["url"])
+    assert result["verified"] is False
+    assert "RESPONSE_MEDIA_TYPE_MISMATCH" in result["reasons"]
+    assert result["declaration"]["endpoint_documentation_verified"] is False
+
+
+def test_admission_updates_a_copy_and_discovery_never_preclaims_verification():
+    feed = declared("application/feed+json")
+    assert feed["declaration"]["endpoint_documentation_verified"] is False
+    admission = documented_feed_admission(
+        feed, body=JSON_FEED_BODY,
+        response_media_type="application/feed+json; charset=utf-8",
+        final_url=feed["url"])
+    assert admission["documented"] is True
+    assert admission["precedence_tier"] == "DOCUMENTED_PUBLIC_FEED"
+    assert admission["precedence_order"] == 2
+    assert admission["feed"]["declaration"]["endpoint_documentation_verified"] is True
+    assert feed["declaration"]["endpoint_documentation_verified"] is False
+    assert admission["feed"] is not feed
+    assert admission["feed"]["declaration"] is not feed["declaration"]
+
+
+def test_unsupported_feed_strategy_is_rejected_before_admission():
+    feed = declared("application/rss+xml")
+    with pytest.raises(ValueError, match="^COMPANY_JOB_FEED_STRATEGY_INVALID$"):
+        verify_documented_feed(
+            {**feed, "strategy": "BROWSER"}, body=RSS_BODY,
+            response_media_type="application/rss+xml")
+    with pytest.raises(ValueError, match="^COMPANY_JOB_FEED_DECLARATION_INVALID$"):
+        verify_documented_feed([], body=RSS_BODY, response_media_type="application/rss+xml")
+
+
+def test_requirement_ladder_maps_automatic_strategies_without_ocr():
+    expected = {
+        CollectionStrategy.API: ("DOCUMENTED_OFFICIAL_API", 1),
+        CollectionStrategy.FEED: ("RSS_ATOM", 3),
+        CollectionStrategy.PUBLIC_JSON: ("PUBLIC_STRUCTURED_JSON", 4),
+        CollectionStrategy.PUBLIC_HTML: ("STRUCTURED_HTML", 5),
+        CollectionStrategy.BROWSER: ("BROWSER_RENDERING", 6),
+    }
+    for strategy, (tier, order) in expected.items():
+        assert collection_precedence_tier(strategy) == tier
+        assert collection_precedence_order(tier) == order
+    assert collection_precedence_order("DOCUMENTED_PUBLIC_FEED") == 2
+    assert collection_precedence_tier(CollectionStrategy.MANUAL) is None
+    assert collection_precedence_tier(CollectionStrategy.DISABLED) is None
+    assert collection_precedence_order("UNKNOWN") is None
