@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from sqlalchemy import select
 
 from packages.persistence import models as m
+from services.applications.form_review_providers import saved_page_field_review
 from services.applications.provider_registry import (
     ApplicationAdapterRegistry,
     configured_application_registry,
@@ -123,6 +124,8 @@ def application_adapter_knowledge_many(connection, routes, *, operation_mode=Non
                 "REVIEW_REQUIRED" if adapter_key else (
                     "UNSUPPORTED" if provider else "REVIEW_REQUIRED" if matching else "UNKNOWN")),
             "adapter_capabilities": adapter_capabilities,
+            "saved_page_field_review": saved_page_field_review(
+                adapter_key, registry=selected_registry) if adapter_key else None,
             "external_submission_enabled": False,
         }
 
@@ -135,6 +138,7 @@ def application_adapter_knowledge_many(connection, routes, *, operation_mode=Non
                 "basis": "UNKNOWN", "provider": None, "ats_tenant_id": None,
                 "tenant_identifier": None, "candidates": [], "adapter_key": None,
                 "adapter_status": "UNKNOWN", "adapter_capabilities": None,
+                "saved_page_field_review": None,
                 "external_submission_enabled": False,
             }
         knowledge.append(result)
