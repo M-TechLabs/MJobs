@@ -6,6 +6,7 @@ import json
 import re
 from contextlib import nullcontext
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
@@ -892,6 +893,8 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 if preserve_source_id and source_record['id'] != preserve_source_id:
                     raise PublicFetchError('COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED')
             endpoint_observation = None
+            observation_operation_id = None
+            observation_revision = None
             if not feed.get("_inline") and detected.status == "MATCH" and isinstance(source_record, dict):
                 from services.company_discovery.monitoring import source_version
                 observation_operation_id = (monitored_operation.operation_id
@@ -971,6 +974,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             if "declaration" in feed:
                 source_audit["feed_declaration"] = feed["declaration"]
             if endpoint_observation is not None:
+                source_audit["operation_id"] = observation_operation_id
                 source_audit["ats_endpoint_observation"] = endpoint_observation
             search_origin = _web_search_origin(search_context, homepage.url)
             if search_origin is not None:
@@ -1164,10 +1168,21 @@ def discover_company_source(store, candidate, client, check=None, search_provide
 
 def read_discovery_endpoint_observation(store, company_source_id):
     """Read and strictly validate one discovery receipt's endpoint observation."""
-    if (not isinstance(company_source_id, str) or not company_source_id
-            or company_source_id != company_source_id.strip()
-            or len(company_source_id) > 512
-            or any(ord(ch) < 32 or ord(ch) == 127 for ch in company_source_id)):
+    def valid_identifier(value, limit=512):
+        return (isinstance(value, str) and 0 < len(value) <= limit
+                and value == value.strip()
+                and not any(ord(ch) < 32 or ord(ch) == 127 for ch in value))
+
+    def instant(value):
+        if not isinstance(value, str):
+            return None
+        try:
+            parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+            return parsed.astimezone(timezone.utc) if parsed.tzinfo else None
+        except (ValueError, OverflowError):
+            return None
+
+    if not valid_identifier(company_source_id):
         raise ValueError('COMPANY_SOURCE_NOT_FOUND')
     with store.engine.connect() as connection:
         source = connection.execute(select(m.company_sources).where(
@@ -1175,32 +1190,90 @@ def read_discovery_endpoint_observation(store, company_source_id):
         if source is None:
             raise ValueError('COMPANY_SOURCE_NOT_FOUND')
         source = dict(source)
-        event = connection.execute(select(m.audit.c.entity_id, m.audit.c.payload).where(
+        event = connection.execute(select(
+            m.audit.c.entity_id, m.audit.c.payload, m.audit.c.timestamp).where(
             m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED',
             m.audit.c.payload['company_source_id'].as_string() == company_source_id,
         ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).mappings().one_or_none()
         if (event is None or event['entity_id'] != source['company_id']
                 or not isinstance(event['payload'], dict)):
             raise ValueError('COMPANY_SOURCE_DISCOVERY_RECEIPT_INVALID')
-        observation = event['payload'].get('ats_endpoint_observation')
-        if observation is None:
+        payload = event['payload']
+        if 'ats_endpoint_observation' not in payload:
+            if 'operation_id' in payload:
+                raise ValueError('COMPANY_SOURCE_DISCOVERY_RECEIPT_INVALID')
             return None
+        observation = payload.get('ats_endpoint_observation')
         if not isinstance(observation, dict):
             raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
         operation_id = observation.get('operation_id')
+        if (not valid_identifier(operation_id)
+                or not isinstance(payload.get('operation_id'), str)
+                or payload.get('operation_id') != operation_id
+                or payload.get('company_source_id') != company_source_id):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
         operation = connection.execute(select(m.operations).where(
             m.operations.c.id == operation_id)).mappings().one_or_none()
         if operation is None:
             raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
         operation = dict(operation)
-        params = operation.get('params') if isinstance(operation.get('params'), dict) else {}
-        expected_revision = (params.get('monitoring_revision')
-            if params.get('monitoring_source_id') else None)
+        params = operation.get('params')
+        if (operation.get('kind') != 'COMPANY_DISCOVER'
+                or operation.get('entity_id') != source['company_id']
+                or not isinstance(params, dict)
+                or params.get('profile_id') != observation.get('profile_id')):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        candidate = params.get('candidate')
+        if (not isinstance(candidate, dict)
+                or not isinstance(candidate.get('company_name'), str)
+                or not candidate.get('company_name').strip()):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        candidate_website = (candidate.get('company_website')
+            or candidate.get('website_url') or '')
+        if (candidate_website and not _same_origin(candidate_website, source['career_url'])):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        if 'monitoring_source_id' in params:
+            if params.get('monitoring_source_id') != source['id']:
+                raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+            expected_revision = params.get('monitoring_revision')
+        else:
+            expected_revision = None
+        if 'discovery_request_id' in params:
+            request_id = params.get('discovery_request_id')
+            if not valid_identifier(request_id, 128):
+                raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+            request = connection.execute(select(
+                m.company_discovery_requests.c.company_id,
+                m.company_discovery_requests.c.operation_id,
+                m.company_discovery_requests.c.profile_id,
+            ).where(m.company_discovery_requests.c.id == request_id)).mappings().one_or_none()
+            if (request is None
+                    or request['company_id'] != source['company_id']
+                    or request['operation_id'] != operation_id
+                    or request['profile_id'] != observation.get('profile_id')):
+                raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        event_instant = instant(event.get('timestamp'))
+        attempt_instant = instant(operation.get('last_attempt_at'))
+        completed_instant = instant(operation.get('completed_at'))
+        if (event_instant is None or attempt_instant is None or completed_instant is None
+                or type(operation.get('attempt_count')) is not int
+                or operation.get('attempt_count') < 1):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        attempts = [
+            row for row in connection.execute(select(
+                m.audit.c.timestamp, m.audit.c.payload).where(
+                m.audit.c.entity_id == operation_id,
+                m.audit.c.action == 'OPERATION_ATTEMPT_STARTED')).mappings()
+            if isinstance(row['payload'], dict)
+            and row['payload'].get('attempt_count') == operation.get('attempt_count')
+        ]
+        attempt_started = instant(attempts[0]['timestamp']) if len(attempts) == 1 else None
+        if (attempt_started is None or attempt_started != attempt_instant
+                or event_instant < attempt_started
+                or event_instant > completed_instant):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
         from services.company_discovery.monitoring import source_version
-        if (operation['kind'] != 'COMPANY_DISCOVER'
-                or operation['entity_id'] != source['company_id']
-                or params.get('profile_id') != observation.get('profile_id')
-                or endpoint_url_provider(source['endpoint']) != observation.get('provider')
+        if (endpoint_url_provider(source['endpoint']) != observation.get('provider')
                 or not validate_endpoint_observation(
                     observation,
                     expected_role=ROLE_DISCOVERY_JOB_FEED,
