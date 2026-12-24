@@ -14,7 +14,9 @@ from io import BytesIO
 
 from fixtures.form_scans import custom_rendered_form
 from services.applications import form_ocr
+from services.applications.controlled_dry_run import ControlledDryRunError
 from workers.operations import OperationCancelled
+from workers.operations import OperationTimedOut
 
 
 ELIGIBLE_ANALYSIS = {"status": "ANALYZED", "reason": None, "fields": []}
@@ -368,6 +370,34 @@ class ApplicationFormOcrTests(unittest.TestCase):
             self.assertTrue(invalid["invoked"])
             self.assertEqual(form_ocr.validate_form_ocr_result(invalid), invalid)
 
+    def test_sanitize_strips_control_characters_before_collapsing_whitespace(self):
+        cases = (
+            ("\x01Email", "Email"),
+            ("Email\x01", "Email"),
+            ("\x1fFull\x7fname\x00", "Full name"),
+            ("Email\x0baddress", "Email address"),
+            ("\x7fEmail\x01address\x00", "Email address"),
+        )
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    form_ocr._sanitize_text(raw),
+                    (expected, False, False),
+                )
+        image = _png(120, 80)
+        tsv = _tsv([[("Email\x01", 96), ("address\x7f", 95)]])
+        with self.backend(), patch.object(
+            form_ocr, "_run_tool", side_effect=_tool_writing(tsv),
+        ):
+            result = self.execute(image)
+        self.assertEqual(
+            result["lines"],
+            [{"text": "Email address", "confidence": 95}],
+        )
+        self.assertEqual(form_ocr.validate_form_ocr_result(result), result)
+        self.assertNotIn("\x01", json.dumps(result))
+        self.assertNotIn("\x7f", json.dumps(result))
+
     def test_bounded_tool_failures_become_fixed_review_reasons(self):
         image = _png(120, 80)
         failures = (
@@ -395,6 +425,76 @@ class ApplicationFormOcrTests(unittest.TestCase):
         self.assertEqual(missing["reason"], "OCR_OUTPUT_MISSING")
         self.assertTrue(missing["invoked"])
         self.assertEqual(form_ocr.validate_form_ocr_result(missing), missing)
+
+    def test_check_control_exceptions_propagate_and_release_slot(self):
+        tsv = _tsv([[("Email", 96)]])
+        for error in (
+            OperationTimedOut("OPERATION_TIMEOUT"),
+            ControlledDryRunError("APPLICATION_AUTOMATION_PAUSED"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                checks = []
+
+                def check():
+                    checks.append(True)
+                    if len(checks) == 3:
+                        raise error
+
+                def tool(executable, args, timeout, a_check=None):
+                    Path(args[1] + ".tsv").write_bytes(tsv)
+                    a_check()
+
+                with self.backend(), patch.object(
+                    form_ocr, "_run_tool", side_effect=tool,
+                ):
+                    with self.assertRaises(type(error)) as raised:
+                        self.execute(check=check)
+                self.assertIs(raised.exception, error)
+                self.assertEqual(len(checks), 3)
+                self.assertTrue(form_ocr._SLOT.acquire(blocking=False))
+                form_ocr._SLOT.release()
+
+    def test_pre_launch_storage_failure_is_not_invoked_and_validates(self):
+        image = _png(120, 80)
+        forbidden = MockSideEffect(AssertionError("OCR tool must not launch"))
+        for failure in ("tempdir", "write"):
+            with self.subTest(failure=failure):
+                patches = [
+                    self.backend(),
+                    patch.object(form_ocr, "_run_tool", side_effect=forbidden),
+                ]
+                if failure == "tempdir":
+                    patches.append(patch.object(
+                        form_ocr.tempfile, "TemporaryDirectory",
+                        side_effect=OSError("synthetic storage failure"),
+                    ))
+                else:
+                    patches.append(patch.object(
+                        form_ocr.Path, "write_bytes",
+                        side_effect=FileNotFoundError("synthetic write failure"),
+                    ))
+                with patches[0], patches[1], patches[2]:
+                    result = self.execute(image)
+                self.assertEqual(result["reason"], "OCR_STORAGE_UNAVAILABLE")
+                self.assertFalse(result["invoked"])
+                self.assertIsNone(result["engine"])
+                self.assertIsNone(result["language"])
+                self.assertIsNone(result["page_segmentation"])
+                self.assertEqual(result["lines"], [])
+                self.assertEqual(form_ocr.validate_form_ocr_result(result), result)
+                self.assertTrue(form_ocr._SLOT.acquire(blocking=False))
+                form_ocr._SLOT.release()
+                post_launch = copy.deepcopy(result)
+                post_launch.update({
+                    "invoked": True,
+                    "engine": "tesseract",
+                    "language": "eng",
+                    "page_segmentation": 6,
+                })
+                self.assertEqual(
+                    form_ocr.validate_form_ocr_result(post_launch),
+                    post_launch,
+                )
 
     def test_process_cleanup_failure_propagates_and_releases_slot(self):
         with self.backend(), patch.object(
@@ -523,6 +623,68 @@ class ApplicationFormOcrTests(unittest.TestCase):
                 mutate(corrupt)
                 with self.assertRaises(ValueError):
                     form_ocr.validate_form_ocr_result(corrupt)
+
+    def test_result_validator_rejects_precedence_and_invocation_contradictions(self):
+        _, success = self.successful_result()
+        blocked_structured = self.execute(analysis=STRUCTURED_ANALYSIS)
+        blocked_manual = self.execute(dom=None, accessibility=None)
+        with patch.object(form_ocr, "RESOURCE_LIMITS_AVAILABLE", True), patch.object(
+            form_ocr.shutil, "which", return_value=None,
+        ):
+            backend_missing = self.execute()
+        for record in (success, blocked_structured, blocked_manual, backend_missing):
+            self.assertEqual(form_ocr.validate_form_ocr_result(record), record)
+        self.assertEqual(
+            (blocked_structured["reason"], blocked_structured["source_precedence"]),
+            ("OCR_PRECEDENCE_NOT_ELIGIBLE", "SOURCE_DATA_AVAILABLE"),
+        )
+        self.assertEqual(
+            (blocked_manual["reason"], blocked_manual["source_precedence"]),
+            ("OCR_PRECEDENCE_NOT_ELIGIBLE", "MANUAL_REVIEW_REQUIRED"),
+        )
+        self.assertEqual(
+            (backend_missing["reason"], backend_missing["source_precedence"]),
+            ("OCR_BACKEND_UNAVAILABLE", "OCR_FALLBACK_ELIGIBLE"),
+        )
+
+        def with_source(record, source):
+            corrupt = copy.deepcopy(record)
+            corrupt["source_precedence"] = source
+            return corrupt
+
+        for source in ("SOURCE_DATA_AVAILABLE", "MANUAL_REVIEW_REQUIRED"):
+            with self.subTest(invoked_with_source=source):
+                with self.assertRaises(ValueError):
+                    form_ocr.validate_form_ocr_result(with_source(success, source))
+        with self.assertRaises(ValueError):
+            form_ocr.validate_form_ocr_result(with_source(
+                blocked_structured, "OCR_FALLBACK_ELIGIBLE",
+            ))
+        with self.assertRaises(ValueError):
+            form_ocr.validate_form_ocr_result(with_source(
+                blocked_manual, "OCR_FALLBACK_ELIGIBLE",
+            ))
+        for source in ("MANUAL_REVIEW_REQUIRED", "SOURCE_DATA_AVAILABLE"):
+            with self.subTest(backend_with_source=source):
+                with self.assertRaises(ValueError):
+                    form_ocr.validate_form_ocr_result(with_source(
+                        backend_missing, source,
+                    ))
+        with self.assertRaises(ValueError):
+            form_ocr.validate_form_ocr_result(with_source(
+                success, "OCR_FALLBACK_ELIGIBLE",
+            ) | {
+                "reason": "OCR_PRECEDENCE_NOT_ELIGIBLE",
+                "invoked": False,
+                "engine": None,
+                "language": None,
+                "page_segmentation": None,
+                "lines": [],
+                "line_count": 0,
+                "word_count": 0,
+                "confidence_min": None,
+                "confidence_mean": None,
+            })
 
     @unittest.skipUnless(
         form_ocr.local_form_ocr_capability(),

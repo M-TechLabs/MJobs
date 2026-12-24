@@ -30,11 +30,17 @@ import time
 
 from PIL import Image, UnidentifiedImageError
 
+from services.applications.controlled_dry_run import ControlledDryRunError
 from services.applications.form_source_precedence import (
     MANUAL_REVIEW_REQUIRED,
     OCR_FALLBACK_ELIGIBLE,
     SOURCE_DATA_AVAILABLE,
     derive_form_source_precedence,
+)
+from workers.operations import (
+    OperationCancelled,
+    OperationControlUnavailable,
+    OperationTimedOut,
 )
 
 
@@ -82,7 +88,7 @@ REASON_TEXT_UNCERTAIN = "OCR_TEXT_UNCERTAIN"
 REASON_TEXT_REVIEW_REQUIRED = "OCR_TEXT_REVIEW_REQUIRED"
 REASON_STORAGE_UNAVAILABLE = "OCR_STORAGE_UNAVAILABLE"
 
-_NOT_INVOKED_REASONS = frozenset({
+_NEVER_INVOKED_REASONS = frozenset({
     REASON_PRECEDENCE_NOT_ELIGIBLE,
     REASON_BACKEND_UNAVAILABLE,
     REASON_BUSY,
@@ -93,15 +99,20 @@ _TEXT_REASONS = frozenset({
     REASON_TEXT_REVIEW_REQUIRED,
     REASON_TEXT_UNCERTAIN,
 })
-_ALLOWED_REASONS = _NOT_INVOKED_REASONS | _TEXT_REASONS | frozenset({
+_INVOKED_ONLY_REASONS = _TEXT_REASONS | frozenset({
     REASON_TOOL_TIMEOUT,
     REASON_TOOL_LAUNCH_FAILED,
     REASON_TOOL_FAILED,
     REASON_OUTPUT_MISSING,
     REASON_OUTPUT_INVALID,
     REASON_TEXT_EMPTY,
+})
+_FLEXIBLE_INVOCATION_REASONS = frozenset({
     REASON_STORAGE_UNAVAILABLE,
 })
+_ALLOWED_REASONS = (
+    _NEVER_INVOKED_REASONS | _INVOKED_ONLY_REASONS | _FLEXIBLE_INVOCATION_REASONS
+)
 _ALLOWED_PRECEDENCE = frozenset({
     MANUAL_REVIEW_REQUIRED,
     OCR_FALLBACK_ELIGIBLE,
@@ -284,7 +295,9 @@ def _normalized_form_image(image):
 
 
 def _sanitize_text(value):
-    text = _CONTROL_CHARS.sub(" ", " ".join(str(value).split()))
+    # Replace control characters before whitespace collapsing so a word with
+    # a leading or trailing control character cannot leave padded line text.
+    text = " ".join(_CONTROL_CHARS.sub(" ", str(value)).split())
     redacted = False
     for pattern in _PRIVATE_PATTERNS:
         text, count = pattern.subn("[REDACTED]", text)
@@ -293,7 +306,7 @@ def _sanitize_text(value):
     if len(text) > MAX_LINE_CHARS:
         text = text[:MAX_LINE_CHARS].rstrip()
         truncated = True
-    return text, redacted, truncated
+    return text.strip(), redacted, truncated
 
 
 def _parse_tsv(content):
@@ -420,7 +433,7 @@ def _failure(
     )
 
 
-def execute_form_ocr(
+def _execute_form_ocr(
     image,
     *,
     analysis,
@@ -482,6 +495,7 @@ def execute_form_ocr(
             image_height=height,
         )
     try:
+        launch_attempted = False
         try:
             deadline = time.monotonic() + TOTAL_TIMEOUT
             with tempfile.TemporaryDirectory(prefix="mjobs-form-ocr-") as directory:
@@ -505,6 +519,7 @@ def execute_form_ocr(
                     "--psm", str(PAGE_SEGMENTATION_MODE),
                     "tsv",
                 ]
+                launch_attempted = True
                 if check is None:
                     _run_tool(engine, args, timeout)
                 else:
@@ -565,6 +580,9 @@ def execute_form_ocr(
                 truncated=truncated,
                 redacted=redacted,
             )
+        except (OperationCancelled, OperationControlUnavailable,
+                OperationTimedOut, ControlledDryRunError):
+            raise
         except FormOcrProcessCleanupUnproved:
             raise
         except subprocess.TimeoutExpired:
@@ -577,6 +595,15 @@ def execute_form_ocr(
                 height=height,
             )
         except FileNotFoundError:
+            if not launch_attempted:
+                return _failure(
+                    REASON_STORAGE_UNAVAILABLE,
+                    source_precedence=source_precedence,
+                    invoked=False,
+                    digest=digest,
+                    width=width,
+                    height=height,
+                )
             return _failure(
                 REASON_TOOL_LAUNCH_FAILED,
                 source_precedence=source_precedence,
@@ -598,7 +625,7 @@ def execute_form_ocr(
             return _failure(
                 REASON_STORAGE_UNAVAILABLE,
                 source_precedence=source_precedence,
-                invoked=True,
+                invoked=launch_attempted,
                 digest=digest,
                 width=width,
                 height=height,
@@ -625,6 +652,36 @@ def execute_form_ocr(
         _SLOT.release()
 
 
+def execute_form_ocr(
+    image,
+    *,
+    analysis,
+    provider_id,
+    form_id,
+    observation_id,
+    dom_available=None,
+    accessibility_available=None,
+    trusted_server_ocr_capability=None,
+    check=None,
+):
+    """Execute bounded local OCR and validate the review record before return.
+
+    Process cleanup failure and caller cancellation, timeout, and pause-gate
+    control exceptions propagate instead of becoming review outcomes.
+    """
+    return validate_form_ocr_result(_execute_form_ocr(
+        image,
+        analysis=analysis,
+        provider_id=provider_id,
+        form_id=form_id,
+        observation_id=observation_id,
+        dom_available=dom_available,
+        accessibility_available=accessibility_available,
+        trusted_server_ocr_capability=trusted_server_ocr_capability,
+        check=check,
+    ))
+
+
 def validate_form_ocr_result(value):
     """Validate and copy one bounded, review-only OCR result.
 
@@ -641,12 +698,18 @@ def validate_form_ocr_result(value):
     invoked = value["invoked"]
     if type(invoked) is not bool:
         raise ValueError("invalid OCR invocation flag")
-    if (reason in _NOT_INVOKED_REASONS) == invoked:
+    if (reason in _NEVER_INVOKED_REASONS and invoked) or (
+            reason in _INVOKED_ONLY_REASONS and not invoked):
         raise ValueError("contradictory OCR invocation flag")
     source_precedence = value["source_precedence"]
     if (type(source_precedence) is not str
             or source_precedence not in _ALLOWED_PRECEDENCE):
         raise ValueError("invalid OCR source precedence")
+    if reason == REASON_PRECEDENCE_NOT_ELIGIBLE:
+        if source_precedence == OCR_FALLBACK_ELIGIBLE:
+            raise ValueError("contradictory OCR source precedence")
+    elif source_precedence != OCR_FALLBACK_ELIGIBLE:
+        raise ValueError("contradictory OCR source precedence")
     engine = value["engine"]
     language = value["language"]
     segmentation = value["page_segmentation"]

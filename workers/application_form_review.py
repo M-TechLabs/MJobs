@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from packages.persistence import models as m
 from packages.persistence.store import now
+from services.applications.controlled_dry_run import ControlledDryRunError
 from services.applications.form_review_providers import (
     analyze_application_form,
     normalize_application_route,
@@ -393,11 +394,16 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None,
             )
         except FormOcrProcessCleanupUnproved:
             raise FormReviewError("FORM_REVIEW_PROCESS_CLEANUP_UNPROVED") from None
-        except (OperationCancelled, OperationControlUnavailable, OperationTimedOut):
+        except (OperationCancelled, OperationControlUnavailable,
+                OperationTimedOut, ControlledDryRunError):
             raise
         except Exception:
             raise FormReviewError("FORM_REVIEW_OCR_FAILED") from None
         check()
+        try:
+            ocr = validate_form_ocr_result(ocr)
+        except ValueError:
+            raise FormReviewError("FORM_REVIEW_ANALYSIS_INVALID") from None
     if not analysis["fields"]:
         if analysis["status"] == "ANALYZED":
             # An empty structured observation is not an analyzed form; keep
