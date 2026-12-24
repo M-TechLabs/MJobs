@@ -6,7 +6,6 @@ import json
 import re
 from contextlib import nullcontext
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
@@ -14,7 +13,7 @@ import httpx
 from sqlalchemy import select, update
 
 from packages.persistence import models as m
-from packages.persistence.store import now, upsert
+from packages.persistence.store import identity, now, upsert
 from services.company_discovery.career_pages import (
     common_career_routes, internal_career_links, parse_sitemap, sitemap_locations,
 )
@@ -45,6 +44,7 @@ _MAX_SITEMAP_FETCHES = 5
 _MAX_CHILD_SITEMAPS = 3
 _MAX_SITEMAP_CAREER_PAGES = 10
 _MAX_LINKED_CAREER_PAGES = 5
+_DISCOVERY_ENDPOINT_BINDING_ACTION = "COMPANY_SOURCE_ENDPOINT_BOUND"
 _MONITORED_FEED_TYPES = {
     "RSS": {"application/rss+xml", "application/atom+xml"},
     "PUBLIC_JSON": {"application/feed+json", "application/json"},
@@ -1068,6 +1068,10 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                     if verified_domain_authorization:
                         check()
                     store._audit(connection, resolved["company_id"], "COMPANY_SOURCE_DISCOVERED", source_audit)
+                    if endpoint_observation is not None:
+                        _record_discovery_endpoint_binding(
+                            connection, observation_operation_id, source_audit,
+                            resolved["company_id"])
             result = {
                 "company": resolved, "company_source_id": source_record["id"],
                 "provider": source_provider, "tenant": source_tenant,
@@ -1166,21 +1170,47 @@ def discover_company_source(store, candidate, client, check=None, search_provide
     }
 
 
+def _endpoint_binding_digest(payload):
+    return hashlib.sha256(json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(',', ':'),
+        allow_nan=False).encode('utf-8')).hexdigest()
+
+
+def _record_discovery_endpoint_binding(connection, operation_id, source_audit, company_id):
+    """Append the operation-owned immutable link to one discovery receipt."""
+    observation = source_audit.get("ats_endpoint_observation")
+    if not isinstance(observation, dict):
+        return
+    receipt_sha256 = _endpoint_binding_digest(source_audit)
+    source_id = source_audit.get("company_source_id")
+    profile_id = observation.get("profile_id")
+    link_id = identity(
+        "company-source-endpoint-bound-v1", source_id, operation_id, receipt_sha256)
+    if connection.execute(select(m.audit.c.id).where(
+            m.audit.c.id == link_id)).scalar_one_or_none() is not None:
+        return
+    connection.execute(m.audit.insert().values(
+        id=link_id,
+        entity_id=operation_id,
+        action=_DISCOVERY_ENDPOINT_BINDING_ACTION,
+        payload={
+            "version": 1,
+            "operation_id": operation_id,
+            "company_source_id": source_id,
+            "company_id": company_id,
+            "profile_id": profile_id,
+            "receipt_sha256": receipt_sha256,
+        },
+        timestamp=now(),
+    ))
+
+
 def read_discovery_endpoint_observation(store, company_source_id):
     """Read and strictly validate one discovery receipt's endpoint observation."""
     def valid_identifier(value, limit=512):
         return (isinstance(value, str) and 0 < len(value) <= limit
                 and value == value.strip()
                 and not any(ord(ch) < 32 or ord(ch) == 127 for ch in value))
-
-    def instant(value):
-        if not isinstance(value, str):
-            return None
-        try:
-            parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
-            return parsed.astimezone(timezone.utc) if parsed.tzinfo else None
-        except (ValueError, OverflowError):
-            return None
 
     if not valid_identifier(company_source_id):
         raise ValueError('COMPANY_SOURCE_NOT_FOUND')
@@ -1252,25 +1282,27 @@ def read_discovery_endpoint_observation(store, company_source_id):
                     or request['operation_id'] != operation_id
                     or request['profile_id'] != observation.get('profile_id')):
                 raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
-        event_instant = instant(event.get('timestamp'))
-        attempt_instant = instant(operation.get('last_attempt_at'))
-        completed_instant = instant(operation.get('completed_at'))
-        if (event_instant is None or attempt_instant is None or completed_instant is None
-                or type(operation.get('attempt_count')) is not int
-                or operation.get('attempt_count') < 1):
-            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
-        attempts = [
-            row for row in connection.execute(select(
-                m.audit.c.timestamp, m.audit.c.payload).where(
-                m.audit.c.entity_id == operation_id,
-                m.audit.c.action == 'OPERATION_ATTEMPT_STARTED')).mappings()
-            if isinstance(row['payload'], dict)
-            and row['payload'].get('attempt_count') == operation.get('attempt_count')
-        ]
-        attempt_started = instant(attempts[0]['timestamp']) if len(attempts) == 1 else None
-        if (attempt_started is None or attempt_instant > event_instant
-                or event_instant < attempt_started
-                or event_instant > completed_instant):
+        receipt_sha256 = _endpoint_binding_digest(payload)
+        link_id = identity(
+            "company-source-endpoint-bound-v1", source['id'], operation_id, receipt_sha256)
+        links = connection.execute(select(m.audit.c.id, m.audit.c.entity_id, m.audit.c.payload).where(
+            m.audit.c.id == link_id,
+            m.audit.c.entity_id == operation_id,
+            m.audit.c.action == _DISCOVERY_ENDPOINT_BINDING_ACTION,
+        )).mappings().all()
+        link_payload = links[0]['payload'] if len(links) == 1 else None
+        if (not isinstance(link_payload, dict)
+                or set(link_payload) != {
+                    'version', 'operation_id', 'company_source_id',
+                    'company_id', 'profile_id', 'receipt_sha256',
+                }
+                or type(link_payload.get('version')) is not int
+                or link_payload.get('version') != 1
+                or link_payload.get('operation_id') != operation_id
+                or link_payload.get('company_source_id') != source['id']
+                or link_payload.get('company_id') != source['company_id']
+                or link_payload.get('profile_id') != observation.get('profile_id')
+                or link_payload.get('receipt_sha256') != receipt_sha256):
             raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
         from services.company_discovery.monitoring import source_version
         if (endpoint_url_provider(source['endpoint']) != observation.get('provider')

@@ -5,6 +5,7 @@ no application is submitted and no enrollment authority is granted.
 """
 import copy
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 import tempfile
@@ -613,13 +614,9 @@ class CompanySourceDiscoveryEndpointObservation064Tests(unittest.TestCase):
              self._operation_params(monitoring_source_id="foreign-source",
                                     monitoring_revision=1),
              "2000-01-01T00:00:00+00:00", None),
-            ("discover-op-older", self._operation_params(),
-             "2000-01-01T00:00:00+00:00", "2000-01-01T00:00:01+00:00"),
             ("discover-op-missing-request",
              self._operation_params(discovery_request_id="missing-request"),
              "2000-01-01T00:00:00+00:00", None),
-            ("discover-op-future", self._operation_params(),
-             "2999-01-01T00:00:00+00:00", None),
         )
         for operation_id, params, last_attempt_at, completed_at in substitutes:
             self._insert_operation(operation_id, company_id, params,
@@ -653,6 +650,51 @@ class CompanySourceDiscoveryEndpointObservation064Tests(unittest.TestCase):
         self.assertEqual(
             read_discovery_endpoint_observation(self.store, source_id),
             original["payload"]["ats_endpoint_observation"])
+
+    def test_substitution_of_both_operation_ids_with_overlapping_window_is_rejected(self):
+        origin, career_url, feed_url, pages = self._workable_pages()
+        result, _ = self._run_discovery(
+            pages, candidate_website="https://apply.workable.com/acme",
+            operation_id="discover-op-original")
+        source_id = result["company_source_id"]
+        company_id = result["company"]["company_id"]
+        self._insert_operation("discover-op-original", company_id,
+                               self._operation_params())
+        with self.store.engine.connect() as connection:
+            original = dict(connection.execute(select(m.audit.c.id, m.audit.c.payload).where(
+                m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+                m.audit.c.payload["company_source_id"].as_string()
+                == source_id)).mappings().one())
+            links = [dict(row) for row in connection.execute(select(m.audit).where(
+                m.audit.c.action == "COMPANY_SOURCE_ENDPOINT_BOUND",
+                m.audit.c.entity_id == "discover-op-original")).mappings()]
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0]["payload"]["receipt_sha256"],
+                         hashlib.sha256(json.dumps(
+                             original["payload"], sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":"), allow_nan=False).encode()).hexdigest())
+        self._insert_operation("discover-op-overlap", company_id,
+                               self._operation_params())
+        tampered = copy.deepcopy(original["payload"])
+        tampered["operation_id"] = "discover-op-overlap"
+        tampered["ats_endpoint_observation"]["operation_id"] = "discover-op-overlap"
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == original["id"]).values(payload=tampered))
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID"):
+            read_discovery_endpoint_observation(self.store, source_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == original["id"]).values(payload=original["payload"]))
+        self.assertEqual(read_discovery_endpoint_observation(self.store, source_id),
+                         original["payload"]["ats_endpoint_observation"])
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.delete().where(
+                m.audit.c.id == links[0]["id"]))
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID"):
+            read_discovery_endpoint_observation(self.store, source_id)
 
     def test_discovery_without_operation_or_profile_scope_persists_no_observation(self):
         origin, career_url, feed_url, pages = self._workable_pages()
