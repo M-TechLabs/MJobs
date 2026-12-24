@@ -356,21 +356,63 @@ class CompanyWorkspaceTests(unittest.TestCase):
         self.assertNotEqual(next_day["source_snapshot"]["sha256"], first["source_snapshot"]["sha256"])
         self.assertEqual(self._database_snapshot(), before)
 
-    def test_workspace_bounds_source_listing_and_discloses_truncation(self):
-        bulk_ids = [f"workspace-bulk-source-{index:03d}" for index in range(104)]
+    def _add_bulk_sources(self, count, prefix="workspace-bulk-source"):
+        bulk_ids = [f"{prefix}-{index:03d}" for index in range(count)]
         with self.store.engine.begin() as connection:
             for index, source_id in enumerate(bulk_ids):
                 upsert(connection, m.company_sources, {
                     "id": source_id, "company_id": "acme", "provider": "rss",
-                    "tenant": f"bulk-{index:03d}",
-                    "endpoint": f"https://careers.example/bulk-{index:03d}",
-                    "career_url": f"https://careers.example/bulk-{index:03d}",
+                    "tenant": f"{prefix}-{index:03d}",
+                    "endpoint": f"https://careers.example/{prefix}-{index:03d}",
+                    "career_url": f"https://careers.example/{prefix}-{index:03d}",
                     "discovered_automatically": True,
                     "collection_strategy": "RSS", "confidence": 0.9,
                 })
+        return bulk_ids
+
+    def test_workspace_source_listing_boundary_keeps_exactly_100_sources_untruncated(self):
+        bulk_ids = self._add_bulk_sources(99)
         all_ids = sorted([self.source["id"], *bulk_ids])
-        self.assertEqual(len(all_ids), 105)
+        self.assertEqual(len(all_ids), 100)
+
+        response = self.client.get("/profiles/fixture/companies/acme/workspace")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual([row["id"] for row in body["sources"]], all_ids)
+        self.assertEqual([row["source_id"] for row in body["source_health"]], all_ids)
+        self.assertEqual(body["source_listing"], {
+            "limit": 100, "total_count": 100, "truncated": False,
+        })
+        self.assertEqual(body["source_snapshot"]["source_ids"], all_ids)
+
+    def test_workspace_bounds_source_listing_while_preserving_omitted_source_attribution(self):
+        bulk_ids = self._add_bulk_sources(100)
+        all_ids = sorted([self.source["id"], *bulk_ids])
+        self.assertEqual(len(all_ids), 101)
         expected_ids = all_ids[:100]
+        omitted_id = all_ids[100]
+        job_id = "job-omitted-source"
+        self._add_matched_job(job_id)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.postings, {
+                "id": "posting-omitted-source", "job_id": job_id,
+                "source": "company-feed:" + omitted_id, "source_job_id": job_id,
+                "source_url": "https://careers.example/omitted/jobs/current",
+                "application_url": "https://careers.example/omitted/apply/current",
+                "raw": {}, "fetched_at": "2026-10-08T09:00:00Z",
+            })
+            upsert(connection, m.audit, {
+                "id": "profile-event-omitted-source", "entity_id": "fixture",
+                "action": "COMPANY_DISCOVERED",
+                "payload": {"company_id": "acme", "company_source_id": omitted_id},
+                "timestamp": "2026-10-08T12:10:00Z",
+            })
+            upsert(connection, m.audit, {
+                "id": "source-history-omitted-source", "entity_id": omitted_id,
+                "action": "COMPANY_SOURCE_REFRESHED",
+                "payload": {"company_source_id": omitted_id, "status": "HEALTHY"},
+                "timestamp": "2026-10-08T12:11:00Z",
+            })
 
         response = self.client.get("/profiles/fixture/companies/acme/workspace")
         self.assertEqual(response.status_code, 200, response.text)
@@ -378,11 +420,16 @@ class CompanyWorkspaceTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in body["sources"]], expected_ids)
         self.assertEqual([row["source_id"] for row in body["source_health"]], expected_ids)
         self.assertEqual(body["source_listing"], {
-            "limit": 100, "total_count": 105, "truncated": True,
+            "limit": 100, "total_count": 101, "truncated": True,
         })
         self.assertEqual(body["source_snapshot"]["source_ids"], expected_ids)
-        for omitted_id in all_ids[100:]:
-            self.assertNotIn(omitted_id, response.text)
+        self.assertNotIn(omitted_id, [row["id"] for row in body["sources"]])
+        self.assertNotIn(omitted_id, [row["source_id"] for row in body["source_health"]])
+        job = next(row for row in body["jobs"] if row["id"] == job_id)
+        self.assertEqual(job["source_ids"], [omitted_id])
+        evidence = {row["id"]: row for row in body["discovery_evidence"]}
+        self.assertEqual(evidence["profile-event-omitted-source"]["source_id"], omitted_id)
+        self.assertEqual(evidence["source-history-omitted-source"]["source_id"], omitted_id)
 
     def test_current_blocked_monitor_takes_precedence_over_later_refresh_failure(self):
         with self.store.engine.begin() as connection:

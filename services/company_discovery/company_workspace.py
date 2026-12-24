@@ -230,7 +230,7 @@ def _source_health(sources):
     return result
 
 
-def _jobs(connection, store, profile_id, profile_version, company_id, sources, evaluated_at):
+def _jobs(connection, store, profile_id, profile_version, company_id, evaluated_at):
     # This legacy endpoint is a company overview, with no saved-search input.
     # Retain its current-profile match restriction while applying the same
     # visibility and canonical rendering as the unfiltered current Jobs view.
@@ -249,9 +249,8 @@ def _jobs(connection, store, profile_id, profile_version, company_id, sources, e
         connection=connection, **options,
     )
     job_ids = [row["id"] for row in rows]
-    source_ids = [row["id"] for row in sources]
     posting_sources = {}
-    if job_ids and source_ids:
+    if job_ids:
         links = m.postings.outerjoin(
             m.posting_value_candidates,
             m.posting_value_candidates.c.posting_id == m.postings.c.id,
@@ -262,7 +261,8 @@ def _jobs(connection, store, profile_id, profile_version, company_id, sources, e
         for row in connection.execute(select(
             m.postings.c.job_id, m.company_sources.c.id.label("source_id"),
         ).select_from(links).where(
-            m.postings.c.job_id.in_(job_ids), m.company_sources.c.id.in_(source_ids),
+            m.postings.c.job_id.in_(job_ids),
+            m.company_sources.c.company_id == company_id,
         )).mappings():
             posting_sources.setdefault(row["job_id"], set()).add(row["source_id"])
     return [{
@@ -328,6 +328,8 @@ def _structured_observation_evidence(
     """Project only observations still bound to the current profile/source operation."""
     if not source_ids:
         return []
+    source_scope = select(m.company_sources.c.id).where(
+        m.company_sources.c.company_id == company_id)
     rows = connection.execute(select(
         m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
     ).where(
@@ -335,7 +337,7 @@ def _structured_observation_evidence(
         m.audit.c.action == "COMPANY_STRUCTURED_JOB_OBSERVED",
         m.audit.c.payload["profile_id"].as_string() == profile_id,
         m.audit.c.payload["profile_version"].as_string() == profile_version,
-        m.audit.c.payload["company_source_id"].as_string().in_(source_ids),
+        m.audit.c.payload["company_source_id"].as_string().in_(source_scope),
     ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(_MAX_EVIDENCE)).mappings()
     candidates = []
     operation_ids = set()
@@ -472,11 +474,13 @@ def _discovery_evidence(connection, profile_id, profile_version, company_id, com
 
     if source_ids:
         source_key = m.audit.c.payload["company_source_id"].as_string()
+        source_scope = select(m.company_sources.c.id).where(
+            m.company_sources.c.company_id == company_id)
         source_rows = connection.execute(select(
             m.audit.c.id, source_key.label("source_id"), m.audit.c.action,
             m.audit.c.payload, m.audit.c.timestamp,
         ).where(
-            source_key.in_(source_ids),
+            source_key.in_(source_scope),
             m.audit.c.action.in_(_SOURCE_HISTORY_ACTIONS),
         ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(_MAX_EVIDENCE)).mappings()
         for row in source_rows:
@@ -558,6 +562,8 @@ def build_company_workspace(store, profile_id: str, company_id: str) -> dict:
         source_total_count = source_page["total_count"]
         source_views = source_page["company_sources"]
         source_views = [{**row, "quality": _quality_view(row["quality"])} for row in source_views]
+        company_source_ids = set(connection.execute(select(m.company_sources.c.id).where(
+            m.company_sources.c.company_id == company_id)).scalars())
         source_health = _source_health(source_views)
         source_fields = (
             "id", "provider", "tenant", "career_url", "collection_strategy", "priority",
@@ -566,12 +572,12 @@ def build_company_workspace(store, profile_id: str, company_id: str) -> dict:
         )
         sources = [{key: row[key] for key in source_fields} for row in source_views]
         jobs = _jobs(
-            connection, store, profile_id, profile_version, company_id, sources, evaluated_at,
+            connection, store, profile_id, profile_version, company_id, evaluated_at,
         )
         applications = _applications(connection, store, profile_id, profile_version, company_id)
         discovery_evidence = _discovery_evidence(
             connection, profile_id, profile_version, company_id, company["name"],
-            {row["id"] for row in sources},
+            company_source_ids,
         )
         notes = _notes(connection, store, profile_id, company_id)
         result = {

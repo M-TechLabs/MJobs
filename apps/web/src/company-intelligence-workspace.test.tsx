@@ -61,6 +61,11 @@ function makeWorkspace(overrides: Record<string, unknown> = {}) {
         quality: {score: 0.88},
       },
     ],
+    source_listing: {
+      limit: 100,
+      total_count: 1,
+      truncated: false,
+    },
     source_health: [
       {
         source_id: 'source-1',
@@ -250,6 +255,51 @@ describe('CompanyIntelligenceWorkspace', () => {
     expect(text).toContain('Match score: Unscored (No detected skills)');
     expect(text).toContain('Match score: Unscored (Match data incomplete — Refresh matches)');
     expect(text).not.toMatch(/Match score: Unscored(?! \()/);
+  });
+
+  it('discloses a truncated source listing while preserving omitted-source job attribution', async () => {
+    const workspace = makeWorkspace({
+      source_listing: {limit: 100, total_count: 105, truncated: true},
+      jobs: [{
+        ...makeWorkspace().jobs[0],
+        source_ids: ['source-1', 'source-omitted'],
+      }],
+    });
+    apiMock.mockResolvedValueOnce(workspace);
+    await act(async () => root.render(
+      <CompanyIntelligenceWorkspace
+        profileId="profile-1"
+        companyId="company-1"
+        companyName="Northstar Systems"
+        active
+      />,
+    ));
+    await flush();
+
+    const text = container.textContent || '';
+    expect(text).toContain('Showing 1 of 105 sources');
+    expect(text).toContain('Showing the first 1 of 105 sources (limit 100); 104 more not listed.');
+    expect(text).toContain('Job and discovery-evidence attribution still includes all company sources.');
+    expect(text).toContain('Sources: source-1, source-omitted');
+  });
+
+  it('rejects missing or inconsistent source listing metadata', async () => {
+    apiMock.mockResolvedValueOnce(makeWorkspace({
+      source_listing: {limit: 100, total_count: 2, truncated: false},
+    }));
+    await act(async () => root.render(
+      <CompanyIntelligenceWorkspace
+        profileId="profile-1"
+        companyId="company-1"
+        companyName="Northstar Systems"
+        active
+      />,
+    ));
+    await flush();
+
+    expect(getByRole(container, 'alert').textContent)
+      .toContain('Company workspace source listing readback was invalid.');
+    expect(container.textContent).not.toContain('Staff Platform Engineer');
   });
 
   it('does not fetch while inactive until expanded inside CompanySources', async () => {
