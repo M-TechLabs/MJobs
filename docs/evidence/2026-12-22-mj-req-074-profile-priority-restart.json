@@ -1,0 +1,33 @@
+{
+  "requirement": "MJ-REQ-074",
+  "issue": 75,
+  "status": "PARTIAL",
+  "branch": "MulattoTech/finish-75-refill-luna",
+  "head_before_documentation": "67d84b378fddefec4951ff36dc131c40775e78de",
+  "base": "76d927eb3d792ecc97b15ebdc501daddd99067ba",
+  "criteria": {
+    "profile_specific_priority_persistence": "Covered by existing profile-priority migration and view implementation; this slice adds two-profile isolation regression.",
+    "automatic_recompute_after_preference_and_outcome_writes": "Covered by existing preference and pipeline status write hooks; this slice verifies API OFFER write recomputes only its profile.",
+    "api_durable_readback_and_restart": "API status update and profile-specific readback are verified after reopening the SQLite store."
+  },
+  "validation": {
+    "focused_command": "python -m pytest -q tests/unit/test_company_source_priority_074.py tests/unit/test_company_priority_signals.py tests/integration/test_company_source_priority_074.py tests/integration/test_company_source_profile_priority_migration.py",
+    "focused_result": "24 passed, 6 subtests passed in 8.00s on 67d84b378fddefec4951ff36dc131c40775e78de",
+    "prepush_result": "NOT_RUN in this light-local continuation; prior bounded run on earlier branch state timed out in broad tests/unit at 289.2s",
+    "repository_policy": "PASS: python -m tools.ci.check_repository",
+    "catalogue": "PASS",
+    "progress_validation": "PASS",
+    "progress_dashboard": "CURRENT",
+    "commit_provenance": "PASS: python -m tools.verification.commit_provenance --commit HEAD (7430fd741)",
+    "scoped_secret_scan": "PASS: 0 findings, 4,945 files scanned, 345 branch-diff lines",
+    "watch_fix_focused_result": "52 passed, 4 skipped (PostgreSQL-only), 15 subtests passed in 30.84s on 7430fd741 (includes HIGH watch regression)",
+    "audit_and_company_sources": "24 passed in 20.90s"
+  },
+  "limits": [
+    "No hosted CI or independent exact-head review has run.",
+    "The focused suite passes; broad exact-head unit suite timed out in the bounded prepush run.",
+    "No live provider, deployment, merge, or release validation is claimed.",
+    "The watch fix was verified with SQLite only; PostgreSQL-only company source view cases were skipped."
+  ],
+  "code_head_with_watch_fix": "7430fd741"
+}

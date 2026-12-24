@@ -1,0 +1,27 @@
+# Writable backend for the local layer cache. It is attached only to the private
+# cache network and published on 127.0.0.1 for the main-only publish script.
+version: 0.1
+log:
+  level: info
+storage:
+  delete:
+    enabled: false
+  cache:
+    blobdescriptor: inmemory
+  filesystem:
+    rootdirectory: /var/lib/registry
+  maintenance:
+    uploadpurging:
+      enabled: true
+      age: 168h
+      interval: 24h
+      dryrun: false
+http:
+  addr: :5000
+  headers:
+    X-Content-Type-Options: [nosniff]
+health:
+  storagedriver:
+    enabled: true
+    interval: 10s
+    threshold: 3

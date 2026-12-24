@@ -46,6 +46,8 @@ BACKUP_SECTION_ACCOUNTING = {
     'resume_revisions': 'recovered remapped version and series lineage',
     'uploaded_resumes': 'recovered unreviewed bytes', 'document_files': 'recovered verified bytes',
     'resume_workspace_revisions': 'recovered inert revision',
+    'resume_outcome_bindings': 'recovered with remapped application and document identities',
+    'resume_outcome_events': 'recovered with observation timestamps and request ids',
     'interview_prep_packs': 'recovered inert revision',
 }
 

@@ -12,6 +12,7 @@ import stat
 from urllib.parse import urlsplit
 
 from services.notifications.contract import NotificationError
+from services.notifications.credential_acl import warn_if_broad_windows_acl
 from services.notifications.quiet_hours import QuietHoursPolicy
 
 
@@ -307,7 +308,7 @@ def _private_file_info(info):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def _read_private_token_file(filename):
+def _read_private_token_file(filename, label="credential file"):
     """Read a bounded regular private file; reject links and identity changes."""
     _credential_path(filename)
     before = _private_file_info(os.lstat(filename))
@@ -327,6 +328,7 @@ def _read_private_token_file(filename):
         after = _private_file_info(os.fstat(descriptor))
         if opened != after or len(data) != opened[2]:
             raise ValueError()
+        warn_if_broad_windows_acl(descriptor, label=label)
         return data
     finally:
         os.close(descriptor)
@@ -350,7 +352,7 @@ def read_token(config: NotificationConfig, *, environ=None) -> str:
         if config.token_env:
             token = environment.get(config.token_env, "")
         elif config.token_file:
-            raw = _read_private_token_file(config.token_file)
+            raw = _read_private_token_file(config.token_file, label="token file")
             if config.provider == "discord":
                 token = raw.decode("utf-8")
                 if token.endswith("\r\n"):
@@ -375,7 +377,7 @@ def read_smtp_password(config: NotificationConfig, *, environ=None) -> str:
         if config.smtp_password_env:
             password = environment.get(config.smtp_password_env, "")
         elif config.smtp_password_file:
-            raw = _read_private_token_file(config.smtp_password_file)
+            raw = _read_private_token_file(config.smtp_password_file, label="smtp password file")
             password = raw.decode("ascii")
             if password.endswith("\r\n"):
                 password = password[:-2]

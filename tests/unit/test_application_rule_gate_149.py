@@ -169,6 +169,9 @@ class RuleGateTests(unittest.TestCase):
             ({"salary_period": "HOUR"}, None),
             ({"salary_min": -1}, None),
             ({"salary_min": True}, None),
+            ({"salary_min": float("nan")}, None),
+            ({"salary_min": float("inf")}, None),
+            ({"salary_min": 10 ** 400}, None),
         ]
         for patch, expected in cases:
             job = {**JOB, "attributes": {**a, **patch}}
@@ -180,6 +183,13 @@ class RuleGateTests(unittest.TestCase):
         est = {**JOB, "attributes": {**a, "salary_source": "ESTIMATED"}}
         self.assertEqual(self.run_gate(env(strict), job=est).reasons[-1],
                          "APPLICATION_RULE_s_RULE_FACT_UNKNOWN")
+        # Non-finite or oversized salary is unknown, not a malformed fact that
+        # defeats an explicit allow_unknown rule.
+        allow = [{**strict[0], "allow_unknown": True}]
+        for bad in (float("nan"), float("inf"), 10 ** 400):
+            job = {**JOB, "attributes": {**a, "salary_min": bad}}
+            with self.subTest(salary=repr(bad)):
+                self.assertTrue(self.run_gate(env(allow), job=job).allowed)
 
     # --- configuration fail closed -------------------------------------------
     def test_bad_configuration_fails_closed(self):

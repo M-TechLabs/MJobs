@@ -20,8 +20,9 @@ TOKEN = "synthetic_slack_webhook_secret"
 
 class HTTPPeer:
     """Single owned bounded thread/socket with deterministic synthetic replies."""
-    def __init__(self, *, status=200, body=b"ok", headers=None, mode="normal"):
+    def __init__(self, *, status=200, body=b"ok", headers=None, mode="normal", method="POST"):
         self.status, self.body, self.mode = status, body, mode
+        self.method = method.encode("ascii")
         self.headers = [("Content-Type", "text/plain")] if headers is None else list(headers)
         self.requests = []
         self.connections = 0
@@ -76,7 +77,7 @@ class HTTPPeer:
         header, body = bytes(data).split(b"\r\n\r\n", 1)
         lines = header.split(b"\r\n")
         method, target, version = lines[0].split(b" ")
-        if method != b"POST" or version != b"HTTP/1.1":
+        if method != self.method or version != b"HTTP/1.1":
             raise ValueError("UNEXPECTED_REQUEST")
         headers = {}
         for line in lines[1:]:
@@ -85,7 +86,14 @@ class HTTPPeer:
             if key in headers:
                 raise ValueError("DUPLICATE_REQUEST_HEADER")
             headers[key] = value.strip()
-        size = int(headers.get(b"content-length", b"-1"))
+        if self.method == b"POST":
+            size = int(headers.get(b"content-length", b"-1"))
+        else:
+            if b"content-length" in headers:
+                raise ValueError("UNEXPECTED_BODY")
+            if body:
+                raise ValueError("UNEXPECTED_BODY")
+            size = 0
         if not 0 <= size <= 8192:
             raise ValueError("BODY_TOO_LARGE")
         body = bytearray(body)
@@ -153,10 +161,11 @@ class HTTPPeer:
 
 class LoopbackTransport(httpx.BaseTransport):
     """Only the test harness can remap the fixed synthetic logical destination."""
-    def __init__(self, port, host='hooks.slack.com', deadline_type=_Deadline):
+    def __init__(self, port, host='hooks.slack.com', deadline_type=_Deadline, method="POST"):
         self.port = port
         self.host = host
         self.deadline_type = deadline_type
+        self.method = method
         self.requests = 0
         self.deadline = None
         self.closed = False
@@ -169,15 +178,21 @@ class LoopbackTransport(httpx.BaseTransport):
 
     def handle_request(self, request):
         if (request.url.scheme != "https" or request.url.host != self.host
-                or request.url.port not in (None, 443) or request.method != "POST"):
+                or request.url.port not in (None, 443) or request.method != self.method):
             raise RuntimeError("NON_SYNTHETIC_LOGICAL_TARGET")
         self.requests += 1
         self.deadline = self.deadline_type(request.extensions["timeout"]["read"])
         target = "http://127.0.0.1:" + str(self.port) + request.url.raw_path.decode("ascii")
-        mapped = httpx.Request(
-            "POST", target, headers=request.headers, content=request.read(),
-            extensions=request.extensions.copy(),
-        )
+        if self.method == "POST":
+            mapped = httpx.Request(
+                "POST", target, headers=request.headers, content=request.read(),
+                extensions=request.extensions.copy(),
+            )
+        else:
+            mapped = httpx.Request(
+                self.method, target, headers=request.headers,
+                extensions=request.extensions.copy(),
+            )
         return self.inner.handle_request(mapped)
 
     def close(self):
