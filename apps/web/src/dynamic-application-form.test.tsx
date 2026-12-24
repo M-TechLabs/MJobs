@@ -242,3 +242,85 @@ describe('repeated select review contract', () => {
       .toEqual([]);
   });
 });
+
+describe('nested dynamic visibility and fail-closed dynamic metadata', () => {
+  const nested: DynamicApplicationField[] = [
+    { id: 'employment-type', label: 'Employment type', kind: 'select', required: true,
+      supported: true, options: ['Employee', 'Contractor'] },
+    { id: 'employee-location', label: 'Employee work location', kind: 'select', required: true,
+      supported: true, visible_when: { field_id: 'employment-type', equals: 'Employee' },
+      options: ['Remote', 'On site'] },
+    { id: 'onsite-days', label: 'On-site days', kind: 'text', required: true,
+      supported: true, visible_when: { field_id: 'employee-location', equals: 'On site' } },
+  ];
+
+  it('keeps descendants hidden when a controlling field is itself hidden', () => {
+    expect(getVisibleDynamicFields(nested, {
+      'employment-type': 'Contractor', 'employee-location': 'On site', 'onsite-days': '5',
+    }, new Set()).map(field => field.id)).toEqual(['employment-type']);
+    expect(getVisibleDynamicFields(nested, {
+      'employment-type': 'Employee', 'employee-location': 'On site', 'onsite-days': '5',
+    }, new Set()).map(field => field.id)).toEqual([
+      'employment-type', 'employee-location', 'onsite-days',
+    ]);
+    const sectioned: DynamicApplicationField[] = [
+      { id: 'parent', label: 'Parent', kind: 'select', required: false, supported: true,
+        options: ['yes', 'no'], optional_section_id: 'extra' },
+      { id: 'child', label: 'Child', kind: 'text', required: false, supported: true,
+        visible_when: { field_id: 'parent', equals: 'yes' } },
+    ];
+    expect(getVisibleDynamicFields(sectioned, { parent: 'yes', child: 'stale' }, new Set())).toEqual([]);
+    expect(getVisibleDynamicFields(sectioned, { parent: 'yes', child: 'stale' }, new Set(['extra'])))
+      .toHaveLength(2);
+  });
+
+  it('drops restored answers under a hidden parent before rendering or continuing', () => {
+    const html = renderToStaticMarkup(<DynamicApplicationForm provider="mock-ats"
+      profileId="profile-a" applicationId="application-a" fields={nested}
+      restoredDraft={{ profile_id: 'profile-a', application_id: 'application-a',
+        answers: { 'employment-type': 'Contractor', 'employee-location': 'On site', 'onsite-days': '5' } }}
+      onContinue={vi.fn()} />);
+    expect(html).toContain('Employment type');
+    expect(html).not.toContain('Employee work location');
+    expect(html).not.toContain('On-site days');
+    expect(html).not.toContain('value="On site"');
+    expect(html).not.toContain('value="5"');
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Continue<\/button>/);
+  });
+
+  it('prunes stale hidden answers and reviews when another field changes', () => {
+    const fields: DynamicApplicationField[] = [
+      ...nested,
+      { id: 'other', label: 'Other', kind: 'text', required: false, supported: true },
+    ];
+    const stale = {
+      answers: {
+        'employment-type': 'Contractor', 'employee-location': 'On site',
+        'onsite-days': '5', other: 'old',
+      },
+      reviewed: new Set(['employment-type', 'employee-location', 'onsite-days', 'other']),
+      enabledOptionalSections: new Set<string>(),
+    };
+    const next = transitionDynamicAnswer(fields, stale, 'other', 'new');
+    expect(next.answers).toEqual({ 'employment-type': 'Contractor', other: 'new' });
+    expect(next.reviewed.has('employee-location')).toBe(false);
+    expect(next.reviewed.has('onsite-days')).toBe(false);
+    expect(next.reviewed.has('other')).toBe(false);
+  });
+
+  it('fails closed for repeated checkbox metadata instead of rendering a text input', () => {
+    const repeatedCheckbox: DynamicApplicationField[] = [{
+      id: 'ack', label: 'Acknowledge shifts', kind: 'checkbox', required: true, supported: true,
+      repeatable: { row_label: 'Shift', min_rows: 1, max_rows: 2 },
+    }];
+    expect(getDynamicFormConfigurationIssues(repeatedCheckbox)).toContain('ack');
+    const html = renderToStaticMarkup(<DynamicApplicationForm provider="mock-ats"
+      profileId="profile-a" applicationId="application-a" fields={repeatedCheckbox}
+      onContinue={vi.fn()} />);
+    expect(html).toContain('Form metadata needs manual review');
+    expect(html).toContain('unsupported and needs manual review');
+    expect(html).not.toContain('<input');
+    expect(html).not.toContain('<select');
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Continue<\/button>/);
+  });
+});

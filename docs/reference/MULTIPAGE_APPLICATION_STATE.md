@@ -34,11 +34,13 @@ result = transition_multipage_state(store, profile_id, application_id, {
 })
 ```
 
-This is a local synthetic example only. `request_id` and page IDs must use stable allowed identifiers. Payload keys are closed to the supported set. Actions are `SAVE_PROGRESS`, `NEXT`, `PREVIOUS`, and `REVIEW`; `expected_version` must be a nonnegative integer. The first write must be `SAVE_PROGRESS` at version 0 and initialize `page_order` (1–100 unique stable page IDs); subsequent transitions must follow adjacent pages, and `REVIEW` is available only from the final page. Navigation-field combinations must match the selected action (source lines 21–30, 56–60, 146–196, 265–404).
+This is a local synthetic example only. `request_id` and page IDs must use stable allowed identifiers. Payload keys are closed to the supported set. Actions are `SAVE_PROGRESS`, `NEXT`, `PREVIOUS`, `REVIEW`, and `SUBMIT_PAGE` (added after the pinned commit, see below); `expected_version` must be a nonnegative integer. The first write must be `SAVE_PROGRESS` at version 0 and initialize `page_order` (1–100 unique stable page IDs); subsequent transitions must follow adjacent pages, and `REVIEW` is available only from the final page. Navigation-field combinations must match the selected action (source lines 21–30, 56–60, 146–196, 265–404).
 
 Every action includes a `progress` object keyed by known page ID; values must be JSON-serializable and total canonical UTF-8 JSON size cannot exceed 256 KiB. The service rejects keys matching password/passcode/credential/cookie/session/token/secret, recursively through objects and lists (lines 21–25, 63–89). **This is a key-name rejection, not a value scrubber or PII anonymizer:** progress values are persisted in the audit snapshot with the request (lines 471–478). Use synthetic or intentionally reviewed local progress; do not store credentials, cookies, session tokens, or data that should not be retained.
 
 The generic transition rejects raw caller-supplied Workday navigation evidence. Workday routes require the dedicated observation-confirming path (lines 407–415, 429–456).
+
+**Submit page (added after the pinned commit).** `SUBMIT_PAGE` is accepted only from `REVIEW` and records `current_page_id="submit_page"`, `status="SUBMIT_PAGE"`: a local marker that the user has reached the employer's submit step. It submits nothing, cannot change reviewed answers, and allows only `PREVIOUS` (with `previous_page_id="review"`). `review` and `submit_page` are reserved and cannot appear in `page_order`. Workday routes do not accept it.
 
 ### Workday observation-backed checkpoint
 

@@ -5,18 +5,41 @@ import json
 import math
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
 
+# Declared media type -> (strategy, preference rank, declaration basis, format).
+# JSON Feed is explicit; generic JSON remains parseable as JSON Feed but ranks
+# below RSS/Atom. A job-context title does not establish feed format.
 _FEED_TYPES = {
-    # JSON Feed is explicit; generic JSON remains parseable as JSON Feed but
-    # ranks below RSS/Atom. A job-context title does not establish feed format.
-    "application/feed+json": ("PUBLIC_JSON", 0),
-    "application/rss+xml": ("RSS", 2),
-    "application/atom+xml": ("RSS", 2),
-    "application/json": ("PUBLIC_JSON", 3),
+    "application/feed+json": ("PUBLIC_JSON", 0, "EXPLICIT_JSON_FEED", "JSON_FEED"),
+    "application/rss+xml": ("RSS", 2, "RSS_ATOM", "RSS"),
+    "application/atom+xml": ("RSS", 2, "RSS_ATOM", "ATOM"),
+    "application/json": ("PUBLIC_JSON", 3, "GENERIC_JSON", "JSON_FEED"),
+}
+_RESPONSE_MEDIA_TOKENS = {
+    "application/feed+json": "JSON_FEED",
+    "application/json": "JSON",
+    "application/rss+xml": "RSS",
+    "application/atom+xml": "ATOM",
+    "application/xml": "XML",
+    "text/xml": "XML",
+}
+# A bounded service can label JSON Feed as application/json or RSS/Atom as a
+# generic XML type without changing the documented format. HTML and other
+# representations never verify a machine-readable declaration.
+_COMPATIBLE_RESPONSE_MEDIA = {
+    "application/feed+json": frozenset({"JSON_FEED", "JSON"}),
+    "application/json": frozenset({"JSON_FEED", "JSON"}),
+    "application/rss+xml": frozenset({"RSS", "ATOM", "XML"}),
+    "application/atom+xml": frozenset({"ATOM", "RSS", "XML"}),
+}
+_UNVERIFIED_PRECEDENCE = {
+    "RSS": ("RSS_ATOM", 3),
+    "PUBLIC_JSON": ("PUBLIC_STRUCTURED_JSON", 4),
 }
 _MAX_FEED_BYTES = 2_000_000
 _MAX_JOBS = 1000
@@ -47,7 +70,16 @@ def _structured_https_origin(url):
     origin = _origin(url)
     if origin is None or origin[0] != "https":
         return None
-    return origin[0], origin[1], None if origin[2] == 443 else origin[2]
+    return _canonical_origin(origin)
+
+
+def _canonical_origin(origin):
+    if origin is None:
+        return None
+    scheme, host, port = origin
+    if port == (80 if scheme == "http" else 443):
+        port = None
+    return scheme, host, port
 
 
 def machine_readable_job_endpoints(page_url, html, *, include_provenance=False):
@@ -74,27 +106,40 @@ def machine_readable_job_endpoints(page_url, html, *, include_provenance=False):
         target_origin = _origin(target)
         if target_origin is None:
             continue
-        normalized_origin = lambda value: (value[0], value[1],
-            None if value[2] == (80 if value[0] == "http" else 443) else value[2])
-        if normalized_origin(target_origin) != normalized_origin(origin):
+        if _canonical_origin(target_origin) != _canonical_origin(origin):
             continue
         existing = found.get(target)
-        declaration = (*candidate, media_type)
-        if existing is None or (declaration[1], declaration[2]) < (existing[1], existing[2]):
-            found[target] = declaration
+        if existing is None or (candidate[1], media_type) < (existing[0][1], existing[1]):
+            found[target] = (candidate, media_type)
     return [
-        {"url": target, "strategy": strategy, **({"declaration": {
+        {"url": target, "strategy": candidate[0], **({"declaration": {
             "page_url": page_url, "media_type": media_type,
-            "basis": "EXPLICIT_JSON_FEED" if media_type == "application/feed+json"
-                     else "RSS_ATOM" if strategy == "RSS" else "GENERIC_JSON",
+            "basis": candidate[2],
             # A format declaration is evidence of the advertised format, not
-            # proof that separate endpoint documentation has been reviewed.
+            # proof that the served representation agrees. Verification is
+            # performed against the bounded fetch response by
+            # ``verify_documented_feed`` / ``documented_feed_admission``.
             "endpoint_documentation_verified": False,
         }} if include_provenance else {})}
-        for target, (strategy, _, media_type) in sorted(
-            found.items(), key=lambda item: (item[1][1], item[0])
+        for target, (candidate, media_type) in sorted(
+            found.items(), key=lambda item: (item[1][0][1], item[0])
         )
     ]
+
+
+def _feed_xml_root(body):
+    """Parse a bounded feed XML document while rejecting DTDs and entities."""
+    if not isinstance(body, str) or len(body.encode("utf-8")) > _MAX_FEED_BYTES:
+        raise ValueError("COMPANY_JOB_FEED_SIZE_INVALID")
+    # DTDs and entities are unnecessary for public job feeds and can expand a
+    # small response into a large document before the item limit is checked.
+    if "<!doctype" in body.casefold() or "<!entity" in body.casefold():
+        raise ValueError("COMPANY_JOB_FEED_INVALID")
+    try:
+        parser = ET.XMLParser(target=_JobFeedTreeBuilder())
+        return ET.fromstring(body, parser=parser)
+    except (ET.ParseError, ValueError) as error:
+        raise ValueError("COMPANY_JOB_FEED_INVALID") from error
 
 
 def parse_public_job_feed(body, strategy):
@@ -120,15 +165,7 @@ def parse_public_job_feed(body, strategy):
         return items
     if strategy != "RSS":
         raise ValueError("COMPANY_JOB_FEED_STRATEGY_INVALID")
-    # DTDs and entities are unnecessary for public job feeds and can expand a
-    # small response into a large document before the item limit is checked.
-    if "<!doctype" in body.casefold() or "<!entity" in body.casefold():
-        raise ValueError("COMPANY_JOB_FEED_INVALID")
-    try:
-        parser = ET.XMLParser(target=_JobFeedTreeBuilder())
-        root = ET.fromstring(body, parser=parser)
-    except (ET.ParseError, ValueError) as error:
-        raise ValueError("COMPANY_JOB_FEED_INVALID") from error
+    root = _feed_xml_root(body)
     root_name = root.tag.rsplit("}", 1)[-1].casefold()
     if root_name == "rss":
         items = [node for node in root.iter() if node.tag.rsplit("}", 1)[-1].casefold() == "item"]
@@ -171,6 +208,150 @@ def parse_public_job_feed(body, strategy):
             raise ValueError("COMPANY_JOB_FEED_INVALID")
         normalized.append(row)
     return normalized
+
+
+def _feed_format_for_strategy(body, strategy):
+    """Return the observed feed format and reject malformed bounded payloads."""
+    if strategy == "PUBLIC_JSON":
+        parse_public_job_feed(body, strategy)
+        return "JSON_FEED"
+    if strategy == "RSS":
+        parse_public_job_feed(body, strategy)
+        root = _feed_xml_root(body)
+        root_name = root.tag.rsplit("}", 1)[-1].casefold()
+        if root_name == "rss":
+            return "RSS"
+        if root_name == "feed":
+            return "ATOM"
+        raise ValueError("COMPANY_JOB_FEED_INVALID")
+    raise ValueError("COMPANY_JOB_FEED_STRATEGY_INVALID")
+
+
+def _response_media_type_token(value):
+    """Map an untrusted Content-Type header into a fixed bounded token."""
+    if value is None:
+        return "MISSING"
+    if not isinstance(value, str):
+        return "OTHER"
+    media_type = value.split(";", 1)[0].strip().casefold()
+    if not media_type:
+        return "MISSING"
+    return _RESPONSE_MEDIA_TOKENS.get(media_type, "OTHER")
+
+
+def verify_documented_feed(feed, *, body, response_media_type=None, final_url=None):
+    """Verify one declared employer feed against its observed response.
+
+    The proof is deliberately bounded to local evidence: an explicit,
+    same-origin feed declaration on the employer page, a successful bounded
+    fetch, a compatible response media type, and a parsed representation that
+    matches the declared feed format (JSON Feed, RSS or Atom). It cannot prove
+    that an external documentation page exists and never treats a link title
+    alone as verification. Unverified feeds stay admissible at the lower
+    ``RSS_ATOM`` or ``PUBLIC_STRUCTURED_JSON`` tier, never as
+    ``DOCUMENTED_PUBLIC_FEED``.
+    """
+    if not isinstance(feed, Mapping):
+        raise ValueError("COMPANY_JOB_FEED_DECLARATION_INVALID")
+    strategy = feed.get("strategy")
+    if strategy not in _UNVERIFIED_PRECEDENCE:
+        raise ValueError("COMPANY_JOB_FEED_STRATEGY_INVALID")
+    declaration = feed.get("declaration")
+    reasons = []
+    page_url = declaration.get("page_url") if isinstance(declaration, Mapping) else None
+    media_type = declaration.get("media_type") if isinstance(declaration, Mapping) else None
+    basis = declaration.get("basis") if isinstance(declaration, Mapping) else None
+    page_origin = _canonical_origin(_origin(page_url))
+    endpoint_origin = _canonical_origin(_origin(feed.get("url")))
+    if not isinstance(declaration, Mapping):
+        reasons.append("DECLARATION_MISSING")
+    else:
+        if page_origin is None:
+            reasons.append("DECLARATION_PAGE_INVALID")
+        info = _FEED_TYPES.get(media_type) if isinstance(media_type, str) else None
+        if info is None:
+            reasons.append("DECLARATION_MEDIA_TYPE_INVALID")
+        else:
+            if info[0] != strategy:
+                reasons.append("DECLARATION_STRATEGY_MISMATCH")
+            if basis != info[2]:
+                reasons.append("DECLARATION_BASIS_MISMATCH")
+        if endpoint_origin is None or (page_origin is not None and page_origin != endpoint_origin):
+            reasons.append("DECLARATION_ORIGIN_MISMATCH")
+        if not isinstance(declaration.get("endpoint_documentation_verified"), bool):
+            reasons.append("DECLARATION_INVALID")
+    observed_media_type = _response_media_type_token(response_media_type)
+    if observed_media_type == "MISSING":
+        reasons.append("RESPONSE_MEDIA_TYPE_MISSING")
+    elif (isinstance(media_type, str)
+            and media_type in _COMPATIBLE_RESPONSE_MEDIA
+            and (page_origin is None or observed_media_type
+                 not in _COMPATIBLE_RESPONSE_MEDIA[media_type])):
+        reasons.append("RESPONSE_MEDIA_TYPE_MISMATCH")
+    if final_url is not None:
+        final_origin = _canonical_origin(_origin(final_url))
+        if final_origin is None or (page_origin is not None and final_origin != page_origin):
+            reasons.append("RESPONSE_FINAL_URL_MISMATCH")
+    observed_format = None
+    try:
+        observed_format = _feed_format_for_strategy(body, strategy)
+    except (TypeError, ValueError):
+        reasons.append("FEED_FORMAT_MISMATCH")
+    else:
+        declared_info = _FEED_TYPES.get(media_type) if isinstance(media_type, str) else None
+        if declared_info is not None and declared_info[3] != observed_format:
+            reasons.append("FEED_FORMAT_MISMATCH")
+    verified = not reasons
+    if verified:
+        tier, order = "DOCUMENTED_PUBLIC_FEED", 2
+    else:
+        tier, order = _UNVERIFIED_PRECEDENCE[strategy]
+    normalized = {
+        "page_url": page_url if isinstance(page_url, str) and len(page_url) <= 2000 else None,
+        "media_type": media_type if isinstance(media_type, str) and media_type in _FEED_TYPES else None,
+        "basis": basis if isinstance(basis, str) and len(basis) <= 64 else None,
+        "endpoint_documentation_verified": verified,
+        "verification": {
+            "status": "VERIFIED" if verified else "UNVERIFIED",
+            "basis": "SAME_ORIGIN_DECLARATION_AND_OBSERVED_FORMAT",
+            "precedence_tier": tier,
+            "precedence_order": order,
+            "observed_media_type": observed_media_type,
+            "reasons": reasons,
+        },
+    }
+    if observed_format is not None:
+        normalized["verification"]["observed_format"] = observed_format
+    return {
+        "verified": verified,
+        "reasons": list(reasons),
+        "observed_media_type": observed_media_type,
+        "observed_format": observed_format,
+        "precedence_tier": tier,
+        "precedence_order": order,
+        "declaration": normalized,
+    }
+
+
+def documented_feed_admission(feed, *, body, response_media_type=None, final_url=None):
+    """Return one feed with its verified declaration and admission tier."""
+    verification = verify_documented_feed(
+        feed, body=body, response_media_type=response_media_type, final_url=final_url)
+    admitted = dict(feed)
+    if isinstance(feed.get("declaration"), Mapping):
+        admitted["declaration"] = verification["declaration"]
+    return {
+        "feed": admitted,
+        "documented": verification["verified"],
+        "precedence_tier": verification["precedence_tier"],
+        "precedence_order": verification["precedence_order"],
+        "verification": {
+            "status": verification["declaration"]["verification"]["status"],
+            "observed_media_type": verification["observed_media_type"],
+            "observed_format": verification["observed_format"],
+            "reasons": verification["reasons"],
+        },
+    }
 
 
 def parse_structured_html_jobs(html, page_url, company_name):

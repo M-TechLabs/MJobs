@@ -93,7 +93,12 @@ beforeEach(() => {
   apiMock.mockReset().mockImplementation(async (path: string) => {
     if (path.endsWith('/document-library')) return libraryResponse;
     if (path.endsWith('/ats-resume-compatibility/profiles')) {
-      return { owner_profile_id: 'profile-1', as_of: null, profiles: [] };
+      return {
+        owner_profile_id: 'profile-1',
+        as_of: null,
+        supported_ats_providers: [],
+        profiles: [],
+      };
     }
     if (path.endsWith('/linkedin-exports')) {
       return { profile_id: 'profile-1', imports: [] };

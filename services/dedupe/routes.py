@@ -668,23 +668,23 @@ def application_destination_explanation(routes, postings):
         matches = set()
         for key in keys:
             matches |= url_index.get(key, set())
-        if len(matches) == 1:
-            option_index = next(iter(matches))
-            reason = "MATCHED_SAVED_ROUTE_URL"
-        elif len(matches) > 1:
-            option_index = None
-            reason = "AMBIGUOUS_SAVED_ROUTE_URL"
-        else:
-            option_index = None
-            reason = "UNMATCHED_SOURCE_RECORD"
-        if option_index is None:
+        matched_indexes = sorted(matches)
+        if not matched_indexes:
             unmatched += 1
             destination_key = None
+            destination_keys = []
+            reason = "UNMATCHED_SOURCE_RECORD"
         else:
-            destination_key = options[option_index]["underlying_key"]
+            destination_keys = sorted({
+                options[option_index]["underlying_key"]
+                for option_index in matched_indexes
+            })
+            destination_key = destination_keys[0] if len(destination_keys) == 1 else None
+            reason = "MATCHED_SAVED_ROUTE_URL"
             posting_id = posting.get("id") or posting.get("posting_id")
             if isinstance(posting_id, str) and posting_id:
-                posting_ids_by_option[option_index].append(posting_id)
+                for option_index in matched_indexes:
+                    posting_ids_by_option[option_index].append(posting_id)
         listings.append({
             "posting_id": posting.get("id") or posting.get("posting_id"),
             "source": posting.get("source"),
@@ -692,6 +692,7 @@ def application_destination_explanation(routes, postings):
             "source_url": posting.get("source_url"),
             "application_url": raw_url,
             "destination_key": destination_key,
+            "destination_keys": destination_keys,
             "reason": reason,
         })
 

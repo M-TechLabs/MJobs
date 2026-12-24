@@ -146,6 +146,9 @@ class CompanySourceBrowserTests(unittest.TestCase):
                     expect(card.locator('pre')).to_contain_text('COMPANY_FEED_IMPORT_COMPLETE')
                     origin_card = page.locator(f'[data-source-id="{origin_fixture["learned"]["id"]}"]')
                     expect(origin_card).to_be_visible()
+                    origin_card.get_by_text('Recent discovery and company notes', exact=True).click()
+                    expect(origin_card.get_by_text(
+                        f'Discovered from Remotive job {origin_fixture["origin_job_id"]}.', exact=True)).to_be_visible()
                     origin_card.get_by_text('View Evidence', exact=True).click()
                     expect(origin_card.locator('pre')).to_contain_text('Remotive')
                     expect(origin_card.locator('pre')).to_contain_text(origin_fixture['origin_job_id'])

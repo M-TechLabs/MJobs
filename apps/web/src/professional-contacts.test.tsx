@@ -542,7 +542,7 @@ describe('ContactProposals', () => {
     await flush();
 
     const alert = ui.getByRole('alert');
-    expect(within(alert).getByRole('heading', {name: 'Proposal could not be reviewed'})).toBeTruthy();
+    expect(within(alert).getByRole('heading', {name: 'Proposal could not be updated'})).toBeTruthy();
     expect(within(alert).getByText(/Review conflict detected/)).toBeTruthy();
     expect(ui.queryByRole('heading', {name: 'Proposals could not be loaded'})).toBeNull();
     expect(ui.getByText('Jordan Example')).toBeTruthy();
@@ -579,8 +579,39 @@ describe('ContactProposals', () => {
 
     const alert = ui.getByRole('alert');
     expect(within(alert).getByRole('heading', {name: 'Proposals could not be loaded'})).toBeTruthy();
-    expect(ui.queryByRole('heading', {name: 'Proposal could not be reviewed'})).toBeNull();
+    expect(ui.queryByRole('heading', {name: 'Proposal could not be updated'})).toBeNull();
     expect(ui.queryByRole('heading', {name: 'No evidence proposals yet'})).toBeNull();
     expect((ui.getByRole('button', {name: 'Add evidence proposal'}) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('does not label a blocked proposal as reviewed and lets the user dismiss it', async () => {
+    let dismissedAt: string | null = null;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.endsWith('/dismiss')) {
+        dismissedAt = '2026-12-19T19:00:00Z';
+        return new Response(JSON.stringify({ok: true}), {
+          status: 200, headers: {'content-type': 'application/json'},
+        });
+      }
+      return new Response(JSON.stringify({profile_id: 'profile-A', proposals: [{
+        ...sampleProposal, disposition: 'REVIEW_REQUIRED',
+        review_reasons: ['CONFLICTING_IDENTITIES'], dismissed_at: dismissedAt,
+      }]}), {status: 200, headers: {'content-type': 'application/json'}});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    expect(ui.queryByText('Reviewed')).toBeNull();
+    expect(ui.queryByRole('button', {name: 'Review and save CRM candidate'})).toBeNull();
+    await act(async () => {
+      fireEvent.click(ui.getByRole('button', {name: 'Dismiss proposal'}));
+    });
+    await flush();
+
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!;
+    expect(post[0]).toContain('/profiles/profile-A/contact-proposals/prop-1/dismiss');
+    expect(JSON.parse(String(post[1]!.body)).user_reviewed).toBe(true);
+    expect(ui.getAllByText('Dismissed').length).toBeGreaterThan(0);
+    expect(ui.queryByRole('button', {name: 'Dismiss proposal'})).toBeNull();
   });
 });

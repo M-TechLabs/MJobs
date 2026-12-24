@@ -1171,3 +1171,4 @@ resume_extraction_results = Table(
 )
 audit = table("audit_events", Column("entity_id", String(128), nullable=False), Column("action", String(64), nullable=False),
               Column("payload", JSON, nullable=False), Column("timestamp", String(64), nullable=False))
+Index("ix_audit_events_action_entity_timestamp", audit.c.action, audit.c.entity_id, audit.c.timestamp)

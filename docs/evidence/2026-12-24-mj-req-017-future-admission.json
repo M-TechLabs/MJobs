@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-017",
+  "parent_issue": 18,
+  "recorded_at_utc": "2026-12-24T03:55:00Z",
+  "result": "PARTIAL",
+  "baseline_commit": "b25defc9df647e168befbaf5b8b49bf1990691d6",
+  "scope": "Reconcile the nine initial global source targets against current main and prove reusable future-adapter admission, unsupported-capability fail-closed behavior, and connected multi-source collection with persistence/readback across a store restart. No new live provider, credentials, paid service, external application submission, live scraping, or canonical acceptance-record update.",
+  "changes": [
+    "services/discovery/sources/collect.py: validate typed SourceCapabilities at configure_source admission, reject DISABLED strategy, malformed locale metadata and unsupported DIRECT_APPLICATION/APPLICATION_STATUS claims, and revalidate the stored declaration against those rules before collection.",
+    "docs/sources/INITIAL_GLOBAL_SOURCES.md: per-provider disposition, capabilities, evidence and remaining parent gaps for MJ-REQ-017.",
+    "tests/fixtures/mj_req_017_initial_sources.json and tests/unit/test_mj_req_017_initial_sources.py: machine-checked reconciliation against the live registry, planning issue map and evidence files.",
+    "tests/unit/test_mj_req_017_future_admission.py: malformed/unsupported declaration rejection, API extension admission, legacy declaration rejection, connected multi-source collection/restart and worker registry-snapshot collection.",
+    "docs/ADDING_JOB_SOURCE.md: document extension registry admission and capability validation."
+  ],
+  "validation": {
+    "executed": [
+      {
+        "command": "python -m pytest -q tests/unit/test_mj_req_017_initial_sources.py tests/unit/test_mj_req_017_future_admission.py --tb=short",
+        "result": "PASS: 19 passed"
+      },
+      {
+        "command": "python -m pytest -q tests/unit/test_source_strategy_admission.py tests/unit/test_extension_point_contracts.py tests/unit/test_company_source_capabilities.py tests/unit/test_source_adapter_contract_223.py tests/unit/test_dice_source_capabilities.py --tb=short",
+        "result": "PASS: 71 passed, 42 subtests passed"
+      },
+      {
+        "command": "python -m pytest -q tests/integration/test_source_enrollment_api.py tests/integration/test_source_locale_capabilities_404.py tests/unit/test_source_strategy_admission.py tests/unit/test_extension_point_contracts.py tests/unit/test_mj_req_017_initial_sources.py tests/unit/test_mj_req_017_future_admission.py --tb=short",
+        "result": "PASS: 61 passed"
+      },
+      {
+        "command": "python -m pytest -q tests/integration/test_company_source_view.py tests/integration/test_api_queue.py tests/integration/test_company_monitoring_policy.py --tb=short",
+        "result": "PASS: 41 passed, 4 skipped, 33 subtests passed"
+      },
+      {
+        "command": "python -m pytest -q <every tests/unit and tests/integration file matching configure_source|source_adapter|/sources|collect_source>",
+        "result": "PASS: 3064 passed, 200 skipped, 2638 subtests passed (rerun by the takeover session on the committed source)"
+      },
+      {
+        "command": "python -m tools.verification.catalogue",
+        "result": "PASS"
+      },
+      {
+        "command": "python -m tools.verification.progress validate",
+        "result": "PASS"
+      },
+      {
+        "command": "python -m tools.verification.progress_dashboard --check",
+        "result": "CURRENT"
+      },
+      {
+        "command": "python -m tools.ownership_index --check",
+        "result": "PASS: docs/OWNERSHIP_INDEX.json current"
+      },
+      {
+        "command": "python -m tools.ci.check_repository",
+        "result": "PASS: 0 errors"
+      },
+      {
+        "command": "git diff --check",
+        "result": "PASS"
+      }
+    ],
+    "not_run": [
+      "Live provider policy/jobs/API requests: no live credentials, paid access, scraping or external requests attempted.",
+      "Hosted CI / required and independent review: pending publication.",
+      "PostgreSQL/Redis/Compose/browser suites: not executed for this local slice.",
+      "gitleaks local binary: not used; Docker/CI secret-scan gate remains separate.",
+      "Real application submission: OFF and untouched."
+    ]
+  },
+  "limitations": [
+    "MJ-REQ-017 remains PARTIAL; supported, manual-preview and blocked dispositions still require coordinator reconciliation with the pending provider-evaluation PRs and owner permission decisions.",
+    "Wellfound, Working Nomads, Built In, HiringCafe and future providers remain unregistered with all capabilities false; no live collection is claimed.",
+    "Remote Rocketship remains an explicit fictional sandbox preview only; live paid/credentialed access is not implemented.",
+    "Canonical planning matrices and acceptance records were not edited; this slice adds scoped evidence and admission tests only."
+  ]
+}

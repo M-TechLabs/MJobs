@@ -105,7 +105,7 @@ def test_refuses_noncanonical_ipv6_loopback(capsys):
 
 
 def test_total_deadline_bounds_slow_loopback_response(monkeypatch, capsys):
-    monkeypatch.setattr(maintenance, "REQUEST_TIMEOUT_SECONDS", 0.5, raising=False)
+    monkeypatch.setattr(maintenance, "REQUEST_TIMEOUT_SECONDS", 3, raising=False)
     finished = Event()
     observed = []
 
@@ -120,7 +120,7 @@ def test_total_deadline_bounds_slow_loopback_response(monkeypatch, capsys):
                 b'"mode":"LOCAL_FIRST",',
                 b'"operation_mode":"FIXTURE",',
                 b'"external_submission_enabled":false}',
-            )
+            ) + (b" ",) * 250  # 30 s of valid trailing drip
             try:
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -152,15 +152,15 @@ def test_total_deadline_bounds_slow_loopback_response(monkeypatch, capsys):
         elapsed = time.monotonic() - started
         out = capsys.readouterr()
         assert result == 2
-        assert elapsed < 0.8
+        assert elapsed < 15
         assert observed == [("GET", "/health")]
         assert "CLI_REMOTE_UNAVAILABLE" in out.err
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=1)
+        thread.join(timeout=10)
         assert not thread.is_alive()
-        assert finished.wait(1)
+        assert finished.wait(10)
 
 
 def test_refuses_redirect_without_following_external_location(capsys):

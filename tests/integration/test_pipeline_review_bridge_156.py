@@ -121,3 +121,24 @@ class PipelineReviewTests(unittest.TestCase):
             "preview_fingerprint": result.json()["ai_preview"]["fingerprint"]})
         self.assertEqual(denied.status_code, 409, denied.text)
         self.assertEqual(self.calls, [])
+
+    def test_profile_rules_override_deployment_rules_in_review(self):
+        profile = self.store.profile("fixture")
+        profile["preferences"]["application_rules"] = {
+            "enabled": True,
+            "rules": [{"id": "deny", "field": "match_score", "op": "gte", "value": 101}],
+        }
+        self.store.save_profile(profile, expected_version=profile["version"])
+        with patch.dict(os.environ, {
+            "MJOBS_APPLICATION_RULES_ENABLED": "true",
+            "MJOBS_APPLICATION_RULES_JSON": json.dumps([
+                {"id": "allow", "field": "match_score", "op": "gte", "value": 0}]),
+        }):
+            response = self.client.get(self.route + "/review")
+        self.assertEqual(response.status_code, 200, response.text)
+        preview = response.json()
+        self.assertTrue(preview["candidates"])
+        self.assertTrue(all(row["rules_allowed"] is False for row in preview["candidates"]))
+        self.assertEqual(preview["shortlist_job_ids"], [])
+        self.assertFalse(preview["external_submission_enabled"])
+        self.assertEqual(self.calls, [])

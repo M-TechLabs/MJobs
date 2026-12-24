@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from packages.persistence import models as m
 from services.ai.providers import OpenAICompatibleProvider
@@ -80,6 +80,52 @@ class AIUsageAggregateTests(unittest.TestCase):
         self.assertEqual(other["run_count"], 0)
         self.assertIsNone(other["prompt_tokens"])
         self.assertEqual(other["token_provenance"], "NOT_SENT")
+        self.assertEqual(result["estimated_cost_basis"], "PRICE_TABLE_ESTIMATE")
+        self.assertEqual(result["actual_billed_cost_provenance"], "UNAVAILABLE")
+        self.assertIsNone(result["actual_billed_cost_usd"])
+        self.assertEqual(other["estimated_cost_basis"], "NO_RECORDED_PROVIDER_ATTEMPT")
+        self.assertEqual(other["actual_billed_cost_provenance"], "NO_RECORDED_PROVIDER_ATTEMPT")
+        self.assertIsNone(other["actual_billed_cost_usd"])
+
+    def test_completed_run_without_receipt_is_unknown_not_unattempted(self):
+        operation_id = self._complete_run()
+        with self.h.store.engine.begin() as connection:
+            states = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                m.ai_evaluation_batches.c.id == operation_id)).scalar_one()
+            for state in states.values():
+                del state["usage_receipt"]
+            connection.execute(update(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id).values(candidate_states=states))
+        result = self.h.client.get("/profiles/fixture/ai-cost-plan/usage").json()
+        self.assertEqual(result["run_count"], 1)
+        self.assertEqual(result["estimated_cost_basis"], "UNAVAILABLE")
+        self.assertEqual(result["actual_billed_cost_provenance"], "UNAVAILABLE")
+
+        self._assert_incomplete(result)
+        history = self.h.client.get("/profiles/fixture/ai-cost-plan/evaluations").json()["runs"]
+        self.assertEqual(history[0]["usage"]["attempt_count"], 0)
+        self._assert_incomplete(history[0]["usage"])
+
+        self._complete_run("aggregate-fixture-known-0002")
+        mixed = self.h.client.get("/profiles/fixture/ai-cost-plan/usage").json()
+        self.assertEqual(mixed["sent_attempt_count"], 1)
+        self._assert_incomplete(mixed)
+
+    def test_run_without_batch_is_unknown_in_aggregate_and_history(self):
+        operation_id = self._complete_run()
+        with self.h.store.engine.begin() as connection:
+            connection.execute(delete(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id))
+        self._assert_incomplete(self.h.client.get("/profiles/fixture/ai-cost-plan/usage").json())
+        history = self.h.client.get("/profiles/fixture/ai-cost-plan/evaluations").json()["runs"]
+        self._assert_incomplete(history[0]["usage"])
+
+    def _assert_incomplete(self, usage):
+        self.assertTrue(usage["unrecorded_calls"])
+        self.assertEqual(usage["token_provenance"], "INCOMPLETE")
+        self.assertEqual(usage["cost_provenance"], "INCOMPLETE")
+        self.assertIsNone(usage["prompt_tokens"])
+        self.assertIsNone(usage["estimated_cost_usd"])
 
     def test_unknown_usage_is_not_reported_as_zero(self):
         operation_id = self._complete_run()

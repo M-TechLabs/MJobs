@@ -18,14 +18,14 @@ export type ApplicationMultipageState={
   application_id:string;
   current_page_id:string|null;
   page_order:string[];
-  status:'IN_PROGRESS'|'REVIEW';
+  status:'IN_PROGRESS'|'REVIEW'|'SUBMIT_PAGE';
   progress:Record<string,Record<string,string>>;
   version:number;
   updated_at:string|null;
   manual_intervention_required:boolean;
 };
 
-export type ApplicationMultipageAction='NEXT'|'PREVIOUS'|'REVIEW'|'SAVE_PROGRESS';
+export type ApplicationMultipageAction='NEXT'|'PREVIOUS'|'REVIEW'|'SAVE_PROGRESS'|'SUBMIT_PAGE';
 
 export type ApplicationMultipageTransition={
   request_id:string;
@@ -68,14 +68,15 @@ function isMatchingState(value:ApplicationMultipageState,profileId:string,applic
   const expectedOrder=pages.map(page=>page.id);
   const uninitialized=value.version===0&&value.current_page_id===null&&Array.isArray(value.page_order)&&value.page_order.length===0;
   const review=value.status==='REVIEW'&&value.current_page_id==='review';
+  const submitPage=value.status==='SUBMIT_PAGE'&&value.current_page_id==='submit_page';
   const knownPage=value.current_page_id!==null&&expectedOrder.includes(value.current_page_id);
   return value.profile_id===profileId&&value.application_id===applicationId
     &&Number.isInteger(value.version)&&value.version>=0
     &&Array.isArray(value.page_order)&&(uninitialized||JSON.stringify(value.page_order)===JSON.stringify(expectedOrder))
-    &&(uninitialized||review||knownPage)
-    &&(value.status==='IN_PROGRESS'||value.status==='REVIEW')
+    &&(uninitialized||review||submitPage||(value.status==='IN_PROGRESS'&&knownPage))
+    &&(value.status==='IN_PROGRESS'||value.status==='REVIEW'||value.status==='SUBMIT_PAGE')
     &&typeof value.manual_intervention_required==='boolean'
-    &&(value.status!=='REVIEW'||value.manual_intervention_required===true)
+    &&(value.status==='IN_PROGRESS'||value.manual_intervention_required===true)
     &&typeof value.progress==='object'&&value.progress!==null&&!Array.isArray(value.progress)
     &&Object.values(value.progress).every(item=>typeof item==='object'&&item!==null&&!Array.isArray(item)
       &&Object.values(item).every(answer=>typeof answer==='string'));
@@ -96,7 +97,7 @@ export async function saveApplicationMultipageProgress(client:ApplicationMultipa
   if(scopeIsCurrent&&!scopeIsCurrent())throw new Error('The selected application changed before progress was saved.');
   if(!isMatchingState(state,profileId,applicationId,pages))
     throw new Error('The current progress no longer matches this profile and application. Reload before saving.');
-  if(state.status==='REVIEW')throw new Error('Manual review is a stop state. Return to a form page before saving progress.');
+  if(state.status!=='IN_PROGRESS')throw new Error('Manual review is a stop state. Return to a form page before saving progress.');
   const pageId=state.current_page_id||pages[0]?.id;
   if(!pageId)throw new Error('This application has no configured form pages.');
   return transition(client,profileId,applicationId,pages,{
@@ -110,8 +111,17 @@ export async function moveApplicationMultipageReview(client:ApplicationMultipage
   if(scopeIsCurrent&&!scopeIsCurrent())throw new Error('The selected application changed before progress was saved.');
   if(!isMatchingState(state,profileId,applicationId,pages))
     throw new Error('The current progress no longer matches this profile and application. Reload before continuing.');
-  if(state.status==='REVIEW'&&state.current_page_id==='review') {
-    if(direction==='NEXT')throw new Error('Manual review is the final step. Complete any employer submission yourself.');
+  if(state.status==='SUBMIT_PAGE') {
+    if(direction==='NEXT')throw new Error('The submit page is the final step. Complete any employer submission yourself.');
+    return transition(client,profileId,applicationId,pages,{
+      action:'PREVIOUS',expected_version:state.version,page_id:'submit_page',page_order:pages.map(page=>page.id),previous_page_id:'review',
+      progress:state.progress,
+    },scopeIsCurrent);
+  }
+  if(state.status==='REVIEW') {
+    if(direction==='NEXT')return transition(client,profileId,applicationId,pages,{
+      action:'SUBMIT_PAGE',expected_version:state.version,page_id:'review',page_order:pages.map(page=>page.id),progress:state.progress,
+    },scopeIsCurrent);
     const previousPageId=pages[pages.length-1]?.id;
     if(!previousPageId)throw new Error('There is no prior form page to review.');
     return transition(client,profileId,applicationId,pages,{
@@ -147,20 +157,25 @@ export async function moveApplicationMultipageReview(client:ApplicationMultipage
 export function ApplicationMultipageReviewView({pages,state,draft,pending,error,validationAttempted=false,onFieldChange,onPrevious,onContinue,onSaveProgress,onReload}:
   {pages:ApplicationMultipagePage[];state:ApplicationMultipageState;draft:Record<string,string>;pending:boolean;error:string|null;
     validationAttempted?:boolean;onFieldChange:(fieldId:string,value:string)=>void;onPrevious:()=>void;onContinue:()=>void;onSaveProgress:()=>void;onReload:()=>void}) {
-  const isReview=state.status==='REVIEW'||state.current_page_id==='review';
-  const currentIndex=isReview?pages.length:Math.max(0,pages.findIndex(page=>page.id===(state.current_page_id||pages[0]?.id)));
-  const current=isReview?{id:'review',title:'Review',fields:[]}:pages[currentIndex];
+  const isSubmitPage=state.status==='SUBMIT_PAGE';
+  const isReview=state.status==='REVIEW';
+  const isFormPage=!isReview&&!isSubmitPage;
+  const steps:ApplicationMultipagePage[]=[...pages,{id:'review',title:'Review',fields:[]},{id:'submit_page',title:'Submit page',fields:[]}];
+  const currentIndex=isSubmitPage?pages.length+1:isReview?pages.length:Math.max(0,pages.findIndex(page=>page.id===(state.current_page_id||pages[0]?.id)));
+  const current=steps[currentIndex];
   if(!current)return <section className="panel" aria-label="Multi-page application review"><p role="alert">The saved page is unavailable. Reload this application review.</p></section>;
   const missing=canContinueApplicationPage(current,draft);
-  const totalPages=pages.length+1;
+  const totalPages=steps.length;
   return <section className="panel application-multipage-review" aria-label="Multi-page application review">
     <div className="toolbar"><div><h2>Application review</h2><p>Progress is saved to this profile and application only.</p></div><span className="tag">Page {currentIndex+1} of {totalPages}</span></div>
-    <ol aria-label="Application progress" className="application-progress">{[...pages,{id:'review',title:'Review',fields:[]}].map((page,index)=><li key={page.id} aria-current={index===currentIndex?'step':undefined}>
+    <ol aria-label="Application progress" className="application-progress">{steps.map((page,index)=><li key={page.id} aria-current={index===currentIndex?'step':undefined}>
       {index+1}. {page.title}{index===currentIndex?' · Current':''}
     </li>)}</ol>
     <h3>{current.title}</h3>
     {isReview?<div className="fact" role="status"><strong>Manual intervention required</strong>
       <p>Review the employer form yourself and submit it on the employer’s website. MJobs does not submit applications.</p>
+    </div>:isSubmitPage?<div className="fact" role="status"><strong>Manual intervention required</strong>
+      <p>This is where the employer’s form is submitted. Do that yourself on the employer’s website. MJobs has not submitted anything.</p>
     </div>:<div className="application-page-fields">{current.fields.map(field=>{
       const value=draft[field.id]||'';
       const invalid=validationAttempted&&field.required&&!value.trim();
@@ -177,9 +192,10 @@ export function ApplicationMultipageReviewView({pages,state,draft,pending,error,
     {!validationAttempted&&missing.length>0&&<p className="muted" role="status">Required to continue: {missing.join(', ')}.</p>}
     {error&&<p role="alert">{error}</p>}
     <div className="toolbar">
-      <button type="button" disabled={pending||(!isReview&&currentIndex===0)} onClick={onPrevious}>Previous</button>
-      {!isReview&&<button type="button" disabled={pending||missing.length>0} onClick={onContinue}>Continue</button>}
-      {!isReview&&<button type="button" disabled={pending} onClick={onSaveProgress}>Save progress</button>}
+      <button type="button" disabled={pending||currentIndex===0} onClick={onPrevious}>Previous</button>
+      {isFormPage&&<button type="button" disabled={pending||missing.length>0} onClick={onContinue}>Continue</button>}
+      {isReview&&<button type="button" disabled={pending} onClick={onContinue}>Go to final step</button>}
+      {isFormPage&&<button type="button" disabled={pending} onClick={onSaveProgress}>Save progress</button>}
       {error&&<button type="button" disabled={pending} onClick={onReload}>Reload saved progress</button>}
     </div>
     <p className="muted">External submission is unavailable in this review.</p>
@@ -259,7 +275,7 @@ export function ApplicationMultipageReview({profileId,applicationId,pages,initia
     onPrevious={()=>{if(!state.current_page_id&&state.version===0)return;void run(()=>moveApplicationMultipageReview(client,profileId,applicationId,state,pages,progress,'PREVIOUS',()=>scopeRef.current===scopeKey));}}
     onContinue={()=>{
       setValidationAttempted(true);
-      if(!current||canContinueApplicationPage(current,draft).length)return;
+      if(state.status!=='REVIEW'&&(!current||canContinueApplicationPage(current,draft).length))return;
       void run(()=>moveApplicationMultipageReview(client,profileId,applicationId,state,pages,progress,'NEXT',()=>scopeRef.current===scopeKey));
     }}
     onSaveProgress={()=>void run(()=>saveApplicationMultipageProgress(client,profileId,applicationId,state,pages,progress,()=>scopeRef.current===scopeKey))}
