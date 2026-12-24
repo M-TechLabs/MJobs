@@ -11,11 +11,11 @@
   },
   "reference": {
     "pass": 39,
-    "partial": 11,
-    "not_run": 9,
+    "partial": 12,
+    "not_run": 8,
     "total": 59,
     "accepted_percent": 66.1,
-    "as_of": "2026-12-24T01:46:25Z"
+    "as_of": "2026-12-24T14:11:10Z"
   },
   "milestone": "20261220-mj-req-108-local-acceptance",
   "release_readiness": "UNKNOWN"

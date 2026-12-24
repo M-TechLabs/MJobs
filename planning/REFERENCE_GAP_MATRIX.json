@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-24T01:46:25Z",
+  "generated_at": "2026-12-24T14:11:10Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -372,8 +372,11 @@
       "note": "Profile-scoped contact create/edit, company/job/application links, conservative duplicate review, interaction history, export, isolation and deletion are verified by mounted API/contract and connected browser evidence. Prerequisites MJ-REQ-054, MJ-REQ-121, MJ-REQ-170 and MJ-REQ-239 are reconciled in the dated record; no live provider, deployment or PostgreSQL claim is made."
     },
     "MJ-REF-046": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-24-mj-ref-046-contact-proposal-verification.json"
+      ],
+      "note": "Current-main verification on 0bb468700 (merged PRs #1692, #1939, #2049): targeted Python tests 34 passed, frontend professional-contacts Vitest 17 passed, and web build passed. Proposals record exact source URL, observation time, role evidence and uncertainty review reasons; missing/foreign/conflicting evidence is review-only; differing names for one profile/company/job require review and can be resolved by explicit dismissal; review requires user_reviewed=true and creates a profile-scoped CRM contact with company/job links and no outbound action. Result remains PARTIAL and issue #457 remains open: there is no public-source proposal path (only user-provided evidence; blocked-source/request-limit fixtures absent), and any two differing names for one job conflict, so a recruiter and hiring manager cannot both stay eligible. Evidence docs/evidence/2026-12-24-mj-ref-046-contact-proposal-verification.json."
     },
     "MJ-REF-047": {
       "result": "NOT_RUN",
