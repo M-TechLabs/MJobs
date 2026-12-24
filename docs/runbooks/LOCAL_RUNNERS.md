@@ -76,6 +76,15 @@ three concurrent groups piling up three waves (105 minutes).
 Runners are ephemeral, one job each, pool cache off. The host Docker socket is never mounted into a
 runner. Sizes are host settings and are tuned there.
 
+The runner image may preinstall the locked Python and npm packages from `origin/main` (see
+`ops/local-runners/image/README.md`). Routed jobs skip their install step when the checkout's lock
+files and workflow action pins match that image manifest and its fingerprint, and otherwise run
+the original install command. Builds take the driver, recipe, inputs and action pins from
+`origin/main` only and refuse an existing tag; rebuilds use the next numeric image tag and keep
+previous tags. An image built before merge from a pull request recipe is not current and must be
+rebuilt from main after merge. Switching the pools to a new tag is a separate approved host
+change, and the Zoomies pool cache stays off.
+
 ## Limits
 
 - Jobs already queued keep the labels they were created with. The watchdog force-cancels and

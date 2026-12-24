@@ -55,7 +55,8 @@ jobs:
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-py3.12-${{ hashFiles('requirements.lock', 'requirements.txt', '.github/test-requirements.txt', '.github/docs-requirements.txt') }}
-      - run: python -m pip install -r requirements.lock -r .github/test-requirements.txt
+      - name: Install locked Python dependencies
+        run: python -m tools.ci.preinstalled python -- python -m pip install -r requirements.lock -r .github/test-requirements.txt
       - name: Save pip download cache on main
         if: github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' && steps.cache-pip-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -131,7 +132,8 @@ jobs:
         with:
           path: ~/.npm
           key: ${{ runner.os }}-npm-${{ hashFiles('apps/web/package-lock.json') }}
-      - run: npm ci --prefix apps/web --no-audit --no-fund
+      - name: Install locked frontend dependencies
+        run: python -m tools.ci.preinstalled npm --prefix apps/web -- npm ci --prefix apps/web --no-audit --no-fund
       - name: Save npm download cache on main
         if: github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' && steps.cache-npm-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -181,7 +183,8 @@ jobs:
           python-version: '3.12'
       # This runner only checks repository policy and builds static docs.
       # Keep PyYAML aligned with the full pinned test toolchain.
-      - run: python -m pip install PyYAML==6.0.3 -r .github/docs-requirements.txt
+      - name: Install locked documentation dependencies
+        run: python -m tools.ci.preinstalled python -- python -m pip install PyYAML==6.0.3 -r .github/docs-requirements.txt
       - run: python -m tools.ci.check_repository
       - run: python -m tools.site.build
       - name: Whitespace check
