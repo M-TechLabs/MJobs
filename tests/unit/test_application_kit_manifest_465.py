@@ -128,6 +128,20 @@ def test_identity_is_canonical_idempotent_and_tracks_selected_versions():
     assert changed["identity_sha256"] != first["identity_sha256"]
 
 
+def test_identity_tracks_job_snapshot_and_source_fact_fingerprints():
+    first = build()
+    changed_sources = deepcopy(SOURCES)
+    changed_sources["fact-a"]["fingerprint"] = "fact-hash-a2"
+    source_changed = build(sources=changed_sources)
+    assert source_changed["identity_sha256"] != first["identity_sha256"]
+    assert "stale_source" in source_changed["artifacts"]["tailored_resume"]["states"]
+
+    changed_job = build(job={**JOB, "fingerprint": "job-fingerprint-4"})
+    assert changed_job["identity_sha256"] != first["identity_sha256"]
+    assert "stale" in changed_job["artifacts"]["tailored_resume"]["states"]
+    assert changed_job["job"]["fingerprint"] == "job-fingerprint-4"
+
+
 def test_manifest_is_preparation_only_and_never_authorizes_submission_or_send():
     manifest = build()
     assert manifest["mode"] == "PREPARATION_ONLY"
