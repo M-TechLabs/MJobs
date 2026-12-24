@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "github_issue": 361,
+  "requirement_id": "MJ-REQ-122.L06",
+  "adapter": "dayforce",
+  "recorded_at_utc": "2026-12-24T09:56:23Z",
+  "authorization": "Owner-approved bounded unauthenticated read-only check of one public posting per site, only where site rules allow it",
+  "client_user_agent": "MJobs-ReadOnlyCheck/1.0",
+  "posting_host": "jobs.dayforcehcm.com",
+  "rule_basis": {
+    "test_applied": "Fetch only if robots.txt explicitly allows the path and no published term plausibly restricts a visitor's automated read",
+    "robots": [
+      {
+        "url": "https://jobs.dayforcehcm.com/robots.txt",
+        "checked_at_utc": "2026-12-24T09:52:52Z",
+        "result": "HTTP 200, comment lines only: no User-agent, Allow or Disallow rule"
+      },
+      {
+        "url": "https://dfonlinehelp.dayforcehcm.com/robots.txt",
+        "checked_at_utc": "2026-12-24T09:52:52Z",
+        "result": "HTTP 302 to an AccessDenied page"
+      }
+    ],
+    "terms": [
+      {
+        "url": "https://www.dayforce.com/terms",
+        "checked_at_utc": "2026-12-24T09:53:21Z",
+        "stated_date": "Effective 24 November 2025",
+        "result": "Says it does not apply to products and services; restricts automatic devices that circumvent site navigation",
+        "quote": "these Terms are not applicable to the use of Dayforce\u2019s products and services"
+      },
+      {
+        "url": "https://dfonlinehelp.dayforcehcm.com/Global/Legal/en-US/TermsOfUse.html",
+        "checked_at_utc": "2026-12-24T09:53:21Z",
+        "stated_date": "Updated 1 February 2024",
+        "result": "Covers signed-in users of the Dayforce application, not candidate postings"
+      }
+    ],
+    "decision": "NOT_FETCHED",
+    "reason": "Unclear: the portal's robots.txt holds only content-signal commentary and no rules, and neither published terms document covers an anonymous candidate portal visitor."
+  },
+  "outcome": "NOT_PERFORMED_SITE_RULES",
+  "live_check": null,
+  "adapter_source": {
+    "pull_request": 2008,
+    "state_at_check": "open",
+    "pr_head": "dd47906ccbf140b1c953c962105ce36b99cf1781"
+  },
+  "issue_criteria": {
+    "declared_capabilities": "present only on unmerged PR #2008",
+    "deterministic_fixtures_and_tests": "present only on unmerged PR #2008; not re-run for this record",
+    "bounded_live_read_only_validation": "NOT_PERFORMED: whether 'where appropriate and safe' is satisfied by this refusal is the integration owner's decision",
+    "limitations_and_last_tested_evidence": "recorded here",
+    "no_circumvention": "held: no challenge, login or access control was bypassed",
+    "all_met": false
+  },
+  "limitations": [
+    "No posting was requested, so nothing about the adapter's live behaviour is proven.",
+    "Terms were checked by keyword search and reading the relevant sections; this is not a legal review."
+  ]
+}

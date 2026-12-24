@@ -99,6 +99,66 @@ class ApplicationFormReviewProvidersTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_VALUE", json.dumps(report))
         self.assertNotIn("Email address", json.dumps(report))
 
+    def test_static_context_sources_promote_review_for_static_providers(self):
+        routes = (
+            ("greenhouse", self.greenhouse_route),
+            ("lever", self.lever_route),
+            ("recruitee", self.recruitee_route),
+            ("ashby", "https://jobs.ashbyhq.com/fixture/engineering-123"),
+            ("icims", "https://careers-example.icims.com/jobs/6534/hr-it-project-manager/job"),
+        )
+        snippets = (
+            ("heading", "<section><h2>Social Security number</h2>", "</section>",
+             "Social Security number"),
+            ("legend", "<fieldset><legend>Work authorization</legend>", "</fieldset>",
+             "Work authorization"),
+            ("nearby", "<p>Candidate password</p>", "", "Candidate password"),
+        )
+        for provider, route_url in routes:
+            for source, prefix, suffix, marker in snippets:
+                with self.subTest(provider=provider, source=source):
+                    html = (
+                        f"<form>{prefix}"
+                        '<input id="email" name="email" type="text">'
+                        f"{suffix}</form>"
+                    )
+                    report = analyze_application_form(
+                        provider, html, route_url=route_url,
+                    )
+                    self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                    self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                    expected_reason = (
+                        "CREDENTIAL_FIELD" if source == "nearby" else "SENSITIVE_FIELD"
+                    )
+                    self.assertEqual(report["fields"][0]["review_reason"],
+                                     expected_reason)
+                    self.assertNotIn(marker, json.dumps(report))
+
+    def test_context_alias_conflict_cannot_demote_sensitive_provider_field(self):
+        html = (
+            '<form><label for="q1">Willing to travel</label>'
+            '<p>Contact email</p>'
+            '<input id="q1" name="q1" type="text"></form>'
+        )
+        routes = (
+            ("greenhouse", self.greenhouse_route),
+            ("lever", self.lever_route),
+            ("recruitee", self.recruitee_route),
+            ("ashby", "https://jobs.ashbyhq.com/fixture/engineering-123"),
+            ("icims", "https://careers-example.icims.com/jobs/6534/hr-it-project-manager/job"),
+            ("generic_html", "https://careers.example/jobs/42"),
+        )
+        for provider, route_url in routes:
+            with self.subTest(provider=provider):
+                report = analyze_application_form(
+                    provider, html, route_url=route_url,
+                )
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                self.assertEqual(report["fields"][0]["review_reason"],
+                                 "SENSITIVE_FIELD")
+                self.assertNotIn("Contact email", json.dumps(report))
+
     def test_analyzes_lever_markup_into_the_same_value_free_report_shape(self):
         markup = (
             '<form><label for="name">Full name</label>'
@@ -244,6 +304,87 @@ class ApplicationFormReviewProvidersTests(unittest.TestCase):
         self.assertIn("UNKNOWN_QUESTION", [field["review_reason"] for field in report["fields"]])
         self.assertNotIn("What should we know about you?", json.dumps(report))
         self.assertNotIn("PRIVATE_ANSWER", json.dumps(report))
+
+    def test_lever_malformed_raw_text_comments_and_nested_markup_never_leak_values(self):
+        raw_tags = (
+            "textarea", "title", "xmp", "iframe", "noembed", "noframes",
+            "style", "script", "noscript", "template",
+        )
+        malformed = (
+            ("space", "</ {tag}>"),
+            ("vt", "</{tag}\x0b>"),
+            ("nul", "</{tag}\x00>"),
+            ("attr", '</{tag} attr=">">'),
+        )
+        probes = []
+        for tag in raw_tags:
+            for variant, template in malformed:
+                markup = (
+                    f'<form><{tag} name="cover">PRIVATE_ANSWER '
+                    f'{template.format(tag=tag)}'
+                    f'<input id="PRIVATE_ID" name="PRIVATE_NAME"></{tag}>'
+                    '<input id="email" name="email" type="email"></form>'
+                )
+                probes.append((f"{tag}_{variant}", markup, tag, variant))
+        for name, markup in (
+            (
+                "comment_dash_space",
+                '<form><!-- -- ><input id="PRIVATE_ID" name="PRIVATE_NAME">-->'
+                '<input id="email" name="email" type="email"></form>',
+            ),
+            (
+                "comment_unclosed",
+                '<form><!-- unclosed <input id="PRIVATE_ID" name="PRIVATE_NAME">',
+            ),
+            (
+                "nested_template",
+                '<form><template><template></template><input id="PRIVATE_ID" '
+                'name="PRIVATE_NAME"></template>'
+                '<input id="email" name="email" type="email"></form>',
+            ),
+            (
+                "nested_noscript",
+                '<form><noscript><noscript></noscript><input id="PRIVATE_ID" '
+                'name="PRIVATE_NAME"></noscript>'
+                '<input id="email" name="email" type="email"></form>',
+            ),
+            (
+                "script_escaped",
+                '<form><script><!-- escaped <input id="PRIVATE_ID" '
+                'name="PRIVATE_NAME"> --></script>'
+                '<input id="email" name="email" type="email"></form>',
+            ),
+        ):
+            probes.append((name, markup, None, None))
+
+        for name, markup, tag, variant in probes:
+            with self.subTest(name=name):
+                report = analyze_application_form(
+                    "lever", markup, route_url=self.lever_route,
+                )
+                serialized = json.dumps(report)
+                for secret in (
+                    "PRIVATE_ANSWER", "PRIVATE_ID", "PRIVATE_NAME", "PRIVATE_VALUE",
+                ):
+                    self.assertNotIn(secret, serialized)
+                if tag is None or tag in {"noscript", "template"} or variant == "attr":
+                    self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                    self.assertEqual(report["reason"], "MARKUP_PARSE_FAILED")
+                    self.assertEqual(report["fields"], [])
+                elif tag == "textarea":
+                    self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                    self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                    self.assertEqual(
+                        [field["name"] for field in report["fields"]],
+                        ["cover", "email"],
+                    )
+                else:
+                    self.assertEqual(report["status"], "ANALYZED")
+                    self.assertIsNone(report["reason"])
+                    self.assertEqual(
+                        [field["name"] for field in report["fields"]],
+                        ["email"],
+                    )
 
     def test_unrecognized_select_question_requires_review(self):
         report = analyze_application_form(

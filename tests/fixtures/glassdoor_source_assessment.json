@@ -1,0 +1,33 @@
+{
+  "fixture_only": true,
+  "provider": "glassdoor",
+  "expected_registration": false,
+  "expected_error_code": "SOURCE_UNSUPPORTED",
+  "collection_strategy": "DISABLED",
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "policy": {
+    "max_retries": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "terms_revision_date": "February 17, 2024",
+    "scraping_prohibited": true,
+    "public_api_approval_required": true,
+    "official_public_api_or_feed_contract_found": false,
+    "third_party_collection_grant_found": false
+  },
+  "policy_responses": {
+    "synthetic": true,
+    "robots_txt_http_status": 200,
+    "terms_page_http_status": 403,
+    "terms_history_http_status": 403,
+    "public_api_terms_fetch_status": "UNSUPPORTED_CONTENT_TYPE"
+  }
+}

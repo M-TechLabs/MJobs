@@ -24,16 +24,24 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
     'use-name', 'use-given-name', 'use-additional-name', 'use-family-name', 'use-email', 'use-tel',
     'use-address-line1', 'use-address-line2', 'use-address-level2', 'use-address-level1',
     'use-postal-code', 'use-country-name',
-    'draft-review-button', 'draft-review-status', 'draft-review-result', 'draft-review-before', 'draft-review-after', 'draft-review-facts',
+    'draft-review-button', 'draft-review-status', 'draft-review-result', 'draft-review-before', 'draft-review-after', 'draft-review-diff', 'draft-review-facts',
+    'resume-edit-load-button', 'resume-edit-status', 'resume-edit-fields', 'resume-template-select',
+    'resume-sections', 'resume-preview-button', 'resume-preview-status', 'resume-preview-result',
+    'resume-preview-before', 'resume-preview-after', 'resume-preview-diff', 'resume-preview-facts',
+    'resume-edit-reviewed', 'resume-save-button', 'resume-save-status',
+    'cover-preview-button', 'cover-status', 'cover-result', 'cover-before', 'cover-after',
+    'cover-diff', 'cover-facts', 'cover-baseline-note', 'cover-style', 'cover-length',
     'offline-opt-in', 'offline-save-button', 'offline-load-button', 'offline-clear-button', 'offline-status',
   ]) {
     elements.set(id, {
       id,
-      value: id === 'backend-origin' ? 'http://127.0.0.1:8000' : '',
+      value: id === 'backend-origin' ? 'http://127.0.0.1:8000'
+        : id === 'cover-style' ? 'professional' : id === 'cover-length' ? 'normal' : '',
       checked: false,
       textContent: '',
       disabled: false,
-      hidden: ['capture-fields', 'autofill-fields', 'draft-review-result'].includes(id),
+      hidden: ['capture-fields', 'autofill-fields', 'draft-review-result', 'resume-edit-fields',
+        'resume-preview-result', 'cover-result'].includes(id),
       children: [],
       listeners: {},
       addEventListener(type, callback) { this.listeners[type] = callback; },
@@ -41,6 +49,27 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
       replaceChildren() { this.children = []; this.value = ''; },
     });
   }
+  const createElement = tagName => {
+    let idValue = '';
+    const element = {
+      tagName: String(tagName).toUpperCase(),
+      value: '', checked: false, disabled: false, hidden: false, textContent: '',
+      className: '', children: [], listeners: {}, attributes: {},
+      addEventListener(type, callback) { this.listeners[type] = callback; },
+      setAttribute(name, value) { this.attributes[name] = String(value); },
+      append(...children) { this.children.push(...children); },
+      appendChild(child) { this.children.push(child); return child; },
+      replaceChildren(...children) { this.children = [...children]; },
+    };
+    Object.defineProperty(element, 'id', {
+      get() { return idValue; },
+      set(value) {
+        idValue = String(value);
+        if (idValue) elements.set(idValue, element);
+      },
+    });
+    return element;
+  };
   const calls = { fetch: [], permission: [], injection: [] };
   const sessionData = {};
   const pageJson = JSON.stringify({
@@ -68,7 +97,7 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
     window: { MJobsCompanionCore: core, MJobsCompanionDraftReview: draftReview, MJobsSemanticTaxonomy: taxonomy },
     Date: now === undefined ? Date : { now: typeof now === 'function' ? now : () => now },
     setTimeout: (callback) => setImmediate(callback),
-    document: { getElementById: id => elements.get(id) },
+    document: { getElementById: id => elements.get(id), createElement },
     chrome: {
       permissions: { request: async value => { calls.permission.push(value); return true; } },
       // Regular, non-private window unless a test says otherwise.
@@ -1211,8 +1240,8 @@ async function waitForPanel(condition) {
   throw new Error('Timed out waiting for the draft review state.');
 }
 
-async function matchedHarness(fixture) {
-  const harness = createHarness({ fetchResponse: fixture.fetchResponse });
+async function matchedHarness(fixture, options = {}) {
+  const harness = createHarness({ fetchResponse: fixture.fetchResponse, ...options });
   await activate(harness, 'connect-button');
   harness.elements.get('profile-select').value = 'profile-1';
   await activate(harness, 'capture-button');
@@ -1245,6 +1274,7 @@ test('draft review shows saved revision N-1 versus N through the revision-previe
   await waitForPanel(() => harness.elements.get('draft-review-result').hidden === false);
   assert.equal(harness.elements.get('draft-review-before').textContent, 'Saved text v1');
   assert.equal(harness.elements.get('draft-review-after').textContent, 'Saved text v2');
+  assert.equal(harness.elements.get('draft-review-diff').textContent, '− Saved text v1\n+ Saved text v2');
   assert.match(harness.elements.get('draft-review-facts').textContent, /1 approved fact/);
   const reviewCalls = fixture.seen.filter(entry => entry.includes('/jobs/job-7/'));
   assert.deepEqual(reviewCalls.filter(entry => entry.startsWith('POST')).length, 2);
@@ -1277,6 +1307,7 @@ test('changing profile after review invalidates the displayed draft and disables
   harness.elements.get('profile-select').listeners.change();
   assert.equal(harness.elements.get('draft-review-result').hidden, true);
   assert.equal(harness.elements.get('draft-review-after').textContent, '');
+  assert.equal(harness.elements.get('draft-review-diff').textContent, '');
   assert.equal(harness.elements.get('draft-review-button').disabled, true);
 });
 
@@ -1303,4 +1334,345 @@ test('a profile switch while the review is in flight discards the result', async
   assert.equal(slow.elements.get('draft-review-result').hidden, true);
   assert.equal(slow.elements.get('draft-review-after').textContent, '');
   assert.equal(harness.elements.get('draft-review-result').hidden, true);
+});
+
+// --- Cover letter review and resume draft editing (MJ-REF-057) ------------------
+function tailoringFixture({ jobs = [{ id: 'job-7', title: 'Systems Engineer', company: 'Example Employer' }],
+  currentVersion = 2, tamperCover = false, tamperResumePreview = false, tamperReadback = false } = {}) {
+  const profileVersion = 'c'.repeat(64);
+  const jobFingerprint = 'e'.repeat(64);
+  const coverFingerprint = 'd'.repeat(64);
+  const facts = [
+    { fact_id: 'fact-sum', id: 'fact-sum', kind: 'summary', source: 'resume_upload',
+      text: 'Ships reliable services', confidence: 92, verified: true, user_approved: true },
+    { fact_id: 'fact-skill', id: 'fact-skill', kind: 'skill', source: 'resume_upload',
+      text: 'TypeScript and Python', confidence: 90, verified: true, user_approved: true },
+  ];
+  const digest = text => createHash('sha256').update(text, 'utf8').digest('hex');
+  const factFingerprint = row => digest(draftReview.canonicalJson({
+    confidence: row.confidence, fact_id: row.fact_id, kind: row.kind,
+    source: row.source, text: row.text, user_approved: row.user_approved, verified: row.verified,
+  }));
+  const factsById = new Map(facts.map(fact => [fact.fact_id, fact]));
+  const initialSections = [
+    { section_id: 'summary', visible: true, position: 0, fact_ids: ['fact-sum'] },
+    { section_id: 'skill', visible: true, position: 1, fact_ids: ['fact-skill'] },
+  ];
+  const state = {
+    current: currentVersion === null ? null : {
+      id: 'rev-2', profile_id: 'profile-1', job_id: 'job-7', version: currentVersion,
+      profile_version: profileVersion, job_fingerprint: jobFingerprint,
+      template_id: 'verified-headings-v1', sections: initialSections,
+      preview_fingerprint: '2'.repeat(64), created_at: '2026-12-24T00:00:00Z',
+    },
+    versions: [],
+  };
+  if (state.current) state.versions.push(state.current);
+  const seen = [];
+  const coverBodies = [];
+  const previewBodies = [];
+  const previewResponses = [];
+  const putBodies = [];
+  const previewByFingerprint = new Map();
+  const ok = body => ({ ok: true, status: 200, json: async () => body });
+  const coverResponse = body => {
+    const text = `Dear hiring manager (${body.style}, ${body.length}),\nI build reliable services with TypeScript and Python.`;
+    const sourceFacts = facts.map(fact => ({
+      fact_id: fact.fact_id, kind: fact.kind, source: fact.source, verified: !tamperCover || fact.fact_id !== 'fact-sum',
+      user_approved: true, confidence: fact.confidence, sha256: factFingerprint(fact), matched_terms: ['TypeScript'],
+    }));
+    return {
+      schema_version: 1, status: 'READY', preview_text: text,
+      profile_id: 'profile-1', profile_version: body.expected_profile_version,
+      job_id: 'job-7', job_fingerprint: body.expected_job_fingerprint,
+      fact_ids: facts.map(fact => fact.fact_id), source_fact_ids: facts.map(fact => fact.fact_id),
+      source_fact_fingerprints: Object.fromEntries(facts.map(fact => [fact.fact_id, factFingerprint(fact)])),
+      source_facts: sourceFacts,
+      matched_terms: Object.fromEntries(facts.map(fact => [fact.fact_id, ['TypeScript']])),
+      responsibilities: ['Build reliable services'], skills: ['TypeScript', 'Python'],
+      skill_strengths: { TypeScript: 'REQUIRED', Python: 'PREFERRED' },
+      company_identity: 'SOURCE_LISTED', company_context: null,
+      company_context_evidence: { included: false }, company_context_caveat: '',
+      job_evidence: {}, style: body.style, length: body.length,
+      read_only: true, document_created: false,
+    };
+  };
+  const revisionPreview = version => ({
+    profile_id: 'profile-1', job_id: 'job-7', workspace_version: version,
+    profile_version: profileVersion, job_fingerprint: jobFingerprint,
+    template: { version: '1' }, preview_text: `Saved summary v${version}\nSaved skill v${version}`,
+    rendered_sections: [],
+    source_refs: { facts: facts.map(fact => ({
+      fact_id: fact.fact_id, source: fact.source, kind: fact.kind,
+      profile_version: profileVersion, fact_fingerprint: factFingerprint(fact),
+    })) },
+    read_only: true, text_only: true, document_generated: false,
+  });
+  const draftPreview = body => {
+    const sections = body.sections.map((section, position) => ({
+      section_id: section.section_id, visible: section.visible, position,
+      fact_ids: [...section.fact_ids],
+    }));
+    const visibleIds = [];
+    for (const section of sections) {
+      if (!section.visible) continue;
+      for (const factId of section.fact_ids) if (!visibleIds.includes(factId)) visibleIds.push(factId);
+    }
+    const refs = [];
+    for (const section of sections) {
+      if (!section.visible) continue;
+      for (const factId of section.fact_ids) {
+        const fact = factsById.get(factId);
+        refs.push({
+          fact_id: fact.fact_id, source: fact.source, kind: fact.kind,
+          profile_version: profileVersion, fact_fingerprint: factFingerprint(fact),
+        });
+      }
+    }
+    const renderedText = sections.filter(section => section.visible)
+      .map(section => `${section.section_id === 'skill' ? 'Skills' : 'Summary'}: ${section.fact_ids.map(id => factsById.get(id).text).join(' | ')}`)
+      .join('\n');
+    const material = {
+      profile_id: 'profile-1', profile_version: profileVersion, job_id: 'job-7',
+      job_fingerprint: jobFingerprint, template_id: body.template_id,
+      template_version: body.expected_template_version, sections, rendered_text: renderedText,
+      source_refs: { facts: refs },
+    };
+    const previewFingerprint = tamperResumePreview ? '0'.repeat(64) : digest(draftReview.canonicalJson(material));
+    const response = {
+      ...material, preview_fingerprint: previewFingerprint,
+      rendered_sections: sections.filter(section => section.visible).map(section => ({
+        section_id: section.section_id, heading: section.section_id,
+        fact_ids: [...section.fact_ids],
+        text: section.fact_ids.map(id => factsById.get(id).text).join('\n'),
+      })),
+      keyword_alignment: { matches: {}, unmatched: { skills: [], responsibilities: [] }, selected_fact_ids: visibleIds, analysis_only: true },
+      read_only: true, text_only: true, ats_safe: true, document_generated: false,
+      ...(body.expected_workspace_version !== undefined ? { base_workspace_version: body.expected_workspace_version } : {}),
+    };
+    previewResponses.push(response);
+    previewByFingerprint.set(response.preview_fingerprint, response);
+    return response;
+  };
+  const workspaceResponse = () => {
+    if (tamperReadback && putBodies.length > 0) {
+      const changed = state.versions.map((row, index) => index === state.versions.length - 1
+        ? { ...row, preview_fingerprint: '0'.repeat(64) } : row);
+      return ok({ profile_id: 'profile-1', job_id: 'job-7', current: changed.at(-1), versions: changed });
+    }
+    return ok({
+      profile_id: 'profile-1', job_id: 'job-7',
+      current: state.current, versions: state.versions,
+    });
+  };
+  const fetchResponse = async (url, options = {}) => {
+    const path = String(url);
+    const method = options.method || 'GET';
+    seen.push(`${method} ${path}`);
+    if (path === 'http://127.0.0.1:8000/profiles') {
+      return ok({ profiles: [{ id: 'profile-1', name: 'Profile' }] });
+    }
+    if (path.endsWith('/document-library')) return ok({ uploaded: [], generated: [] });
+    if (path.includes('/jobs?')) return ok({ jobs });
+    if (path === 'http://127.0.0.1:8000/jobs/job-7?profile_id=profile-1') {
+      return ok({
+        id: 'job-7', title: 'Systems Engineer', company: 'Example Employer',
+        alignment_fingerprint: jobFingerprint,
+        cover_letter_preview_fingerprint: coverFingerprint,
+      });
+    }
+    if (path === 'http://127.0.0.1:8000/profiles/profile-1') {
+      return ok({ id: 'profile-1', version: profileVersion, facts });
+    }
+    if (path.endsWith('/resume-workspace/templates')) {
+      return ok({ templates: [{
+        template_id: 'verified-headings-v1', version: '1', display_name: 'Classic',
+        layout: { section_order: ['summary', 'experience', 'skill', 'education', 'certification', 'project'] },
+      }] });
+    }
+    if (path.endsWith('/cover-letter-preview')) {
+      const body = JSON.parse(options.body);
+      coverBodies.push(body);
+      return ok(coverResponse(body));
+    }
+    if (path.endsWith('/resume-workspace/revision-preview')) {
+      return ok(revisionPreview(JSON.parse(options.body).workspace_version));
+    }
+    if (path.endsWith('/resume-workspace/preview')) {
+      const body = JSON.parse(options.body);
+      previewBodies.push(body);
+      return ok(draftPreview(body));
+    }
+    if (path.endsWith('/resume-workspace') && method === 'PUT') {
+      const body = JSON.parse(options.body);
+      putBodies.push(body);
+      const version = (body.expected_version || 0) + 1;
+      const preview = previewByFingerprint.get(body.preview_fingerprint);
+      const row = {
+        id: `rev-${version}`, profile_id: 'profile-1', job_id: 'job-7', version,
+        profile_version: body.profile_version, job_fingerprint: body.job_fingerprint,
+        template_id: body.template_id, sections: body.sections,
+        preview_fingerprint: body.preview_fingerprint, request_id: body.request_id,
+        rendered_text: preview ? preview.rendered_text : 'Saved preview',
+        source_refs: preview ? preview.source_refs : { facts: [] },
+        created_at: '2026-12-24T00:00:00Z',
+      };
+      state.current = row;
+      state.versions.push(row);
+      return ok({ workspace_revision: row, replayed: false });
+    }
+    if (path.endsWith('/resume-workspace')) return workspaceResponse();
+    throw new Error(`Unexpected request: ${method} ${path}`);
+  };
+  return {
+    fetchResponse, seen, coverBodies, previewBodies, previewResponses,
+    putBodies, state, profileVersion, jobFingerprint, coverFingerprint, facts,
+  };
+}
+
+test('cover letter preview waits for an exact match, verifies facts, and shows before/after changes', async () => {
+  const unmatched = tailoringFixture({ jobs: [] });
+  const unmatchedHarness = await matchedHarness(unmatched);
+  assert.equal(unmatchedHarness.elements.get('cover-preview-button').disabled, true);
+  assert.equal(unmatchedHarness.elements.get('resume-edit-load-button').disabled, true);
+  unmatchedHarness.elements.get('cover-preview-button').listeners.click();
+  unmatchedHarness.elements.get('resume-edit-load-button').listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(unmatched.seen.some(entry => entry.includes('cover-letter-preview') || entry.includes('resume-workspace')), false);
+
+  const fixture = tailoringFixture();
+  const localStore = {};
+  const harness = await matchedHarness(fixture, { localStore });
+  assert.equal(harness.elements.get('cover-preview-button').disabled, false);
+  assert.equal(fixture.seen.some(entry => entry.includes('cover-letter-preview') || entry.includes('resume-workspace')), false);
+  await activate(harness, 'cover-preview-button');
+  await waitForPanel(() => harness.elements.get('cover-result').hidden === false);
+  assert.match(harness.elements.get('cover-after').textContent, /professional/);
+  assert.match(harness.elements.get('cover-facts').textContent, /fact-sum/);
+  assert.match(harness.elements.get('cover-facts').textContent, /fact-skill/);
+  assert.match(harness.elements.get('cover-facts').textContent, /2 approved facts verified/);
+  assert.equal(harness.elements.get('cover-diff').textContent, 'No earlier preview to compare.');
+  assert.match(harness.elements.get('cover-baseline-note').textContent, /First verified preview/);
+  const firstText = harness.elements.get('cover-after').textContent;
+  harness.elements.get('cover-style').value = 'warm';
+  harness.elements.get('cover-length').value = 'concise';
+  await activate(harness, 'cover-preview-button');
+  await waitForPanel(() => harness.elements.get('cover-diff').textContent.includes('+'));
+  assert.equal(harness.elements.get('cover-before').textContent, firstText);
+  assert.match(harness.elements.get('cover-after').textContent, /warm/);
+  assert.match(harness.elements.get('cover-diff').textContent, /− /);
+  assert.match(harness.elements.get('cover-diff').textContent, /\+ /);
+  assert.match(harness.elements.get('cover-baseline-note').textContent, /professional, normal/);
+  assert.deepEqual(fixture.coverBodies.map(body => [
+    body.expected_profile_version, body.expected_job_fingerprint, body.style, body.length,
+  ]), [
+    [fixture.profileVersion, fixture.coverFingerprint, 'professional', 'normal'],
+    [fixture.profileVersion, fixture.coverFingerprint, 'warm', 'concise'],
+  ]);
+  assert.equal(fixture.seen.some(entry => /^(PUT|DELETE|PATCH)/.test(entry)), false);
+  assert.equal(fixture.seen.some(entry => entry.includes('cover-letter-reviews') || entry.includes('/applications')), false);
+  assert.equal(harness.calls.injection.length, 1);
+  assert.deepEqual(Object.keys(localStore).sort(), ['backendOrigin']);
+
+  const tampered = tailoringFixture({ tamperCover: true });
+  const tamperedHarness = await matchedHarness(tampered);
+  await activate(tamperedHarness, 'cover-preview-button');
+  await waitForPanel(() => /could not be verified/.test(tamperedHarness.elements.get('cover-status').textContent));
+  assert.equal(tamperedHarness.elements.get('cover-result').hidden, true);
+  assert.equal(tamperedHarness.elements.get('cover-after').textContent, '');
+});
+
+test('resume draft editor previews, reviews and saves a versioned revision with durable readback', async () => {
+  const fixture = tailoringFixture();
+  const localStore = {};
+  const harness = await matchedHarness(fixture, { localStore });
+  assert.equal(harness.elements.get('resume-edit-load-button').disabled, false);
+  await activate(harness, 'resume-edit-load-button');
+  await waitForPanel(() => harness.elements.get('resume-edit-fields').hidden === false);
+  assert.equal(harness.elements.get('resume-template-select').value, 'verified-headings-v1');
+  assert.equal(harness.elements.get('resume-section-visible-summary').checked, true);
+  assert.equal(harness.elements.get('resume-fact-summary-fact-sum').checked, true);
+  assert.equal(harness.elements.get('resume-fact-skill-fact-skill').checked, true);
+  harness.elements.get('resume-section-up-skill').listeners.click();
+  assert.equal(harness.elements.get('resume-section-up-skill').disabled, true);
+  await activate(harness, 'resume-preview-button');
+  await waitForPanel(() => harness.elements.get('resume-preview-result').hidden === false);
+  assert.equal(harness.elements.get('resume-preview-before').textContent, 'Saved summary v2\nSaved skill v2');
+  assert.equal(harness.elements.get('resume-preview-after').textContent,
+    'Skills: TypeScript and Python\nSummary: Ships reliable services');
+  assert.match(harness.elements.get('resume-preview-diff').textContent, /− Saved summary v2/);
+  assert.match(harness.elements.get('resume-preview-diff').textContent, /\+ Skills: TypeScript and Python/);
+  assert.match(harness.elements.get('resume-preview-facts').textContent, /2 approved facts verified/);
+  assert.equal(harness.elements.get('resume-save-button').disabled, true);
+  assert.equal(fixture.seen.some(entry => entry.startsWith('PUT')), false);
+  assert.equal(fixture.previewBodies.length, 1);
+  assert.equal(fixture.previewBodies[0].expected_workspace_version, 2);
+  assert.equal(fixture.previewBodies[0].expected_profile_version, fixture.profileVersion);
+  assert.equal(fixture.previewBodies[0].expected_job_fingerprint, fixture.jobFingerprint);
+  assert.equal(fixture.previewBodies[0].expected_template_version, '1');
+  assert.deepEqual(fixture.previewBodies[0].sections.map(section =>
+    [section.section_id, section.visible, section.position]),
+  [['skill', true, 0], ['summary', true, 1]]);
+  harness.elements.get('resume-edit-reviewed').checked = true;
+  harness.elements.get('resume-edit-reviewed').listeners.change();
+  assert.equal(harness.elements.get('resume-save-button').disabled, false);
+  await activate(harness, 'resume-save-button');
+  await waitForPanel(() => /Saved reviewed resume revision 3/.test(harness.elements.get('resume-save-status').textContent));
+  assert.equal(fixture.putBodies.length, 1);
+  const put = fixture.putBodies[0];
+  assert.equal(put.expected_version, 2);
+  assert.equal(put.reviewed, true);
+  assert.equal(put.template_id, 'verified-headings-v1');
+  assert.equal(put.profile_version, fixture.profileVersion);
+  assert.equal(put.job_fingerprint, fixture.jobFingerprint);
+  assert.equal(put.preview_fingerprint, fixture.previewResponses.at(-1).preview_fingerprint);
+  assert.match(put.request_id, /^[0-9a-f-]{36}$/i);
+  assert.equal(fixture.state.current.version, 3);
+  assert.equal(fixture.state.current.preview_fingerprint, put.preview_fingerprint);
+  assert.equal(harness.calls.injection.length, 1);
+  assert.deepEqual(Object.keys(localStore).sort(), ['backendOrigin']);
+});
+
+test('resume draft editor starts a first revision and rejects unconfirmed readback', async () => {
+  const first = tailoringFixture({ currentVersion: null });
+  const harness = await matchedHarness(first);
+  await activate(harness, 'resume-edit-load-button');
+  await waitForPanel(() => harness.elements.get('resume-edit-fields').hidden === false);
+  assert.match(harness.elements.get('resume-edit-status').textContent, /first resume revision/);
+  await activate(harness, 'resume-preview-button');
+  await waitForPanel(() => harness.elements.get('resume-preview-result').hidden === false);
+  assert.equal(first.previewBodies[0].expected_workspace_version, undefined);
+  assert.equal(harness.elements.get('resume-preview-before').textContent, 'No previously saved resume revision.');
+  assert.match(harness.elements.get('resume-preview-diff').textContent, /^\+ Summary: Ships reliable services/);
+  harness.elements.get('resume-edit-reviewed').checked = true;
+  harness.elements.get('resume-edit-reviewed').listeners.change();
+  await activate(harness, 'resume-save-button');
+  await waitForPanel(() => /Saved reviewed resume revision 1/.test(harness.elements.get('resume-save-status').textContent));
+  assert.equal(first.putBodies[0].expected_version, null);
+  assert.equal(first.state.current.version, 1);
+
+  const tampered = tailoringFixture({ currentVersion: null, tamperReadback: true });
+  const badHarness = await matchedHarness(tampered);
+  await activate(badHarness, 'resume-edit-load-button');
+  await waitForPanel(() => badHarness.elements.get('resume-edit-fields').hidden === false);
+  await activate(badHarness, 'resume-preview-button');
+  await waitForPanel(() => badHarness.elements.get('resume-preview-result').hidden === false);
+  badHarness.elements.get('resume-edit-reviewed').checked = true;
+  badHarness.elements.get('resume-edit-reviewed').listeners.change();
+  await activate(badHarness, 'resume-save-button');
+  await waitForPanel(() => /could not be confirmed/.test(badHarness.elements.get('resume-save-status').textContent));
+  assert.equal(/Saved reviewed resume revision/.test(badHarness.elements.get('resume-save-status').textContent), false);
+});
+
+test('resume draft editor shows nothing when the edited preview or facts are tampered', async () => {
+  const fixture = tailoringFixture({ tamperResumePreview: true });
+  const harness = await matchedHarness(fixture);
+  await activate(harness, 'resume-edit-load-button');
+  await waitForPanel(() => harness.elements.get('resume-edit-fields').hidden === false);
+  await activate(harness, 'resume-preview-button');
+  await waitForPanel(() => /could not be verified/.test(harness.elements.get('resume-preview-status').textContent));
+  assert.equal(harness.elements.get('resume-preview-result').hidden, true);
+  assert.equal(harness.elements.get('resume-save-button').disabled, true);
+  assert.equal(harness.elements.get('resume-preview-after').textContent, '');
+  assert.equal(fixture.seen.some(entry => entry.startsWith('PUT')), false);
 });

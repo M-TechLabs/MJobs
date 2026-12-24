@@ -21,6 +21,13 @@ const baseProps: JobApplicationActionsProps = {
 
 type TestElementProps = { children?: React.ReactNode; disabled?: boolean; onClick?: () => void };
 
+type TestSelectProps = {
+  children?: React.ReactNode;
+  disabled?: boolean;
+  value?: string;
+  onChange?: (event: { currentTarget: { value: string } }) => void;
+};
+
 function findButton(node: unknown, label: string): React.ReactElement<TestElementProps> | null {
   if (!React.isValidElement<TestElementProps>(node)) return null;
   const labelText = React.Children.toArray(node.props.children)
@@ -30,6 +37,16 @@ function findButton(node: unknown, label: string): React.ReactElement<TestElemen
   const children = React.Children.toArray(node.props.children);
   for (const child of children) {
     const match = findButton(child, label);
+    if (match) return match;
+  }
+  return null;
+}
+
+function findSelect(node: unknown): React.ReactElement<TestSelectProps> | null {
+  if (!React.isValidElement(node)) return null;
+  if (node.type === 'select') return node as React.ReactElement<TestSelectProps>;
+  for (const child of React.Children.toArray((node.props as { children?: React.ReactNode }).children)) {
+    const match = findSelect(child);
     if (match) return match;
   }
   return null;
@@ -143,6 +160,30 @@ describe('JobApplicationActions', () => {
     const tree = render();
     expect(findButton(tree, 'Generate Resume')).toBeNull();
     expect(findButton(tree, 'Generate Cover Letter')).toBeNull();
+  });
+
+  it('selects an optional campaign policy for preparation without changing route actions', () => {
+    const onPrepare = vi.fn();
+    const onSelectCampaign = vi.fn();
+    const campaigns = [
+      { id: 'campaign-a', name: 'Reviewed systems', documentPolicyLabel: 'Create drafts only on request, with review' },
+      { id: 'campaign-b', name: 'Approved only', documentPolicyLabel: 'Use approved profile documents only' },
+    ];
+    const tree = render({ onPrepare, campaigns, selectedCampaignId: 'campaign-a', onSelectCampaign });
+    const markup = renderToStaticMarkup(tree);
+    expect(markup).toContain('aria-label="Campaign policy for document preparation"');
+    expect(markup).toContain('No campaign (global policy)');
+    expect(markup).toContain('Reviewed systems: Create drafts only on request, with review');
+    expect(markup).toContain('A linked campaign pins its saved configuration version for this request.');
+
+    const select = findSelect(tree);
+    expect(select?.props.value).toBe('campaign-a');
+    select?.props.onChange?.({ currentTarget: { value: 'campaign-b' } });
+    expect(onSelectCampaign).toHaveBeenCalledWith('campaign-b');
+    expect(onPrepare).not.toHaveBeenCalled();
+    expect(findButton(render({ campaigns, selectedCampaignId: 'campaign-a', onSelectCampaign, disabled: true }), 'Prepare Application')?.props.disabled).toBe(true);
+    expect(renderToStaticMarkup(render({ campaigns, selectedCampaignId: 'campaign-a', onSelectCampaign, disabled: true }))).toContain('disabled=""');
+    expect(findSelect(render())).toBeNull();
   });
 });
 

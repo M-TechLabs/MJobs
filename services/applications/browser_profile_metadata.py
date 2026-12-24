@@ -2,8 +2,11 @@
 
 The sidecar is not a session selector, authentication proof, browser lease, or
 submission authority. Callers supply the validated application root and pinned
-profile. Only an actual successful context launch records use. A legacy profile's
-created_at is its first metadata registration, not an invented directory age.
+profile. Only an actual successful context launch records use, and callers write
+it after the owned browser session ends cleanly: a live Chromium adds Windows
+ACEs that the reuse gate refuses. last_used is therefore the time of that write.
+A session that never ends cleanly records nothing. A legacy profile's created_at
+is its first metadata registration, not an invented directory age.
 
 Reads and writes are byte bounded, not a hard wall-clock filesystem guarantee.
 Existing browser/operation admission serializes normal writers; this is not a
@@ -250,6 +253,27 @@ def record_browser_profile_use(application_root, profile, *, provider, site):
     """Observe successful launch only; window closure never proves authentication."""
     return _record(application_root, profile, provider=provider, site=site,
                    authentication_required=False)
+
+
+class DeferredProfileUse:
+    """What one launch observed, written only after its owned session ends.
+
+    A live Chromium adds Windows ACEs that the reuse gate refuses, so a write
+    made while the browser is open cannot pass it. Nothing is written unless the
+    session ended cleanly.
+    """
+
+    def __init__(self, application_root, profile, *, provider, site):
+        self._target = (application_root, profile)
+        self._binding = {"provider": provider, "site": site}
+        self.auth_required = False
+
+    def write_after(self, session_ended):
+        if not session_ended:
+            return
+        record_browser_profile_use(*self._target, **self._binding)
+        if self.auth_required:
+            record_browser_profile_auth_required(*self._target, **self._binding)
 
 
 def record_browser_profile_auth_required(application_root, profile, *, provider, site):

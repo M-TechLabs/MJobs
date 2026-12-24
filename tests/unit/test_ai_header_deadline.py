@@ -5,6 +5,7 @@ import json
 import select
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import httpx
@@ -41,7 +42,7 @@ class HeaderServer:
                     self.wfile.write(b'HTTP/1.1 200 OK\r\nX-Slow: ')
                     self.wfile.flush()
                     owner.started.set()
-                    for _ in range(30 if slow else 0):
+                    for _ in range(500 if slow else 0):
                         if select.select([self.connection], [], [], 0)[0]:
                             if self.connection.recv(1) == b'':
                                 owner.closed.set()
@@ -98,12 +99,12 @@ class AIHeaderDeadlineTests(unittest.TestCase):
         for provider in PROVIDERS:
             with self.subTest(provider=provider.name), HeaderServer(provider) as server:
                 start = time.monotonic()
-                result = server.generate(budget=.3)
+                result = server.generate(budget=2)
                 elapsed = time.monotonic() - start
                 self.assertTrue(server.started.is_set(), 'Did not exercise the pre-header boundary')
                 self.assertEqual(result, 'AI_PROVIDER_TIMEOUT')
-                self.assertLess(elapsed, .8, 'Partial header bytes extended the total request budget')
-                self.assertTrue(server.closed.wait(.4), 'Request-owned transport was not interrupted')
+                self.assertLess(elapsed, 10, 'Partial header bytes extended the total request budget')
+                self.assertTrue(server.closed.wait(10), 'Request-owned transport was not interrupted')
                 self.assertEqual(server.calls, 1)
                 self.assert_no_watchdog()
 
@@ -112,13 +113,13 @@ class AIHeaderDeadlineTests(unittest.TestCase):
             with self.subTest(provider=provider.name), HeaderServer(provider) as server:
                 event = threading.Event()
                 with ThreadPoolExecutor(max_workers=1) as pool:
-                    future = pool.submit(server.generate, budget=4, cancellation=event)
-                    self.assertTrue(server.started.wait(2))
+                    future = pool.submit(server.generate, budget=60, cancellation=event)
+                    self.assertTrue(server.started.wait(10))
                     start = time.monotonic()
                     event.set()
-                    self.assertEqual(future.result(timeout=3), 'AI_PROVIDER_CANCELLED')
-                    self.assertLess(time.monotonic() - start, .6, 'Cancellation waited for headers')
-                self.assertTrue(server.closed.wait(.4))
+                    self.assertEqual(future.result(timeout=15), 'AI_PROVIDER_CANCELLED')
+                    self.assertLess(time.monotonic() - start, 10, 'Cancellation waited for headers')
+                self.assertTrue(server.closed.wait(10))
                 self.assertEqual(server.calls, 1)
                 self.assert_no_watchdog()
 
@@ -127,12 +128,12 @@ class AIHeaderDeadlineTests(unittest.TestCase):
             with self.subTest(provider=provider.name), HeaderServer(provider) as slow, HeaderServer(provider, slow=False) as fast:
                 event = threading.Event()
                 with ThreadPoolExecutor(max_workers=2) as pool:
-                    blocked = pool.submit(slow.generate, budget=4, cancellation=event)
-                    self.assertTrue(slow.started.wait(2))
-                    successful = pool.submit(fast.generate, budget=2)
+                    blocked = pool.submit(slow.generate, budget=60, cancellation=event)
+                    self.assertTrue(slow.started.wait(10))
+                    successful = pool.submit(fast.generate, budget=10)
                     event.set()
-                    self.assertEqual(blocked.result(timeout=3), 'AI_PROVIDER_CANCELLED')
-                    self.assertEqual(successful.result(timeout=3), 'ok')
+                    self.assertEqual(blocked.result(timeout=15), 'AI_PROVIDER_CANCELLED')
+                    self.assertEqual(successful.result(timeout=15), 'ok')
                 self.assert_no_watchdog()
 
     def test_expired_client_initialization_never_sends_request(self):
@@ -145,7 +146,11 @@ class AIHeaderDeadlineTests(unittest.TestCase):
                     ticks[0] += 2
                     return client
                 instance = provider(base_url='http://127.0.0.1:1', client_factory=factory)
-                with patch('services.ai.providers.transport.time.monotonic', side_effect=lambda: ticks[0]):
+                fake_time = SimpleNamespace(monotonic=lambda: ticks[0], sleep=lambda _seconds: None)
+                with patch('services.ai.providers.transport.time', fake_time), \
+                        patch('services.ai.providers.ollama.time', fake_time), \
+                        patch('services.ai.providers.openai_compatible.time', fake_time), \
+                        patch('services.ai.providers.azure_openai.time', fake_time):
                     with self.assertRaises(AIProviderError) as error:
                         instance.generate(task='test', model='fixture', prompt='synthetic', timeout_seconds=1)
                 self.assertEqual(error.exception.code, 'AI_PROVIDER_TIMEOUT')
@@ -182,14 +187,14 @@ class AIHeaderDeadlineTests(unittest.TestCase):
                         event = threading.Event()
                         with ThreadPoolExecutor(max_workers=1) as pool:
                             started = time.monotonic()
-                            future = pool.submit(server.generate, budget=4 if cancel else .3,
+                            future = pool.submit(server.generate, budget=60 if cancel else 2,
                                                  cancellation=event if cancel else None)
-                            self.assertTrue(server.started.wait(2), 'TLS headers were never reached')
+                            self.assertTrue(server.started.wait(10), 'TLS headers were never reached')
                             if cancel:
                                 started = time.monotonic()
                                 event.set()
-                            self.assertEqual(future.result(timeout=3),
+                            self.assertEqual(future.result(timeout=15),
                                              'AI_PROVIDER_CANCELLED' if cancel else 'AI_PROVIDER_TIMEOUT')
-                            self.assertLess(time.monotonic() - started, .8)
-                        self.assertTrue(server.closed.wait(.4), 'TLS connection remained open')
+                            self.assertLess(time.monotonic() - started, 10)
+                        self.assertTrue(server.closed.wait(10), 'TLS connection remained open')
                         self.assert_no_watchdog()

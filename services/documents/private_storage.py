@@ -317,6 +317,111 @@ def file_handle_acl_verdict(handle) -> str:
     return "private"
 
 
+def restrict_file_descriptor_to_current_user(descriptor: int) -> None:
+    """Restrict an open Windows file to the current token user with a protected DACL.
+
+    The already-open descriptor is reopened by Win32 ``ReOpenFile`` with
+    ``WRITE_DAC`` access, so the change is bound to the exact file object rather
+    than a re-resolved path. The new DACL is protected from inheritance and
+    grants full control only to the running account. Any failure raises the
+    fixed, value-free ``PRIVATE_FILE_ACL_FAILED`` error. Non-Windows callers are
+    a no-op: their existing POSIX mode checks remain authoritative.
+    """
+    if os.name != "nt":
+        return
+    if type(descriptor) is not int or descriptor < 0:
+        raise PrivateStorageError("PRIVATE_FILE_ACL_FAILED")
+    advapi = kernel = wintypes = None
+    reopened_value = None
+    sid_text = None
+    descriptor_ptr = None
+    try:
+        import msvcrt
+
+        advapi, kernel, wintypes = _win32()
+        original = msvcrt.get_osfhandle(descriptor)
+        invalid = ctypes.c_void_p(-1).value
+        if original is None or original == invalid:
+            raise PrivateStorageError("PRIVATE_FILE_ACL_FAILED")
+        reopen = kernel.ReOpenFile
+        reopen.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                           wintypes.DWORD]
+        reopen.restype = wintypes.HANDLE
+        reopened = reopen(wintypes.HANDLE(original),
+                          0x00040000 | 0x00020000,  # WRITE_DAC | READ_CONTROL
+                          0x00000007, 0)  # share read/write/delete
+        reopened_value = getattr(reopened, "value", reopened)
+        if reopened_value is None or reopened_value == invalid:
+            raise PrivateStorageError("PRIVATE_FILE_ACL_FAILED")
+
+        current_sid = _token_user_sid(advapi, kernel, wintypes)
+        sid_buffer = ctypes.create_string_buffer(current_sid)
+        sid_text = wintypes.LPWSTR()
+        convert_sid = advapi.ConvertSidToStringSidW
+        convert_sid.argtypes = [wintypes.LPVOID, ctypes.POINTER(wintypes.LPWSTR)]
+        convert_sid.restype = wintypes.BOOL
+        if not convert_sid(sid_buffer, ctypes.byref(sid_text)) or not sid_text:
+            raise PrivateStorageError("PRIVATE_FILE_ACL_FAILED")
+
+        sddl = f"D:P(A;;FA;;;{sid_text.value})"
+        convert_sddl = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
+        convert_sddl.argtypes = [wintypes.LPCWSTR, wintypes.DWORD,
+                                 ctypes.POINTER(wintypes.LPVOID),
+                                 ctypes.POINTER(wintypes.DWORD)]
+        convert_sddl.restype = wintypes.BOOL
+        descriptor_ptr = wintypes.LPVOID()
+        descriptor_size = wintypes.DWORD()
+        if not convert_sddl(sddl, 1, ctypes.byref(descriptor_ptr),
+                            ctypes.byref(descriptor_size)):
+            raise PrivateStorageError("PRIVATE_FILE_ACL_FAILED")
+        get_dacl = advapi.GetSecurityDescriptorDacl
+        get_dacl.argtypes = [wintypes.LPVOID, ctypes.POINTER(wintypes.BOOL),
+                             ctypes.POINTER(wintypes.LPVOID),
+                             ctypes.POINTER(wintypes.BOOL)]
+        get_dacl.restype = wintypes.BOOL
+        present = wintypes.BOOL()
+        dacl = wintypes.LPVOID()
+        defaulted = wintypes.BOOL()
+        if (not get_dacl(descriptor_ptr, ctypes.byref(present),
+                         ctypes.byref(dacl), ctypes.byref(defaulted))
+                or not present or not dacl):
+            raise PrivateStorageError("PRIVATE_FILE_ACL_FAILED")
+
+        set_security = advapi.SetSecurityInfo
+        set_security.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.DWORD,
+                                 wintypes.LPVOID, wintypes.LPVOID, wintypes.LPVOID,
+                                 wintypes.LPVOID]
+        set_security.restype = wintypes.DWORD
+        # SE_FILE_OBJECT; DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION.
+        if set_security(wintypes.HANDLE(reopened_value), 1,
+                        0x00000004 | 0x80000000,
+                        None, None, dacl, None) != 0:
+            raise PrivateStorageError("PRIVATE_FILE_ACL_FAILED")
+        if file_handle_acl_verdict(original) != "private":
+            raise PrivateStorageError("PRIVATE_FILE_ACL_FAILED")
+    except PrivateStorageError:
+        raise
+    except Exception:
+        raise PrivateStorageError("PRIVATE_FILE_ACL_FAILED") from None
+    finally:
+        if kernel is not None and wintypes is not None:
+            try:
+                local_free = kernel.LocalFree
+                local_free.argtypes = [wintypes.LPVOID]
+                local_free.restype = wintypes.LPVOID
+                if getattr(descriptor_ptr, "value", None):
+                    local_free(descriptor_ptr)
+                if sid_text:
+                    local_free(sid_text)
+                if reopened_value is not None:
+                    close_handle = kernel.CloseHandle
+                    close_handle.argtypes = [wintypes.HANDLE]
+                    close_handle.restype = wintypes.BOOL
+                    close_handle(wintypes.HANDLE(reopened_value))
+            except Exception:
+                pass
+
+
 def require_private_directory(path: str | Path) -> None:
     """Prove the directory itself and its effective grants are owner-private."""
     if os.name != "nt":

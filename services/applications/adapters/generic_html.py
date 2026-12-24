@@ -12,6 +12,7 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit, urlunsplit
 
 from services.applications.form_analysis import analyze_controls
+from services.applications.form_html_context import StaticFormContext
 
 
 _MAX_URL_LENGTH = 2048
@@ -20,6 +21,7 @@ _MAX_HTML_BYTES = 2 * 1024 * 1024
 _SAFE_IDENTIFIER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:\-\[\]]{0,99}\Z")
 _PHONE_LIKE = re.compile(r"\+?\d[\d .()\-]{6,}\d\Z")
 _RAW_ROUTE_IDENTITY = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*)([^?#]*)")
+_RAW_TEXT_ELEMENTS = frozenset({"option", "script", "style", "textarea"})
 _SAFE_FIELD_TYPES = {
     "text", "email", "tel", "url", "number", "date", "datetime-local",
     "time", "month", "week", "search", "password", "checkbox", "radio",
@@ -188,7 +190,11 @@ class _GenericControlParser(HTMLParser):
         self._label_parts = None
         self._implicit_label_control = None
         self._implicit_label_parts = None
-        self._ignored_text_depth = 0
+        # Raw-text content is a control value or ignored document text, never
+        # form markup. HTML ignores an XML-style self-closing slash on these
+        # non-void elements, so they stay raw until their real end tag.
+        self.raw_text_tag = None
+        self._context = StaticFormContext()
 
     @staticmethod
     def _attrs(attrs):
@@ -202,18 +208,24 @@ class _GenericControlParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         tag = tag.casefold()
+        if self.raw_text_tag is not None:
+            # Tags inside raw text are literal data; never parse them as
+            # controls, labels, or prompts.
+            return
         values = self._attrs(attrs)
         if values is None:
             self.malformed = True
             return
-        if tag in {"script", "style", "textarea", "option"}:
-            self._ignored_text_depth += 1
+        if tag in _RAW_TEXT_ELEMENTS:
+            self.raw_text_tag = tag
         if tag == "form":
             self.form_count += 1
             if self.form_open or self.form_count > 1:
                 self.malformed = True
             self.form_open = True
             self.form_closed = False
+            if self.form_count == 1:
+                self._context.start_form()
             return
         if tag == "label" and self.form_open:
             if self._label_parts is not None:
@@ -223,8 +235,11 @@ class _GenericControlParser(HTMLParser):
             self._label_parts = []
             self._implicit_label_control = None
             self._implicit_label_parts = []
+            self._context.start_tag(tag, values)
             return
         if not self.form_open or tag not in {"input", "select", "textarea"}:
+            if self.form_open:
+                self._context.start_tag(tag, values)
             return
         raw_type = values.get("type") if tag == "input" else tag
         input_type = raw_type.casefold() if isinstance(raw_type, str) else "text"
@@ -246,26 +261,36 @@ class _GenericControlParser(HTMLParser):
             self._implicit_label_control = len(self.controls)
         self.controls.append(control)
         self.required.append("required" in values)
+        self._context.start_tag(tag, values, control=control)
 
     def handle_startendtag(self, tag, attrs):
-        self.handle_starttag(tag, attrs)
-        if tag.casefold() in {"input", "area", "br", "img", "meta", "link", "hr"}:
+        # HTML ignores an XML-style self-closing slash on non-void elements.
+        # Synthesizing an end tag here would close textarea, label, form, and
+        # raw-text containers too early and expose following content as live
+        # markup or prompt text. Void elements have no end-tag state in this
+        # parser, so every startend tag is handled as a start tag only.
+        if self.raw_text_tag is not None:
             return
-        self.handle_endtag(tag)
+        self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
         tag = tag.casefold()
-        if tag in {"script", "style", "textarea", "option"}:
-            if self._ignored_text_depth <= 0:
-                self.malformed = True
-            else:
-                self._ignored_text_depth -= 1
+        if self.raw_text_tag is not None:
+            if tag == self.raw_text_tag:
+                self.raw_text_tag = None
+                if self.form_open:
+                    self._context.end_tag(tag)
+            return
+        if tag in _RAW_TEXT_ELEMENTS:
+            self.malformed = True
+            return
         if tag == "form":
             if not self.form_open:
                 self.malformed = True
                 return
             self.form_open = False
             self.form_closed = True
+            self._context.end_form()
             return
         if tag == "label" and self._label_parts is not None:
             text = " ".join("".join(self._label_parts).split())
@@ -279,11 +304,17 @@ class _GenericControlParser(HTMLParser):
             self._label_parts = None
             self._implicit_label_control = None
             self._implicit_label_parts = None
+            self._context.end_tag(tag)
+            return
+        if self.form_open:
+            self._context.end_tag(tag)
 
     def handle_data(self, data):
         # Text is used transiently only for sensitivity classification. It is
         # never placed in the adapter response or durable review receipt.
-        if (self._label_parts is not None and self._ignored_text_depth == 0
+        if self.form_open and self.raw_text_tag is None and isinstance(data, str):
+            self._context.data(data)
+        if (self.raw_text_tag is None and self._label_parts is not None
                 and isinstance(data, str)):
             self._label_parts.append(data)
 
@@ -314,12 +345,16 @@ def _extract_control_metadata(html):
         return [], [], "HTML_PARSE_FAILED"
     if (parser.malformed or parser.form_count != 1 or parser.form_open
             or not parser.form_closed or parser._label_parts is not None
-            or parser._ignored_text_depth != 0):
+            or parser.raw_text_tag is not None):
+        return [], [], "FORM_STRUCTURE_UNSUPPORTED"
+    ready, _reason = parser._context.finish()
+    if not ready:
         return [], [], "FORM_STRUCTURE_UNSUPPORTED"
     for control in parser.controls:
         control_id = control.get("id")
         if isinstance(control_id, str):
             control["labels"].extend(parser.labels_by_for.get(control_id, ()))
+        control.update(parser._context.metadata_for(control))
     if not parser.controls:
         return [], [], "NO_FORM_CONTROLS"
     return parser.controls, parser.required, None
