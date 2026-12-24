@@ -32,8 +32,8 @@ from services.applications.form_classification_receipts import (
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
-    normalize_mock_question,
     preflight_profile_answers,
+    same_mock_question,
 )
 from services.applications.application_adapter import (
     ConfiguredPrivateBrowserProfile,
@@ -446,7 +446,7 @@ def _questionnaire_with_mock_answer_bindings(questionnaire, bindings):
                             if isinstance(question.get("requirements"), dict) else {})
             label = question.get("label")
             if (isinstance(label, str)
-                    and normalize_mock_question(label) == normalize_mock_question(expected_label)):
+                    and same_mock_question(label, expected_label)):
                 fact = bindings.get(slot_id)
                 requirements["answer_ids"] = [fact.id] if fact is not None else [slot_id]
             else:

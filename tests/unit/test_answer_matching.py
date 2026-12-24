@@ -94,6 +94,33 @@ class AnswerMatchingTests(unittest.TestCase):
                         self.assertIsNone(self.matcher()(left, right))
                         self.assertIsNone(self.matcher()(right, left))
 
+    def test_empty_keys_never_match_anything(self):
+        match = self.matcher()
+        for question in ("", "?", " *", " -"):
+            self.assertEqual(answers.normalize_question(question), "")
+            with self.subTest(question=question):
+                self.assertIsNone(match(question, "Something"))
+                self.assertIsNone(match(question, question))
+
+    def test_edge_keys_with_leading_separators_match_browser_and_exact_values(self):
+        edges = {
+            " *": "",
+            "* ?": "*",
+            " -": "",
+            ":*": "",
+            ":-": "",
+            "*": "*",
+            "-": "-",
+        }
+        for question, expected in edges.items():
+            with self.subTest(question=question):
+                self.assertEqual(answers.normalize_question(question), expected)
+        match = self.matcher()
+        self.assertIsNone(match(" *", "*"))
+        self.assertIsNone(match(" -", "-"))
+        self.assertIsNone(match("* ?", "?"))
+        self.assertEqual(match("* ?", "*"), {"method": "EXACT_NORMALIZATION", "score": 1.0})
+
     def test_inserting_any_kept_character_changes_the_key(self):
         whitespace = set("\t\n\v\f\r \x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000")
         whitespace.update(map(chr, range(0x2000, 0x200B)))
@@ -172,6 +199,44 @@ class AnswerMatchingTests(unittest.TestCase):
                  f"1{chr(point)}2")] != key
         ]
         self.assertEqual(different[:20], [])
+
+    def test_edge_and_generated_question_keys_match_browser(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node unavailable for cross-language matcher parity")
+        root = Path(__file__).resolve().parents[2]
+        table = json.loads((root / "apps" / "web" / "src" / "answer-question-key-cases.json")
+                           .read_text(encoding="utf-8"))
+        cases = [text for group in table.values() for pair in group for text in pair]
+        cases += [
+            "", "*", "-", " *", "* ?", " -", ":*", ":-", ",*", ", -",
+            "* Country", "Country *", "Country (required)", "Country (required):",
+            "C*", "A*", "\t*", "*\t?", " Country * ",
+        ]
+        prefixes = ("", " ", " :", ",", ";", "(", " -")
+        cores = ("Country", "C", "*")
+        suffixes = ("", " ", " *", "*", " -", "-", "?", " ?", ":*", " (required)", "(required)")
+        cases += sorted({prefix + core + suffix for prefix in prefixes
+                         for core in cores for suffix in suffixes})
+        cases = list(dict.fromkeys(cases))
+        matcher_path = root / "apps" / "web" / "src" / "answer-matching.ts"
+        script = (
+            "import fs from 'node:fs';\n"
+            f"import {{normalizeAnswerQuestion}} from {json.dumps(matcher_path.as_uri())};\n"
+            "const cases=JSON.parse(fs.readFileSync(0,'utf8'));\n"
+            "process.stdout.write(JSON.stringify(cases.map(normalizeAnswerQuestion)));\n"
+        )
+        result = subprocess.run(
+            [node, "--no-warnings", "--experimental-strip-types",
+             "--input-type=module", "-e", script],
+            input=json.dumps(cases), cwd=root, capture_output=True, timeout=120, check=False,
+            text=True, encoding="utf-8",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [answers.normalize_question(text) for text in cases],
+            json.loads(result.stdout),
+        )
 
     def test_fuzzy_matching_allows_only_filler_word_differences(self):
         cases = (

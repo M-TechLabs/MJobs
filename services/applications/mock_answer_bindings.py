@@ -21,10 +21,16 @@ def normalize_mock_question(value: str) -> str:
     return normalize_question(value)
 
 
+def same_mock_question(left: str, right: str) -> bool:
+    """An empty question key never matches any slot or label."""
+    key = normalize_mock_question(left)
+    return bool(key) and key == normalize_mock_question(right)
+
+
 def _matches_slot(answer: dict, slot_id: str, label: str) -> bool:
     question = answer.get("question")
     if isinstance(question, str) and question.strip():
-        return normalize_mock_question(question) == normalize_mock_question(label)
+        return same_mock_question(question, label)
     return answer.get("id") == slot_id and question is None
 
 

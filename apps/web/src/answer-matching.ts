@@ -77,7 +77,7 @@ export const normalizeAnswerQuestion = (value:string) => {
 
 export const sameAnswerQuestion = (left:string,right:string) => {
   const key=normalizeAnswerQuestion(left);
-  return key?key===normalizeAnswerQuestion(right):left.trim()===right.trim();
+  return Boolean(key)&&key===normalizeAnswerQuestion(right);
 };
 
 // A saved answer replaces only bank rows that ask the same question.

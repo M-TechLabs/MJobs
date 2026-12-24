@@ -20,6 +20,12 @@ describe('Answer Bank question identity',()=>{
     expect(sameAnswerQuestion('Have you used C++?','Have you used C#?')).toBe(false);
     expect(sameAnswerQuestion('Have you used \u{2ebf0}?','Have you used \u{2ebf1}?')).toBe(false);
     expect(sameAnswerQuestion('???','!!!')).toBe(false);
+    expect(sameAnswerQuestion('?','?')).toBe(false);
+    expect(sameAnswerQuestion(' *',' *')).toBe(false);
+    expect(matchAnswerQuestion('?','?')).toBeNull();
+    expect(matchAnswerQuestion(' *','*')).toBeNull();
+    expect(normalizeAnswerQuestion(' *')).toBe('');
+    expect(normalizeAnswerQuestion('* ?')).toBe('*');
     expect(sameAnswerQuestion('Have you used C#?','have you used  c#')).toBe(true);
   });
 });

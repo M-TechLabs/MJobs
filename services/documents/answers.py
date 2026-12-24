@@ -228,9 +228,6 @@ def normalize_question(value):
     text = _QUESTION_QUOTES.sub(" ", folded.replace("\u266f", "#"))
     text = _QUESTION_REQUIRED_SUFFIX.sub("", text)
     text = _LETTER_HYPHEN.sub(" ", _QUESTION_SEPARATOR.sub(" ", text))
-    text = _QUESTION_GAP.sub(" ", text).strip(" ")
-    if text.startswith("* "):
-        text = text[2:].strip(" ")
     end = len(text)
     while end:
         last = text[end - 1]
@@ -240,7 +237,10 @@ def normalize_question(value):
                 or (last == "*" and end > 1 and text[end - 2] in _QUESTION_SPACE)):
             break
         end -= 1
-    return _QUESTION_GAP.sub(" ", text[:end]).strip(" ")
+    normalized = _QUESTION_GAP.sub(" ", text[:end]).strip(" ")
+    if normalized.startswith("* "):
+        normalized = normalized[2:]
+    return normalized
 
 
 _SEMANTIC_QUESTION_REWRITES = (
