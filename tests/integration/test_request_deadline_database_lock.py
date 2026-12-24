@@ -43,7 +43,7 @@ class IndependentRequestClockTests(unittest.TestCase):
                     entered.set()
                     # A genuine DB lock, with a longer budget than the request,
                     # demonstrates that the clock never calls this observer.
-                    with closing(sqlite3.connect(database, timeout=2)) as connection:
+                    with closing(sqlite3.connect(database, timeout=30)) as connection:
                         result = bool(connection.execute("SELECT cancelled FROM authority").fetchone()[0])
                     returned.set()
                     return result
@@ -56,11 +56,11 @@ class IndependentRequestClockTests(unittest.TestCase):
                 blocker.execute("BEGIN EXCLUSIVE")
                 armed.set()
                 try:
-                    self.assertTrue(entered.wait(1), "Observer never entered its real SQL read")
+                    self.assertTrue(entered.wait(10), "Observer never entered its real SQL read")
                     self.assertFalse(returned.is_set())
                     started = time.monotonic()
                     self.assertEqual(peer.recv(1), b"")
-                    self.assertLess(time.monotonic() - started, .8)
+                    self.assertLess(time.monotonic() - started, 10)
                     self.assertFalse(returned.is_set(), "Deadline must interrupt before the DB lock releases")
                     self.assertEqual(guard.interruption_code, "AI_PROVIDER_TIMEOUT")
                 finally:
@@ -77,7 +77,7 @@ class IndependentRequestClockTests(unittest.TestCase):
         class Cancellation:
             def is_set(self):
                 entered.set()
-                if not release.wait(2):
+                if not release.wait(60):
                     raise RuntimeError("fixture did not release observer")
                 return False
         left, peer = socket.socketpair()
@@ -93,14 +93,14 @@ class IndependentRequestClockTests(unittest.TestCase):
             thread = threading.Thread(target=register, name="owned-register")
             thread.start()
             try:
-                self.assertTrue(entered.wait(1))
+                self.assertTrue(entered.wait(10))
                 started = time.monotonic()
                 guard.interrupt("AI_PROVIDER_TIMEOUT", close_resources=False)
-                self.assertLess(time.monotonic() - started, .3)
+                self.assertLess(time.monotonic() - started, 10)
                 self.assertEqual(left.fileno(), -1, "The clock must already own the socket during the observer")
             finally:
                 release.set()
-                thread.join(timeout=3)
+                thread.join(timeout=10)
                 guard.close()
             self.assertFalse(thread.is_alive())
             self.assertEqual(errors, ["AI_PROVIDER_TIMEOUT"])

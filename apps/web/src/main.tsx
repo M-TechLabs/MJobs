@@ -77,6 +77,7 @@ import {
 } from './application-answer-matching-client';
 import { ApplicationReviewQueue, selectApplicationReviewItems, type ReviewQueueApplication } from './application-review-queue';
 import { DailyReviewInboxConnected } from './daily-review-inbox-connected';
+import { replaceBankAnswer, sameAnswerQuestion } from './answer-matching';
 import { ApplicationAdapterKnowledgePanel } from './application-adapter-knowledge';
 import { ApplicationPreviewConfidence } from './application-preview-confidence';
 import { ApplicationFollowUpReadback, type ApplicationFollowUpReadbackIdentity } from './application-follow-up-readback';
@@ -2211,10 +2212,9 @@ function App() {
     if(profileRef.current!==selectedProfile||selectionSequence!==appSequence.current||selectedAppRef.current?.id!==selectedApplication)return;
     if(!hasBoundReviewScope(review,selectedProfile,selectedApplication,item.question_id)||review.question.text!==item.question)
       throw new Error('The required question changed while its review was loading. Reload the application before continuing.');
-    const normalized=item.question.toLocaleLowerCase().match(/[a-z0-9]+/g)?.join(' ')||'';
-    const existing=answerDrafts.findIndex(row=>(row.question.toLocaleLowerCase().match(/[a-z0-9]+/g)?.join(' ')||'')===normalized);
+    const existing=answerDrafts.findIndex(row=>sameAnswerQuestion(row.question,item.question));
     if(existing>=0){setAnswerDrafts(rows=>rows.map((row,index)=>index===existing?{...row,resumeReview:review,savedReadback:undefined}:row));document.getElementById(`application-answer-question-${existing}`)?.focus();return;}
-    setAnswerDrafts(rows=>rows.some(row=>(row.question.toLocaleLowerCase().match(/[a-z0-9]+/g)?.join(' ')||'')===normalized)?rows:[...rows,{question:item.question,text:'',reviewed:false,resumeReview:review}]);
+    setAnswerDrafts(rows=>rows.some(row=>sameAnswerQuestion(row.question,item.question))?rows:[...rows,{question:item.question,text:'',reviewed:false,resumeReview:review}]);
     setNotice('Required question added to this application’s answer review.');
   }
   async function saveReviewedAnswerToBank(index:number) {
@@ -2226,12 +2226,11 @@ function App() {
     const selectedProfile=profileId;const selectedApplication=selectedApp.id;const selectionSequence=appSequence.current;
     const current=await api<Profile>('/profiles/'+encodeURIComponent(selectedProfile));
     if(profileRef.current!==selectedProfile||selectionSequence!==appSequence.current||selectedApp?.id!==selectedApplication)return;
-    const normalize=(value:string)=>value.toLocaleLowerCase().match(/[a-z0-9]+/g)?.join(' ')||'';
     const summary=apps.find(row=>row.id===selectedApplication);
     const answer:Answer={id:crypto.randomUUID(),question:draft.question.trim(),text:draft.text.trim(),source:`Reviewed for ${summary?.company||selectedApp.company||'application'} — ${summary?.title||selectedApp.title||selectedApplication}`,confidence:draft.bankConfidence!,verified:true,user_approved:true};
     // Replace an exact normalized bank question with a new version identity. The profile store
     // deliberately revokes approval when an existing answer is substantively edited.
-    const answers=[...current.answers.filter(row=>!row.question||normalize(row.question)!==normalize(draft.question)),answer];
+    const answers=replaceBankAnswer(current.answers,answer);
     const payload={id:current.id,name:current.name,email:current.email,...(current.version?{expected_version:current.version}:{}),contact:current.contact||{},preferences:current.preferences||{},facts:(current.facts||[]).map(({id,fact_id,kind,text,source,confidence,verified,user_approved})=>({id:fact_id||id,kind,text,source,confidence,verified,user_approved})),answers:answers.map(({id,question,text,source,confidence,verified,user_approved})=>({id,question,text,source,confidence,verified,user_approved}))};
     try{await api('/profiles',{method:'PUT',body:JSON.stringify(payload)});}catch(error){if(error instanceof Error&&/409|conflict|profile changed/i.test(error.message))throw new Error('Profile changed while this answer was being saved. Your answer was not added; confirm the current profile, then review and save again.');throw error;}
     const saved=await api<Profile>('/profiles/'+encodeURIComponent(selectedProfile));
