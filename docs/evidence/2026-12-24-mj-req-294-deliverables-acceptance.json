@@ -1,0 +1,501 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-294",
+  "issue": 295,
+  "recorded_at_utc": "2026-12-24T14:06:38Z",
+  "result": "PARTIAL",
+  "scope": "Deliverable-level acceptance reconciliation for the 70 MJ-REQ-294 deliverables against current origin/main. Eleven additional deliverables are accepted from verified targeted tests on the exact revision and existing canonical requirement PASS evidence; the 50 remaining deliverables record concrete gaps and owning issues in planning/acceptance/MJ-REQ-294-deliverables.json. Canonical CAPABILITY_MATRIX requirements were not changed.",
+  "tested_source": {
+    "base_revision": "584fc25e4e8bc8f5852c0ac83a766e1b5deb6ada",
+    "base_branch": "origin/main",
+    "branch": "MulattoTech/accept-295",
+    "working_tree_clean_for_product_tests": true,
+    "python": "Python 3.12 (Windows host)",
+    "note": "Targeted product tests were executed on the exact origin/main revision before manifest/tooling/doc edits. Post-edit validator and map tests run on the PR head; no product source files were modified."
+  },
+  "accepted_deliverables": [
+    {
+      "number": 5,
+      "title": "PostgreSQL schema",
+      "requirements": [
+        "MJ-REQ-015",
+        "MJ-REQ-162",
+        "MJ-REQ-163",
+        "MJ-REQ-164"
+      ],
+      "canonical_requirement_evidence": {
+        "MJ-REQ-015": [
+          "docs/evidence/2026-09-29-mock-spine.md",
+          "docs/evidence/2026-10-05-core-workflow-trial-combined.json",
+          "docs/evidence/2026-10-17-merged-saved-filter-employer-identity.json",
+          "docs/evidence/2026-11-02-pro-boundaries/criteria.json",
+          "docs/evidence/2026-11-02-pro-boundaries/pr890-protected-merge.json",
+          "docs/evidence/2026-11-02-pro-boundaries/deployment.json",
+          "docs/evidence/2026-11-02-pro-boundaries/full-readiness.json"
+        ],
+        "MJ-REQ-162": [
+          "docs/evidence/2026-09-29-mock-spine.md",
+          "docs/evidence/2026-11-02-pro-resume/delivery.json",
+          "docs/evidence/2026-11-02-pro-resume/configuration-and-schema.json",
+          "docs/evidence/2026-11-02-pro-resume/production-schema-d86.json",
+          "docs/evidence/2026-11-02-pro-resume/pr886-protected-merge.json",
+          "docs/evidence/2026-11-02-pro-resume/pr887-protected-merge.json"
+        ],
+        "MJ-REQ-163": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ],
+        "MJ-REQ-164": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ]
+      },
+      "tests": [
+        "tests/unit/test_sqlite_shared_admission_legacy_schema.py",
+        "tests/integration/test_core_domain_model_contract_sustain_16.py"
+      ],
+      "command": "python -m pytest -q tests/unit/test_sqlite_shared_admission_legacy_schema.py tests/integration/test_core_domain_model_contract_sustain_16.py",
+      "exit_code": 0,
+      "result": "PASS",
+      "passed": 7,
+      "skipped": 0,
+      "subtests_passed": 3,
+      "summary": "7 passed, 3 subtests passed in 2.14s"
+    },
+    {
+      "number": 6,
+      "title": "Migrations",
+      "requirements": [
+        "MJ-REQ-166"
+      ],
+      "canonical_requirement_evidence": {
+        "MJ-REQ-166": [
+          "docs/evidence/2026-10-08-alembic-merge-heads.json",
+          "docs/evidence/2026-10-17-guarded-data-migration-acceptance.json"
+        ]
+      },
+      "tests": [
+        "tests/integration/test_migration_graph.py",
+        "tests/integration/test_migration_recovery.py"
+      ],
+      "command": "python -m pytest -q tests/integration/test_migration_graph.py tests/integration/test_migration_recovery.py",
+      "exit_code": 0,
+      "result": "PASS",
+      "passed": 3,
+      "skipped": 2,
+      "subtests_passed": 0,
+      "summary": "3 passed, 2 skipped in 1.97s"
+    },
+    {
+      "number": 9,
+      "title": "Search profiles",
+      "requirements": [
+        "MJ-REQ-022",
+        "MJ-REQ-191"
+      ],
+      "canonical_requirement_evidence": {
+        "MJ-REQ-022": [
+          "docs/evidence/2026-10-01-source-policy-scheduler.json",
+          "docs/evidence/2026-10-07-search-profile-selection.json"
+        ],
+        "MJ-REQ-191": [
+          "docs/evidence/2026-10-08-saved-job-filters.json",
+          "docs/evidence/2026-10-08-saved-search-scheduler.json",
+          "docs/evidence/2026-12-13-mj-req-191-saved-searches-acceptance.json"
+        ]
+      },
+      "tests": [
+        "tests/integration/test_prefilter_search_profile_contract.py"
+      ],
+      "command": "python -m pytest -q tests/integration/test_prefilter_search_profile_contract.py",
+      "exit_code": 0,
+      "result": "PASS",
+      "passed": 3,
+      "skipped": 0,
+      "subtests_passed": 0,
+      "summary": "3 passed in 1.62s"
+    },
+    {
+      "number": 13,
+      "title": "Company alias system",
+      "requirements": [
+        "MJ-REQ-058"
+      ],
+      "canonical_requirement_evidence": {
+        "MJ-REQ-058": [
+          "docs/evidence/2026-10-01-company-alias-domain-career-discovery.json"
+        ]
+      },
+      "tests": [
+        "tests/unit/test_company_resolution.py",
+        "tests/integration/test_company_discovery.py"
+      ],
+      "command": "python -m pytest -q tests/unit/test_company_resolution.py tests/integration/test_company_discovery.py",
+      "exit_code": 0,
+      "result": "PASS",
+      "passed": 61,
+      "skipped": 0,
+      "subtests_passed": 62,
+      "summary": "61 passed, 62 subtests passed in 8.01s"
+    },
+    {
+      "number": 20,
+      "title": "Job normalization",
+      "requirements": [
+        "MJ-REQ-040"
+      ],
+      "canonical_requirement_evidence": {
+        "MJ-REQ-040": [
+          "docs/evidence/2026-10-01-canonical-job-provenance.json"
+        ]
+      },
+      "tests": [
+        "tests/unit/test_job_normalization.py",
+        "tests/unit/test_normalization_contract.py"
+      ],
+      "command": "python -m pytest -q tests/unit/test_job_normalization.py tests/unit/test_normalization_contract.py",
+      "exit_code": 0,
+      "result": "PASS",
+      "passed": 15,
+      "skipped": 0,
+      "subtests_passed": 8,
+      "summary": "15 passed, 8 subtests passed in 0.41s"
+    },
+    {
+      "number": 21,
+      "title": "Canonical job model",
+      "requirements": [
+        "MJ-REQ-042"
+      ],
+      "canonical_requirement_evidence": {
+        "MJ-REQ-042": [
+          "docs/evidence/2026-10-01-canonical-job-provenance.json"
+        ]
+      },
+      "tests": [
+        "tests/integration/test_bootstrap_posting_identity.py"
+      ],
+      "command": "python -m pytest -q tests/integration/test_bootstrap_posting_identity.py",
+      "exit_code": 0,
+      "result": "PASS",
+      "passed": 16,
+      "skipped": 0,
+      "subtests_passed": 0,
+      "summary": "16 passed in 12.23s"
+    },
+    {
+      "number": 29,
+      "title": "Career-profile system",
+      "requirements": [
+        "MJ-REQ-088",
+        "MJ-REQ-089"
+      ],
+      "canonical_requirement_evidence": {
+        "MJ-REQ-088": [
+          "docs/evidence/2026-09-30-user-testing.md",
+          "docs/evidence/2026-10-03-resume-driven-profile.json",
+          "docs/evidence/2026-10-04-lifecycle-profile-acceptance.json",
+          "docs/evidence/2026-10-04-profile-exact-head-ci.json"
+        ],
+        "MJ-REQ-089": [
+          "docs/evidence/2026-10-03-resume-driven-profile.json",
+          "docs/evidence/2026-10-04-lifecycle-profile-acceptance.json",
+          "docs/evidence/2026-10-04-profile-exact-head-ci.json"
+        ]
+      },
+      "tests": [
+        "tests/integration/test_profile_access.py",
+        "tests/unit/test_profile_restore.py"
+      ],
+      "command": "python -m pytest -q tests/integration/test_profile_access.py tests/unit/test_profile_restore.py",
+      "exit_code": 0,
+      "result": "PASS",
+      "passed": 21,
+      "skipped": 0,
+      "subtests_passed": 33,
+      "summary": "21 passed, 33 subtests passed in 2.91s"
+    },
+    {
+      "number": 57,
+      "title": "Backup tooling",
+      "requirements": [
+        "MJ-REQ-167"
+      ],
+      "canonical_requirement_evidence": {
+        "MJ-REQ-167": [
+          "docs/evidence/2026-09-30-pr004-backup-restore-local.json",
+          "docs/evidence/2026-09-30-pr004-upload-restore-local.json",
+          "docs/evidence/2026-10-11-six-team-integration.json",
+          "docs/evidence/2026-10-11-six-team-followups.json",
+          "docs/evidence/2026-11-01-mock-environments-backup-diagnostics.json",
+          "docs/evidence/2026-11-01-pro-reliability/criteria.json",
+          "docs/evidence/2026-11-01-pro-reliability/pr-879-protected-merge.json",
+          "docs/evidence/2026-11-01-pro-reliability-delivery.json",
+          "docs/evidence/2026-11-02-pro-ops-delivery.json",
+          "docs/evidence/2026-11-02-pro-resume/delivery.json",
+          "docs/evidence/2026-11-02-pro-resume/backup-criteria.json",
+          "docs/evidence/2026-11-02-pro-resume/pr888-artifacts.json",
+          "docs/evidence/2026-11-02-pro-resume/pr888-protected-merge.json",
+          "docs/evidence/2026-11-02-pro-resume/guarded-delivery-d86.json"
+        ]
+      },
+      "tests": [
+        "tests/unit/test_local_backup.py",
+        "tests/unit/test_backup_restore_snapshot.py"
+      ],
+      "command": "python -m pytest -q tests/unit/test_local_backup.py tests/unit/test_backup_restore_snapshot.py",
+      "exit_code": 0,
+      "result": "PASS",
+      "passed": 27,
+      "skipped": 1,
+      "subtests_passed": 9,
+      "summary": "27 passed, 1 skipped, 9 subtests passed in 2.26s"
+    },
+    {
+      "number": 59,
+      "title": "Docker Compose",
+      "requirements": [
+        "MJ-REQ-014",
+        "MJ-REQ-249"
+      ],
+      "canonical_requirement_evidence": {
+        "MJ-REQ-014": [
+          "docs/evidence/2026-09-30-pr004-local-restart.json",
+          "docs/evidence/2026-09-30-pr004-local-personal-mode.json",
+          "docs/evidence/2026-09-30-ci-430.json",
+          "docs/evidence/2026-09-30-pr004-backup-restore-local.json",
+          "docs/evidence/2026-09-30-pr004-upload-restore-local.json",
+          "docs/evidence/2026-10-11-six-team-integration.json",
+          "docs/evidence/2026-10-14-linux-python-startup.json",
+          "docs/evidence/2026-10-14-round3-startup-theme.json",
+          "docs/evidence/2026-10-15-verified-delivery-closeout.json"
+        ],
+        "MJ-REQ-249": [
+          "docs/evidence/2026-10-14-container-health.json"
+        ]
+      },
+      "tests": [
+        "tests/unit/test_compose_modes.py"
+      ],
+      "command": "python -m pytest -q tests/unit/test_compose_modes.py",
+      "exit_code": 0,
+      "result": "PASS",
+      "passed": 13,
+      "skipped": 0,
+      "subtests_passed": 38,
+      "summary": "13 passed, 38 subtests passed in 3.62s"
+    },
+    {
+      "number": 68,
+      "title": "Documentation",
+      "requirements": [
+        "MJ-REQ-282",
+        "MJ-REQ-283",
+        "MJ-REQ-284",
+        "MJ-REQ-285",
+        "MJ-REQ-286",
+        "MJ-REQ-287"
+      ],
+      "canonical_requirement_evidence": {
+        "MJ-REQ-282": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ],
+        "MJ-REQ-283": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ],
+        "MJ-REQ-284": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ],
+        "MJ-REQ-285": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ],
+        "MJ-REQ-286": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ],
+        "MJ-REQ-287": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ]
+      },
+      "tests": [
+        "tests/unit/test_public_ci_tools.py",
+        "tests/unit/test_public_site.py"
+      ],
+      "command": "python -m pytest -q tests/unit/test_public_ci_tools.py tests/unit/test_public_site.py",
+      "exit_code": 0,
+      "result": "PASS",
+      "passed": 48,
+      "skipped": 0,
+      "subtests_passed": 76,
+      "summary": "48 passed, 76 subtests passed in 0.84s"
+    },
+    {
+      "number": 69,
+      "title": "Verification utility",
+      "requirements": [
+        "MJ-REQ-288",
+        "MJ-REQ-289"
+      ],
+      "canonical_requirement_evidence": {
+        "MJ-REQ-288": [
+          "docs/evidence/2026-10-11-six-team-integration.json",
+          "docs/evidence/2026-10-15-verified-delivery-closeout.json",
+          "docs/evidence/2026-11-02-pro-resume/delivery.json",
+          "docs/evidence/2026-11-02-pro-resume/delivered-full-d86.json",
+          "docs/evidence/2026-11-02-pro-resume/delivered-command-manifest-d86.json",
+          "docs/evidence/2026-11-02-pro-resume/pr888-protected-merge.json"
+        ],
+        "MJ-REQ-289": [
+          "docs/evidence/2026-10-11-six-team-integration.json"
+        ]
+      },
+      "tests": [
+        "tests/unit/test_verification_utility_sustain_289.py",
+        "tests/integration/test_connected_verification_command.py"
+      ],
+      "command": "python -m pytest -q tests/unit/test_verification_utility_sustain_289.py tests/integration/test_connected_verification_command.py",
+      "exit_code": 0,
+      "result": "PASS",
+      "passed": 39,
+      "skipped": 1,
+      "subtests_passed": 0,
+      "summary": "39 passed, 1 skipped in 68.33s (0:01:08)"
+    }
+  ],
+  "accepted_count": 20,
+  "inherited_accepted_deliverables": [
+    24,
+    31,
+    45,
+    49,
+    53,
+    55,
+    60,
+    64,
+    65
+  ],
+  "inherited_note": "Deliverables 24, 31, 45, 49, 53, 55, 60, 64 and 65 were already PASS in the merged PR #2054 map under the same validator rules and are unchanged.",
+  "hosted_evidence": [
+    {
+      "workflow": "Connected acceptance — synthetic",
+      "run_id": 51597129607,
+      "event": "merge_group",
+      "head_sha": "584fc25e4e8bc8f5852c0ac83a766e1b5deb6ada",
+      "conclusion": "success",
+      "verified_via": "gh run view 51597129607 --repo MulattoTech/MJobs --json ...",
+      "jobs": [
+        {
+          "name": "Scope / heavy jobs needed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Disposable Compose / mock end-to-end (run)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Disposable Compose / mock end-to-end",
+          "conclusion": "success"
+        }
+      ],
+      "supports": [
+        "Deliverable 59 Docker Compose: disposable whole-product Compose fixture stack built and started on the exact current-main revision.",
+        "Deliverable 57 Backup tooling: fresh-project backup restore and independent receipt replay succeeded inside the same exact-head workflow run.",
+        "Deliverable 6 Migrations: the Compose fixture stack build/start includes database migration provisioning and recovery steps."
+      ],
+      "observed_steps": [
+        "Build and start disposable fixture stack through the Linux launcher",
+        "Controlled mock source + ATS end-to-end",
+        "Browser-integrated UI acceptance",
+        "Verify the full application journey, settings and recovery in Chromium",
+        "Restart and persistence recovery",
+        "Fresh-project backup restore and independent receipt replay"
+      ]
+    }
+  ],
+  "validator_checks": [
+    {
+      "command": "python -m tools.ci.check_repository",
+      "result": "PASS",
+      "detail": "Public repository policy: PASS (0 errors)"
+    },
+    {
+      "command": "python -m tools.verification.deliverables",
+      "result": "PASS",
+      "detail": "PASS=20, PARTIAL=50, NOT_RUN=0 (tests not executed by validator)"
+    }
+  ],
+  "skipped_or_not_run": [
+    "Full unit, integration, browser and Compose suites were not run locally (targeted headless tests only).",
+    "tests/integration/test_migration_recovery.py: 2 PostgreSQL recovery tests skipped because no disposable PostgreSQL URL was configured.",
+    "tests/unit/test_backup_restore_snapshot.py: 1 POSIX FIFO fixture test skipped on Windows.",
+    "tests/integration/test_connected_verification_command.py: 1 non-Windows contract test skipped on Windows.",
+    "Local Docker Compose fixture execution: NOT_RUN locally; exact-head hosted connected acceptance run 51597129607 verified via GitHub API.",
+    "Docker gitleaks local scan: NOT_RUN locally (no local binary and no host Docker startup); CI secret-scan job remains the scan path.",
+    "Live provider, real ATS, production deployment and real external application submission remain NOT_RUN/OFF."
+  ],
+  "limitations": [
+    "Deliverable dispositions are derived from the canonical CAPABILITY_MATRIX results plus mapped test existence and the recorded open_gaps; the validator locates tests and evidence but does not execute them.",
+    "The validator execution mapping is bound to origin/main 584fc25e4; the PR changes only acceptance map/tooling/tests/docs, not product source.",
+    "Deliverables 1 and 70 have no executable test mapped and remain PARTIAL.",
+    "Deliverable 2 remains PARTIAL because MJ-REQ-298 is NOT_RUN in the canonical matrix despite tracked local-acceptance evidence; canonical status reconciliation belongs to the coordinator.",
+    "Deliverable 61 remains PARTIAL because MJ-REQ-218 canonical evidence is prose-only with no tracked evidence file."
+  ],
+  "unproven_deliverables": [
+    1,
+    2,
+    3,
+    4,
+    7,
+    8,
+    10,
+    11,
+    12,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    22,
+    23,
+    25,
+    26,
+    27,
+    28,
+    30,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    46,
+    47,
+    48,
+    50,
+    51,
+    52,
+    54,
+    56,
+    58,
+    61,
+    62,
+    63,
+    66,
+    67,
+    70
+  ],
+  "manifest": "planning/acceptance/MJ-REQ-294-deliverables.json"
+}
