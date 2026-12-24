@@ -1,4 +1,4 @@
-"""Gated PostgreSQL oracle for MJ-REQ-137 expiry-recovery terminal preservation.
+"""Gated PostgreSQL oracle for MJ-REQ-137 durable state transitions.
 
 Never runs against a shared database. The supplied MJOBS_TEST_POSTGRES_URL
 must pass the repository disposable-URL validator (PostgreSQL on localhost,
@@ -54,12 +54,12 @@ class ApplicationExpiryRecoveryPostgresFixtureSafetyTests(unittest.TestCase):
                     self.assertEqual(url.database, database)
                     self.assertFalse(url.query)
 
-    def test_unset_url_skips_the_three_fixture_cases(self):
+    def test_unset_url_skips_the_fixture_cases(self):
         fixture_tests = [
             name for name in dir(ApplicationExpiryRecoveryPostgresTests)
             if name.startswith("test_")
         ]
-        self.assertEqual(len(fixture_tests), 3)
+        self.assertEqual(len(fixture_tests), 6)
         self.assertEqual(
             bool(getattr(
                 ApplicationExpiryRecoveryPostgresTests, "__unittest_skip__", False,
@@ -70,7 +70,7 @@ class ApplicationExpiryRecoveryPostgresFixtureSafetyTests(unittest.TestCase):
 
 @unittest.skipUnless(POSTGRES_URL, "Requires isolated disposable PostgreSQL")
 class ApplicationExpiryRecoveryPostgresTests(unittest.TestCase):
-    """Private-schema deferred-writer and terminal-preservation acceptance."""
+    """Private-schema atomic-transition, replay and recovery acceptance."""
 
     def setUp(self):
         # Validate the supplied URL before any engine connection or schema action.
@@ -129,6 +129,12 @@ class ApplicationExpiryRecoveryPostgresTests(unittest.TestCase):
 
     def application(self):
         return self.store.application(self.application_id)
+
+    def audit_count(self):
+        with self.store.engine.connect() as connection:
+            return len(connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == self.application_id,
+            )).all())
 
     def expire_apply_operation(self, identifier):
         with self.store.engine.begin() as connection:
@@ -203,6 +209,142 @@ class ApplicationExpiryRecoveryPostgresTests(unittest.TestCase):
         writer.join(5)
         self.assertFalse(writer.is_alive())
         self.assertEqual(self.application()["state"], "FAILED")
+
+    def test_concurrent_transition_serializes_and_rejects_stale_writer(self):
+        """Two independent engines racing on one row commit at most one edge."""
+        self.set_state("PREPARED")
+        start = threading.Barrier(2)
+        outcomes = []
+        outcomes_lock = threading.Lock()
+
+        def writer(target, step):
+            store = Store(self.database_url)
+            try:
+                start.wait(5)
+                store.transition(
+                    self.application_id, ["PREPARED"], target, step=step,
+                )
+                result = ("committed", target, "")
+            except ValueError as error:
+                result = ("rejected", target, str(error))
+            except Exception as error:  # surfaced through the outcome assertion
+                result = ("error", target, repr(error))
+            finally:
+                store.engine.dispose()
+            with outcomes_lock:
+                outcomes.append(result)
+
+        threads = [
+            threading.Thread(target=writer, args=("FILLING", "NAVIGATE")),
+            threading.Thread(target=writer, args=("CANCELLED", "CANCEL")),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(len(outcomes), 2)
+        committed = [item for item in outcomes if item[0] == "committed"]
+        rejected = [item for item in outcomes if item[0] == "rejected"]
+        self.assertEqual(len(committed), 1, outcomes)
+        self.assertEqual(len(rejected), 1, outcomes)
+        self.assertIn("Unsafe application transition", rejected[0][2])
+        winner = committed[0][1]
+        row = self.application()
+        self.assertEqual(row["state"], winner)
+        self.assertEqual(
+            row["trace"], ["NAVIGATE" if winner == "FILLING" else "CANCEL"],
+        )
+        self.assertEqual(self.audit_count(), 1)
+
+    def test_stale_expected_state_is_rejected_without_durable_change(self):
+        """A stale expected-state writer cannot clobber a committed transition."""
+        self.set_state("PREPARED")
+        self.store.transition(
+            self.application_id, ["PREPARED"], "FILLING", step="NAVIGATE",
+        )
+        before = self.application()
+        audits = self.audit_count()
+        with self.assertRaisesRegex(
+                ValueError, "Unsafe application transition"):
+            self.store.transition(
+                self.application_id, ["PREPARED"], "CANCELLED", step="CANCEL",
+            )
+        self.assertEqual(self.application(), before)
+        self.assertEqual(self.audit_count(), audits)
+
+    def test_restart_readback_and_replay_idempotence(self):
+        """Receipt, trace and audit survive reopen; exact replays stay no-ops."""
+        self.set_state("PREPARED")
+        receipt = {
+            "receipt": "PG-SYNTHETIC-RECEIPT-137",
+            "reference_number": "PG-SYNTHETIC-RECEIPT-137",
+            "timestamp": "2026-12-24T00:00:00Z",
+        }
+        self.store.transition(
+            self.application_id, ["PREPARED"], "FILLING", step="NAVIGATE",
+        )
+        filling = self.application()
+        audits = self.audit_count()
+        # Exact same-state replay on a graph self-edge appends nothing.
+        self.store.transition(
+            self.application_id, ["FILLING"], "FILLING", step="NAVIGATE",
+        )
+        self.assertEqual(self.application(), filling)
+        self.assertEqual(self.audit_count(), audits)
+        self.store.transition(
+            self.application_id, ["FILLING"], "READY_TO_SUBMIT",
+            step="VALIDATE",
+        )
+        self.store.transition(
+            self.application_id, ["READY_TO_SUBMIT"], "SUBMITTING",
+            step="SUBMIT",
+        )
+        self.store.transition(
+            self.application_id, ["SUBMITTING"], "CONFIRMED",
+            step="VERIFY_CONFIRMATION", confirmation=receipt,
+        )
+        confirmed = self.application()
+        confirmed_audits = self.audit_count()
+        self.assertEqual(confirmed["state"], "CONFIRMED")
+        self.assertEqual(confirmed["confirmation"], receipt)
+        self.assertEqual(
+            confirmed["trace"],
+            ["NAVIGATE", "VALIDATE", "SUBMIT", "VERIFY_CONFIRMATION"],
+        )
+        # Exact confirmed replay is a no-op; conflicting replay fails closed.
+        self.store.transition(
+            self.application_id, ["CONFIRMED"], "CONFIRMED",
+            step="VERIFY_CONFIRMATION", confirmation=dict(receipt),
+        )
+        self.assertEqual(self.application(), confirmed)
+        self.assertEqual(self.audit_count(), confirmed_audits)
+        with self.assertRaisesRegex(
+                ValueError, "Unsafe application transition"):
+            self.store.transition(
+                self.application_id, ["CONFIRMED"], "CONFIRMED",
+                confirmation={"receipt": "PG-OTHER-RECEIPT"},
+            )
+        self.assertEqual(self.application(), confirmed)
+        self.assertEqual(self.audit_count(), confirmed_audits)
+        # A fresh engine reads back the committed state, receipt and audit.
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        self.assertEqual(self.application(), confirmed)
+        self.assertEqual(self.audit_count(), confirmed_audits)
+        self.store.transition(
+            self.application_id, ["CONFIRMED"], "CONFIRMED",
+            confirmation=dict(receipt),
+        )
+        self.assertEqual(self.application(), confirmed)
+        self.assertEqual(self.audit_count(), confirmed_audits)
+        with self.assertRaisesRegex(
+                ValueError, "Unsafe application transition"):
+            self.store.transition(
+                self.application_id, ["CONFIRMED"], "PREPARED", step="REOPEN",
+            )
+        self.assertEqual(self.application(), confirmed)
+        self.assertEqual(self.audit_count(), confirmed_audits)
 
 
 if __name__ == "__main__":
