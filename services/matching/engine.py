@@ -20,7 +20,7 @@ and advisory disclosures.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from math import isfinite
+from math import floor, isfinite
 from typing import Any, Literal, TypedDict
 
 from services.matching.components import (
@@ -73,6 +73,9 @@ def format_match_score(score: float | None) -> str:
     _, label = classify_match_category(clamped)
     # If integer, format without decimals, else with 1 decimal place
     score_str = f"{int(round(clamped))}" if abs(clamped - round(clamped)) < 0.05 else f"{clamped:.1f}"
+    # Rounding must not print a number that belongs to a higher band than the label.
+    if classify_match_category(float(score_str))[1] != label:
+        score_str = f"{floor(clamped * 10) / 10:.1f}"
     return f"{score_str}/100 — {label}"
 
 

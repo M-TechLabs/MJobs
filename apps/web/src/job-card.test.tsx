@@ -51,8 +51,8 @@ describe('Jobs ledger row (JobCard)', () => {
     const payEl = button.querySelector('.job-ledger-pay');
     expect(payEl?.textContent).toContain('Source-reported (not verified)');
     expect(button.textContent).toContain('Posted 6h ago');
-    expect(button.textContent).toContain('91% · Excellent');
-    expect(button.textContent?.match(/91%/g)).toHaveLength(1);
+    expect(button.textContent).toContain('91/100 — Excellent Match');
+    expect(button.textContent?.match(/91\/100/g)).toHaveLength(1);
     expect(button.textContent).not.toContain('EXCELLENT MATCH');
     expect(button.querySelector('[aria-label="Grade level 3 of 3"]')?.querySelectorAll('.is-filled')).toHaveLength(3);
     expect(button.textContent).toContain('3 sources');

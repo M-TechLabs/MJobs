@@ -4,7 +4,7 @@ import { type SelectableCardFooterItem, type SelectableCardProps } from './selec
 import { JobRouteProvenance, type JobRouteProvenanceProps } from './job-route-provenance';
 import { BulkSelectCheckbox } from './bulk-actions';
 import { Icon } from './icons';
-import { matchCategory } from './match-category';
+import { formatMatchScore } from './match-category';
 import './job-card.css';
 
 type JobCardRoute = {
@@ -181,11 +181,8 @@ export function JobCard({
   const sourceTotal = sourceCount(job);
   const validScore = typeof job.match_score === 'number' && Number.isFinite(job.match_score)
     && job.match_score >= 0 && job.match_score <= 100;
-  const category = validScore ? matchCategory(job.match_score!) : null;
   const gradeLevel = matchGradeLevel(job.match_score);
-  const score = validScore
-    ? `${Math.round(job.match_score!)}%${category ? ` · ${category}` : ''}`
-    : 'Unscored';
+  const score = formatMatchScore(job.match_score) ?? 'Unscored';
   const salary = formatCompactSalary(job);
   const capability = applicationCapability(job.routes);
   const hasDirectEmployer = (job.routes || []).some(route =>

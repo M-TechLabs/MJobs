@@ -202,7 +202,7 @@ describe('CompanyIntelligenceWorkspace', () => {
     expect(text).toContain('HTTP_STATUS_ERROR');
     expect(text).toContain('Failed');
     expect(text).toContain('Staff Platform Engineer');
-    expect(text).toContain('Match score: 84.5');
+    expect(text).toContain('Match score: 84.5/100 — Strong Match');
     expect(text).toContain('Skills');
     expect(text).toContain('42');
     expect(text).toContain('Kubernetes certification');

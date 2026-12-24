@@ -7,6 +7,7 @@ import {
   SkeletonRows,
   StatusChip,
 } from './ui/components';
+import { formatMatchScore } from './match-category';
 
 type VerifiedDomain = {
   id: string;
@@ -745,7 +746,7 @@ export function CompanyIntelligenceWorkspace({
                       <div className="company-workspace-item-head">
                         <strong>{job.title}</strong>
                         <StatusChip variant="attribute">
-                          Match score: {job.match.score !== null ? job.match.score.toFixed(1) : 'Unscored'}
+                          Match score: {formatMatchScore(job.match.score) ?? 'Unscored'}
                         </StatusChip>
                       </div>
                       <p className="company-workspace-meta">

@@ -167,8 +167,7 @@ class MatchCategoriesBrowserTests(unittest.TestCase):
                         has_text="Synthetic measured zero role")
                     unavailable_card = page.locator(".job-card").filter(
                         has_text="Synthetic zero-weight role")
-                    expect(scored_card).to_contain_text("94%")
-                    expect(scored_card).to_contain_text("Excellent")
+                    expect(scored_card).to_contain_text("94/100 — Excellent Match")
                     expect(unscored_card).to_contain_text("Unscored")
                     for category in ("Exceptional", "Excellent", "Strong", "Possible", "Weak", "Poor"):
                         expect(unscored_card).not_to_contain_text(category)
@@ -192,35 +191,31 @@ class MatchCategoriesBrowserTests(unittest.TestCase):
                     expect(page.locator(".job-detail .big-score")).to_have_text("Unscored")
                     zero_card = page.locator(".job-card").filter(
                         has_text="Synthetic measured zero role")
-                    expect(zero_card).to_contain_text("0%")
+                    expect(zero_card).to_contain_text("0/100 — Poor Match")
                     zero_card.click()
-                    expect(page.locator(".job-detail .big-score")).to_contain_text("0%")
+                    expect(page.locator(".job-detail .big-score")).to_contain_text("0/100 — Poor Match")
                     expect(page.locator(".job-detail .big-score")).not_to_contain_text(
                         "Unscored")
                     expect(page.locator(".job-detail").get_by_label(
                         "Base skill evidence coverage")).to_contain_text("0.00 / 1.00")
                     scored_card.click()
-                    expect(detail.locator(".big-score")).to_contain_text("94%")
-                    expect(detail.locator(".big-score")).to_contain_text("Excellent")
+                    expect(detail.locator(".big-score")).to_have_text("94/100 — Excellent Match")
                     expect(detail.get_by_label("Additional fit signals")).to_contain_text(
                         "Salary expectation — ALIGNS")
 
                     page.get_by_label("Active profile", exact=True).select_option(
                         "second-profile")
-                    expect(scored_card).to_contain_text("95%")
-                    expect(scored_card).to_contain_text("Exceptional")
+                    expect(scored_card).to_contain_text("95/100 — Exceptional Match")
                     scored_card.click()
-                    expect(detail.locator(".big-score")).to_contain_text("95%")
-                    expect(detail.locator(".big-score")).to_contain_text("Exceptional")
+                    expect(detail.locator(".big-score")).to_contain_text("95/100 — Exceptional Match")
                     expect(detail.get_by_label("Additional fit signals")).to_contain_text(
                         "Salary expectation — UNKNOWN")
                     page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value(
                         "second-profile")
-                    expect(scored_card).to_contain_text("95%")
-                    expect(scored_card).to_contain_text("Exceptional")
+                    expect(scored_card).to_contain_text("95/100 — Exceptional Match")
                     scored_card.click()
-                    expect(page.locator(".job-detail .big-score")).to_contain_text("95%")
+                    expect(page.locator(".job-detail .big-score")).to_contain_text("95/100 — Exceptional Match")
                     expect(page.locator(".job-detail .big-score")).to_contain_text(
                         "Exceptional")
 
