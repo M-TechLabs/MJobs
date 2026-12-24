@@ -36,6 +36,7 @@ _AMBIGUOUS_WORK_AUTHORIZATION = re.compile(
     r"i think|i believe|i expect|i hope|i guess|i assume|think|believe|expect|hope|guess|assume|"
     r"probably|likely|possibly|potentially|might|may|could|should|"
     r"prefer not to answer|decline to answer|do not know|don't know)\b", re.IGNORECASE)
+_RESTRICTIVE_COVENANT = re.compile(r"\brestrictive\s+covenants?\b", re.IGNORECASE)
 _FACT_KEYS = {"fact_ids", "answer_ids", "profile_paths", "document_kinds", "application_context"}
 _DOCUMENT_KINDS = {"resume", "cover-letter"}
 _APPLICATION_CONTEXT = {"application_id"}
@@ -388,7 +389,12 @@ def _legal_profile_value(profile, path):
 
 def _is_unexpected_sensitive_question(question):
     """Recognize high-risk/legal question wording without evaluating any answers."""
-    return is_review_sensitive_question(question["label"])
+    # Restrictive covenants are review-sensitive wording, but they were never a
+    # preflight "unexpected required question" class; keep their historical
+    # ANSWER_REVIEW_SENSITIVE_QUESTION reason while stripping only that cue so
+    # any additional unexpected category on the same label is still detected.
+    label = _RESTRICTIVE_COVENANT.sub(" ", question["label"])
+    return is_review_sensitive_question(label)
 
 
 def _bounded_string_list(value, *, maximum, pattern=None, label=False):
