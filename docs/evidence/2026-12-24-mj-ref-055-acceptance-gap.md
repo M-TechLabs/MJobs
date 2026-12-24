@@ -1,46 +1,68 @@
-# MJ-REF-055 (#466): applied dates, variant labels, corrections and recorder browser test
+# MJ-REF-055 (#466): applied dates, variant labels, history-preserving corrections and recorder browser test
 
 Result: **PARTIAL** for the issue overall; the four gaps listed after PR #2037 are addressed
-on this slice. Synthetic fixtures only; no submissions, provider calls or schema migration.
+on this slice. Synthetic fixtures only; no submissions or provider calls.
 
 ## Tested revision
 
-- Source and tests: `4c78bc7bdad690bbd93a125ebbec5bbf3638bc91` on branch
+- Source and tests: `e2eb0bac2a0b5258d034a496161d89f511878142` on branch
   `MulattoTech/466-outcome-acceptance-gap`, based on `origin/main`
-  `5da895f515d39ac8ee535070b563b12401799aad`.
-- This evidence file and the screenshots are a documentation-only follow-up commit; no source
-  changed after the tested revision above.
+  `5da895f515d39ac8ee535070b563b12401799aad`. The prior evidence/screenshot commit is
+  `4eef3d290b3d60b55e2f09ce59ff8e2974fd3335`; its screenshots remain the comparable UI states
+  because this follow-up does not change the bound-panel layout.
+- This evidence file is a documentation-only follow-up commit; no source changed after the
+  tested revision above.
+
+## Migration
+
+- Added revision `20261224ro01` in
+  `migrations/versions/20261224ro01_resume_outcome_history.py`, parent (down revision)
+  `20261222au01` (current `origin/main` head). Queued PR #2052 adds `20261223ak01`, which this
+  slice does not edit or depend on.
 
 ## Changed behaviour
 
-- **Applied date.** The recording control asks for the date the user applied or used the resume
-  and stores that UTC day as the report timestamp instead of saving the current time. Readback
-  exposes the derived `applied_on` day. The analytics time window therefore follows the applied
-  date, not when the row happened to be saved.
+- **Applied date.** The recording control sends the explicit calendar day `applied_on` together
+  with the local `timezone_offset_minutes` and the current report timestamp `reported_at`.
+  The service validates the day against the user's local today when the offset is present (and
+  permits one UTC day of tolerance for legacy callers that sent local today as UTC midnight),
+  so a user ahead of UTC can save their local today. Readback exposes `applied_on`; the
+  analytics time window filters bindings by that calendar day rather than by a UTC-inferred
+  report timestamp.
 - **Distinct variant labels.** The analytics service assigns each version a stable, distinct
   label derived from its variant identity (`Resume variant <8 hex>` or
-  `Document-scoped variant <8 hex>`) without exposing the full variant id or raw digest. The
-  Analytics table renders those labels and keeps the identity-unavailable warning separate.
-- **Correcting or retracting reports.** Added `PATCH`/`DELETE` endpoints for the resume binding
-  and individual outcome reports, backed by service functions with the existing REAL-only,
-  profile-scoped, document-kind and future-time validation. Correction can change the resume
-  revision, applied date, outcome kind or observation time; retraction deletes the named report
-  and a retracted binding also clears its outcomes. The recording control exposes inline
-  correct/retract actions with explicit confirmation before destructive retractions. No schema
-  migration was required; backup/restore continues to carry the same stored columns and
-  retracted rows are absent.
+  `Document-scoped variant <8 hex>`), and the Analytics table renders those labels with the
+  identity-unavailable warning separate.
+- **History-preserving corrections and retractions.** `resume_outcome_bindings` now keeps an
+  explicit `revision`, `retracted_at` tombstone and `applied_on` day; `resume_outcome_events`
+  keeps `revision` and `retracted_at`; new `resume_outcome_revisions` rows archive the prior
+  snapshot on every correction and retraction. Corrections update the active revision instead
+  of discarding the previous values; retractions keep the original binding/event rows as
+  tombstones and exclude them from analytics, campaign analytics, readback and profile backup
+  export. Re-reporting after a retraction revives the active row with a new revision while the
+  old revision/tombstone history remains. Retraction and correction write value-free audit
+  events (`RESUME_OUTCOME_BINDING_CORRECTED`, `RESUME_OUTCOME_BINDING_RETRACTED`,
+  `RESUME_OUTCOME_EVENT_CORRECTED`, `RESUME_OUTCOME_EVENT_RETRACTED`) whose payloads contain
+  only schema/version metadata, record kind and revision (plus the standard safe application
+  context/subject snapshot), never document ids, dates, outcome kinds, request ids or hashes.
+- **Non-REAL retraction.** Retracting an existing report no longer calls the REAL-only guard:
+  a report saved while the application was REAL can still be retracted after the application
+  is later marked `MOCK` or `EXTERNAL_REPORTED`, while creating new reports on non-REAL
+  applications remains refused (422 `RESUME_OUTCOME_NOT_REAL`). The recording control offers
+  a direct retraction action for non-REAL applications without reading or saving new reports.
 - **Headless recorder browser test.** `tests/browser/test_resume_outcome_recorder_connected.py`
   drives the mounted recording control in headless Chromium: save with a chosen applied date,
-  record an outcome, correct the applied date, observe the analytics window move, correct the
-  outcome, retract it, retract the resume report, and re-report after retraction. The connected
-  analytics test was updated for the new variant label.
+  record an outcome, correct the applied date, observe the analytics window move, correct and
+  retract outcomes, retract the resume report, re-report after retraction, and verify a user in
+  `Pacific/Kiritimati` (UTC+14) can save their local today.
 
 ## Checks (Windows, Python 3.12, Node 27, SQLite, synthetic fixtures)
 
 | Check | Result |
 | --- | --- |
-| `python -m pytest -q tests/integration/test_resume_outcome_observations.py tests/integration/test_resume_outcome_backup_restore.py` | 27 passed, 12 subtests passed |
-| `npm --prefix apps/web run test -- resume-outcome` | 16 passed (2 files) |
+| `python -m pytest -q tests/integration/test_resume_outcome_observations.py tests/integration/test_resume_outcome_backup_restore.py` | 30 passed, 14 subtests passed |
+| `python -m pytest -q tests/integration/test_campaign_analytics_funnel.py tests/integration/test_board_drain_migration_merge.py tests/integration/test_data_export_flow.py tests/integration/test_audit_history.py tests/unit/test_profile_restore.py` | 53 passed, 34 subtests passed |
+| `npm --prefix apps/web run test -- resume-outcome` | 17 passed (2 files) |
 | `npx eslint src/resume-outcome-recorder.tsx src/resume-outcome-recorder.test.tsx src/resume-outcome-analytics.tsx src/resume-outcome-analytics.test.tsx` | PASS |
 | `npm --prefix apps/web run typecheck` | PASS |
 | `npm --prefix apps/web run build` | PASS |
@@ -48,7 +70,7 @@ on this slice. Synthetic fixtures only; no submissions, provider calls or schema
 | `python -m tools.verification.progress validate` | PASS |
 | `python -m tools.verification.catalogue` | PASS |
 | `git diff --check` | PASS |
-| `python -m tools.verification.commit_provenance --commit 4c78bc7bdad690bbd93a125ebbec5bbf3638bc91` | PASS |
+| `python -m tools.verification.commit_provenance --commit e2eb0bac2a0b5258d034a496161d89f511878142` | PASS |
 | PostgreSQL retry suite `tests/integration/test_resume_outcome_retries_postgres.py` | NOT_RUN: needs `MJOBS_TEST_POSTGRES_URL` and a fixture slot |
 | Gitleaks local scan | NOT_RUN: gitleaks is not run as a local binary; CI secret scan remains the gate |
 | Hosted `CI / required`, independent review, full suites | NOT_RUN |
@@ -57,8 +79,8 @@ on this slice. Synthetic fixtures only; no submissions, provider calls or schema
 
 Headless Chromium against a temporary local fixture server on a bound loopback port (ephemeral,
 not 18801), synthetic data, light theme. Compared states: a saved resume report with one
-reported outcome in the application details recorder panel, and the Analytics table with two
-distinct resume text variants.
+reported outcome in the application-details recorder panel, and the Analytics table with two
+distinct resume-text variants.
 
 - Desktop viewport `1365x1000`; mobile viewport `390x844`.
 - Before: `docs/design/screenshots/466-acceptance-gap/before/recorder-desktop.png`,
@@ -73,4 +95,6 @@ distinct resume text variants.
 
 - Prerequisite `MJ-REQ-121` remains PARTIAL in the repository acceptance ledger, so #466 stays
   open/PARTIAL until the integration owner reconciles acceptance.
-- PostgreSQL retry coverage and hosted checks are not run here; no migration revision was added.
+- Profile backup/restore deliberately exports only active outcome rows so retracted reports are
+  not resurrected; the local revision/tombstone rows stay in the source database. The
+  PostgreSQL retry suite and hosted checks are not run here.
