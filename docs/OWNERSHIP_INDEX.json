@@ -353,7 +353,7 @@
       "title": "AI Provider Implementations",
       "summary": "Provider implementations live behind the provider-neutral contract in `services/ai/providers/__init__.py`.",
       "requirements": [],
-      "sha256": "832dffbb20c65bccae69dcfa0fbb7ecfe3ec8760dacf93e4dc0bd42e5aaec52d"
+      "sha256": "44bc8528c827c793b403296302b11cfc3f803a76c640c2b58b5aec9e1c43944a"
     },
     {
       "path": "services/analytics/AREA.md",

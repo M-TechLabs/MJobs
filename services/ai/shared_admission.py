@@ -7,6 +7,7 @@ database; process-local operation remains the default until that wiring exists.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Literal, Protocol
 
 
@@ -36,7 +37,7 @@ class SharedBudgetRejected(RuntimeError):
     """A shared monetary ceiling cannot admit the full attempt liability."""
 
     def __init__(self, scope: str, ceiling_micros: int, committed_micros: int = 0) -> None:
-        if scope not in {"workspace", "provider"} or type(ceiling_micros) is not int or ceiling_micros < 1:
+        if scope not in {"workspace", "provider", "task"} or type(ceiling_micros) is not int or ceiling_micros < 1:
             raise ValueError("Invalid shared budget rejection")
         self.scope = scope
         self.ceiling_micros = ceiling_micros
@@ -44,9 +45,12 @@ class SharedBudgetRejected(RuntimeError):
         super().__init__("AI_SHARED_BUDGET_LIMIT")
 
 
+_TASK_SCOPE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}\Z")
+
+
 @dataclass(frozen=True)
 class AdmissionBudget:
-    """Integer USD-micro liability and optional ceilings for one attempt.
+    """Integer USD-micro liability and optional workspace/provider/task ceilings.
 
     A ceiling of None leaves that dimension unbounded. Committed spend counts
     settled cost plus every liability still held or uncertain in the scope.
@@ -55,6 +59,8 @@ class AdmissionBudget:
     liability_micros: int
     workspace_ceiling_micros: int | None = None
     provider_ceiling_micros: int | None = None
+    task: str | None = None
+    task_ceiling_micros: int | None = None
 
     def __post_init__(self) -> None:
         def bounded(value: object) -> bool:
@@ -62,10 +68,19 @@ class AdmissionBudget:
 
         if not bounded(self.liability_micros):
             raise ValueError("Invalid shared budget liability")
-        for ceiling in (self.workspace_ceiling_micros, self.provider_ceiling_micros):
+        for ceiling in (
+            self.workspace_ceiling_micros, self.provider_ceiling_micros,
+            self.task_ceiling_micros,
+        ):
             if ceiling is not None and not bounded(ceiling):
                 raise ValueError("Invalid shared budget ceiling")
-        if self.workspace_ceiling_micros is None and self.provider_ceiling_micros is None:
+        if self.task_ceiling_micros is None:
+            if self.task is not None:
+                raise ValueError("Invalid shared budget task scope")
+        elif (not isinstance(self.task, str) or not _TASK_SCOPE.fullmatch(self.task)):
+            raise ValueError("Invalid shared budget task scope")
+        if (self.workspace_ceiling_micros is None and self.provider_ceiling_micros is None
+                and self.task_ceiling_micros is None):
             raise ValueError("Shared budget requires at least one ceiling")
 
 
@@ -129,4 +144,18 @@ class SharedAdmissionAuthority(Protocol):
         dead-owner leases, and reject stale owner-token release/dispatch.
         Budget ceilings are checked before any concurrency or rate token is held.
         """
+        ...
+
+
+class SharedBudgetLedger(Protocol):
+    """Optional authority capability for reading committed shared budget spend."""
+
+    def read_budget_totals(
+        self,
+        *,
+        workspace_id: str,
+        provider: str,
+        task: str | None = None,
+    ) -> dict[str, dict[str, int]]:
+        """Return committed, settled and held micros for each requested scope."""
         ...

@@ -92,8 +92,13 @@ def _budget_tables_present(connection) -> bool:
             and inspector.has_table("ai_budget_scope_totals"))
 
 
-def _budget_scope(workspace_key: str, name: str, provider_key: str) -> str:
-    identity = provider_key if name == "provider" else "workspace"
+def _budget_scope(workspace_key: str, name: str, provider_key: str, task_key: str | None = None) -> str:
+    if name == "provider":
+        identity = provider_key
+    elif name == "task":
+        identity = task_key or ""
+    else:
+        identity = "workspace"
     return _digest(json.dumps(("budget", workspace_key, name, identity), separators=(",", ":")))
 
 
@@ -177,9 +182,10 @@ class SQLAlchemySharedAdmissionAuthority:
         budget_resolved = ()
         if budget is not None:
             budget_resolved = tuple(
-                (name, _budget_scope(workspace_key, name, provider_key), ceiling)
+                (name, _budget_scope(workspace_key, name, provider_key, budget.task), ceiling)
                 for name, ceiling in (("workspace", budget.workspace_ceiling_micros),
-                                      ("provider", budget.provider_ceiling_micros))
+                                      ("provider", budget.provider_ceiling_micros),
+                                      ("task", budget.task_ceiling_micros))
                 if ceiling is not None
             )
         deadline = time.monotonic() + timeout_seconds
@@ -292,6 +298,45 @@ class SQLAlchemySharedAdmissionAuthority:
             rate_limits={key: limit.request_rate_limit for limit, key in resolved},
             rate_window_seconds=window_seconds,
         )
+
+    def read_budget_totals(
+        self,
+        *,
+        workspace_id: str,
+        provider: str,
+        task: str | None = None,
+    ) -> dict[str, dict[str, int]]:
+        """Read committed micros for the workspace, provider and optional task scopes."""
+        if (not isinstance(workspace_id, str) or not workspace_id or len(workspace_id) > 512
+                or not isinstance(provider, str) or not provider or len(provider) > 64
+                or (task is not None and (not isinstance(task, str) or len(task) > 64))):
+            raise ValueError("Invalid shared admission request")
+        workspace_key = _digest("workspace:" + workspace_id)
+        provider_key = _digest("provider:" + provider.casefold())
+        scopes = {
+            "workspace": _budget_scope(workspace_key, "workspace", provider_key),
+            "provider": _budget_scope(workspace_key, "provider", provider_key),
+        }
+        if task is not None:
+            scopes["task"] = _budget_scope(workspace_key, "task", provider_key, task)
+        with self.engine.connect() as connection:
+            if not _budget_tables_present(connection):
+                raise SharedAdmissionUnavailableError()
+            rows = connection.execute(select(_budget_totals).where(
+                _budget_totals.c.scope_key.in_(tuple(scopes.values()))
+            )).mappings().all()
+        by_key = {row["scope_key"]: row for row in rows}
+        result: dict[str, dict[str, int]] = {}
+        for name, key in scopes.items():
+            row = by_key.get(key)
+            settled = int(row["settled_micros"]) if row is not None else 0
+            held = int(row["held_micros"]) if row is not None else 0
+            result[name] = {
+                "settled_micros": settled,
+                "held_micros": held,
+                "committed_micros": settled + held,
+            }
+        return result
 
     @staticmethod
     def _recover_expired(connection, now, scope_keys, budget_present=True):

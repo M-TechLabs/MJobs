@@ -55,7 +55,25 @@ ceilings reject the next call before transport. Unavailable cost provenance
 under a scoped budget stops further calls in that scope instead of counting
 unknown as zero. Each actual fallback request is charged once to its task and
 provider scopes; the totals are not added together as a second charge. These
-controls are process-local estimates and reset when the process restarts.
-Stops apply to spend already recorded by the engine; requests admitted concurrently
-before that spend is recorded can overshoot a ceiling. These estimates do not
-reserve a maximum possible provider charge and do not guarantee a hard spend cap.
+controls remain process-local estimates when shared admission is disabled and
+reset when the process restarts. Stops apply to spend already recorded by the
+engine; requests admitted concurrently before that spend is recorded can
+overshoot a ceiling.
+
+When shared admission is enabled with the migrated budget ledger, the same
+task/provider/workspace ceilings reserve an integer USD-micro liability per
+attempt through `AdmissionBudget` (task scopes included), settle known cost
+when the attempt finishes, and keep an unknown-cost dispatched liability held as
+uncertain instead of refunding it. Provider-billed cost is preferred for
+settlement when the configured provider response supplies a valid finite
+nonnegative `usage.cost` in USD; otherwise the documented price-table estimate
+is used only when usage and pricing are both complete. Missing usage, unpriced
+models, or missing per-attempt liability bounds fail closed under a shared
+budget. OpenAI-compatible and Azure requests carry a bounded `max_tokens`
+output cap so the pre-dispatch liability estimate is finite. Committed spend
+and warning gates survive the RQ work-horse fork because they are read from the
+shared ledger rather than inherited process memory. Budget warnings are emitted
+once per scope as fixed `AI_BUDGET_WARNING` records with sanitized task/provider
+names and amounts only; prompts, responses, models, and credentials are never
+logged. Actual provider invoice reconciliation, persisted fallback-chain
+settings, and deployed PostgreSQL/Redis validation remain unverified.
