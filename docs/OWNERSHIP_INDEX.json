@@ -286,6 +286,7 @@
       "title": "Local command ownership",
       "summary": "The `cli` package owns project-scoped startup probes, safe fixture verification, workspace identity inspection, and offline local backup/restore commands. It does not own the API's durable state or authorization decisions. The backup interface is `python -m cli.local_backup {backup,verify,restore}`; restore only creates a fresh Compose project and never overwrites existing volumes.",
       "requirements": [
+        "MJ-REF-015",
         "MJ-REQ-013",
         "MJ-REQ-014",
         "MJ-REQ-167",
@@ -293,7 +294,7 @@
         "MJ-REQ-184",
         "MJ-REQ-207"
       ],
-      "sha256": "9fa45c9e41d15c4c56b085d4e3fb78c423475321f3f906769f54d401564b5d08"
+      "sha256": "74863148af6c1b4aa8c2e5f00f4f64ac1b92698eb501b1a330040c7a976988a9"
     },
     {
       "path": "fixtures/AREA.md",
@@ -353,7 +354,7 @@
       "title": "AI Provider Implementations",
       "summary": "Provider implementations live behind the provider-neutral contract in `services/ai/providers/__init__.py`.",
       "requirements": [],
-      "sha256": "979fe238256d5b57e0cc6ea512e602bf72d7a622879f61d9a072e80383617267"
+      "sha256": "1378b2115eafae854b28b798b81122653a07b363e26adb4ae559f2c4e46070f7"
     },
     {
       "path": "services/analytics/AREA.md",

@@ -80,6 +80,25 @@ because they are read from the shared ledger rather than inherited process
 memory; summary per-task and per-provider budget spend is read from that ledger
 for configured scopes. Budget warnings are emitted as fixed `AI_BUDGET_WARNING`
 records with sanitized task/provider names and amounts only; prompts, responses,
-models, and credentials are never logged. Actual provider invoice
-reconciliation, persisted fallback-chain settings, and deployed
-PostgreSQL/Redis validation remain unverified.
+models, and credentials are never logged.
+
+Blocked `uncertain` and `over_liability` holds need an explicit operator
+disposition; nothing clears them implicitly by time or retry. The durable
+store exposes read-only `list_blocked_budget_holds` and atomic
+`dispose_blocked_budget_hold`, and `python -m cli.ai_budget_disposition`
+provides the same `list`, `settle`, and `acknowledge` workflow using only
+`MJOBS_DATABASE_URL`. `settle` records a verified nonnegative USD cost (at most
+six decimal places) for every hold row of one dispatched attempt, moving its
+reserved liability to settled spend; a verified cost above reserved liability
+records the full cost and returns the hold to `over_liability`, keeping the
+scope blocked. `acknowledge` clears only already-booked `over_liability` holds,
+preserving the full settled cost. Both operations require the requested
+workspace/provider/task scope to cover every hold row of that attempt, fail
+closed on a wrong owner or state, and are not repeatable once applied. With
+shared budgets active, the durable ledger remains authoritative for process
+local unknown-cost checks so an operator settlement unblocks subsequent calls
+without a restart. Outputs contain only ledger identifiers, states, and
+integer USD-micro amounts; prompts, responses, models, and credentials never
+enter the ledger or operator output. Actual provider invoice reconciliation,
+persisted fallback-chain settings, and deployed PostgreSQL/Redis validation
+remain unverified.

@@ -455,11 +455,19 @@ class LLMTelemetryEngine:
         return result
 
     def _check_budget(self, task: str, provider: str) -> None:
+        # With shared budgets the durable ledger is authoritative: it rejects
+        # unresolved uncertain/over_liability scopes on acquire, and an explicit
+        # operator disposition can then unblock without restarting this process.
+        shared_budget = self._shared_budget_active()
+        task_key = task.casefold().strip()
+        provider_key = provider.casefold().strip()
         for scope, ceiling, spent, uncertain in (
-            ("task", self.task_budget_ceilings_usd.get(task.casefold().strip()),
-             self._task_costs.get(task.casefold().strip(), 0.0), task.casefold().strip() in self._unknown_cost_tasks),
-            ("provider", self.provider_budget_ceilings_usd.get(provider.casefold().strip()),
-             self._provider_costs.get(provider.casefold().strip(), 0.0), provider.casefold().strip() in self._unknown_cost_providers),
+            ("task", self.task_budget_ceilings_usd.get(task_key),
+             self._task_costs.get(task_key, 0.0),
+             task_key in self._unknown_cost_tasks and not shared_budget),
+            ("provider", self.provider_budget_ceilings_usd.get(provider_key),
+             self._provider_costs.get(provider_key, 0.0),
+             provider_key in self._unknown_cost_providers and not shared_budget),
         ):
             if ceiling is not None and (spent >= ceiling or uncertain):
                 raise AIBudgetExceededError(f"AI {scope} budget exhausted", spent, ceiling)
@@ -1322,23 +1330,8 @@ def _budget_settings(name: str) -> dict[str, float]:
 
 def _validate_shared_admission_database_url(url: str) -> None:
     """Accept only durable database bindings supported by shared admission."""
-    from sqlalchemy.engine import make_url
-
-    try:
-        parsed = make_url(url)
-    except Exception:
-        raise ValueError("Invalid database URL for shared AI admission") from None
-    backend = parsed.get_backend_name()
-    if backend == "sqlite":
-        if (not parsed.database or parsed.database == ":memory:"
-                or parsed.query.get("mode") == "memory"
-                or parsed.database.startswith("file::memory:")):
-            raise ValueError("Shared AI admission requires a file-backed database")
-    elif backend == "postgresql":
-        if not parsed.host or not parsed.database:
-            raise ValueError("Shared AI admission requires a bound database")
-    else:
-        raise ValueError("Shared AI admission requires SQLite or PostgreSQL")
+    from services.ai.shared_admission_store import validate_shared_admission_database_url
+    validate_shared_admission_database_url(url)
 
 
 def _shared_admission_enabled() -> bool:
