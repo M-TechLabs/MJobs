@@ -21,7 +21,7 @@ from services.company_discovery.domains import (
     normalize_domain,
     resolve_persisted_company_domain,
 )
-from services.company_discovery.sources import list_company_source_view
+from services.company_discovery.sources import list_company_source_view_page
 from services.discovery.jobs_query_policy import JobsMembershipQuery, resolve_jobs_membership
 from services.tracking.applications import list_application_tracking
 from services.tracking.companies import read_company_tracking
@@ -37,6 +37,7 @@ _CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,99}$")
 _POSTING_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _MAX_JOBS = 100
+_MAX_SOURCES = 100
 _MAX_APPLICATIONS = 100
 _MAX_NOTES = 100
 _MAX_EVIDENCE = 200
@@ -550,9 +551,12 @@ def build_company_workspace(store, profile_id: str, company_id: str) -> dict:
         company = {"id": company_row["id"], "name": company_row["name"]}
         domains = _domains(connection, company_id)
         candidate_domains = _candidate_domains(connection, company_id)
-        source_views = list_company_source_view(
+        source_page = list_company_source_view_page(
             store, profile_id, company_id=company_id, connection=connection, at=evaluated_at,
+            limit=_MAX_SOURCES,
         )
+        source_total_count = source_page["total_count"]
+        source_views = source_page["company_sources"]
         source_views = [{**row, "quality": _quality_view(row["quality"])} for row in source_views]
         source_health = _source_health(source_views)
         source_fields = (
@@ -574,6 +578,11 @@ def build_company_workspace(store, profile_id: str, company_id: str) -> dict:
             "profile_id": profile_id, "profile_version": profile_version,
             "company": company, "domains": domains,
             "candidate_domains": candidate_domains, "sources": sources,
+            "source_listing": {
+                "limit": _MAX_SOURCES,
+                "total_count": source_total_count,
+                "truncated": source_total_count > len(source_views),
+            },
             "source_health": source_health, "jobs": jobs, "applications": applications,
             "notes": notes, "discovery_evidence": discovery_evidence,
         }

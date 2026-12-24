@@ -146,6 +146,9 @@ class CompanyWorkspaceTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in body["applications"]], ["application-current"])
         self.assertEqual(body["notes"][0]["text"], "Ask about on-call rotation.")
         self.assertEqual(body["sources"][0]["id"], self.source["id"])
+        self.assertEqual(body["source_listing"], {
+            "limit": 100, "total_count": 1, "truncated": False,
+        })
         self.assertEqual(body["sources"][0]["last_success"], "2026-10-08T09:55:00Z")
         self.assertNotIn("token=secret", body["sources"][0]["career_url"] or "")
         self.assertNotIn("token=secret", first.text)
@@ -352,6 +355,34 @@ class CompanyWorkspaceTests(unittest.TestCase):
                         first["sources"][0]["quality"]["components"]["freshness"])
         self.assertNotEqual(next_day["source_snapshot"]["sha256"], first["source_snapshot"]["sha256"])
         self.assertEqual(self._database_snapshot(), before)
+
+    def test_workspace_bounds_source_listing_and_discloses_truncation(self):
+        bulk_ids = [f"workspace-bulk-source-{index:03d}" for index in range(104)]
+        with self.store.engine.begin() as connection:
+            for index, source_id in enumerate(bulk_ids):
+                upsert(connection, m.company_sources, {
+                    "id": source_id, "company_id": "acme", "provider": "rss",
+                    "tenant": f"bulk-{index:03d}",
+                    "endpoint": f"https://careers.example/bulk-{index:03d}",
+                    "career_url": f"https://careers.example/bulk-{index:03d}",
+                    "discovered_automatically": True,
+                    "collection_strategy": "RSS", "confidence": 0.9,
+                })
+        all_ids = sorted([self.source["id"], *bulk_ids])
+        self.assertEqual(len(all_ids), 105)
+        expected_ids = all_ids[:100]
+
+        response = self.client.get("/profiles/fixture/companies/acme/workspace")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual([row["id"] for row in body["sources"]], expected_ids)
+        self.assertEqual([row["source_id"] for row in body["source_health"]], expected_ids)
+        self.assertEqual(body["source_listing"], {
+            "limit": 100, "total_count": 105, "truncated": True,
+        })
+        self.assertEqual(body["source_snapshot"]["source_ids"], expected_ids)
+        for omitted_id in all_ids[100:]:
+            self.assertNotIn(omitted_id, response.text)
 
     def test_current_blocked_monitor_takes_precedence_over_later_refresh_failure(self):
         with self.store.engine.begin() as connection:
