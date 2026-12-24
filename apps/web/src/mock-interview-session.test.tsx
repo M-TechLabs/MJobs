@@ -1039,3 +1039,303 @@ describe('consent boundary and stale compensation (synthetic media only)', () =>
     }
   });
 });
+
+describe('a stale second tab never writes over the stored record (synthetic media only)', () => {
+  const key = 'mjobs.mock-interview.v1:profile:job';
+  const stored = () => JSON.parse(localStorage.getItem(key) ?? '[]') as Array<{
+    stoppedAt: string | null; responses: Array<{questionId: string; text: string}>;
+  }>;
+  const twoQuestions: InterviewPrepPack = {...pack, questions: [
+    ...pack.questions, {id: 'q2', prompt: 'Describe a decision.', source_refs: []},
+  ]};
+
+  /** Two independent mounts over one localStorage, like two tabs; the second loads after the first has started a session. */
+  async function openTwoTabs(
+    options: {pack?: InterviewPrepPack; store?: ReturnType<typeof memoryAudioStore>; durable?: boolean} = {},
+  ) {
+    const scoped = options.pack ?? pack;
+    const scopedPacks = scopedFetcher('profile', 'job', scoped);
+    const mounts = [0, 1].map(() => {
+      const container = document.createElement('div'); document.body.append(container);
+      return {container, root: createRoot(container)};
+    });
+    const render = (index: number) => act(async () => mounts[index].root.render(<InterviewPreparation profileId="profile"
+      jobId="job" packs={[scoped]} sessionStorage={localStorage} privateAudio={options.store} fetcher={scopedPacks}/>));
+    await render(0);
+    await waitFor(() => getByRole(mounts[0].container, 'checkbox', {name: 'Describe a challenge.'}));
+    for (const question of scoped.questions) {
+      await act(async () => fireEvent.click(getByRole(mounts[0].container, 'checkbox', {name: question.prompt})));
+    }
+    if (options.durable) {
+      await act(async () => fireEvent.click(getByRole(mounts[0].container, 'checkbox', {name: /Keep audio recordings/})));
+    }
+    await act(async () => fireEvent.click(getByRole(mounts[0].container, 'button', {name: /^Start .*practice session/})));
+    await render(1);
+    await waitFor(() => getByRole(mounts[1].container, 'textbox', {name: 'Describe a challenge.'}));
+    return {
+      first: mounts[0].container,
+      second: mounts[1].container,
+      async close() {
+        for (const {root, container} of mounts.splice(0)) { await act(async () => root.unmount()); container.remove(); }
+      },
+    };
+  }
+
+  const click = (container: HTMLElement, name: string) =>
+    act(async () => fireEvent.click(getByRole(container, 'button', {name})));
+  const answer = (container: HTMLElement, prompt: string, value: string) =>
+    act(async () => fireEvent.change(getByRole(container, 'textbox', {name: new RegExp(`^${prompt}`)}), {target: {value}}));
+  const alertText = (container: HTMLElement) => queryByRole(container, 'alert')?.textContent ?? '';
+  const broadcastSessions = () => act(async () => {
+    window.dispatchEvent(new StorageEvent('storage', {
+      key, newValue: localStorage.getItem(key), storageArea: localStorage,
+    }));
+  });
+  const answerBox = (container: HTMLElement) =>
+    getByRole(container, 'textbox', {name: /^Describe a challenge\./}) as HTMLTextAreaElement;
+
+  it.each(['typing', 'stopping'] as const)('%s in a tab does not restore a session deleted in another tab', async action => {
+    const tabs = await openTwoTabs();
+    try {
+      await click(tabs.first, 'Delete session');
+      expect(stored()).toEqual([]);
+      if (action === 'typing') await answer(tabs.second, 'Describe a challenge.', 'Typed after deletion.');
+      else await click(tabs.second, 'Stop practice session');
+      expect(stored()).toEqual([]);
+      expect(alertText(tabs.second)).toContain('deleted or has expired');
+      expect(queryByRole(tabs.second, 'article', {name: /^Practice session /})).toBeNull();
+    } finally { await tabs.close(); }
+  });
+
+  it('typing in a stale tab does not reopen or change a session stopped elsewhere', async () => {
+    const tabs = await openTwoTabs();
+    try {
+      await answer(tabs.first, 'Describe a challenge.', 'Final answer.');
+      await click(tabs.first, 'Stop practice session');
+      const stoppedAt = stored()[0].stoppedAt;
+      await answer(tabs.second, 'Describe a challenge.', 'Late stale edit.');
+      expect(stored()[0].stoppedAt).toBe(stoppedAt);
+      expect(stored()[0].responses.map(item => item.text)).toEqual(['Final answer.']);
+      expect(alertText(tabs.second)).toContain('already stopped');
+      const kept = getByRole(tabs.second, 'textbox', {name: /^Describe a challenge\./}) as HTMLTextAreaElement;
+      expect(kept.readOnly).toBe(true);
+      expect(kept.value).toBe('Late stale edit.');
+    } finally { await tabs.close(); }
+  });
+
+  it('keeps an answer saved by another tab when this tab saves a different question', async () => {
+    const tabs = await openTwoTabs({pack: twoQuestions});
+    try {
+      await answer(tabs.first, 'Describe a challenge.', 'From the first tab.');
+      await answer(tabs.second, 'Describe a decision.', 'From the second tab.');
+      expect(stored()[0].responses.map(item => item.text).sort())
+        .toEqual(['From the first tab.', 'From the second tab.']);
+    } finally { await tabs.close(); }
+  });
+
+  it('exports the stored record, including another tab\'s answer, and never a session deleted elsewhere', async () => {
+    const exported: Blob[] = [];
+    const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+    Object.defineProperty(URL, 'createObjectURL', {configurable: true, value: (blob: Blob) => { exported.push(blob); return 'blob:text'; }});
+    Object.defineProperty(URL, 'revokeObjectURL', {configurable: true, value: vi.fn()});
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const tabs = await openTwoTabs();
+    try {
+      await answer(tabs.first, 'Describe a challenge.', 'Saved by the first tab.');
+      await click(tabs.second, 'Export private session');
+      expect(exported).toHaveLength(1);
+      // jsdom's Blob has no text(), so read it through FileReader.
+      const json = await new Promise<string>(resolve => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.readAsText(exported[0]);
+      });
+      expect(json).toContain('Saved by the first tab.');
+      await click(tabs.first, 'Delete session');
+      await click(tabs.second, 'Export private session');
+      expect(exported).toHaveLength(1);
+      expect(alertText(tabs.second)).toContain('deleted or has expired');
+    } finally {
+      await tabs.close();
+      if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate);
+      if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke);
+    }
+  });
+
+  it('never requests the microphone for a session deleted in another tab', async () => {
+    const mic = stubMicrophone(true);
+    const tabs = await openTwoTabs();
+    try {
+      await click(tabs.first, 'Delete session');
+      await click(tabs.second, 'Request microphone and start audio recording');
+      expect(mic.getUserMedia).not.toHaveBeenCalled();
+      expect(mic.recorders).toHaveLength(0);
+      expect(alertText(tabs.second)).toContain('deleted or has expired');
+    } finally { await tabs.close(); mic.restore(); }
+  });
+
+  it('does not store a clip for a session deleted in another tab while recording', async () => {
+    const mic = stubMicrophone(true);
+    const store = memoryAudioStore();
+    const tabs = await openTwoTabs({store, durable: true});
+    try {
+      await click(tabs.second, 'Request microphone and start audio recording');
+      await waitFor(() => expect(mic.recorders).toHaveLength(1));
+      await click(tabs.first, 'Delete session');
+      await click(tabs.second, 'Stop audio recording');
+      await waitFor(() => expect(alertText(tabs.second)).toContain('deleted or has expired'));
+      expect(store.put).not.toHaveBeenCalled();
+      expect(store.rows.size).toBe(0);
+      expect(statusText(tabs.second).some(text => text.includes('Saving audio'))).toBe(false);
+    } finally { await tabs.close(); mic.restore(); }
+  });
+
+  it('evaluates the stored answers in a stale tab, so the feedback survives a restart', async () => {
+    const tabs = await openTwoTabs();
+    const restarted = document.createElement('div'); document.body.append(restarted);
+    const root = createRoot(restarted);
+    try {
+      await answer(tabs.second, 'Describe a challenge.', 'Older answer.');
+      await answer(tabs.first, 'Describe a challenge.', 'Newer answer from the first tab.');
+      await click(tabs.first, 'Evaluate local feedback');
+      await click(tabs.second, 'Evaluate local feedback');
+      expect(answerBox(tabs.second).value).toBe('Newer answer from the first tab.');
+      await tabs.close();
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]}
+        sessionStorage={localStorage} fetcher={scopedFetcher('profile', 'job', pack)}/>));
+      await waitFor(() => getByRole(restarted, 'button', {name: 'Delete local feedback'}));
+      expect((getByRole(restarted, 'textbox', {name: /^Describe a challenge\./}) as HTMLTextAreaElement).value).toBe('Newer answer from the first tab.');
+    } finally { await tabs.close(); await act(async () => root.unmount()); restarted.remove(); }
+  });
+
+  it('closes a stale tab instead of evaluating over a session stopped elsewhere', async () => {
+    const tabs = await openTwoTabs();
+    try {
+      await answer(tabs.second, 'Describe a challenge.', 'Draft.');
+      await answer(tabs.first, 'Describe a challenge.', 'Final answer.');
+      await click(tabs.first, 'Stop practice session');
+      await click(tabs.second, 'Evaluate local feedback');
+      expect(alertText(tabs.second)).toContain('already stopped');
+      expect(queryByRole(tabs.second, 'button', {name: 'Stop practice session'})).toBeNull();
+      expect(localStorage.getItem('mjobs.mock-interview-feedback.v1:profile:job')).toBeNull();
+      await click(tabs.second, 'Evaluate local feedback');
+      expect(getByRole(tabs.second, 'button', {name: 'Delete local feedback'})).toBeTruthy();
+    } finally { await tabs.close(); }
+  });
+
+  it('refreshes another tab from live storage events without a reload', async () => {
+    const tabs = await openTwoTabs();
+    try {
+      await answer(tabs.first, 'Describe a challenge.', 'Newest answer from the first tab.');
+      expect(answerBox(tabs.second).value).toBe('');
+      await broadcastSessions();
+      expect(answerBox(tabs.second).value).toBe('Newest answer from the first tab.');
+      await click(tabs.first, 'Stop practice session');
+      await broadcastSessions();
+      expect(answerBox(tabs.second).readOnly).toBe(true);
+      expect(answerBox(tabs.second).value).toBe('Newest answer from the first tab.');
+      expect(alertText(tabs.second)).toContain('already stopped');
+      await click(tabs.first, 'Delete session');
+      await broadcastSessions();
+      expect(queryByRole(tabs.second, 'article', {name: /^Practice session /})).toBeNull();
+      expect(localStorage.getItem(key)).toBeNull();
+    } finally { await tabs.close(); }
+  });
+
+  it.each(['stop', 'delete'] as const)('stops a live microphone when another tab %ss the session', async action => {
+    const mic = stubMicrophone(true);
+    const store = memoryAudioStore();
+    const tabs = await openTwoTabs({store, durable: true});
+    try {
+      await click(tabs.second, 'Request microphone and start audio recording');
+      await waitFor(() => expect(mic.recorders).toHaveLength(1));
+      expect(statusText(tabs.second).some(text => text.includes('Microphone recording is active'))).toBe(true);
+      await click(tabs.first, action === 'stop' ? 'Stop practice session' : 'Delete session');
+      await broadcastSessions();
+      const recorder = mic.recorders[0];
+      expect(recorder.state).not.toBe('recording');
+      expect((recorder.stream.getTracks()[0].stop as ReturnType<typeof vi.fn>)).toHaveBeenCalled();
+      expect(statusText(tabs.second).some(text => text.includes('Microphone recording is active'))).toBe(false);
+      expect(statusText(tabs.second).some(text => text.includes('Saving audio'))).toBe(false);
+      expect(queryByRole(tabs.second, 'button', {name: 'Export audio recording'})).toBeNull();
+      expect(alertText(tabs.second)).toContain(action === 'stop' ? 'already stopped' : 'deleted or has expired');
+      expect(alertText(tabs.second)).toContain('The recording in this tab was stopped and not kept.');
+      expect(store.put).not.toHaveBeenCalled();
+      expect(store.rows.size).toBe(0);
+    } finally { await tabs.close(); mic.restore(); }
+  });
+
+  it.each(['the recording tab', 'another tab'] as const)('never exports audio deleted in %s from the recording tab memory', async deletedIn => {
+    const mic = stubMicrophone(true);
+    const store = memoryAudioStore();
+    const createObjectURL = vi.fn(() => 'blob:deleted-interview-audio');
+    const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+    Object.defineProperty(URL, 'createObjectURL', {configurable: true, value: createObjectURL});
+    Object.defineProperty(URL, 'revokeObjectURL', {configurable: true, value: vi.fn()});
+    const linkClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const tabs = await openTwoTabs({store, durable: true});
+    try {
+      await click(tabs.second, 'Request microphone and start audio recording');
+      await waitFor(() => expect(mic.recorders).toHaveLength(1));
+      await click(tabs.second, 'Stop audio recording');
+      await waitFor(() => expect(statusText(tabs.second).some(text => text.includes('Audio saved in this browser only'))).toBe(true));
+      if (deletedIn === 'another tab') {
+        await broadcastSessions();
+        await waitFor(() => getByRole(tabs.first, 'button', {name: 'Delete saved audio'}));
+        await click(tabs.first, 'Delete saved audio');
+        // Deleting saved audio raises no storage event, so the recording tab still offers its clip until used.
+        await click(tabs.second, 'Export audio recording');
+        await waitFor(() => expect(statusText(tabs.second).some(text => text.includes('was deleted, possibly in another tab'))).toBe(true));
+      } else {
+        await click(tabs.second, 'Delete saved audio');
+      }
+      await waitFor(() => expect(queryByRole(tabs.second, 'button', {name: 'Export audio recording'})).toBeNull());
+      expect(statusText(tabs.second).some(text => text.includes('Audio saved in this browser only'))).toBe(false);
+      expect(createObjectURL).not.toHaveBeenCalled();
+      expect(linkClick).not.toHaveBeenCalled();
+      expect(store.rows.size).toBe(0);
+    } finally {
+      await tabs.close(); mic.restore(); linkClick.mockRestore();
+      if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate); else delete (URL as {createObjectURL?: unknown}).createObjectURL;
+      if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke); else delete (URL as {revokeObjectURL?: unknown}).revokeObjectURL;
+    }
+  });
+
+  it('does not store a durable clip finished after another tab stopped the session', async () => {
+    const mic = stubMicrophone(true);
+    const store = memoryAudioStore();
+    const tabs = await openTwoTabs({store, durable: true});
+    try {
+      await click(tabs.second, 'Request microphone and start audio recording');
+      await waitFor(() => expect(mic.recorders).toHaveLength(1));
+      await click(tabs.first, 'Stop practice session');
+      await click(tabs.second, 'Stop audio recording');
+      await waitFor(() => expect(alertText(tabs.second)).toContain('already stopped'));
+      expect(store.put).not.toHaveBeenCalled();
+      expect(store.rows.size).toBe(0);
+      expect(statusText(tabs.second).some(text => text.includes('Audio saved in this browser'))).toBe(false);
+      expect(queryByRole(tabs.second, 'button', {name: 'Export audio recording'})).toBeNull();
+    } finally { await tabs.close(); mic.restore(); }
+  });
+
+  it('removes a durable clip whose save was pending when another tab stopped the session', async () => {
+    const mic = stubMicrophone(true);
+    const gate = deferred<void>();
+    const store = memoryAudioStore({putGate: gate.promise});
+    const tabs = await openTwoTabs({store, durable: true});
+    try {
+      await click(tabs.second, 'Request microphone and start audio recording');
+      await waitFor(() => expect(mic.recorders).toHaveLength(1));
+      await click(tabs.second, 'Stop audio recording');
+      expect(store.put).toHaveBeenCalledTimes(1);
+      expect(store.rows.size).toBe(1);
+      await click(tabs.first, 'Stop practice session');
+      await act(async () => gate.resolve());
+      await waitFor(() => expect(alertText(tabs.second)).toContain('already stopped'));
+      expect(store.rows.size).toBe(0);
+      expect(statusText(tabs.second).some(text => text.includes('Audio saved in this browser'))).toBe(false);
+    } finally { await tabs.close(); mic.restore(); }
+  });
+});

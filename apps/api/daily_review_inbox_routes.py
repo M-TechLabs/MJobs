@@ -16,7 +16,7 @@ from apps.api.daily_review_inbox import (
     read_review_decisions,
     record_review_decision,
 )
-from services.applications.review_queue import _state_blockers
+from services.applications.review_queue import TERMINAL_STATES, derive_review_blockers
 
 
 _ATTENTION_STATES = frozenset({
@@ -161,72 +161,136 @@ def _material_change_times(store, job_ids: list[str], *, start: datetime,
     return result
 
 
-def _current_application_attention_times(store, profile_id: str,
+def _current_application_attention_times(store, profile_id: str, profile_version: str,
                                          job_ids: list[str]) -> dict[str, datetime]:
-    """Return timestamps for current, typed application blockers only.
+    """Return timestamps for current, typed application review blockers only.
 
-    Store.transition writes its state-named audit row in the same transaction
-    as the application update. Rank all state transitions first so a later
-    non-blocking state suppresses an older blocker instead of resurrecting it.
-    The current application row supplies the authoritative profile/job scope.
+    Use the canonical review-queue blocker contract: persisted application state,
+    the latest current question preflight, and current document validation. Rank
+    state transitions and preflights first so stale or superseded records never
+    resurrect an older attention item. The current application row supplies the
+    authoritative profile/job scope.
     """
     if not job_ids:
         return {}
     applications = m.applications
-    application_ids = select(applications.c.id).where(
-        applications.c.profile_id == profile_id,
-        applications.c.job_id.in_(job_ids),
-    )
-    state_rank = func.row_number().over(
-        partition_by=m.audit.c.entity_id,
-        order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc()),
-    ).label("state_rank")
-    latest_states = select(
-        m.audit.c.entity_id.label("application_id"),
-        m.audit.c.action,
-        m.audit.c.timestamp,
-        m.audit.c.id,
-        state_rank,
-    ).where(
-        m.audit.c.entity_id.in_(application_ids),
-        m.audit.c.action.in_(m.APPLICATION_STATES),
-    ).subquery()
     with store.engine.connect() as connection:
-        rows = connection.execute(select(
+        application_rows = connection.execute(select(
             applications.c.id,
             applications.c.job_id,
             applications.c.profile_id,
+            applications.c.profile_version,
             applications.c.state,
             applications.c.target,
             applications.c.trace,
-            latest_states.c.action,
-            latest_states.c.timestamp,
-        ).select_from(applications.join(
-            latest_states, latest_states.c.application_id == applications.c.id,
-        )).where(
+            applications.c.route_id,
+            applications.c.document_version,
+        ).where(
             applications.c.profile_id == profile_id,
             applications.c.job_id.in_(job_ids),
-            applications.c.state == latest_states.c.action,
-            latest_states.c.state_rank == 1,
         ).limit(len(job_ids))).mappings().all()
+        active = [row for row in application_rows if row["state"] not in TERMINAL_STATES]
+        if not active:
+            return {}
+        application_ids = [row["id"] for row in active]
 
-    result = {}
-    for row in rows:
-        state = row["state"]
-        if (row["profile_id"] != profile_id or row["job_id"] not in job_ids
-                or state not in _ATTENTION_STATES):
+        state_rank = func.row_number().over(
+            partition_by=m.audit.c.entity_id,
+            order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc()),
+        ).label("state_rank")
+        latest_states = select(
+            m.audit.c.entity_id.label("application_id"),
+            m.audit.c.action,
+            m.audit.c.timestamp,
+            m.audit.c.id,
+            state_rank,
+        ).where(
+            m.audit.c.entity_id.in_(application_ids),
+            m.audit.c.action.in_(m.APPLICATION_STATES),
+        ).subquery()
+        state_rows = connection.execute(select(
+            latest_states.c.application_id,
+            latest_states.c.action,
+            latest_states.c.timestamp,
+        ).where(latest_states.c.state_rank == 1).limit(len(application_ids))).mappings().all()
+        state_by_application = {row["application_id"]: row for row in state_rows}
+
+        preflight_rank = func.row_number().over(
+            partition_by=m.audit.c.entity_id,
+            order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc()),
+        ).label("preflight_rank")
+        latest_preflights = select(
+            m.audit.c.entity_id.label("application_id"),
+            m.audit.c.id,
+            m.audit.c.payload,
+            m.audit.c.timestamp,
+            preflight_rank,
+        ).where(
+            m.audit.c.entity_id.in_(application_ids),
+            m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+        ).subquery()
+        preflight_rows = connection.execute(select(
+            latest_preflights.c.application_id,
+            latest_preflights.c.id,
+            latest_preflights.c.payload,
+            latest_preflights.c.timestamp,
+        ).where(latest_preflights.c.preflight_rank == 1).limit(len(application_ids))).mappings().all()
+        preflight_by_application = {row["application_id"]: row for row in preflight_rows}
+
+        document_rows = connection.execute(select(
+            m.documents.c.application_id,
+            m.documents.c.created_at,
+        ).select_from(m.documents.join(
+            applications, applications.c.id == m.documents.c.application_id,
+        )).where(
+            applications.c.id.in_(application_ids),
+            m.documents.c.version == applications.c.document_version,
+        )).mappings().all()
+    document_times: dict[str, datetime] = {}
+    for document in document_rows:
+        occurred = _event_time(document["created_at"])
+        if occurred and (document["application_id"] not in document_times
+                         or occurred > document_times[document["application_id"]]):
+            document_times[document["application_id"]] = occurred
+
+    result: dict[str, datetime] = {}
+    for row in active:
+        application = dict(row)
+        preflight = preflight_by_application.get(application["id"])
+        payload = preflight["payload"] if preflight else None
+        if isinstance(payload, dict):
+            current = (
+                profile_version == application["profile_version"]
+                and payload.get("profile_version") == application["profile_version"]
+                and payload.get("document_version") == application["document_version"]
+                and payload.get("route_id") == application["route_id"]
+            )
+            application["question_preflight"] = {
+                **payload, "event_id": preflight["id"], "is_current": current,
+            }
+        else:
+            application["question_preflight"] = None
+        blockers = derive_review_blockers(store, application, None)
+        if not blockers:
             continue
-        # Reuse the application's existing typed blocker contract. In
-        # particular, USER_INTERVENTION_REQUIRED is attention only when its
-        # persisted trace ends in the exact CAPTCHA_REQUIRED marker.
-        blocker = _state_blockers({
-            "state": state,
-            "target": row["target"],
-            "trace": row["trace"],
-        }, None)
-        occurred = _event_time(row["timestamp"])
-        if blocker and occurred is not None:
-            result[row["job_id"]] = occurred
+        sources = {blocker["source"] for blocker in blockers}
+        times = []
+        if "application_state" in sources:
+            state_row = state_by_application.get(application["id"])
+            if (state_row and state_row["action"] == application["state"]
+                    and application["state"] in _ATTENTION_STATES):
+                occurred = _event_time(state_row["timestamp"])
+                if occurred is not None:
+                    times.append(occurred)
+        if "question_preflight" in sources and isinstance(payload, dict):
+            occurred = (_event_time(payload.get("observed_at"))
+                        or _event_time(preflight["timestamp"]))
+            if occurred is not None:
+                times.append(occurred)
+        if "application_document" in sources and document_times.get(application["id"]):
+            times.append(document_times[application["id"]])
+        if times:
+            result[application["job_id"]] = max(times)
     return result
 
 
@@ -288,7 +352,7 @@ def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
     material_times = _material_change_times(store, [row["id"] for row in selected],
                                             start=start, end=end, matched_at=matched_at)
     attention_times = _current_application_attention_times(
-        store, profile_id, [row["id"] for row in selected],
+        store, profile_id, profile["version"], [row["id"] for row in selected],
     )
     for row in selected:
         first_matched_at = matched_at.get(row["id"])

@@ -127,3 +127,7 @@ RUN mkdir -p /usr/local/lib/node_modules && chown -R runner /usr/local/lib/node_
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 USER runner
+
+# Test workers start with a trimmed environment that keeps HOME and drops PLAYWRIGHT_BROWSERS_PATH,
+# so the default browser location must lead to the baked browsers too.
+RUN mkdir -p /home/runner/.cache && ln -s /ms-playwright /home/runner/.cache/ms-playwright

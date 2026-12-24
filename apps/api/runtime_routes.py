@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from services.discovery.pipeline import MockClient
 from services.runtime_health import read_runtime_health, read_worker_health, REQUIRED_QUEUES
+from services.automation.default_policy import first_run_default_automation_policy
 from workers.operations import QUEUES, limit
 
 
@@ -145,6 +146,7 @@ def create_runtime_router(
             "mode": "LOCAL_FIRST",
             "operation_mode": operation_mode,
             "external_submission_enabled": False,
+            "default_automation_policy": first_run_default_automation_policy(),
             "submission_limits": {
                 "hourly": submission_policy.hourly_limit,
                 "daily": submission_policy.daily_limit,

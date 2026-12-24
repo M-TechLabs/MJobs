@@ -59,6 +59,18 @@ describe('profile AI usage aggregate', () => {
       .toContain('Prompt tokens: 0 · Completion tokens: 0 · Estimated cost: $0.00');
   });
 
+  it('never presents unrecorded calls as zero or as no sent calls', async () => {
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', {
+      run_count: 1, unrecorded_calls: true, token_provenance: 'INCOMPLETE', cost_provenance: 'INCOMPLETE',
+    }));
+    await render('profile-a');
+    const text = getByRole(container, 'region', { name: 'Profile AI evaluation usage' }).textContent;
+    expect(text).toContain('Attempts: unavailable · Sent attempts: unavailable · Fallback attempts: unavailable');
+    expect(text).toContain('Prompt tokens: unavailable · Completion tokens: unavailable · Estimated cost: unavailable');
+    expect(text).toContain('Some calls in this sample have no usage receipt.');
+    expect(text).not.toContain('no sent calls');
+  });
+
   it('clears old-profile data and ignores a late response for that profile', async () => {
     let resolveOld!: (value: ProfileAIUsage) => void;
     apiMock.mockReturnValueOnce(new Promise<ProfileAIUsage>(resolve => { resolveOld = resolve; }));

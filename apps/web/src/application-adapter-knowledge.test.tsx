@@ -31,6 +31,36 @@ describe('application adapter knowledge', () => {
     expect(html).toContain('contact an employer');
   });
 
+  it('names the registered review-first adapter without implying submission', () => {
+    const html = renderToStaticMarkup(<ApplicationAdapterKnowledgePanel knowledge={{
+      provider: 'greenhouse', tenant_identifier: 'acme', basis: 'ROUTE_AND_DISCOVERY',
+      adapter_status: 'REVIEW_REQUIRED', adapter_key: 'greenhouse',
+      adapter_capabilities: {
+        route_normalization: true, form_metadata_extraction: true,
+        submission: false, live_form_interaction: false, document_upload: false,
+      },
+      external_submission_enabled: false,
+    }} />);
+
+    expect(html).toContain('Greenhouse application adapter is available for review-first checks only');
+    expect(html).toContain('human review is required');
+    expect(html).toContain('External application submission remains OFF');
+    expect(html).not.toContain('No supported MJobs application adapter');
+    expect(html).not.toContain('did not choose a provider or adapter');
+  });
+
+  it('surfaces a recognized adapter that cannot list saved-page fields as manual', () => {
+    const html = renderToStaticMarkup(<ApplicationAdapterKnowledgePanel knowledge={{
+      provider: 'bamboohr', tenant_identifier: 'acme', basis: 'ROUTE',
+      adapter_status: 'REVIEW_REQUIRED', adapter_key: 'bamboohr',
+      saved_page_field_review: false, external_submission_enabled: false,
+    }} />);
+
+    expect(html).toContain('cannot list its form fields from a saved page');
+    expect(html).toContain('Complete the form manually');
+    expect(html).not.toContain('available for review-first checks');
+  });
+
   it('does not choose among ambiguous ATS discovery candidates', () => {
     const html = renderToStaticMarkup(<ApplicationAdapterKnowledgePanel knowledge={{
       provider: null, tenant_identifier: null, basis: 'AMBIGUOUS',

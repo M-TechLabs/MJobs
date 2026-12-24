@@ -213,6 +213,42 @@ describe('job comparison client', () => {
     }
   });
 
+  it('preserves signed feedback and preferred-skill deduction contributions', async () => {
+    const reconciled = {
+      ...responseBody,
+      jobs: [
+        {
+          ...responseBody.jobs[0],
+          match_score: 55.37,
+          scoring_contributions: [
+            ...responseBody.jobs[0].scoring_contributions,
+            {
+              dimension: 'feedback_preference_salary', weight: 15, raw_score: 0,
+              weighted_contribution: -8.3,
+              explanation: 'Reviewed salary feedback preference reduced the score.',
+              provenance: { source: 'FEEDBACK_PREFERENCE_SALARY_FIT',
+                evidence_ref: 'match:fit_factors/salary' },
+            },
+            {
+              dimension: 'preferred_skill_deduction_kubernetes', weight: 3, raw_score: 0,
+              weighted_contribution: -3,
+              explanation: 'Preferred skill explicitly denied in approved profile evidence: Kubernetes (-3 points).',
+              provenance: { source: 'EXPLICIT_APPROVED_DENIAL',
+                evidence_ref: 'preferred_skill_denial:KUBERNETES' },
+            },
+          ],
+        },
+        responseBody.jobs[1],
+      ],
+    };
+    const result = await createJobComparisonClient(
+      vi.fn().mockResolvedValue(jsonResponse(reconciled)),
+    ).compare(profileId, searchProfileId, jobIds);
+    expect(result).toEqual(reconciled);
+    expect(result.jobs[0].scoring_contributions.map(row => row.weighted_contribution))
+      .toContain(-3);
+  });
+
   it('rejects reordered or foreign selected-job IDs', async () => {
     const cases = [
       { ...responseBody, job_ids: ['job 1', 'job 2'] },

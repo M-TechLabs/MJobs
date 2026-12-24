@@ -1,8 +1,22 @@
 """Review-first capability boundary for public Lever application routes.
 
-Lever shares the existing value-free form analyzer and review gates with the
-Greenhouse adapter. Route recognition is provider-specific; live form actions
-and public document uploads remain disabled.
+Implemented surface: exact HTTPS job-route normalization on the allow-listed
+``jobs.lever.co`` and ``jobs.eu.lever.co`` hosts (optional ``/apply`` alias,
+tracking query stripped), bounded local static markup analysis, inherited
+value-free loaded-DOM analysis and native validity checks, and loopback-only
+fixture document selection. Capabilities declare route normalization, form
+metadata extraction, human review for uncertainty, and mock fixture upload as
+true.
+
+Limitations: public autofill, public document upload, live form interaction,
+submission, and confirmation are unsupported and declared false. Unknown,
+custom, sensitive, credential, ambiguous, challenge-protected, malformed,
+multi-form, or unsupported-control forms always stop for human review; no
+applicant values or prompt copy are returned. This module performs no network
+request, browser navigation, credential handling, or anti-bot/access-control
+circumvention. Owned-fixture field fill and dry-run receipts live in the
+separate fixture execution boundary and are limited to synthetic loopback
+fixtures; external submission remains unsupported.
 """
 from __future__ import annotations
 
@@ -28,6 +42,37 @@ _KNOWN_CONTACT_FIELDS = {
     "portfolio", "postal code", "preferred name", "resume", "state", "surname", "website",
     "zip code",
 }
+_CONTACT_INPUT_TYPES = {
+    "text", "email", "tel", "url", "number", "date", "datetime-local", "time",
+    "month", "week", "search", "checkbox", "radio",
+}
+
+
+def _supported_contact_control(field) -> bool:
+    """Reject free-form and non-contact controls for unattended review.
+
+    The analyzer always supplies a tag; handwritten legacy predicate inputs
+    without one keep name/id-only behavior. A visible label cannot make a
+    textarea, file upload, hidden input, submit button, or unknown control type
+    eligible for review-free handling.
+    """
+    if not isinstance(field, Mapping):
+        return False
+    tag = field.get("tag")
+    if tag is None:
+        return True
+    if not isinstance(tag, str):
+        return False
+    normalized_tag = tag.casefold()
+    if normalized_tag not in {"input", "select"}:
+        return False
+    input_type = field.get("input_type")
+    if normalized_tag == "select":
+        return input_type is None
+    if input_type is None:
+        return True
+    return (isinstance(input_type, str)
+            and input_type.casefold() in _CONTACT_INPUT_TYPES)
 
 
 def _known_contact_field(field) -> bool:
@@ -111,8 +156,13 @@ class LeverApplicationAdapter(GreenhouseApplicationAdapter):
             port = parsed.port
         except ValueError:
             return None
+        if not parsed.netloc.isascii():
+            return None
+        host = parsed.hostname or ""
+        if not host.isascii():
+            return None
         if (parsed.scheme.casefold() != "https"
-                or (parsed.hostname or "").casefold() not in _LEVER_HOSTS
+                or host.casefold() not in _LEVER_HOSTS
                 or parsed.username is not None or parsed.password is not None
                 or port is not None or parsed.fragment):
             return None
@@ -127,7 +177,7 @@ class LeverApplicationAdapter(GreenhouseApplicationAdapter):
         requisition = requisition.casefold()
         # Lever's global and EU hosts identify separate instances. Preserve
         # the allowlisted origin in review fingerprints and worker fetches.
-        host = parsed.hostname.casefold()
+        host = host.casefold()
         supplied_tenant = route.get("tenant")
         supplied_requisition = route.get("requisition")
         regional_tenant = ('eu' if host == 'jobs.eu.lever.co' else 'global') + ':' + tenant
@@ -158,6 +208,7 @@ class LeverApplicationAdapter(GreenhouseApplicationAdapter):
             if (not isinstance(field, Mapping)
                     or field.get("ambiguous") is not False
                     or field.get("sensitivity") != "STANDARD"
-                    or not _known_contact_field(field)):
+                    or not _known_contact_field(field)
+                    or not _supported_contact_control(field)):
                 return True
         return False

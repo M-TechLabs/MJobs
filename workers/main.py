@@ -10,7 +10,7 @@ from rq import Worker
 
 from packages.persistence.store import Store
 from packages.domain.operation_mode import operation_mode_from_env
-from workers.dispatch import dispatch_pending
+from workers.dispatch import DISPATCH_DATABASE_LOCK, dispatch_pending
 from workers.operations import CATEGORIES, QUEUES, category_limit, timeout
 from workers.structured_logging import configure_operation_logger
 from services.applications.provider_registry import configured_application_registry
@@ -116,7 +116,9 @@ def _run_with_store(store, operation_mode, log_level):
         thread.start()
         thread_started = True
         redis = Redis.from_url(redis_url, socket_connect_timeout=5, socket_timeout=10)
-        Worker([queue], connection=redis).work(logging_level=log_level)
+        worker = Worker([queue], connection=redis)
+        _serialize_work_horse_fork(worker, DISPATCH_DATABASE_LOCK)
+        worker.work(logging_level=log_level)
     finally:
         try:
             stopped.set()
@@ -135,6 +137,20 @@ def _preload_dispatcher_imports():
     """Load modules the outbox thread could lazily import before any fork."""
     for module_name in _DISPATCHER_LAZY_IMPORTS:
         importlib.import_module(module_name)
+
+
+def _serialize_work_horse_fork(worker, database_lock):
+    """Fork RQ work horses only outside an active dispatcher transaction."""
+    fork_work_horse = getattr(worker, "fork_work_horse", None)
+    if not callable(fork_work_horse):
+        return False
+
+    def serialized_fork(job, queue):
+        with database_lock:
+            return fork_work_horse(job, queue)
+
+    worker.fork_work_horse = serialized_fork
+    return True
 
 
 if __name__ == "__main__":

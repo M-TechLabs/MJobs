@@ -394,6 +394,135 @@ class ApplicationMultipageStateApiTests(unittest.TestCase):
             for row in self._audit_snapshot()
         ))
 
+    def test_save_and_continue_previous_review_and_submit_attempts_are_atomic(self):
+        initial_progress = {
+            "identity": {"full_name": "Synthetic Applicant"},
+            "experience": {"summary": "Initial synthetic experience"},
+        }
+        saved = self.client.post(self.url, json={
+            "request_id": "actions-save-initialize",
+            "action": "SAVE_PROGRESS",
+            "expected_version": 0,
+            "page_id": "identity",
+            "page_order": ["identity", "experience"],
+            "progress": initial_progress,
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["current_page_id"], "identity")
+
+        saved_and_continued = self.client.post(self.url, json={
+            "request_id": "actions-save-and-continue",
+            "action": "SAVE_PROGRESS",
+            "expected_version": 1,
+            "page_id": "identity",
+            "progress": {
+                "identity": {"full_name": "Updated Synthetic Applicant"},
+                "experience": {"summary": "Initial synthetic experience"},
+            },
+        })
+        self.assertEqual(saved_and_continued.status_code, 200, saved_and_continued.text)
+        self.assertEqual(saved_and_continued.json()["version"], 2)
+
+        continued = self.client.post(self.url, json={
+            "request_id": "actions-continue",
+            "action": "NEXT",
+            "expected_version": 2,
+            "page_id": "identity",
+            "next_page_id": "experience",
+            "progress": {},
+        })
+        self.assertEqual(continued.status_code, 200, continued.text)
+        continued_state = continued.json()
+        self.assertEqual(continued_state["current_page_id"], "experience")
+        self.assertEqual(continued_state["progress"], {
+            "identity": {"full_name": "Updated Synthetic Applicant"},
+            "experience": {"summary": "Initial synthetic experience"},
+        })
+
+        returned = self.client.post(self.url, json={
+            "request_id": "actions-previous",
+            "action": "PREVIOUS",
+            "expected_version": 3,
+            "page_id": "experience",
+            "previous_page_id": "identity",
+            "progress": continued_state["progress"],
+        })
+        self.assertEqual(returned.status_code, 200, returned.text)
+        returned_state = returned.json()
+        self.assertEqual(returned_state["current_page_id"], "identity")
+
+        audit_before_review_rejection = self._audit_snapshot()
+        early_review = self.client.post(self.url, json={
+            "request_id": "actions-review-too-early",
+            "action": "REVIEW",
+            "expected_version": 4,
+            "page_id": "identity",
+            "progress": returned_state["progress"],
+        })
+        self.assertEqual(early_review.status_code, 422, early_review.text)
+        self.assertEqual(early_review.json(), {"detail": {"code": "INVALID_TRANSITION"}})
+        self.assertEqual(self.client.get(self.url).json(), returned_state)
+        self.assertEqual(self._audit_snapshot(), audit_before_review_rejection)
+
+        advanced_again = self.client.post(self.url, json={
+            "request_id": "actions-next-again",
+            "action": "NEXT",
+            "expected_version": 4,
+            "page_id": "identity",
+            "next_page_id": "experience",
+            "progress": returned_state["progress"],
+        })
+        self.assertEqual(advanced_again.status_code, 200, advanced_again.text)
+        reviewed = self.client.post(self.url, json={
+            "request_id": "actions-review",
+            "action": "REVIEW",
+            "expected_version": 5,
+            "page_id": "experience",
+            "progress": advanced_again.json()["progress"],
+        })
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        self.assertEqual(reviewed.json()["status"], "REVIEW")
+        self.assertEqual(reviewed.json()["current_page_id"], "review")
+
+        audit_before_submit_attempts = self._audit_snapshot()
+        for index, payload in enumerate((
+            {
+                "request_id": "actions-submit-action",
+                "action": "SUBMIT",
+                "expected_version": 6,
+                "page_id": "review",
+                "progress": reviewed.json()["progress"],
+            },
+            {
+                "request_id": "actions-final-submit-action",
+                "action": "FINAL_SUBMIT",
+                "expected_version": 6,
+                "page_id": "review",
+                "progress": reviewed.json()["progress"],
+            },
+            {
+                "request_id": "actions-submit-field",
+                "action": "REVIEW",
+                "expected_version": 6,
+                "page_id": "experience",
+                "progress": reviewed.json()["progress"],
+                "submit": True,
+            },
+        )):
+            with self.subTest(case=index):
+                rejected = self.client.post(self.url, json=payload)
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+                self.assertEqual(self.client.get(self.url).json(), reviewed.json())
+                self.assertEqual(self._audit_snapshot(), audit_before_submit_attempts)
+        application = self.store.application(self.application_id)
+        self.assertEqual(application["state"], "PREPARED")
+        self.assertIsNone(application["confirmation"])
+        self.assertEqual(self.store.count("application_attempts"), 0)
+        self.assertFalse(any(
+            "submit" in row["action"].casefold() or "confirm" in row["action"].casefold()
+            for row in self._audit_snapshot()
+        ))
+
     def test_navigation_with_empty_progress_keeps_saved_pages_after_reopen(self):
         saved = {"identity": {"full_name": "Synthetic Applicant"}}
         created = self.client.post(self.url, json={

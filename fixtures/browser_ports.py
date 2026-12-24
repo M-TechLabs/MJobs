@@ -4,6 +4,8 @@ import errno
 import secrets
 import socket
 
+OWNED_BROWSER_GRACEFUL_SHUTDOWN_SECONDS = 3
+
 
 def create_browser_server(factory, **kwargs):
     """Keep the bound server/socket; never release a probe and race its caller."""
@@ -29,5 +31,7 @@ def bound_browser_socket():
 
 def run_owned_browser_server(server, *, sockets):
     """Run the owned test server without stranding canceled Windows transports."""
+    if server.config.timeout_graceful_shutdown is None:
+        server.config.timeout_graceful_shutdown = OWNED_BROWSER_GRACEFUL_SHUTDOWN_SECONDS
     with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
         runner.run(server.serve(sockets=sockets))
