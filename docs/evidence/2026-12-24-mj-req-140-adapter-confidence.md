@@ -175,3 +175,35 @@ touches discovery source collectors for Workable/Recruitee, not application
 adapter files; #2102 touches only `services/applications/adapters/recruitee.py`.
 None touch Ashby, Greenhouse, Lever or the helper modules included in their
 revision hashes; the same is true of the PRs currently in the merge queue.
+
+## Revalidation after the #1964 merge with current main (2026-12-24)
+
+Merged current `origin/main` at `df84bc3fe99907eccfbbfd64883f7414da85127e`
+into #1964 as `8bcbd338a166ecdae770b255dcd5399e73f06810`. This main revision
+contains the later shared form changes in `form_review.py`,
+`form_html_context.py`, `adapters/generic_html.py`, and
+`adapters/lever_markup.py`. Before refreshing the record, the unchanged
+`test_review_first_adapters_have_a_fixed_verified_80_score` reproduced Ashby's
+`STALE` result while Greenhouse and Lever remained verified.
+
+After reviewing the evidence for the existing capability record, re-ran its
+cited Ashby unit and owned-fixture integration tests together with focused
+coverage for shared analysis and all four changed form paths:
+
+```text
+python -m pytest -q tests/unit/test_adapter_confidence_140.py tests/unit/test_ashby_application_adapter.py tests/integration/test_ashby_owned_dry_run_225.py tests/unit/test_application_form_analysis.py tests/unit/test_application_form_review.py tests/unit/test_application_form_review_providers.py tests/unit/test_generic_html_application_adapter.py tests/unit/test_lever_markup.py
+```
+
+Result: 122 passed, 353 subtests passed. This rechecked Ashby's exact declared
+capabilities, route normalization, value-free form metadata, human-review
+behavior, owned loopback fixture upload boundary, and the declared-false public
+document upload, live interaction, and submission capabilities. Shared form
+tests covered context extraction/scoping, sensitive-field escalation, generic
+HTML projection, strict Lever parsing, malformed markup, and text boundaries.
+
+Only Ashby's `adapter_revision` pin was refreshed, after those tests passed, to
+`a365cf0f5fde5a9dae744a23c6ff0b414f0df9fbfa471bdbd67e6d4aad570cba`. The
+rubric, capability declarations, test references, and the Greenhouse/Lever
+records were not changed. The recorded public Ashby GET observation was not
+repeated; this revalidation is fixture and shared-code evidence, not a fresh
+live-provider observation.
