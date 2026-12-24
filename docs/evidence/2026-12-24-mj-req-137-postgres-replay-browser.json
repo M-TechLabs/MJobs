@@ -3,9 +3,9 @@
   "github_issue": 138,
   "status": "PARTIAL",
   "starting_revision": "754ee233da0a2d488998aff7064b097348d48b6d",
-  "tested_revision": "4f41dfe4bc137258231a93379dd3a3e55eb041fa",
-  "tested_tree": "f1a24a755178d65d0bed2aa4e912f55a1f1145a5",
-  "scope": "PostgreSQL durable state-transition oracle additions (concurrent/stale writer rejection, restart readback, exact-replay idempotence) plus executed headless Chromium confirmation-consumer acceptance on the current main-based slice.",
+  "tested_revision": "35c1d0645a3fe972f10a1ee4c7db1f63a7a94d43",
+  "tested_tree": "7089394b0e06bac0bbe5a5cbac81258791f80fd0",
+  "scope": "PostgreSQL durable state-transition oracle additions (concurrent/stale writer rejection, restart readback, exact-replay idempotence, duplicate mock SUBMIT replay) with mutation checks, plus executed headless Chromium confirmation-consumer acceptance on the current main-based slice.",
   "criteria_comparison": [
     {
       "status": "PASS",
@@ -20,7 +20,7 @@
     {
       "status": "PASS",
       "scope": "PostgreSQL durable atomic transitions, concurrent/stale writer rejection, restart readback and idempotence.",
-      "evidence": "New cases in tests/integration/test_application_state_machine_postgres.py executed against one bounded disposable PostgreSQL 17 fixture; 9 passed, 18 subtests; fixture disposal verified."
+      "evidence": "New cases in tests/integration/test_application_state_machine_postgres.py executed against one bounded disposable PostgreSQL 17 fixture; 9 passed, 18 subtests; fixture disposal verified. The concurrency race uses mutually legal non-terminal targets (FILLING and REVIEW_REQUIRED) and fails 10/10 when the Store expected-state guard is removed; the replay case exercises duplicate mock SUBMIT requests and also fails under that guard mutation and under removal of the start_attempt replay branch."
     },
     {
       "status": "PASS",
@@ -59,6 +59,22 @@
       "tests": 2,
       "prerequisite": "npm ci --prefix apps/web; npm run build --prefix apps/web (typecheck and vite build PASS)"
     },
+    "mutation_validation": {
+      "expected_state_guard_removed": {
+        "mutation": "Temporarily removed the Store.transition expected-state guard (`if row['state'] not in expected: raise ValueError(...)`) from packages/persistence/store.py.",
+        "concurrency_command": "Guarded PostgreSQL unittest loop running test_concurrent_transition_serializes_and_rejects_stale_writer 10 times.",
+        "concurrency_result": "EXPECTED_FAILURE_CONFIRMED: 10/10 runs failed with AssertionError: 2 != 1 because both FILLING and REVIEW_REQUIRED committed.",
+        "replay_command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- python -m pytest -q tests/integration/test_application_state_machine_postgres.py -k test_restart_readback_and_replay_idempotence",
+        "replay_result": "EXPECTED_FAILURE_CONFIRMED: 1 failed because the stale duplicate SUBMIT assertion no longer raised ValueError.",
+        "restored": "packages/persistence/store.py restored from HEAD; no production mutation remains in the commit."
+      },
+      "duplicate_submit_replay_guard_removed": {
+        "mutation": "Temporarily removed the previous-attempt replay branch from start_attempt in services/applications/attempt_history.py.",
+        "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- python -m pytest -q tests/integration/test_application_state_machine_postgres.py -k test_restart_readback_and_replay_idempotence",
+        "result": "EXPECTED_FAILURE_CONFIRMED: 1 failed with AttemptConflict APPLICATION_ATTEMPT_STATE_CHANGED instead of the idempotent replay result.",
+        "restored": "services/applications/attempt_history.py restored from HEAD; no production mutation remains in the commit."
+      }
+    },
     "static": {
       "catalogue": "PASS",
       "progress_validate": "PASS",
@@ -71,6 +87,6 @@
     "Validation was local on Windows with SQLite, one bounded disposable PostgreSQL 17 fixture, and headless Chromium against the built web distribution; hosted CI, merge queue and independent review were NOT_RUN.",
     "Only the fictional local mock fixture was used; no live credentials, real employer submissions, external provider calls or paid services were used, and real application submission remains OFF.",
     "SUBMITTED is not a distinct persisted application state; ISSUE_STATE_EQUIVALENCE records it as unconfirmed SUBMITTING until a verified receipt promotes CONFIRMED, so no receipt-free submission outcome is fabricated.",
-    "The PostgreSQL concurrency test proves serialized one-winner behavior across two independent Store engines; Redis was not involved in the Store.transition path."
+    "The PostgreSQL concurrency test proves serialized one-winner behavior across two independent Store engines; Redis was not involved in the Store.transition path. Mutation runs were temporary local edits restored from HEAD and are not part of the committed tree."
   ]
 }
