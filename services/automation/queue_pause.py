@@ -27,6 +27,11 @@ _QUEUE_SWITCHES = {
     "PREPARE": ("application_prep_enabled", "document_generation_enabled"),
 }
 QUEUE_PAUSE_KINDS = frozenset(_QUEUE_SWITCHES)
+RESUME_COLLECTION_CHECKPOINT = "resume_collection_checkpoint"
+RESUME_PREPARE_CHECKPOINT = "resume_prepare_checkpoint"
+INTERNAL_RESUME_CHECKPOINTS = frozenset({
+    RESUME_COLLECTION_CHECKPOINT, RESUME_PREPARE_CHECKPOINT,
+})
 
 
 def _profile_id(kind, entity_id, params):

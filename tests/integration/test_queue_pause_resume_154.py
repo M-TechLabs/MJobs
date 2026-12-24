@@ -620,6 +620,73 @@ class QueuePauseResumePrepareTests(unittest.TestCase):
             )).scalars())
         self.assertEqual(len(prepared_events), 1)
 
+    def test_replayed_application_request_returns_post_commit_paused_operation(self):
+        request_id = "queue-pause-prepare-replay"
+        queued = self._queue_prepare(request_id)
+        operation_id = queued["operation_id"]
+        original_prepare = worker_tasks.prepare
+        paused_once = {"done": False}
+
+        def prepare_then_pause(*args, **kwargs):
+            result = original_prepare(*args, **kwargs)
+            if not paused_once["done"]:
+                paused_once["done"] = True
+                profile = self.store.profile("fixture")
+                profile["preferences"]["automation_switches"][
+                    "application_prep_enabled"
+                ] = False
+                self.store.save_profile(profile)
+            return result
+
+        with patch("workers.tasks.prepare", side_effect=prepare_then_pause):
+            paused = self._execute(operation_id)
+        self.assertEqual(paused["status"], "PAUSED", paused)
+        row = self._row(operation_id)
+        self.assertEqual((row["state"], row["error"]), ("QUEUED", APP_PREP_OFF))
+        self.assertEqual(
+            row["params"].get("resume_prepare_checkpoint"),
+            {"application_id": queued["application_id"]},
+        )
+        self.assertEqual(self._count(m.applications), 1)
+        self.assertEqual(self._count(m.documents), 2)
+        self.assertEqual(self._count(m.operations), 1)
+
+        self._set_switches(application_prep_enabled=True)
+        replay_payload = {
+            "profile_id": "fixture",
+            "job_id": self.job_id,
+            "request_id": request_id,
+        }
+        replay = self.client.post("/applications", json=replay_payload)
+        self.assertEqual(replay.status_code, 202, replay.text)
+        replayed = replay.json()
+        self.assertEqual(replayed["operation_id"], operation_id)
+        self.assertEqual(replayed["state"], "QUEUED")
+        self.assertEqual(replayed["application_id"], queued["application_id"])
+        self.assertEqual(self._count(m.operations), 1)
+        self.assertEqual(self._count(m.applications), 1)
+        self.assertEqual(self._count(m.documents), 2)
+
+        with patch("workers.tasks.prepare",
+                   side_effect=AssertionError("committed preparation must not rerun")):
+            completed = self._execute(operation_id)
+        self.assertEqual(completed["status"], "COMPLETED", completed)
+        row = self._row(operation_id)
+        self.assertEqual((row["state"], row["attempt_count"]), ("COMPLETED", 2))
+        self.assertNotIn("resume_prepare_checkpoint", row["params"])
+        self.assertEqual(self._count(m.operations), 1)
+        self.assertEqual(self._count(m.applications), 1)
+        self.assertEqual(self._count(m.documents), 2)
+
+        replay_after = self.client.post("/applications", json=replay_payload)
+        self.assertEqual(replay_after.status_code, 202, replay_after.text)
+        replayed_after = replay_after.json()
+        self.assertEqual(replayed_after["operation_id"], operation_id)
+        self.assertEqual(replayed_after["state"], "COMPLETED")
+        self.assertEqual(self._count(m.operations), 1)
+        self.assertEqual(self._count(m.applications), 1)
+        self.assertEqual(self._count(m.documents), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,9 @@ from packages.domain.operation_types import validate_operation_type
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.audit_history import record_application_preparation_event
-from services.automation.queue_pause import filter_paused_queue_rows
+from services.automation.queue_pause import (
+    filter_paused_queue_rows, INTERNAL_RESUME_CHECKPOINTS,
+)
 from workers.operations import (
     QUEUES,
     fence_saved_search_admission,
@@ -58,7 +60,9 @@ def enqueue_operation(store, kind, entity_id, params, *, connection=None, prepar
                 )).mappings().first()
                 if prior:
                     original = {k: v for k, v in prior["params"].items()
-                                if k not in {"preparation_priority", "pipeline_workbench_action_fingerprint"}}
+                                if k not in {"preparation_priority",
+                                             "pipeline_workbench_action_fingerprint"}
+                                and k not in INTERNAL_RESUME_CHECKPOINTS}
                     requested = dict(params)
                     if reuse_saved_tailor_resume and "tailor_resume" in original:
                         requested["tailor_resume"] = original["tailor_resume"]

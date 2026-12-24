@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
 
 from packages.domain.safety import Fact
-from packages.domain.profile import ContactDetails, JobPreferences
+from packages.domain.profile import AutomationGlobalSwitches, ContactDetails, JobPreferences
 from packages.domain.operation_mode import WorkspaceModeError, parse_operation_mode
 from packages.persistence import models as m
 from services.normalization.jobs import canonical_job_view, raw_posting_view
@@ -232,6 +232,10 @@ class Store:
         # revocation rather than silently defaulting it on every legacy profile save.
         previous_preferences = previous.get('preferences', {})
         incoming_preferences = profile.get('preferences', previous_preferences)
+        automation_switches_supplied = (
+            isinstance(incoming_preferences, dict)
+            and 'automation_switches' in incoming_preferences
+        )
         # An older client may edit other preferences while this setting is off.
         if ('form_preparation_enabled' not in incoming_preferences
                 and 'form_preparation_enabled' in previous_preferences):
@@ -315,7 +319,8 @@ class Store:
                 ).values(version=current))
                 if claimed.rowcount != 1:
                     raise ProfileVersionConflict("Profile changed while this save was being prepared; reload before saving")
-                if expected_automation_version is not None:
+                if expected_automation_version is not None or (
+                        expected_version is not None and automation_switches_supplied):
                     from services.automation.global_switches import automation_switches_version
                     contact = connection.execute(select(m.profile_versions.c.contact).where(
                         m.profile_versions.c.id == identity(profile["id"], current),
@@ -325,9 +330,17 @@ class Store:
                         preferences.get("automation_switches")
                         if isinstance(preferences, dict) else {}
                     )
-                    if automation_switches_version(
-                            profile["id"], current, current_switches,
-                    ) != expected_automation_version:
+                    stored_switches = AutomationGlobalSwitches.model_validate(
+                        current_switches or {},
+                    ).model_dump()
+                    if expected_automation_version is not None:
+                        if automation_switches_version(
+                                profile["id"], current, stored_switches,
+                        ) != expected_automation_version:
+                            raise ProfileVersionConflict(
+                                "Automation switches changed; reload before saving",
+                            )
+                    elif stored_switches != profile['preferences']['automation_switches']:
                         raise ProfileVersionConflict(
                             "Automation switches changed; reload before saving",
                         )
