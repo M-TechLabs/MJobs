@@ -17,8 +17,9 @@ from services.notifications import configuration as subject
 from services.notifications.contract import NotificationError
 from tests.unit.test_notification_configuration import config_data, email_config_data
 
+_WINDOWS_ONLY_REASON = "Native Windows owner-only file ACL check"
 pytestmark = pytest.mark.skipif(
-    os.name != "nt", reason="Native Windows owner-only file ACL check",
+    os.name != "nt", reason=_WINDOWS_ONLY_REASON,
 )
 
 LOGGER = "services.notifications.credential_acl"
