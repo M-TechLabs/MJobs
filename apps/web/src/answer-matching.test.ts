@@ -7,6 +7,24 @@ describe('application answer question matching',()=>{
       .toEqual({method:'EXACT_NORMALIZATION',score:1});
   });
 
+  it('keeps symbol-bearing and non-ASCII subjects apart in every matching tier',()=>{
+    for(const [question,saved] of [
+      ['Have you used C++?','Have you used C#?'],
+      ['Have you used C++?','Have you used C?'],
+      ['Have you used .NET?','Have you used NET?'],
+      ['Do you speak fran\u00e7ais?','Do you speak fran ais?'],
+      ['Do you have experience with C++?','Have you used C#?'],
+      ['Have you used the C++?','Have you used C#?'],
+    ]){
+      expect(matchAnswerQuestion(question,saved)).toBeNull();
+      expect(matchAnswerQuestion(saved,question)).toBeNull();
+    }
+    expect(matchAnswerQuestion('Have you used (C#)?','Have you used C\u266f?'))
+      .toEqual({method:'EXACT_NORMALIZATION',score:1});
+    expect(matchAnswerQuestion('Do you have experience with C++?','Have you used C++?'))
+      .toEqual({method:'CURATED_SEMANTIC',score:0.95});
+  });
+
   it('matches fuzzily only when the remaining tokens match after dropping fillers',()=>{
     const cases: [string,string,number][] = [
       [

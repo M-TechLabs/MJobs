@@ -8,6 +8,7 @@ import re
 import stat
 import tempfile
 from threading import Lock
+import unicodedata
 
 from sqlalchemy import func, select, text
 
@@ -38,6 +39,8 @@ _QUESTION_NEGATION = re.compile(
     re.IGNORECASE,
 )
 _FUZZY_FILLER_WORDS = frozenset({"a", "an", "the", "please"})
+# A word, with its "+"/"#" suffix and a leading "." only where it starts a name.
+_QUESTION_TOKEN = re.compile(r"(?:(?<![^ ])\.)?[^ +#.]+[+#]*")
 
 _EXPORT_LOCKS_GUARD = Lock()
 _EXPORT_LOCKS = {}
@@ -190,8 +193,18 @@ def _answer_export_path(application_root, version, file_name):
 
 
 def normalize_question(value):
-    # Keep the ASCII token behavior identical to the browser matcher.
-    return " ".join(re.findall(r"[a-z0-9]+", value.lower()))
+    """Fold case and punctuation while keeping characters that name a subject.
+
+    "C++", "C#" and ".NET" are not "C" or "NET", and non-ASCII letters (with
+    their combining marks) are part of a word. Keep this identical to the
+    browser matcher.
+    """
+    folded = unicodedata.normalize("NFC", value).lower().replace("\u266f", "#")
+    text = "".join(
+        char if char in "+#." or unicodedata.category(char)[0] in "LMN" else " "
+        for char in folded
+    )
+    return " ".join(_QUESTION_TOKEN.findall(text))
 
 
 _SEMANTIC_QUESTION_REWRITES = (

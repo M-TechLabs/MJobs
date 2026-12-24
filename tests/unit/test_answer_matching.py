@@ -43,6 +43,37 @@ class AnswerMatchingTests(unittest.TestCase):
 
         self.assertEqual(result, {"method": "EXACT_NORMALIZATION", "score": 1.0})
 
+    def test_symbols_and_non_ascii_letters_keep_different_subjects_apart(self):
+        match = self.matcher()
+        for question, saved in (
+            # Exact normalization.
+            ("Have you used C++?", "Have you used C#?"),
+            ("Have you used C++?", "Have you used C?"),
+            ("Have you used F#?", "Have you used F?"),
+            ("Have you used .NET?", "Have you used NET?"),
+            ("Do you speak fran\u00e7ais?", "Do you speak fran ais?"),
+            ("\u0e01\u0e32 experience", "\u0e01\u0e35 experience"),
+            # Curated semantic and filler-word fuzzy tiers.
+            ("Do you have experience with C++?", "Have you used C#?"),
+            ("Have you used the C++?", "Have you used C#?"),
+        ):
+            with self.subTest(question=question, saved=saved):
+                self.assertIsNone(match(question, saved))
+                self.assertIsNone(match(saved, question))
+
+    def test_symbol_bearing_subjects_still_match_their_own_variants(self):
+        match = self.matcher()
+        for question, saved, method in (
+            ("HAVE YOU USED C++ ?", "Have you used C++.", "EXACT_NORMALIZATION"),
+            ("Have you used (C#)?", "Have you used C\u266f?", "EXACT_NORMALIZATION"),
+            ("Have you used .NET?", "have you used: .net", "EXACT_NORMALIZATION"),
+            ("Do you speak franc\u0327ais?", "Do you speak fran\u00e7ais?", "EXACT_NORMALIZATION"),
+            ("Do you have experience with C++?", "Have you used C++?", "CURATED_SEMANTIC"),
+            ("Have you used the C#?", "Have you used C#?", "FUZZY"),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(match(question, saved)["method"], method)
+
     def test_fuzzy_matching_allows_only_filler_word_differences(self):
         cases = (
             (
@@ -254,6 +285,13 @@ class AnswerMatchingTests(unittest.TestCase):
             ["How many years of experience?", "HOW MANY YEARS OF EXPERIENCE!"],
             ["Are you legally authorized for employment in the United States?",
              "Are you authorized to work in the US?"],
+            ["Have you used C++?", "Have you used C#?"],
+            ["Have you used .NET?", "Have you used NET?"],
+            ["Have you used (C#)?", "Have you used C\u266f?"],
+            ["Do you speak franc\u0327ais?", "Do you speak fran\u00e7ais?"],
+            ["\u0e01\u0e32 experience", "\u0e01\u0e35 experience"],
+            ["Do you have experience with C++?", "Have you used C++?"],
+            ["Have you used the C#?", "Have you used C#?"],
         ]
         script = (
             "import fs from 'node:fs';\n"

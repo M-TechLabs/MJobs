@@ -32,7 +32,11 @@ const privateOrLegalQuestion = /\b(?:national origin|military service|served in 
 export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value);
 const isNegatedQuestion = (value:string) => questionNegation.test(value);
 
-export const normalizeAnswerQuestion = (value:string) => value.toLowerCase().match(/[a-z0-9]+/g)?.join(' ')||'';
+// Keep characters that name a subject ("C++", "C#", ".NET", non-ASCII letters and
+// their combining marks) identical to the backend's normalize_question.
+export const normalizeAnswerQuestion = (value:string) => value.normalize('NFC').toLowerCase()
+  .replace(/\u266f/g,'#').replace(/[^\p{L}\p{M}\p{N}+#.]/gu,' ')
+  .match(/(?:(?<![^ ])\.)?[^ +#.]+[+#]*/g)?.join(' ')||'';
 
 const semanticQuestionKey = (value:string) => {
   const normalized=normalizeAnswerQuestion(value);
