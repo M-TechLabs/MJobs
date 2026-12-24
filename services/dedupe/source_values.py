@@ -122,22 +122,29 @@ def _authority_details(connection, source):
     """Return authority plus capture-time employer-source qualification."""
     parsed = urlsplit(source['endpoint'])
     collector_id = source['collector_source_id']
-    if collector_id and source['provider'] in {'greenhouse', 'lever'}:
+    from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
+    provider = source['provider']
+    contract = public_ats_provider_contract(provider)
+    if collector_id and contract is not None:
         collector = connection.execute(select(m.job_sources).where(m.job_sources.c.id == collector_id)).mappings().one()
         tenant = connection.execute(select(m.company_ats_tenants).where(
             m.company_ats_tenants.c.id == source['ats_tenant_id'])).mappings().one_or_none()
-        if source['provider'] == 'greenhouse':
+        if provider == 'greenhouse':
             exact_endpoint = (parsed.scheme == 'https' and parsed.netloc == 'boards-api.greenhouse.io'
                 and parsed.path == f"/v1/boards/{source['tenant']}/jobs" and not parsed.query)
         else:
-            from services.discovery.sources.lever import endpoint as lever_endpoint
-            exact_endpoint = source['endpoint'] == lever_endpoint(source['tenant'])
+            from services.discovery.sources.registry import DEFAULT_SOURCE_ADAPTER_REGISTRY
+            try:
+                exact_endpoint = source['endpoint'] == contract.build_endpoint(
+                    source['tenant'], DEFAULT_SOURCE_ADAPTER_REGISTRY)
+            except (TypeError, ValueError):
+                exact_endpoint = False
         collector_identity_matches = (collector['provider'] == source['provider']
             and collector['tenant'] == source['tenant'] and exact_endpoint)
         collector_matches = collector['enabled'] and collector_identity_matches
         tenant_matches = (tenant and tenant['company_id'] == source['company_id']
             and tenant['provider'] == source['provider'] and tenant['tenant_identifier'] == source['tenant'])
-        if (source['provider'] == 'greenhouse' and collector_identity_matches and tenant_matches
+        if (provider == 'greenhouse' and collector_identity_matches and tenant_matches
                 and source['company_id'] == identity('greenhouse', source['tenant'])):
             return ('VERIFIED_ATS', ['Collected from the configured native Greenhouse API and matching board tenant.',
                                     'This verifies the ATS feed origin, not the employer domain or identity.'], None)
