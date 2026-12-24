@@ -36,6 +36,7 @@ CANONICAL_ROUTES = {
         "https://jobs.lever.co/example/"
         "123e4567-e89b-12d3-a456-426614174000"
     ),
+    "oracle_taleo": "https://acme.taleo.net/careersection/ex/jobdetail.ftl?job=12345",
     "recruitee": "https://example.recruitee.com/o/software-engineer",
     "smartrecruiters": (
         "https://jobs.smartrecruiters.com/example/"

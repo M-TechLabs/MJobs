@@ -32,6 +32,7 @@ STATIC_FORM_PROVIDERS = frozenset({
     "greenhouse",
     "icims",
     "lever",
+    "oracle_taleo",
     "recruitee",
     "workday",
 })

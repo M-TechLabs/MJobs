@@ -47,9 +47,14 @@ or weak discovery evidence requires review. Same-name companies are never joined
 Application detail and route APIs expose current metadata; document preparation
 records the selected route's knowledge in its existing immutable audit event.
 Hints neither rewrite application URLs nor authorize execution. Only explicit
-mock routes in a bound FIXTURE workspace advertise the installed mock adapter;
-real providers report UNSUPPORTED and external submission stays disabled.
-Tests: `python -m unittest tests.integration.test_application_knowledge -v`.
+mock routes in a bound FIXTURE workspace advertise the installed mock adapter.
+For an exact saved ATS route whose provider and URL normalize through the
+configured immutable adapter registry, the projection resolves that review-first
+adapter's key and fail-closed capabilities; it never advertises submission, live
+form interaction, document upload, or autofill. Other real providers report
+UNSUPPORTED and external submission stays disabled.
+Tests: `python -m unittest tests.integration.test_application_knowledge -v` and
+`python -m unittest tests.integration.test_ats_knowledge_handoff_085 -v`.
 
 ## Workday fixture capability boundary (MJ-REQ-224)
 
@@ -66,6 +71,22 @@ not prove this adapter's upload or the full seven-dimension application-adapter
 requirement. Restoring live DOM inspection requires a renderer-independent
 operation deadline and the preserved privacy/deadline regressions; delegating to
 a parent locator timeout does not establish that bound.
+
+## Oracle Taleo review-only adapter (MJ-REQ-122.L05)
+
+`TaleoApplicationAdapter` (`provider="oracle_taleo"`) recognizes only
+`https://<tenant>.taleo.net/careersection/<section>/jobdetail.ftl?job=<id>`
+routes and projects supplied static form markup through the shared value-free
+analyzer. Capabilities declare route normalization, form metadata extraction,
+and human review for uncertainty only; document upload, mock fixture upload,
+live form interaction, and submission are false and no action entry points
+exist. Required, credential, sensitive, ambiguous, challenge-protected, and
+custom-prompt fields remain in review; every non-empty label, aria-label, and
+placeholder must normalize to a known contact prompt. Job search pages,
+`application.jss`, `careersection.ftl`, nested or custom career domains, and
+network fetch, browser interaction, or external submission are not implemented.
+Bounded live read-only validation was NOT_RUN because this dispatch kept live
+provider calls OFF. Tests: `python -m pytest -q tests/unit/test_taleo_adapter_contract_360.py`.
 
 ## Dayforce review-only adapter (MJ-REQ-122.L06)
 

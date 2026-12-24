@@ -26,6 +26,9 @@ ROUTES = (
      {"tenant": "acme", "requisition": "389eb1b8c3ef"}),
     ("icims", "https://careers-example.icims.com/jobs/6534/hr-it--project-manager/job",
      {"tenant": "example", "requisition": "6534"}),
+    ("oracle_taleo",
+     "https://acme.taleo.net/careersection/ex/jobdetail.ftl?job=12345",
+     {"tenant": "acme", "requisition": "12345", "host": "acme.taleo.net"}),
     ("dayforce", "https://us.dayforcehcm.com/CandidatePortal/en-US/acme",
      {"tenant": "acme", "locale": "en-US", "host": "us.dayforcehcm.com"}),
 )
@@ -73,6 +76,7 @@ def test_registry_capabilities_do_not_claim_submission_or_real_upload(provider, 
     ("workday", True),
     ("breezy", True),
     ("icims", True),
+    ("oracle_taleo", True),
     ("bamboohr", False),
     ("dayforce", True),
     # Metadata-only generic extraction shipped in PR #1544 (issue #123, MJ-REQ-122.A10).

@@ -28,6 +28,7 @@ _BUILTINS = (
     ("greenhouse", _factory("services.applications.adapters.greenhouse", "GreenhouseApplicationAdapter")),
     ("icims", _factory("services.applications.adapters.icims", "ICIMSApplicationAdapter")),
     ("lever", _factory("services.applications.adapters.lever", "LeverApplicationAdapter")),
+    ("oracle_taleo", _factory("services.applications.adapters.taleo", "TaleoApplicationAdapter")),
     ("recruitee", _factory("services.applications.adapters.recruitee", "RecruiteeApplicationAdapter")),
     ("smartrecruiters", _factory("services.applications.adapters.smartrecruiters", "SmartRecruitersApplicationAdapter")),
     ("teamtailor", _factory("services.applications.adapters.teamtailor", "TeamtailorApplicationAdapter")),
