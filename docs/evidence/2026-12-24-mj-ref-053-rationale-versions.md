@@ -3,9 +3,10 @@
 Status: implementation evidence for a draft PR; **no acceptance record is
 changed**. #464 stays open and MJ-REF-053 acceptance is not promoted here.
 Base: `origin/main` `b46cc934d`; code/test revision:
-`48a5f710c039774bf4d602d1ea366879c2cb7984`. Synthetic fixtures only; no live
-provider call, container, PostgreSQL instance, external submission or GUI
-window was started.
+`48a5f710c039774bf4d602d1ea366879c2cb7984`, followed by review fixes at
+`c0eda957b` (merged `origin/main` `c3f732f0e` first). Synthetic fixtures only;
+no live provider call, container, PostgreSQL instance, external submission or
+GUI window was started.
 
 ## What changed
 
@@ -64,3 +65,32 @@ window was started.
 - Browser history is verified via the API `versions` endpoints called inside
   the browser page; the existing panel files were left untouched to avoid open
   PR #2058.
+
+## Review follow-up at `c0eda957b`
+
+- Selected-search `scoring_contributions` no longer bypass source binding.
+  Stored contributions are normalized and checked against deterministic
+  recomposition from the stored search criteria when available, otherwise per
+  dimension against the current job/profile snapshot; score, preferred-denial
+  receipt and every contribution's raw score, weight, weighted contribution and
+  provenance must reconcile. Real `match:*` refs now produce factors with exact
+  `job_evidence_ref` pointers (for example `/canonical_job/title` and
+  `/canonical_job/attributes/.../score`) and profile evidence fields/refs. A
+  fabricated contribution is rejected as
+  `MATCH_RATIONALE_CONTRIBUTIONS_INVALID` with `UNKNOWN`/no factors.
+- Cross-fact conflicts (one approved fact supports a skill and another denies
+  or conflicts with it) now cite both the supporting and conflicting fact
+  references in `profile_fact_refs` and the inference text.
+- Version readback now compares the retained brief's scope `source_sha256`
+  with the stored column and rejects tampering as
+  `DECISION_BRIEF_VERSION_CORRUPT`.
+- New regression coverage was added to
+  `tests/integration/test_job_decision_brief_rationale_versions_464.py`.
+- Targeted rerun on `c0eda957b`:
+  `python -m pytest -q tests/integration/test_job_decision_brief_rationale_versions_464.py tests/integration/test_job_decision_brief_api_464.py tests/unit/test_job_decision_brief_464.py tests/unit/test_job_decision_support_464.py tests/browser/test_job_decision_brief_panel_464.py`
+  -> `40 passed, 16 subtests passed`.
+- Migration parent note: `origin/main` does not yet contain PR #2052's
+  `20261223ak01`, and PR #2076 also adds `20261224ro01`; the migration stays
+  parented on `20261222au01` until #2052 merges, and the PR remains draft. Re-run
+  `python -m alembic heads` after #2052/#2076 merges and reparent
+  `20261224jd01` onto the merged head.
