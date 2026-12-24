@@ -100,7 +100,8 @@ class _StaticFormParser:
     The tokenizer accepts a strict HTML subset and raises ``_MarkupParseError``
     on malformed or ambiguous markup rather than guessing like a tolerant
     parser. Raw-text/RCDATA elements are consumed as text until their exact
-    end tag; comments must be simple and closed; template/noscript fail closed.
+    end tag; comments must be simple and closed. A balanced template/noscript
+    element is ignored; a nested one fails closed.
     """
 
     def __init__(self):
