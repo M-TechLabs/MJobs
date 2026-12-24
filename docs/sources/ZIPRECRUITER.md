@@ -20,10 +20,11 @@ machine-learning or AI model. No block was bypassed.
 
 [ZipRecruiter robots.txt](https://www.ziprecruiter.com/robots.txt) (HTTP 200)
 is deny-by-default for unspecified crawlers except `/llms.txt`; named search
-engines receive limited allowances with `/jobs/` and `/jobs-search` disallowed,
-and AI training bots are limited to an allowlist with `Disallow: /`. robots.txt
-is crawler guidance, not a jobs API/feed contract or bulk collection
-permission.
+bots receive limited allowances: Bingbot/MSNbot disallow `/jobs/` and
+`/jobs-search`, while Googlebot may access `/jobs/` but disallows
+`/jobs-search` and several job-related paths; AI training bots are restricted
+to an allowlist with `Disallow: /`. robots.txt is crawler guidance, not a jobs
+API/feed contract or bulk collection permission.
 
 The official [ZipRecruiter llms.txt](https://www.ziprecruiter.com/llms.txt)
 (HTTP 200) documents URL patterns and a read-only, no-auth Job Search MCP

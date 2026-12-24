@@ -159,7 +159,7 @@
   ],
   "verification": {
     "focused_command": "python -m pytest -q tests/unit/test_glassdoor_source.py tests/unit/test_company_source_capabilities.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py",
-    "focused_result": "PASS: 61 passed, 65 subtests passed",
+    "focused_result": "PASS: 45 passed, 65 subtests passed",
     "policy_check": "python -m tools.ci.check_repository -> PASS",
     "live_source": "BLOCKED: Glassdoor Terms prohibit scraping/stripping/mining without express written permission; public policy pages returned HTTP 403 Humans only blocks; jobs API requires approved sites/specs/credentials; zero live jobs/API requests"
   },

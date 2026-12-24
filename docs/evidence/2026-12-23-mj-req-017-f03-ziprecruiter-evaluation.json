@@ -24,7 +24,7 @@
     "DIRECT_APPLICATION": false,
     "APPLICATION_STATUS": false
   },
-  "assessment": "ZipRecruiter's official Terms of Use prohibit “crawling” or “scraping”, whether automated, manual, or non-automated, and using any automated system or means, including bots, that sends more requests than a human could reasonably produce in the same period; the publicly indexed official excerpt shows an effective date of August 11, 2026 and restricts ingesting Services content into machine-learning or AI models. The .com terms page returned HTTP 403 Cloudflare challenge; the redirect target ziprecruiter.global/en/terms returned HTTP 200 as a shell, and the quoted terms wording comes from a publicly indexed excerpt without bypassing any block. robots.txt (HTTP 200) is deny-by-default for unspecified crawlers except /llms.txt, with limited named-search-bot allowances and /jobs/ or /jobs-search disallowed. The official llms.txt (HTTP 200) documents a read-only, no-auth Job Search MCP endpoint at https://api.ziprecruiter.com/mcp with a search_jobs tool, but states bot access and training permissions are governed by robots.txt; the prior 2026-12-06 bounded MCP initialize probe returned HTTP 403, so direct access is not established. The Partner Jobs API is for employer listing management, not job-seeker discovery. Partner documentation pages returned HTTP 403 Cloudflare challenge and were not bypassed. This evaluation made zero API calls and zero live job requests; no scraping, retry of the MCP endpoint, alternate headers, browser emulation, proxy, session state, or access-control bypass was attempted.",
+  "assessment": "ZipRecruiter's official Terms of Use prohibit “crawling” or “scraping”, whether automated, manual, or non-automated, and using any automated system or means, including bots, that sends more requests than a human could reasonably produce in the same period; the publicly indexed official excerpt shows an effective date of August 11, 2026 and restricts ingesting Services content into machine-learning or AI models. The .com terms page returned HTTP 403 Cloudflare challenge; the redirect target ziprecruiter.global/en/terms returned HTTP 200 as a shell, and the quoted terms wording comes from a publicly indexed excerpt without bypassing any block. robots.txt (HTTP 200) is deny-by-default for unspecified crawlers except /llms.txt, with limited named-search-bot allowances: Bingbot/MSNbot disallow /jobs/ and /jobs-search, while Googlebot may access /jobs/ but disallows /jobs-search and several job-related paths; AI training bots are restricted to an allowlist with Disallow: /. The official llms.txt (HTTP 200) documents a read-only, no-auth Job Search MCP endpoint at https://api.ziprecruiter.com/mcp with a search_jobs tool, but states bot access and training permissions are governed by robots.txt; the prior 2026-12-06 bounded MCP initialize probe returned HTTP 403, so direct access is not established. The Partner Jobs API is for employer listing management, not job-seeker discovery. Partner documentation pages returned HTTP 403 Cloudflare challenge and were not bypassed. This evaluation made zero API calls and zero live job requests; no scraping, retry of the MCP endpoint, alternate headers, browser emulation, proxy, session state, or access-control bypass was attempted.",
   "policy_findings": {
     "terms_url": "https://www.ziprecruiter.com/terms",
     "terms_redirect_target": "https://www.ziprecruiter.global/en/terms",
@@ -49,7 +49,7 @@
     "robots_url": "https://www.ziprecruiter.com/robots.txt",
     "robots_txt_http_status": 200,
     "robots_txt_grants_collection_rights": false,
-    "robots_txt_notes": "Default user-agent * is deny-by-default except /llms.txt; named search bots have limited allowances with /jobs/ and /jobs-search disallowed; AI training bots are limited to an allowlist with Disallow: /. Crawler guidance is not a jobs API/feed contract or bulk collection permission.",
+    "robots_txt_notes": "Default user-agent * is deny-by-default except /llms.txt; named search bots receive limited allowances: Bingbot/MSNbot disallow /jobs/ and /jobs-search, while Googlebot may access /jobs/ but disallows /jobs-search and several job-related paths; AI training bots are restricted to an allowlist with Disallow: /. Crawler guidance is not a jobs API/feed contract or bulk collection permission.",
     "llms_txt_url": "https://www.ziprecruiter.com/llms.txt",
     "llms_txt_http_status": 200,
     "llms_txt_notes": "Official LLM manifest documents directory URL patterns, a Markdown representation for /c/* and /Jobs/* only with an explicit Accept header, and a read-only no-auth Job Search MCP endpoint at https://api.ziprecruiter.com/mcp with search_jobs tool; states bot access and training permissions are governed by robots.txt; does not grant bulk scraping or collection.",
@@ -129,7 +129,7 @@
     {
       "title": "ZipRecruiter robots.txt",
       "url": "https://www.ziprecruiter.com/robots.txt",
-      "finding": "HTTP 200. Deny-by-default for unspecified crawlers except /llms.txt; named search bots have limited allowances with /jobs/ and /jobs-search disallowed; AI training bots limited to an allowlist with Disallow: /. Crawler guidance is not a collection contract or permission."
+      "finding": "HTTP 200. Deny-by-default for unspecified crawlers except /llms.txt; named search bots receive limited allowances: Bingbot/MSNbot disallow /jobs/ and /jobs-search, while Googlebot may access /jobs/ but disallows /jobs-search and several job-related paths; AI training bots are restricted to an allowlist with Disallow: /. Crawler guidance is not a collection contract or permission."
     },
     {
       "title": "ZipRecruiter llms.txt",
@@ -186,7 +186,7 @@
   ],
   "verification": {
     "focused_command": "python -m pytest -q tests/unit/test_ziprecruiter_source.py tests/unit/test_company_source_capabilities.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py",
-    "focused_result": "PASS: 61 passed, 65 subtests passed",
+    "focused_result": "PASS: 45 passed, 65 subtests passed",
     "policy_check": "python -m tools.ci.check_repository -> PASS",
     "live_source": "BLOCKED: Terms prohibit scraping and unauthorized automated access; robots.txt is deny-by-default except llms.txt; documented MCP endpoint rejected prior bounded initialize probe HTTP 403; zero live jobs/API requests in this evaluation"
   },

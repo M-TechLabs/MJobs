@@ -129,6 +129,8 @@ def test_evidence_records_blocked_terms_and_policy_review_without_scraping():
     assert "scraping" in findings["license_quote"]
     assert findings["robots_txt_http_status"] == expected["robots_txt_http_status"] == 200
     assert findings["robots_txt_grants_collection_rights"] is False
+    assert "Bingbot/MSNbot disallow /jobs/ and /jobs-search" in findings["robots_txt_notes"]
+    assert "Googlebot may access /jobs/" in findings["robots_txt_notes"]
     assert findings["llms_txt_http_status"] == expected["llms_txt_http_status"] == 200
     assert findings["official_public_mcp_documented"] is fixture["policy"]["official_public_mcp_documented"] is True
     assert findings["direct_mcp_access_established"] is fixture["policy"]["direct_mcp_access_established"] is False
@@ -173,6 +175,8 @@ def test_document_records_blocker_and_reevaluation_condition():
     assert "crawling" in document
     assert "scraping" in document
     assert "deny-by-default" in document
+    assert "Bingbot/MSNbot disallow `/jobs/` and `/jobs-search`" in document
+    assert "Googlebot may access `/jobs/`" in document
     assert "https://api.ziprecruiter.com/mcp" in document
     assert "HTTP 403" in document
     assert "No `ziprecruiter` source is registered" in document
