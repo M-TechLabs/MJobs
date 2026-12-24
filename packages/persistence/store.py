@@ -244,6 +244,14 @@ class Store:
                 **incoming_preferences,
                 'automation_switches': previous_preferences['automation_switches'],
             }
+        if ('source_submission_policy' not in incoming_preferences
+                and 'source_submission_policy' in previous_preferences):
+            incoming_preferences = {
+                **incoming_preferences,
+                'source_submission_policy': previous_preferences[
+                    'source_submission_policy'
+                ],
+            }
         incoming_discovery = incoming_preferences.get('company_discovery', {})
         previous_discovery = previous_preferences.get('company_discovery') or {}
         if ('lever_employer_verification' not in incoming_discovery
@@ -424,6 +432,10 @@ class Store:
             data.setdefault('contact', ContactDetails().model_dump())
             data.setdefault('preferences', JobPreferences().model_dump())
             data['preferences'].setdefault('form_preparation_enabled', True)
+            data['preferences'].setdefault(
+                'source_submission_policy',
+                JobPreferences().source_submission_policy.model_dump(),
+            )
             data["answers"] = values["answers"]
             data["facts"] = [snapshot(fact) for fact in session.scalars(
                 select(CareerFactRecord).where(CareerFactRecord.profile_id == profile_id,
