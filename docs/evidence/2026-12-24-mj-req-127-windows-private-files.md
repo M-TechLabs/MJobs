@@ -4,7 +4,8 @@ Issue #128 (MJ-REQ-127), owner decision 2026-12-24. Task
 `task_9d7f6e6a6384`, branch `MulattoTech/build-128-acl`. Base `origin/main`
 `37598714e2deb7b5882613c65d9bd3ba3b517d86`; initial tested source commit
 `22adbdd1c15f5f2603174f0f72bfee679a08b3f3`; review-fix tested source commit
-`efc749760e0f32bccfd2aaf78fdba57eb5f0b598`; evidence commit follows it on the
+`efc749760e0f32bccfd2aaf78fdba57eb5f0b598`; hosted-skip tested source commit
+`8c50c4f6abe16d1b0c8b12d9024564d019bb221c`; evidence commit follows it on the
 same branch. Synthetic temporary files only: no real `.env`, notification token,
 SMTP password file, provider credential, host ACL or production deployment was
 opened or changed, and no full test suite, browser run or frontend build was
@@ -110,6 +111,49 @@ removed with `--rm`; no Docker Desktop or long-lived host process was started.
 | `python -m tools.verification.commit_provenance --commit HEAD` on `22adbdd1c` and `efc749760` | PASS (11 and 2 source files) |
 | Gitleaks v8.30.1 via pinned Docker image `ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f` on a fresh temporary clone, `git /repo --log-opts=<merge-base>..HEAD --redact --no-banner --gitleaks-ignore-path /repo/.gitleaksignore` on `efc749760` | PASS, exit 0, 3 commits scanned, no leaks found; temporary clone removed |
 
+## Hosted skip registration follow-up
+
+Hosted unit run 51622228348 (job 159561498994) on head `3b44fc2e2` passed its
+tests and then failed in `tools.ci.unit_shard_evidence --hosted` with an
+unexpected hosted skip for the new native-Windows ACL test file. The skip
+contract was not loosened and the verifier was not changed.
+
+- Merged current `origin/main` (`1519ffc12ed200a688e6e8368f67de34fa332213`)
+  into the branch as merge commit `c412a2a6f` without conflicts.
+- Registered all 14 collected node IDs of
+  `tests/unit/test_mj_req_127_windows_private_files.py` in
+  `tools/ci/hosted_skip_contract.json` with the exact module marker reason
+  `Native Windows owner-only file ACL check`.
+- Registered
+  `tests/unit/test_start_mjobs.py::StartMJobsTests::test_unusable_windows_environment_path_fails_before_compose_without_path_or_secret`
+  with the exact reason `Windows ACL restriction is Windows-only`.
+- Updated the reviewed unit allowance count from 118 to 133 and added
+  `test_windows_owner_only_acl_and_launcher_skips_are_registered_with_exact_reasons`
+  to `tests/unit/test_final_ci_integrity.py`, including a mismatch rejection.
+
+Verification after the merge and contract update (tested source commit
+`8c50c4f6a`):
+
+- Windows focused pytest over the affected credential, `.env`, launcher,
+  POSIX-mode and CI-integrity files: **205 passed, 15 skipped, 6 subtests
+  passed**. The 15 skips are the POSIX-only mode cases, not passes.
+- Linux short-lived container (`--rm --network none --cap-drop ALL`, existing
+  `mjobs-main-integration:bf2ed4f` image, read-only tree mount):
+  `tests/unit/test_final_ci_integrity.py` and `tests/unit/test_linux_launcher.py`
+  **34 passed, 8 subtests passed**; the 14 targeted native-Windows cases in
+  `test_mj_req_127_windows_private_files.py` all produced the registered exact
+  skip reason.
+- Local hosted reconciliation through `tools.ci.unit_shard_evidence.reconcile(
+  ..., hosted=True)` on the container-produced JUnit and collection manifest
+  accepted all 14 ACL skips (`total=14`); the same hosted reconciliation
+  accepted a synthetic launcher manifest with the one registered launcher skip
+  (`total=6`).
+- Catalogue, progress validation, dashboard check, reference provenance,
+  `git diff --check` and commit provenance PASS.
+- Pinned Docker gitleaks on a fresh temporary clone over the merged branch
+  range on `8c50c4f6a`: exit 0, 5 commits scanned, no leaks found; temporary
+  clone removed.
+
 ## Known limitations / not run
 
 - Full unit/integration suites, browser tests, frontend build and hosted CI were
@@ -122,3 +166,5 @@ removed with `--rm`; no Docker Desktop or long-lived host process was started.
 - Independent exact-head review and integration decisions remain with the
   coordinator/integration owner. This draft PR is `Refs #128` only and must not
   be armed for auto-merge or merged by this task.
+- Hosted `CI / required` on the new head `8c50c4f6a` (plus the final evidence
+  commit) has not rerun yet; it remains the next integration gate.
