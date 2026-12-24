@@ -2,14 +2,14 @@
   "schema_version": 1,
   "requirement_id": "MJ-REQ-127",
   "issue": "https://github.com/M-TechLabs/MJobs/issues/128",
-  "recorded_at_utc": "2026-12-24T23:28:01Z",
+  "recorded_at_utc": "2026-12-24T23:59:30Z",
   "source": {
     "repository": "M-TechLabs/MJobs",
     "branch": "MulattoTech/s128a",
-    "tested_commit": "95bf88ac98fdde5a53621c51c1fc7efb8b303955",
-    "tested_tree": "20510508085015f6a3ebc331cf70f1a3ce7c70dd",
-    "base_main": "7dbb2ecc99f91b2d90ed68a960f331314254c900",
-    "scope": "Verification and evidence only. No product or test source changed in this slice. All executable evidence was produced with the working tree clean at tested_commit 95bf88ac9. The branch fast-forwarded to base_main 7dbb2ecc9 before this evidence commit; the diff between those two commits contains only docs/PROGRESS_CARD.json, docs/PROGRESS_DASHBOARD.md, one unrelated docs/evidence JSON record, planning/REFERENCE_GAP_MATRIX.json and planning/REQUIREMENT_INDEX.json, so the executable source and test tree is identical (tree 20510508085015f6a3ebc331cf70f1a3ce7c70dd).",
+    "tested_commit": "5820be83133d027230d484868a88b258e98fb6ee",
+    "tested_tree": "795d66a00f7ed332468346a748dc21f162b6f989",
+    "base_main": "5bbeb452f38bb784cd0803987d16bee94a0b9771",
+    "scope": "Verification and evidence only. No product or test source changed in this slice. Current origin/main 5bbeb452f38bb784cd0803987d16bee94a0b9771 was merged into the branch as tested_commit 5820be83133d027230d484868a88b258e98fb6ee33d027230d484868a88b258e98fb6ee (tree 795d66a00f7ed332468346a748dc21f162b6f989), and the merge conflict in generated docs/PROGRESS_DASHBOARD.md was resolved by regenerating the derived planning index, dashboard and card from the canonical matrices rather than hand-merging. All executable evidence was produced with the working tree clean at tested_commit; the final commit after tested_commit changes only this evidence record and derived planning matrix/index/dashboard/card files, leaving the executable source and test tree unchanged.",
     "merged_prerequisites": [
       {
         "pr": 1895,
@@ -31,7 +31,7 @@
       },
       {
         "pr": 1951,
-        "merge_commit": "1115d2d64",
+        "merge_commit": "1115d2d649c93a83d74003087395b7cb8b2f5d2d",
         "scope": "Named browser profile metadata persistence after the owned session ends (resolves the previous Windows named-profile failure)."
       }
     ]
@@ -63,52 +63,52 @@
       "name": "windows_targeted_unit",
       "command": "python -m pytest -q -rs tests/unit/test_mj_req_127_credential_logging_boundary.py tests/unit/test_mj_req_127_posix_secret_file_modes.py tests/unit/test_mj_req_127_windows_private_files.py tests/unit/test_credential_store.py tests/unit/test_credential_connection_bounds.py tests/unit/test_browser_profile_privacy.py tests/unit/test_browser_profile_acl.py tests/unit/test_browser_profile_metadata.py tests/unit/test_browser_profile_configuration.py tests/unit/test_browser_debug_capture.py tests/unit/test_init_env.py tests/unit/test_database_exception_privacy.py tests/unit/test_validation_error_privacy.py tests/unit/test_webhook_private_http.py tests/unit/test_gmail_verification.py tests/unit/test_email_provider.py tests/unit/test_notification_credential_compatibility.py tests/unit/test_notification_credential_file_safety.py tests/unit/test_notification_credential_stability.py tests/unit/test_notification_credential_acl_restriction.py tests/unit/test_notification_configuration.py tests/unit/test_notification_protective_recovery.py tests/unit/test_start_mjobs.py",
       "result": "PASS",
-      "summary": "619 passed, 22 skipped, 69 subtests passed in 24.77s on Windows Python 3.12.10. The 22 skips are 21 POSIX-only mode/directory/FIFO assertions and one pre-existing Playwright-internal ProtocolCallback import skip in test_browser_debug_capture.py; none is a credential or Windows ACL check. Real Windows owner-only ACL checks on temporary token, SMTP-password and .env files, including failure injection and symlink/hardlink/directory rejection, executed."
+      "summary": "619 passed, 22 skipped, 69 subtests passed in 17.14s on Windows Python 3.12.10 on merged tested_commit 5820be83133d027230d484868a88b258e98fb6ee. The 22 skips are 21 POSIX-only mode/directory/FIFO assertions and one pre-existing Playwright-internal ProtocolCallback import skip in test_browser_debug_capture.py; none is a credential or Windows ACL check. Real Windows owner-only ACL checks on temporary token, SMTP-password and .env files, including failure injection and symlink/hardlink/directory rejection, executed."
     },
     {
       "name": "windows_targeted_integration",
       "command": "python -m pytest -q -rs tests/integration/test_provider_credentials_api.py tests/integration/test_provider_credential_timeout_api.py tests/integration/test_provider_credential_connection_bounds.py tests/integration/test_credential_error_privacy.py tests/integration/test_gmail_verification_api.py tests/integration/test_gmail_verification_migration.py tests/integration/test_application_log_privacy.py tests/integration/test_mj_req_127_secret_category_logs.py tests/integration/test_browser_profile_acl_windows.py tests/integration/test_named_browser_profile.py tests/integration/test_mj_req_127_browser_session_lifecycle.py",
       "result": "PASS",
-      "summary": "69 passed, 15 skipped, 17 subtests passed in 76.15s. All 15 skips are PostgreSQL-gated credential-error/application-log-privacy cases without MJOBS_TEST_POSTGRES_URL; they were executed in the guarded PostgreSQL run below."
+      "summary": "69 passed, 15 skipped, 17 subtests passed in 57.03s on merged tested_commit 5820be83133d027230d484868a88b258e98fb6ee. All 15 skips are PostgreSQL-gated credential-error/application-log-privacy cases without MJOBS_TEST_POSTGRES_URL; they were executed in the guarded PostgreSQL run below."
     },
     {
       "name": "windows_profile_credential_and_migration",
       "command": "python -m pytest -q -rs tests/integration/test_profile_ai_credentials.py tests/integration/test_provider_credentials_migration.py",
       "result": "PASS",
-      "summary": "19 passed in 22.21s."
+      "summary": "19 passed in 13.28s on merged tested_commit 5820be83133d027230d484868a88b258e98fb6ee."
     },
     {
       "name": "windows_real_chromium_acl_lifecycle",
       "command": "python -m pytest -q -rs tests/integration/test_browser_profile_acl_windows.py tests/integration/test_named_browser_profile.py tests/integration/test_mj_req_127_browser_session_lifecycle.py",
       "result": "PASS",
-      "summary": "10 passed in 14.77s. Headless Chromium only, temporary profiles only, synthetic cookie values only; real Windows DACL capability-ACE attribution/restoration, post-close readmission, named-profile metadata persistence and default/review cookie create-rotate-delete-reopen lifecycle executed. No real user browser profile was opened."
+      "summary": "10 passed in 9.38s on merged tested_commit 5820be83133d027230d484868a88b258e98fb6ee. Headless Chromium only, temporary profiles only, synthetic cookie values only; real Windows DACL capability-ACE attribution/restoration, post-close readmission, named-profile metadata persistence and default/review cookie create-rotate-delete-reopen lifecycle executed. No real user browser profile was opened."
     },
     {
       "name": "windows_real_chromium_readmission_opt_in",
       "command": "MJOBS_WINDOWS_BROWSER_READMISSION_127=1 python -m pytest -q -rs tests/browser/test_windows_browser_profile_readmission_127.py",
       "result": "PASS",
-      "summary": "1 passed, 2 subtests passed in 2.35s. Real headless Chromium loaded only the owned loopback fixture through a deny-only proxy, recorded a synthetic session cookie in the temporary profile, and verified ACL/guard-trace readmission without network egress."
+      "summary": "1 passed, 2 subtests passed in 2.59s on merged tested_commit 5820be83133d027230d484868a88b258e98fb6ee. Real headless Chromium loaded only the owned loopback fixture through a deny-only proxy, recorded a synthetic session cookie in the temporary profile, and verified ACL/guard-trace readmission without network egress."
     },
     {
       "name": "linux_container_posix_permission_and_symlink_suite",
       "image": "mjobs-main-integration:bf2ed4f",
-      "command": "docker run --rm --network none --cap-drop ALL -v <clean worktree>:/repo:ro -w /repo -e PYTHONDONTWRITEBYTECODE=1 -e HOME=/tmp mjobs-main-integration:bf2ed4f -c \"python -m pytest -q -rs -p no:cacheprovider tests/unit/test_mj_req_127_posix_secret_file_modes.py tests/unit/test_mj_req_127_windows_private_files.py tests/unit/test_mj_req_127_credential_logging_boundary.py tests/unit/test_notification_credential_file_safety.py tests/unit/test_notification_credential_stability.py tests/unit/test_notification_credential_acl_restriction.py tests/unit/test_notification_credential_compatibility.py tests/unit/test_notification_protective_recovery.py tests/unit/test_browser_profile_privacy.py tests/unit/test_browser_profile_metadata.py tests/unit/test_browser_profile_acl.py tests/unit/test_browser_profile_configuration.py tests/unit/test_browser_debug_capture.py tests/unit/test_credential_store.py tests/unit/test_credential_connection_bounds.py tests/unit/test_init_env.py tests/unit/test_linux_launcher.py tests/unit/test_database_exception_privacy.py tests/unit/test_validation_error_privacy.py tests/unit/test_webhook_private_http.py tests/unit/test_gmail_verification.py tests/unit/test_email_provider.py\"",
+      "command": "docker run --rm --network none --cap-drop ALL --entrypoint python -v \"C:/Users/Dylan/orca/workspaces/MJobs/s128a:/repo:ro\" -w /repo -e PYTHONDONTWRITEBYTECODE=1 -e HOME=/tmp mjobs-main-integration:bf2ed4f -m pytest -q -rs -p no:cacheprovider tests/unit/test_mj_req_127_posix_secret_file_modes.py tests/unit/test_mj_req_127_windows_private_files.py tests/unit/test_mj_req_127_credential_logging_boundary.py tests/unit/test_notification_credential_file_safety.py tests/unit/test_notification_credential_stability.py tests/unit/test_notification_credential_acl_restriction.py tests/unit/test_notification_credential_compatibility.py tests/unit/test_notification_protective_recovery.py tests/unit/test_browser_profile_privacy.py tests/unit/test_browser_profile_metadata.py tests/unit/test_browser_profile_acl.py tests/unit/test_browser_profile_configuration.py tests/unit/test_browser_debug_capture.py tests/unit/test_credential_store.py tests/unit/test_credential_connection_bounds.py tests/unit/test_init_env.py tests/unit/test_linux_launcher.py tests/unit/test_database_exception_privacy.py tests/unit/test_validation_error_privacy.py tests/unit/test_webhook_private_http.py tests/unit/test_gmail_verification.py tests/unit/test_email_provider.py",
       "result": "PASS",
-      "summary": "544 passed, 24 skipped, 63 subtests passed in 103.22s in a short-lived non-root Linux container with read-only worktree mount. The 24 skips are exactly the registered Windows-only hosted skip contract nodes (14 Native Windows owner-only file ACL check nodes in test_mj_req_127_windows_private_files.py plus 10 Windows ACL/junction/confinement nodes in test_browser_profile_privacy.py). Zero POSIX permission, symlink, hardlink, FIFO or mode checks skipped: real POSIX mode bits, .env umask behavior, symlink/hardlink refusal, aliased profile symlink refusal, symlink/hardlink metadata refusal and FIFO refusal all executed and passed. These tests are not listed in the Linux hosted skip contract and are part of the CI complete unit inventory on ubuntu-24.04; hosted CI execution on the final head remains NOT_RUN for the draft PR.",
+      "summary": "544 passed, 24 skipped, 63 subtests passed in 90.09s on merged tested_commit 5820be83133d027230d484868a88b258e98fb6ee in a short-lived non-root Linux container with read-only worktree mount and --entrypoint python. The 24 skips are exactly the registered Windows-only hosted skip contract nodes (14 Native Windows owner-only file ACL check nodes in test_mj_req_127_windows_private_files.py plus 10 Windows ACL/junction/confinement nodes in test_browser_profile_privacy.py). Zero POSIX permission, symlink, hardlink, FIFO or mode checks skipped: real POSIX mode bits, .env umask behavior, symlink/hardlink refusal, aliased profile symlink refusal, symlink/hardlink metadata refusal and FIFO refusal all executed and passed. These tests are not listed in the Linux hosted skip contract and are part of the CI complete unit inventory on ubuntu-24.04; hosted CI execution on the final head remains NOT_RUN for the draft PR.",
       "note": "The local image predates the pypdf 7.2.0 pin (image has 6.21.4) and pytest-xdist/execnet test tooling added to main after that image was built; these targeted credential and POSIX tests do not import pypdf or require xdist. Hosted CI installs current pins from requirements.lock."
     },
     {
       "name": "linux_container_real_chromium_posix_lifecycle",
       "image": "mjobs-main-integration:bf2ed4f",
-      "command": "docker run --rm --network none --cap-drop ALL -v <clean worktree>:/repo:ro -w /repo -e PYTHONDONTWRITEBYTECODE=1 -e HOME=/tmp mjobs-main-integration:bf2ed4f -c \"python -m pytest -q -rs -p no:cacheprovider tests/integration/test_mj_req_127_browser_session_lifecycle.py\"",
+      "command": "docker run --rm --network none --cap-drop ALL --entrypoint python -v \"C:/Users/Dylan/orca/workspaces/MJobs/s128a:/repo:ro\" -w /repo -e PYTHONDONTWRITEBYTECODE=1 -e HOME=/tmp mjobs-main-integration:bf2ed4f -m pytest -q -rs -p no:cacheprovider tests/integration/test_mj_req_127_browser_session_lifecycle.py",
       "result": "PASS",
-      "summary": "2 passed in 10.43s. Real headless Chromium session-cookie create, rotate, delete and reopen in temporary default and review profiles with synthetic values; asserted POSIX directory modes are owner-only and synthetic values are absent from captured logs and non-session files."
+      "summary": "2 passed in 6.81s on merged tested_commit 5820be83133d027230d484868a88b258e98fb6ee. Real headless Chromium session-cookie create, rotate, delete and reopen in temporary default and review profiles with synthetic values; asserted POSIX directory modes are owner-only and synthetic values are absent from captured logs and non-session files."
     },
     {
       "name": "guarded_postgres_credential_fixtures",
-      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 10 -- python <wrapper mapping MJOBS_TEST_POSTGRES_URL to MJOBS_AI_EVALUATION_POSTGRES_URL and running pytest -q -rs tests/integration/test_credential_error_privacy.py tests/integration/test_application_log_privacy.py tests/integration/test_profile_ai_credentials_postgres.py tests/integration/test_provider_credential_connection_bounds.py>",
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 10 -- python -c \"import os, pytest; os.environ['MJOBS_AI_EVALUATION_POSTGRES_URL'] = os.environ['MJOBS_TEST_POSTGRES_URL']; raise SystemExit(pytest.main(['-q', '-rs', 'tests/integration/test_credential_error_privacy.py', 'tests/integration/test_application_log_privacy.py', 'tests/integration/test_profile_ai_credentials_postgres.py', 'tests/integration/test_provider_credential_connection_bounds.py']))\"",
       "result": "PASS",
-      "summary": "62 passed, 34 subtests passed in 86.46s, no skips. Guard started one bounded disposable postgres:17 container (image digest sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f, project mjobs-fixture-cfd0e6ceb49e) on loopback only and reported Disposed PostgreSQL fixture mjobs-fixture-cfd0e6ceb49e; post-run container inspection showed no remaining mjobs fixture container. Covers credential error privacy including actual PostgreSQL driver detail sanitization, application log privacy on PostgreSQL, profile AI credential routing/rotation/deletion on PostgreSQL (the previously skipped profile-routing suite), and provider credential connection bounds. Synthetic data only; no shared database or host setting changed."
+      "summary": "62 passed, 34 subtests passed in 61.28s, no skips, on merged tested_commit 5820be83133d027230d484868a88b258e98fb6ee. Guard started one bounded disposable postgres:17 container (image digest sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f, project mjobs-fixture-e14f3edf42b1) on loopback only and reported Disposed PostgreSQL fixture mjobs-fixture-e14f3edf42b1; post-run container inspection showed no remaining mjobs fixture container. Covers credential error privacy including actual PostgreSQL driver detail sanitization, application log privacy on PostgreSQL, profile AI credential routing/rotation/deletion on PostgreSQL (the previously skipped profile-routing suite), and provider credential connection bounds. Synthetic data only; no shared database or host setting changed."
     }
   ],
   "repository_validation": [
