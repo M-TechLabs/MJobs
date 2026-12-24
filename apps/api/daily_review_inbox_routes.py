@@ -290,7 +290,10 @@ def _current_application_attention_times(store, profile_id: str, profile_version
         if "application_document" in sources and document_times.get(application["id"]):
             times.append(document_times[application["id"]])
         if times:
-            result[application["job_id"]] = max(times)
+            occurred = max(times)
+            previous = result.get(application["job_id"])
+            if previous is None or occurred > previous:
+                result[application["job_id"]] = occurred
     return result
 
 

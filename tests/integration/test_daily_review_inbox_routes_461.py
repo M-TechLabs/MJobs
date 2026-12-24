@@ -364,6 +364,43 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
             items["job-second"]["event_at"], "2026-12-14T16:45:00+00:00",
         )
 
+    def test_attention_keeps_latest_blocker_across_channel_applications(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.routes.insert(), {
+                "id": "route-job-1-channel",
+                "job_id": "job-1", "company_id": "company-1",
+                "provider": "fixture", "tenant": "fixture",
+                "requisition": "job-1-channel",
+                "url": "https://jobs.example.invalid/job-1/channel",
+            })
+        self._create_application(
+            "profile-a", "job-1", "application-newer-blocker",
+            route_id="route-1", created_at="2026-12-14T18:30:00+00:00",
+        )
+        self._create_application(
+            "profile-a", "job-1", "application-older-blocker",
+            route_id="route-job-1-channel",
+            created_at="2026-12-14T18:00:00+00:00",
+        )
+        self._persist_preflight(
+            "application-newer-blocker",
+            observed_at="2026-12-14T16:50:00+00:00",
+        )
+        self._persist_preflight(
+            "application-older-blocker",
+            observed_at="2026-12-14T16:00:00+00:00",
+        )
+
+        response = self._get("profile-a")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(set(items), {"job-1"})
+        self.assertEqual(items["job-1"]["kind"], "ATTENTION")
+        self.assertEqual(
+            items["job-1"]["event_at"], "2026-12-14T16:50:00+00:00",
+        )
+
     def test_current_preflight_and_document_blockers_are_attention_items(self):
         for job_id, title in (
             ("job-preflight", "Preflight role"),
