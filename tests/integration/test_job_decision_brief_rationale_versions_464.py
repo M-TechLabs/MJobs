@@ -9,10 +9,14 @@ from sqlalchemy import select
 
 from apps.api.main import create_app
 from packages.persistence import models as m
+from packages.persistence.job_decision_briefs import (
+    job_decision_brief_versions as brief_versions,
+)
 from packages.persistence.store import Store
 from services.discovery.lifecycle import capture_revision
 from services.discovery.manual_capture import capture_manual_job
 from services.discovery.matching import recalculate
+from services.discovery.search_profiles import save_search_profile
 from services.matching.job_decision_brief import _digest, _resolve_pointer
 from tests.integration.test_spine import PROFILE
 
@@ -64,6 +68,42 @@ class JobDecisionBriefRationaleVersionsTests(unittest.TestCase):
                 connection, updated, recorded_at="2026-12-24T15:00:00Z",
                 observed_at="2026-12-24T15:00:00Z",
             )
+
+    def _selected_search_criteria(self, weights):
+        save_search_profile(self.store, {
+            "id": "brief-search",
+            "profile_id": "fixture",
+            "name": "Brief search",
+            "enabled": False,
+            "include_titles": [],
+            "exclude_titles": [],
+            "required_keywords": [],
+            "optional_keywords": [],
+            "excluded_keywords": [],
+            "exact_phrases": [],
+            "technology_aliases": {},
+            "remote": "ANY",
+            "employment_types": [],
+            "source_ids": [],
+        })
+        with self.store.engine.begin() as connection:
+            criteria = dict(connection.execute(
+                select(m.search_profiles.c.criteria).where(
+                    m.search_profiles.c.id == "brief-search",
+                )
+            ).scalar_one())
+            criteria["role_scoring_profile"] = {
+                "id": "brief-scoring",
+                "version": "v1",
+                "schema_version": 1,
+                "role_family": "Synthetic Brief Role",
+                "weights": weights,
+                "thresholds": {},
+            }
+            connection.execute(m.search_profiles.update().where(
+                m.search_profiles.c.id == "brief-search",
+            ).values(criteria=criteria))
+        return criteria
 
     def test_persisted_match_rationale_cites_job_and_profile_snapshot_evidence(self):
         job_id = self._capture_job("brief-rationale")
@@ -188,6 +228,181 @@ class JobDecisionBriefRationaleVersionsTests(unittest.TestCase):
         self.assertEqual(missing.status_code, 404, missing.text)
         self.assertEqual(missing.json()["detail"]["code"],
                          "JOB_DECISION_BRIEF_VERSION_NOT_FOUND")
+
+        with self.store.engine.begin() as connection:
+            connection.execute(brief_versions.update().where(
+                brief_versions.c.profile_id == "fixture",
+                brief_versions.c.job_id == job_id,
+                brief_versions.c.sequence == 1,
+            ).values(source_sha256="0" * 64))
+        tampered = self.client.get(self._url(job_id, "/versions/1"))
+        self.assertEqual(tampered.status_code, 409, tampered.text)
+        self.assertEqual(tampered.json()["detail"]["code"],
+                         "DECISION_BRIEF_VERSION_CORRUPT")
+
+    def test_selected_search_contributions_resolve_real_evidence_and_reject_fabrication(self):
+        profile = deepcopy(PROFILE)
+        profile["preferences"] = {
+            "desired_roles": ["Backend Engineer"],
+            "salary_expectations": "$90000-$110000 per year",
+        }
+        self.store.save_profile(profile)
+        job_id = self._capture_job("brief-selected-search")
+        with self.store.engine.begin() as connection:
+            row = dict(connection.execute(
+                select(m.jobs).where(m.jobs.c.id == job_id)
+            ).mappings().one())
+            attributes = dict(row["attributes"])
+            attributes.update({
+                "salary_min": 90000, "salary_max": 110000,
+                "salary_currency": "USD", "salary_period": "YEAR",
+                "salary_source": "EMPLOYER_PROVIDED",
+            })
+            attributes["specialized_signals"] = {
+                "ai_intensity": {
+                    "score": 80,
+                    "provenance": {
+                        "source": "job_metadata", "evidence_ref": "signal-1",
+                    },
+                },
+            }
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == job_id,
+            ).values(attributes=attributes))
+        criteria = self._selected_search_criteria({
+            "skills": 40, "title": 20, "salary": 20, "ai_intensity": 20,
+        })
+        recalculate(self.store, "fixture", scoring_criteria=criteria)
+
+        response = self.client.get(self._url(job_id))
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        rationale = body["match_rationale"]
+        self.assertIn(rationale["state"], {"READY", "PARTIAL"})
+        self.assertNotIn("MATCH_FACTOR_EVIDENCE_UNRESOLVED", body["unknowns"])
+        by_dimension = {
+            factor["dimension"]: factor
+            for factor in rationale["factors"] if factor["dimension"] != "skills"
+        }
+        title = by_dimension["title"]
+        self.assertEqual(title["state"], "POSITIVE_MATCH_INFERENCE")
+        self.assertEqual(title["job_evidence_ref"], "/canonical_job/title")
+        self.assertIn("/canonical_job/title", title["inference"])
+        self.assertIn("preferences.desired_roles", title["inference"])
+        self.assertEqual(title["profile_preference_fields"],
+                         ["preferences.desired_roles"])
+        salary = by_dimension["salary"]
+        self.assertEqual(salary["state"], "POSITIVE_MATCH_INFERENCE")
+        self.assertEqual(
+            salary["job_evidence_ref"],
+            "/canonical_job/attributes/salary_min",
+        )
+        self.assertIn("preferences.salary_expectations", salary["inference"])
+        signal = by_dimension["ai_intensity"]
+        self.assertEqual(signal["state"], "POSITIVE_MATCH_INFERENCE")
+        self.assertEqual(
+            signal["job_evidence_ref"],
+            "/canonical_job/attributes/specialized_signals/ai_intensity/score",
+        )
+        self.assertIn(signal["job_evidence_ref"], signal["inference"])
+        with self.store.engine.connect() as connection:
+            job = dict(connection.execute(
+                select(m.jobs).where(m.jobs.c.id == job_id)
+            ).mappings().one())
+            self.assertEqual(
+                _resolve_pointer({"canonical_job": job}, title["job_evidence_ref"])[0],
+                "Backend Engineer",
+            )
+            self.assertEqual(
+                _resolve_pointer({"canonical_job": job},
+                                 signal["job_evidence_ref"])[0],
+                80,
+            )
+        # The same persisted match remains explainable without the search row
+        # (the fallback deterministic validation still checks every evidence ref).
+        with self.store.engine.begin() as connection:
+            connection.execute(m.search_profiles.delete().where(
+                m.search_profiles.c.id == "brief-search",
+            ))
+        without_search = self.client.get(self._url(job_id))
+        self.assertEqual(without_search.status_code, 200, without_search.text)
+        self.assertEqual(
+            {factor["dimension"]: factor for factor in
+             without_search.json()["match_rationale"]["factors"]
+             if factor["dimension"] != "skills"},
+            by_dimension,
+        )
+
+        with self.store.engine.begin() as connection:
+            match = dict(connection.execute(
+                select(m.matches).where(
+                    m.matches.c.job_id == job_id,
+                    m.matches.c.profile_id == "fixture",
+                )
+            ).mappings().one())
+            components = dict(match["components"])
+            components["scoring_contributions"] = [{
+                "dimension": "skills",
+                "weight": 100.0,
+                "raw_score": 100.0,
+                "weighted_contribution": 100.0,
+                "explanation": "Fabricated perfect match.",
+                "provenance": {
+                    "source": "USER_APPROVED_EXPERIENCE_FACTS",
+                    "evidence_ref": "python",
+                },
+            }]
+            connection.execute(m.matches.update().where(
+                m.matches.c.id == match["id"],
+            ).values(components=components))
+        fabricated = self.client.get(self._url(job_id))
+        self.assertEqual(fabricated.status_code, 200, fabricated.text)
+        fabricated_body = fabricated.json()
+        self.assertEqual(fabricated_body["match_rationale"],
+                         {"state": "UNKNOWN", "factors": []})
+        self.assertIn("MATCH_RATIONALE_CONTRIBUTIONS_INVALID",
+                      fabricated_body["unknowns"])
+        self.assertNotIn("Fabricated perfect match", fabricated.text)
+        self.assertEqual(
+            fabricated_body["content_sha256"],
+            _digest({key: value for key, value in fabricated_body.items()
+                     if key != "content_sha256"}),
+        )
+
+    def test_cross_fact_conflict_cites_supporting_and_conflicting_facts(self):
+        profile = deepcopy(PROFILE)
+        profile["facts"] = [
+            *profile["facts"],
+            {
+                "id": "python-denial",
+                "text": "I have no Python experience",
+                "kind": "experience",
+                "source": "fictional-test-profile",
+                "verified": True,
+                "user_approved": True,
+                "confidence": 100,
+            },
+        ]
+        self.store.save_profile(profile)
+        job_id = self._capture_job("brief-conflict")
+        recalculate(self.store, "fixture")
+        response = self.client.get(self._url(job_id))
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        python = next(
+            factor for factor in body["match_rationale"]["factors"]
+            if factor.get("skill") == "Python"
+        )
+        self.assertEqual(python["state"], "UNKNOWN")
+        self.assertEqual(python["reason"], "CONFLICTING_APPROVED_PROFILE_EVIDENCE")
+        self.assertEqual(
+            set(python["profile_fact_refs"]),
+            {"career_facts:python", "career_facts:python-denial"},
+        )
+        self.assertIn("career_facts:python", python["inference"])
+        self.assertIn("career_facts:python-denial", python["inference"])
+        self.assertIn(python["job_evidence_ref"], python["inference"])
+        self.assertIn("MATCH_FACTOR_PROFILE_EVIDENCE_CONFLICT", body["unknowns"])
 
 
 if __name__ == "__main__":

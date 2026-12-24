@@ -188,6 +188,7 @@ def read_job_decision_brief_version(
     if (scope["job_id"] != row["job_id"] or scope["profile_id"] != row["profile_id"]
             or scope["content_sha256"] != row["content_sha256"]
             or scope["source_version"] != row["source_version"]
+            or scope["source_sha256"] != row["source_sha256"]
             or scope["profile_version"] != row["profile_version"]):
         raise JobDecisionBriefVersionError("DECISION_BRIEF_VERSION_CORRUPT")
     return {**_summary(row), "brief": brief}
