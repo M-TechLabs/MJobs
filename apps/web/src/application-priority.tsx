@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatMatchScore } from './match-category';
 
 export type ApplicationPriorityFactor = {
   key:string;
@@ -83,7 +84,7 @@ export function ApplicationPriority({profileId,jobId,state,explanation,onRetry}:
                 <dl>
                   <dt>Application priority</dt><dd>{safeExplanation.priority_score===null?'UNKNOWN':`${safeExplanation.priority_score}/100`}</dd>
                   <dt>Priority band</dt><dd>{safeExplanation.priority_band||'UNKNOWN'}</dd>
-                  <dt>Match score</dt><dd>{safeExplanation.match_score===null?'UNKNOWN':`${safeExplanation.match_score}/100`}</dd>
+                  <dt>Match score</dt><dd>{formatMatchScore(safeExplanation.match_score)??'UNKNOWN'}</dd>
                   <dt>Factor coverage</dt><dd>{safeExplanation.coverage_percent}%</dd>
                 </dl>
                 {safeExplanation.factors.length===0?<p>No priority factors were returned.</p>:<ul aria-label="Priority factors">

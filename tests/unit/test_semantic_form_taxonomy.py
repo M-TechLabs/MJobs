@@ -98,6 +98,16 @@ class SemanticFormTaxonomyTests(unittest.TestCase):
         self.assertEqual(result["status"], "PASS")
         self.assertIsNone(result["fields"][0].get("semantic_field_id"))
 
+    def test_sensitive_taxonomy_alias_stays_sensitive_when_context_conflicts(self):
+        result = analyze_controls([{
+            "tag": "input", "name": "q1", "labels": ["Willing to travel"],
+            "nearby_text": "Contact email",
+        }])
+        field = result["fields"][0]
+        self.assertEqual(field["sensitivity"], "SENSITIVE")
+        self.assertIsNone(field["semantic_field_id"])
+        self.assertFalse(field["offline_eligible"])
+
     def test_linkedin_is_distinct_contact_metadata_and_never_offline_eligible(self):
         result = analyze_controls([{
             "tag": "input", "name": "linkedin", "labels": ["LinkedIn URL"],

@@ -1,6 +1,7 @@
 """Connected form-review API, durable worker, and safe audit readback."""
 from pathlib import Path
 import gc
+import json
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -352,6 +353,41 @@ class ApplicationFormReviewFlowTests(unittest.TestCase):
         self.assertEqual(self.client.get(
             f"/profiles/other-profile/applications/{self.application_id}/form-reviews/{request_id}"
         ).status_code, 404)
+
+    def test_durable_review_classifies_static_context_sources_without_echo(self):
+        request_id = "static-context-review-001"
+        html = (
+            b"<form><section><h2>Social Security number</h2>"
+            b"<fieldset><legend>Work authorization</legend>"
+            b"<p>Candidate password</p>"
+            b"<input id='contact_field' name='contact_field' type='text' "
+            b"value='PRIVATE_STATIC_VALUE'></fieldset></section></form>"
+        )
+        path = self._complete_review(request_id, html=html)
+
+        response = self.client.get(f"{path}/{request_id}")
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["state"], "COMPLETED")
+        self.assertEqual(payload["analysis"], {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [{
+                "id": "contact_field", "name": "contact_field", "type": "text",
+                "required": False, "review_reason": "CREDENTIAL_FIELD",
+            }],
+        })
+        serialized = json.dumps(payload)
+        for private_text in (
+            "Social Security number", "Work authorization", "Candidate password",
+            "PRIVATE_STATIC_VALUE",
+        ):
+            self.assertNotIn(private_text, serialized)
+        with self.store.engine.connect() as connection:
+            attempts = connection.execute(select(m.attempts.c.id).where(
+                m.attempts.c.application_id == self.application_id,
+            )).all()
+        self.assertEqual(attempts, [])
 
     def test_ashby_request_rejects_mismatched_route_identity(self):
         route_url = "https://jobs.ashbyhq.com/fixture/engineering-123"

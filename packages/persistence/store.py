@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
 
 from packages.domain.safety import Fact
-from packages.domain.profile import ContactDetails, JobPreferences
+from packages.domain.profile import AutomationGlobalSwitches, ContactDetails, JobPreferences
 from packages.domain.operation_mode import WorkspaceModeError, parse_operation_mode
 from packages.persistence import models as m
 from services.normalization.jobs import canonical_job_view, raw_posting_view
@@ -212,7 +212,8 @@ class Store:
             raise WorkspaceModeError("WORKSPACE_MODE_MISMATCH",
                 f"Database is bound to {row}; requested {mode}. Use a separate Compose project")
 
-    def save_profile(self, profile, expected_version=None, require_expected_version=False):
+    def save_profile(self, profile, expected_version=None, require_expected_version=False,
+                     expected_automation_version=None):
         if not all(isinstance(profile.get(field), str) and profile[field].strip() for field in ("id", "name", "email")):
             raise ValueError("Profile identity/contact fields are required")
         if not isinstance(profile.get("facts"), list) or len(profile["facts"]) > 200:
@@ -231,6 +232,10 @@ class Store:
         # revocation rather than silently defaulting it on every legacy profile save.
         previous_preferences = previous.get('preferences', {})
         incoming_preferences = profile.get('preferences', previous_preferences)
+        automation_switches_supplied = (
+            isinstance(incoming_preferences, dict)
+            and 'automation_switches' in incoming_preferences
+        )
         # An older client may edit other preferences while this setting is off.
         if ('form_preparation_enabled' not in incoming_preferences
                 and 'form_preparation_enabled' in previous_preferences):
@@ -320,6 +325,31 @@ class Store:
                 ).values(version=current))
                 if claimed.rowcount != 1:
                     raise ProfileVersionConflict("Profile changed while this save was being prepared; reload before saving")
+                if expected_automation_version is not None or (
+                        expected_version is not None and automation_switches_supplied):
+                    from services.automation.global_switches import automation_switches_version
+                    contact = connection.execute(select(m.profile_versions.c.contact).where(
+                        m.profile_versions.c.id == identity(profile["id"], current),
+                    )).scalar_one_or_none()
+                    preferences = contact.get("preferences") if isinstance(contact, dict) else {}
+                    current_switches = (
+                        preferences.get("automation_switches")
+                        if isinstance(preferences, dict) else {}
+                    )
+                    stored_switches = AutomationGlobalSwitches.model_validate(
+                        current_switches or {},
+                    ).model_dump()
+                    if expected_automation_version is not None:
+                        if automation_switches_version(
+                                profile["id"], current, stored_switches,
+                        ) != expected_automation_version:
+                            raise ProfileVersionConflict(
+                                "Automation switches changed; reload before saving",
+                            )
+                    elif stored_switches != profile['preferences']['automation_switches']:
+                        raise ProfileVersionConflict(
+                            "Automation switches changed; reload before saving",
+                        )
             profile_row = {"id": profile["id"], "name": profile["name"], "email": profile["email"], "version": version}
             if current is None:
                 # Absence was observed before this transaction. Another creator
@@ -339,7 +369,8 @@ class Store:
                 raise ValueError("Duplicate approved answer identity")
             upsert(connection, m.profile_versions, {"id": identity(profile["id"], version), "profile_id": profile["id"], "version": version,
                    "contact": {"name": profile["name"], "email": profile["email"],
-                               "contact": profile['contact'], "preferences": profile['preferences']}, "answers": answers})
+                               "contact": profile['contact'], "preferences": profile['preferences']}, "answers": answers},
+                   replace=True)
             # A queued Lever intent is bound to an exact profile version and
             # independent opt-in. Invalidate old intent rows in the same commit
             # as any profile change; no worker consumes the ledger yet.
@@ -385,9 +416,11 @@ class Store:
         answers = [{key: row.get(key) for key in answer_fields}
                    for row in profile.get('answers', [])]
         answers.sort(key=lambda row: row['id'])
+        preferences = dict(profile.get('preferences') or {})
+        preferences.pop('automation_switches', None)
         return {'name': profile['name'], 'email': profile['email'],
                 'contact': profile.get('contact'),
-                'preferences': profile.get('preferences'),
+                'preferences': preferences,
                 'facts': facts, 'answers': answers}
 
     @staticmethod
