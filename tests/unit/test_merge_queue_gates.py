@@ -374,7 +374,16 @@ def test_missing_expired_or_implausible_heartbeat_stays_hosted(until):
     assert _runner_labels(ROUTED_RUNS_ON, event='pull_request', variable='mtl-local', until=until) == {'ubuntu-24.04'}
 
 
+def _clear_route_environment(monkeypatch):
+    """Drop ambient GitHub runner variables so route tests decide their own event."""
+    for name in ('GITHUB_EVENT_NAME', 'GITHUB_REF', 'GITHUB_SHA', 'GITHUB_RUN_ID',
+                 'GITHUB_REPOSITORY', 'GH_TOKEN', 'GITHUB_OUTPUT'):
+        monkeypatch.delenv(name, raising=False)
+
+
 def test_route_writes_the_job_output(tmp_path, monkeypatch):
+    _clear_route_environment(monkeypatch)
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'pull_request')
     output = tmp_path / 'out'
     monkeypatch.setenv('GITHUB_OUTPUT', str(output))
     monkeypatch.setenv('MJOBS_LOCAL_SWITCH', 'mtl-local')
@@ -635,7 +644,7 @@ def test_only_the_oldest_active_merge_group_may_take_local_shards(reply, current
 
 
 def _route_env(monkeypatch, *, number=100, sha=RUN, run_id='42'):
-    monkeypatch.delenv('GITHUB_OUTPUT', raising=False)
+    _clear_route_environment(monkeypatch)
     monkeypatch.setenv('GITHUB_EVENT_NAME', 'merge_group')
     monkeypatch.setenv('GITHUB_REF', _group_ref(number))
     monkeypatch.setenv('GITHUB_SHA', sha)
@@ -664,7 +673,7 @@ def test_route_checks_queue_and_oldest_active_run_for_merge_groups(
 
 
 def test_route_skips_all_lookups_for_pull_requests(monkeypatch, capsys):
-    monkeypatch.delenv('GITHUB_OUTPUT', raising=False)
+    _clear_route_environment(monkeypatch)
     monkeypatch.setenv('GITHUB_EVENT_NAME', 'pull_request')
     monkeypatch.setenv('GITHUB_REF', 'refs/pull/123/merge')
     monkeypatch.setenv('MJOBS_LOCAL_SWITCH', 'mtl-local')
