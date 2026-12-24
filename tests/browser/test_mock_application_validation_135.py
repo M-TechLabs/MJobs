@@ -1,4 +1,5 @@
 """MJ-REQ-135: end-to-end mock ATS pre-submit validation evidence."""
+from contextlib import nullcontext
 from email.parser import BytesParser
 from email.policy import default as email_policy
 import hashlib
@@ -29,6 +30,8 @@ class _FlowRecorder:
         self.mutation = mutation
         self.requests = []
         self.responses = []
+        self.browser_opened = False
+        self.auth_required_calls = []
 
 
 class _ObservedContext:
@@ -53,10 +56,22 @@ class _ObservedContext:
         def observed(route):
             request = route.request
             self._record(route)
-            if (self._recorder.mutation == "contact"
+            if (self._recorder.mutation in {
+                    "contact", "contact_on_review_click",
+                }
                     and request.method == "GET" and "/ats/apply/" in request.url):
                 response = route.fetch()
-                injected = """<script>
+                if self._recorder.mutation == "contact_on_review_click":
+                    injected = """<script>
+                    document.addEventListener("click", (event) => {
+                      if (event.target.closest("button[type=submit]")) {
+                        document.querySelector('[name="name"]').value = "Changed Identity";
+                        document.querySelector('[name="email"]').value = "changed@example.invalid";
+                      }
+                    }, true);
+                    </script>"""
+                else:
+                    injected = """<script>
                 (() => {
                   for (const [fieldName, value] of [
                     ["name", "Changed Identity"],
@@ -69,6 +84,51 @@ class _ObservedContext:
                 </script>"""
                 route.fulfill(response=response,
                               body=response.text().replace("</form>", injected + "</form>"))
+                return
+            if (self._recorder.mutation == "confirmation_captcha"
+                    and request.method == "POST" and "/ats/review/" in request.url):
+                response = route.fetch()
+                script = """<script>
+                const fixtureAnswer = document.querySelector('[name="answer"]');
+                fixtureAnswer.addEventListener("input", () => {
+                  if (!document.querySelector('[data-sitekey]')) {
+                    document.body.insertAdjacentHTML("afterbegin",
+                      '<div data-sitekey="synthetic-fixture-captcha">' +
+                      'Manual challenge required</div>');
+                  }
+                });
+                </script>"""
+                route.fulfill(response=response, body=response.text() + script)
+                return
+            if (self._recorder.mutation == "confirmation_auth"
+                    and request.method == "POST" and "/ats/review/" in request.url):
+                response = route.fetch()
+                marker = '<h1 data-auth-required="true">Sign in required</h1>'
+                route.fulfill(response=response, body=response.text().replace(
+                    "<h1>Review mock application</h1>",
+                    "<h1>Review mock application</h1>" + marker))
+                return
+            if (self._recorder.mutation == "confirmation_captcha_page"
+                    and request.method == "POST" and "/ats/review/" in request.url):
+                response = route.fetch()
+                route.fulfill(response=response, body=(
+                    '<h1 data-intervention="CAPTCHA">Manual challenge required</h1>'))
+                return
+            if (self._recorder.mutation == "confirmation_captcha_blocked_check"
+                    and request.method == "POST" and "/ats/review/" in request.url):
+                response = route.fetch()
+                script = """<script>
+                const confirmFixture = document.querySelector('[name="confirmed"]');
+                confirmFixture.style.pointerEvents = "none";
+                setTimeout(() => {
+                  if (!document.querySelector('[data-sitekey]')) {
+                    document.body.insertAdjacentHTML("afterbegin",
+                      '<div data-sitekey="synthetic-fixture-captcha">' +
+                      'Manual challenge required</div>');
+                  }
+                }, 250);
+                </script>"""
+                route.fulfill(response=response, body=response.text() + script)
                 return
             if (self._recorder.mutation == "late_captcha"
                     and request.method == "POST" and "/ats/review/" in request.url):
@@ -141,6 +201,7 @@ class _ObservedPlaywrightManager:
         self._recorder = recorder
 
     def __enter__(self):
+        self._recorder.browser_opened = True
         return _ObservedPlaywright(self._manager.__enter__(), self._recorder)
 
     def __exit__(self, *args):
@@ -165,7 +226,7 @@ def _multipart_fields(observation):
 
 
 class MockApplicationValidation135Tests(unittest.TestCase):
-    def _run_flow(self, *, mutation=None):
+    def _run_flow(self, *, mutation=None, remaining_seconds=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             store = Store(f"sqlite:///{(root / 'test.db').as_posix()}")
@@ -189,6 +250,33 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                     })
                     return decision
 
+                def observed_auth_required(*args, **kwargs):
+                    recorder.auth_required_calls.append(
+                        {"args": args, "kwargs": kwargs})
+                    return True
+
+                question_patch = nullcontext()
+                if mutation == "sensitive_question":
+                    real_get = mock_adapter.MockClient.get
+
+                    def add_sensitive_question(client, url):
+                        response = real_get(client, url)
+                        if "/ats/questions/" in url:
+                            questionnaire = response.json()
+                            questionnaire["questions"].append({
+                                "id": "gender",
+                                "label": "What is your gender?",
+                                "required": True,
+                                "requirements": {"answer_ids": ["country"]},
+                            })
+                            return httpx.Response(
+                                response.status_code, json=questionnaire,
+                                request=response.request)
+                        return response
+
+                    question_patch = patch.object(
+                        mock_adapter.MockClient, "get", add_sensitive_question)
+
                 with fixture_server() as origin:
                     discover(store, origin, "fixture")
                     job = next(row for row in store.jobs() if row["requisition"] == "B")
@@ -197,11 +285,20 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                             mock_adapter, "sync_playwright",
                             side_effect=lambda: _ObservedPlaywrightManager(recorder)), \
                             patch.object(
-                                mock_adapter, "authorize_submission", observed_authorize):
+                                mock_adapter, "authorize_submission", observed_authorize), \
+                            patch(
+                                "services.applications.browser_profile_metadata."
+                                "record_browser_profile_auth_required",
+                                side_effect=observed_auth_required), \
+                            question_patch:
+                        check = None
+                        if remaining_seconds is not None:
+                            check = lambda: None
+                            check.remaining_seconds = lambda: remaining_seconds
                         error = None
                         try:
                             result = apply_mock(
-                                store, app_id, origin, root, submit=True)
+                                store, app_id, origin, root, submit=True, check=check)
                         except Exception as exc:
                             error = exc
                             result = store.application(app_id)
@@ -248,6 +345,8 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                         "attempts": attempts,
                         "history": history,
                         "app_id": app_id,
+                        "browser_opened": recorder.browser_opened,
+                        "auth_required_calls": recorder.auth_required_calls,
                     }
             finally:
                 store.engine.dispose()
@@ -339,11 +438,21 @@ class MockApplicationValidation135Tests(unittest.TestCase):
 
         # 8. no unexpected sensitive question
         self.assertIsNone(preflight["reason"])
-        self.assertTrue(all(
-            row.get("review_required") is False
-            for row in preflight.get("answer_review", [])))
+        self.assertEqual(preflight.get("answer_review", []), [])
         self.assertNotIn("UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
                          application["trace"])
+        sensitive = self._run_flow(mutation="sensitive_question")
+        self.assertFalse(sensitive["browser_opened"])
+        self.assertEqual(sensitive["application"]["state"], "REVIEW_REQUIRED")
+        self.assertEqual(sensitive["request_counts"], {"review": 0, "submit": 0})
+        self.assertEqual(sensitive["receipt"], {"status": "not_found"})
+        self.assertEqual(sensitive["attempts"], [])
+        self.assertEqual(sensitive["decisions"], [])
+        sensitive_preflight = self._preflight(sensitive)
+        self.assertEqual(sensitive_preflight["result"], "UNKNOWN")
+        self.assertEqual(
+            sensitive_preflight["reason"],
+            "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
 
         # 9. no CAPTCHA
         self.assertNotIn("USER_INTERVENTION_REQUIRED", application["trace"])
@@ -361,6 +470,51 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         self.assertEqual(late_captcha["attempts"][0]["state"],
                          "USER_INTERVENTION_REQUIRED")
         self.assertEqual(self._audits(late_captcha, "SUBMITTING"), [])
+        confirmation_captcha = self._run_flow(mutation="confirmation_captcha")
+        self.assertEqual(confirmation_captcha["application"]["state"],
+                         "USER_INTERVENTION_REQUIRED")
+        self.assertEqual(confirmation_captcha["application"]["trace"][-1],
+                         "CAPTCHA_REQUIRED")
+        self.assertEqual(confirmation_captcha["request_counts"],
+                         {"review": 1, "submit": 0})
+        self.assertEqual(confirmation_captcha["receipt"], {"status": "not_found"})
+        self.assertEqual(confirmation_captcha["attempts"][0]["state"],
+                         "USER_INTERVENTION_REQUIRED")
+        self.assertEqual(self._audits(confirmation_captcha, "SUBMITTING"), [])
+        captcha_page = self._run_flow(mutation="confirmation_captcha_page")
+        self.assertEqual(captcha_page["application"]["state"],
+                         "USER_INTERVENTION_REQUIRED")
+        self.assertEqual(captcha_page["application"]["trace"][-1],
+                         "CAPTCHA_REQUIRED")
+        self.assertEqual(captcha_page["request_counts"], {"review": 1, "submit": 0})
+        self.assertEqual(captcha_page["receipt"], {"status": "not_found"})
+        self.assertEqual(captcha_page["attempts"][0]["state"],
+                         "USER_INTERVENTION_REQUIRED")
+        self.assertEqual(self._audits(captcha_page, "SUBMITTING"), [])
+        blocked_check = self._run_flow(
+            mutation="confirmation_captcha_blocked_check", remaining_seconds=5)
+        self.assertIsNone(blocked_check["error"])
+        self.assertEqual(blocked_check["application"]["state"],
+                         "USER_INTERVENTION_REQUIRED")
+        self.assertEqual(blocked_check["application"]["trace"][-1],
+                         "CAPTCHA_REQUIRED")
+        self.assertEqual(blocked_check["request_counts"], {"review": 1, "submit": 0})
+        self.assertEqual(blocked_check["receipt"], {"status": "not_found"})
+        self.assertEqual(blocked_check["attempts"][0]["state"],
+                         "USER_INTERVENTION_REQUIRED")
+        self.assertEqual(self._audits(blocked_check, "SUBMITTING"), [])
+        confirmation_auth = self._run_flow(mutation="confirmation_auth")
+        self.assertEqual(confirmation_auth["application"]["state"],
+                         "AUTH_REQUIRED")
+        self.assertEqual(confirmation_auth["application"]["trace"][-1],
+                         "AUTH_REQUIRED")
+        self.assertEqual(confirmation_auth["request_counts"],
+                         {"review": 1, "submit": 0})
+        self.assertEqual(confirmation_auth["receipt"], {"status": "not_found"})
+        self.assertEqual(confirmation_auth["attempts"][0]["state"],
+                         "AUTH_REQUIRED")
+        self.assertEqual(len(confirmation_auth["auth_required_calls"]), 1)
+        self.assertEqual(self._audits(confirmation_auth, "SUBMITTING"), [])
 
         # 10. automation policy permits submission
         self.assertEqual(len(run["decisions"]), 1)
@@ -378,6 +532,15 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         self.assertEqual(mutated["receipt"], {"status": "not_found"})
         self.assertEqual(mutated["attempts"][0]["state"], "REVIEW_REQUIRED")
         self.assertEqual(self._audits(mutated, "SUBMITTING"), [])
+
+        # Submit-click identity/contact changes must also fail closed.
+        click_mutated = self._run_flow(mutation="contact_on_review_click")
+        self.assertIsInstance(click_mutated["error"], ApplicationValidationError)
+        self.assertEqual(click_mutated["application"]["state"], "REVIEW_REQUIRED")
+        self.assertEqual(click_mutated["request_counts"], {"review": 0, "submit": 0})
+        self.assertEqual(click_mutated["receipt"], {"status": "not_found"})
+        self.assertEqual(click_mutated["attempts"][0]["state"], "REVIEW_REQUIRED")
+        self.assertEqual(self._audits(click_mutated, "SUBMITTING"), [])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 """Controlled real browser flow for the explicit local mock ATS provider."""
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from email.parser import BytesParser
+from email.policy import default as email_policy
 import hashlib
 import math
 from pathlib import Path
@@ -90,16 +92,96 @@ def _page_barrier(page):
     return None
 
 
-def _stop_for_detected_barrier(store, application_id, barrier):
+def _stop_for_detected_barrier(store, application_id, barrier, *, current_state="FILLING",
+                               browser_profile=None, root=None, provider=None, site=None):
     if barrier == "AUTH":
-        store.transition(application_id, ["FILLING"], "AUTH_REQUIRED", "AUTH_REQUIRED")
+        store.transition(application_id, [current_state], "AUTH_REQUIRED", "AUTH_REQUIRED")
+        if browser_profile is not None:
+            from services.applications.browser_profile_metadata import (
+                record_browser_profile_auth_required,
+            )
+            record_browser_profile_auth_required(
+                root, browser_profile, provider=provider, site=site)
     else:
-        store.transition(application_id, ["FILLING"], "USER_INTERVENTION_REQUIRED",
+        store.transition(application_id, [current_state], "USER_INTERVENTION_REQUIRED",
                          "CHALLENGE_DETECTED")
         if barrier == "CAPTCHA":
             store.transition(application_id, ["USER_INTERVENTION_REQUIRED"],
                              "USER_INTERVENTION_REQUIRED", "CAPTCHA_REQUIRED")
     return store.application(application_id)
+
+
+_MAX_REVIEW_REQUEST_BYTES = 32 * 1024 * 1024
+
+
+def _multipart_fields(request):
+    """Parse bounded browser multipart form data into field-value lists."""
+    content_type = request.headers.get("content-type", "")
+    body = request.post_data_buffer
+    if (not isinstance(content_type, str)
+            or content_type.split(";", 1)[0].strip().lower() != "multipart/form-data"
+            or not isinstance(body, (bytes, bytearray))
+            or not body or len(body) > _MAX_REVIEW_REQUEST_BYTES):
+        return None
+    raw = (f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n").encode(
+        "utf-8") + bytes(body)
+    try:
+        message = BytesParser(policy=email_policy).parsebytes(raw)
+    except Exception:
+        return None
+    if not message.is_multipart():
+        return None
+    fields = {}
+    for part in message.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if not isinstance(name, str) or not name:
+            return None
+        payload = part.get_payload(decode=True)
+        if not isinstance(payload, bytes):
+            return None
+        filename = part.get_filename()
+        if filename is not None:
+            value = {"filename": filename, "content": payload}
+        else:
+            try:
+                value = payload.decode(part.get_content_charset() or "utf-8")
+            except (LookupError, UnicodeDecodeError):
+                return None
+        if name in fields:
+            existing = fields[name]
+            fields[name] = [*existing, value] if isinstance(existing, list) else [existing, value]
+        else:
+            fields[name] = value
+    return fields
+
+
+def _review_payload_matches(request, profile, answer, upload_snapshots):
+    """Verify the actual review-bound payload, including submit-time mutations."""
+    fields = _multipart_fields(request)
+    if fields is None:
+        return False
+    expected_text = {
+        "name": profile.get("name"),
+        "email": profile.get("email"),
+        "country": answer.get("country"),
+        "remote": answer.get("remote"),
+    }
+    if (any(not isinstance(value, str) or fields.get(key) != value
+            for key, value in expected_text.items())
+            or not isinstance(fields.get("reviewed"), str)
+            or not fields["reviewed"]):
+        return False
+    for field_name, kind in (("resume", "resume"), ("cover", "cover-letter")):
+        uploaded = fields.get(field_name)
+        snapshot = upload_snapshots.get(kind)
+        if (not isinstance(uploaded, dict) or snapshot is None
+                or not isinstance(uploaded.get("content"), bytes)):
+            return False
+        content = uploaded["content"]
+        if (len(content) != len(snapshot.content)
+                or hashlib.sha256(content).hexdigest() != snapshot.sha256):
+            return False
+    return True
 
 
 def _prepared_identity_matches(page, profile):
@@ -889,6 +971,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         attempt_error = None
         page = None
         browser = None
+        browser_profile = None
+        review_payload_error = None
         browser_events = []
         browser_failure_handled = False
         active_step = None
@@ -931,6 +1015,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
 
         def handle_browser_failure(error):
             nonlocal browser_failure_handled
+            barrier_stopped = False
             current = store.application(application_id)["state"]
             trace = store.application(application_id).get("trace") or []
             # The in-flight phase identifies where this attempt actually
@@ -945,8 +1030,25 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     record_mock_application_submitted(store, application_id)
                 store.transition(application_id, ["SUBMITTING"], "CONFIRMED" if receipt else "SUBMISSION_UNCONFIRMED",
                                  "RECONCILE_CONFIRMATION", receipt)
-            elif current in ("FILLING", "READY_TO_SUBMIT"):
-                store.transition(application_id, [current], "REVIEW_REQUIRED", "FORM_OR_DOCUMENT_ERROR")
+            elif current == "FILLING":
+                barrier = None
+                if page is not None:
+                    try:
+                        barrier = _page_barrier(page)
+                    except Exception:
+                        barrier = None
+                if barrier is not None:
+                    _stop_for_detected_barrier(
+                        store, application_id, barrier, current_state=current,
+                        browser_profile=browser_profile, root=root,
+                        provider=route["provider"], site=client.origin)
+                    barrier_stopped = True
+                else:
+                    store.transition(application_id, [current], "REVIEW_REQUIRED",
+                                     "FORM_OR_DOCUMENT_ERROR")
+            elif current == "READY_TO_SUBMIT":
+                store.transition(application_id, [current], "REVIEW_REQUIRED",
+                                 "FORM_OR_DOCUMENT_ERROR")
             if debug_capture:
                 try:
                     capture_browser_failure(
@@ -959,6 +1061,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     # the original browser failure.
                     pass
             browser_failure_handled = True
+            return barrier_stopped
 
         try:
             policy_problem = _answer_policy_problem(
@@ -1011,7 +1114,6 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     start_step=start_step, finish_step=finish_step,
                 )
             with sync_playwright() as playwright:
-                browser_profile = None
                 owned_session = None
                 if application_context.browser_profile.scope == "OPERATION_EPHEMERAL_FIXTURE":
                     browser = playwright.chromium.launch(
@@ -1040,12 +1142,32 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 try:
                     if browser_profile is not None:
                         from services.applications.browser_profile_metadata import (
-                            record_browser_profile_auth_required, record_browser_profile_use,
+                            record_browser_profile_use,
                         )
                         record_browser_profile_use(
                             root, browser_profile, provider=route["provider"], site=client.origin)
                     record_execution_context_opened(store, attempt_id, application_id)
-                    context.route("**/*", lambda route: route.continue_() if client.allowed(route.request.url) else route.abort())
+
+                    def guarded_route(browser_route):
+                        nonlocal review_payload_error
+                        request = browser_route.request
+                        if not client.allowed(request.url):
+                            browser_route.abort()
+                            return
+                        if (request.method == "POST"
+                                and urlsplit(request.url).path
+                                == f"/ats/review/{route['requisition']}"
+                                and not _review_payload_matches(
+                                    request, profile, answer, upload_snapshots)):
+                            review_payload_error = (
+                                "Mock submitted payload validation failed")
+                            browser_route.fulfill(
+                                status=400, content_type="text/html",
+                                body='<p role="alert">Validation failed</p>')
+                            return
+                        browser_route.continue_()
+
+                    context.route("**/*", guarded_route)
                     page = context.new_page()
                     if debug_capture:
                         subscribe_debug_events(page, browser_events)
@@ -1060,19 +1182,11 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     start_step("DETECT_FORM")
                     barrier = _page_barrier(page)
                     finish_step("COMPLETED")
-                    if barrier == "AUTH":
-                        store.transition(application_id, ["FILLING"], "AUTH_REQUIRED",
-                                         "AUTH_REQUIRED")
-                        if browser_profile is not None:
-                            record_browser_profile_auth_required(
-                                root, browser_profile, provider=route["provider"], site=client.origin)
-                        return store.application(application_id)
                     if barrier is not None:
-                        store.transition(application_id, ["FILLING"], "USER_INTERVENTION_REQUIRED", "CHALLENGE_DETECTED")
-                        if barrier == "CAPTCHA":
-                            store.transition(application_id, ["USER_INTERVENTION_REQUIRED"],
-                                             "USER_INTERVENTION_REQUIRED", "CAPTCHA_REQUIRED")
-                        return store.application(application_id)
+                        return _stop_for_detected_barrier(
+                            store, application_id, barrier,
+                            browser_profile=browser_profile, root=root,
+                            provider=route["provider"], site=client.origin)
                     store.transition(application_id, ["FILLING"], "FILLING", "DETECT_FORM")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     start_step("UPLOAD_RESUME")
@@ -1215,20 +1329,35 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     pre_review_questionnaire_sha256 = preflight.get("metadata_fingerprint")
                     page.get_by_role("button", name="Review application", exact=True).click()
                     check()
+                    if review_payload_error is not None:
+                        raise ApplicationValidationError(review_payload_error)
                     barrier = _page_barrier(page)
                     if barrier is not None:
-                        return _stop_for_detected_barrier(store, application_id, barrier)
+                        return _stop_for_detected_barrier(
+                            store, application_id, barrier,
+                            browser_profile=browser_profile, root=root,
+                            provider=route["provider"], site=client.origin)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     page.locator('[data-validated="true"]').wait_for()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     barrier = _page_barrier(page)
                     if barrier is not None:
-                        return _stop_for_detected_barrier(store, application_id, barrier)
+                        return _stop_for_detected_barrier(
+                            store, application_id, barrier,
+                            browser_profile=browser_profile, root=root,
+                            provider=route["provider"], site=client.origin)
                     start_step("ANSWER_CUSTOM")
                     page.get_by_label("Application ID", exact=True).fill(application_id)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     page.get_by_label("Approved fixture answer", exact=True).fill(answer["fixture_question"])
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
+                    barrier = _page_barrier(page)
+                    if barrier is not None:
+                        finish_step("FAILED")
+                        return _stop_for_detected_barrier(
+                            store, application_id, barrier,
+                            browser_profile=browser_profile, root=root,
+                            provider=route["provider"], site=client.origin)
                     page.get_by_label("Confirm fictional test submission").check()
                     finish_step("COMPLETED")
                     start_step("VALIDATE")
@@ -1241,7 +1370,10 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     barrier = _page_barrier(page)
                     if barrier is not None:
                         finish_step("FAILED")
-                        return _stop_for_detected_barrier(store, application_id, barrier)
+                        return _stop_for_detected_barrier(
+                            store, application_id, barrier,
+                            browser_profile=browser_profile, root=root,
+                            provider=route["provider"], site=client.origin)
                     finish_step("COMPLETED")
                     store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
                     if not submit:
@@ -1294,7 +1426,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     finish_step("COMPLETED")
                     return store.application(application_id)
                 except Exception as error:
-                    handle_browser_failure(error)
+                    if handle_browser_failure(error):
+                        return store.application(application_id)
                     raise
                 finally:
                     try:
