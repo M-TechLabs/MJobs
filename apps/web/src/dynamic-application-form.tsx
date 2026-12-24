@@ -45,7 +45,8 @@ function answerText(value:DynamicApplicationAnswer|undefined):string {
 }
 
 function fieldSupported(field:DynamicApplicationField):boolean {
-  return field.supported===true&&field.sensitive!==true&&SUPPORTED_KINDS.has(field.kind);
+  return field.supported===true&&field.sensitive!==true&&SUPPORTED_KINDS.has(field.kind)
+    &&(!field.repeatable||field.kind==='select'||field.kind==='text'||field.kind==='textarea');
 }
 
 export function getDynamicFormSessionKey(profileId:string,applicationId:string,provider:string,fields:DynamicApplicationField[]):string {
@@ -80,6 +81,8 @@ export function getDynamicFormConfigurationIssues(fields:DynamicApplicationField
       ||(field.repeatable.min_rows!==undefined&&(!Number.isInteger(field.repeatable.min_rows)||field.repeatable.min_rows<0||field.repeatable.min_rows>20))
       ||(field.repeatable.max_rows!==undefined&&(!Number.isInteger(field.repeatable.max_rows)||field.repeatable.max_rows<1||field.repeatable.max_rows>20))
       ||(field.repeatable.min_rows!==undefined&&field.repeatable.max_rows!==undefined&&field.repeatable.min_rows>field.repeatable.max_rows)))
+      issues.push(field.id);
+    if(field.repeatable&&field.kind!=='select'&&field.kind!=='text'&&field.kind!=='textarea')
       issues.push(field.id);
     if(field.visible_when&&(typeof field.visible_when.field_id!=='string'||!field.visible_when.field_id
       ||!(typeof field.visible_when.equals==='string'
@@ -126,23 +129,87 @@ export function getFieldOptions(field:DynamicApplicationField,answers:DynamicApp
   return Array.isArray(field.options)?field.options.filter(option=>typeof option==='string').slice(0,100):[];
 }
 
+function resolveVisibleFieldIds(
+  fields:DynamicApplicationField[],
+  answers:DynamicApplicationAnswers,
+  enabledOptionalSections:Set<string>,
+):Set<string>{
+  const byId=new Map(fields.map(field=>[field.id,field]));
+  const states=new Map<string,'visiting'|'visible'|'hidden'>();
+  const isVisible=(id:string):boolean=>{
+    const existing=states.get(id);
+    if(existing==='visible')return true;
+    if(existing==='hidden'||existing==='visiting')return false;
+    const field=byId.get(id);
+    if(!field){states.set(id,'hidden');return false;}
+    states.set(id,'visiting');
+    let visible=!(field.optional_section_id&&!enabledOptionalSections.has(field.optional_section_id));
+    if(visible&&field.visible_when){
+      const rule=field.visible_when;
+      const parent=byId.get(rule.field_id);
+      if(!parent||!isVisible(rule.field_id))visible=false;
+      else{
+        const parentValue=answers[rule.field_id];
+        const expected=Array.isArray(rule.equals)?rule.equals:[rule.equals];
+        if(typeof parentValue!=='string'||!expected.includes(parentValue))visible=false;
+      }
+    }
+    states.set(id,visible?'visible':'hidden');
+    return visible;
+  };
+  const visible=new Set<string>();
+  for(const field of fields)if(isVisible(field.id))visible.add(field.id);
+  return visible;
+}
+
 export function getVisibleDynamicFields(
   fields:DynamicApplicationField[],
   answers:DynamicApplicationAnswers,
   enabledOptionalSections:Set<string>,
 ):DynamicApplicationField[]{
-  const byId=new Map(fields.map(field=>[field.id,field]));
-  return fields.filter(field=>{
-    if(field.optional_section_id&&!enabledOptionalSections.has(field.optional_section_id))return false;
-    const rule=field.visible_when;
-    if(!rule)return true;
-    const parent=byId.get(rule.field_id);
-    if(!parent)return false;
-    const parentValue=answers[rule.field_id];
-    if(typeof parentValue!=='string')return false;
-    const expected=Array.isArray(rule.equals)?rule.equals:[rule.equals];
-    return expected.includes(parentValue);
-  });
+  const visible=resolveVisibleFieldIds(fields,answers,enabledOptionalSections);
+  return fields.filter(field=>visible.has(field.id));
+}
+
+function pruneInvisibleAnswers(
+  fields:DynamicApplicationField[],
+  answers:DynamicApplicationAnswers,
+  enabledOptionalSections:Set<string>,
+):DynamicApplicationAnswers{
+  let current={...answers};
+  for(let pass=0;pass<=fields.length;pass++){
+    const visible=resolveVisibleFieldIds(fields,current,enabledOptionalSections);
+    let changed=false;
+    for(const field of fields){
+      if(!Object.prototype.hasOwnProperty.call(current,field.id))continue;
+      if(!visible.has(field.id)||!fieldSupported(field)){delete current[field.id];changed=true;continue;}
+      const value=current[field.id];
+      if(field.kind==='select'&&!field.repeatable&&typeof value==='string'
+        &&!getFieldOptions(field,current).includes(value)){
+        delete current[field.id];changed=true;
+      }
+    }
+    if(!changed)return current;
+  }
+  return current;
+}
+
+function normalizeDynamicState(
+  fields:DynamicApplicationField[],
+  state:DynamicApplicationFormState,
+):DynamicApplicationFormState{
+  const answers=pruneInvisibleAnswers(fields,state.answers,state.enabledOptionalSections);
+  const visible=resolveVisibleFieldIds(fields,answers,state.enabledOptionalSections);
+  const removedIds=fields.filter(field=>
+    Object.prototype.hasOwnProperty.call(state.answers,field.id)
+    &&!Object.prototype.hasOwnProperty.call(answers,field.id)).map(field=>field.id);
+  const reviewed=new Set(state.reviewed);
+  for(const id of removedIds){reviewed.delete(id);for(const key of [...reviewed])if(key.startsWith(`${id}[`))reviewed.delete(key);}
+  for(const key of [...reviewed]){
+    const base=key.split('[')[0];
+    if(!visible.has(base))reviewed.delete(key);
+  }
+  return {...state,answers,reviewed};
 }
 
 function dependentDescendants(fields:DynamicApplicationField[],fieldId:string):Set<string>{
@@ -173,7 +240,7 @@ export function transitionDynamicAnswer(
     reviewed.delete(descendant);
     for(const reviewId of [...reviewed])if(reviewId.startsWith(`${descendant}[`))reviewed.delete(reviewId);
   }
-  return {...state,answers,reviewed};
+  return normalizeDynamicState(fields,{...state,answers,reviewed});
 }
 
 export function transitionDynamicRepeatableRows(
@@ -191,7 +258,7 @@ export function transitionDynamicRepeatableRows(
       if(index===options.removedIndex)continue;
       reviewed.add(`${fieldId}[${index>options.removedIndex?index-1:index}]`);
     }
-    return {...next,reviewed};
+    return normalizeDynamicState(fields,{...next,reviewed});
   }
   const rowKey=options.changedIndex===undefined?fieldId:`${fieldId}[${options.changedIndex}]`;
   return transitionDynamicAnswer(fields,state,fieldId,rows,rowKey);
@@ -207,7 +274,7 @@ export function transitionDynamicOptionalSection(
   const clears=new Set(fields.filter(field=>field.optional_section_id===sectionId).map(field=>field.id));
   for(const id of [...clears])for(const child of dependentDescendants(fields,id))clears.add(child);
   for(const id of clears){delete answers[id];reviewed.delete(id);for(const key of [...reviewed])if(key.startsWith(`${id}[`))reviewed.delete(key);}
-  return {...state,answers,reviewed,enabledOptionalSections};
+  return normalizeDynamicState(fields,{...state,answers,reviewed,enabledOptionalSections});
 }
 
 export function getDynamicFormBlockers(
@@ -259,14 +326,7 @@ function safeInitialAnswers(fields:DynamicApplicationField[],initial:DynamicAppl
 
 function visibleInitialAnswers(fields:DynamicApplicationField[],answers:DynamicApplicationAnswers,
   enabledOptionalSections:Set<string>):DynamicApplicationAnswers{
-  const visible=new Set(getVisibleDynamicFields(fields,answers,enabledOptionalSections).map(field=>field.id));
-  const result={...answers};
-  for(const field of fields){
-    if(!visible.has(field.id)){delete result[field.id];continue;}
-    const value=result[field.id];
-    if(field.kind==='select'&&typeof value==='string'&&!getFieldOptions(field,result).includes(value))delete result[field.id];
-  }
-  return result;
+  return pruneInvisibleAnswers(fields,answers,enabledOptionalSections);
 }
 
 function DynamicApplicationFormSession({profileId,applicationId,provider,fields:rawFields,restoredDraft,onContinue}:DynamicApplicationFormProps){

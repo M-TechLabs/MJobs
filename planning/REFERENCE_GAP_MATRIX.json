@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-19T23:23:43Z",
+  "generated_at": "2026-12-24T01:46:25Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -170,7 +170,8 @@
       "evidence": [
         "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
         "docs/evidence/2026-12-13-mj-ref-015-shared-admission.json",
-        "docs/evidence/2026-12-13-mj-ref-015-budget-settings-visibility.json"
+        "docs/evidence/2026-12-13-mj-ref-015-budget-settings-visibility.json",
+        "docs/evidence/2026-12-22-mj-ref-015-main-reverification.json"
       ]
     },
     "MJ-REF-016": {
@@ -336,9 +337,10 @@
       "evidence": [
         "docs/evidence/2026-12-06-mj-ref-041-jd-quality-audit.json",
         "docs/evidence/2026-12-14-protected-workflow-continuation.json",
-        "docs/evidence/2026-12-16-mj-ref-041-protected-history-regeneration.json"
+        "docs/evidence/2026-12-16-mj-ref-041-protected-history-regeneration.json",
+        "docs/evidence/2026-12-24-mj-ref-041-verification-completion.json"
       ],
-      "note": "Protected PR #1445 verifies literal saved-text coverage with exact document and receipt binding. Invalid present metadata withholds the audit and substring boundaries preserve lexical accuracy. Protected #1643 (merge bc0ce625) and #1672 (merge eb2211a1) add guarded synthetic cold-rejection and SQLite reopen evidence, a mounted saved-resume feedback audit check, and a supported-omission preparation control. PostgreSQL-gated document-generation and submission-route preflight tests remain NOT_RUN, and broader quality and prerequisite acceptance remain open."
+      "note": "Protected PRs #1445, #1583, #1643, #1672 and #1673 verify literal saved-text coverage with exact document and receipt binding, bounded before/after regeneration, guarded synthetic cold-rejection and SQLite reopen, a mounted saved-resume feedback audit check, and a supported-omission preparation control. On 2026-12-24 at 64aa8f6f3 the PostgreSQL-gated document-generation audit and submission-route preflight cases passed (62 passed, 48 subtests, 0 skipped) via the guarded disposable PostgreSQL 17 fixture, the focused SQLite/unit suite passed (76 passed, 60 subtests; 31 PostgreSQL cases ran separately), and the mounted Chromium saved-resume feedback audit passed (1 passed). The verification-time matrix/completion update is recorded, but the historical start-time matrix update was missed and is not backdated. Prerequisite MJ-REQ-096 is PASS; MJ-REQ-112 remains PARTIAL (issue #113 open), so prerequisite acceptance remains unmet and MJ-REF-041 stays PARTIAL. No live provider, deployment or external submission is claimed."
     },
     "MJ-REF-042": {
       "result": "PASS",
@@ -437,8 +439,11 @@
       ]
     },
     "MJ-REF-059": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-24-mj-ref-059-interview-feedback-history.json"
+      ],
+      "note": "All three acceptance criteria are exercised by merged PRs #1757/#1921 and local focused Vitest, mounted Chromium browser, build and lint checks on main 9f2fdf5fa; overall remains PARTIAL because prerequisite MJ-REF-058 is PARTIAL and issue #469 is open. Hosted/live acceptance is not claimed."
     }
   },
   "commercial_features": {

@@ -14,6 +14,7 @@ from services.company_discovery.sources import upsert_company_job_source
 from services.company_discovery.company_context import (
     approved_company_context_for_job,
     list_company_contexts,
+    list_company_contexts_page,
     review_company_context,
     save_company_context,
 )
@@ -60,6 +61,28 @@ class CompanyContextTests(unittest.TestCase):
                 "application_url": "https://careers.acme.example/jobs/1",
                 "raw": {"id": job_id}, "fetched_at": "2026-10-08T00:00:00Z",
             })
+
+    def test_view_bounds_context_history_to_newest_versions_with_explicit_truncation(self):
+        for index in range(22):
+            save_company_context(
+                self.store, self.source["id"],
+                text=f"Acme context version {index:02d}.",
+                source_url="https://careers.acme.example/about",
+                request_id=f"bounded-context-{index:02d}",
+            )
+        page, truncated = list_company_contexts_page(self.store, self.source["id"], limit=20)
+        self.assertTrue(truncated)
+        self.assertEqual([item["version"] for item in page], list(range(22, 2, -1)))
+        self.assertEqual(len(list_company_contexts(self.store, self.source["id"])), 22)
+        with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_PAGE_LIMIT_INVALID"):
+            list_company_contexts_page(self.store, self.source["id"], limit=0)
+
+        client = TestClient(self.app)
+        body = client.get("/company-sources/view", params={"limit": 5}).json()
+        row = next(item for item in body["company_sources"] if item["id"] == self.source["id"])
+        self.assertEqual(len(row["company_contexts"]), 20)
+        self.assertEqual(row["company_contexts"][0]["version"], 22)
+        self.assertTrue(row["company_contexts_truncated"])
 
     def test_user_context_stays_unverified_and_unusable_without_verified_company_domain(self):
         context = save_company_context(
