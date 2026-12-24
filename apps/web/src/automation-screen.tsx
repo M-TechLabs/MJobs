@@ -1,5 +1,6 @@
 import React from 'react';
 import { AutomationGlobalSwitches } from './automation-global-switches';
+import { SourceSubmissionPolicyEditor } from './source-submission-policy';
 import { Icon } from './icons';
 import type { AutomationScreenProps as BaseAutomationScreenProps } from './navigation';
 import {
@@ -243,6 +244,12 @@ export function AutomationScreen({
           </LedgerSection>
         </div>
       </div>
+
+      <SourceSubmissionPolicyEditor
+        profileId={profileId}
+        profileName={profileName}
+        disabled={busy}
+      />
 
       <LedgerSection
         title="Source schedule"

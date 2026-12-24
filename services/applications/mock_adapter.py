@@ -680,7 +680,6 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             store.assert_workspace_mode("FIXTURE")
             if native["provider"] == "ashby" and submit is True:
                 raise AttemptConflict("OWNED_ATS_ASHBY_SUBMISSION_UNSUPPORTED")
-
         def read_receipt():
             receipt = _receipt(client, application, route["requisition"])
             return (validate_native_receipt(store, application, route, client.origin, receipt)
@@ -710,6 +709,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         check()
         profile = store.profile(application["profile_id"], application["profile_version"])
         current_profile = store.profile(application["profile_id"])
+        if not _source_autofill_allowed(store, application, route, profile): return store.application(application_id)
         from services.applications.supporting_documents import (
             SupportingDocumentError, read_selected_files,
         )
@@ -1229,3 +1229,13 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             finish_attempt(store, attempt_id, completed, error=attempt_error)
     finally:
         client.close()
+
+
+def _source_autofill_allowed(store, application, route, profile):
+    from services.applications.source_policy_gate import evaluate_source_autofill
+    decision = evaluate_source_autofill(profile, route.get("provider"))
+    if decision.allowed:
+        return True
+    store.transition(application["id"], [application["state"]], "REVIEW_REQUIRED",
+                     decision.reasons[0])
+    return False
