@@ -28,6 +28,7 @@ PROVIDER_CLASSIFICATIONS = {
     "ziprecruiter": "DIRECT_MCP_ACCESS_BLOCKED",
     "glassdoor": "ACCEPTED_SITE_APPROVAL_REQUIRED",
 }
+ASSESSED_AGGREGATOR_PROVIDER_IDS = frozenset(PROVIDER_CLASSIFICATIONS)
 CAPABILITIES = frozenset(capability.value for capability in SourceCapability)
 CIRCUMVENTION_MECHANISMS = frozenset({
     "anti_bot_bypass",
