@@ -17,6 +17,7 @@ from services.discovery.pipeline import discover
 from services.documents.errors import PreparationError
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ApplicationValidationCoverLetterTests(unittest.TestCase):
@@ -34,6 +35,7 @@ class ApplicationValidationCoverLetterTests(unittest.TestCase):
 
     def prepared(self, origin):
         discover(self.store, origin, "fixture")
+        verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
         return prepare(self.store, job["id"], "fixture", self.root)
 
