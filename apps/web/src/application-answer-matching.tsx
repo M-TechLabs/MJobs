@@ -95,7 +95,7 @@ export function ApplicationAnswerMatching({
         : response !== null && !scopeMatches
           ? <div role="alert"><p>These matches could not be safely matched to this profile, application, and question. Run the lookup again.</p></div>
           : response !== null && candidates.length === 0
-            ? <p className="muted">No eligible saved answer matches were found.</p>
+            ? <><p className="muted">No eligible saved answer matches were found.</p>{response.answer_confidence&&<p className="muted">Confidence: {response.answer_confidence.tier} · {Math.round(response.answer_confidence.score*100)}% · {response.answer_confidence.reason}</p>}</>
             : response !== null
               ? <ol aria-label="Saved answer match candidates">
                 {candidates.map((candidate, index) => {
@@ -104,6 +104,7 @@ export function ApplicationAnswerMatching({
                   return <li key={`${candidate.answer_id}-${index}`} aria-label={`Answer match ${index + 1}`}>
                   <h4>Rank {index + 1}</h4>
                   <p><strong>{methods[candidate.method]}</strong> · match score {Math.round(candidate.score * 100)}%</p>
+                  {candidate.confidence_tier&&<p><strong>Confidence tier:</strong> {candidate.confidence_tier}{candidate.confidence_reason?` · ${candidate.confidence_reason}`:''}</p>}
                   <h5>Why it matched</h5>
                   <p>{candidate.explanation}</p>
                   <p>Matched against saved question: <q>{candidate.question}</q></p>

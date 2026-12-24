@@ -17,6 +17,10 @@ from services.documents.answers import (
     match_answer_question,
     validate_answer_confidence_policy,
 )
+from services.documents.answer_confidence import (
+    confidence_allowed,
+    saved_match_confidence,
+)
 from services.documents.sensitive_answer_policy import classify_sensitive_category
 
 
@@ -175,6 +179,8 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
             continue
         match = match_answer_question(question, row["question"], policy["minimum_question_match_confidence"])
         if match is None:
+            continue
+        if not confidence_allowed(saved_match_confidence(match), policy):
             continue
         if row.get("requires_review") is True or row.get("allowed_for_auto_use") is False:
             return decision("CHANGED_ANSWER")

@@ -52,20 +52,23 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         other_endpoint = '/profiles/other/application-answer-confidence-thresholds'
         defaults = self.client.get(endpoint)
         self.assertEqual(defaults.status_code, 200, defaults.text)
-        self.assertEqual(defaults.json()['policy'], {
+        default_policy = {
             'minimum_saved_answer_confidence': 80,
             'minimum_question_match_confidence': 0.75,
-        })
+            'tier_thresholds': {
+                'EXACT_APPROVED': 1.0, 'NORMALIZED_APPROVED': 0.99,
+                'STRONG_SEMANTIC': 0.95, 'FUZZY_APPROVED': 0.75,
+                'GENERATED_FACTUAL': 0.85, 'UNKNOWN': 0.3,
+            },
+        }
+        self.assertEqual(defaults.json()['policy'], default_policy)
 
         saved = self.client.put(endpoint, json={
             'minimum_saved_answer_confidence': 90,
             'minimum_question_match_confidence': 0.9,
         })
         self.assertEqual(saved.status_code, 200, saved.text)
-        self.assertEqual(self.client.get(other_endpoint).json()['policy'], {
-            'minimum_saved_answer_confidence': 80,
-            'minimum_question_match_confidence': 0.75,
-        })
+        self.assertEqual(self.client.get(other_endpoint).json()['policy'], default_policy)
         self.assertEqual(self.client.get(
             '/profiles/missing/application-answer-confidence-thresholds').status_code, 404)
 
@@ -77,6 +80,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(self.client.get(endpoint).json()['policy'], {
             'minimum_saved_answer_confidence': 90,
             'minimum_question_match_confidence': 0.9,
+            'tier_thresholds': default_policy['tier_thresholds'],
         })
 
     def test_invalid_answer_confidence_thresholds_are_rejected(self):
@@ -265,7 +269,13 @@ class ApplicationAnswerExportTests(unittest.TestCase):
                          'How many years of experience?')
         self.assertEqual(row['generation_context']['items'][0]['match_method'],
                          'EXACT_NORMALIZATION')
-        self.assertEqual(row['generation_context']['items'][0]['match_score'], 1.0)
+        # The export question differs from the saved one only in case.
+        self.assertEqual(row['generation_context']['items'][0]['match_score'], 0.99)
+        self.assertEqual(row['generation_context']['items'][0]['confidence_tier'],
+                         'NORMALIZED_APPROVED')
+        self.assertEqual(row['generation_context']['items'][0]['confidence_tier_score'], 0.99)
+        self.assertEqual(row['generation_context']['items'][0]['confidence_reason'],
+                         'CASE_SPACING_OR_PUNCTUATION_VARIANT')
         self.assertEqual(row['profile_version'], self.client.get('/profiles/fixture').json()['version'])
         before = [e for e in self.client.get('/profiles/fixture/audit-history').json()['events']
                   if e['type'] == 'APPLICATION_ANSWERS_EXPORTED']

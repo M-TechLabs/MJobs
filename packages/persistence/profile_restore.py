@@ -874,6 +874,7 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                     id=identity("restored-answer-confidence-policy", profile["id"], fingerprint),
                     profile_id=profile["id"], minimum_saved_answer_confidence=row["minimum_saved_answer_confidence"],
                     minimum_question_match_confidence=row["minimum_question_match_confidence"],
+                    tier_thresholds=row.get("tier_thresholds"),
                     updated_at=row["updated_at"],
                 ))
 

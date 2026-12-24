@@ -1,10 +1,39 @@
 import {describe,expect,it} from 'vitest';
-import {matchAnswerQuestion,suggestAnswers} from './answer-matching';
+import {answerConfidenceAllowed,matchAnswerQuestion,savedAnswerConfidence,suggestAnswers} from './answer-matching';
 
 describe('application answer question matching',()=>{
   it('normalizes punctuation and case without upgrading the match method',()=>{
     expect(matchAnswerQuestion('How many years of experience?','HOW MANY YEARS OF EXPERIENCE!'))
+      .toEqual({method:'EXACT_NORMALIZATION',score:0.99});
+  });
+
+  it('separates identical wording from variants and rejects meaningful symbol differences',()=>{
+    expect(matchAnswerQuestion('Which tools do you use?','  Which tools do you use?  '))
       .toEqual({method:'EXACT_NORMALIZATION',score:1});
+    expect(matchAnswerQuestion('Do you know CI/CD?','do you know CI CD'))
+      .toEqual({method:'EXACT_NORMALIZATION',score:0.99});
+    expect(matchAnswerQuestion('Do you know C++?','Do you know C#?')).toBeNull();
+    expect(matchAnswerQuestion('Do you speak 中文?','Do you speak 日本語?')).toBeNull();
+    expect(savedAnswerConfidence(matchAnswerQuestion('Which tools do you use?','which tools do you use?')))
+      .toEqual({tier:'NORMALIZED_APPROVED',score:0.99,reason:'CASE_SPACING_OR_PUNCTUATION_VARIANT'});
+  });
+
+  it('enforces configurable per-tier thresholds only for known tiers',()=>{
+    const question='Which tools do you use?';
+    const bank=[{
+      id:'normalized',question:'which tools do you use?',text:'Synthetic tools answer',
+      source:'Synthetic profile',confidence:95,verified:true,user_approved:true,
+    }];
+    expect(suggestAnswers(question,bank).map(item=>[item.answer.id,item.match.score]))
+      .toEqual([['normalized',0.99]]);
+    expect(suggestAnswers(question,bank,{
+      minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.75,
+      tier_thresholds:{NORMALIZED_APPROVED:1},
+    })).toEqual([]);
+    const confidence=savedAnswerConfidence({method:'EXACT_NORMALIZATION',score:0.99});
+    expect(answerConfidenceAllowed(confidence,{tier_thresholds:{NORMALIZED_APPROVED:0.99}})).toBe(true);
+    expect(answerConfidenceAllowed({tier:'UNKNOWN',score:0.30,reason:'NO_MATCH_EVIDENCE'},
+      {tier_thresholds:{UNKNOWN:0}})).toBe(false);
   });
 
   it('matches fuzzily only when the remaining tokens match after dropping fillers',()=>{

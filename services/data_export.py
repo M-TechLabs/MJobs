@@ -555,11 +555,16 @@ def export_profile_backup(store, profile_id: str, *, output_dir=None) -> dict:
                 "ai_cost_policy": _profile_rows(connection, m.ai_cost_policies, profile_id,
                                                  ("id", "minimum_score", "max_input_candidates",
                                                   "max_ai_candidates", "max_document_candidates", "updated_at")),
-                "answer_confidence_policy": _profile_rows(
-                    connection, m.answer_confidence_policies, profile_id,
-                    ("id", "minimum_saved_answer_confidence", "minimum_question_match_confidence",
-                     "updated_at"),
-                ),
+                "answer_confidence_policy": [
+                    {key: value for key, value in row.items()
+                     if not (key == "tier_thresholds" and value is None)}
+                    for row in _profile_rows(
+                        connection, m.answer_confidence_policies, profile_id,
+                        ("id", "minimum_saved_answer_confidence",
+                         "minimum_question_match_confidence", "tier_thresholds",
+                         "updated_at"),
+                    )
+                ],
                 "search_profiles": _profile_rows(connection, m.search_profiles, profile_id,
                                                    ("id", "name", "enabled", "criteria", "source_ids",
                                                     "created_at", "updated_at")),

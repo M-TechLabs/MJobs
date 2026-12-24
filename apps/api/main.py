@@ -345,10 +345,22 @@ class AICostPolicyInput(BaseModel):
         return self
 
 
+class AnswerConfidenceTierThresholdsInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    EXACT_APPROVED: float = Field(default=1.0, ge=0, le=1)
+    NORMALIZED_APPROVED: float = Field(default=0.99, ge=0, le=1)
+    STRONG_SEMANTIC: float = Field(default=0.95, ge=0, le=1)
+    FUZZY_APPROVED: float = Field(default=0.75, ge=0, le=1)
+    GENERATED_FACTUAL: float = Field(default=0.85, ge=0, le=1)
+    UNKNOWN: float = Field(default=0.30, ge=0, le=1)
+
+
 class AnswerConfidencePolicyInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     minimum_saved_answer_confidence: int = Field(ge=80, le=100)
     minimum_question_match_confidence: float = Field(ge=0.75, le=1)
+    tier_thresholds: AnswerConfidenceTierThresholdsInput = Field(
+        default_factory=AnswerConfidenceTierThresholdsInput)
 
 
 class ProviderCredentialInput(BaseModel):
@@ -572,12 +584,20 @@ class ApplicationAnswerItem(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     text: str = Field(min_length=1, max_length=10000)
     answer_id: str | None = Field(default=None, min_length=1, max_length=128)
+    generated_fact_ids: list[Annotated[
+        str, Field(strict=True, min_length=1, max_length=128)
+    ]] | None = Field(default=None, min_length=1, max_length=20)
     reviewed: bool
 
     @model_validator(mode='after')
     def explicit_review_and_text(self):
         if not self.reviewed or not self.question.strip() or not self.text.strip():
             raise ValueError('Every answer must contain user text and deliberate review')
+        if self.answer_id is not None and self.generated_fact_ids is not None:
+            raise ValueError('An answer cannot be both reused and generated')
+        if (self.generated_fact_ids is not None
+                and len(set(self.generated_fact_ids)) != len(self.generated_fact_ids)):
+            raise ValueError('Generated factual evidence must be unique')
         return self
 
 

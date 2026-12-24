@@ -2,6 +2,23 @@ export type AnswerMatchMethod = 'EXACT_NORMALIZATION' | 'FUZZY' | 'CURATED_SEMAN
 
 export type AnswerQuestionMatch = {method:AnswerMatchMethod;score:number};
 
+export type AnswerConfidenceTier =
+  'EXACT_APPROVED' | 'NORMALIZED_APPROVED' | 'STRONG_SEMANTIC' |
+  'FUZZY_APPROVED' | 'GENERATED_FACTUAL' | 'UNKNOWN';
+
+export type AnswerTierThresholds = Record<AnswerConfidenceTier, number>;
+
+export const DEFAULT_ANSWER_TIER_THRESHOLDS: AnswerTierThresholds = {
+  EXACT_APPROVED: 1,
+  NORMALIZED_APPROVED: 0.99,
+  STRONG_SEMANTIC: 0.95,
+  FUZZY_APPROVED: 0.75,
+  GENERATED_FACTUAL: 0.85,
+  UNKNOWN: 0.30,
+};
+
+export type AnswerConfidence = {tier:AnswerConfidenceTier;score:number;reason:string};
+
 export type ReusableAnswerCandidate = {
   id:string;
   question?:string;
@@ -20,6 +37,7 @@ export type SuggestedAnswer = {
 export type AnswerSuggestionPolicy = {
   minimum_saved_answer_confidence:number;
   minimum_question_match_confidence:number;
+  tier_thresholds?:Partial<AnswerTierThresholds>;
 };
 
 const sensitiveQuestion = /\b(race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|date of birth|birth date|age|marital|citizenship|citizen|authoriz\w*|work authorization|eligible to work|work eligibility|right to work|visa|sponsorship|criminal|convict\w*|felon\w*|background check|salary expectation\w*|salary range|desired compensation|compensation expectation\w*|non[ -]?compete|conflict\w* of interest|minimum age|attest\w*|certif\w* under penalty)\b/i;
@@ -65,6 +83,43 @@ const semanticQuestionKey = (value:string) => {
     .replace(/\btech stack\b/gi,'technology stack'));
 };
 
+// Symbols such as + and #, and non-ASCII letters, can carry meaning. Keep this
+// set identical to the server's sentence punctuation.
+const onlyPresentationDiffers = (question:string,savedQuestion:string) => {
+  const fold=(value:string)=>value.toLowerCase().replace(/[\s.,;:?!'"’‘“”()\[\]{}\-–—_*\/…¿¡？！。，：；]+/g,' ').trim();
+  return fold(question)===fold(savedQuestion);
+};
+
+export function savedAnswerConfidence(match:AnswerQuestionMatch|null|undefined):AnswerConfidence {
+  if(match&&match.method==='EXACT_NORMALIZATION'&&match.score===1)
+    return {tier:'EXACT_APPROVED',score:1,reason:'IDENTICAL_QUESTION'};
+  if(match&&match.method==='EXACT_NORMALIZATION'&&match.score===0.99)
+    return {tier:'NORMALIZED_APPROVED',score:0.99,reason:'CASE_SPACING_OR_PUNCTUATION_VARIANT'};
+  if(match&&match.method==='CURATED_SEMANTIC'&&match.score===0.95)
+    return {tier:'STRONG_SEMANTIC',score:0.95,reason:'CURATED_PARAPHRASE'};
+  if(match&&match.method==='FUZZY'&&Number.isFinite(match.score)&&match.score>0&&match.score<0.99)
+    return {tier:'FUZZY_APPROVED',score:match.score,reason:'HIGH_WORDING_OVERLAP'};
+  return {tier:'UNKNOWN',score:0.30,reason:'NO_MATCH_EVIDENCE'};
+}
+
+export function normalizeAnswerTierThresholds(value:Partial<AnswerTierThresholds>|undefined):AnswerTierThresholds {
+  const thresholds={...DEFAULT_ANSWER_TIER_THRESHOLDS};
+  if(!value||typeof value!=='object')return thresholds;
+  for(const tier of Object.keys(DEFAULT_ANSWER_TIER_THRESHOLDS) as AnswerConfidenceTier[]) {
+    const configured=value[tier];
+    if(typeof configured==='number'&&Number.isFinite(configured)&&configured>=0&&configured<=1)
+      thresholds[tier]=configured;
+  }
+  return thresholds;
+}
+
+export function answerConfidenceAllowed(confidence:AnswerConfidence,
+  policy:Pick<AnswerSuggestionPolicy,'tier_thresholds'>,):boolean {
+  if(confidence.tier==='UNKNOWN')return false;
+  const thresholds=normalizeAnswerTierThresholds(policy.tier_thresholds);
+  return confidence.score>=thresholds[confidence.tier];
+}
+
 const tokenEditDistance = (left:string[],right:string[]) => {
   let previous=Array.from({length:right.length+1},(_,index)=>index);
   for(let row=1;row<=left.length;row++) {
@@ -89,7 +144,9 @@ export function matchAnswerQuestion(question:string,savedQuestion:string):Answer
   // Edit distance can hide a one-token polarity reversal behind a high score.
   if(isNegatedQuestion(question)!==isNegatedQuestion(savedQuestion))return null;
   if(abilityNegation.test(question)!==abilityNegation.test(savedQuestion))return null;
-  if(normalized===saved)return {method:'EXACT_NORMALIZATION',score:1};
+  // Identical text scores 1.00; a presentation-only variant scores 0.99.
+  if(normalized===saved)return onlyPresentationDiffers(question,savedQuestion)
+    ?{method:'EXACT_NORMALIZATION',score:question.trim()===savedQuestion.trim()?1:0.99}:null;
   if(semanticQuestionKey(question)===semanticQuestionKey(savedQuestion))
     return {method:'CURATED_SEMANTIC',score:0.95};
 
@@ -124,7 +181,8 @@ export function suggestAnswers(question:string,answers:ReusableAnswerCandidate[]
        answer.verified!==true||answer.user_approved!==true||
        !Number.isFinite(answer.confidence)||answer.confidence<minimumConfidence||answer.confidence>100)return [];
     const match=matchAnswerQuestion(question,answer.question);
-    return match&&match.score>=minimumMatch?[{answer,match}]:[];
+    return match&&match.score>=minimumMatch&&answerConfidenceAllowed(savedAnswerConfidence(match),policy)
+      ?[{answer,match}]:[];
   });
   // Different approved values require review even when the conflicting match
   // would fall outside the three suggestions shown by the legacy picker.

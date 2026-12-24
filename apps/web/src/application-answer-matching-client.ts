@@ -17,7 +17,11 @@ export type ApplicationAnswerMatchCandidate={
   method:ApplicationAnswerMatchMethod;
   score:number;
   explanation:string;
+  confidence_tier?:string;
+  confidence_reason?:string;
 };
+
+export type ApplicationAnswerConfidence={tier:string;score:number;reason:string};
 
 export type ApplicationAnswerStoryFactProvenance={fact_id:string;fingerprint:string};
 
@@ -40,6 +44,7 @@ export type ApplicationAnswerMatchResponse={
   application_id:string;
   question:string;
   candidates:ApplicationAnswerMatchCandidate[];
+  answer_confidence?:ApplicationAnswerConfidence;
   /** Optional only for existing view fixtures; the network client requires this field. */
   story_references?:ApplicationAnswerStoryReference[];
 };
@@ -196,6 +201,9 @@ export async function matchApplicationAnswers(
       application_id:payload.application_id,
       question:payload.question,
       candidates:payload.candidates.filter(candidate=>!isSensitiveSavedAnswerQuestion(candidate.question)),
+      ...(isRecord(payload.answer_confidence)&&typeof payload.answer_confidence.tier==='string'&&
+          typeof payload.answer_confidence.score==='number'&&typeof payload.answer_confidence.reason==='string'
+        ?{answer_confidence:{tier:payload.answer_confidence.tier,score:payload.answer_confidence.score,reason:payload.answer_confidence.reason}}:{}),
       story_references:payload.story_references,
     };
   }, fetcher);

@@ -31,7 +31,7 @@ class AnswerMatchingTests(unittest.TestCase):
     def test_neutral_place_name_does_not_signal_a_lack_of_experience(self):
         question = "Have you supported clients in Lackawanna County offices?"
         self.assertEqual(self.matcher()(question, question.upper()), {
-            "method": "EXACT_NORMALIZATION", "score": 1.0,
+            "method": "EXACT_NORMALIZATION", "score": 0.99,
         })
         self.assertEqual(self.matcher()(
             "What cloud providers have you used in Lackawanna County?",
@@ -41,7 +41,7 @@ class AnswerMatchingTests(unittest.TestCase):
     def test_exact_normalization_matches_only_case_and_punctuation_variants(self):
         result = self.matcher()("How many years of experience?", "HOW MANY YEARS OF EXPERIENCE!")
 
-        self.assertEqual(result, {"method": "EXACT_NORMALIZATION", "score": 1.0})
+        self.assertEqual(result, {"method": "EXACT_NORMALIZATION", "score": 0.99})
 
     def test_fuzzy_matching_allows_only_filler_word_differences(self):
         cases = (

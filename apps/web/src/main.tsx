@@ -52,7 +52,7 @@ import { JobSalary, type SalaryFields } from './job-salary';
 import { JobDetailFacts } from './job-detail-facts';
 import { JobDetailActivity, type JobDetailActivityClient } from './job-detail-activity';
 import { JobSourceFilter } from './job-source-filter';
-import { isSensitiveAnswerQuestion, suggestAnswers } from './answer-matching';
+import { isSensitiveAnswerQuestion, suggestAnswers, DEFAULT_ANSWER_TIER_THRESHOLDS, normalizeAnswerTierThresholds, type AnswerTierThresholds } from './answer-matching';
 import { ApplicationAnswerMatching } from './application-answer-matching';
 import {
   createApplicationAnswerResumeClient,
@@ -231,7 +231,7 @@ type JobRoutePlan = {distinct_count:number;all_options:{preferred_route:{authori
 type Job = SalaryFields & {id:string; company_id:string; title:string; company:string; provider:string; location:string; remote_type:string; description:string; skills:string[]; alignment_fingerprint?:string; cover_letter_preview_fingerprint?:string; application_url:string; match_score:number|null; application_priority_score?:number|null; application_priority_band?:'UNKNOWN'|'LOW'|'NORMAL'|'HIGH'; posting_count:number; posting_sources?:string[];search_evidence?:{remote_residence?:RemoteResidenceEvidence;work_arrangement?:string|null}; routes?:{id:string;provider:string;tenant:string;url:string;preferred_by_profile?:boolean;authority?:'VERIFIED_EMPLOYER'|'VERIFIED_ATS'|'TRUSTED_INTEGRATED_BOARD'|'DIRECT_EMPLOYER'|'AGGREGATOR'|'UNKNOWN';canonical_ats_identity?:{company_id:string;provider:string;tenant:string;requisition:string};adapter_knowledge?:{provider:string|null;adapter_status:'FIXTURE_ONLY'|'UNSUPPORTED'|'REVIEW_REQUIRED'|'UNKNOWN';external_submission_enabled:boolean};direct_employer_resolution?:{status:'ATS_CANDIDATE_FOUND'|'UNRESOLVED'|'AMBIGUOUS'|'NOT_AGGREGATOR';source_route_id:string;candidate_route_ids:string[]}}[]; tracking?:JobTracking; application?:{id:string;profile_id:string;job_id:string;title:string;company:string;state:string;target:string;document_version:number;pipeline_status?:string|null;pipeline_attribution?:string|null}|null; attributes:SalaryFields & {fictional?:boolean; captured_at?:string; source_type?:string; company_identity?:string; skill_evidence?:string; reported_posted_at?:string|null; certifications?:{id:string;name:string;strength:'REQUIRED'|'PREFERRED'|'NICE_TO_HAVE'|'UNKNOWN'}[]; salary?:{min:number;max:number;currency:string;period:string}[]; salary_source?:string; last_collected_at?:string; source_resolution?:SourceValueResolution|null}; match?:Match|null; match_explanation?:MatchExplanationProjection|null; postings?:{source:string;source_job_id:string;source_url?:string;application_url?:string;fetched_at:string;raw?:{submitted_fields?:{application_url?:string;reference_url?:string;source_details?:Record<string,unknown>}};snapshots:{sha256:string;retrieved_at:string}[]}[]};
 type ApplicationTracking = {status:string|null;attribution:'USER_REPORTED'|'EXTERNAL_USER_REPORTED'|null;notes:{id:string;text:string;sequence:number;timestamp:string}[];external_reports?:{source:string;applied_at:string;application_url?:string;sequence:number;timestamp:string}[];history:{type:'status'|'note'|'external_application';status?:string;attribution?:string;text?:string;source?:string;applied_at?:string;sequence:number;timestamp:string}[]};
 type Application = {id:string; title:string; company:string; state:string; target:string; job_id:string; profile_id:string; route_id?:string; route_choices?:{route_id:string;underlying_key:string;requested_mode:string;state:string}[]; adapter_knowledge?:{provider:string|null;tenant_identifier:string|null;basis:string;adapter_status:string;external_submission_enabled:boolean}; document_version:number; profile_version:string; fact_ids:string[]; trace:string[]; confirmation:Record<string,unknown>|null; question_preflight?:{result:'PASS'|'FAIL'|'UNKNOWN';reason:string|null;observed_at:string;is_current?:boolean|null;missing:{question_id:string;question:string;fact_ids?:string[];answer_ids?:string[];profile_paths?:string[];document_kinds?:string[];application_context?:string[]}[]}|null; review_blockers?:ReviewQueueApplication['review_blockers']; pipeline_status?:string|null; pipeline_attribution?:string|null; external_reports?:{source:string;applied_at:string;application_url?:string;sequence:number;timestamp:string}[]; answer_bank?:Answer[]; attempts?:{id:string;state:string;started_at:string;steps:string[]}[]};
-type AnswerConfidencePolicy = {minimum_saved_answer_confidence:number;minimum_question_match_confidence:number};
+type AnswerConfidencePolicy = {minimum_saved_answer_confidence:number;minimum_question_match_confidence:number;tier_thresholds:AnswerTierThresholds};
 type SensitiveAnswerSuggestion = {category:string|null;response:string;mode:'PREFER_NOT_TO_ANSWER'|'USE_CONFIGURED_RESPONSE'|'ALWAYS_REQUIRE_REVIEW';source?:'PROFILE_CONFIGURATION';review_required:true};
 type AnswerDraft = {question:string;text:string;answer_id?:string;reviewed:boolean;resumeReview?:ApplicationAnswerReview;savedReadback?:AnswerSaveReadback;storyCitation?:ApplicationStoryCitation;bankConfidence?:number;bankConsent?:boolean;sensitivePolicySuggestion?:SensitiveAnswerSuggestion;matchResponse?:ApplicationAnswerMatchResponse|null;matchRequestId?:string;matchLoading?:boolean;matchError?:string;matchRetryable?:boolean};
 type Doc = GeneratedDocument;
@@ -326,7 +326,12 @@ const defaultAITaskSettings = ():AITaskSettings => Object.fromEntries(
   aiTaskRows.map(({key})=>[key,{provider:'disabled',model:null}])
 ) as AITaskSettings;
 const defaultAICostPolicy = ():AICostPolicy => ({minimum_score:75,max_input_candidates:5000,max_ai_candidates:75,max_document_candidates:20});
-const defaultAnswerConfidencePolicy = ():AnswerConfidencePolicy => ({minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.75});
+const defaultAnswerConfidencePolicy = ():AnswerConfidencePolicy => ({minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.75,tier_thresholds:{...DEFAULT_ANSWER_TIER_THRESHOLDS}});
+const normalizeAnswerConfidencePolicy = (policy:Partial<AnswerConfidencePolicy>|null|undefined):AnswerConfidencePolicy => ({
+  minimum_saved_answer_confidence:typeof policy?.minimum_saved_answer_confidence==='number'?policy.minimum_saved_answer_confidence:80,
+  minimum_question_match_confidence:typeof policy?.minimum_question_match_confidence==='number'?policy.minimum_question_match_confidence:0.75,
+  tier_thresholds:normalizeAnswerTierThresholds(policy?.tier_thresholds),
+});
 const newFact = ():Fact => ({id:crypto.randomUUID(),kind:'skill',text:'',source:'',confidence:100,verified:false,user_approved:false});
 const newAnswer = ():Answer => ({id:crypto.randomUUID(),question:'',text:'',source:'Manual entry',confidence:100,verified:false,user_approved:false});
 const newProfile = ():Profile => ({id:crypto.randomUUID(),name:'',email:'',facts:[],answers:[],contact:{},preferences:{}});
@@ -335,6 +340,11 @@ const emptyManualCapture = ():ManualCaptureDraft => ({title:'',company:'',descri
 const searchHistoryClient = createSearchHistoryClient();
 const stamp = (value:string|null|undefined) => value ? new Date(value).toLocaleString() : 'Not yet';
 const answerMatchLabel = (method:'EXACT_NORMALIZATION'|'FUZZY'|'CURATED_SEMANTIC') => method==='EXACT_NORMALIZATION'?'Exact normalized match':method==='FUZZY'?'Fuzzy wording match':'Curated semantic synonym match (local rules)';
+const answerTierLabel = (tier:keyof AnswerTierThresholds) => ({
+  EXACT_APPROVED:'Exact approved',NORMALIZED_APPROVED:'Normalized approved',
+  STRONG_SEMANTIC:'Strong semantic',FUZZY_APPROVED:'Fuzzy approved',
+  GENERATED_FACTUAL:'Generated factual',UNKNOWN:'Unknown',
+}[tier]);
 const applicationStages = ['SAVED','READY','APPLIED','RECRUITER_CONTACT','INTERVIEW','TECHNICAL_INTERVIEW','FINAL_INTERVIEW','OFFER','REJECTED','WITHDRAWN'];
 const applicationStageLabel = (stage:string|null|undefined) => stage==='APPLIED'?'Applied — reported by you':stage?stage.split('_').map(word=>word[0]+word.slice(1).toLowerCase()).join(' '):'Not tracked';
 const localDateTimeInput = () => {const date=new Date();const part=(value:number)=>String(value).padStart(2,'0');return `${date.getFullYear()}-${part(date.getMonth()+1)}-${part(date.getDate())}T${part(date.getHours())}:${part(date.getMinutes())}`;};
@@ -1362,7 +1372,7 @@ function App() {
     setAnswerConfidencePolicy(defaults);setAnswerConfidencePolicyDraft(defaults);setAnswerConfidencePolicyProfileId('');
     if(!selected)return()=>{current=false;};
     void api<{policy:AnswerConfidencePolicy}>(`/profiles/${encodeURIComponent(selected)}/application-answer-confidence-thresholds`)
-      .then(result=>{if(current&&profileRef.current===selected){setAnswerConfidencePolicy(result.policy);setAnswerConfidencePolicyDraft(result.policy);setAnswerConfidencePolicyProfileId(selected);}})
+      .then(result=>{if(current&&profileRef.current===selected){const policy=normalizeAnswerConfidencePolicy(result.policy);setAnswerConfidencePolicy(policy);setAnswerConfidencePolicyDraft(policy);setAnswerConfidencePolicyProfileId(selected);}})
       .catch(error=>{if(current&&profileRef.current===selected)setError(String(error));});
     return()=>{current=false;};
   },[profileId]);
@@ -2272,7 +2282,8 @@ function App() {
       method:'PUT',body:JSON.stringify(answerConfidencePolicyDraft),
     });
     if(profileRef.current!==selected)return;
-    setAnswerConfidencePolicy(result.policy);setAnswerConfidencePolicyDraft(result.policy);
+    const policy=normalizeAnswerConfidencePolicy(result.policy);
+    setAnswerConfidencePolicy(policy);setAnswerConfidencePolicyDraft(policy);
     setNotice('Application answer thresholds saved for this profile. Existing answer approval and per-application review requirements remain in effect.');
   }
   function setContact(key:keyof Contact,value:string) { setEditor(current=>({...current,contact:{...current.contact,[key]:value}})); }
@@ -3401,7 +3412,11 @@ function App() {
                 <label>Minimum saved answer confidence (%)<input aria-label="Minimum saved answer confidence" type="number" min={80} max={100} step={1} value={answerConfidencePolicyDraft.minimum_saved_answer_confidence} disabled={!!busy} onChange={event=>setAnswerConfidencePolicyDraft(current=>({...current,minimum_saved_answer_confidence:Number(event.target.value)}))}/></label>
                 <label>Minimum question match confidence (%)<input aria-label="Minimum question match confidence" type="number" min={75} max={100} step={1} value={Math.round(answerConfidencePolicyDraft.minimum_question_match_confidence*100)} disabled={!!busy} onChange={event=>setAnswerConfidencePolicyDraft(current=>({...current,minimum_question_match_confidence:Number(event.target.value)/100}))}/></label>
               </div>
+              <div className="two-col" aria-label="Per-tier minimum confidence thresholds">
+                {(Object.keys(DEFAULT_ANSWER_TIER_THRESHOLDS) as (keyof AnswerTierThresholds)[]).map(tier=><label key={tier}>{answerTierLabel(tier)} minimum confidence (%)<input aria-label={`${answerTierLabel(tier)} minimum confidence`} type="number" min={0} max={100} step={1} value={Math.round(answerConfidencePolicyDraft.tier_thresholds[tier]*100)} disabled={!!busy} onChange={event=>setAnswerConfidencePolicyDraft(current=>({...current,tier_thresholds:{...current.tier_thresholds,[tier]:Number(event.target.value)/100}}))}/></label>)}
+              </div>
               <p className="muted">Current thresholds: answer {answerConfidencePolicy.minimum_saved_answer_confidence}%; question match {Math.round(answerConfidencePolicy.minimum_question_match_confidence*100)}%. Changes apply after saving. The supported range preserves the existing 80% answer and 75% question-match floors.</p>
+              <p className="muted">Each named confidence tier also has its own minimum score. Raising a tier threshold excludes matches or generated proposals at that tier and fails closed to UNKNOWN; UNKNOWN always requires review.</p>
               <button type="button" disabled={!!busy||!profileId||JSON.stringify(answerConfidencePolicyDraft)===JSON.stringify(answerConfidencePolicy)} onClick={()=>void action('Saving answer thresholds',saveAnswerConfidencePolicy)}>Save answer thresholds</button>
             </>}
           </section>

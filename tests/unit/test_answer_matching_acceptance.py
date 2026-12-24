@@ -25,7 +25,7 @@ def _saved(answer_id, question, text):
             "How many years of experience?",
             "HOW MANY YEARS OF EXPERIENCE!",
             "EXACT_NORMALIZATION",
-            1.0,
+            0.99,
         ),
         (
             "How many years of professional experience have you had?",
