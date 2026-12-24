@@ -376,8 +376,11 @@
       "evidence": []
     },
     "MJ-REF-047": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-24-mj-ref-047-per-job-tasks-reminders.json"
+      ],
+      "note": "All three acceptance criteria are locally verified on merged origin/main b46cc934d137abbe1f9a6c3603146296a8ab1add (PRs #1776/#1930/#2048) with targeted Python, Vitest, web build and headless Chromium checks; overall remains PARTIAL because prerequisite MJ-REQ-153 is PARTIAL with issue #154 open (workspace/queue/company/application pause-resume controls unverified) and queue foundations MJ-PR-034/042/055/073 are not complete. Hosted CI, independent review and PostgreSQL/live acceptance are not claimed."
     },
     "MJ-REF-048": {
       "result": "PARTIAL",
