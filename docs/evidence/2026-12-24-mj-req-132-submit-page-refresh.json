@@ -10,7 +10,7 @@
   "issue_state_reason": "COMPLETED",
   "result": "PARTIAL",
   "acceptance_action": "NOTE_REFRESH_ONLY_RETAIN_EXISTING_PARTIAL",
-  "scope": "Refresh the stale planning/evidence notes that said the integrated submit page is absent, using current-main execution evidence at cfaa53fdde7b69d051e68e74e3c899ed61c7cc7a. Issue #133 is closed and the owner decision records that stopping for review on the final submit page is enough for 1.0. This record refreshes evidence and notes only and leaves the canonical acceptance result unchanged.",
+  "scope": "Refresh the stale planning/evidence notes that said the integrated submit page is absent, using execution evidence from the tested revision b46cc934d137abbe1f9a6c3603146296a8ab1add. Issue #133 is closed and the owner decision records that stopping for review on the final submit page is enough for 1.0. This record refreshes evidence and notes only and leaves the canonical acceptance result unchanged.",
   "tested": {
     "repository": "M-TechLabs/MJobs",
     "branch": "MulattoTech/evidence-457-rebuild",
@@ -113,10 +113,10 @@
   },
   "limitations": [
     "No automatic or consented final submission effect is implemented or claimed. Real external submission remains OFF; the 2026-12-24 owner decision states no automatic final submit is part of 1.0 and stopping for review on the final submit page is enough for 1.0.",
-    "Workday routes reject the generic SUBMIT_PAGE action and have no separate Workday submit-page state. The submit-page stop is verified by generic multi-page unit/API tests and the headless mock-ats browser recovery test; no test exercises SUBMIT_PAGE on Greenhouse or Lever routes.",
+    "Workday routes reject the generic SUBMIT_PAGE action and have no separate Workday submit-page state. The submit-page stop is verified by the generic unit test and the mock-ats headless browser test only; no test exercises SUBMIT_PAGE on Greenhouse or Lever routes.",
     "The 3 PostgreSQL-gated controlled multipage recovery tests were skipped because no isolated disposable PostgreSQL fixture was started.",
     "Only targeted tests were run; full suites, hosted CI / required on this replacement evidence PR, independent review and live employer/deployment behavior were not run.",
     "Canonical MJ-REQ-132 acceptance remains PARTIAL; this record refreshes stale submit-page notes and evidence and does not promote acceptance."
   ],
-  "disposition": "Current main cfaa53fdd has all six multi-page controls/actions, including a manual-only reload-safe submit-page stop reachable only from review with no submit control, and verified state persistence across reloads and SQLite reopen. Issue #133 is closed and the owner decision records the 1.0 scope. Stale notes claiming the submit page is absent are replaced with this current evidence record; canonical acceptance remains PARTIAL and no automatic final submission is claimed."
+  "disposition": "The tested revision b46cc934d137abbe1f9a6c3603146296a8ab1add has all six multi-page controls/actions, including a manual-only reload-safe submit-page stop reachable only from review with no submit control, and verified state persistence across reloads and SQLite reopen. Issue #133 is closed and the owner decision records the 1.0 scope. Stale notes claiming the submit page is absent are replaced with this current evidence record; canonical acceptance remains PARTIAL and no automatic final submission is claimed."
 }

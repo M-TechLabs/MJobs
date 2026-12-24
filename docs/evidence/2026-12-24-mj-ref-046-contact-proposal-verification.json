@@ -5,7 +5,7 @@
   "requirement_id": "MJ-REF-046",
   "issue": 457,
   "result": "PARTIAL",
-  "scope": "Verify each acceptance criterion and the test strategy for issue #457 (MJ-REF-046) against current origin/main at cfaa53fdde7b69d051e68e74e3c899ed61c7cc7a after merged PRs #1692, #1939 and #2049, using focused executed tests only. Update planning/REFERENCE_GAP_MATRIX.json from NOT_RUN to PARTIAL and state the remaining open scope truthfully.",
+  "scope": "Verify each acceptance criterion and the test strategy for issue #457 (MJ-REF-046) against the tested revision b46cc934d137abbe1f9a6c3603146296a8ab1add after merged PRs #1692, #1939 and #2049, using focused executed tests only. Update planning/REFERENCE_GAP_MATRIX.json from NOT_RUN to PARTIAL and state the remaining open scope truthfully.",
   "tested": {
     "repository": "M-TechLabs/MJobs",
     "branch": "MulattoTech/evidence-457-rebuild",
@@ -155,5 +155,5 @@
     "Independent non-author review of this replacement evidence PR",
     "Live public-source fetching, real contact data, external outreach and production behavior"
   ],
-  "disposition": "MJ-REF-046 is PARTIAL on current main cfaa53fdd. Merged PRs #1692, #1939 and #2049 record required provenance, review reasons and conflicts, block fabrication and outbound messaging, resolve conflicting identities by user dismissal, and let an explicitly reviewed candidate enter the profile-scoped CRM. It remains PARTIAL because there is no public-source proposal path and the issue's blocked-source/request-limit fixtures are absent; any two differing names for one job still conflict."
+  "disposition": "MJ-REF-046 is PARTIAL at the tested revision b46cc934d137abbe1f9a6c3603146296a8ab1add. Merged PRs #1692, #1939 and #2049 record required provenance, review reasons and conflicts, block fabrication and outbound messaging, resolve conflicting identities by user dismissal, and let an explicitly reviewed candidate enter the profile-scoped CRM. It remains PARTIAL because there is no public-source proposal path and the issue's blocked-source/request-limit fixtures are absent; any two differing names for one job still conflict."
 }
