@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { discoveryActivity } from './company-activity';
+import type { DiscoveryOriginLabel } from './company-activity';
 
 describe('source-linked discovery activity', () => {
   it('converts recorded feed import counts into a safe readable summary', () => {
@@ -169,5 +170,50 @@ describe('source-linked discovery activity', () => {
       'Discovered Research from Home',
       'Discovered Acme from Remote Rocketship',
     ]);
+  });
+
+  it('explains recorded source discovery using only allowlisted origins and public job ids', () => {
+    const origins: DiscoveryOriginLabel[] = [
+      'Arbeitnow', 'Remote OK', 'Remotive', 'USAJOBS', 'We Work Remotely', 'YubHub',
+    ];
+    const rows = discoveryActivity(origins.map((origin_label, index) => ({
+      id: `source-origin-${index}`, action: 'COMPANY_SOURCE_DISCOVERED',
+      timestamp: '2026-12-13T10:00:00Z',
+      details: {
+        discovered_from: {origin_label, job_id: `job-${index}`},
+        discovery_request_id: 'PRIVATE_REQUEST',
+        endpoint: 'https://private.invalid/?token=PRIVATE_TOKEN',
+      },
+    })));
+    expect(rows.map(row => row.message)).toEqual(origins.map(
+      (origin, index) => `Discovered from ${origin} job job-${index}.`,
+    ));
+    expect(JSON.stringify(rows)).not.toContain('PRIVATE_REQUEST');
+    expect(JSON.stringify(rows)).not.toContain('PRIVATE_TOKEN');
+    expect(rows.every(row => row.timestamp === '2026-12-13T10:00:00.000Z')).toBe(true);
+  });
+
+  it('ignores unlisted origins and malformed or unsafe recorded source discovery evidence', () => {
+    const malformed = [
+      {origin_label: 'HiringCafe', job_id: 'job-1'},
+      {origin_label: 'Remote Rocketship', job_id: 'job-1'},
+      {origin_label: 'Remotive', job_id: 'job/1'},
+      {origin_label: 'Remotive', job_id: 'job 1'},
+      {origin_label: 'Remotive', job_id: 'a'.repeat(129)},
+      {origin_label: 'Remotive', job_id: ''},
+      {origin_label: 123, job_id: 'job-1'},
+      {origin_label: 'Remotive', job_id: ['job-1']},
+    ];
+    expect(discoveryActivity(malformed.map((discovered_from, index) => ({
+      id: `bad-origin-${index}`, action: 'COMPANY_SOURCE_DISCOVERED', timestamp: null,
+      details: {discovered_from},
+    })))).toEqual([]);
+    expect(discoveryActivity([
+      {id: 'missing-details', action: 'COMPANY_SOURCE_DISCOVERED'},
+      {id: 'missing-origin', action: 'COMPANY_SOURCE_DISCOVERED', details: {}},
+      {id: 'wrong-shape', action: 'COMPANY_SOURCE_DISCOVERED', details: {discovered_from: 'Remotive job-1'}},
+      {id: 'other-action', action: 'COMPANY_SOURCE_MONITORING_REVIEWED',
+        details: {discovered_from: {origin_label: 'Remotive', job_id: 'job-1'}}},
+    ])).toEqual([]);
   });
 });
