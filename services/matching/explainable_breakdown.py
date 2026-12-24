@@ -39,6 +39,7 @@ from typing import Any, Literal, Mapping, Sequence, TypedDict
 
 from services.matching.components import evaluate_match_components
 from services.matching.engine import classify_match_category, MatchCategory
+from services.matching.feedback_scoring import validate_feedback_receipt
 from services.discovery.matching import (
     PREFERRED_DENIAL_POINTS,
     PREFERRED_DENIAL_TOTAL_CAP,
@@ -634,7 +635,30 @@ def build_saved_match_breakdown(
                 )
             remaining_cap = round(remaining_cap - expected, 2)
             remaining_score = round(remaining_score - expected, 2)
-        if round(max(0.0, float(baseline) - float(total)), 2) != saved_score:
+        denied_score = round(max(0.0, float(baseline) - float(total)), 2)
+        feedback_receipt = components.get("feedback_preference_score")
+        feedback_rows = []
+        if scope == "ordinary":
+            if feedback_receipt is not None:
+                try:
+                    expected_final = validate_feedback_receipt(
+                        denied_score, feedback_receipt, expected_scope="ordinary",
+                    )
+                except (TypeError, ValueError):
+                    return _unavailable_breakdown(
+                        saved_score, "the saved feedback preference receipt is invalid",
+                    )
+                if expected_final != saved_score:
+                    return _unavailable_breakdown(
+                        saved_score,
+                        "the saved score cannot be reproduced from its feedback preference receipt",
+                    )
+                feedback_rows = feedback_receipt["contributions"]
+            elif denied_score != saved_score:
+                return _unavailable_breakdown(
+                    saved_score, "the saved score cannot be reproduced from its denial receipt",
+                )
+        elif denied_score != saved_score:
             return _unavailable_breakdown(
                 saved_score, "the saved score cannot be reproduced from its denial receipt",
             )
@@ -695,6 +719,31 @@ def build_saved_match_breakdown(
                 dimension="skills",
             )] if baseline else []
             unknowns = []
+            for row in feedback_rows:
+                dimension = row["dimension"].strip()
+                evidence = _evidence_text(row.get("provenance"))
+                if row["raw_score"] is None:
+                    unknowns.append(MatchFactorItem(
+                        points=0,
+                        description=_humanize(dimension),
+                        factor_type="unknown",
+                        dimension=dimension,
+                        evidence=evidence,
+                        unknown=True,
+                    ))
+                    continue
+                points = float(row["delta_points"])
+                item = MatchFactorItem(
+                    points=points,
+                    description=f"{_humanize(dimension)} feedback preference",
+                    factor_type="feedback_preference",
+                    dimension=dimension,
+                    evidence=evidence,
+                )
+                if points < 0:
+                    negatives.append(item)
+                else:
+                    positives.append(item)
         return _assemble(
             positives, negatives, unknowns, explicit_score=saved_score,
         )
@@ -767,6 +816,7 @@ def generate_job_match_explanation(
     profile: Mapping[str, Any],
     *,
     custom_weights: Mapping[str, float] | None = None,
+    feedback_preferences=None,
 ) -> ExplainableMatchBreakdown:
     """Generate a signed line-item explanation from job posting and profile.
 
@@ -774,7 +824,10 @@ def generate_job_match_explanation(
     reports UNKNOWN dimensions explicitly and reconciles the signed lines against
     the computed score; it never rewrites the computed score to fit the lines.
     """
-    comp_result = evaluate_match_components(job, profile, weights=custom_weights)
+    comp_result = evaluate_match_components(
+        job, profile, weights=custom_weights,
+        feedback_preferences=feedback_preferences,
+    )
 
     pos_factors: list[MatchFactorItem] = []
     neg_factors: list[MatchFactorItem] = []
@@ -920,6 +973,17 @@ def generate_job_match_explanation(
                         factor_type="negative_requirement_gate",
                         dimension=d_name,
                         evidence="NEGATIVE_REQUIREMENT_TRIGGERED",
+                    )
+                )
+        elif d_name.startswith("feedback_preference_"):
+            if pts > 0:
+                pos_factors.append(
+                    MatchFactorItem(
+                        points=pts,
+                        description=dim.get("label") or _humanize(d_name),
+                        factor_type="feedback_preference",
+                        dimension=d_name,
+                        evidence=evidence,
                     )
                 )
 

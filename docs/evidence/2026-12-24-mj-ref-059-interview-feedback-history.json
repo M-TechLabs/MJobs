@@ -1,0 +1,181 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-059-INTERVIEW-FEEDBACK-HISTORY-20261224",
+  "recorded_at_utc": "2026-12-24T01:46:00Z",
+  "requirement_id": "MJ-REF-059",
+  "github_issue": 470,
+  "issue_title": "[MJ-REF-059] Interview delivery and content feedback history",
+  "result": "PARTIAL",
+  "scope": "Verify the three MJ-REF-059 acceptance criteria on current main using the merged PR #1757 and PR #1921 implementation and tests, executed locally with focused Vitest suites, the mounted Chromium browser journey, web build/lint, and repository validators. Matrix result is PARTIAL because prerequisite MJ-REF-058 remains PARTIAL (issue #469 open); no hosted CI, live, audio-transcription, or deployment acceptance is claimed.",
+  "tested_revision": {
+    "branch": "MulattoTech/r-470",
+    "base_commit": "9f2fdf5fa1ec779f6470f5deafb7bed558ed3be5",
+    "tested_commit": "9f2fdf5fa1ec779f6470f5deafb7bed558ed3be5",
+    "tested_tree": "b0cfd139d703ec3da8d3643cf96381e3b40b8b2c",
+    "origin_main": "9f2fdf5fa1ec779f6470f5deafb7bed558ed3be5",
+    "tested_at_utc": "2026-12-24T01:43:52Z",
+    "evidence_only_on_top": true,
+    "workspace": "C:\\Users\\Dylan\\orca\\workspaces\\MJobs\\r-470"
+  },
+  "merged_work": [
+    {
+      "number": 1757,
+      "title": "feat(web): mount local interview feedback history on practice sessions (#470 foundation)",
+      "state": "MERGED",
+      "merged_at_utc": "2026-12-19T11:35:07Z",
+      "head": "a484ccba4d01f747c34faaa32c740617ccf579d3",
+      "merge_commit": "d6b113ad8f70af9859e7eb9df9f29dd0ab10b4af",
+      "merge_is_ancestor_of_tested_commit": true,
+      "scope": "Deterministic feedback evaluator, session adapter with content-bound session version and segment links, bounded profile/job-scoped local feedback history with retention/deletion reconciliation, and mounted practice feedback UI."
+    },
+    {
+      "number": 1921,
+      "title": "feat(web): close mounted interview feedback history acceptance (Refs #470)",
+      "state": "MERGED",
+      "merged_at_utc": "2026-12-23T14:35:17Z",
+      "head": "4bad59de723b26b6bd62bd1aebd29bdfef604bd7",
+      "merge_commit": "e351393163fc45987ff2bfaed7f927133a306594",
+      "merge_is_ancestor_of_tested_commit": true,
+      "scope": "Timed local WebVTT transcript cue evidence for pace/filler, fixed versioned local rubric, mounted longitudinal feedback history panel, deletion propagation, mounted Vitest coverage, and mounted headless Chromium browser acceptance."
+    }
+  ],
+  "criteria": [
+    {
+      "id": 1,
+      "criterion": "Provide pace/filler-word evidence where reliable and rubric-based answer structure/relevance feedback.",
+      "result": "PASS",
+      "evidence": "apps/web/src/interview-feedback.ts computes pace and exact whole-word filler counts only when transcript quality is HIGH and every segment has complete, ordered, non-overlapping timing within the supported window; missing, overlapping, malformed, uncertain, low-quality, empty, or out-of-window evidence returns explicit UNAVAILABLE observations with reasons. apps/web/src/interview-transcript.ts parses bounded user-pasted WebVTT into timed cues, and apps/web/src/interview-feedback-session.ts binds high-quality cues exactly one-to-one to saved responses. The fixed versioned local rubric mj-local-practice v1 emits lexical structure and question-term relevance evidence without numeric scores or judgments; untimed typed answers keep pace/filler unavailable while rubric observations still run.",
+      "tests": [
+        "apps/web/src/interview-feedback.test.ts (10 tests)",
+        "apps/web/src/interview-feedback-session.test.ts (10 tests)",
+        "apps/web/src/interview-transcript.test.ts (2 tests)",
+        "apps/web/src/interview-feedback-mounted.test.tsx (10 tests)",
+        "tests/browser/test_interview_feedback_history_470.py"
+      ]
+    },
+    {
+      "id": 2,
+      "criterion": "Link feedback to session segments, transcript/recording evidence, rubric/version and uncertainty.",
+      "result": "PASS",
+      "evidence": "Feedback results carry sessionId, content-bound sessionVersion, rubricId/rubricVersion/criterionId, matched response segment IDs, exact timing evidence when available, and explicit uncertainty reasons for unavailable delivery metrics; the mounted panel displays rubric version, session version, evidence segment mappings, timings, and uncertainty text. Optional transcript evidence is user-pasted WebVTT matched exactly to saved response text and timings; raw transcript and response text are not stored in feedback history. Audio is never transcribed, uploaded, or analysed.",
+      "tests": [
+        "apps/web/src/interview-feedback.test.ts::returns rubric observations only for versioned, in-scope exact evidence",
+        "apps/web/src/interview-feedback.test.ts::rejects rubric evidence scoped to a different session ID or version",
+        "apps/web/src/interview-feedback-session.test.ts::links exact response segments to the versioned local rubric without timings or raw text in results",
+        "apps/web/src/interview-feedback-mounted.test.tsx::saves response-linked timed delivery evidence across reload and deletes it with the session",
+        "tests/browser/test_interview_feedback_history_470.py"
+      ]
+    },
+    {
+      "id": 3,
+      "criterion": "Retain longitudinal history under the same local privacy controls; never infer personality or hiring outcomes from unsupported signals.",
+      "result": "PASS",
+      "evidence": "apps/web/src/interview-feedback-history.ts stores bounded, strictly validated observations keyed by profile and job in browser local storage, never raw response or transcript text, expires entries with the session retention setting, replaces stale same-session versions, rejects/prunes corrupt or mismatched entries, and reconciles deletions. The mounted panel lists longitudinal sessions newest first and states that no transcript text is stored and no personality or hiring inference is made. The browser journey verifies reload persistence, isolation between profiles/jobs, session deletion and feedback-deletion propagation, zero external requests, and zero submission attempts.",
+      "tests": [
+        "apps/web/src/interview-feedback-history.test.ts (10 tests)",
+        "apps/web/src/interview-feedback-mounted.test.tsx::tracks longitudinal feedback across sessions, resets quality on clear, and propagates deletions",
+        "apps/web/src/mock-interview-session.test.tsx (31 tests)",
+        "tests/browser/test_interview_feedback_history_470.py"
+      ]
+    }
+  ],
+  "prerequisites": [
+    {
+      "requirement_id": "MJ-REQ-092",
+      "issue": 93,
+      "issue_state": "CLOSED",
+      "canonical_result": "PASS",
+      "evidence": "planning/CAPABILITY_MATRIX.json (MJ-REQ-092 PASS; accepted in PR491/PR504 with exact-head workflows and independent review)"
+    },
+    {
+      "requirement_id": "MJ-REQ-170",
+      "issue": 171,
+      "issue_state": "CLOSED",
+      "canonical_result": "PASS",
+      "evidence": "planning/CAPABILITY_MATRIX.json and docs/evidence/2026-11-01-pro-p1-delivery.json"
+    },
+    {
+      "requirement_id": "MJ-REF-058",
+      "issue": 469,
+      "issue_state": "OPEN",
+      "canonical_result": "PARTIAL",
+      "evidence": "planning/REFERENCE_GAP_MATRIX.json result_by_id MJ-REF-058 PARTIAL with docs/evidence/2026-12-14-mj-ref-058-private-interview-practice.json; open PR #1945 (head aa6676e07321b6b8ff2cab259fa717c564d5eb74) is unmerged"
+    }
+  ],
+  "executed_validation": {
+    "runtime": "Windows; pinned H:\\DEV\\MJobs\\.venv Python 3.12; local Node 27/npm with shared H:\\DEV\\MJobs\\apps\\web\\node_modules junction; local headless Chromium and SQLite fixture. No package installs.",
+    "commands": [
+      {
+        "command": "npm --prefix apps/web test -- src/interview-feedback.test.ts src/interview-feedback-session.test.ts src/interview-feedback-history.test.ts src/interview-feedback-mounted.test.tsx src/interview-transcript.test.ts src/mock-interview-session.test.tsx",
+        "result": "PASS",
+        "details": "6 test files passed; 73 tests passed; 0 failures; 0 skips; reported duration 3.06s."
+      },
+      {
+        "command": "npm --prefix apps/web run build",
+        "result": "PASS",
+        "details": "TypeScript typecheck (tsc --noEmit) and Vite 8.3.3 production build succeeded; 236 modules transformed; existing large-chunk advisory only.",
+        "artifact_sha256": {
+          "apps/web/dist/index.html": "4ed60251b9e8d545e458cb57eb5236ef100de1f35b9e412db8b752dc30ae5598",
+          "apps/web/dist/assets/index-Cwkzlomg.css": "012385fbb5fdd99e972cd6d2f221ed759ba84f440e7eff3f767621562d4c8b8c",
+          "apps/web/dist/assets/index-HfJevnqD.js": "8c85f01b511842527d3874d52315f12e26ad98c4353c991b17e022c906a6f730"
+        }
+      },
+      {
+        "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -m pytest -q -rs tests/browser/test_interview_feedback_history_470.py",
+        "result": "PASS",
+        "details": "1 passed in 10.32s on tested commit 9f2fdf5fa1ec779f6470f5deafb7bed558ed3be5. Headless Chromium exercised untimed unavailable pace/filler, mismatched and invalid WebVTT refusal without mutation, low-quality gating, high-quality timed pace/filler with persisted timings, raw-text absence in stored feedback, longitudinal history with rubric metadata, reload persistence, job/profile isolation, deletion propagation, no external requests or submission attempts, and no horizontal overflow at 1280x800 and 390x844."
+      },
+      {
+        "command": "npm --prefix apps/web run lint",
+        "result": "PASS",
+        "details": "Frontend lint PASS (485 files)."
+      },
+      {
+        "command": "python -m tools.verification.catalogue",
+        "result": "PASS",
+        "details": "Catalogue validation: PASS."
+      },
+      {
+        "command": "python -m tools.verification.progress validate",
+        "result": "PASS",
+        "details": "Progress journal validation: PASS."
+      },
+      {
+        "command": "python -m tools.verification.progress_dashboard --write && python -m tools.verification.progress_dashboard --check",
+        "result": "PASS",
+        "details": "Generated progress views refreshed for the NOT_RUN -> PARTIAL reference-matrix row; check reports CURRENT."
+      },
+      {
+        "command": "git diff --check",
+        "result": "PASS",
+        "details": "No whitespace errors."
+      },
+      {
+        "command": "python -m tools.verification.commit_provenance --commit HEAD",
+        "result": "RUN_AFTER_EVIDENCE_COMMIT",
+        "details": "Documentation/planning-only commit; commit trailers included and validator run after committing."
+      }
+    ],
+    "source_sha256": {
+      "apps/web/src/interview-feedback.ts": "8f365b36fb7fafbc97b8acb5c64809a7bd2c194410e98ee7d5d3c470f84e40ac",
+      "apps/web/src/interview-feedback.test.ts": "7ef23325e65221733eeabdc7b84041c47612eb95b1be4bc78db085f605b2f8de",
+      "apps/web/src/interview-feedback-session.ts": "ebbff4486a7310508606bb64c910fc0b956a3b85958b2edc5561eabf3490100c",
+      "apps/web/src/interview-feedback-session.test.ts": "92b06d5300d6e1246276e7ea8a0f288cfc6b1df638d555dc85ffe2e148799954",
+      "apps/web/src/interview-feedback-history.ts": "0950fb58e0522d935b40945d3c3c269230ba8f3a77a72691ba4b3b7f1de51151",
+      "apps/web/src/interview-feedback-history.test.ts": "f532e72cf0f6d2d65a9ab5cf4e4e4330dcd679c4a369a15666ba82a82f77f22a",
+      "apps/web/src/interview-feedback-mounted.test.tsx": "0216d8476fed02966ee7f0dcd96a2f9a34747970279b9effea8f5bad1c65dacf",
+      "apps/web/src/interview-transcript.ts": "1a1e45affd5bda3cfc4969e766a80458fc6a7585a043fd1af82c56e8e957bdf4",
+      "apps/web/src/interview-transcript.test.ts": "630647ecd013094bc21fb0da82da02f57af2556e29e50fa4ac1a5c4a28e085d9",
+      "apps/web/src/interview-preparation.tsx": "0a5ffeaa4367408ffd34da6300e90ec187e0d126041d9a7a700bc64c2618e424",
+      "apps/web/src/interview-feedback.css": "5a64a453afd613a5bd5dd2a6afbc4f965fd0d2b12f5b62dd25d2226527ab0e4a",
+      "apps/web/src/mock-interview-session.test.tsx": "0de64d2748bdf876dc9460e8ae00f24213a862650bebeb0cdb9dfff6161280cd",
+      "tests/browser/test_interview_feedback_history_470.py": "14c1d36d836aa34534693e3ffd560cb09186f42474a3a1d1c28a591c6bd477c7"
+    }
+  },
+  "remaining": [
+    "Overall result is PARTIAL and issue #470 remains OPEN because prerequisite MJ-REF-058 is PARTIAL with issue #469 open and PR #1945 unmerged. Merged local criteria evidence does not override the prerequisite acceptance policy.",
+    "Pace/filler delivery evidence relies on optional user-pasted WebVTT with exact one-to-one cue text matching each saved response; audio is never transcribed, uploaded, analysed, or linked as recorded audio evidence. Untimed typed answers keep pace/filler honestly unavailable.",
+    "Hosted CI / required on the evidence PR, fresh independent non-author review, and protected merge are NOT_RUN at recording time. PostgreSQL/Redis/Compose checks were NOT_RUN because no API, persistence, or worker code changed; feedback and history are browser-local and the browser journey used SQLite in-process.",
+    "Screenshots were not committed; the browser test supports optional local capture only. No real microphone, live provider, deployment, or external submission was exercised; external submission remains OFF."
+  ]
+}

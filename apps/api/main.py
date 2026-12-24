@@ -872,7 +872,7 @@ class SourceInput(BaseModel):
         if self.provider == 'lever':
             from services.discovery.sources.lever import tenant_identity
             self.tenant = tenant_identity(self.tenant)
-        elif self.provider in {"remotive", "remoteok", "wwr", "yubhub"} and self.tenant != "default":
+        elif self.provider in {"remotive", "remoteok", "wwr", "yubhub", "arbeitnow", "usajobs"} and self.tenant != "default":
             raise ValueError("Global sources use the canonical default tenant")
         if self.provider == "yubhub":
             if "rate_limit" not in self.model_fields_set:
@@ -3122,7 +3122,21 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if operation_mode == "PERSONAL" and any(route["provider"] == "mock-ats" for route in selected_routes):
             raise HTTPException(409, "Fictional applications are unavailable in personal mode")
         from services.matching.preparation_priority import admission_snapshot
-        priority = admission_snapshot(job, profile, now())
+        from services.matching.user_match_feedback import (
+            list_feedback_preferences, list_feedback_preferences_on,
+        )
+        feedback_preferences = (
+            list_feedback_preferences_on(operation_connection, value.profile_id)
+            if operation_connection is not None
+            else list_feedback_preferences(store, value.profile_id)
+        )["items"]
+        priority = (
+            admission_snapshot(
+                job, profile, now(), feedback_preferences=feedback_preferences,
+            )
+            if feedback_preferences
+            else admission_snapshot(job, profile, now())
+        )
         operation = queued("PREPARE", value.profile_id, {
             "job_id": value.job_id, "profile_version": profile["version"], "request_id": value.request_id,
             **({"campaign_id": value.campaign_id} if value.campaign_id is not None else {}),

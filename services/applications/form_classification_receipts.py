@@ -66,6 +66,20 @@ def _receipt_id(application_id: str, attempt_id: str) -> str:
     return identity("application-form-classification-receipt-v1", application_id, attempt_id)
 
 
+def _preflight_has_resolved_required_questions(preflight: object) -> bool:
+    """A PASS preflight must also prove no unresolved required question remains."""
+    if not isinstance(preflight, dict) or preflight.get("missing") != []:
+        return False
+    if "answer_review" in preflight:
+        review = preflight["answer_review"]
+        if not isinstance(review, list):
+            return False
+        if any(not isinstance(row, dict) or row.get("review_required") is not False
+               for row in review):
+            return False
+    return True
+
+
 def has_current_mock_pass(connection, application: dict, route: dict,
                           attempt_id: object) -> bool:
     """Validate the exact current ordinary-mock classification before admission.
@@ -176,6 +190,7 @@ def has_current_mock_pass(connection, application: dict, route: dict,
     ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
     return (isinstance(preflight, dict)
             and preflight.get("result") == _RESULT
+            and _preflight_has_resolved_required_questions(preflight)
             and preflight.get("route_id") == route.get("id")
             and preflight.get("profile_version") == application.get("profile_version")
             and preflight.get("document_version") == application.get("document_version")
@@ -216,6 +231,7 @@ def has_current_native_review(connection, application: Mapping, route: Mapping,
     ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
     return (isinstance(preflight, dict)
             and preflight.get("result") == _RESULT
+            and _preflight_has_resolved_required_questions(preflight)
             and preflight.get("route_id") == route.get("id")
             and preflight.get("profile_version") == application.get("profile_version")
             and preflight.get("document_version") == application.get("document_version")
@@ -469,6 +485,7 @@ def record_form_classification_receipt(
             m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
         ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
         if (not isinstance(preflight, dict) or preflight.get("result") != "PASS"
+                or not _preflight_has_resolved_required_questions(preflight)
                 or preflight.get("route_id") != route_id
                 or preflight.get("profile_version") != profile_version
                 or preflight.get("document_version") != document_version
