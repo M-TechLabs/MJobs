@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import math
@@ -12,7 +13,13 @@ from copy import deepcopy
 from pydantic import ValidationError
 
 from packages.domain.profile import ContactDetails, JobPreferences
+from packages.persistence.models import APPLICATION_STATES
 from packages.persistence.recovery_history import SAFE_DISCOVERY_REASON_CODES
+from services.tracking.applications import (
+    EXTERNAL_REPORT_SOURCES,
+    PIPELINE_STATUSES,
+    TRACKING_ATTRIBUTIONS,
+)
 
 
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
@@ -23,6 +30,8 @@ MAX_IMPORT_STRING = 100_000
 MAX_IMPORTED_FILE_BYTES = 5 * 1024 * 1024
 
 SUPPORTED_EXPORT_TYPES = frozenset({"profile_backup", "profile_json_export"})
+SUPPORTED_BACKUP_SCHEMA_VERSION = 2
+LEGACY_BACKUP_SCHEMA_VERSION = 1
 OMITTED_SECTIONS = (
     "provider_credentials",
     "browser_state",
@@ -33,12 +42,25 @@ OMITTED_SECTIONS = (
     "application_submission_traces_and_confirmations",
     "document_generation_context",
 )
+_RESTORABLE_APPLICATION_STATES = frozenset((
+    *APPLICATION_STATES, "SUBMISSION_CONFIRMED", "APPLICATION_SUBMITTED",
+))
+_APPLICATION_TARGETS = frozenset({"MOCK", "REAL", "EXTERNAL_REPORTED"})
+_TRACKING_COMMON_FIELDS = frozenset({
+    "id", "application_id", "action", "sequence", "timestamp",
+})
+_TRACKING_STATUS_FIELDS = _TRACKING_COMMON_FIELDS | {"status", "attribution"}
+_TRACKING_EXTERNAL_FIELDS = _TRACKING_COMMON_FIELDS | {
+    "source", "applied_at", "application_url",
+}
 
 
 def _omitted_sections(payload, *, missing_resume_revision_uploads=False,
                       history_omitted_sections=()):
     """List intentional security exclusions and populated unsupported exports."""
     omitted = list(OMITTED_SECTIONS)
+    if payload.get("schema_version") == LEGACY_BACKUP_SCHEMA_VERSION:
+        omitted.append("application_tracking_evidence")
     settings = payload.get("settings") if isinstance(payload.get("settings"), dict) else {}
     if settings.get("ai_task_settings"):
         omitted.append("ai_task_provider_model")
@@ -156,6 +178,18 @@ def _identifier(value, *, maximum=128):
     return value
 
 
+def _utc_timestamp(value):
+    value = _string(value, max_length=64)
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        _fail("RESTORE_LINKAGE_INVALID")
+    if (parsed.tzinfo is None or parsed.utcoffset() != timedelta(0)
+            or parsed > datetime.now(timezone.utc) + timedelta(minutes=5)):
+        _fail("RESTORE_LINKAGE_INVALID")
+    return parsed.isoformat(timespec="microseconds")
+
+
 def _list(value, *, name):
     if not isinstance(value, list) or len(value) > MAX_IMPORT_ROWS:
         _fail("RESTORE_LIMIT_EXCEEDED")
@@ -174,7 +208,9 @@ def _optional_profile_scope(row, source_id):
 
 
 def _source_profile(payload):
-    if type(payload.get("schema_version")) is not int or payload["schema_version"] != 1:
+    if (type(payload.get("schema_version")) is not int
+            or payload["schema_version"] not in {
+                LEGACY_BACKUP_SCHEMA_VERSION, SUPPORTED_BACKUP_SCHEMA_VERSION}):
         _fail("RESTORE_SCHEMA_UNSUPPORTED")
     if payload.get("export_type") not in SUPPORTED_EXPORT_TYPES:
         _fail("RESTORE_SCHEMA_UNSUPPORTED")
@@ -315,6 +351,9 @@ def _version_snapshots(versions, current_version):
             preferences = JobPreferences.model_validate(raw.get("preferences"), strict=True).model_dump()
         except (ValidationError, TypeError, ValueError):
             _fail("RESTORE_PROFILE_INVALID")
+        # Imported snapshots are never an activation grant for final
+        # unattended submission; the user must explicitly enable it again.
+        preferences["automation_switches"]["auto_submit_enabled"] = False
         preferences["company_discovery"]["company_discovery_enabled"] = False
         preferences["company_discovery"]["company_search_approval"] = None
         preferences["application_route_preference"] = "USER_CHOICE"
@@ -560,6 +599,9 @@ _HISTORY_FIELDS = {
     "job_matches": {"id", "job_id", "profile_version", "score", "missing", "components"},
     "applications": {"id", "job_id", "title", "company", "state", "target", "provider",
                       "application_url", "created_at", "submitted_at"},
+    "application_tracking": {"id", "application_id", "action", "sequence", "timestamp",
+                              "status", "attribution", "source", "applied_at",
+                              "application_url"},
     "application_route_choices": {"id", "application_id", "route_id", "requested_mode", "state", "created_at"},
     "documents": {"id", "application_id", "kind", "version", "profile_version", "fact_ids",
                    "sha256", "template", "created_at", "generation_model"},
@@ -570,6 +612,9 @@ _HISTORY_FIELDS = {
     "resume_workspace_revisions": {"id", "job_id", "version", "profile_version", "job_fingerprint",
                                    "template_id", "sections", "preview_fingerprint", "rendered_text",
                                    "source_refs", "created_at"},
+    "resume_outcome_bindings": {"id", "application_id", "document_id", "document_version",
+                                "document_sha256", "variant_id", "reported_at", "created_at"},
+    "resume_outcome_events": {"id", "binding_id", "kind", "observed_at", "created_at"},
     "interview_prep_packs": {"id", "job_id", "pack_version", "profile_version", "job_fingerprint",
                              "selected_story_revision_ids", "questions", "talking_points", "star_prompts",
                              "missing_evidence", "export_text", "created_at"},
@@ -631,6 +676,9 @@ def _validate_original_history_links(rows, versions):
             _fail('RESTORE_LINKAGE_INVALID')
         for field, maximum in (('provider', 32), ('state', 64), ('target', 32), ('created_at', 64)):
             _string(row.get(field), max_length=maximum, allow_empty=field == 'provider')
+        if (row['state'] not in _RESTORABLE_APPLICATION_STATES
+                or row['target'] not in _APPLICATION_TARGETS):
+            _fail('RESTORE_LINKAGE_INVALID')
         if row.get('submitted_at') is not None:
             _string(row['submitted_at'], max_length=64)
         if (row.get('application_url') is not None and not isinstance(row['application_url'], str)
@@ -664,14 +712,121 @@ def _validate_original_history_links(rows, versions):
             else:
                 _string(row.get('state'), max_length=64)
                 _string(row.get('started_at'), max_length=64)
+    documents_by_id = {row.get('id'): row for row in rows['documents']}
+    outcome_binding_ids = {row.get('id') for row in rows['resume_outcome_bindings']}
+    seen_outcome_applications = set()
+    for row in rows['resume_outcome_bindings']:
+        application_id = row.get('application_id')
+        document = documents_by_id.get(row.get('document_id'))
+        if (application_id not in apps or document is None
+                or document.get('application_id') != application_id
+                or document.get('kind') != 'resume'
+                or type(row.get('document_version')) is not int
+                or row.get('document_version') != document.get('version')
+                or row.get('document_sha256') != document.get('sha256')):
+            _fail('RESTORE_LINKAGE_INVALID')
+        if application_id in seen_outcome_applications:
+            _fail('RESTORE_LINKAGE_INVALID')
+        seen_outcome_applications.add(application_id)
+    for row in rows['resume_outcome_events']:
+        if row.get('binding_id') not in outcome_binding_ids:
+            _fail('RESTORE_LINKAGE_INVALID')
+
+
+def _normalized_application_tracking(rows, apps, source_id):
+    """Validate bounded durable tracking evidence and canonicalize timestamps."""
+    from services.data_export import _safe_url
+
+    seen_ids = set()
+    seen_sequences = set()
+    normalized = []
+    for row in rows:
+        action = row.get("action")
+        if action == "APPLICATION_PIPELINE_STATUS":
+            expected = _TRACKING_STATUS_FIELDS
+        elif action == "EXTERNAL_APPLICATION_REPORTED":
+            expected = _TRACKING_EXTERNAL_FIELDS
+        else:
+            _fail("RESTORE_TRACKING_INVALID")
+        if set(row) - {"profile_id"} != expected:
+            _fail("RESTORE_TRACKING_INVALID")
+        _optional_profile_scope(row, source_id)
+        event_id = _identifier(row.get("id"))
+        if event_id in seen_ids:
+            _fail("RESTORE_TRACKING_INVALID")
+        seen_ids.add(event_id)
+        application_id = _identifier(row.get("application_id"))
+        if application_id not in apps:
+            _fail("RESTORE_LINKAGE_INVALID")
+        sequence = row.get("sequence")
+        if type(sequence) is not int or not 0 <= sequence <= 1_000_000:
+            _fail("RESTORE_TRACKING_INVALID")
+        sequence_key = (application_id, sequence)
+        if sequence_key in seen_sequences:
+            _fail("RESTORE_TRACKING_INVALID")
+        seen_sequences.add(sequence_key)
+        event = {
+            "id": event_id,
+            "application_id": application_id,
+            "action": action,
+            "sequence": sequence,
+            "timestamp": _utc_timestamp(row.get("timestamp")),
+        }
+        if action == "APPLICATION_PIPELINE_STATUS":
+            status = row.get("status")
+            if status is not None and (
+                    not isinstance(status, str) or status not in PIPELINE_STATUSES):
+                _fail("RESTORE_TRACKING_INVALID")
+            attribution = row.get("attribution")
+            if attribution is not None and (
+                    not isinstance(attribution, str)
+                    or attribution not in TRACKING_ATTRIBUTIONS):
+                _fail("RESTORE_TRACKING_INVALID")
+            event["status"] = status
+            event["attribution"] = attribution
+        else:
+            source = row.get("source")
+            if (not isinstance(source, str)
+                    or source not in EXTERNAL_REPORT_SOURCES):
+                _fail("RESTORE_TRACKING_INVALID")
+            applied_at = _utc_timestamp(row.get("applied_at"))
+            url = row.get("application_url")
+            if url is not None:
+                if not isinstance(url, str) or len(url) > 2000:
+                    _fail("RESTORE_TRACKING_INVALID")
+                safe_url = _safe_url(url)
+                if safe_url is None or safe_url != url:
+                    _fail("RESTORE_TRACKING_INVALID")
+            event["source"] = source
+            event["applied_at"] = applied_at
+            event["application_url"] = url
+        normalized.append(event)
+    return normalized
 
 
 def _restore_history(payload, source_id, versions, generated_documents):
     """Validate and retain the sanitized job/application/document graph only."""
     from services.data_export import _safe_url
 
-    rows = {name: _history_rows(payload, name, source_id) for name in _HISTORY_FIELDS}
+    legacy_backup = payload.get("schema_version") == LEGACY_BACKUP_SCHEMA_VERSION
+    history_names = [
+        name for name in _HISTORY_FIELDS if name != "application_tracking"
+    ]
+    rows = {name: _history_rows(payload, name, source_id) for name in history_names}
     _validate_original_history_links(rows, versions)
+    if legacy_backup:
+        source_tracking = []
+    else:
+        if ("application_tracking" not in payload
+                or not isinstance(payload.get("application_tracking"), list)):
+            _fail("RESTORE_TRACKING_INVALID")
+        rows["application_tracking"] = _history_rows(
+            payload, "application_tracking", source_id)
+        source_tracking = _normalized_application_tracking(
+            rows["application_tracking"],
+            {row["id"] for row in rows["applications"]},
+            source_id,
+        )
     jobs_by_id = {}
     for row in rows["jobs"]:
         for field, maximum in (("company", 200), ("title", 500), ("description", 50_000),
@@ -764,6 +919,47 @@ def _restore_history(payload, source_id, versions, generated_documents):
             continue
         attempts.append(row)
 
+    tracking = [
+        row for row in source_tracking if row["application_id"] in app_ids
+    ]
+
+    source_documents_by_id = {row["id"]: row for row in rows["documents"]}
+    outcome_bindings = []
+    for row in rows["resume_outcome_bindings"]:
+        if row["application_id"] not in app_ids:
+            continue
+        document_version = row.get("document_version")
+        if type(document_version) is not int or document_version < 1:
+            _fail("RESTORE_LINKAGE_INVALID")
+        document_sha256 = row.get("document_sha256")
+        if (not isinstance(document_sha256, dict) or not document_sha256
+                or any(not isinstance(key, str) or not key or len(key) > 16
+                       or not isinstance(digest, str) or len(digest) > 128
+                       for key, digest in document_sha256.items())):
+            _fail("RESTORE_LINKAGE_INVALID")
+        source_document = source_documents_by_id.get(row["document_id"])
+        if source_document is None or document_sha256 != source_document.get("sha256"):
+            _fail("RESTORE_LINKAGE_INVALID")
+        _string(row.get("variant_id"), max_length=128)
+        outcome_bindings.append({
+            **row,
+            "reported_at": _utc_timestamp(row.get("reported_at")),
+            "created_at": _string(row.get("created_at"), max_length=64),
+        })
+    outcome_binding_ids = {row["id"] for row in outcome_bindings}
+    outcome_events = []
+    for row in rows["resume_outcome_events"]:
+        if row["binding_id"] not in outcome_binding_ids:
+            continue
+        kind = row.get("kind")
+        if kind not in {"RESPONSE", "SCREEN", "INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN"}:
+            _fail("RESTORE_LINKAGE_INVALID")
+        outcome_events.append({
+            **row,
+            "observed_at": _utc_timestamp(row.get("observed_at")),
+            "created_at": _string(row.get("created_at"), max_length=64),
+        })
+
     stories = rows["career_stories"]
     for row in stories:
         for key, maximum in (("story_key", 128), ("kind", 32), ("title", 200), ("text", 8000),
@@ -833,6 +1029,12 @@ def _restore_history(payload, source_id, versions, generated_documents):
     if (len(evaluations) != len(rows["ai_job_evaluations"])
             or len(reviews) != len(rows["ai_document_reviews"])):
         omitted_sections.append("ai_job_evaluation_history_without_safe_jobs")
+    if (len(outcome_bindings) != len(rows["resume_outcome_bindings"])
+            or len(outcome_events) != len(rows["resume_outcome_events"])):
+        omitted_sections.append(
+            "resume_outcome_history_without_safe_applications_or_documents")
+    if len(tracking) != len(source_tracking):
+        omitted_sections.append("application_tracking_without_safe_applications")
 
     return {
         "jobs": jobs,
@@ -840,11 +1042,14 @@ def _restore_history(payload, source_id, versions, generated_documents):
         "application_routes": list(routes_by_id.values()),
         "job_matches": matches,
         "applications": apps,
+        "application_tracking": tracking,
         "application_route_choices": choices,
         "documents": documents,
         "attempts": attempts,
         "career_stories": stories,
         "resume_workspace_revisions": workspace,
+        "resume_outcome_bindings": outcome_bindings,
+        "resume_outcome_events": outcome_events,
         "interview_prep_packs": interview,
         "ai_evaluation_runs": runs,
         "ai_job_evaluations": evaluations,
@@ -1044,7 +1249,8 @@ def _validate_restored_capacity(payload, result):
     # Include the complete native graph, not only profile rows. Restored IDs
     # and foreign keys grow to SHA-256 width even when source IDs were short.
     remapped_fields = {"id", "job_id", "company_id", "application_id", "route_id",
-                       "run_id", "candidate_id", "upload_id", "series_id", "profile_version"}
+                       "binding_id", "document_id", "run_id", "candidate_id", "upload_id",
+                       "series_id", "profile_version", "variant_id"}
     for section, fields in _HISTORY_FIELDS.items():
         if section == "uploaded_resumes":
             continue
@@ -1064,7 +1270,9 @@ def _validate_restored_capacity(payload, result):
         route_urls.setdefault(row["job_id"], []).append(row["url"])
     states = {}
     for source, row in zip(history["applications"], projected["applications"]):
-        if row["state"] in ambiguous_states:
+        if payload.get("schema_version") == LEGACY_BACKUP_SCHEMA_VERSION:
+            row["state"], row["submitted_at"] = "SUBMISSION_UNCONFIRMED", None
+        elif row["state"] in ambiguous_states:
             row["state"], row["submitted_at"] = "SUBMISSION_UNCONFIRMED", None
         elif row["state"] not in terminal_states and row["state"] != "REVIEW_REQUIRED":
             row["state"], row["submitted_at"] = "REVIEW_REQUIRED", None
@@ -1095,6 +1303,16 @@ def _validate_restored_capacity(payload, result):
         # Persistence normalizes these timestamps through datetime.isoformat.
         if isinstance(row["created_at"], str) and len(row["created_at"]) < len(timestamp):
             row["created_at"] = timestamp
+    for section, field in (
+            ("resume_outcome_bindings", "reported_at"),
+            ("resume_outcome_events", "observed_at")):
+        for row in projected[section]:
+            # Restore canonicalizes observed/reported timestamps to fixed microseconds.
+            row[field] = timestamp
+    for row in projected["application_tracking"]:
+        row["timestamp"] = timestamp
+        if row.get("applied_at") is not None:
+            row["applied_at"] = timestamp
 
     projected["company_discovery_requests"] = []
     projected["company_discovery_history"] = [
@@ -1151,6 +1369,7 @@ def _validate_restored_capacity(payload, result):
 def _validated(payload):
     normalized, canonical = _normalize_payload(payload)
     source_id, source_profile, current_version, versions, contact, preferences = _source_profile(normalized)
+    source_schema_version = normalized["schema_version"]
     current_facts, facts_by_version, all_facts = _facts(normalized, source_id, current_version, versions)
     if len(current_facts) > 200:
         _fail("RESTORE_LIMIT_EXCEEDED")
@@ -1179,6 +1398,7 @@ def _validated(payload):
     preferences["company_discovery"]["company_discovery_enabled"] = False
     preferences["company_discovery"]["company_search_approval"] = None
     preferences["application_route_preference"] = "USER_CHOICE"
+    preferences["automation_switches"]["auto_submit_enabled"] = False
     preferences["sensitive_answer_policies"] = {
         category: {"mode": "ALWAYS_REQUIRE_REVIEW", "response": None}
         for category in ("RACE_ETHNICITY", "RELIGION", "SEX_GENDER", "DISABILITY",
@@ -1191,6 +1411,8 @@ def _validated(payload):
 
     fingerprint = hashlib.sha256(canonical).hexdigest()
     warnings = ["AUTOMATION_NOT_RESTORED"]
+    if source_schema_version == LEGACY_BACKUP_SCHEMA_VERSION:
+        warnings.append("APPLICATION_TRACKING_NOT_RESTORED")
     if current_facts:
         warnings.append("IMPORTED_FACTS_REQUIRE_REVIEW")
     if answers:
@@ -1226,12 +1448,16 @@ def _validated(payload):
         "generated_documents": len(generated_documents),
         "jobs": len(history["jobs"]),
         "applications": len(history["applications"]),
+        "application_tracking": len(history["application_tracking"]),
         "search_profiles": len(searches),
         "ai_task_settings": len(safe_settings["ai_task_settings"]),
         "company_discovery_history": len(history["company_discovery_history"]),
+        "resume_outcome_bindings": len(history["resume_outcome_bindings"]),
+        "resume_outcome_events": len(history["resume_outcome_events"]),
     }
     result = {
         "fingerprint": fingerprint,
+        "source_schema_version": source_schema_version,
         "source_id": source_id,
         "source_profile": source_profile,
         "current_version": current_version,
@@ -1284,6 +1510,7 @@ def build_restore_plan(payload, new_profile_id: str) -> dict:
     }
     return {
         "fingerprint": result["fingerprint"],
+        "source_schema_version": result["source_schema_version"],
         "profile": profile,
         "uploaded_files": result["uploaded_files"],
         "generated_documents": result["generated_documents"],

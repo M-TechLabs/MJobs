@@ -40,12 +40,15 @@ BACKUP_SECTION_ACCOUNTING = {
     'jobs': 'recovered remapped profile-associated jobs',
     'job_matches': 'recovered remapped profile matches',
     'applications': 'recovered inert profile applications',
+    'application_tracking': 'recovered durable tracking evidence for duplicate checks',
     'application_routes': 'recovered safe routes',
     'application_route_choices': 'recovered remapped choices',
     'documents': 'recovered verified bytes and metadata', 'attempts': 'recovered without execution steps',
     'resume_revisions': 'recovered remapped version and series lineage',
     'uploaded_resumes': 'recovered unreviewed bytes', 'document_files': 'recovered verified bytes',
     'resume_workspace_revisions': 'recovered inert revision',
+    'resume_outcome_bindings': 'recovered with remapped application and document identities',
+    'resume_outcome_events': 'recovered with observation timestamps and request ids',
     'interview_prep_packs': 'recovered inert revision',
 }
 

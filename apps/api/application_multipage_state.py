@@ -29,18 +29,19 @@ class WorkdayObservation(BaseModel):
 class WorkdayRecoveryRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
-    action: Literal["INITIALIZE", "NEXT", "PREVIOUS", "REFRESH", "RESUME"]
+    action: Literal["INITIALIZE", "SAVE_PROGRESS", "NEXT", "PREVIOUS", "REFRESH", "RESUME"]
     request_id: str = Field(min_length=1, max_length=128)
     expected_version: int = Field(ge=0)
     current_observation: WorkdayObservation
     previous_observation: WorkdayObservation | None = None
+    progress: dict[str, object] | None = None
 
 
 class MultipageStateRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
     request_id: str = Field(min_length=1, max_length=128)
-    action: Literal["SAVE_PROGRESS", "NEXT", "PREVIOUS", "REVIEW"]
+    action: Literal["SAVE_PROGRESS", "NEXT", "PREVIOUS", "REVIEW", "SUBMIT_PAGE"]
     expected_version: int = Field(ge=0)
     page_id: str = Field(min_length=1, max_length=128)
     page_order: list[str] | None = None
@@ -137,6 +138,7 @@ def create_application_multipage_state_router(store) -> APIRouter:
                 previous_observation=(request.previous_observation.model_dump(exclude_unset=True)
                                       if request.previous_observation is not None else None),
                 operation_mode=operation_mode,
+                **({"progress": request.progress} if request.progress is not None else {}),
             )
         except (KeyError, TypeError, ValueError) as error:
             _raise_service_error(error)

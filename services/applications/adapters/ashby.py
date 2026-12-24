@@ -1,4 +1,18 @@
-"""Review-first capability boundary for Ashby application routes and owned fixtures."""
+"""Review-first capability boundary for Ashby application routes and owned fixtures.
+
+Implemented surface: exact HTTPS job-route normalization on jobs.ashbyhq.com,
+bounded local markup analysis, value-free review projection, inherited loaded-DOM
+analysis/native validity checks, and loopback-only fixture document selection.
+Unknown, custom, sensitive, credential, challenge, malformed, or ambiguous forms
+always stop for human review; no applicant values or prompt copy are returned.
+
+Limitations: public autofill, public document upload, live form interaction,
+submission, and confirmation are unsupported and declared false. This module
+performs no network request, browser navigation, credential handling, or
+anti-bot/access-control circumvention. Owned-fixture field fill and dry-run
+receipt handling live in the separate fixture execution boundary, where Ashby
+submission is explicitly denied (OWNED_ATS_ASHBY_SUBMISSION_UNSUPPORTED).
+"""
 from __future__ import annotations
 
 import re
@@ -160,7 +174,12 @@ class AshbyApplicationAdapter(GreenhouseApplicationAdapter):
             port = parsed.port
         except ValueError:
             return None
-        host = parsed.hostname.casefold() if parsed.hostname else ""
+        if not parsed.netloc.isascii():
+            return None
+        raw_host = parsed.hostname
+        if not raw_host or not raw_host.isascii():
+            return None
+        host = raw_host.casefold()
         if (parsed.scheme.casefold() != "https" or host != _ASHBY_HOST
                 or parsed.username is not None or parsed.password is not None
                 or port is not None or parsed.fragment):

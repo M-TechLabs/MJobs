@@ -47,9 +47,18 @@ or weak discovery evidence requires review. Same-name companies are never joined
 Application detail and route APIs expose current metadata; document preparation
 records the selected route's knowledge in its existing immutable audit event.
 Hints neither rewrite application URLs nor authorize execution. Only explicit
-mock routes in a bound FIXTURE workspace advertise the installed mock adapter;
-real providers report UNSUPPORTED and external submission stays disabled.
-Tests: `python -m unittest tests.integration.test_application_knowledge -v`.
+mock routes in a bound FIXTURE workspace advertise the installed mock adapter.
+For an exact saved ATS route whose provider and URL normalize through the
+configured immutable adapter registry, the projection resolves that review-first
+adapter's key and fail-closed capabilities; it never advertises submission, live
+form interaction, document upload, or autofill. Other real providers report
+UNSUPPORTED and external submission stays disabled. When a non-ATS route (for
+example an aggregator route) was not labelled with its ATS provider, a unique
+trusted company-discovery identity may validate an exact ATS URL through that
+same registry only when the normalized provider and tenant match the discovery
+record; route provider, tenant, URL, and authority are never rewritten.
+Tests: `python -m unittest tests.integration.test_application_knowledge -v` and
+`python -m unittest tests.integration.test_ats_knowledge_handoff_085 -v`.
 
 ## Workday fixture capability boundary (MJ-REQ-224)
 
@@ -66,3 +75,51 @@ not prove this adapter's upload or the full seven-dimension application-adapter
 requirement. Restoring live DOM inspection requires a renderer-independent
 operation deadline and the preserved privacy/deadline regressions; delegating to
 a parent locator timeout does not establish that bound.
+
+## Reviewable Application Kit manifest (MJ-REF-054)
+
+`GET /profiles/{profile_id}/applications/{application_id}/application-kit-manifest`
+is a read-only preview of selected resume/cover-letter documents, the latest
+reviewed answer export, and an eligible follow-up draft. `POST` on the same path
+persists an immutable versioned manifest; identical retries reuse the latest
+version and concurrent preparation serializes through the profile/application
+lock without duplicating rows. Persisted versions are read through
+`/application-kit-manifests/latest` and `/application-kit-manifests/{version}`.
+Manifests bind the exact profile version, job snapshot fingerprint, artifact
+IDs/versions, source-fact fingerprints, and review states; sensitive answer
+values are never stored. Preparation only reports missing, unsupported, stale,
+pending-fact, or sensitive items for review and always returns
+`submission_authorized: false` and `send_authorized: false`. It never generates
+documents, sends, submits, or changes application state.
+
+## Oracle Taleo review-only adapter (MJ-REQ-122.L05)
+
+`TaleoApplicationAdapter` (`provider="oracle_taleo"`) recognizes only
+`https://<tenant>.taleo.net/careersection/<section>/jobdetail.ftl?job=<id>`
+routes and projects supplied static form markup through the shared value-free
+analyzer. Capabilities declare route normalization, form metadata extraction,
+and human review for uncertainty only; document upload, mock fixture upload,
+live form interaction, and submission are false and no action entry points
+exist. Required, credential, sensitive, ambiguous, challenge-protected, and
+custom-prompt fields remain in review; every non-empty label, aria-label, and
+placeholder must normalize to a known contact prompt. Job search pages,
+`application.jss`, `careersection.ftl`, nested or custom career domains, and
+network fetch, browser interaction, or external submission are not implemented.
+Bounded live read-only validation was NOT_RUN because this dispatch kept live
+provider calls OFF. Tests: `python -m pytest -q tests/unit/test_taleo_adapter_contract_360.py`.
+
+## Dayforce review-only adapter (MJ-REQ-122.L06)
+
+`DayforceApplicationAdapter` (`provider="dayforce"`) recognizes only
+`https://<environment>.dayforcehcm.com/CandidatePortal/<locale>/<tenant>` with
+an optional numeric `/Posting/View/<id>` requisition and projects supplied
+static form markup through the shared value-free analyzer. Capabilities declare
+route normalization, form metadata extraction, and human review for uncertainty
+only; document upload, mock fixture upload, live form interaction, and
+submission are false and no action entry points exist. Required, credential,
+sensitive, ambiguous, challenge-protected, and custom-prompt fields remain in
+review; every non-empty label, aria-label, and placeholder must normalize to a
+known contact prompt. Shared `jobs.dayforcehcm.com` boards, root
+`/CandidatePortal` or `/CandidatePortal/apply` paths, custom career domains, and
+network fetch, browser interaction, or external submission are not implemented.
+Tests: `python -m pytest -q tests/unit/test_dayforce_adapter_contract_361.py`.

@@ -28,7 +28,9 @@ _CONTEXT_FIELDS = {
     "schema_version", "profile_id", "profile_version", "profile_input_sha256",
     "search_profile_id", "search_input_sha256", "scoring_profile_id",
     "scoring_profile_version", "scoring_profile_sha256",
+    "feedback_preferences_sha256",
 }
+_LEGACY_CONTEXT_FIELDS = _CONTEXT_FIELDS - {"feedback_preferences_sha256"}
 _RESULT_FIELDS = {"job_id", "job_input_sha256", "score", "missing", "components"}
 
 
@@ -116,6 +118,10 @@ def _locked_scope(connection, profile_id, search_profile_id, *, shared=False):
 
 def _current_context(store, connection, search):
     profile = store.profile(search["profile_id"], connection=connection)
+    from services.matching.user_match_feedback import list_feedback_preferences
+    feedback_preferences = list_feedback_preferences(
+        store, search["profile_id"], connection=connection,
+    )["items"]
     criteria, source_ids = search["criteria"], search["source_ids"]
     if not isinstance(criteria, dict) or not isinstance(source_ids, list):
         raise ValueError("SEARCH_MATCH_SEARCH_INPUTS_INVALID")
@@ -142,6 +148,7 @@ def _current_context(store, connection, search):
         "scoring_profile_id": scoring["id"] if scoring else None,
         "scoring_profile_version": scoring["version"] if scoring else None,
         "scoring_profile_sha256": _hash(scoring) if scoring else None,
+        "feedback_preferences_sha256": _hash(feedback_preferences),
     }
 
 
@@ -153,12 +160,24 @@ def capture_context(store, profile_id, search_profile_id):
 
 
 def _context(value):
-    if (not isinstance(value, dict) or set(value) != _CONTEXT_FIELDS
-            or type(value["schema_version"]) is not int or value["schema_version"] != 1):
+    if (not isinstance(value, dict) or type(value.get("schema_version")) is not int
+            or value["schema_version"] != 1):
+        raise ValueError("SEARCH_MATCH_CONTEXT_INVALID")
+    fields = set(value)
+    if fields == _CONTEXT_FIELDS:
+        digest_keys = (
+            "profile_version", "profile_input_sha256", "search_input_sha256",
+            "feedback_preferences_sha256",
+        )
+    elif fields == _LEGACY_CONTEXT_FIELDS:
+        digest_keys = (
+            "profile_version", "profile_input_sha256", "search_input_sha256",
+        )
+    else:
         raise ValueError("SEARCH_MATCH_CONTEXT_INVALID")
     for key in ("profile_id", "search_profile_id"):
         _token(value[key])
-    for key in ("profile_version", "profile_input_sha256", "search_input_sha256"):
+    for key in digest_keys:
         _digest(value[key])
     scoring = [value[key] for key in
                ("scoring_profile_id", "scoring_profile_version", "scoring_profile_sha256")]
@@ -167,6 +186,15 @@ def _context(value):
         _token(scoring[1], 200)
         _digest(scoring[2])
     return deepcopy(value)
+
+
+def _context_matches(current, stored):
+    if current == stored:
+        return True
+    if (isinstance(stored, dict) and set(stored) == _LEGACY_CONTEXT_FIELDS
+            and current.get("feedback_preferences_sha256") == _hash([])):
+        return all(current.get(key) == stored.get(key) for key in _LEGACY_CONTEXT_FIELDS)
+    return False
 
 
 def _results(value):
@@ -275,7 +303,7 @@ def persist_captured_results(store, *, context, request_id, evaluated_at, result
                     or existing["batch_sha256"] != batch_sha256):
                 raise ValueError("SEARCH_MATCH_REQUEST_CONFLICT")
             return {**_receipt(connection, existing), "replayed": True}
-        if _current_context(store, connection, search) != context:
+        if not _context_matches(_current_context(store, connection, search), context):
             raise ValueError("SEARCH_MATCH_CONTEXT_STALE")
         _jobs_match(connection, results)
         previous = connection.execute(select(m.selected_search_match_snapshots).where(
@@ -319,7 +347,7 @@ def read_latest_captured_results(store, profile_id, search_profile_id):
         if latest is None:
             return None
         receipt = _receipt(connection, latest)
-        if receipt["context"] != current:
+        if not _context_matches(current, receipt["context"]):
             raise ValueError("SEARCH_MATCH_CONTEXT_STALE")
         _jobs_match(connection, receipt["results"], shared=True)
         return receipt

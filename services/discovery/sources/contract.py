@@ -20,9 +20,53 @@ class CollectionStrategy(StrEnum):
     PUBLIC_JSON = "PUBLIC_JSON"
     PUBLIC_HTML = "PUBLIC_HTML"
     BROWSER = "BROWSER"
+    ACCESSIBILITY = "ACCESSIBILITY"
     ASSISTED = "ASSISTED"
     MANUAL = "MANUAL"
     DISABLED = "DISABLED"
+
+
+# MJ-REQ-018 requirement ladder. Implemented automatic collection rungs have
+# concrete strategies here: API (1), RSS/Atom (3), public structured JSON (4),
+# structured HTML (5), browser rendering (6), and accessibility/DOM
+# interpretation (7). OCR fallback (8) remains a separate unimplemented stage
+# tied to issue #132 and is intentionally not mapped by this module.
+REQUIREMENT_COLLECTION_PRECEDENCE = (
+    "DOCUMENTED_OFFICIAL_API",
+    "DOCUMENTED_PUBLIC_FEED",
+    "RSS_ATOM",
+    "PUBLIC_STRUCTURED_JSON",
+    "STRUCTURED_HTML",
+    "BROWSER_RENDERING",
+    "ACCESSIBILITY_DOM",
+    "OCR_FALLBACK",
+)
+_STRATEGY_PRECEDENCE = {
+    CollectionStrategy.API: "DOCUMENTED_OFFICIAL_API",
+    CollectionStrategy.FEED: "RSS_ATOM",
+    CollectionStrategy.PUBLIC_JSON: "PUBLIC_STRUCTURED_JSON",
+    CollectionStrategy.PUBLIC_HTML: "STRUCTURED_HTML",
+    CollectionStrategy.BROWSER: "BROWSER_RENDERING",
+    CollectionStrategy.ACCESSIBILITY: "ACCESSIBILITY_DOM",
+}
+
+
+def collection_precedence_tier(strategy) -> str | None:
+    """Return the implemented requirement-ladder rung for one strategy."""
+    if not isinstance(strategy, CollectionStrategy):
+        try:
+            strategy = CollectionStrategy(strategy)
+        except (TypeError, ValueError):
+            return None
+    return _STRATEGY_PRECEDENCE.get(strategy)
+
+
+def collection_precedence_order(tier) -> int | None:
+    """Return the 1-based requirement-ladder position for a known tier."""
+    try:
+        return REQUIREMENT_COLLECTION_PRECEDENCE.index(tier) + 1
+    except ValueError:
+        return None
 
 
 class LocaleCapabilityState(StrEnum):

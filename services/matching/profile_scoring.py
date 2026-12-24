@@ -10,6 +10,9 @@ from services.matching.scoring_profiles import (
 )
 from services.matching.specialized_signals import score_specialized_signals
 from services.matching.preference_scoring import PREFERENCE_DIMENSIONS, preference_contributions
+from services.matching.feedback_scoring import (
+    FEEDBACK_SCORING_ROW_DIMENSIONS, feedback_contribution_rows,
+)
 from services.discovery.skill_taxonomy import canonical_skill_id, skill_label
 from services.matching.skill_evidence import collect_positive_skill_evidence, EXPERIENCE_KINDS
 
@@ -98,7 +101,8 @@ def _experience_contribution(job, candidate_profile, weight):
     }
 
 
-def compose_profile_scoring(job, legacy_match, resolution, *, candidate_profile=None):
+def compose_profile_scoring(job, legacy_match, resolution, *, candidate_profile=None,
+                            feedback_preferences=None):
     """Return one explainable advisory result from a resolved profile and match baseline.
 
     The resolver remains the authority for selecting and validating profile data.
@@ -114,7 +118,37 @@ def compose_profile_scoring(job, legacy_match, resolution, *, candidate_profile=
     legacy_score = _legacy_score(legacy_match)
     profile = resolution.profile
     if profile is None:
-        return _legacy_fallback(legacy_score, resolution)
+        fallback = _legacy_fallback(legacy_score, resolution)
+        if feedback_preferences is None or feedback_preferences == []:
+            return fallback
+        feedback_rows = feedback_contribution_rows(
+            job, candidate_profile, feedback_preferences,
+        )
+        if not feedback_rows:
+            return fallback
+        rows = [{**fallback["scoring_contributions"][0]}, *feedback_rows]
+        rows.sort(key=lambda row: row["dimension"])
+        active_weight = sum(
+            row["weight"] for row in rows if row["raw_score"] is not None
+        )
+        if active_weight:
+            weighted_points = sum(
+                row["weight"] * row["raw_score"]
+                for row in rows if row["raw_score"] is not None
+            )
+            score = round(weighted_points / active_weight, 2)
+            for row in rows:
+                if row["raw_score"] is not None:
+                    row["weighted_contribution"] = round(
+                        row["weight"] * row["raw_score"] / active_weight, 2,
+                    )
+        else:
+            score = legacy_score
+        return {
+            "score": score,
+            "scoring_profile": dict(resolution.explanation),
+            "scoring_contributions": rows,
+        }
 
     # Preserve the backward-compatible skill baseline for sparse profiles.
     weights = dict(profile["weights"])
@@ -146,6 +180,14 @@ def compose_profile_scoring(job, legacy_match, resolution, *, candidate_profile=
         _unknown_contribution(dimension, weight)
         for dimension, weight in unsupported_dimensions.items()
     )
+    if feedback_preferences is not None:
+        feedback_rows = feedback_contribution_rows(
+            job, candidate_profile, feedback_preferences,
+        )
+        existing_dimensions = {row["dimension"] for row in rows}
+        if any(row["dimension"] in existing_dimensions for row in feedback_rows):
+            raise ValueError("Feedback preference dimension collides with a scoring dimension")
+        rows.extend(feedback_rows)
 
     for row in rows:
         if row["dimension"] != "skills":
@@ -169,7 +211,10 @@ def compose_profile_scoring(job, legacy_match, resolution, *, candidate_profile=
         for row in rows:
             if row["raw_score"] is None:
                 continue
-            threshold = thresholds.get(row["dimension"], 0.0)
+            threshold = (
+                0.0 if row["dimension"] in FEEDBACK_SCORING_ROW_DIMENSIONS
+                else thresholds.get(row["dimension"], 0.0)
+            )
             effective_score = 0.0 if row["raw_score"] < threshold else row["raw_score"]
             weighted_points += row["weight"] * effective_score
             row["weighted_contribution"] = round(
@@ -195,6 +240,7 @@ def resolve_and_compose_profile_scoring(
     profiles_by_role_family=None,
     default_profile=None,
     candidate_profile=None,
+    feedback_preferences=None,
 ):
     """Resolve a user-edited role profile and explain its advisory score.
 
@@ -210,4 +256,5 @@ def resolve_and_compose_profile_scoring(
     )
     return compose_profile_scoring(
         job, legacy_match, resolution, candidate_profile=candidate_profile,
+        feedback_preferences=feedback_preferences,
     )

@@ -268,6 +268,38 @@ class LiveSubmissionIntentAdmissionTests(unittest.TestCase):
             self.store.application(self.application_id)["state"], "READY_TO_SUBMIT")
         self.assertEqual(self.consumption_count(), 0)
 
+    def test_every_non_ready_state_is_refused_without_claim_or_intent_consumption(self):
+        self.grant()
+        for state in sorted(set(m.APPLICATION_STATES) - {"READY_TO_SUBMIT"}):
+            with self.subTest(state=state):
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.applications).where(
+                        m.applications.c.id == self.application_id,
+                    ).values(state=state, trace=[], confirmation=None))
+                before = self.store.application(self.application_id)
+
+                decision = self.authorize()
+
+                self.assertFalse(decision.allowed)
+                self.assertIn(
+                    "SUBMISSION_UNCONFIRMED"
+                    if state == "SUBMISSION_UNCONFIRMED"
+                    else "INVALID_SUBMISSION_STATE",
+                    decision.reasons,
+                )
+                self.assertEqual(self.store.application(self.application_id), before)
+                self.assertEqual(self.consumption_count(), 0)
+                with self.store.engine.connect() as connection:
+                    submitting_audits = connection.execute(
+                        select(func.count()).select_from(m.audit).where(
+                            m.audit.c.entity_id == self.application_id,
+                            m.audit.c.action == "SUBMITTING",
+                        )).scalar_one()
+                self.assertEqual(submitting_audits, 0)
+                self.assertEqual(self.store.count("application_attempts"), 0)
+                self.reset_ready()
+        self.route_probe.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

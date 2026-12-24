@@ -1,0 +1,50 @@
+# Preinstalled locked packages and download caches on top of the runner image.
+# Build only with ../build-cache-image.ps1 or ../ensure-runner-image.ps1, which take every
+# dependency input (and the recipe when not explicitly overridden for pre-merge testing) from
+# origin/main. A job reads these layers through its own copy-on-write layer, which is discarded
+# with the runner, so a job cannot change what the next one reads.
+ARG BASE
+FROM ${BASE}
+
+ARG PYTHON_BIN=/opt/hostedtoolcache/Python/3.12.16/x64/bin/python
+ARG NODE_BIN=/opt/hostedtoolcache/node/24.24.0/x64/bin
+
+USER root
+RUN mkdir -p /opt/pip-cache /opt/npm-cache /opt/action-cache /opt/mjobs-preinstalled/web /tmp/warm \
+    && chown -R runner:runner /opt/pip-cache /opt/npm-cache /opt/action-cache /opt/mjobs-preinstalled /tmp/warm
+USER runner
+COPY --chown=runner:runner inputs/ /tmp/warm/
+
+# Preinstall the locked Python packages into the same toolcache interpreter jobs use, and fill
+# the download cache for when a pull request changes its lock files and must install its own set.
+RUN set -eux; \
+    "${PYTHON_BIN}" -m pip install --cache-dir /opt/pip-cache \
+      -r /tmp/warm/requirements.lock -r /tmp/warm/.github/test-requirements.txt; \
+    "${PYTHON_BIN}" -m pip check; \
+    touch /opt/mjobs-preinstalled/python.complete
+
+# Preinstall the locked npm packages from origin/main's lock file and fill the npm download cache.
+RUN set -eux; \
+    cd /tmp/warm/apps/web; \
+    PATH="${NODE_BIN}:${PATH}" npm ci --cache /opt/npm-cache --no-audit --no-fund; \
+    mv /tmp/warm/apps/web/node_modules /opt/mjobs-preinstalled/web/node_modules; \
+    touch /opt/mjobs-preinstalled/npm.complete
+
+# Pinned GitHub action archives in the layout the runner looks for, then record the dependency
+# manifest used by tools.ci.preinstalled to decide whether a job can skip installing anything.
+RUN set -eux; \
+    while read -r repo sha; do \
+      dir="/opt/action-cache/$(printf %s "$repo" | tr / _)"; mkdir -p "$dir"; \
+      curl -fsSL --retry 5 --retry-all-errors -o "$dir/$sha.tar.gz" "https://api.github.com/repos/$repo/tarball/$sha"; \
+    done < /tmp/warm/actions.txt; \
+    cp /tmp/warm/manifest.json /opt/mjobs-preinstalled/manifest.json; \
+    test -f /opt/mjobs-preinstalled/python.complete; \
+    test -f /opt/mjobs-preinstalled/npm.complete; \
+    test -d /opt/mjobs-preinstalled/web/node_modules; \
+    rm -rf /tmp/warm
+
+# Zoomies' shared pool cache stays off on purpose (see README.md); these are image-local
+# per-job copy-on-write caches only.
+ENV PIP_CACHE_DIR=/opt/pip-cache \
+    npm_config_cache=/opt/npm-cache \
+    ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE=/opt/action-cache

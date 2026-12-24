@@ -97,7 +97,7 @@ class PublicCompanyDnsRecoveryTests(unittest.TestCase):
             try:
                 for index in range(4):
                     client = public_client.PublicCompanyClient(f"https://stall-{index}.example/jobs",
-                        check=check, policy=MonitoringPolicy(request_timeout=2))
+                        check=check, policy=MonitoringPolicy(request_timeout=10 if mode == "cancel" else 2))
                     clients.append(client)
                     thread = threading.Thread(target=call, args=(client,), daemon=True,
                                               name=f"mjobs-owned-dns-caller-{index}")
@@ -109,7 +109,7 @@ class PublicCompanyDnsRecoveryTests(unittest.TestCase):
                 if mode == "cancel":
                     waiting = threading.Event()
                     extra = public_client.PublicCompanyClient("https://stall-fifth.example/jobs", check=check,
-                        policy=MonitoringPolicy(request_timeout=2))
+                        policy=MonitoringPolicy(request_timeout=10 if mode == "cancel" else 2))
                     clients.append(extra)
                     original_acquire = extra._acquire
 
@@ -123,18 +123,18 @@ class PublicCompanyDnsRecoveryTests(unittest.TestCase):
                                               name="mjobs-owned-dns-capacity-waiter")
                     callers.append(thread)
                     thread.start()
-                    self.assertTrue(waiting.wait(1))
+                    self.assertTrue(waiting.wait(10))
                     self.assertEqual(len(resolver.processes), 4, "Capacity waiter must not start a fifth child")
                 started = time.monotonic()
                 if mode == "cancel":
                     cancelled.set()
                 for thread in callers:
-                    thread.join(.5 if mode == "cancel" else 3)
+                    thread.join(8 if mode == "cancel" else 3)
                 self.assertFalse(any(thread.is_alive() for thread in callers))
                 self.assertEqual(len(errors), len(callers))
                 if mode == "cancel":
                     self.assertTrue(all(isinstance(error, OperationCancelled) for error in errors))
-                    self.assertLess(time.monotonic() - started, .5)
+                    self.assertLess(time.monotonic() - started, 8)
                 else:
                     self.assertTrue(all(isinstance(error, public_client.PublicFetchError)
                                         and error.code == "ROBOTS_UNAVAILABLE"

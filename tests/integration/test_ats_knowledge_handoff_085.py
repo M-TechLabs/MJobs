@@ -27,7 +27,7 @@ class AtsKnowledgeHandoff085Tests(unittest.TestCase):
         with self.store.engine.begin() as conn:
             upsert(conn, m.companies, {"id": "company", "name": "Acme Corp", "domain": ""})
             upsert(conn, m.companies, {"id": "other", "name": "Acme Corp", "domain": ""})
-            self._seed_job_with_routes(conn, "job-1", "REQ-1")
+            self._seed_job_with_routes(conn, "job-1", "1")
 
     def tearDown(self):
         self.store.engine.dispose()
@@ -61,7 +61,7 @@ class AtsKnowledgeHandoff085Tests(unittest.TestCase):
             "provider": "greenhouse",
             "tenant": "acme",
             "requisition": requisition,
-            "url": "https://boards.greenhouse.io/acme/jobs/1",
+            "url": f"https://boards.greenhouse.io/acme/jobs/{requisition}",
         })
 
     def _prepare_no_network(self, job_id="job-1"):
@@ -83,7 +83,7 @@ class AtsKnowledgeHandoff085Tests(unittest.TestCase):
             evidence=["PUBLIC_API_BOARD"],
         )
         with self.store.engine.begin() as conn:
-            self._seed_job_with_routes(conn, "job-2", "REQ-2")
+            self._seed_job_with_routes(conn, "job-2", "2")
 
         routed_app_id = self._prepare_no_network("job-2")
         self.assertEqual(self.store.application(routed_app_id)["route_id"], "job-2-ats")
@@ -96,8 +96,17 @@ class AtsKnowledgeHandoff085Tests(unittest.TestCase):
         self.assertEqual(app_detail["adapter_knowledge"]["basis"], "ROUTE_AND_DISCOVERY")
         self.assertEqual(app_detail["adapter_knowledge"]["ats_tenant_id"], tenant["id"])
         self.assertEqual(app_detail["adapter_knowledge"]["provider"], "greenhouse")
-        self.assertEqual(app_detail["adapter_knowledge"]["adapter_status"], "UNSUPPORTED")
-        self.assertIsNone(app_detail["adapter_knowledge"]["adapter_key"])
+        self.assertEqual(app_detail["adapter_knowledge"]["adapter_status"], "REVIEW_REQUIRED")
+        self.assertEqual(app_detail["adapter_knowledge"]["adapter_key"], "greenhouse")
+        self.assertEqual(app_detail["adapter_knowledge"]["adapter_capabilities"], {
+            "document_upload": False,
+            "form_metadata_extraction": True,
+            "human_review_for_uncertainty": True,
+            "live_form_interaction": False,
+            "mock_fixture_upload": True,
+            "route_normalization": True,
+            "submission": False,
+        })
         self.assertFalse(app_detail["adapter_knowledge"]["external_submission_enabled"])
         self.assertEqual(
             routes_detail["all_options"][0]["preferred_route"]["id"],
@@ -146,8 +155,9 @@ class AtsKnowledgeHandoff085Tests(unittest.TestCase):
         self.assertEqual(ats_knowledge["tenant_identifier"], "acme")
         self.assertIsNone(ats_knowledge["ats_tenant_id"])
         self.assertEqual(ats_knowledge["candidates"], [])
-        self.assertEqual(ats_knowledge["adapter_status"], "UNSUPPORTED")
-        self.assertIsNone(ats_knowledge["adapter_key"])
+        self.assertEqual(ats_knowledge["adapter_status"], "REVIEW_REQUIRED")
+        self.assertEqual(ats_knowledge["adapter_key"], "greenhouse")
+        self.assertFalse(ats_knowledge["adapter_capabilities"]["submission"])
         self.assertFalse(ats_knowledge["external_submission_enabled"])
 
     def test_low_confidence_binding_stays_advisory_and_does_not_reroute(self):
@@ -175,7 +185,117 @@ class AtsKnowledgeHandoff085Tests(unittest.TestCase):
         self.assertEqual(agg_knowledge["adapter_status"], "REVIEW_REQUIRED")
         self.assertIsNone(agg_knowledge["provider"])
         self.assertIsNone(agg_knowledge["adapter_key"])
+        self.assertIsNone(agg_knowledge["adapter_capabilities"])
         self.assertFalse(agg_knowledge["external_submission_enabled"])
+
+    def test_disabled_registry_adapter_is_not_advertised_from_same_knowledge(self):
+        from services.applications.provider_registry import ApplicationAdapterRegistry
+
+        register_ats_tenant(
+            self.store,
+            "company",
+            provider="greenhouse",
+            tenant_identifier="acme",
+            confidence=0.95,
+            evidence=["PUBLIC_API_BOARD"],
+        )
+        registry = ApplicationAdapterRegistry(disabled=("greenhouse",))
+        with self.store.engine.connect() as conn:
+            knowledge = application_adapter_knowledge(
+                conn, "job-1-ats", operation_mode="PERSONAL", registry=registry,
+            )
+        self.assertEqual(knowledge["basis"], "ROUTE_AND_DISCOVERY")
+        self.assertEqual(knowledge["provider"], "greenhouse")
+        self.assertEqual(knowledge["adapter_status"], "UNSUPPORTED")
+        self.assertIsNone(knowledge["adapter_key"])
+        self.assertIsNone(knowledge["adapter_capabilities"])
+        self.assertFalse(knowledge["external_submission_enabled"])
+        with TestClient(create_app(
+                self.store, "http://127.0.0.1:8090", self.root,
+                application_registry=registry)) as client:
+            routes = client.get("/jobs/job-1/routes").json()["all_options"]
+        options = [
+            route
+            for option in routes
+            for route in (option["preferred_route"], *option["aliases"])
+        ]
+        ats_route = next(route for route in options if route["id"] == "job-1-ats")
+        self.assertEqual(ats_route["adapter_knowledge"]["basis"], "ROUTE_AND_DISCOVERY")
+        self.assertEqual(ats_route["adapter_knowledge"]["adapter_status"], "UNSUPPORTED")
+        self.assertIsNone(ats_route["adapter_knowledge"]["adapter_key"])
+        self.assertIsNone(ats_route["adapter_knowledge"]["adapter_capabilities"])
+
+    def test_injected_registry_controls_jobs_filter_and_preparation_audit(self):
+        from sqlalchemy import select
+
+        from services.applications.provider_registry import ApplicationAdapterRegistry
+
+        register_ats_tenant(
+            self.store,
+            "company",
+            provider="greenhouse",
+            tenant_identifier="acme",
+            confidence=0.95,
+            evidence=["PUBLIC_API_BOARD"],
+        )
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.jobs, {
+                "id": "job-adapter",
+                "company_id": "company",
+                "requisition": "3",
+                "title": "Adapter Systems Engineer",
+                "description": "Responsibilities: Manage Python infrastructure.",
+                "skills": ["Python"],
+                "location": "Remote",
+                "remote_type": "REMOTE",
+            })
+            upsert(connection, m.routes, {
+                "id": "job-adapter-ats",
+                "job_id": "job-adapter",
+                "company_id": "company",
+                "provider": "greenhouse",
+                "tenant": "acme",
+                "requisition": "3",
+                "url": "https://boards.greenhouse.io/acme/jobs/3",
+            })
+        registry = ApplicationAdapterRegistry(disabled=("greenhouse",))
+        prepare(
+            self.store, "job-adapter", "fixture", self.root,
+            application_registry=registry,
+        )
+        with self.store.engine.connect() as connection:
+            event = connection.execute(select(m.audit).where(
+                m.audit.c.action == "DOCUMENTS_PREPARED",
+            )).mappings().one()
+        knowledge = event["payload"]["adapter_knowledge"]
+        self.assertEqual(knowledge["basis"], "ROUTE_AND_DISCOVERY")
+        self.assertEqual(knowledge["provider"], "greenhouse")
+        self.assertEqual(knowledge["adapter_status"], "UNSUPPORTED")
+        self.assertIsNone(knowledge["adapter_key"])
+        self.assertIsNone(knowledge["adapter_capabilities"])
+
+        with TestClient(create_app(
+                self.store, "http://127.0.0.1:8090", self.root,
+                application_registry=registry)) as client:
+            disabled_review = client.get("/jobs", params={
+                "application_capability": "REVIEW_REQUIRED", "sort": "title",
+            }).json()["jobs"]
+            disabled_unsupported = client.get("/jobs", params={
+                "application_capability": "UNSUPPORTED", "sort": "title",
+            }).json()["jobs"]
+        self.assertEqual(disabled_review, [])
+        self.assertIn("job-adapter", {row["id"] for row in disabled_unsupported})
+
+        with TestClient(create_app(
+                self.store, "http://127.0.0.1:8090", self.root)) as client:
+            default_review = client.get("/jobs", params={
+                "application_capability": "REVIEW_REQUIRED", "sort": "title",
+            }).json()["jobs"]
+            default_unsupported = client.get("/jobs", params={
+                "application_capability": "UNSUPPORTED", "sort": "title",
+            }).json()["jobs"]
+        self.assertIn("job-adapter", {row["id"] for row in default_review})
+        self.assertNotIn("job-adapter", {row["id"] for row in default_unsupported})
 
 
 if __name__ == "__main__":

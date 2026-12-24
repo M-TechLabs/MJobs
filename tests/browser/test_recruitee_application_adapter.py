@@ -69,3 +69,55 @@ class RecruiteeApplicationAdapterBrowserTests(unittest.TestCase):
                     context.close()
             finally:
                 browser.close()
+
+    def test_custom_prompt_under_known_field_name_requires_human_review(self):
+        forms = (
+            '''<form>
+              <label for="email">Describe your availability</label>
+              <input id="email" name="email" type="email"
+                     value="SYNTHETIC_EMAIL_VALUE">
+            </form>''',
+            '''<form>
+              <input id="email" name="email" type="email"
+                     aria-label="Why do you want to work here?"
+                     value="SYNTHETIC_EMAIL_VALUE">
+            </form>''',
+            '''<form>
+              <input id="email" name="email" type="email"
+                     placeholder="Describe your availability"
+                     value="SYNTHETIC_EMAIL_VALUE">
+            </form>''',
+        )
+        adapter = RecruiteeApplicationAdapter()
+        validations = []
+        requests = []
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                context = browser.new_context()
+                try:
+                    context.route("**/*", lambda route: route.abort())
+                    page = context.new_page()
+                    page.on("request", lambda request: requests.append(request.url))
+                    for markup, expected_status in zip(
+                        forms, ("UNKNOWN", "PASS", "PASS"),
+                    ):
+                        page.set_content(markup)
+                        analysis = adapter.analyze_page(page)
+                        self.assertEqual(analysis["status"], expected_status)
+                        self.assertTrue(adapter.requires_human_review(analysis))
+                        validation = adapter.validate_page(page, analysis)
+                        self.assertEqual(validation, {
+                            "status": "REVIEW_REQUIRED",
+                            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+                        })
+                        validations.append(validation)
+                        self.assertNotIn("SYNTHETIC_EMAIL_VALUE", json.dumps(analysis))
+                        self.assertEqual(page.locator('input[type="file"]').count(), 0)
+                    self.assertEqual(len(validations), len(forms))
+                    self.assertEqual(requests, [])
+                finally:
+                    context.close()
+            finally:
+                browser.close()

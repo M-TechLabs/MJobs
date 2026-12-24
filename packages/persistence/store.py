@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
 
 from packages.domain.safety import Fact
-from packages.domain.profile import ContactDetails, JobPreferences
+from packages.domain.profile import AutomationGlobalSwitches, ContactDetails, JobPreferences
 from packages.domain.operation_mode import WorkspaceModeError, parse_operation_mode
 from packages.persistence import models as m
 from services.normalization.jobs import canonical_job_view, raw_posting_view
@@ -212,7 +212,8 @@ class Store:
             raise WorkspaceModeError("WORKSPACE_MODE_MISMATCH",
                 f"Database is bound to {row}; requested {mode}. Use a separate Compose project")
 
-    def save_profile(self, profile, expected_version=None, require_expected_version=False):
+    def save_profile(self, profile, expected_version=None, require_expected_version=False,
+                     expected_automation_version=None):
         if not all(isinstance(profile.get(field), str) and profile[field].strip() for field in ("id", "name", "email")):
             raise ValueError("Profile identity/contact fields are required")
         if not isinstance(profile.get("facts"), list) or len(profile["facts"]) > 200:
@@ -231,6 +232,10 @@ class Store:
         # revocation rather than silently defaulting it on every legacy profile save.
         previous_preferences = previous.get('preferences', {})
         incoming_preferences = profile.get('preferences', previous_preferences)
+        automation_switches_supplied = (
+            isinstance(incoming_preferences, dict)
+            and 'automation_switches' in incoming_preferences
+        )
         # An older client may edit other preferences while this setting is off.
         if ('form_preparation_enabled' not in incoming_preferences
                 and 'form_preparation_enabled' in previous_preferences):
@@ -243,6 +248,20 @@ class Store:
             incoming_preferences = {
                 **incoming_preferences,
                 'automation_switches': previous_preferences['automation_switches'],
+            }
+        if ('application_rules' not in incoming_preferences
+                and 'application_rules' in previous_preferences):
+            incoming_preferences = {
+                **incoming_preferences,
+                'application_rules': previous_preferences['application_rules'],
+            }
+        if ('source_submission_policy' not in incoming_preferences
+                and 'source_submission_policy' in previous_preferences):
+            incoming_preferences = {
+                **incoming_preferences,
+                'source_submission_policy': previous_preferences[
+                    'source_submission_policy'
+                ],
             }
         incoming_discovery = incoming_preferences.get('company_discovery', {})
         previous_discovery = previous_preferences.get('company_discovery') or {}
@@ -306,6 +325,31 @@ class Store:
                 ).values(version=current))
                 if claimed.rowcount != 1:
                     raise ProfileVersionConflict("Profile changed while this save was being prepared; reload before saving")
+                if expected_automation_version is not None or (
+                        expected_version is not None and automation_switches_supplied):
+                    from services.automation.global_switches import automation_switches_version
+                    contact = connection.execute(select(m.profile_versions.c.contact).where(
+                        m.profile_versions.c.id == identity(profile["id"], current),
+                    )).scalar_one_or_none()
+                    preferences = contact.get("preferences") if isinstance(contact, dict) else {}
+                    current_switches = (
+                        preferences.get("automation_switches")
+                        if isinstance(preferences, dict) else {}
+                    )
+                    stored_switches = AutomationGlobalSwitches.model_validate(
+                        current_switches or {},
+                    ).model_dump()
+                    if expected_automation_version is not None:
+                        if automation_switches_version(
+                                profile["id"], current, stored_switches,
+                        ) != expected_automation_version:
+                            raise ProfileVersionConflict(
+                                "Automation switches changed; reload before saving",
+                            )
+                    elif stored_switches != profile['preferences']['automation_switches']:
+                        raise ProfileVersionConflict(
+                            "Automation switches changed; reload before saving",
+                        )
             profile_row = {"id": profile["id"], "name": profile["name"], "email": profile["email"], "version": version}
             if current is None:
                 # Absence was observed before this transaction. Another creator
@@ -325,7 +369,8 @@ class Store:
                 raise ValueError("Duplicate approved answer identity")
             upsert(connection, m.profile_versions, {"id": identity(profile["id"], version), "profile_id": profile["id"], "version": version,
                    "contact": {"name": profile["name"], "email": profile["email"],
-                               "contact": profile['contact'], "preferences": profile['preferences']}, "answers": answers})
+                               "contact": profile['contact'], "preferences": profile['preferences']}, "answers": answers},
+                   replace=True)
             # A queued Lever intent is bound to an exact profile version and
             # independent opt-in. Invalidate old intent rows in the same commit
             # as any profile change; no worker consumes the ledger yet.
@@ -371,9 +416,11 @@ class Store:
         answers = [{key: row.get(key) for key in answer_fields}
                    for row in profile.get('answers', [])]
         answers.sort(key=lambda row: row['id'])
+        preferences = dict(profile.get('preferences') or {})
+        preferences.pop('automation_switches', None)
         return {'name': profile['name'], 'email': profile['email'],
                 'contact': profile.get('contact'),
-                'preferences': profile.get('preferences'),
+                'preferences': preferences,
                 'facts': facts, 'answers': answers}
 
     @staticmethod
@@ -390,7 +437,8 @@ class Store:
         facts.sort(key=lambda row: row["id"])
         # Document exclusions and local preparation do not affect job relevance.
         preferences = {key: value for key, value in profile.get("preferences", {}).items()
-                      if key not in {"avoid_terms", "form_preparation_enabled"}}
+                      if key not in {"avoid_terms", "form_preparation_enabled",
+                                     "application_rules"}}
         return {"facts": facts, "preferences": preferences}
 
     def profile(self, profile_id, version=None, connection=None):
@@ -424,6 +472,10 @@ class Store:
             data.setdefault('contact', ContactDetails().model_dump())
             data.setdefault('preferences', JobPreferences().model_dump())
             data['preferences'].setdefault('form_preparation_enabled', True)
+            data['preferences'].setdefault(
+                'source_submission_policy',
+                JobPreferences().source_submission_policy.model_dump(),
+            )
             data["answers"] = values["answers"]
             data["facts"] = [snapshot(fact) for fact in session.scalars(
                 select(CareerFactRecord).where(CareerFactRecord.profile_id == profile_id,
@@ -911,7 +963,7 @@ class Store:
              ats_provider=None, application_link_status=None, application_pipeline_status=None,
              application_capability=None, exclude_company_ids=None, job_ids=None, search_criteria=None,
              row_filter=None, exclude_closed=False, arrangement_basis="STORED", search_at=None,
-             connection=None, offset=0):
+             connection=None, offset=0, application_registry=None):
         """Query canonical jobs with bounded SQL/Python slicing and deduplicated current matches.
 
         Offset pagination is stateless across requests: concurrent job inserts,
@@ -1362,7 +1414,8 @@ class Store:
                     selected_limit = None if limit is None else offset + limit
                     ordered_rows = self._select_job_rows(
                         connection, ordered_rows, application_capability, selected_limit, search_criteria, row_filter,
-                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis, search_at=search_at,
+                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
+                        search_at=search_at, application_registry=application_registry,
                     )
                 return ordered_rows[offset:] if limit is None else ordered_rows[offset:offset + limit]
             elif sort in {"salary_high", "salary_low"}:
@@ -1416,7 +1469,8 @@ class Store:
                     rows = (canonical_job_view(dict(row)) for row in result.mappings())
                     selected = self._select_job_rows(
                         connection, rows, application_capability, selected_limit, search_criteria, row_filter,
-                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis, search_at=search_at,
+                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
+                        search_at=search_at, application_registry=application_registry,
                     )
                 return selected[offset:] if limit is None else selected[offset:offset + limit]
             bounded_statement = statement if limit is None else statement.limit(limit)
@@ -1426,7 +1480,8 @@ class Store:
 
     @staticmethod
     def _select_job_rows(connection, rows, expected, limit, search_criteria=None, row_filter=None,
-                         *, scoped_arrangement=None, arrangement_basis="STORED", search_at=None):
+                         *, scoped_arrangement=None, arrangement_basis="STORED", search_at=None,
+                         application_registry=None):
         """Apply semantic, capability and caller visibility filters before LIMIT."""
         if limit is not None and limit <= 0:
             return []
@@ -1439,7 +1494,9 @@ class Store:
                 if expected is not None and route_id is None:
                     # Fail closed if the exact route identity is missing.
                     continue
-                if expected is not None and effective_application_capability(connection, route_id) != expected:
+                if expected is not None and effective_application_capability(
+                        connection, route_id,
+                        application_registry=application_registry) != expected:
                     continue
                 result = dict(row)
                 result.pop("application_route_id", None)
@@ -1622,8 +1679,10 @@ class Store:
             row = connection.execute(select(m.applications).where(m.applications.c.id == application_id).with_for_update()).mappings().one()
             if row["state"] not in expected:
                 raise ValueError(f"Unsafe application transition from {row['state']}")
-            # Replaying the exact last state/step is idempotent; a new step
-            # within FILLING still extends the durable trace.
+            # Replaying the exact last state/step is idempotent only where the
+            # explicit graph records that self-edge (or the documented
+            # CONFIRMED retry); a new step within FILLING still extends the
+            # durable trace.
             same_receipt = confirmation is None or confirmation == row["confirmation"]
             same_step = not step or bool(row["trace"] and row["trace"][-1] == step)
             exact_replay = row["state"] == state and same_receipt and same_step
@@ -1642,14 +1701,21 @@ class Store:
                         or not isinstance(confirmation.get("receipt"), str)
                         or not confirmation["receipt"].strip()):
                     raise ValueError(f"{row['state']} requires receipt-bearing confirmation")
+            elif confirmation is not None:
+                # MJ-REQ-137: a verified receipt may only promote a row that
+                # already entered submission; never attach it to another edge.
+                raise ValueError(
+                    f"Unsafe application transition from {row['state']}: "
+                    "confirmation is only valid for CONFIRMED")
+            from services.applications.state_machine import assert_transition_allowed
             if exact_replay:
+                assert_transition_allowed(row["state"], state)
                 return
             # MJ-REQ-137: the guards above preserve long-standing precondition
             # messages; this explicit table closes every remaining illegal edge
             # (terminal reopen, phase skip, backward move) fail-closed. Import
             # lazily to keep persistence free of a module-level services edge,
             # matching the existing _audit/service import precedent.
-            from services.applications.state_machine import assert_transition_allowed
             assert_transition_allowed(row["state"], state)
             trace = [*row["trace"], *([step] if step else [])]
             values = {"state": state, "trace": trace}

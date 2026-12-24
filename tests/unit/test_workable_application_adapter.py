@@ -370,7 +370,15 @@ class WorkableApplicationAdapterTests(unittest.TestCase):
 
     @patch("services.applications.adapters.workable.analyze_form_page")
     def test_analyze_page_uses_shared_value_free_analyzer(self, analyzer):
-        page = object()
+        class ChallengeLocator:
+            def count(self):
+                return 0
+
+        class Page:
+            def locator(self, selector):
+                return ChallengeLocator()
+
+        page = Page()
         expected = {"status": "UNKNOWN", "reason": "NO_FORM", "fields": []}
         analyzer.return_value = expected
         self.assertEqual(self.adapter.analyze_page(page), expected)

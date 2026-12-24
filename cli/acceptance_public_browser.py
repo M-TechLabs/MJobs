@@ -11,6 +11,7 @@ import httpx
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 
 from cli.acceptance_public_source import ENDPOINTS as _SOURCE_ENDPOINTS, public_job_proof_limit
+from services.matching.engine import format_match_score
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _JOB_CARDS = ".job-card"
@@ -373,7 +374,7 @@ def _observe_job_list(page, origin, receipt, jobs):
         score_badge = page.locator(f'{_JOB_CARDS}[data-job-id="{job_id}"] .score')
         _expect_job_list(expect(score_badge).to_be_visible)
         _expect_job_list(expect(score_badge).to_have_text,
-                         "Unscored" if score is None else re.compile(rf"^{re.escape(str(score))}%(?: · .+)?$"))
+                         "Unscored" if score is None else format_match_score(score))
     score_values = [row["match_score"] if row["match_score"] is not None else -1 for row in ranked]
     numeric_scores = {score for score in score_values if score >= 0}
     before_scores = {row["job_id"]: row["match_score"] for row in title_sorted}

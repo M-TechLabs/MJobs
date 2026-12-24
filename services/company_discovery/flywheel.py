@@ -21,8 +21,8 @@ from services.company_discovery.domains import (
     normalize_domain, record_company_domain, resolve_verified_company_domain,
 )
 from services.company_discovery.endpoints import (
-    machine_readable_job_endpoints, parse_public_job_feed, parse_structured_html_jobs,
-    structured_employer_observations,
+    documented_feed_admission, machine_readable_job_endpoints, parse_public_job_feed,
+    parse_structured_html_jobs, structured_employer_observations,
 )
 from services.company_discovery.fetch_policy import bounded_get
 from services.company_discovery.quality import record_known_feed_failure
@@ -394,6 +394,34 @@ def discover_company_source(store, candidate, client, check=None, search_provide
     rejected_search_candidates = []
     homepage = acquired_page
     search_attempted = False
+
+    def record_blocked_redirect_detection(error, visible_url):
+        if (not isinstance(error, PublicFetchError)
+                or error.code != "REDIRECT_BLOCKED"):
+            return None
+        from services.company_discovery.redirect_detection import (
+            blocked_redirect_detection,
+        )
+        payload = blocked_redirect_detection(client, str(visible_url))
+        if payload is None:
+            return None
+        payload.update(_search_provenance(
+            candidate, search_provider, search_context, rejected_search_candidates,
+            attempted=search_attempted))
+        if isinstance(preserve_source_id, str) and preserve_source_id:
+            payload["company_source_id"] = preserve_source_id
+        with store.engine.begin() as connection:
+            store._audit(connection, resolved["company_id"],
+                         "COMPANY_ATS_DETECTION_REVIEW", payload)
+        return payload
+
+    def career_get(url, expected_origin=None):
+        try:
+            return bounded_get(client, url, expected_origin)
+        except PublicFetchError as error:
+            record_blocked_redirect_detection(error, str(url))
+            raise
+
     if not website:
         search_attempted = True
         search_candidates = search_company_careers(candidate.get("company_name"), search_provider)
@@ -409,7 +437,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         for search_candidate in search_candidates:
             check()
             try:
-                candidate_page = bounded_get(client, search_candidate.url)
+                candidate_page = career_get(search_candidate.url)
             except (httpx.HTTPStatusError, PublicHTTPStatusError) as error:
                 if isinstance(error, PublicHTTPStatusError) and error.status_code in {401, 403, 429}:
                     raise
@@ -457,7 +485,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             resolved = resolve_public_company(store, candidate)
     check()
     if homepage is None:
-        homepage = bounded_get(client, website)
+        homepage = career_get(website)
     careers_links = internal_career_links(str(homepage.url), homepage.text)
     # A supplied/search-selected URL may already be the recruiting page. Do
     # not discard its proven ATS/feed evidence or replace it with a guessed URL.
@@ -482,7 +510,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         check()
         inspected_career_urls.add(str(linked_url))
         try:
-            linked_page = bounded_get(client, linked_url, str(homepage.url))
+            linked_page = career_get(linked_url, str(homepage.url))
         except (httpx.HTTPStatusError, PublicHTTPStatusError) as error:
             status = error.status_code if isinstance(error, PublicHTTPStatusError) else error.response.status_code
             if status not in {404, 410}:
@@ -514,7 +542,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             check()
             inspected_career_urls.add(str(sitemap_candidate))
             try:
-                candidate_page = bounded_get(client, sitemap_candidate, str(homepage.url))
+                candidate_page = career_get(sitemap_candidate, str(homepage.url))
             except (httpx.HTTPError, ValueError, PublicFetchError):
                 continue
             inspected_career_urls.update((str(sitemap_candidate), str(candidate_page.url)))
@@ -537,7 +565,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             check()
             inspected_career_urls.add(str(guessed_url))
             try:
-                guessed_page = bounded_get(client, guessed_url, str(homepage.url))
+                guessed_page = career_get(guessed_url, str(homepage.url))
             except (httpx.HTTPStatusError, PublicHTTPStatusError) as error:
                 status = error.status_code if isinstance(error, PublicHTTPStatusError) else error.response.status_code
                 if status == 404:
@@ -656,6 +684,26 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                     feed_response = bounded_get(client, feed["url"], str(careers.url))
                     feed_available = True
                     feed_jobs = parse_public_job_feed(feed_response.text, feed["strategy"])
+                    if "declaration" in feed:
+                        headers = getattr(feed_response, "headers", None)
+                        response_media_type = None
+                        try:
+                            if headers is not None:
+                                response_media_type = headers.get("content-type")
+                                if response_media_type is None:
+                                    for key, value in headers.items():
+                                        if str(key).casefold() == "content-type":
+                                            response_media_type = value
+                                            break
+                        except (AttributeError, TypeError):
+                            response_media_type = None
+                        admission = documented_feed_admission(
+                            feed,
+                            body=feed_response.text,
+                            response_media_type=response_media_type,
+                            final_url=str(getattr(feed_response, "url", "") or "") or None,
+                        )
+                        feed = admission["feed"]
             except (httpx.HTTPError, ValueError, PublicFetchError) as failure:
                 if not feed.get("_inline"):
                     record_known_feed_failure(store, company_id=resolved['company_id'],

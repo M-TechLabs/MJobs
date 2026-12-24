@@ -202,8 +202,8 @@ def scheduled_browser_discovery_clause():
     )
     browser_source = select(m.job_sources.c.id).where(
         m.job_sources.c.id == source_id,
-        m.job_sources.c.provider == "browser",
-        m.job_sources.c.strategy == "BROWSER",
+        m.job_sources.c.provider.in_(("browser", "accessibility")),
+        m.job_sources.c.strategy.in_(("BROWSER", "ACCESSIBILITY")),
     ).exists()
     return and_(
         m.operations.c.kind == "DISCOVER",
@@ -230,8 +230,8 @@ def should_defer_browser_discovery(connection, operation, *, at=None, environ=No
     source = connection.execute(select(m.job_sources.c.provider, m.job_sources.c.strategy).where(
         m.job_sources.c.id == source_id,
     )).mappings().one_or_none()
-    return (source is not None and source["provider"] == "browser"
-            and source["strategy"] == "BROWSER")
+    return (source is not None and source["provider"] in ("browser", "accessibility")
+            and source["strategy"] in ("BROWSER", "ACCESSIBILITY"))
 
 
 def should_defer_browser_diagnostic(operation, *, at=None, environ=None):

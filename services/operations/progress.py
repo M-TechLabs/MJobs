@@ -14,6 +14,9 @@ _STEP_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _ERROR_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _RECOVERY_KEYS = {"action", "reason_code", "next_step", "retry_after_seconds", "retryable", "error_category"}
 _RECOVERY_ACTIONS = {"RETRY", "RESUME", "RECONCILE", "MANUAL_REVIEW", "NONE"}
+_INTERNAL_OPERATION_PARAMS = frozenset({
+    "resume_result", "resume_collection_checkpoint", "resume_prepare_checkpoint",
+})
 _TERMINAL_STATES = {"COMPLETED", "FAILED", "BLOCKED", "CANCELLED", "DEAD_LETTERED", "DISCARDED"}
 _TRANSITIONS = {
     "QUEUED": {"QUEUED", "RUNNING", "CANCELLED", "BLOCKED"},
@@ -70,7 +73,8 @@ def operation_public_record(row):
     params = result.get("params")
     if isinstance(params, dict):
         result["params"] = {
-            key: value for key, value in params.items() if key != "resume_result"
+            key: value for key, value in params.items()
+            if key not in _INTERNAL_OPERATION_PARAMS
         }
     metadata = result.get("recovery_metadata")
     if isinstance(metadata, dict):

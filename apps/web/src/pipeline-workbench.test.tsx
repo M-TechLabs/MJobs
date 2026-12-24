@@ -168,26 +168,24 @@ describe('PipelineWorkbenchView',()=>{
     expect(render({workbench,notice:'Preparation queued. It has not been submitted.'})).toContain('Preparation queued. It has not been submitted.');
   });
 
-  it('renders Career Ledger 3-step grade chip without percentages and preserves li.fact rows',()=>{
+  it('renders Career Ledger 3-step grade chip with the required score form and preserves li.fact rows',()=>{
     const html=renderToStaticMarkup(<PipelineWorkbenchView profileId="profile-a" workbench={workbench}
       loading={false} error={false} onRetry={vi.fn()} onPrepare={vi.fn()} onOpenApplication={vi.fn()}/>);
     expect(html).toContain('class="grade-meter"');
     expect(html).toContain('aria-label="Grade level 3 of 3"');
-    expect(html).toContain('Strong match');
-    expect(html).toContain('Score 91');
+    expect(html).toContain('91/100 — Excellent Match');
+    expect(html).not.toContain('Strong match');
     expect(html).not.toContain('91%');
     expect(html).toContain('class="fact pipeline-record-row"');
     expect(html).not.toContain('<h1');
   });
 
-  it('derives grade labels from the same rounded score shown to the user',()=>{
+  it('derives the grade level from the same score band shown to the user',()=>{
     const cases=[
-      {score:49.4,shown:49,label:'Weak match',level:1},
-      {score:49.5,shown:50,label:'Fair match',level:2},
-      {score:49.6,shown:50,label:'Fair match',level:2},
-      {score:74.4,shown:74,label:'Fair match',level:2},
-      {score:74.5,shown:75,label:'Strong match',level:3},
-      {score:74.6,shown:75,label:'Strong match',level:3},
+      {score:49.4,label:'49.4/100 — Weak Match',level:1},
+      {score:50,label:'50/100 — Weak Match',level:2},
+      {score:74.96,label:'74.9/100 — Possible Match',level:2},
+      {score:75,label:'75/100 — Strong Match',level:3},
     ] as const;
     for(const testCase of cases) {
       const html=renderToStaticMarkup(<PipelineWorkbenchView profileId="profile-a"
@@ -195,8 +193,6 @@ describe('PipelineWorkbenchView',()=>{
         loading={false} error={false} onRetry={vi.fn()} onPrepare={vi.fn()}/>);
       expect(html).toContain(testCase.label);
       expect(html).toContain(`aria-label="Grade level ${testCase.level} of 3"`);
-      expect(html).toContain(`aria-label="Match score ${testCase.shown}"`);
-      expect(html).toContain(`Score ${testCase.shown}`);
     }
   });
 

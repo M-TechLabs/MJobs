@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from math import isfinite
 import os
 import re
 import threading
@@ -15,6 +16,7 @@ from services.ai.providers import AIProviderError, AIProviderNotSentError, Provi
 from services.ai.telemetry import (
     AIAdmissionCancelledError, AIBudgetExceededError, AIConcurrencyLimitError,
     AIRequestRateLimitError,
+    estimate_attempt_liability_usd,
     get_default_telemetry_engine,
 )
 from services.ai.providers.endpoint_security import secure_base_url
@@ -28,6 +30,7 @@ MAX_SCHEMA_BYTES = 256_000
 MAX_REQUEST_BYTES = 512_000
 MAX_RESPONSE_BYTES = 2_000_000
 MAX_TIMEOUT_SECONDS = 300
+MAX_OUTPUT_TOKENS = 4096
 _TASK = re.compile(r"[a-z][a-z0-9_-]{0,63}\Z")
 _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
 
@@ -108,6 +111,7 @@ class AzureOpenAIProvider:
         payload: dict[str, object] = {
             "messages": [{"role": "user", "content": prompt}],
             "stream": False,
+            "max_tokens": MAX_OUTPUT_TOKENS,
         }
 
         if response_schema is not None:
@@ -150,6 +154,8 @@ class AzureOpenAIProvider:
         request_sent = False
         prompt_tokens = None
         completion_tokens = None
+        billed_cost_usd = None
+        provider_request_id = None
         recorded = False
 
         def record_attempt(status, error_code=None):
@@ -166,6 +172,8 @@ class AzureOpenAIProvider:
                     request_sent=request_sent,
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
+                    billed_cost_usd=billed_cost_usd,
+                    provider_request_id=provider_request_id,
                 )
             except Exception:
                 pass  # Telemetry failure must not expose or replace inference results.
@@ -178,6 +186,9 @@ class AzureOpenAIProvider:
             with engine.acquire_slot(
                 self.name, task, timeout_seconds=remaining,
                 cancellation_event=cancellation_event,
+                liability_usd=estimate_attempt_liability_usd(
+                    model, prompt, provider=self.name, max_output_tokens=MAX_OUTPUT_TOKENS
+                ),
             ):
                 try:
                     try:
@@ -230,6 +241,9 @@ class AzureOpenAIProvider:
                         )
                         if not isinstance(envelope, dict):
                             raise ValueError("response must be a JSON object")
+                        envelope_id = envelope.get("id")
+                        if isinstance(envelope_id, str):
+                            provider_request_id = envelope_id
 
                         # Usage is independently valid even when generated content is not.
                         usage = envelope.get("usage")
@@ -240,6 +254,11 @@ class AzureOpenAIProvider:
                                 prompt_tokens = p_tok
                             if type(c_tok) is int and c_tok >= 0:
                                 completion_tokens = c_tok
+                            cost_value = usage.get("cost")
+                            if (type(cost_value) in (int, float)
+                                    and isfinite(float(cost_value))
+                                    and 0 <= float(cost_value) <= 1_000_000):
+                                billed_cost_usd = float(cost_value)
 
                         choices = envelope.get("choices")
                         if not isinstance(choices, list) or len(choices) == 0:

@@ -21,7 +21,7 @@ from services.matching.engine import CATEGORY_THRESHOLDS
 _PRIORITIES = {"USER_PINNED", "HIGH", "NORMAL", "LOW", "DORMANT"}
 _COLLECTION_STRATEGIES = {
     "UNKNOWN", "API", "FEED", "PUBLIC_JSON", "PUBLIC_HTML", "ASSISTED", "MANUAL", "DISABLED",
-    "PUBLIC_API", "RSS", "STRUCTURED_JSON", "SEARCH_PAGE", "HTML", "BROWSER", "FIXTURE",
+    "PUBLIC_API", "RSS", "STRUCTURED_JSON", "SEARCH_PAGE", "HTML", "BROWSER", "ACCESSIBILITY", "FIXTURE",
 }
 _UNSET = object()
 _ORIGIN_CONTEXT_BATCH_SIZE = 64
@@ -936,12 +936,18 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
                 matched_query = matched_query.where(m.company_sources.c.company_id == company_id)
             relevant = dict(c.execute(matched_query).all())
         source_key = m.audit.c.payload["company_source_id"].as_string()
+        # History actions store either the company id (discovery/feed import)
+        # or the source id (monitoring/refresh/migration) as entity_id. Bounding
+        # this lookup to the page's companies and sources keeps the audit scan
+        # proportional to the page instead of the stored source history.
+        source_entity_ids = sorted(set(ids) | company_ids)
         ranked = select(m.audit, source_key.label("source_id"), func.row_number().over(
             partition_by=source_key, order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc())).label("rank"))
         # Action comes first: SQLite then skips JSON parsing for every other audit row.
         ranked = ranked.where(m.audit.c.action.in_([
             "COMPANY_SOURCE_DISCOVERED", "COMPANY_FEED_IMPORT_COMPLETE", "COMPANY_SOURCE_REFRESHED",
             "COMPANY_SOURCE_REFRESH_FAILED", "COMPANY_SOURCE_MIGRATION_REVIEW", "COMPANY_SOURCE_MONITORING_REVIEWED"]),
+            m.audit.c.entity_id.in_(source_entity_ids),
             source_key.in_(ids)).subquery()
         events = {}
         projected_event_rows = []

@@ -1,0 +1,179 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-122.A09",
+  "parent_requirement": "MJ-REQ-122",
+  "github_issue": 354,
+  "provider": "bamboohr",
+  "recorded_at_utc": "2026-12-23T23:39:07Z",
+  "acceptance_status": "CANDIDATE_PENDING_INDEPENDENT_REVIEW_AND_HOSTED_CHECKS",
+  "scope": "BambooHR application adapter route-only and fail-closed boundary: exact capability declaration, strict public route normalization, deterministic synthetic static markup fixtures, and human review for all supplied forms including custom prompts under known field names.",
+  "base": {
+    "branch": "MulattoTech/fix-1974",
+    "base_revision": "64aa8f6f30a697969a78efa10113a1502f9c16d5",
+    "tested_source_revision": "1fbf91a5badc0383b81bd11ff5a99e0abe8d84b2",
+    "tested_source_tree": "920e1ba964eb9736007fbc4a6680097b5e44d3c5",
+    "implementation_changed": false,
+    "source_changed": [
+      "tests/unit/test_bamboohr_adapter_354_contract.py",
+      "tests/fixtures/adapter_354/bamboohr/challenge.html",
+      "tests/fixtures/adapter_354/bamboohr/credential.html",
+      "tests/fixtures/adapter_354/bamboohr/custom_prompt_known_field.html",
+      "tests/fixtures/adapter_354/bamboohr/documents.html",
+      "tests/fixtures/adapter_354/bamboohr/expected_reports.json",
+      "tests/fixtures/adapter_354/bamboohr/malformed.html",
+      "tests/fixtures/adapter_354/bamboohr/no_form.html",
+      "tests/fixtures/adapter_354/bamboohr/sensitive_identity.html",
+      "tests/fixtures/adapter_354/bamboohr/standard_contact.html"
+    ]
+  },
+  "capabilities": {
+    "route_normalization": true,
+    "form_metadata_extraction": false,
+    "human_review_for_uncertainty": true,
+    "mock_fixture_upload": false,
+    "document_upload": false,
+    "live_form_interaction": false,
+    "submission": false
+  },
+  "existing_delivery": {
+    "pull_request_931": "Unrelated merged coverage-floor CI change for MJ-REF-030 / #400; it contains no BambooHR adapter code.",
+    "implementation": "https://github.com/M-TechLabs/MJobs/pull/691 (merged 2026-10-16) added services/applications/adapters/bamboohr.py and tests/unit/test_bamboohr_application_adapter.py.",
+    "integration_test": "https://github.com/M-TechLabs/MJobs/pull/1520 (merged 2026-12-14) added tests/integration/test_bamboohr_adapter_354.py.",
+    "detection_acceptance": "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json records BambooHR detection-only PASS with application_supported false."
+  },
+  "implemented": [
+    "The existing BambooHR adapter at services/applications/adapters/bamboohr.py remains unchanged from base 64aa8f6f30a697969a78efa10113a1502f9c16d5 and is registered under provider bamboohr in the shared provider registry.",
+    "Declared capabilities are asserted exactly: route_normalization and human_review_for_uncertainty are true; form_metadata_extraction, mock_fixture_upload, document_upload, live_form_interaction and submission are false. The adapter exposes no fill, set_input_files, click, submit, confirm, confirmation, autofill, upload_mock_fixture_documents, analyze_page or validate_page surface.",
+    "Route normalization accepts only https://<tenant>.bamboohr.com/careers/<numeric-id> shapes, canonicalizes ASCII host case and strips tracking query parameters, accepts matching supplied tenant/requisition metadata, and rejects credentials, ports, fragments, www, lookalike hosts, non-numeric or extra path segments, route-bearing or duplicate query keys, whitespace, control characters, over-length URLs, Unicode identity aliases and metadata conflicts.",
+    "Eight deterministic synthetic HTML fixtures with exact golden reports cover standard contact fields, a custom prompt under known field names email and full_name, credential fields, sensitive identity fields, challenge markup, document file controls, a no-form page and malformed markup. Every supplied form produces REVIEW_REQUIRED / FORM_SEMANTICS_UNSUPPORTED with an empty fields list and no private marker or prompt text echoed.",
+    "Contract tests prove that a custom prompt under known field names stops for human review without network, browser launch, form interaction, upload, submission or confirmation, and that malformed markup, unsupported providers and unsupported routes fail closed with fixed value-free codes.",
+    "Existing tests/unit/test_bamboohr_application_adapter.py, tests/unit/test_fleet_t07_b_identity.py and tests/integration/test_bamboohr_adapter_354.py remain unchanged and passing; shared helpers including services/applications/adapters/lever.py and services/applications/form_review_providers.py are not modified."
+  ],
+  "previous_evidence": [
+    "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json"
+  ],
+  "validation": {
+    "tested_revision": "1fbf91a5badc0383b81bd11ff5a99e0abe8d84b2",
+    "focused_command": "python -m pytest -q tests/unit/test_bamboohr_adapter_354_contract.py tests/unit/test_bamboohr_application_adapter.py tests/integration/test_bamboohr_adapter_354.py tests/unit/test_fleet_t07_b_identity.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_form_review_providers.py tests/integration/test_fleet_t05_provider_dispatch.py tests/integration/test_fleet_t08_provider_identity.py",
+    "focused_result": {
+      "status": "PASS",
+      "tests": 203,
+      "subtests": 117,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "junit_sha256": "086E868FA8173AFEC3AB1E58AEF1FB33ADBD621E9932F4C7A30047B5FC7592EC"
+    },
+    "new_contract_file_command": "python -m pytest -q tests/unit/test_bamboohr_adapter_354_contract.py",
+    "new_contract_file_result": {
+      "status": "PASS",
+      "tests": 5,
+      "subtests": 43,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "junit_sha256": "544E700C1BBC5AAABEF894253028D3ABBE300BA3DDBBB7A079BAC20EBA118D57"
+    },
+    "repository_checks": {
+      "python -m tools.verification.catalogue": "PASS",
+      "python -m tools.verification.progress validate": "PASS",
+      "python -m tools.verification.progress_dashboard --check": "CURRENT",
+      "git diff --check": "PASS",
+      "python -m tools.verification.commit_provenance --commit HEAD": "PASS (source commit 1fbf91a5b; evidence-only commit follows)"
+    },
+    "source_sha256": {
+      "tests/unit/test_bamboohr_adapter_354_contract.py": "4e17661d8f0cadea04eaf89758c2355aaf82c1e32dd09aa3e6bb2b1c572e3c9a",
+      "tests/fixtures/adapter_354/bamboohr/expected_reports.json": "134aaf0179283405d9a122ccb9287cad490781f94c9ced35692c8720865abd17",
+      "services/applications/adapters/bamboohr.py": "5108f4fe01f9e82c041649e8ee518df188212636f8b2359241bfca62c479d90f",
+      "services/applications/form_review_providers.py": "1681bc1e045d8c24770346d627a97a2e7af0a4137f89c9eef63231215ac02928",
+      "services/applications/provider_registry.py": "5ad16fb3a3cdf6385f0fbbe594944fc7fb89f5811f871e441d83e2fabd184f14"
+    },
+    "fixture_sha256": [
+      {
+        "path": "tests/fixtures/adapter_354/bamboohr/challenge.html",
+        "sha256": "c52ea6f06e5ec9e3a8417768d1985c5dd4382a58dcf4c25f529cd5230855f656"
+      },
+      {
+        "path": "tests/fixtures/adapter_354/bamboohr/credential.html",
+        "sha256": "3d7e8aace0867ff40cac56922a5cc8c6f17fe1f34f2237d3140b8a418ddb999a"
+      },
+      {
+        "path": "tests/fixtures/adapter_354/bamboohr/custom_prompt_known_field.html",
+        "sha256": "658ec6961ada9c5ec24bf1bb3b809ffe96b3e9e82ca5b7d6d671468bd5978488"
+      },
+      {
+        "path": "tests/fixtures/adapter_354/bamboohr/documents.html",
+        "sha256": "884868d261cd949cbf2a1d0d52538a7ce8924aff026f51739088dc4ce7879e38"
+      },
+      {
+        "path": "tests/fixtures/adapter_354/bamboohr/malformed.html",
+        "sha256": "6f6aeb3488e1fdf6ad38cb510b8e05af061d4ac6697aa93c2341c79961e25aaa"
+      },
+      {
+        "path": "tests/fixtures/adapter_354/bamboohr/no_form.html",
+        "sha256": "85e76a8dc3dc6e1d97550d27476dcedc241797b809abb60981dd355c60e58386"
+      },
+      {
+        "path": "tests/fixtures/adapter_354/bamboohr/sensitive_identity.html",
+        "sha256": "a5a5a773df95308cd8e4cb46d3481f663ba1c55d73952cfece7b4adbe43e60d0"
+      },
+      {
+        "path": "tests/fixtures/adapter_354/bamboohr/standard_contact.html",
+        "sha256": "8a2d6af8d35dcb6c5a3491940be70471f544bd47ea4271d5daafd94cdf688153"
+      }
+    ]
+  },
+  "bounded_live_read_only_validation": {
+    "policy": {
+      "method": "GET",
+      "requests_per_url": 1,
+      "timeout_seconds": 8,
+      "maximum_response_bytes": 16384,
+      "redirects_followed": 0,
+      "credentials_used": false,
+      "accounts_used": false,
+      "raw_data_retained": false,
+      "form_interaction": false,
+      "user_agent": "MJobs-BambooHR-Adapter-Validation/1.0 (+https://github.com/M-TechLabs/MJobs)"
+    },
+    "observations": [
+      {
+        "requested_url": "https://www.bamboohr.com/careers/",
+        "http_status": 308,
+        "content_type": "text/plain; charset=utf-8",
+        "response_bytes_read": 8,
+        "response_sha256": "013cc6e0ad656a195ca8ded4141427fbd17180e0e2b1e3ff0e36e93de93b9e33",
+        "redirects_followed": 0,
+        "normalized_route": null,
+        "detector_status": "MATCH",
+        "detector_provider": "bamboohr",
+        "detector_evidence": [
+          "HOSTNAME"
+        ],
+        "application_supported": false,
+        "raw_values_retained": false
+      }
+    ],
+    "interpretation": "One bounded unauthenticated read-only GET was made to the public BambooHR careers URL. The server returned HTTP 308 and no redirect was followed. The URL host is detected as BambooHR with application_supported false, while the strict route normalizer rejects the www host as designed. No credentials, accounts, form interaction, anti-bot bypass or raw response retention occurred."
+  },
+  "limitations": [
+    "The BambooHR adapter is route-only and unchanged from base 64aa8f6f30a697969a78efa10113a1502f9c16d5; form metadata extraction, document upload, mock fixture upload, live form interaction and submission remain unsupported and declared false.",
+    "Every supplied form, including a custom prompt under known field names email and full_name, stops at REVIEW_REQUIRED / FORM_SEMANTICS_UNSUPPORTED; no automatic field mapping, validation bypass, fill or submission path is established.",
+    "The bounded live read-only validation observed HTTP 308 without following redirects; no live tenant job form semantics were observed, so live evidence proves only public URL reachability boundary, detection separation and fail-closed route rejection.",
+    "Draft PR #1838 (MJ-REQ-224) is open on its own branch and changes shared adapter contract-matrix expectations; this slice does not touch those files or PR #1838 and does not modify shared helpers such as services/applications/adapters/lever.py.",
+    "Issue #354 and parent #123 remain OPEN/PARTIAL; this evidence does not claim full application support, integration, acceptance or release readiness.",
+    "Independent non-author review and hosted CI checks have not been run on this local candidate commit."
+  ],
+  "not_run": [
+    "Full tests/unit suite",
+    "PostgreSQL/Redis integration, Compose fixtures and browser journeys",
+    "Hosted GitHub Actions checks and independent review",
+    "Public ATS form filling, upload, confirmation or external submission (OFF)"
+  ],
+  "safety": {
+    "external_submission": "OFF",
+    "anti_bot_or_access_control_circumvention": "NONE",
+    "secrets_or_settings_changes": "NONE",
+    "push_or_pr": "NONE"
+  }
+}

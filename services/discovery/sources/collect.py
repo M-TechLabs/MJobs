@@ -26,9 +26,11 @@ from services.company_discovery.quality import posting_metrics, record_observati
 from services.company_discovery.requests import record_discovery_requests
 from services.dedupe.source_values import lock_candidate_job, record_candidate, resolve_job_values
 from services.dedupe.ingestion_identity import canonical_ingestion_job, lock_company_ingestion
+from services.discovery.pause import DiscoveryPaused
 from services.discovery.source_timing import monotonic_elapsed_ms as _monotonic_elapsed_ms
 from services.discovery.sources.contract import (
-    CollectionStrategy, QuarantinedSearchBatch, SourceCapabilities, SourceCapability,
+    CollectionStrategy, LocaleCapabilityState, QuarantinedSearchBatch,
+    SourceCapabilities, SourceCapability, SourceLocaleCapabilities,
     SourceItem,
 )
 from services.discovery.sources.greenhouse import Greenhouse, SourceError, tenant_identifier
@@ -374,6 +376,38 @@ def _public_collection_failure(failure):
 
 _USE_PROVIDER_DEFAULT_RATE = object()
 
+_UNSUPPORTED_SOURCE_FEATURES = frozenset({
+    SourceCapability.DIRECT_APPLICATION,
+    SourceCapability.APPLICATION_STATUS,
+})
+
+
+def _declared_capabilities(adapter):
+    """Validate an extension or built-in declaration before it is persisted."""
+    try:
+        capabilities = adapter.capabilities()
+    except Exception:
+        raise ValueError("SOURCE_CAPABILITIES_INVALID") from None
+    if (not isinstance(capabilities, SourceCapabilities)
+            or not isinstance(capabilities.strategy, CollectionStrategy)
+            or capabilities.strategy is CollectionStrategy.DISABLED
+            or not isinstance(capabilities.features, frozenset)
+            or not all(isinstance(feature, SourceCapability)
+                       for feature in capabilities.features)
+            or capabilities.features & _UNSUPPORTED_SOURCE_FEATURES):
+        raise ValueError("SOURCE_CAPABILITIES_INVALID")
+    locale = capabilities.locale_metadata
+    if locale is not None and (
+            not isinstance(locale, SourceLocaleCapabilities)
+            or any(not isinstance(state, LocaleCapabilityState)
+                   for state in (locale.country, locale.currency, locale.remote))):
+        raise ValueError("SOURCE_CAPABILITIES_INVALID")
+    try:
+        capabilities.as_dict()
+    except Exception:
+        raise ValueError("SOURCE_CAPABILITIES_INVALID") from None
+    return capabilities
+
 
 def configure_source(store, tenant, provider="greenhouse", enabled=True, poll_interval=300, concurrency=1,
                      request_timeout=10, rate_limit=_USE_PROVIDER_DEFAULT_RATE, jitter_seconds=30, *, connection=None,
@@ -399,24 +433,25 @@ def configure_source(store, tenant, provider="greenhouse", enabled=True, poll_in
     source_id = identity(provider, tenant)
     policy = {"provider": provider, "tenant": tenant, "request_timeout": request_timeout,
               "rate_limit": rate_limit, "concurrency": concurrency}
-    capabilities = source_adapter(policy, registry=registry).capabilities()
+    capabilities = _declared_capabilities(source_adapter(policy, registry=registry))
+    declared = capabilities.as_dict()
     with (nullcontext(connection) if connection is not None else store.engine.begin()) as connection:
         if preserve_existing:
             insert = {'postgresql': postgres_insert, 'sqlite': sqlite_insert}[connection.dialect.name]
             connection.execute(insert(m.job_sources).values(
                 id=source_id, provider=provider, tenant=tenant, name=tenant, enabled=enabled,
-                strategy=capabilities.strategy.value, capabilities=capabilities.as_dict(),
+                strategy=capabilities.strategy.value, capabilities=declared,
                 poll_interval=poll_interval, concurrency=concurrency, request_timeout=request_timeout,
                 rate_limit=rate_limit, jitter_seconds=jitter_seconds, health_status='NOT_CHECKED'
             ).on_conflict_do_nothing())
             return source_id
         upsert(connection, m.job_sources, {"id": source_id, "provider": provider, "tenant": tenant,
             "name": tenant, "enabled": enabled, "strategy": capabilities.strategy.value,
-            "capabilities": capabilities.as_dict(), "poll_interval": poll_interval, "concurrency": concurrency,
+            "capabilities": declared, "poll_interval": poll_interval, "concurrency": concurrency,
             "request_timeout": request_timeout, "rate_limit": rate_limit, "jitter_seconds": jitter_seconds,
             "health_status": "NOT_CHECKED"})
         connection.execute(update(m.job_sources).where(m.job_sources.c.id == source_id).values(
-            enabled=enabled, strategy=capabilities.strategy.value, capabilities=capabilities.as_dict(),
+            enabled=enabled, strategy=capabilities.strategy.value, capabilities=declared,
             poll_interval=poll_interval, concurrency=concurrency, request_timeout=request_timeout,
             rate_limit=rate_limit, jitter_seconds=jitter_seconds))
         store._audit(connection, source_id, "SOURCE_CONFIGURED", {
@@ -525,11 +560,13 @@ def _approved_source_capabilities(source, adapter):
         declaration_matches = _same_json_values(stored, declared)
         approved = (isinstance(capabilities, SourceCapabilities)
             and isinstance(capabilities.strategy, CollectionStrategy)
+            and capabilities.strategy is not CollectionStrategy.DISABLED
             and isinstance(capabilities.features, frozenset)
             and all(isinstance(value, SourceCapability) for value in capabilities.features)
+            and not (capabilities.features & _UNSUPPORTED_SOURCE_FEATURES)
             and source['strategy'] == capabilities.strategy.value
             and (declaration_matches or legacy_locale_only))
-    except (OperationCancelled, OperationControlUnavailable, OperationTimedOut):
+    except (DiscoveryPaused, OperationCancelled, OperationControlUnavailable, OperationTimedOut):
         raise
     except Exception:
         # Declaration callbacks are not a trusted public diagnostic boundary.
@@ -572,7 +609,8 @@ def _prepare_aggregator_bootstrap_hints(store, source, profile, normalized, chec
     )
     from services.company_discovery.requests import _authorize_discovery_request
     from services.company_discovery.public_client import PublicFetchError
-    from services.discovery.matching import build_explanation
+    from services.discovery.matching import score_ordinary_match
+    from services.matching.user_match_feedback import list_feedback_preferences_on
 
     # YubHub supplies the exact outbound link in its bounded response.
     # Skip unsupported ATS links before allocating the same two child slots.
@@ -591,6 +629,9 @@ def _prepare_aggregator_bootstrap_hints(store, source, profile, normalized, chec
         if connection.execute(select(m.profiles.c.version).where(
                 m.profiles.c.id == profile['id'])).scalar_one_or_none() != profile['version']:
             return {}
+        feedback_preferences = list_feedback_preferences_on(
+            connection, profile['id'],
+        )["items"]
         existing = set(connection.execute(select(m.companies.c.id).where(
             m.companies.c.id.in_(sorted(company_ids)))).scalars())
         terminal = _terminal_bootstrap_heads(connection, source, profile, company_ids)
@@ -603,7 +644,9 @@ def _prepare_aggregator_bootstrap_hints(store, source, profile, normalized, chec
             if company_id in attempted_companies or job['attributes'].get('fictional'):
                 continue
             if company_id in existing:
-                score = build_explanation(job, profile)['score']
+                score = score_ordinary_match(
+                    job, profile, feedback_preferences=feedback_preferences,
+                )['score']
                 minimum = policy.get('minimum_match_for_discovery', 60)
                 # An unavailable score cannot satisfy an admission threshold.
                 # Preserve a measured zero when a caller explicitly sets zero.
@@ -733,7 +776,9 @@ def _global_source_snapshot_eligible(
         strategy, collection_contract, native_posting_id, bound, collection_operation):
     """Only expose counts from ordinary source-wide searches to /sources."""
     return (native_posting_id is None and collection_contract is None
-            and strategy != CollectionStrategy.BROWSER and bound is None
+            and strategy not in {CollectionStrategy.BROWSER,
+                                 CollectionStrategy.ACCESSIBILITY}
+            and bound is None
             and collection_operation is None)
 
 
@@ -798,7 +843,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
     authority_rejected = False
     deferred_public_failure = None
     try:
-        if capabilities.strategy == CollectionStrategy.BROWSER:
+        if capabilities.strategy in {CollectionStrategy.BROWSER,
+                                    CollectionStrategy.ACCESSIBILITY}:
             if not callable(getattr(check, "consume_page", None)):
                 raise SourceCollectionContractError("PAGE_BUDGET_REQUIRED")
             if not isinstance(collection_contract, CollectionContract):
@@ -1016,7 +1062,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     connection, company_id=company_id, provider=source["provider"], tenant_identifier=source["tenant"],
                     public_api_url=batch.endpoint if strategy in {"API", "PUBLIC_JSON"} else None,
                     feed_url=batch.endpoint if strategy == "FEED" else None,
-                    search_url=batch.endpoint if strategy in {"PUBLIC_HTML", "BROWSER"} else None,
+                    search_url=batch.endpoint if strategy in {"PUBLIC_HTML", "BROWSER", "ACCESSIBILITY"} else None,
                     collection_strategy=strategy, confidence=0.9 if tenant_record else 0.45, enabled=True,
                     priority="NORMAL", discovered_automatically=False, preserve_controls=True,
                     ats_tenant_id=tenant_record["id"] if tenant_record else None,
@@ -1204,8 +1250,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
         if isinstance(failure, AgentToolError) and failure.code == "PAGE_BUDGET_EXHAUSTED":
             failure = SourceCollectionContractError(failure.code)
         if authority_rejected or isinstance(
-                failure, (OperationCancelled, OperationControlUnavailable, OperationTimedOut,
-                          SourceCollectionContractError)):
+                failure, (DiscoveryPaused, OperationCancelled, OperationControlUnavailable,
+                          OperationTimedOut, SourceCollectionContractError)):
             # A local authority revocation or budget stop is not a provider failure.
             # Restore the last observed health and failure metadata instead of
             # poisoning source availability or imposing provider backoff.
@@ -1219,6 +1265,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     consecutive_failures=source["consecutive_failures"],
                     last_error=source["last_error"],
                     backoff_until=source["backoff_until"],
+                    last_attempt=source["last_attempt"],
                 ))
             if authority_rejected and isinstance(failure, SourceError):
                 category = source_collection_error_category(failure.code)

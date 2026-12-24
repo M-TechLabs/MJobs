@@ -20,7 +20,8 @@ and advisory disclosures.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from math import isfinite
+from decimal import ROUND_HALF_UP, Decimal
+from math import floor, isfinite
 from typing import Any, Literal, TypedDict
 
 from services.matching.components import (
@@ -72,7 +73,12 @@ def format_match_score(score: float | None) -> str:
     clamped = max(0.0, min(100.0, float(score)))
     _, label = classify_match_category(clamped)
     # If integer, format without decimals, else with 1 decimal place
-    score_str = f"{int(round(clamped))}" if abs(clamped - round(clamped)) < 0.05 else f"{clamped:.1f}"
+    score_str = f"{int(round(clamped))}" if abs(clamped - round(clamped)) < 0.05 else str(
+        # Ties round up, as the web client's toFixed(1) does.
+        Decimal(clamped).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+    # Rounding must not print a number that belongs to a higher band than the label.
+    if classify_match_category(float(score_str))[1] != label:
+        score_str = f"{floor(clamped * 10) / 10:.1f}"
     return f"{score_str}/100 — {label}"
 
 
@@ -123,8 +129,13 @@ def score_job_match(
     *,
     weights: Mapping[DimensionName, float] | None = None,
     company_preferences: Mapping[str, str] | None = None,
+    feedback_preferences: Sequence[Mapping[str, Any]] | None = None,
 ) -> JobMatchResult:
-    """Compute transparent match score and categorization for a job and profile."""
+    """Compute transparent match score and categorization for a job and profile.
+
+    Reviewed feedback preferences add deterministic explicit scoring factors;
+    omitted/empty preferences preserve the existing result exactly.
+    """
     if not isinstance(job, Mapping):
         raise ValueError("Job must be a mapping")
     if not isinstance(profile, Mapping):
@@ -135,6 +146,7 @@ def score_job_match(
         profile,
         weights=weights,
         company_preferences=company_preferences,
+        feedback_preferences=feedback_preferences,
     )
 
     score = components_result["score"]
@@ -174,11 +186,15 @@ def batch_score_job_matches(
     *,
     weights: Mapping[DimensionName, float] | None = None,
     company_preferences: Mapping[str, str] | None = None,
+    feedback_preferences: Sequence[Mapping[str, Any]] | None = None,
     sort_descending: bool = True,
 ) -> list[JobMatchResult]:
     """Score a batch of jobs with deterministic, jitter-free sorting."""
     scored: list[JobMatchResult] = [
-        score_job_match(job, profile, weights=weights, company_preferences=company_preferences)
+        score_job_match(
+            job, profile, weights=weights, company_preferences=company_preferences,
+            feedback_preferences=feedback_preferences,
+        )
         for job in jobs
     ]
 

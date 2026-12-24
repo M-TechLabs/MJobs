@@ -8,15 +8,25 @@ import re
 import stat
 import tempfile
 from typing import Any
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, text
 
-from packages.domain.profile import ContactDetails, JobPreferences
+from packages.domain.profile import (
+    AutomationGlobalSwitches,
+    ContactDetails,
+    JobPreferences,
+)
 from packages.domain.employer_verification import disabled_preference
 from packages.domain.safety import Fact
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
 from packages.persistence import resume_workspace as workspace
+from packages.persistence.resume_outcomes import (
+    bindings as outcome_binding_rows,
+    events as outcome_event_rows,
+    resume_variant_id,
+)
 from packages.persistence.recovery_history import (
     MAX_HISTORY_ROWS, insert_recovery_history, _safe_payload as _safe_recovery_payload,
 )
@@ -25,9 +35,26 @@ from services.documents.private_storage import (
     require_private_file_descriptor, require_private_file_path,
 )
 from services.documents.uploads import validate_resume
+from services.tracking.applications import (
+    EXTERNAL_REPORT_SOURCES,
+    PIPELINE_STATUSES,
+    TRACKING_ATTRIBUTIONS,
+)
 
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+_RESTORABLE_APPLICATION_STATES = frozenset((
+    *m.APPLICATION_STATES, "SUBMISSION_CONFIRMED", "APPLICATION_SUBMITTED",
+))
+_APPLICATION_TARGETS = frozenset({"MOCK", "REAL", "EXTERNAL_REPORTED"})
+_TRACKING_COMMON_FIELDS = frozenset({
+    "id", "application_id", "action", "sequence", "timestamp",
+})
+_TRACKING_STATUS_FIELDS = _TRACKING_COMMON_FIELDS | {"status", "attribution"}
+_TRACKING_EXTERNAL_FIELDS = _TRACKING_COMMON_FIELDS | {
+    "source", "applied_at", "application_url",
+}
 
 
 class ProfileRestoreError(ValueError):
@@ -56,6 +83,10 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
         raise ProfileRestoreInvalidPlan("Restore plan is invalid")
     if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
         raise ProfileRestoreInvalidPlan("Restore request is invalid")
+    source_schema_version = plan.get("source_schema_version")
+    if (type(source_schema_version) is not int
+            or source_schema_version not in (1, 2)):
+        raise ProfileRestoreInvalidPlan("Restore schema version is invalid")
 
     source = plan["profile"]
     profile_id = source.get("id")
@@ -75,6 +106,7 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
     preferences["company_discovery"]["company_search_approval"] = None
     preferences["company_discovery"]["employer_verification"] = disabled_preference()
     preferences["application_route_preference"] = "USER_CHOICE"
+    preferences["automation_switches"]["auto_submit_enabled"] = False
     sensitive_categories = (
         "RACE_ETHNICITY", "RELIGION", "SEX_GENDER", "DISABILITY",
         "VETERAN_STATUS", "OTHER_VOLUNTARY_DEMOGRAPHIC",
@@ -203,8 +235,10 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
     history_limits = {
         "companies": 10_000, "jobs": 10_000, "application_routes": 10_000,
         "job_matches": 10_000, "applications": 10_000,
+        "application_tracking": 10_000,
         "application_route_choices": 10_000, "documents": 10_000, "attempts": 10_000,
         "career_stories": 10_000, "resume_workspace_revisions": 10_000,
+        "resume_outcome_bindings": 10_000, "resume_outcome_events": 10_000,
         "interview_prep_packs": 10_000,
         "ai_evaluation_runs": 10_000, "ai_job_evaluations": 10_000,
         "ai_document_reviews": 10_000,
@@ -219,6 +253,12 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
         if not isinstance(rows, list) or len(rows) > maximum or any(not isinstance(row, dict) for row in rows):
             raise ProfileRestoreInvalidPlan("Restore history is invalid")
         normalized_history[name] = rows
+    if source_schema_version == 2 and "application_tracking" not in history:
+        raise ProfileRestoreInvalidPlan("Restore tracking evidence is required")
+    if (source_schema_version == 1
+            and normalized_history["application_tracking"]):
+        raise ProfileRestoreInvalidPlan("Legacy restore tracking evidence is invalid")
+    normalized_history["legacy_tracking_unavailable"] = source_schema_version == 1
     job_ids = {row.get("id") for row in normalized_history["jobs"]}
     company_ids = {row.get("id") for row in normalized_history["companies"]}
     route_ids = {row.get("id") for row in normalized_history["application_routes"]}
@@ -244,8 +284,81 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
             raise ProfileRestoreInvalidPlan("Restore route is invalid")
     for row in normalized_history["applications"]:
         if (row.get("job_id") not in job_ids or row.get("route_id") not in route_ids
-                or not isinstance(row.get("state"), str) or not isinstance(row.get("target"), str)):
+                or not isinstance(row.get("state"), str) or not isinstance(row.get("target"), str)
+                or row.get("state") not in _RESTORABLE_APPLICATION_STATES
+                or row.get("target") not in _APPLICATION_TARGETS):
             raise ProfileRestoreInvalidPlan("Restore application linkage is invalid")
+    seen_tracking_ids = set()
+    seen_tracking_sequences = set()
+    from services.data_export import _safe_url
+    for row in normalized_history["application_tracking"]:
+        action = row.get("action")
+        if action == "APPLICATION_PIPELINE_STATUS":
+            expected = _TRACKING_STATUS_FIELDS
+        elif action == "EXTERNAL_APPLICATION_REPORTED":
+            expected = _TRACKING_EXTERNAL_FIELDS
+        else:
+            raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
+        if set(row) != expected:
+            raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
+        event_id = row.get("id")
+        if (not isinstance(event_id, str) or not _IDENTIFIER.fullmatch(event_id)
+                or event_id in seen_tracking_ids):
+            raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
+        seen_tracking_ids.add(event_id)
+        application_id = row.get("application_id")
+        if (not isinstance(application_id, str)
+                or not _IDENTIFIER.fullmatch(application_id)
+                or application_id not in application_ids):
+            raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
+        sequence = row.get("sequence")
+        if (type(sequence) is not int or not 0 <= sequence <= 1_000_000
+                or (application_id, sequence) in seen_tracking_sequences):
+            raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
+        seen_tracking_sequences.add((application_id, sequence))
+        timestamp = row.get("timestamp")
+        if not isinstance(timestamp, str) or not timestamp or len(timestamp) > 64:
+            raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
+        try:
+            parsed_timestamp = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        except ValueError:
+            raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid") from None
+        if (parsed_timestamp.tzinfo is None
+                or parsed_timestamp.utcoffset() != timedelta(0)
+                or parsed_timestamp > datetime.now(timezone.utc) + timedelta(minutes=5)):
+            raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
+        if action == "APPLICATION_PIPELINE_STATUS":
+            status = row.get("status")
+            attribution = row.get("attribution")
+            if ((status is not None
+                 and (not isinstance(status, str) or status not in PIPELINE_STATUSES))
+                    or (attribution is not None
+                        and (not isinstance(attribution, str)
+                             or attribution not in TRACKING_ATTRIBUTIONS))):
+                raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
+        else:
+            source = row.get("source")
+            applied_at = row.get("applied_at")
+            if (not isinstance(source, str)
+                    or source not in EXTERNAL_REPORT_SOURCES
+                    or not isinstance(applied_at, str) or not applied_at
+                    or len(applied_at) > 64):
+                raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
+            try:
+                parsed_applied = datetime.fromisoformat(applied_at.replace("Z", "+00:00"))
+            except ValueError:
+                raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid") from None
+            if (parsed_applied.tzinfo is None
+                    or parsed_applied.utcoffset() != timedelta(0)
+                    or parsed_applied > datetime.now(timezone.utc) + timedelta(minutes=5)):
+                raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
+            url = row.get("application_url")
+            if url is not None:
+                if not isinstance(url, str) or len(url) > 2000:
+                    raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
+                safe_url = _safe_url(url)
+                if safe_url is None or safe_url != url:
+                    raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
     for row in normalized_history["job_matches"]:
         if row.get("job_id") not in job_ids:
             raise ProfileRestoreInvalidPlan("Restore match linkage is invalid")
@@ -260,6 +373,47 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
     for row in normalized_history["attempts"]:
         if row.get("application_id") not in application_ids:
             raise ProfileRestoreInvalidPlan("Restore attempt linkage is invalid")
+    binding_ids = {row.get("id") for row in normalized_history["resume_outcome_bindings"]}
+    if (None in binding_ids
+            or len(binding_ids) != len(normalized_history["resume_outcome_bindings"])):
+        raise ProfileRestoreInvalidPlan("Restore outcome history identity is invalid")
+    binding_fields = {"id", "application_id", "document_id", "document_version",
+                      "document_sha256", "variant_id", "reported_at", "created_at"}
+    documents_by_id = {row.get("id"): row for row in normalized_history["documents"]}
+    seen_binding_applications = set()
+    for row in normalized_history["resume_outcome_bindings"]:
+        if (set(row) - binding_fields
+                or row.get("application_id") not in application_ids
+                or not isinstance(row.get("document_id"), str)
+                or not row["document_id"] or len(row["document_id"]) > 128
+                or type(row.get("document_version")) is not int
+                or row["document_version"] < 1
+                or not isinstance(row.get("document_sha256"), dict)
+                or not row["document_sha256"]
+                or not isinstance(row.get("variant_id"), str)
+                or not row["variant_id"] or len(row["variant_id"]) > 128
+                or not isinstance(row.get("reported_at"), str)
+                or not isinstance(row.get("created_at"), str)):
+            raise ProfileRestoreInvalidPlan("Restore outcome binding is invalid")
+        source_document = documents_by_id.get(row["document_id"])
+        if (source_document is not None
+                and (source_document.get("application_id") != row["application_id"]
+                     or source_document.get("kind") != "resume"
+                     or source_document.get("version") != row["document_version"]
+                     or source_document.get("sha256") != row["document_sha256"])):
+            raise ProfileRestoreInvalidPlan("Restore outcome binding is invalid")
+        if row["application_id"] in seen_binding_applications:
+            raise ProfileRestoreInvalidPlan("Restore outcome binding is duplicated")
+        seen_binding_applications.add(row["application_id"])
+    event_fields = {"id", "binding_id", "kind", "observed_at", "created_at"}
+    for row in normalized_history["resume_outcome_events"]:
+        if (set(row) - event_fields
+                or row.get("binding_id") not in binding_ids
+                or row.get("kind") not in {
+                    "RESPONSE", "SCREEN", "INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN"}
+                or not isinstance(row.get("observed_at"), str)
+                or not isinstance(row.get("created_at"), str)):
+            raise ProfileRestoreInvalidPlan("Restore outcome event is invalid")
     upload_source_ids = {row["source_id"] for row in normalized_uploads}
     revision_ids = {row.get("id") for row in normalized_history["resume_revisions"]}
     if (None in revision_ids or len(revision_ids) != len(normalized_history["resume_revisions"])
@@ -284,8 +438,26 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
         restored_discovery = {**discovery, "company_discovery_enabled": False,
                               "company_search_approval": None,
                               "employer_verification": disabled_preference()}
-        restored_contact = {**contact, "preferences": {**preferences,
-                            "company_discovery": restored_discovery}}
+        restored_preferences = {**preferences, "company_discovery": restored_discovery}
+        if "automation_switches" in preferences:
+            configured_switches = preferences["automation_switches"]
+            if not isinstance(configured_switches, dict):
+                raise ProfileRestoreInvalidPlan(
+                    "Restore profile version automation switches are invalid",
+                )
+            try:
+                validated_switches = AutomationGlobalSwitches.model_validate(
+                    configured_switches,
+                ).model_dump()
+            except Exception:
+                raise ProfileRestoreInvalidPlan(
+                    "Restore profile version automation switches are invalid",
+                ) from None
+            restored_preferences["automation_switches"] = {
+                **validated_switches,
+                "auto_submit_enabled": False,
+            }
+        restored_contact = {**contact, "preferences": restored_preferences}
         restored_versions.append({**row, "contact": restored_contact})
     normalized_history["profile_versions"] = restored_versions
     source_versions = {row.get("source_version") for row in normalized_history["profile_versions"]}
@@ -494,6 +666,11 @@ def _stage_files(uploads: list[dict], documents: list[dict], output_dir: str | P
 
 def _profile_rows(profile: dict, fingerprint: str):
     preferences = {**profile["preferences"]}
+    automation = preferences.get("automation_switches")
+    if isinstance(automation, dict):
+        preferences["automation_switches"] = {
+            **automation, "auto_submit_enabled": False,
+        }
     discovery = {**preferences["company_discovery"], "company_search_approval": None}
     preferences["company_discovery"] = discovery
     safe_profile = {**profile, "preferences": preferences}
@@ -650,10 +827,14 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                                 "SUBMISSION_UNCONFIRMED", "APPLICATION_SUBMITTED"}
             terminal_states = {"FAILED", "CANCELLED", "REJECTED", "BLOCKED",
                                "DEAD_LETTERED", "DISCARDED", "UNKNOWN"}
+            legacy_tracking_unavailable = (
+                history.get("legacy_tracking_unavailable") is True)
             for row in history["applications"]:
                 state = row["state"]
                 submitted_at = row.get("submitted_at")
-                if state in ambiguous_states:
+                if legacy_tracking_unavailable:
+                    state, submitted_at = "SUBMISSION_UNCONFIRMED", None
+                elif state in ambiguous_states:
                     state, submitted_at = "SUBMISSION_UNCONFIRMED", None
                 elif state not in terminal_states and state != "REVIEW_REQUIRED":
                     state, submitted_at = "REVIEW_REQUIRED", None
@@ -666,6 +847,39 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                          if doc["application_id"] == row["id"]), default=1,
                     ), confirmation=None,
                     created_at=row["created_at"], submitted_at=submitted_at,
+                ))
+            for row in history["application_tracking"]:
+                restored_application_id = app_ids[row["application_id"]]
+                event_id = identity(
+                    "restored-application-tracking-event",
+                    profile["id"], fingerprint, row["id"],
+                )
+                payload = {"sequence": row["sequence"]}
+                if row["action"] == "APPLICATION_PIPELINE_STATUS":
+                    payload["status"] = row["status"]
+                    payload["attribution"] = (
+                        row.get("attribution") or "USER_REPORTED"
+                    )
+                else:
+                    payload.update({
+                        "source": row["source"],
+                        "applied_at": row["applied_at"],
+                        "request_id": identity(
+                            "restored-application-report",
+                            profile["id"], fingerprint, row["id"],
+                        ),
+                    })
+                    if row.get("application_url") is not None:
+                        payload["application_url"] = row["application_url"]
+                connection.execute(m.audit.insert().values(
+                    id=event_id,
+                    entity_id=identity(
+                        "application-tracking", profile["id"],
+                        restored_application_id,
+                    ),
+                    action=row["action"],
+                    payload=payload,
+                    timestamp=row["timestamp"],
                 ))
             for row in history["application_route_choices"]:
                 route = next(item for item in history["application_routes"] if item["id"] == row["route_id"])
@@ -716,6 +930,37 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                     id=identity("restored-attempt", profile["id"], fingerprint, row["id"]),
                     application_id=app_ids[row["application_id"]], state=state,
                     steps=[], started_at=row["started_at"],
+                ))
+            restored_binding_ids = {}
+            for row in history["resume_outcome_bindings"]:
+                target_application_id = app_ids[row["application_id"]]
+                target_binding_id = identity(
+                    "resume-outcome-binding", profile["id"], target_application_id)
+                restored_binding_ids[row["id"]] = target_binding_id
+                target_document_id = doc_ids.get(row["document_id"]) or identity(
+                    "restored-document-reference", profile["id"], fingerprint,
+                    row["document_id"],
+                )
+                connection.execute(outcome_binding_rows.insert().values(
+                    id=target_binding_id, profile_id=profile["id"],
+                    application_id=target_application_id,
+                    document_id=target_document_id,
+                    document_version=row["document_version"],
+                    document_sha256=row["document_sha256"],
+                    variant_id=resume_variant_id(
+                        profile["id"], target_binding_id, row["document_sha256"]),
+                    reported_at=row["reported_at"], request_id=target_binding_id,
+                    created_at=row["created_at"],
+                ))
+            for row in history["resume_outcome_events"]:
+                target_binding_id = restored_binding_ids[row["binding_id"]]
+                target_event_id = identity(
+                    "resume-outcome-event", target_binding_id, row["id"])
+                connection.execute(outcome_event_rows.insert().values(
+                    id=target_event_id,
+                    binding_id=target_binding_id, kind=row["kind"],
+                    observed_at=row["observed_at"], request_id=target_event_id,
+                    created_at=row["created_at"],
                 ))
             evaluation_run_ids = {
                 row["id"]: identity("restored-ai-evaluation-run", profile["id"], fingerprint, row["id"])
