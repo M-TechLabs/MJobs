@@ -34,17 +34,51 @@ update the pins in `Dockerfile` and `requirements-playwright.txt` and rebuild bo
 before the pools run it. `~/.cache/ms-playwright` links to the baked browsers, because test workers
 do not inherit `PLAYWRIGHT_BROWSERS_PATH`.
 
-## Download caches
+## Preinstalled packages and download caches
 
-`Dockerfile.cache` adds a layer with the pip, npm and pinned GitHub action downloads, so local jobs
-do not fetch them on every run. Build it from the repository root; inputs come from `origin/main`:
+`Dockerfile.cache` adds a layer that preinstalls the locked Python packages into the toolcache
+interpreter and the locked npm packages into `/opt/mjobs-preinstalled/web/node_modules`. It also
+keeps the pip, npm and pinned GitHub action download caches, so a pull request with different
+lock files can still install its own set from cache. Every dependency input is read from
+`origin/main` at build time (and, unless `-Dockerfile` is passed for a pre-merge recipe test, so is
+the recipe):
 
 ```sh
-pwsh -File ops/local-runners/build-cache-image.ps1 -Base mtl-local-runner:ubuntu-2404-6 -Tag mtl-local-runner:ubuntu-2404-7
+pwsh -File ops/local-runners/build-cache-image.ps1 -Base mtl-local-runner:ubuntu-2404-8 -Tag mtl-local-runner:ubuntu-2404-9
 ```
 
-Rebuild after lock files or action pins change. A stale cache only means that file is downloaded.
-Each runner is thrown away after one job, so a job cannot change what the next one reads.
+The build writes `/opt/mjobs-preinstalled/manifest.json` with the SHA256 of each origin/main
+dependency file and the sorted action pins. `tools.ci.preinstalled` wraps the install steps in the
+routed jobs (`ci.yml` Python, web and repository jobs; `integration.yml` shards): when the job's
+checkout hashes match the manifest and the baked environment markers exist, Python skips
+`pip install` and npm links the baked `node_modules` instead of running `npm ci`. A changed lock
+file, missing manifest or GitHub-hosted runner runs the original install command unchanged.
+Different lock files therefore still install correctly.
+
+The recipe is layered on a tools/base tag, not on a previous preinstalled tag, so packages removed
+from a lock file do not linger in later images. `Dockerfile.cache` leaves the Zoomies pool cache
+alone: it only sets the image-local caches (`/opt/pip-cache`, `/opt/npm-cache`,
+`/opt/action-cache`).
+
+## Automatic rebuilds and tags
+
+`ops/local-runners/ensure-runner-image.ps1` checks `origin/main`'s lock files and workflow action
+pins, compares their fingerprint with the newest local image label, and builds only when they
+changed:
+
+```sh
+pwsh -File ops/local-runners/ensure-runner-image.ps1 -Once
+```
+
+It never deletes or overwrites an image, volume or build cache. Each rebuild creates the next
+numeric tag (for example `ubuntu-2404-9` then `ubuntu-2404-10`) and keeps the previous tags
+available for rollback. The script also supports `-Install` to run at logon as a scheduled task;
+installing that task is a host change and needs approval. Enabling it is independent of which
+image the pools use: the script does not change any Zoomies pool setting.
+
+To list old local images, volumes or build cache that could be reclaimed, use read-only commands
+(`docker images`, `docker volume ls`, `docker buildx du` / `docker system df`); do not run prune or
+rm commands without Dylan's explicit yes.
 
 ## Shared cache and trust isolation
 
@@ -92,9 +126,14 @@ Build under a new local tag from the repository root after checking host load an
 docker build -t mtl-local-runner:ubuntu-2404-5 ops/local-runners/image
 ```
 
-After review and merge, update the pool image setting and let new runners pick up the new
-tag; existing runners drain normally and are not stopped or recreated. Pool cache changes
-wait for separate pool layout or trusted-only pools as above.
+The tools/base recipe (`Dockerfile`, tag `-5` or later) and the dependency recipe above are
+separate. Build the dependency layer with `build-cache-image.ps1` or
+`ensure-runner-image.ps1` from a base tag; the next tag for the current stack is
+`mtl-local-runner:ubuntu-2404-9` on top of `ubuntu-2404-8`. After review and merge, changing the
+Zoomies pool image setting to the new tag is a separate step that needs Dylan's approval; while
+the pools stay on `ubuntu-2404-8` the new tag is only built and verified. Existing runners drain
+normally and are not stopped or recreated. Pool cache changes wait for separate pool layout or
+trusted-only pools as above and stay off for now.
 
 ## Baseline before rollout (2026-12-23 UTC)
 

@@ -39,6 +39,12 @@ A manual integration run is local only when dispatched from `main`; other branch
 Runners are ephemeral, one job each, pool cache off. The host Docker socket is never mounted into a
 runner. Sizes are host settings and are tuned there.
 
+The runner image may preinstall the locked Python and npm packages from `origin/main` (see
+`ops/local-runners/image/README.md`). Routed jobs skip their install step when the checkout's lock
+files match that image manifest and otherwise run the original install command. Rebuilds use the
+next numeric image tag and keep previous tags; switching the pools to a new tag is a separate
+approved host change, and the Zoomies pool cache stays off.
+
 ## Limits
 
 - Jobs already queued keep the labels they were created with. The watchdog force-cancels and
