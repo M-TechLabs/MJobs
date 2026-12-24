@@ -24,6 +24,12 @@ export type MatchScoreReason = {
   detail: string;
 };
 
+export type MatchComponentsInput =
+  | MatchComponents
+  | Record<string, unknown>
+  | null
+  | undefined;
+
 export function hasValidMatchScore(score: number | null | undefined): score is number {
   return typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 100;
 }
@@ -35,11 +41,12 @@ export function hasValidMatchScore(score: number | null | undefined): score is n
  */
 export function matchScoreReason(
   score: number | null | undefined,
-  components: MatchComponents | null | undefined,
+  components: MatchComponentsInput,
   profileSelected = true,
 ): MatchScoreReason | null {
   if (hasValidMatchScore(score)) return null;
-  const saved = components && typeof components === 'object' ? components : null;
+  const saved = components && typeof components === 'object'
+    ? components as MatchComponents : null;
   if (!saved) {
     if (!profileSelected) {
       return {

@@ -215,6 +215,43 @@ describe('CompanyIntelligenceWorkspace', () => {
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
   });
 
+  it('gives unscored company workspace chips the same honest reason as job cards', async () => {
+    const workspace = makeWorkspace();
+    const baseJob = workspace.jobs[0];
+    apiMock.mockResolvedValueOnce(makeWorkspace({
+      jobs: [
+        {
+          ...baseJob, id: 'job-no-skills', title: 'No Skills Role',
+          match: {
+            score: null,
+            missing: [],
+            components: {skill_evidence_coverage: {
+              covered_weight: 0, possible_weight: 0, percentage: null,
+            }},
+          },
+        },
+        {
+          ...baseJob, id: 'job-incomplete-match', title: 'Incomplete Match Role',
+          match: {score: null, missing: [], components: {}},
+        },
+      ],
+    }));
+    await act(async () => root.render(
+      <CompanyIntelligenceWorkspace
+        profileId="profile-1"
+        companyId="company-1"
+        companyName="Northstar Systems"
+        active
+      />,
+    ));
+    await flush();
+
+    const text = container.textContent || '';
+    expect(text).toContain('Match score: Unscored (No detected skills)');
+    expect(text).toContain('Match score: Unscored (Match data incomplete — Refresh matches)');
+    expect(text).not.toMatch(/Match score: Unscored(?! \()/);
+  });
+
   it('does not fetch while inactive until expanded inside CompanySources', async () => {
     apiMock.mockImplementation(async (path: string) => {
       if (path.endsWith('/tracking')) return {notes: [], history: []};
