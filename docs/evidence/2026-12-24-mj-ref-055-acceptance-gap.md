@@ -5,11 +5,11 @@ on this slice. Synthetic fixtures only; no submissions or provider calls.
 
 ## Tested revision
 
-- Source and tests: `e2eb0bac2a0b5258d034a496161d89f511878142` on branch
+- Source and tests: `15578258284e5c8a2b6fb16ce8bd1e73e5dca0df` on branch
   `MulattoTech/466-outcome-acceptance-gap`, based on `origin/main`
-  `5da895f515d39ac8ee535070b563b12401799aad`. The prior evidence/screenshot commit is
-  `4eef3d290b3d60b55e2f09ce59ff8e2974fd3335`; its screenshots remain the comparable UI states
-  because this follow-up does not change the bound-panel layout.
+  `5da895f515d39ac8ee535070b563b12401799aad`. The prior history/timezone source commit is
+  `e2eb0bac2a0b5258d034a496161d89f511878142`; the screenshots remain the comparable UI states
+  because these follow-ups do not change the bound-panel layout.
 - This evidence file is a documentation-only follow-up commit; no source changed after the
   tested revision above.
 
@@ -18,7 +18,8 @@ on this slice. Synthetic fixtures only; no submissions or provider calls.
 - Added revision `20261224ro01` in
   `migrations/versions/20261224ro01_resume_outcome_history.py`, parent (down revision)
   `20261222au01` (current `origin/main` head). Queued PR #2052 adds `20261223ak01`, which this
-  slice does not edit or depend on.
+  slice does not edit or depend on. PR #2052 was still open at the time of this report, so the
+  migration has not been reparented yet; reparent onto `20261223ak01` after #2052 merges.
 
 ## Changed behaviour
 
@@ -48,8 +49,15 @@ on this slice. Synthetic fixtures only; no submissions or provider calls.
 - **Non-REAL retraction.** Retracting an existing report no longer calls the REAL-only guard:
   a report saved while the application was REAL can still be retracted after the application
   is later marked `MOCK` or `EXTERNAL_REPORTED`, while creating new reports on non-REAL
-  applications remains refused (422 `RESUME_OUTCOME_NOT_REAL`). The recording control offers
-  a direct retraction action for non-REAL applications without reading or saving new reports.
+  applications remains refused (422 `RESUME_OUTCOME_NOT_REAL`). Binding/event corrections
+  restore the same REAL-only guard; only retraction is exempt. The recording control offers a
+  direct retraction action for non-REAL applications without reading or saving new reports.
+- **Restore and revival review fixes.** Backup export includes `applied_on`, and both restore
+  validation layers require a valid calendar day and carry it into the restored binding so the
+  analytics window is unchanged after restore. Revival after a retraction archives the
+  tombstoned revision snapshot before incrementing the active revision. A negative timezone
+  offset with `applied_on` omitted derives the legacy UTC day without rejecting the current UTC
+  day as future.
 - **Headless recorder browser test.** `tests/browser/test_resume_outcome_recorder_connected.py`
   drives the mounted recording control in headless Chromium: save with a chosen applied date,
   record an outcome, correct the applied date, observe the analytics window move, correct and
@@ -60,8 +68,8 @@ on this slice. Synthetic fixtures only; no submissions or provider calls.
 
 | Check | Result |
 | --- | --- |
-| `python -m pytest -q tests/integration/test_resume_outcome_observations.py tests/integration/test_resume_outcome_backup_restore.py` | 30 passed, 14 subtests passed |
-| `python -m pytest -q tests/integration/test_campaign_analytics_funnel.py tests/integration/test_board_drain_migration_merge.py tests/integration/test_data_export_flow.py tests/integration/test_audit_history.py tests/unit/test_profile_restore.py` | 53 passed, 34 subtests passed |
+| `python -m pytest -q tests/integration/test_resume_outcome_observations.py tests/integration/test_resume_outcome_backup_restore.py` | 33 passed, 17 subtests passed |
+| `python -m pytest -q tests/integration/test_profile_restore.py tests/unit/test_profile_restore.py tests/integration/test_data_export_flow.py tests/integration/test_campaign_analytics_funnel.py tests/integration/test_audit_history.py tests/integration/test_board_drain_migration_merge.py` | 64 passed, 40 subtests passed |
 | `npm --prefix apps/web run test -- resume-outcome` | 17 passed (2 files) |
 | `npx eslint src/resume-outcome-recorder.tsx src/resume-outcome-recorder.test.tsx src/resume-outcome-analytics.tsx src/resume-outcome-analytics.test.tsx` | PASS |
 | `npm --prefix apps/web run typecheck` | PASS |
@@ -70,7 +78,7 @@ on this slice. Synthetic fixtures only; no submissions or provider calls.
 | `python -m tools.verification.progress validate` | PASS |
 | `python -m tools.verification.catalogue` | PASS |
 | `git diff --check` | PASS |
-| `python -m tools.verification.commit_provenance --commit e2eb0bac2a0b5258d034a496161d89f511878142` | PASS |
+| `python -m tools.verification.commit_provenance --commit 15578258284e5c8a2b6fb16ce8bd1e73e5dca0df` | PASS |
 | PostgreSQL retry suite `tests/integration/test_resume_outcome_retries_postgres.py` | NOT_RUN: needs `MJOBS_TEST_POSTGRES_URL` and a fixture slot |
 | Gitleaks local scan | NOT_RUN: gitleaks is not run as a local binary; CI secret scan remains the gate |
 | Hosted `CI / required`, independent review, full suites | NOT_RUN |
