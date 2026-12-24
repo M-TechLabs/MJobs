@@ -56,7 +56,7 @@
     {
       "criterion": "Perform bounded live read-only validation where appropriate and safe",
       "status": "MET",
-      "evidence": "One unauthenticated read-only HTTPS GET to a real employer's public employment application page (Ananda Salon & Spa) returned HTTP 200 text/html, 75,030 bytes, no truncation. Generic HTML route normalization accepted the HTTPS route and analyze_application_form returned REVIEW_REQUIRED / FORM_REQUIRES_HUMAN_REVIEW with 6 value-free field metadata entries and no raw markup, prompts, identifiers, or values recorded. robots.txt allowed the page (Allow: /, Crawl-delay: 10) and the published Privacy Policy / Terms of Use contained no prohibition on a single read-only public GET. No browser, cookies, credentials, form interaction, CAPTCHA interaction, challenge bypass, or submission was used."
+      "evidence": "One unauthenticated read-only HTTPS GET to a real employer's public employment application page (Ananda Salon & Spa) returned HTTP 200 text/html, 75,030 bytes, no truncation. Generic HTML route normalization accepted the HTTPS route and analyze_application_form returned REVIEW_REQUIRED / FORM_REQUIRES_HUMAN_REVIEW with 6 value-free field metadata entries and no raw markup, prompts, identifiers, or values recorded. The recorded robots.txt returned HTTP 200 with User-agent: *, an empty Disallow, and Crawl-delay: 10, and can_fetch allowed the page; the published Privacy Policy / Terms of Use contained no prohibition on a single read-only public GET. No browser, cookies, credentials, form interaction, CAPTCHA interaction, challenge bypass, or submission was used."
     },
     {
       "criterion": "Record limitations and last-tested evidence",
@@ -73,7 +73,7 @@
     "branch": "MulattoTech/live-355",
     "base_commit": "5da895f515d39ac8ee535070b563b12401799aad",
     "tested_commit": "5da895f515d39ac8ee535070b563b12401799aad",
-    "tested_tree": "134c63015fc679d7c7947ebb3a28841bba641853",
+    "tested_tree": "b00767acccb8615e3b69eb5eacde9276176c258b",
     "evidence_only_on_top": true,
     "changed_files": [
       "docs/evidence/2026-12-24-mj-req-122-a10-generic-html-live-readonly.json"
@@ -109,8 +109,14 @@
       "maximum_bytes_read_per_response": 524288,
       "raw_response_content_retained": false,
       "request_user_agent": "MJobsReadOnlyValidation/1.0 (+https://github.com/M-TechLabs/MJobs)",
-      "total_requests_to_selected_employer": 3,
-      "candidate_screening_note": "Before selecting this employer, eligibility screening fetched only public robots.txt and published policy/terms pages from a small set of candidate employer sites (plus one public homepage link check); no candidate application form page was requested while screening, and only the selected employer's application page was read for validation."
+      "total_get_requests_to_selected_employer": 3,
+      "selected_employer_get_breakdown": [
+        "GET https://anandasalonandspa.com/robots.txt",
+        "GET https://anandasalonandspa.com/privacy-policyterms-of-use/",
+        "GET https://anandasalonandspa.com/our-story/careers/employment-application/"
+      ],
+      "request_count_summary": "3 GETs to the selected employer (robots.txt, published Privacy Policy / Terms of Use, and employment application page) plus separate candidate rules-page screening GETs made before selection; candidate screening requests are not included in the selected-employer count of 3.",
+      "candidate_screening_note": "Before selecting this employer, eligibility screening made additional read-only GETs to other candidate employer sites for public rules/policy pages only: robots.txt files, published privacy/terms pages, one sitemap, one public homepage link check, and three 404 policy-path probes. No candidate application form page was requested while screening, and only the selected employer's application page was read for validation."
     },
     "site_rules": {
       "robots_txt": {
