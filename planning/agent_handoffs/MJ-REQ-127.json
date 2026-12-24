@@ -2,27 +2,27 @@
   "schema_version": 1,
   "task_id": "MJ-REQ-127",
   "objective": "Close locally reachable MJ-REQ-127 credential-storage acceptance gaps",
-  "owner": "Claude claude-sonnet-5-6 task_d4b5c02c4a97",
+  "owner": "Claude claude-sonnet-5-6 task_04f942672ecd",
   "branch": "MulattoTech/finish-128-acceptance-gaps",
-  "head_sha": "8f5d8ada92a25caca7ab017cf7cf64474109bdcb",
+  "head_sha": "0b7322a30c57c50a5994f96e774c305c66b051c2",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "Push queued until hosted budget admits and coordinator confirms, then request re-audit. Last product or test commit is 689db13dc; head_sha and later commits are docs or handoff only, so the PR head is newer than head_sha. Keep draft, Refs only, auto-merge OFF",
-  "created_at": "2026-12-22T20:42:22.019334+00:00",
+  "next_action": "Independent exact-head audit, then hosted CI with heavy jobs on the final head. head_sha is the last product or test commit; later commits are docs or handoff only. Keep draft, Refs only, auto-merge OFF",
+  "created_at": "2026-12-24T09:52:56.895262+00:00",
   "requirements": [
     "MJ-REQ-127"
   ],
   "tests": [
     {
-      "command": "Commit 9bc70e915: Linux 424, PostgreSQL 47, frontend build, secret scan. Commit 689db13dc: focused Gmail and email tests 66 passed on Windows. Independent audit GO with conditions applies to ef7e352bf only",
+      "command": "Commit 0b7322a30: Linux targeted 553 passed, PostgreSQL 46 passed, Windows focused 147 passed, validators",
       "result": "PASS"
     },
     {
-      "command": "Final-head hosted heavy jobs, Linux, PostgreSQL, browser, frontend and secret scan; re-audit of the new head",
+      "command": "Final-head hosted heavy jobs, full unit suite, frontend build, independent audit of the new head",
       "result": "NOT_RUN"
     }
   ],
   "blockers": [
-    "Heavy local gates held by coordinator; Windows named-profile metadata test fails on base too; Windows DACL policy for token files and .env is an open owner decision"
+    "Windows DACL policy for token files and .env is an open owner decision; Windows named-profile metadata fix is in open draft PR #1951"
   ],
   "transfer_history": [
     {
@@ -30,6 +30,12 @@
       "to_owner": "Claude claude-sonnet-5-6 task_d4b5c02c4a97",
       "reason": "PR #1895 merged; prior claim released to coordinator, which dispatched the follow-up",
       "transferred_at": "2026-12-22T20:31:26.150764+00:00"
+    },
+    {
+      "from_owner": "Claude claude-sonnet-5-6 task_d4b5c02c4a97",
+      "to_owner": "Claude claude-sonnet-5-6 task_04f942672ecd",
+      "reason": "Coordinator dispatched the finish task on PR #1915",
+      "transferred_at": "2026-12-24T09:52:56.895262+00:00"
     }
   ]
 }

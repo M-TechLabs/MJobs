@@ -86,6 +86,31 @@ Required before the PR leaves draft, on the final head: hosted `CI / required`
 with the heavy jobs running, and the affected Linux, PostgreSQL, browser,
 frontend and secret-scan checks. All are NOT_RUN on that head.
 
+## Recheck on current main, 2026-12-24
+
+Task `task_04f942672ecd`. `main` at `d69867f0e` was merged into the branch
+without conflicts; tested commit `0b7322a30c57c50a5994f96e774c305c66b051c2`.
+New file `tests/unit/test_mj_req_127_posix_secret_file_modes.py` (14 cases) uses
+real files and real mode bits: a token or SMTP password file with any group or
+other bit is rejected and left unchanged, and a new `.env` is `0600` under
+umask `000` and `0277`. Product code is unchanged since `689db13dc`.
+
+| Check | Result |
+| --- | --- |
+| Linux container, suite list below plus the new file and the two other notification credential files, non-root, no network, all capabilities dropped | 553 passed, 25 skipped (10 Windows ACL, 15 PostgreSQL), 72 subtests, 0 failed |
+| Guarded disposable PostgreSQL: credential errors, application log privacy, provider connection bounds | 46 passed, 34 subtests, no skips; fixture disposed |
+| Windows, focused Gmail, email, notification-file, `.env` and Chromium lifecycle tests | 147 passed, 15 skipped (POSIX only) |
+| catalogue, progress validate, dashboard `--check`, reference provenance, agent skills, repository policy, `git diff --check` | PASS |
+| Full unit suite, `apps/web` build, hosted heavy jobs | NOT_RUN locally; this branch changes no `apps/web` file |
+
+The Linux image `mjobs-main-integration:bf2ed4f` has `pypdf` 6.21.4 while `main`
+now pins 7.2.0; hosted CI installs the current pins. The PostgreSQL-backed
+profile routing tests were not repeated.
+
+The named-profile test below still fails on Windows on this commit. Open draft
+PR #1951 (`Refs #127`) carries a fix that writes metadata after the owned session
+ends; this branch does not duplicate it.
+
 ## Known failure, present on the base commit
 
 `tests/integration/test_named_browser_profile.py::test_actual_mock_browser_and_auth_reopen_keep_configured_selection`
