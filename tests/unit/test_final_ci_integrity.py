@@ -151,7 +151,7 @@ def test_hosted_skip_ignores_pytest_xfail_but_rejects_unknown_skip_type():
 
 
 def test_all_hosted_workflows_enforce_skip_contract():
-    for suite,count in (("unit",118),("browser",5),("integration",80)):
+    for suite,count in (("unit",133),("browser",5),("integration",80)):
         assert len(load_hosted_skips(ROOT,suite))==count
     unit_skips=load_hosted_skips(ROOT,"unit")
     assert unit_skips.get("tests/unit/test_e2e_quality_monitor.py::test_windows_monitor_private_diagnostics_do_not_inherit_run_root_acl") == "Windows ACL integration"
@@ -253,3 +253,33 @@ def test_browser_driver_native_skips_reconcile_with_exact_source_reasons(tmp_pat
     ET.ElementTree(suite).write(report, encoding="utf-8")
     with pytest.raises(ValueError, match="Unexpected hosted skip"):
         reconcile_unit(tmp_path, 1, tmp_path / "combined.xml", single=True, hosted=True)
+
+
+def test_windows_owner_only_acl_and_launcher_skips_are_registered_with_exact_reasons():
+    from tests.unit import test_mj_req_127_windows_private_files as acl_tests
+    from xml.etree.ElementTree import Element, SubElement
+
+    allowed = load_hosted_skips(ROOT, "unit")
+    reason = acl_tests._WINDOWS_ONLY_REASON
+    prefix = "tests/unit/test_mj_req_127_windows_private_files.py::"
+    registered = {node: value for node, value in allowed.items() if node.startswith(prefix)}
+    assert len(registered) == 14
+    assert set(registered.values()) == {reason}
+    for nodeid in registered:
+        case = Element("testcase")
+        SubElement(case, "skipped", {"type": "pytest.skip", "message": reason})
+        verify_hosted_skip(nodeid, case, allowed)
+
+    launcher = (
+        "tests/unit/test_start_mjobs.py::StartMJobsTests::"
+        "test_unusable_windows_environment_path_fails_before_compose_without_path_or_secret"
+    )
+    launcher_reason = "Windows ACL restriction is Windows-only"
+    assert allowed.get(launcher) == launcher_reason
+    case = Element("testcase")
+    SubElement(case, "skipped", {"type": "pytest.skip", "message": launcher_reason})
+    verify_hosted_skip(launcher, case, allowed)
+    case = Element("testcase")
+    SubElement(case, "skipped", {"type": "pytest.skip", "message": "PowerShell is unavailable"})
+    with pytest.raises(ValueError, match="Unexpected hosted skip"):
+        verify_hosted_skip(launcher, case, allowed)

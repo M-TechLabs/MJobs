@@ -32,7 +32,10 @@ class PublicCITests(unittest.TestCase):
                          Loader=yaml.BaseLoader)['jobs']
         commands = [step.get('run', '') for step in jobs['repository']['steps']]
         install = [command for command in commands if 'pip install' in command]
-        self.assertEqual(install, [f'python -m pip install {yaml_pin} -r .github/docs-requirements.txt'])
+        self.assertEqual(install, [
+            f'python -m tools.ci.preinstalled python -- python -m pip install {yaml_pin} '
+            '-r .github/docs-requirements.txt',
+        ])
         self.assertIn('python -m tools.ci.check_repository', commands)
         self.assertIn('python -m tools.site.build', commands)
         self.assertIn('git diff --check HEAD^ HEAD', commands)

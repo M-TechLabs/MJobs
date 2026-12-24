@@ -416,7 +416,7 @@ def _create_private_export_directory(path, *, parents=False):
         raise ValueError("ANSWER_EXPORT_STORAGE_UNAVAILABLE") from None
 
 
-def export_answers(store, application_id, output_dir, items):
+def export_answers(store, application_id, output_dir, items, *, require_profile_gate=None):
     _root, application_root = _answer_export_application_root(output_dir, application_id)
     _create_private_export_directory(application_root, parents=True)
     with _export_lock(application_id):
@@ -445,6 +445,9 @@ def export_answers(store, application_id, output_dir, items):
             # the same transaction as the profile-row lock. A substantive profile
             # edit must wait until this export commits.
             profile = store.profile(profile_id, connection=connection)
+            if require_profile_gate is not None:
+                # Evaluated under the profile-row lock so a concurrent switch edit cannot race it.
+                require_profile_gate(profile)
             policy = get_answer_confidence_policy(store, profile_id, connection=connection)
             bank = {row["id"]: row for row in profile.get("answers", [])}
             used_questions = set()

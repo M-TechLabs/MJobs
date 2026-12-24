@@ -25,6 +25,7 @@ from services.applications.configuration import configured_submission_policy
 from services.discovery.pipeline import discover
 from services.documents.history import application_documents
 from services.documents.templates import BASE_TEMPLATE
+from services.matching.engine import format_match_score
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
@@ -147,7 +148,7 @@ class FirstRunAutomationDefaults124Tests(unittest.TestCase):
                     navigate_to_tab(page, "Jobs")
                     card = page.locator(".job-grid .job-list .job-card").first
                     expect(card).to_be_visible()
-                    expected_score = f"{int(float(job['match']['score']) + 0.5)}%"
+                    expected_score = format_match_score(job['match']['score'])
                     expect(card.locator(".job-ledger-grade .score")).to_contain_text(expected_score)
                     self.assertNotIn("Unscored", card.inner_text())
                     card.click()

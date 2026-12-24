@@ -175,8 +175,7 @@ describe('DashboardOverview (Career Ledger)', () => {
       'Platform Engineer',
       'Technical Writer',
     ]);
-    expect(rolesTable.textContent).toContain('Strong match');
-    expect(rolesTable.textContent).toContain('Good match');
+    expect(rolesTable.textContent).toMatch(/\d\/100 — \w+ Match/);
     expect(rolesTable.textContent).toContain('Not scored');
     expect(rolesTable.textContent).toContain('Pay not listed');
     expect(rolesTable.textContent).toContain('Manual capture, 2026-12-20');
