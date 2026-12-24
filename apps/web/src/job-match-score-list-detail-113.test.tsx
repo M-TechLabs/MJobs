@@ -24,15 +24,38 @@ const bodies: Record<string, unknown> = {
   '/readiness': { status: 'ready', checks: { api: true } },
   '/profiles/fixture/resumes': { resumes: [] },
 };
-const job = (id: string, title: string, score: number | null) => ({ id, title, company: 'Example',
-  location: 'Remote', remote_type: 'REMOTE', provider: 'manual', description: 'Synthetic role',
-  skills: [], application_url: '', match_score: score, posting_count: 1, routes: [], attributes: {} });
-const jobs = [job('a', 'Analyst', 84.62), job('b', 'Builder', 94.96),
-  job('c', 'Courier', null), job('d', 'Drafter', null)];
-const match = (score: number | null) => ({ score, missing: [], components: {} });
-// Job d has no stored match at all; job c has a stored match without a score.
-const matches: Record<string, ReturnType<typeof match> | null> =
-  { a: match(84.62), b: match(94.96), c: match(null), d: null };
+const coverage = (possibleWeight: number, coveredWeight = 0, percentage: number | null = null) => ({
+  skill_evidence_coverage: {
+    covered_weight: coveredWeight,
+    possible_weight: possibleWeight,
+    percentage: percentage ?? (possibleWeight > 0 ? coveredWeight / possibleWeight * 100 : null),
+  },
+});
+const job = (id: string, title: string, score: number | null,
+  match_components: ReturnType<typeof coverage> | Record<string, never> | null) => ({
+  id, title, company: 'Example', location: 'Remote', remote_type: 'REMOTE', provider: 'manual',
+  description: 'Synthetic role', skills: [], application_url: '', match_score: score,
+  match_components, posting_count: 1, routes: [], attributes: {},
+});
+const jobs = [
+  job('a', 'Analyst', 84.62, coverage(100, 84.62, 84.62)),
+  job('b', 'Builder', 94.96, coverage(100, 94.96, 94.96)),
+  job('c', 'Courier', null, {}),
+  job('d', 'Drafter', null, null),
+  job('e', 'Electrician', null, coverage(0, 0, null)),
+];
+const match = (score: number | null, components: Record<string, unknown> = {}) => ({
+  score, missing: [], components,
+});
+// Job c is a saved match without a score or coverage; job d has no stored match.
+// Job e is a saved match with no detected skill weight.
+const matches: Record<string, ReturnType<typeof match> | null> = {
+  a: match(84.62, coverage(100, 84.62, 84.62)),
+  b: match(94.96, coverage(100, 94.96, 94.96)),
+  c: match(null, {}),
+  d: null,
+  e: match(null, coverage(0, 0, null)),
+};
 const fetchFixture: typeof fetch = async input => {
   const { pathname } = new URL(String(input), 'http://localhost');
   if (pathname === '/jobs') return Response.json({ jobs, next_cursor: null, has_more: false });
@@ -75,18 +98,73 @@ afterEach(async () => {
 it.each([
   ['Analyst', '84.6/100 — Strong Match', '84.6/100 — Strong Match'],
   ['Builder', '94.9/100 — Excellent Match', '94.9/100 — Excellent Match'],
-  ['Courier', 'Unscored', 'Unscored'],
-  ['Drafter', 'Unscored', null],
 ] as const)('keeps the list and detail score consistent for %s', async (title, shown, chip) => {
   const row = screen.getByRole('button', { name: `Example ${title}` });
   expect(row.querySelector('.score')?.textContent).toBe(shown);
+  expect(row.querySelector('.job-ledger-score-reason')).toBeNull();
 
   await act(async () => row.click());
 
   const why = screen.getByRole('region', { name: 'Match explanation' });
-  expect(within(why).getByText(chip === null
-    ? 'Unscored — select a profile and refresh matches to calculate a score.' : shown)).toBeTruthy();
+  expect(within(why).getByText(shown)).toBeTruthy();
   const chips = why.closest('section')!.parentElement!.querySelector('.job-detail-chips')!;
-  expect(chips.textContent).toBe(chip ?? '');
-  if (shown === 'Unscored') expect(why.textContent).not.toMatch(/\d(%|\/100)/);
+  expect(chips.textContent).toBe(chip);
+});
+
+it.each([
+  ['Courier', 'Match data incomplete — Refresh matches'],
+  ['Drafter', 'Not matched yet — Refresh matches'],
+  ['Electrician', 'No detected skills'],
+] as const)('shows the unscored reason on the card for %s', (title, reason) => {
+  const row = screen.getByRole('button', { name: `Example ${title}` });
+  expect(row.querySelector('.score')?.textContent).toBe('Unscored');
+  expect(row.querySelector('.job-ledger-score-reason')?.textContent).toBe(reason);
+  expect(row.textContent).not.toMatch(/\d(%|\/100)/);
+  const descriptionIds = row.getAttribute('aria-describedby')?.split(/\s+/) ?? [];
+  expect(descriptionIds.filter(id => !document.getElementById(id))).toEqual([]);
+  const description = descriptionIds.map(id => document.getElementById(id)?.textContent ?? '').join(' ');
+  expect(description).toContain(reason);
+});
+
+it('tells a selected-profile user to refresh matches instead of selecting a profile', async () => {
+  const row = screen.getByRole('button', { name: 'Example Drafter' });
+  await act(async () => row.click());
+
+  const why = screen.getByRole('region', { name: 'Match explanation' });
+  expect(within(why).getByText('Unscored — refresh matches to calculate a score.')).toBeTruthy();
+  expect(why.textContent).not.toContain('select a profile');
+  expect(why.textContent).not.toMatch(/\d(%|\/100)/);
+  const chips = why.closest('section')!.parentElement!.querySelector('.job-detail-chips')!;
+  expect(chips.textContent).toBe('');
+});
+
+it('explains a saved match with a null score and no coverage component honestly', async () => {
+  const row = screen.getByRole('button', { name: 'Example Courier' });
+  await act(async () => row.click());
+
+  const why = screen.getByRole('region', { name: 'Match explanation' });
+  expect(why.querySelector('.big-score')?.textContent).toBe('Unscored');
+  expect(within(why).getByText(
+    'Unscored — this saved match has no score or skill coverage yet; refresh matches to recalculate.',
+  )).toBeTruthy();
+  expect(why.textContent).not.toContain('select a profile');
+  expect(why.textContent).not.toContain('No detected skills');
+  expect(why.textContent).not.toMatch(/\d(%|\/100)/);
+  const chips = why.closest('section')!.parentElement!.querySelector('.job-detail-chips')!;
+  expect(chips.textContent).toBe('Unscored');
+});
+
+it('keeps no detected skills distinct from a saved match with missing coverage', async () => {
+  const row = screen.getByRole('button', { name: 'Example Electrician' });
+  expect(row.querySelector('.job-ledger-score-reason')?.textContent).toBe('No detected skills');
+  await act(async () => row.click());
+
+  const why = screen.getByRole('region', { name: 'Match explanation' });
+  expect(why.querySelector('.big-score')?.textContent).toBe('Unscored');
+  expect(within(within(why).getByRole('group', { name: 'Base skill evidence coverage' }))
+    .getByText('No detected skills are available to compare.')).toBeTruthy();
+  expect(why.textContent).not.toContain('Match data incomplete');
+  expect(why.textContent).not.toMatch(/\d(%|\/100)/);
+  const chips = why.closest('section')!.parentElement!.querySelector('.job-detail-chips')!;
+  expect(chips.textContent).toBe('Unscored');
 });

@@ -5,6 +5,7 @@ import { JobRouteProvenance, type JobRouteProvenanceProps } from './job-route-pr
 import { BulkSelectCheckbox } from './bulk-actions';
 import { Icon } from './icons';
 import { formatMatchScore } from './match-category';
+import { hasValidMatchScore, matchScoreReason, type MatchComponents } from './match-score-reason';
 import './job-card.css';
 
 type JobCardRoute = {
@@ -25,6 +26,7 @@ export type JobCardData = JobSalaryData & {
   location?: string | null;
   remote_type?: string | null;
   match_score?: number | null;
+  match_components?: MatchComponents | null;
   posting_count?: number | null;
   posting_sources?: string[];
   routes?: JobCardRoute[];
@@ -39,6 +41,7 @@ export type JobCardProps = {
   provenance?: JobRouteProvenanceProps;
   selected?: boolean;
   bulkSelection?: SelectableCardProps['bulkSelection'];
+  profileSelected?: boolean;
   onActivate: () => void;
 };
 
@@ -164,6 +167,7 @@ export function JobCard({
   provenance,
   selected = false,
   bulkSelection,
+  profileSelected = true,
   onActivate,
 }: JobCardProps) {
   const rowId = useId();
@@ -179,10 +183,10 @@ export function JobCard({
   const remote = displayRemote(job.remote_type);
   const locationText = job.location?.trim() || 'Location unknown';
   const sourceTotal = sourceCount(job);
-  const validScore = typeof job.match_score === 'number' && Number.isFinite(job.match_score)
-    && job.match_score >= 0 && job.match_score <= 100;
+  const validScore = hasValidMatchScore(job.match_score);
   const gradeLevel = matchGradeLevel(job.match_score);
   const score = formatMatchScore(job.match_score) ?? 'Unscored';
+  const scoreReason = matchScoreReason(job.match_score, job.match_components, profileSelected);
   const salary = formatCompactSalary(job);
   const capability = applicationCapability(job.routes);
   const hasDirectEmployer = (job.routes || []).some(route =>
@@ -225,11 +229,14 @@ export function JobCard({
         {chips.map((chip, index) => <span className={`job-ledger-chip is-${chip.tone}`} key={`${chip.tone}-${chip.text}-${index}`}>{chip.text}</span>)}
       </span>}
     </span>
-    <span className="job-ledger-cell job-ledger-grade" id={gradeId}>
-      <span className="grade-meter" role="img" aria-label={validScore ? `Grade level ${gradeLevel} of 3` : 'Not scored'}>
-        {[1, 2, 3].map(level => <i key={level} className={level <= gradeLevel ? 'is-filled' : undefined}/>)}
+    <span className={`job-ledger-cell job-ledger-grade${scoreReason ? ' has-reason' : ''}`} id={gradeId}>
+      <span className="job-ledger-score-row">
+        <span className="grade-meter" role="img" aria-label={validScore ? `Grade level ${gradeLevel} of 3` : 'Not scored'}>
+          {[1, 2, 3].map(level => <i key={level} className={level <= gradeLevel ? 'is-filled' : undefined}/>)}
+        </span>
+        <span className={`score num${validScore ? '' : ' is-unscored'}`}>{score}</span>
       </span>
-      <span className={`score num${validScore ? '' : ' is-unscored'}`}>{score}</span>
+      {scoreReason && <span className={`job-ledger-score-reason is-${scoreReason.code.toLowerCase()}`}>{scoreReason.card}</span>}
     </span>
     <span className={`job-ledger-cell job-ledger-pay num${salary.missing ? ' is-missing' : ''}`} id={payId} title={salary.title}>
       <span className="job-ledger-mobile-label">Pay</span>

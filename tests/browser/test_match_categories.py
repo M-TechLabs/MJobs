@@ -79,6 +79,15 @@ class MatchCategoriesBrowserTests(unittest.TestCase):
                 "application_url": "https://apply.example.test/zero-weight",
                 "source_details": {},
             })["job"]
+            no_coverage = capture_manual_job(store, {
+                "request_id": "match-category-no-coverage",
+                "title": "Synthetic missing-score role",
+                "company": "Synthetic Company",
+                "description": "A saved match without scoring details.",
+                "reference_url": "https://jobs.example.test/no-coverage",
+                "application_url": "https://apply.example.test/no-coverage",
+                "source_details": {},
+            })["job"]
             with store.engine.begin() as connection:
                 connection.execute(m.jobs.update().where(m.jobs.c.id == scored["id"]).values(
                     attributes={**scored["attributes"], "salary_min": 100000,
@@ -124,6 +133,11 @@ class MatchCategoriesBrowserTests(unittest.TestCase):
                     m.matches.c.job_id == measured_zero["id"],
                     m.matches.c.profile_id == "fixture",
                 ).values(score=0, components=zero_components))
+                # A legacy/partial saved match: null score and no coverage component.
+                connection.execute(m.matches.update().where(
+                    m.matches.c.job_id == no_coverage["id"],
+                    m.matches.c.profile_id == "fixture",
+                ).values(score=None, components={}))
 
             app = create_app(store, "http://127.0.0.1:1", root,
                              "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
@@ -153,6 +167,7 @@ class MatchCategoriesBrowserTests(unittest.TestCase):
 
                     context.route("**/*", local_only)
                     page = context.new_page()
+                    page.set_viewport_size({"width": 1280, "height": 900})
                     page.set_default_timeout(8000)
                     page.goto(origin, wait_until="domcontentloaded")
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
@@ -167,19 +182,83 @@ class MatchCategoriesBrowserTests(unittest.TestCase):
                         has_text="Synthetic measured zero role")
                     unavailable_card = page.locator(".job-card").filter(
                         has_text="Synthetic zero-weight role")
+                    no_coverage_card = page.locator(".job-card").filter(
+                        has_text="Synthetic missing-score role")
                     expect(scored_card).to_contain_text("94/100 — Excellent Match")
+                    expect(scored_card.locator(".job-ledger-score-reason")).to_have_count(0)
                     expect(unscored_card).to_contain_text("Unscored")
+                    expect(unscored_card.locator(".job-ledger-score-reason")).to_have_text(
+                        "Not matched yet — Refresh matches")
+                    expect(unavailable_card.locator(".job-ledger-score-reason")).to_have_text(
+                        "No detected skills")
+                    expect(no_coverage_card.locator(".job-ledger-score-reason")).to_have_text(
+                        "Match data incomplete — Refresh matches")
+                    for card, reason in (
+                        (unscored_card, "Not matched yet — Refresh matches"),
+                        (unavailable_card, "No detected skills"),
+                        (no_coverage_card, "Match data incomplete — Refresh matches"),
+                    ):
+                        described = card.evaluate(
+                            """el => (el.getAttribute('aria-describedby') || '')
+                                .split(/\\s+/).filter(Boolean)
+                                .map(id => document.getElementById(id)?.textContent || '')
+                                .join(' ')"""
+                        )
+                        self.assertIn(reason, described)
                     for category in ("Exceptional", "Excellent", "Strong", "Possible", "Weak", "Poor"):
                         expect(unscored_card).not_to_contain_text(category)
+
+                    def check_reason_layout(width, height):
+                        page.set_viewport_size({"width": width, "height": height})
+                        page.wait_for_timeout(100)
+                        for card, reason in (
+                            (unscored_card, "Not matched yet — Refresh matches"),
+                            (unavailable_card, "No detected skills"),
+                            (no_coverage_card, "Match data incomplete — Refresh matches"),
+                        ):
+                            expect(card).to_be_visible()
+                            reason_el = card.locator(".job-ledger-score-reason")
+                            expect(reason_el).to_be_visible()
+                            expect(reason_el).to_have_text(reason)
+                            reason_box = reason_el.bounding_box()
+                            card_box = card.bounding_box()
+                            self.assertIsNotNone(reason_box)
+                            self.assertIsNotNone(card_box)
+                            self.assertGreaterEqual(reason_box["x"], card_box["x"] - 0.5)
+                            self.assertLessEqual(
+                                reason_box["x"] + reason_box["width"],
+                                card_box["x"] + card_box["width"] + 0.5)
+                            self.assertLessEqual(reason_box["x"] + reason_box["width"], width + 0.5)
+                            self.assertLessEqual(
+                                reason_box["y"] + reason_box["height"],
+                                card_box["y"] + card_box["height"] + 0.5)
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"), width + 1)
+
+                    check_reason_layout(1280, 900)
+                    check_reason_layout(390, 844)
+                    page.set_viewport_size({"width": 1280, "height": 900})
+
                     unscored_card.click()
                     detail = page.locator(".job-detail")
                     expect(detail).to_contain_text("Unscored")
+                    explanation = detail.locator('section[aria-label="Match explanation"]')
+                    expect(explanation).to_contain_text(
+                        "Unscored — refresh matches to calculate a score.")
+                    expect(explanation).not_to_contain_text("select a profile")
                     for category in ("Exceptional", "Excellent", "Strong", "Possible", "Weak", "Poor"):
                         expect(detail).not_to_contain_text(category)
                     unavailable_card.click()
                     expect(detail.locator(".big-score")).to_have_text("Unscored")
                     expect(detail.get_by_label("Base skill evidence coverage")).to_contain_text(
                         "No detected skills are available to compare")
+                    no_coverage_card.click()
+                    expect(detail.locator(".big-score")).to_have_text("Unscored")
+                    expect(detail.locator('section[aria-label="Match explanation"]')).to_contain_text(
+                        "Unscored — this saved match has no score or skill coverage yet; "
+                        "refresh matches to recalculate.")
+                    expect(detail.locator('section[aria-label="Match explanation"]')).not_to_contain_text(
+                        "No detected skills")
                     for category in ("Exceptional", "Excellent", "Strong", "Possible", "Weak", "Poor"):
                         expect(detail).not_to_contain_text(category)
                     page.reload(wait_until="domcontentloaded")
