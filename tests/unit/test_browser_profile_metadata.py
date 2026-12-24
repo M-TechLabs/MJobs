@@ -1,5 +1,7 @@
 """Bounded profile observations never become browser or authentication authority."""
+import contextlib
 import json
+import logging
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,6 +9,8 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from services.applications import browser_profile_acl
+from services.applications import browser_profiles
 from services.applications import browser_profile_metadata as metadata
 from services.applications.browser_profiles import browser_profile_path
 from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
@@ -249,7 +253,7 @@ def test_rq_soft_timeout_is_not_downgraded_to_optional_metadata_failure(scope):
     assert not list(scope[1].glob(".mjobs-profile-metadata-*.tmp"))
 
 
-def manual_window(scope, events, *, on_process, navigation_error=None):
+def manual_window(scope, events, *, on_process, navigation_error=None, close_error=None):
     from services.applications import manual_auth
     page = Mock()
     page.is_closed.return_value = True
@@ -257,7 +261,11 @@ def manual_window(scope, events, *, on_process, navigation_error=None):
         page.goto.side_effect = navigation_error
     context = Mock()
     context.pages = [page]
-    context.close.side_effect = lambda: events.append("context_close")
+    def close():
+        events.append("context_close")
+        if close_error is not None:
+            raise close_error
+    context.close.side_effect = close
     chromium = Mock()
     chromium.launch_persistent_context.return_value = context
     manager = Mock()
@@ -304,7 +312,8 @@ def test_metadata_io_failure_cannot_convert_control_failure_into_success(scope, 
         status, context, page, client = manual_window(
             scope, events, on_process=owner, navigation_error=kind("PRIVATE_CONTROL_FAILURE"))
     assert status == manual_auth.OPEN_UNAVAILABLE
-    assert events == ["owner", "metadata", "context_close", "driver_exit"]
+    # Metadata is written after the browser closes and the owned session ends.
+    assert events == ["owner", "context_close", "metadata", "driver_exit"]
     page.goto.assert_called_once()
     context.close.assert_called_once()
     client.close.assert_called_once()
@@ -353,3 +362,79 @@ def test_permissive_metadata_is_preserved_without_permission_repair(scope):
     assert not record(scope, LATER)
     assert path.read_bytes() == previous
     assert path.stat().st_mode & 0o777 == 0o644
+
+
+@contextlib.contextmanager
+def gate_refuses_while_live(events):
+    """Stand in for the Windows capability ACE a live Chromium adds, on any OS."""
+    original = browser_profiles._check_cookie_database_acls
+
+    def check(path):
+        if "owner" in events and "context_close" not in events:
+            raise browser_profiles.BrowserProfileUnsafe()
+        original(path)
+
+    with patch.object(browser_profiles, "_check_cookie_database_acls", side_effect=check):
+        yield
+
+
+def test_deferred_profile_use_only_writes_after_clean_session_end(scope):
+    deferred = metadata.DeferredProfileUse(
+        scope[0], scope[1], provider=PROVIDER, site=ORIGIN)
+    deferred.auth_required = True
+    assert deferred.write_after(False) is None
+    assert read(scope) is None
+    with patch.object(metadata, "_utc_now", return_value=FIRST):
+        assert deferred.write_after(True) is None
+    saved = read(scope)
+    assert saved["status"] == "AUTH_REQUIRED"
+    assert saved["likely_authenticated"] is False
+    assert saved["created_at"] == saved["last_used"] == FIRST
+
+
+def test_manual_auth_records_use_once_the_live_browser_no_longer_blocks_the_gate(scope):
+    events = []
+    with gate_refuses_while_live(events):
+        manual_window(scope, events, on_process=lambda identity: events.append("owner"))
+    assert read(scope)["status"] == "AUTHENTICATION_UNKNOWN"
+
+
+@pytest.mark.parametrize("failure", ["close_unconfirmed", "restore_failed"])
+def test_manual_auth_records_nothing_unless_the_owned_session_ends_cleanly(scope, failure):
+    events = []
+    close_error = RuntimeError("PRIVATE_CLOSE_FAILURE") if failure == "close_unconfirmed" else None
+    original = browser_profile_acl.cookie_store_objects
+
+    def objects(profile):
+        # The pre-launch baseline succeeds; only the post-close restore fails.
+        if failure == "restore_failed" and "context_close" in events:
+            raise OSError("PRIVATE_RESTORE_FAILURE")
+        return original(profile)
+
+    with patch.object(browser_profile_acl, "cookie_store_objects", side_effect=objects), \
+            patch.object(metadata, "record_browser_profile_use") as observed:
+        manual_window(scope, events, on_process=lambda identity: events.append("owner"),
+                      close_error=close_error)
+    assert "context_close" in events
+    observed.assert_not_called()
+    assert browser_profile_acl.pending_restore(scope[0] / "browser-profile")
+
+
+def test_metadata_launch_never_reads_cookies_or_logs_their_values(scope, caplog, capsys):
+    sentinel = "PRIVATE_SESSION_COOKIE_VALUE_126"
+    cookie_file = scope[1] / "Default" / "Network" / "Cookies"
+    cookie_file.parent.mkdir(parents=True, exist_ok=True)
+    cookie_file.write_bytes(sentinel.encode("ascii"))
+    events = []
+    with caplog.at_level(logging.DEBUG):
+        status, context, _page, _client = manual_window(
+            scope, events, on_process=lambda identity: events.append("owner"))
+    assert status == "MANUAL_AUTH_WINDOW_CLOSED"
+    assert events == ["owner", "context_close", "driver_exit"]
+    captured = capsys.readouterr()
+    saved = read(scope)
+    exposed = json.dumps(saved) + caplog.text + captured.out + captured.err
+    assert sentinel not in exposed
+    context.cookies.assert_not_called()
+    context.storage_state.assert_not_called()
+    assert sentinel.encode("ascii") not in (scope[1] / metadata.METADATA_FILENAME).read_bytes()
