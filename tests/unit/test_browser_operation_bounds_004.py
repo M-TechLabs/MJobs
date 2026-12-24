@@ -67,9 +67,14 @@ def test_pending_call_observes_stop_and_preserves_identity(failure_type):
     assert raised.value is failure
 
 
-def test_shared_absolute_budget_is_not_restarted_between_calls():
+def test_shared_absolute_budget_is_not_restarted_between_calls(monkeypatch):
+    # Advance a module-local clock instead of sleeping so scheduler jitter
+    # cannot consume the 0.06 s budget before the first call finishes.
+    now = [0.0]
+    monkeypatch.setattr(browser_bounds, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+
     async def operation():
-        await asyncio.sleep(.04)
+        now[0] += .04
         return 'ok'
     budget = BrowserBudget(Check(), 10)
     port = Port(operation)
