@@ -9,15 +9,18 @@ Campaign attribution uses only explicit, durable lineage records:
   match boundary (75).
 * Applications are bound to a campaign only by a ``DOCUMENTS_PREPARED``
   receipt whose ``preparation_config`` carries that campaign id. The newest
-  explicit campaign link wins; conflicting newest links, malformed links, or
-  missing links are unattributed.
+  explicit campaign link wins; stale malformed older receipts are ignored,
+  while conflicting newest links, a malformed newest link, or missing links
+  are unattributed.
 * Responses, interviews and outcomes are explicit user-reported application
-  pipeline statuses or observed resume-outcome events on an attributed
-  application.
+  pipeline statuses (including reviewed email-status records) or observed
+  resume-outcome events on an attributed application.
 
-Source lineage is resolved only when a job has one unique observed configured
-source. Ambiguous or missing lineage is reported as ``UNKNOWN`` or in the
-unattributed (``campaign_id: null``) group, never inferred from event timing.
+Source lineage is resolved only when every posting-candidate observation for
+a job resolves to the same unique configured source (or, when no candidate
+observations exist, the job records one source id). Ambiguous, unresolved or
+missing lineage is reported as ``UNKNOWN`` or in the unattributed
+(``campaign_id: null``) group, never inferred from event timing.
 """
 from __future__ import annotations
 
@@ -46,7 +49,9 @@ _QUERY_CHUNK = 500
 _CONFIGURATION_VERSION = re.compile(r"^sha256:[0-9a-f]{64}$")
 _INTERVIEW_STATUSES = {"INTERVIEW", "TECHNICAL_INTERVIEW", "FINAL_INTERVIEW"}
 _OUTCOME_STATUSES = {"OFFER", "REJECTED", "WITHDRAWN"}
-_USER_ATTRIBUTIONS = {"USER_REPORTED", "EXTERNAL_USER_REPORTED"}
+_USER_ATTRIBUTIONS = {
+    "USER_REPORTED", "EXTERNAL_USER_REPORTED", "USER_REPORTED_EMAIL",
+}
 _STATUS_STAGES = {
     "RECRUITER_CONTACT": "response",
     "INTERVIEW": "interview",
@@ -161,6 +166,8 @@ def _job_source_resolution(connection, job_ids):
     if not ids:
         return {}
     lineage_sources = defaultdict(set)
+    unresolved_observations = set()
+    observed_jobs = set()
     for offset in range(0, len(ids), _QUERY_CHUNK):
         chunk = ids[offset:offset + _QUERY_CHUNK]
         rows = connection.execute(
@@ -190,6 +197,9 @@ def _job_source_resolution(connection, job_ids):
                 source = candidate if _valid_id(candidate) else None
             if source:
                 lineage_sources[row["job_id"]].add(source)
+            else:
+                unresolved_observations.add(row["job_id"])
+            observed_jobs.add(row["job_id"])
     job_rows = {}
     for offset in range(0, len(ids), _QUERY_CHUNK):
         chunk = ids[offset:offset + _QUERY_CHUNK]
@@ -198,13 +208,16 @@ def _job_source_resolution(connection, job_ids):
             job_rows[row["id"]] = row["attributes"]
     resolved = {}
     for job_id in ids:
-        sources = lineage_sources.get(job_id) or set()
-        if not sources:
+        if job_id in observed_jobs:
+            sources = lineage_sources.get(job_id, set())
+            if job_id in unresolved_observations or len(sources) != 1:
+                resolved[job_id] = "UNKNOWN"
+            else:
+                resolved[job_id] = next(iter(sources))
+        else:
             attributes = job_rows.get(job_id)
             candidate = attributes.get("source_id") if isinstance(attributes, dict) else None
-            if _valid_id(candidate):
-                sources.add(candidate)
-        resolved[job_id] = next(iter(sources)) if len(sources) == 1 else "UNKNOWN"
+            resolved[job_id] = candidate if _valid_id(candidate) else "UNKNOWN"
     return resolved
 
 
@@ -304,7 +317,6 @@ def _application_lineage(connection, profile_id, application_ids):
             receipts[row["entity_id"]].append(row)
     for application_id in application_ids:
         candidates = []
-        invalid = False
         for row in receipts.get(application_id, ()):
             payload = row["payload"]
             if not isinstance(payload, dict):
@@ -315,9 +327,6 @@ def _application_lineage(connection, profile_id, application_ids):
             raw_campaign = config.get("campaign_id")
             if raw_campaign is None:
                 continue
-            if not _valid_id(raw_campaign):
-                invalid = True
-                continue
             document_version = payload.get("document_version")
             if type(document_version) is not int or document_version < 0:
                 document_version = 0
@@ -325,7 +334,8 @@ def _application_lineage(connection, profile_id, application_ids):
             version = (version if isinstance(version, str)
                        and _CONFIGURATION_VERSION.fullmatch(version) else None)
             candidates.append({
-                "campaign_id": raw_campaign,
+                "campaign_id": raw_campaign if _valid_id(raw_campaign) else None,
+                "valid": _valid_id(raw_campaign),
                 "version": version,
                 "key": (_parse_utc(row["timestamp"]) or datetime.min.replace(tzinfo=timezone.utc),
                         document_version),
@@ -333,12 +343,7 @@ def _application_lineage(connection, profile_id, application_ids):
                 "timestamp": _canonical(row["timestamp"]),
                 "row_id": row["id"],
             })
-        if invalid:
-            lineage[application_id] = {
-                "campaign_id": None, "status": "INVALID",
-                "configuration_version": None,
-            }
-        elif not candidates:
+        if not candidates:
             lineage[application_id] = {
                 "campaign_id": None, "status": "MISSING",
                 "configuration_version": None,
@@ -346,6 +351,12 @@ def _application_lineage(connection, profile_id, application_ids):
         else:
             newest = max(candidate["key"] for candidate in candidates)
             winning = [candidate for candidate in candidates if candidate["key"] == newest]
+            if any(not candidate["valid"] for candidate in winning):
+                lineage[application_id] = {
+                    "campaign_id": None, "status": "INVALID",
+                    "configuration_version": None,
+                }
+                continue
             campaign_ids = {candidate["campaign_id"] for candidate in winning}
             if len(campaign_ids) != 1:
                 lineage[application_id] = {
@@ -582,23 +593,24 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             bucket(campaign_id, "UNKNOWN")
 
     for row in application_rows:
+        if not _in_window(row["created_moment"], start, end):
+            continue
         campaign_id = lineage[row["id"]]["campaign_id"]
         job_id = row["job_id"]
         source = job_sources.get(job_id, "UNKNOWN") if _valid_id(job_id) else "UNKNOWN"
         entry = bucket(campaign_id, source)
-        if _in_window(row["created_moment"], start, end):
-            entry["applications"].append({
-                "application_id": row["id"],
-                "job_id": job_id,
-                "created_at": row["created_iso"],
-                "state": row["state"],
-                "target": row["target"],
-                "lineage_status": lineage[row["id"]]["status"],
-                "campaign_configuration_version":
-                    lineage[row["id"]]["configuration_version"],
-                "_sort": (row["created_moment"], row["id"]),
-            })
-            entry["window_app_ids"].add(row["id"])
+        entry["applications"].append({
+            "application_id": row["id"],
+            "job_id": job_id,
+            "created_at": row["created_iso"],
+            "state": row["state"],
+            "target": row["target"],
+            "lineage_status": lineage[row["id"]]["status"],
+            "campaign_configuration_version":
+                lineage[row["id"]]["configuration_version"],
+            "_sort": (row["created_moment"], row["id"]),
+        })
+        entry["window_app_ids"].add(row["id"])
 
     deduplicated = defaultdict(dict)
     for event in stage_events:
@@ -707,12 +719,16 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
         drilldown_withdrawals, truncated_withdrawals = _bounded(withdrawals)
         has_funnel = bool(batches or applications or responses or interviews
                           or offers or rejections or withdrawals)
+        if sample_size == 0 and not has_funnel:
+            continue
         if campaign_id is None:
             coverage = "UNATTRIBUTED"
         elif has_funnel:
             coverage = "DISCOVERY_AND_FUNNEL"
-        else:
+        elif sample_size > 0:
             coverage = "DISCOVERY_ONLY"
+        else:
+            coverage = "UNATTRIBUTED"
         reports.append({
             "campaign_id": campaign_id,
             "campaign_name": report_name,

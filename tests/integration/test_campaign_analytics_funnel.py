@@ -25,6 +25,7 @@ from services.discovery.search_history import record_search_history
 from services.discovery.search_profiles import save_search_profile
 from services.documents.generate import prepare
 from services.matching import saved_search_results
+from services.tracking.email_status_store import apply_email_status, preview_email_status
 from tests.integration.test_spine import PROFILE
 
 
@@ -353,6 +354,8 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
         # Applications with explicit campaign receipts, legacy missing receipt,
         # ambiguous latest receipt, and malformed receipt.
         self._application("app-1", "job-app1", created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-1", "bad\ncampaign", CONFIG_V1,
+                      timestamp="2026-10-01T12:00:00Z")
         self._receipt("app-1", "campaign-a", CONFIG_V1,
                       timestamp="2026-10-08T12:00:00Z")
         self._application("app-2", "job-app2", created_at="2026-10-09T09:00:00Z")
@@ -618,6 +621,240 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
         )
         self.assertEqual(self._report("2026-10-08T00:00:00Z",
                                       "2026-10-13T00:00:00Z"), body)
+
+    def _source_candidate(self, job_id, label, *, timestamp, resolved_source):
+        source_id = "feed-a"
+        source = self.sources[source_id]
+        company_source_id = self.company_sources[source_id]
+        posting_id = f"post-{job_id}-{label}"
+        raw = {"synthetic": True, "label": label}
+        encoded = json.dumps(raw, sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":"))
+        checksum = hashlib.sha256(encoded.encode()).hexdigest()
+        snapshot_id = identity(posting_id, checksum)
+        normalized = {
+            "title": f"Role {job_id}",
+            "description": "Synthetic funnel role",
+            "skills": ["Python"], "location": "Remote",
+            "remote_type": "REMOTE", "requisition": job_id,
+            "attributes": {
+                "provider": "mock", "tenant": source_id,
+                "source_endpoint": source["endpoint"],
+                **({"source_id": source_id} if resolved_source else {}),
+            },
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(m.postings.insert().values(
+                id=posting_id, job_id=job_id, source=source["endpoint"],
+                source_job_id=f"native-{job_id}-{label}",
+                source_url=source["endpoint"],
+                application_url=f"https://{source_id}.example.test/apply/{job_id}",
+                raw=raw, fetched_at=timestamp,
+            ))
+            connection.execute(m.posting_snapshots.insert().values(
+                id=snapshot_id, posting_id=posting_id, raw=raw,
+                sha256=checksum, retrieved_at=timestamp,
+            ))
+            observation_id = record_observation(
+                connection, company_source_id=company_source_id,
+                observed_at=timestamp, succeeded=True, available=True,
+                enumerated=1, accepted=1, completeness_sum=1.0,
+                salary_known=0, source_endpoint=source["endpoint"],
+            )
+            if resolved_source:
+                record_candidate(
+                    connection, posting_id=posting_id,
+                    company_source_id=company_source_id,
+                    observation_id=observation_id,
+                    normalized=normalized,
+                )
+            else:
+                connection.execute(m.posting_value_candidates.insert().values(
+                    id=identity("posting-value", posting_id, snapshot_id,
+                                company_source_id, observation_id,
+                                json.dumps(normalized, sort_keys=True, separators=(",", ":"))),
+                    posting_id=posting_id,
+                    posting_snapshot_id=snapshot_id,
+                    company_source_id=company_source_id,
+                    quality_observation_id=observation_id,
+                    observed_at=timestamp,
+                    first_party_observed=None,
+                    normalized=normalized,
+                    application_url="",
+                ))
+
+    def test_reviewed_email_status_events_count_in_funnel(self):
+        self._job("job-email", "feed-a")
+        self._application("app-email", "job-email",
+                          created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-email", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z")
+        interview = preview_email_status(
+            self.store, "fixture", "app-email",
+            "Subject: Interview\n\nWe would like to invite you to an interview.",
+        )
+        self.assertEqual(interview["suggested_status"], "INTERVIEW")
+        applied = apply_email_status(
+            self.store, "fixture", "app-email", interview["preview_id"],
+            "review-interview-1", "INTERVIEW",
+            interview["expected_tracking_sequence"], True,
+        )
+        self.assertEqual(applied["attribution"], "USER_REPORTED_EMAIL")
+        offer = preview_email_status(
+            self.store, "fixture", "app-email",
+            "We are pleased to offer you the position.",
+        )
+        self.assertEqual(offer["suggested_status"], "OFFER")
+        apply_email_status(
+            self.store, "fixture", "app-email", offer["preview_id"],
+            "review-offer-1", "OFFER", offer["expected_tracking_sequence"], True,
+        )
+
+        body = self._report()
+        report, = body["campaigns"]
+        self.assertEqual(report["campaign_id"], "campaign-a")
+        self.assertEqual(report["source"], "feed-a")
+        self.assertEqual(report["applications"], 1)
+        self.assertEqual(report["interviews"], 1)
+        self.assertEqual(report["outcomes"]["offers"], 1)
+        interview_record, = report["drilldown"]["interviews"]
+        self.assertEqual(interview_record["attribution"], "USER_REPORTED_EMAIL")
+        self.assertEqual(interview_record["kind"], "INTERVIEW")
+        offer_record, = report["drilldown"]["outcomes"]["offers"]
+        self.assertEqual(offer_record["attribution"], "USER_REPORTED_EMAIL")
+
+    def test_out_of_window_application_and_run_do_not_create_empty_groups(self):
+        self._job("job-old", "feed-a")
+        self._application("app-old", "job-old",
+                          created_at="2026-10-01T12:00:00Z")
+        self._receipt("app-old", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-01T12:00:00Z")
+        self._job("job-legacy-old", "feed-a")
+        self._application("app-legacy-old", "job-legacy-old",
+                          created_at="2026-10-01T12:00:00Z")
+        self._record_run("old-run", "fixture", "campaign-a",
+                         CAMPAIGN_A_SNAPSHOT, finished_at="2026-10-01T12:00:00Z")
+
+        empty = self._report("2026-11-01T00:00:00Z", "2026-11-02T23:59:59Z")
+        self.assertEqual(empty["campaigns"], [])
+
+        populated = self._report("2026-10-01T00:00:00Z",
+                                 "2026-10-01T23:59:59Z")
+        groups = {(item["campaign_id"], item["source"]): item
+                  for item in populated["campaigns"]}
+        self.assertEqual(groups[("campaign-a", "feed-a")]["applications"], 1)
+        self.assertEqual(groups[("campaign-a", "feed-a")]["attribution_coverage"],
+                         "DISCOVERY_AND_FUNNEL")
+        self.assertEqual(groups[(None, "feed-a")]["applications"], 1)
+        self.assertEqual(groups[(None, "feed-a")]["attribution_coverage"],
+                         "UNATTRIBUTED")
+
+    def test_stale_malformed_receipt_does_not_poison_newer_valid_link(self):
+        self._job("job-receipt-good", "feed-a")
+        self._application("app-receipt-good", "job-receipt-good",
+                          created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-receipt-good", "bad\ncampaign", CONFIG_V1,
+                      timestamp="2026-10-01T12:00:00Z")
+        self._receipt("app-receipt-good", "campaign-a", CONFIG_V2,
+                      timestamp="2026-10-08T12:00:00Z")
+        self._job("job-receipt-bad", "feed-a")
+        self._application("app-receipt-bad", "job-receipt-bad",
+                          created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-receipt-bad", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-01T12:00:00Z")
+        self._receipt("app-receipt-bad", "bad\ncampaign", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z")
+
+        body = self._report("2026-10-08T00:00:00Z", "2026-10-09T00:00:00Z")
+        groups = {(item["campaign_id"], item["source"]): item
+                  for item in body["campaigns"]}
+        good = groups[("campaign-a", "feed-a")]["drilldown"]["applications"]
+        self.assertEqual(len(good), 1)
+        self.assertEqual(good[0]["application_id"], "app-receipt-good")
+        self.assertEqual(good[0]["lineage_status"], "ATTRIBUTED")
+        self.assertEqual(good[0]["campaign_configuration_version"], CONFIG_V2)
+        bad = groups[(None, "feed-a")]["drilldown"]["applications"]
+        self.assertEqual(len(bad), 1)
+        self.assertEqual(bad[0]["application_id"], "app-receipt-bad")
+        self.assertEqual(bad[0]["lineage_status"], "INVALID")
+
+    def test_partially_unresolved_source_observation_stays_unknown(self):
+        self._job("job-partial-source")
+        self._source_candidate("job-partial-source", "resolved",
+                               timestamp="2026-10-01T08:00:00Z",
+                               resolved_source=True)
+        self._source_candidate("job-partial-source", "unresolved",
+                               timestamp="2026-10-01T08:05:00Z",
+                               resolved_source=False)
+        self._application("app-partial-source", "job-partial-source",
+                          created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-partial-source", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z")
+        body = self._report("2026-10-08T00:00:00Z", "2026-10-09T00:00:00Z")
+        self.assertEqual(
+            [(item["campaign_id"], item["source"], item["applications"])
+             for item in body["campaigns"]],
+            [("campaign-a", "UNKNOWN", 1)],
+        )
+
+    def test_drillthrough_truncates_display_lists_but_keeps_exact_counts(self):
+        profile_version = self.store.profile("fixture")["version"]
+        count = 501
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), [{
+                "id": f"trunc-job-{index:03d}", "company_id": "funnel-company",
+                "requisition": f"trunc-job-{index:03d}",
+                "title": f"Role {index}", "description": "Synthetic role",
+                "skills": ["Python"], "location": "Remote",
+                "remote_type": "REMOTE",
+                "attributes": {"source_id": "feed-a"},
+            } for index in range(count)])
+            connection.execute(m.routes.insert().values(
+                id="trunc-route", job_id="trunc-job-000",
+                company_id="funnel-company", provider="mock", tenant="trunc",
+                requisition="trunc", url="https://trunc.example.test/route",
+            ))
+            connection.execute(m.applications.insert(), [{
+                "id": f"trunc-app-{index:03d}",
+                "job_id": f"trunc-job-{index:03d}",
+                "route_id": "trunc-route", "profile_id": "fixture",
+                "profile_version": profile_version, "state": "PREPARED",
+                "target": "REAL", "fact_ids": [], "trace": [],
+                "document_version": 1,
+                "created_at": "2026-10-08T12:00:00Z",
+            } for index in range(count)])
+            connection.execute(m.audit.insert(), [{
+                "id": f"trunc-receipt-{index:03d}",
+                "entity_id": f"trunc-app-{index:03d}",
+                "action": "DOCUMENTS_PREPARED",
+                "payload": {
+                    "document_version": 1,
+                    "profile_version": profile_version,
+                    "preparation_config": {
+                        "campaign_id": "campaign-a",
+                        "campaign_configuration_version": CONFIG_V1,
+                    },
+                },
+                "timestamp": "2026-10-08T12:00:00Z",
+            } for index in range(count)])
+            connection.execute(m.audit.insert(), [{
+                "id": identity("application-tracking-event", "fixture",
+                               f"trunc-app-{index:03d}", f"trunc-response-{index:03d}"),
+                "entity_id": identity("application-tracking", "fixture",
+                                      f"trunc-app-{index:03d}"),
+                "action": "APPLICATION_PIPELINE_STATUS",
+                "payload": {"status": "RECRUITER_CONTACT",
+                            "attribution": "USER_REPORTED", "sequence": 1},
+                "timestamp": "2026-10-09T12:00:00Z",
+            } for index in range(count)])
+
+        body = self._report("2026-10-08T00:00:00Z", "2026-10-10T00:00:00Z")
+        report, = body["campaigns"]
+        self.assertEqual(report["applications"], count)
+        self.assertEqual(report["responses"], count)
+        self.assertEqual(len(report["drilldown"]["applications"]), 500)
+        self.assertEqual(len(report["drilldown"]["responses"]), 500)
+        self.assertTrue(report["drilldown"]["truncated"])
 
     def test_time_window_filters_each_stage_and_preserves_configuration(self):
         self._seed_known_funnel()
