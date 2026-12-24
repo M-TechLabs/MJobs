@@ -62,6 +62,42 @@ def is_file_input(field) -> bool:
             and field.get("input_type") == "file")
 
 
+def file_controls_browser_visible(page, analysis) -> bool:
+    """Probe every analyzed file control in the live page; absent evidence fails closed.
+
+    The shared analyzer does not report visibility for file controls, so the
+    browser is asked directly: each analyzed control must be visible and enabled,
+    and the live file-control count must match the analysis. Upload still
+    requires exactly the expected document controls, so DOM controls the
+    analyzer omitted are rejected there.
+    """
+    if not isinstance(analysis, Mapping) or not isinstance(analysis.get("fields"), list):
+        return False
+    documents = [field for field in analysis["fields"] if is_file_input(field)]
+    if not documents:
+        return True
+    try:
+        if count_page_selector(page, 'input[type="file"]', scope_selector="form") != len(documents):
+            return False
+        for index in range(len(documents)):
+            control = page.locator('form input[type="file"]').nth(index)
+            if call_bounded_browser_operation(page, control, "is_visible") is not True:
+                return False
+            if call_bounded_browser_operation(page, control, "is_enabled") is not True:
+                return False
+    except (OperationCancelled, OperationTimedOut, OperationControlUnavailable):
+        raise
+    except Exception:  # noqa: BLE001 - any probe failure fails closed.
+        return False
+    return True
+
+
+def fixture_receipt_path(page) -> bool:
+    """True only for an owned loopback fixture receipt at a ``/confirmation`` path."""
+    parsed = _loopback_http_url(page)
+    return parsed is not None and parsed.path.endswith("/confirmation")
+
+
 def owned_fixture_review_required(adapter, analysis) -> bool:
     """Review gate used only after an owned loopback fixture page is verified.
 
@@ -107,14 +143,16 @@ class GreenhouseApplicationAdapter:
 
     provider = "greenhouse"
 
+    # Owned-fixture actions this adapter claims; kept out of capabilities() so the
+    # frozen seven-key confidence contract (adapter_confidence.py) stays unchanged.
+    owned_fixture_actions = frozenset({"field_fill", "confirmation"})
+
     def capabilities(self) -> dict[str, bool]:
         """Return only behavior implemented and safe in this adapter slice."""
         return {
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
-            "mock_fixture_field_fill": True,
-            "mock_fixture_confirmation": True,
             "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,

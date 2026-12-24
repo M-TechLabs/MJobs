@@ -31,8 +31,6 @@ EXPECTED_CAPABILITIES = {
     "route_normalization": True,
     "form_metadata_extraction": True,
     "human_review_for_uncertainty": True,
-    "mock_fixture_field_fill": True,
-    "mock_fixture_confirmation": True,
     "mock_fixture_upload": True,
     "document_upload": False,
     "live_form_interaction": False,

@@ -125,14 +125,16 @@ class LeverApplicationAdapter(GreenhouseApplicationAdapter):
 
     provider = "lever"
 
+    # Owned-fixture actions this adapter claims; kept out of capabilities() so the
+    # frozen seven-key confidence contract (adapter_confidence.py) stays unchanged.
+    owned_fixture_actions = frozenset({"field_fill", "confirmation"})
+
     def capabilities(self) -> dict[str, bool]:
         """Return only behavior implemented and safe in this adapter slice."""
         return {
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
-            "mock_fixture_field_fill": True,
-            "mock_fixture_confirmation": True,
             "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,

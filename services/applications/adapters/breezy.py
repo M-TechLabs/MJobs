@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 from services.applications.adapters.greenhouse import (
-    GreenhouseApplicationAdapter, owned_fixture_review_required,
+    GreenhouseApplicationAdapter, fixture_receipt_path, owned_fixture_review_required,
 )
 from services.applications.form_analysis import (
     analyze_controls, analyze_form_page, call_bounded_browser_operation,
@@ -390,14 +390,16 @@ class BreezyApplicationAdapter:
 
     provider = "breezy"
 
+    # Owned-fixture actions this adapter claims; kept out of capabilities() so the
+    # frozen seven-key confidence contract (adapter_confidence.py) stays unchanged.
+    owned_fixture_actions = frozenset({"field_fill", "confirmation"})
+
     def capabilities(self) -> dict[str, bool]:
         """Declare the narrow inspection-only boundary implemented here."""
         return {
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
-            "mock_fixture_field_fill": True,
-            "mock_fixture_confirmation": True,
             "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,
@@ -626,6 +628,8 @@ class BreezyApplicationAdapter:
         if check is not None:
             check()
         _require_owned_fixture(page)
+        if not fixture_receipt_path(page):
+            return {"status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_NOT_RECEIPT_PATH"}
         selector = '[data-breezy-fixture-confirmation="true"]'
         if count_page_selector(page, selector, check=check) != 1:
             return {"status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_UNAVAILABLE"}

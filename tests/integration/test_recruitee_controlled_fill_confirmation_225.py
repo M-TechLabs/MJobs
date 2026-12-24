@@ -6,6 +6,7 @@ import unittest
 
 from playwright.sync_api import sync_playwright
 
+from services.applications.adapters.greenhouse import file_controls_browser_visible
 from services.applications.adapters.recruitee import RecruiteeApplicationAdapter
 from services.applications.upload_integrity import snapshot_bytes
 
@@ -126,11 +127,11 @@ class RecruiteeControlledFillConfirmation225Tests(unittest.TestCase):
             browser = playwright.chromium.launch(headless=True)
             try:
                 page = browser.new_page()
-                fixture = "http://127.0.0.1:8766/ats/native/recruitee/receipt"
+                fixture = "http://127.0.0.1:8766/ats/native/recruitee/receipt/confirmation"
                 body = {"html": "<!doctype html><html><body><p>Still processing.</p></body></html>"}
 
                 def serve_fixture(route):
-                    if route.request.url != fixture:
+                    if route.request.url not in {fixture, fixture.removesuffix("/confirmation")}:
                         raise AssertionError("fixture attempted a non-owned browser request")
                     route.fulfill(status=200, content_type="text/html", body=body["html"])
 
@@ -139,6 +140,15 @@ class RecruiteeControlledFillConfirmation225Tests(unittest.TestCase):
                 self.assertEqual(adapter.detect_mock_fixture_confirmation(page), {
                     "status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_UNAVAILABLE",
                 })
+                body["html"] = '''<!doctype html><html><body>
+                  <p data-recruitee-fixture-confirmation="true"
+                     data-confirmation-reference="receipt-1">Received</p>
+                </body></html>'''
+                page.goto(fixture.removesuffix("/confirmation"))
+                self.assertEqual(adapter.detect_mock_fixture_confirmation(page), {
+                    "status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_NOT_RECEIPT_PATH",
+                })
+                page.goto(fixture)
 
                 body["html"] = '''<!doctype html><html><body>
                   <p data-recruitee-fixture-confirmation="true"
@@ -212,3 +222,32 @@ class RecruiteeControlledFillConfirmation225Tests(unittest.TestCase):
         adapter = RecruiteeApplicationAdapter()
         with self.assertRaisesRegex(ValueError, "^RECRUITEE_OWNED_FIXTURE_REQUIRED$"):
             adapter.upload_mock_fixture_documents(PublicPage(), {"status": "PASS", "fields": []}, [])
+
+    def test_hidden_file_control_without_visible_evidence_requires_review(self):
+        adapter = RecruiteeApplicationAdapter()
+        form = '''<!doctype html><html><body><form method="post"
+          action="/ats/native/recruitee/H/confirmation">
+          <input id="full_name" name="full_name" aria-label="Full name" required>
+          <input id="email" name="email" aria-label="Email" type="email" required>
+          <input id="resume_upload" name="resume" aria-label="Resume" type="file" required
+            style="display:none">
+          <button type="submit">Submit fixture</button></form></body></html>'''
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+
+                def serve(route):
+                    if route.request.url == "http://127.0.0.1:8771/ats/native/recruitee/H":
+                        route.fulfill(status=200, content_type="text/html", body=form)
+                    else:
+                        raise AssertionError("fixture attempted a non-owned browser request")
+
+                page.route("**/*", serve)
+                page.goto("http://127.0.0.1:8771/ats/native/recruitee/H")
+                analysis = adapter.analyze_page(page)
+                self.assertTrue(adapter._review_required_for_page(page, analysis))
+                self.assertFalse(file_controls_browser_visible(page, analysis))
+            finally:
+                browser.close()

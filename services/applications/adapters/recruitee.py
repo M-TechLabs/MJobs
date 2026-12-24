@@ -14,7 +14,8 @@ from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 from services.applications.adapters.greenhouse import (
-    GreenhouseApplicationAdapter, owned_fixture_review_required,
+    GreenhouseApplicationAdapter, file_controls_browser_visible,
+    fixture_receipt_path, owned_fixture_review_required,
 )
 from services.applications.form_analysis import (
     call_bounded_browser_operation,
@@ -72,13 +73,15 @@ class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
 
     provider = "recruitee"
 
+    # Owned-fixture actions this adapter claims; kept out of capabilities() so the
+    # frozen seven-key confidence contract (adapter_confidence.py) stays unchanged.
+    owned_fixture_actions = frozenset({"field_fill", "confirmation"})
+
     def capabilities(self) -> dict[str, bool]:
         return {
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
-            "mock_fixture_field_fill": True,
-            "mock_fixture_confirmation": True,
             "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,
@@ -113,6 +116,8 @@ class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
             self._require_owned_fixture_page(page)
         except ValueError:
             return self.requires_human_review(analysis)
+        if not file_controls_browser_visible(page, analysis):
+            return True
         return owned_fixture_review_required(self, analysis)
 
     def fill_mock_fixture_fields(self, page, analysis, approved_values, *, check=None):
@@ -170,6 +175,8 @@ class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
         if check is not None:
             check()
         self._require_owned_fixture_page(page)
+        if not fixture_receipt_path(page):
+            return {"status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_NOT_RECEIPT_PATH"}
         selector = '[data-recruitee-fixture-confirmation="true"]'
         matches = count_page_selector(page, selector, check=check)
         if matches != 1:

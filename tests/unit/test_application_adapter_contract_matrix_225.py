@@ -386,9 +386,10 @@ def test_decided_review_only_providers_refuse_actions_and_handoff(provider):
         "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
         "fields": [{"id": "synthetic", "review_reason": "UNKNOWN_QUESTION"}],
     }) is True
-    for capability in ("autofill", "mock_fixture_field_fill", "document_upload",
+    for capability in ("autofill", "document_upload",
                        "mock_fixture_upload", "live_form_interaction", "submission"):
         assert declared.get(capability, False) is False, (provider, capability)
+    assert "field_fill" not in getattr(adapter, "owned_fixture_actions", frozenset()), provider
     for operation in ("fill", "fill_mock_fixture_fields", "set_input_files",
                       "click", "submit"):
         assert not callable(getattr(adapter, operation, None)), (provider, operation)
@@ -559,10 +560,11 @@ def test_seven_stage_contract_matrix_accounts_for_every_registered_adapter():
         assert declared.get("mock_fixture_upload", False) is (
             provider in stage_providers["upload"]
         ), ("upload", provider)
-        assert declared.get("mock_fixture_field_fill", False) is (
+        owned_actions = getattr(adapter, "owned_fixture_actions", frozenset())
+        assert ("field_fill" in owned_actions) is (
             provider in stage_providers["field_fill"]
         ), ("field_fill", provider)
-        assert declared.get("mock_fixture_confirmation", False) is (
+        assert ("confirmation" in owned_actions) is (
             provider in stage_providers["confirmation"]
         ), ("confirmation", provider)
         assert callable(getattr(adapter, "validate_page", None)) is (

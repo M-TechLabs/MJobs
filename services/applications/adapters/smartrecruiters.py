@@ -29,7 +29,8 @@ from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 from services.applications.adapters.greenhouse import (
-    GreenhouseApplicationAdapter, owned_fixture_review_required,
+    GreenhouseApplicationAdapter, file_controls_browser_visible,
+    fixture_receipt_path, owned_fixture_review_required,
 )
 from services.applications.form_analysis import (
     analyze_form_page, call_bounded_browser_operation, count_page_selector,
@@ -171,14 +172,16 @@ class SmartRecruitersApplicationAdapter:
 
     provider = "smartrecruiters"
 
+    # Owned-fixture actions this adapter claims; kept out of capabilities() so the
+    # frozen seven-key confidence contract (adapter_confidence.py) stays unchanged.
+    owned_fixture_actions = frozenset({"field_fill", "confirmation"})
+
     def capabilities(self) -> dict[str, bool]:
         """Declare only route recognition and value-free review support."""
         return {
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
-            "mock_fixture_field_fill": True,
-            "mock_fixture_confirmation": True,
             "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,
@@ -363,6 +366,8 @@ class SmartRecruitersApplicationAdapter:
             _require_owned_fixture(page)
         except ValueError:
             return self.requires_human_review(analysis)
+        if not file_controls_browser_visible(page, analysis):
+            return True
         return owned_fixture_review_required(self, analysis)
 
     def upload_mock_fixture_documents(self, page, analysis, snapshots, *, check=None):
@@ -385,6 +390,8 @@ class SmartRecruitersApplicationAdapter:
         if check is not None:
             check()
         _require_owned_fixture(page)
+        if not fixture_receipt_path(page):
+            return {"status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_NOT_RECEIPT_PATH"}
         selector = '[data-smartrecruiters-fixture-confirmation="true"]'
         if count_page_selector(page, selector, check=check) != 1:
             return {"status": "UNKNOWN", "reason": "FIXTURE_CONFIRMATION_UNAVAILABLE"}

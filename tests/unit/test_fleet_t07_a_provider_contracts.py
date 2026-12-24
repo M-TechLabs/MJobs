@@ -19,15 +19,10 @@ class FleetT07ProviderContractTests(unittest.TestCase):
             "document_upload", "live_form_interaction", "submission",
         }
 
-        owned_fixture_keys = {"mock_fixture_field_fill", "mock_fixture_confirmation"}
         for adapter in adapters:
             with self.subTest(provider=adapter.provider):
                 capabilities = adapter.capabilities()
-                required = expected | (
-                    owned_fixture_keys
-                    if adapter.provider in {"smartrecruiters", "workable"} else set()
-                )
-                self.assertEqual(set(capabilities), required)
+                self.assertEqual(set(capabilities), expected)
                 self.assertTrue(all(type(value) is bool for value in capabilities.values()))
 
     def test_adapters_normalize_to_the_same_route_identity_shape(self):

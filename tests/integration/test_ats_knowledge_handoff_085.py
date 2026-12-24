@@ -103,8 +103,6 @@ class AtsKnowledgeHandoff085Tests(unittest.TestCase):
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
             "live_form_interaction": False,
-            "mock_fixture_confirmation": True,
-            "mock_fixture_field_fill": True,
             "mock_fixture_upload": True,
             "route_normalization": True,
             "submission": False,
