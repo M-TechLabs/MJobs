@@ -282,6 +282,44 @@ class SavedSearchSchedulerTests(unittest.TestCase):
                 m.audit.c.action == "SEARCH_PROFILE_SCHEDULE_ENQUEUED")).mappings().one()
         self.assertEqual(receipt["payload"]["scheduled_for"], "2026-10-08T12:00:00+00:00")
 
+    def set_discovery_switch(self, enabled):
+        switches = {
+            "discovery_enabled": enabled,
+            "company_discovery_enabled": True,
+            "ai_processing_enabled": False,
+            "document_generation_enabled": True,
+            "application_prep_enabled": True,
+            "auto_submit_enabled": False,
+        }
+        self.store.save_profile({
+            **PROFILE, "preferences": {"automation_switches": switches},
+        })
+
+    def test_off_discovery_switch_pauses_scheduled_searches_without_losing_state(self):
+        source_id = configure_source(self.store, "paused-switch", poll_interval=300, jitter_seconds=0)
+        self.add_search("paused-search", source_id, 600)
+        self.set_discovery_switch(False)
+
+        paused = schedule_due_sources(self.store, self.at)
+
+        self.assertEqual(paused["scheduled"], [])
+        self.assertEqual(paused["saved_searches"]["scheduled"], [])
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.operations.c.id)).all(), [])
+            self.assertEqual(connection.execute(select(m.audit.c.id).where(
+                m.audit.c.action == "SEARCH_PROFILE_SCHEDULE_ENQUEUED")).all(), [])
+            search = connection.execute(select(
+                m.search_profiles.c.enabled, m.search_profiles.c.criteria,
+            ).where(m.search_profiles.c.id == "paused-search")).one()
+        self.assertTrue(search.enabled)
+        self.assertEqual(search.criteria["scheduler"]["interval_seconds"], 600)
+
+        self.set_discovery_switch(True)
+        resumed = schedule_due_sources(self.store, self.at)
+
+        self.assertEqual(len(resumed["saved_searches"]["scheduled"]), 1)
+        self.assertEqual(resumed["saved_searches"]["scheduled"][0]["search_profile_id"], "paused-search")
+
     def test_disabled_search_and_active_source_operations_are_not_enqueued(self):
         disabled_source = configure_source(self.store, "disabled-search", poll_interval=300, jitter_seconds=0)
         active_source = configure_source(self.store, "active-search", poll_interval=300, jitter_seconds=0)

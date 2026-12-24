@@ -26,6 +26,7 @@ const sensitiveQuestion = /\b(race|ethnic\w*|gender|sex|sexual orientation|disab
 // Check ability wording independently so "not unable" still differs from "unable".
 const abilityNegation = /\b(?:unable|incapable|lack(?:s|ed|ing)?)\b/i;
 const questionNegation = /\b(?:no|not|never|without|neither|nor|unavailable|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|couldn['’]t|didn['’]t|doesn['’]t|don['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|mustn['’]t)\b/i;
+const fuzzyFillerWords=new Set(['a','an','the','please']);
 const privateOrLegalQuestion = /\b(?:national origin|military service|served in the armed forces|social security(?: number)?|ssn|national id|arrest\w*|expected salary|expected compensation|salary requirements?|restrictive covenants?|legal certifications?|(?:at least |over |under )?\d{1,3}\s*(?:years?\s*(?:of age|old|or older)|\+\s*years?\b(?!\s+(?:experience|of\s+(?:[\w.+#/-]+\s+)*experience)\b))|permi(?:tted|ssion) to work|allow\w* to work|medical\w*|health(?:care)?\s+(?:condition|status|history)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
 // Age wording needs age context so "over 18 years of experience" stays ordinary.
 const minimumAgeQuestion = /(?:(?:at least|over|under|older than|younger than|above|below|over the age of|above the age of|under the age of|below the age of|reached the age of|turned the age of|attained the age of|minimum age(?: requirement)?(?: of)?|aged?)\s+(?:1[3-9]|[2-9][0-9]|sixteen|eighteen|twenty[-\s]?one)(?:\s*\(\d+\))?(?=\s*(?:[?.!,;:]|$|years?\s*(?:[?.!,;:]|$|old|of age|or\s+(?:older|over|above|more)|and\s+(?:over|older))|or\s+(?:older|over|above|more)|and\s+(?:over|older)|\+))|\b(?:1[3-9]|[2-9][0-9]|sixteen|eighteen|twenty[-\s]?one)(?:\s*\(\d+\))?\s*\+\s*(?:years?\s*(?:old|of age)|(?:or|and)\s+(?:older|over|above|more))\b|\b(?:1[3-9]|[2-9][0-9]|sixteen|eighteen|twenty[-\s]?one)(?:\s*\(\d+\))?\s*\+\s*years?\b(?!\s+(?:experience|of\s+(?:[\w.+#/-]+\s+)*experience)\b)|\b(?:1[3-9]|[2-9][0-9]|sixteen|eighteen|twenty[-\s]?one)(?:\s*\(\d+\))?\s*\+(?!\s*years?\b)|\b(?:1[3-9]|[2-9][0-9]|sixteen|eighteen|twenty[-\s]?one)(?:\s*\(\d+\))?\s+years?\s*(?:old|of age)\b|\b(?:1[3-9]|[2-9][0-9]|sixteen|eighteen|twenty[-\s]?one)(?:\s*\(\d+\))?\s+years?\s+(?:(?:or|and)\s+)?(?:older|over|above|more)\b(?!\s+(?:of\s+)?(?:[\w.+#/-]+\s+)*experience\b)|\b(?:1[3-9]|[2-9][0-9]|sixteen|eighteen|twenty[-\s]?one)(?:\s*\(\d+\))?\s+(?:or|and)\s+(?:older|over|above|more)\b(?!\s*(?:years?|of)\b)(?!\s+(?:of\s+)?(?:[\w.+#/-]+\s+)*experience\b)|\b(?:are|is)\s+(?:you\s+|the\s+applicant\s+)?(?:1[3-9]|[2-9][0-9]|sixteen|eighteen|twenty[-\s]?one)\b(?!\s+(?:of\s+)?(?:[\w.+#/-]+\s+)*experience\b)(?=\s*(?:[?.!,;:]|$|\b(?:years?|or|and)\b))|\b(?:of\s+)?legal\s+(?:working\s+)?age\b|\bminimum\s+(?:working|employment)\s+age\b|\b(?:meet|satisfy)\s+(?:the\s+)?(?:minimum\s+)?(?:legal\s+)?age\s+(?:requirement|criteria)\b|\b(?:are\s+you|is\s+the\s+applicant)\s+(?:a\s+)?minor\b)/i;
@@ -44,18 +45,33 @@ export const normalizeAnswerQuestion = (value:string) => value.toLowerCase().mat
 
 const semanticQuestionKey = (value:string) => {
   const normalized=normalizeAnswerQuestion(value);
-  // This is a deliberately exact, ordinary availability paraphrase. Do not
-  // generalize it to adjacent scheduling questions or infer an answer.
-  if(normalized==='are you available to work weekends'||normalized==='can you work weekends'||normalized==='can you work on weekends')
-    return 'can you work weekends';
+  // Normalize before curated rewrites to match the backend matcher ordering.
   return normalizeAnswerQuestion(normalized
+    // Curate only ordinary weekend-availability paraphrases. Weekday, negated,
+    // and sensitive/legal questions stay outside this equivalence.
+    .replace(/\b(?:are you available (?:to work )?(?:on )?weekends|can you work (?:on )?weekends)\b/gi,'can you work weekends')
+    // Keep relocation willingness distinct from travel and location terms.
+    .replace(/\b(?:are you open to relocation|are you willing to relocate)\b/gi,'are you willing to relocate')
     .replace(/\b(coding|software development)\s+languages?\b/gi,'programming languages')
     // A narrow ordinary-question synonym; this is not a general semantic model.
     .replace(/\bcloud providers\b/gi,'cloud platforms')
     // Expand only the standard ITSM acronym, not adjacent service-desk wording.
     .replace(/\bitsm\b/gi,'it service management')
+    // Expand this specific business-software acronym, not other CRM meanings.
+    .replace(/\bcrm\b/gi,'customer relationship management')
+    // Keep current, targeted, and desired role wording distinct by normalizing
+    // the job-title synonym only within the role phrase.
+    .replace(/\bjob titles\b/gi,'positions')
+    .replace(/\bjob title\b/gi,'position')
+    // These full question forms ask about a completed bachelor's credential;
+    // studying toward it remains a different answer.
+    .replace(/\bhave you (?:earned|completed) (?:a|your) bachelor(?:'|\s)?s degree\b/gi,'have you earned a bachelors degree')
+    // Match only when the skill and every contextual word remain identical.
+    .replace(/\bdo you have experience (?:with|using)\b/gi,'have you used')
     .replace(/\b(what|which)\b/gi,'which')
-    .replace(/\bworked with\b/gi,'used'));
+    .replace(/\bworked with\b/gi,'used')
+    // Whole-phrase shorthand only, matching the backend matcher.
+    .replace(/\btech stack\b/gi,'technology stack'));
 };
 
 const tokenEditDistance = (left:string[],right:string[]) => {
@@ -88,14 +104,20 @@ export function matchAnswerQuestion(question:string,savedQuestion:string):Answer
 
   const left=normalized.split(' ');
   const right=saved.split(' ');
-  if(Math.max(left.length,right.length)>40||Math.min(left.length,right.length)<5)return null;
-  const leftWords=new Set(left),rightWords=new Set(right);
-  let overlap=0;
-  for(const word of leftWords)if(rightWords.has(word))overlap++;
-  const union=new Set([...leftWords,...rightWords]).size;
-  const score=1-tokenEditDistance(left,right)/Math.max(left.length,right.length);
-  if(overlap/union<0.7||score<0.75)return null;
-  return {method:'FUZZY',score:Number(score.toFixed(3))};
+  const leftCore=left.filter(word=>!fuzzyFillerWords.has(word));
+  const rightCore=right.filter(word=>!fuzzyFillerWords.has(word));
+  // Fuzzy matching allows only no-meaning filler word differences; token
+  // substitutions, insertions and deletions of anything else are rejected.
+  if(!leftCore.length||leftCore.length!==rightCore.length||
+     leftCore.some((word,index)=>word!==rightCore[index]))return null;
+  const length=Math.max(left.length,right.length);
+  if(length>40)return null;
+  const distance=tokenEditDistance(left,right);
+  // Round half up at three decimals identically to the Python matcher.
+  const thousandths=Math.floor(((length-distance)*2000+length)/(2*length));
+  const score=thousandths/1000;
+  if(score<0.75)return null;
+  return {method:'FUZZY',score};
 }
 
 export function suggestAnswers(question:string,answers:ReusableAnswerCandidate[],policy:AnswerSuggestionPolicy={

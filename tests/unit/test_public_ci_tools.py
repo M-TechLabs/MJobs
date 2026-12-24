@@ -146,7 +146,8 @@ class PublicCITests(unittest.TestCase):
         profile.write_text(json.dumps({'seconds': timings, 'case_seconds': cases}))
         targets, weights = target_weights(sorted(paths), timings, cases)
         for count in (1, 2, 3, 4):
-            before = weighted_groups(targets, count, weights)
+            before = weighted_groups(targets, count, weights,
+                                     parallel_nodes=frozenset(SPLIT_NODES))
             after = [select_files(self.root, 'integration', i, count) for i in range(count)]
             with self.subTest(count=count):
                 self.assertEqual(sorted(t for g in after for t in g), sorted(targets))

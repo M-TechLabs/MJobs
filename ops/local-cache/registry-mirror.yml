@@ -1,0 +1,26 @@
+# Pull-through cache for Docker Hub. Clients (the local DinD daemons) only read
+# from it; the distribution proxy mode rejects pushes and the storage delete API
+# is disabled. Standard ports stay inside the Docker network; no host port is
+# published.
+version: 0.1
+log:
+  level: info
+storage:
+  delete:
+    enabled: false
+  cache:
+    blobdescriptor: inmemory
+  filesystem:
+    rootdirectory: /var/lib/registry
+proxy:
+  remoteurl: https://registry-1.docker.io
+  ttl: 168h
+http:
+  addr: :5000
+  headers:
+    X-Content-Type-Options: [nosniff]
+health:
+  storagedriver:
+    enabled: true
+    interval: 10s
+    threshold: 3

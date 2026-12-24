@@ -12,11 +12,12 @@ SALARY_MALFORMED = "SALARY_MALFORMED"
 
 
 def _is_finite_real(value):
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    if not (isinstance(value, (int, float)) and not isinstance(value, bool)):
+        return False
+    try:
+        return math.isfinite(value)
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 def evaluate_salary_minimum(salary, minimum):

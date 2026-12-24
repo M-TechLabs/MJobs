@@ -37,6 +37,7 @@ _QUESTION_NEGATION = re.compile(
     r"wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|mustn['’]t)\b",
     re.IGNORECASE,
 )
+_FUZZY_FILLER_WORDS = frozenset({"a", "an", "the", "please"})
 
 _EXPORT_LOCKS_GUARD = Lock()
 _EXPORT_LOCKS = {}
@@ -196,8 +197,13 @@ def normalize_question(value):
 _SEMANTIC_QUESTION_REWRITES = (
     # Curate only this ordinary scheduling pair. Weekday availability and
     # sensitive/legal questions stay outside this equivalence.
-    (re.compile(r"\b(are you available to work weekends|can you work (?:on )?weekends)\b", re.IGNORECASE),
+    (re.compile(r"\b(are you available (?:to work )?(?:on )?weekends|can you work (?:on )?weekends)\b",
+                re.IGNORECASE),
      "can you work weekends"),
+    # Match only the direct relocation-preference pair, not travel or location
+    # requirements, which may carry different constraints.
+    (re.compile(r"\b(?:are you open to relocation|are you willing to relocate)\b",
+                re.IGNORECASE), "are you willing to relocate"),
     (re.compile(r"\b(coding|software development)\s+languages?\b", re.IGNORECASE),
      "programming languages"),
     # "Provider" and "platform" are interchangeable here only as part of the
@@ -207,16 +213,42 @@ _SEMANTIC_QUESTION_REWRITES = (
     # Expand one standard IT operations acronym; do not equate adjacent fields
     # such as service desk or service delivery with service management.
     (re.compile(r"\bitsm\b", re.IGNORECASE), "it service management"),
+    # Expand this specific business-software acronym without rewriting other
+    # uses of CRM, such as customer-response management.
+    (re.compile(r"\bcrm\b", re.IGNORECASE), "customer relationship management"),
+    # Normalize the role label while preserving surrounding tense and intent;
+    # current, targeted, and desired roles remain distinguishable by their words.
+    (re.compile(r"\bjob titles\b", re.IGNORECASE), "positions"),
+    (re.compile(r"\bjob title\b", re.IGNORECASE), "position"),
+    # These whole degree-question forms ask whether the same credential was
+    # completed. Pursuing or studying toward it is deliberately not equivalent.
+    (re.compile(r"\bhave you (?:earned|completed) (?:a|your) bachelor(?:'|\s)?s degree\b",
+                re.IGNORECASE), "have you earned a bachelors degree"),
+    # Normalize only the skill-question stem; the skill and its context must
+    # remain identical for experience wording to match prior use.
+    (re.compile(r"\bdo you have experience (?:with|using)\b", re.IGNORECASE),
+     "have you used"),
     (re.compile(r"\b(what|which)\b", re.IGNORECASE), "which"),
     (re.compile(r"\bworked with\b", re.IGNORECASE), "used"),
+    # "Tech stack" is a common shorthand for "technology stack". Keep this
+    # as a whole-phrase rewrite so unrelated uses of "tech" or "stack" do
+    # not become semantic matches.
+    (re.compile(r"\btech stack\b", re.IGNORECASE), "technology stack"),
 )
 
 
 def _semantic_question_key(value):
-    canonical = value
+    # Normalize punctuation and case before the curated rewrites so browser and
+    # backend matchers agree on hyphenated, comma-separated and curly-apostrophe
+    # variants.
+    canonical = normalize_question(value)
     for pattern, replacement in _SEMANTIC_QUESTION_REWRITES:
         canonical = pattern.sub(replacement, canonical)
     return normalize_question(canonical)
+
+
+def _fuzzy_core_tokens(tokens):
+    return tuple(token for token in tokens if token not in _FUZZY_FILLER_WORDS)
 
 
 def _question_is_negated(value):
@@ -281,11 +313,19 @@ def match_answer_question(question, saved_question, minimum_confidence=0.75):
 
     left = normalized.split()
     right = saved_normalized.split()
-    if max(len(left), len(right)) > 40 or min(len(left), len(right)) < 5:
+    # Fuzzy matching allows only no-meaning filler word differences; token
+    # substitutions, insertions and deletions of anything else are rejected.
+    left_core = _fuzzy_core_tokens(left)
+    if not left_core or left_core != _fuzzy_core_tokens(right):
         return None
-    overlap = len(set(left) & set(right)) / len(set(left) | set(right))
-    score = round(1 - _token_edit_distance(left, right) / max(len(left), len(right)), 3)
-    if overlap < 0.7 or score < minimum_confidence:
+    length = max(len(left), len(right))
+    if length > 40:
+        return None
+    distance = _token_edit_distance(left, right)
+    # Round half up at three decimals identically to the browser matcher.
+    thousandths = ((length - distance) * 2000 + length) // (2 * length)
+    score = thousandths / 1000
+    if score < minimum_confidence:
         return None
     return {"method": "FUZZY", "score": score}
 

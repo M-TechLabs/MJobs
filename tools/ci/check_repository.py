@@ -24,16 +24,22 @@ LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
 # Only these complete reviewed manual workflows may use their dedicated runner groups.
 # An edit to any of these workflows needs a fresh review and a replacement of its pin.
 PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
-# Owner decision 2026-12-23: these CI workflows may run on the org's mtl-local runners, including
-# pull requests and merge groups. An unset variable means GitHub-hosted. See docs/runbooks/LOCAL_RUNNERS.md.
+# Owner decisions 2026-12-23: only these jobs may run on the org's local runners, never for a fork
+# pull request; merge groups stay hosted. The changes job reports whether the runner host is
+# available; without that the job is GitHub-hosted. See docs/runbooks/LOCAL_RUNNERS.md.
 ROUTED_RUNS_ON = (
-    "${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && "
+    "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
+    "needs.changes.outputs.local == 'true' && "
     """fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}""")
-ROUTED_WORKFLOWS = frozenset({
-    'ai-task-settings-acceptance.yml', 'browser-regression.yml', 'ci.yml', 'codespaces.yml',
-    'connected-acceptance.yml', 'dependency-review.yml', 'integration.yml',
-    'scoring-acceptance.yml', 'secret-scan.yml',
-})
+# Manual dispatch is local only for main's own workflow file; template proof runs stay hosted.
+ROUTED_DOCKER_RUNS_ON = (
+    "${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' "
+    "&& github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) "
+    "&& !inputs.postgres_template || github.event_name == 'pull_request' "
+    "&& github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.local == 'true' && "
+    """fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}""")
+ROUTED_JOBS = {**{('ci.yml', job): ROUTED_RUNS_ON for job in ('python', 'web', 'repository')},
+               ('integration.yml', 'shard'): ROUTED_DOCKER_RUNS_ON}
 LOCAL_RUNNER_WORKFLOW_HASHES = {
     'b1-local-shard-qualification.yml': '8afadf69da3ba2edbcbe196a90ab499c75adec58f2ced40aa391825f24215bf4',
     'local-runner-pilot.yml': '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd',
@@ -123,7 +129,7 @@ def check_workflows(root: Path) -> list[str]:
             errors.append(f'{path.name}: default token permissions must be contents: read')
         for name, job in doc.get('jobs', {}).items():
             runner = job.get('runs-on')
-            routed = runner == ROUTED_RUNS_ON and path.name in ROUTED_WORKFLOWS
+            routed = (path.name, name) in ROUTED_JOBS and runner == ROUTED_JOBS[(path.name, name)]
             if not exact_local_runner and not routed and (
                     not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')

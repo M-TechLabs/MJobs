@@ -138,6 +138,21 @@ class AutomationCompanySwitchMonitoringTests(unittest.TestCase):
                       [item["reason"] for item in result["skipped"]])
         self.assertEqual(self.operation_count(), before)
 
+    def test_discovery_switch_off_does_not_pause_company_monitoring(self):
+        self.configure_monitoring()
+        current = self.client.get("/profiles/fixture/automation-switches").json()
+        response = self.client.put("/profiles/fixture/automation-switches", json={
+            "expected_version": current["version"],
+            "switches": {**DEFAULT_SWITCHES, "discovery_enabled": False},
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+
+        result = schedule_company_sources(self.store)
+
+        self.assertEqual(len(result["scheduled"]), 1)
+        self.assertNotIn("AUTOMATION_COMPANY_DISCOVERY_DISABLED",
+                         [item["reason"] for item in result["skipped"]])
+
     def test_scheduler_resumes_when_company_discovery_is_turned_back_on(self):
         self.configure_monitoring()
         self.set_company_switch(False)

@@ -26,10 +26,11 @@ jobs:
   changes:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))
     name: Scope / heavy jobs needed
-    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.scope.outputs.heavy }}
+      local: ${{ steps.route.outputs.local }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -39,11 +40,18 @@ jobs:
       # job-level `if`; the required aggregate still reports, so it never stays pending.
       - id: scope
         run: python -m tools.ci.changed_scope
+      # The watchdog keeps this heartbeat only while the Docker-capable runners are idle.
+      - id: route
+        env:
+          MJOBS_LOCAL_SWITCH: ${{ vars.MJOBS_INTEGRATION_RUNS_ON }}
+          MJOBS_LOCAL_UNTIL: ${{ vars.MJOBS_LOCAL_DOCKER_UNTIL }}
+        run: python -m tools.ci.local_route
   shard:
     name: Integration / shard ${{ matrix.shard }}
     needs: changes
     if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')
-    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
+    # Owner decision 2026-12-23: PR runs may use the local Docker runners; merge groups stay hosted.
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) && !inputs.postgres_template || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -96,7 +104,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-          cache: pip
+          cache: ${{ runner.environment == 'github-hosted' && 'pip' || '' }}
           cache-dependency-path: |
             requirements.lock
             requirements.txt
@@ -106,7 +114,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
-          cache: npm
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
           cache-dependency-path: apps/web/package-lock.json
       - name: Build the same SPA mounted by production API integration tests
         run: npm ci --prefix apps/web --no-audit --no-fund && npm run build --prefix apps/web
@@ -119,7 +127,8 @@ jobs:
           psql -h 127.0.0.1 -U mjobs -d mjobs_test -v ON_ERROR_STOP=1 -c 'CREATE DATABASE mjobs_priority_validation'
           psql -h 127.0.0.1 -U mjobs -d mjobs_test -v ON_ERROR_STOP=1 -c 'CREATE DATABASE mjobs_retry_validation'
       - name: Install controlled browser dependency for worker tests
-        run: python -m playwright install --with-deps chromium
+        # The local image already has the system packages, so it skips the apt step.
+        run: python -m playwright install ${{ runner.environment == 'github-hosted' && '--with-deps' || '' }} chromium
       - name: Execute each integration test file in exactly one isolated shard
         env:
           SHARD: ${{ matrix.shard }}
@@ -146,7 +155,7 @@ jobs:
     name: Integration / PostgreSQL and Redis
     needs: [changes, shard]
     if: always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))
-    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       RESULT: ${{ needs.shard.result }}
