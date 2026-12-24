@@ -51,7 +51,18 @@ class _FakeLocator:
     def count(self):
         return 0 if self._kind == "selector" and self._target in (
             "[data-auth-required]", "[data-intervention]", '[data-intervention="CAPTCHA"]',
+            "[data-sitekey]", 'iframe[src*="captcha" i]', 'iframe[src*="turnstile" i]',
+            'iframe[src*="challenges.cloudflare.com" i]', '[class*="captcha" i]',
+            '[id*="captcha" i]', "[data-cf-chl]", '[class*="challenge" i]',
+            '[id*="challenge" i]',
         ) else 1
+
+    def input_value(self):
+        if self._kind == "label" and self._target == "Name":
+            return PROFILE["name"]
+        if self._kind == "label" and self._target == "Email":
+            return PROFILE["email"]
+        return ""
 
     def wait_for(self, timeout=None):
         if self._kind == "selector" and self._target == "[data-confirmation]":

@@ -59,6 +59,59 @@ from services.documents.answers import get_answer_confidence_policy, validate_an
 _DYNAMIC_QUESTION_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MAX_DYNAMIC_REQUIRED_FIELDS = 20
 FIXTURE_MOCK_SESSION_MAX_AGE = timedelta(minutes=2)
+_AUTH_BARRIER_SELECTOR = "[data-auth-required]"
+_CAPTCHA_BARRIER_SELECTORS = (
+    '[data-intervention="CAPTCHA"]',
+    "[data-sitekey]",
+    'iframe[src*="captcha" i]',
+    'iframe[src*="turnstile" i]',
+    'iframe[src*="challenges.cloudflare.com" i]',
+    '[class*="captcha" i]',
+    '[id*="captcha" i]',
+    "[data-cf-chl]",
+)
+_INTERVENTION_BARRIER_SELECTORS = (
+    "[data-intervention]",
+    '[class*="challenge" i]',
+    '[id*="challenge" i]',
+)
+
+
+def _page_barrier(page):
+    """Classify a recognized access barrier on any mock form stage."""
+    if page.locator(_AUTH_BARRIER_SELECTOR).count() > 0:
+        return "AUTH"
+    for selector in _CAPTCHA_BARRIER_SELECTORS:
+        if page.locator(selector).count() > 0:
+            return "CAPTCHA"
+    for selector in _INTERVENTION_BARRIER_SELECTORS:
+        if page.locator(selector).count() > 0:
+            return "INTERVENTION"
+    return None
+
+
+def _stop_for_detected_barrier(store, application_id, barrier):
+    if barrier == "AUTH":
+        store.transition(application_id, ["FILLING"], "AUTH_REQUIRED", "AUTH_REQUIRED")
+    else:
+        store.transition(application_id, ["FILLING"], "USER_INTERVENTION_REQUIRED",
+                         "CHALLENGE_DETECTED")
+        if barrier == "CAPTCHA":
+            store.transition(application_id, ["USER_INTERVENTION_REQUIRED"],
+                             "USER_INTERVENTION_REQUIRED", "CAPTCHA_REQUIRED")
+    return store.application(application_id)
+
+
+def _prepared_identity_matches(page, profile):
+    """Read back rendered identity/contact values against the prepared snapshot."""
+    try:
+        name = page.get_by_label("Name", exact=True).input_value()
+        email = page.get_by_label("Email", exact=True).input_value()
+    except Exception:
+        return False
+    return (isinstance(profile.get("name"), str)
+            and isinstance(profile.get("email"), str)
+            and name == profile["name"] and email == profile["email"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -1005,20 +1058,18 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     finish_step("COMPLETED")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     start_step("DETECT_FORM")
-                    auth_required_detected = page.locator("[data-auth-required]").count() > 0
-                    intervention_detected = page.locator("[data-intervention]").count() > 0
-                    captcha_detected = page.locator('[data-intervention="CAPTCHA"]').count() > 0
+                    barrier = _page_barrier(page)
                     finish_step("COMPLETED")
-                    if auth_required_detected:
+                    if barrier == "AUTH":
                         store.transition(application_id, ["FILLING"], "AUTH_REQUIRED",
                                          "AUTH_REQUIRED")
                         if browser_profile is not None:
                             record_browser_profile_auth_required(
                                 root, browser_profile, provider=route["provider"], site=client.origin)
                         return store.application(application_id)
-                    if intervention_detected:
+                    if barrier is not None:
                         store.transition(application_id, ["FILLING"], "USER_INTERVENTION_REQUIRED", "CHALLENGE_DETECTED")
-                        if captcha_detected:
+                        if barrier == "CAPTCHA":
                             store.transition(application_id, ["USER_INTERVENTION_REQUIRED"],
                                              "USER_INTERVENTION_REQUIRED", "CAPTCHA_REQUIRED")
                         return store.application(application_id)
@@ -1142,6 +1193,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         "form => form.checkValidity()") is True
                     if not pre_review_form_valid:
                         raise ApplicationValidationError("Mock form validation failed")
+                    if not _prepared_identity_matches(page, profile):
+                        raise ApplicationValidationError(
+                            "Mock identity or contact validation failed")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     # Recheck after every autofill event, immediately before the
                     # review POST. Page scripts may have replaced selected Files.
@@ -1161,9 +1215,15 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     pre_review_questionnaire_sha256 = preflight.get("metadata_fingerprint")
                     page.get_by_role("button", name="Review application", exact=True).click()
                     check()
+                    barrier = _page_barrier(page)
+                    if barrier is not None:
+                        return _stop_for_detected_barrier(store, application_id, barrier)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     page.locator('[data-validated="true"]').wait_for()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
+                    barrier = _page_barrier(page)
+                    if barrier is not None:
+                        return _stop_for_detected_barrier(store, application_id, barrier)
                     start_step("ANSWER_CUSTOM")
                     page.get_by_label("Application ID", exact=True).fill(application_id)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
@@ -1178,6 +1238,10 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     if not confirmation_form_valid:
                         raise ApplicationValidationError("Mock review validation failed")
                     confirmation_controls = _visible_form_controls(page)
+                    barrier = _page_barrier(page)
+                    if barrier is not None:
+                        finish_step("FAILED")
+                        return _stop_for_detected_barrier(store, application_id, barrier)
                     finish_step("COMPLETED")
                     store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
                     if not submit:
