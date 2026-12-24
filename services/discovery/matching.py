@@ -744,6 +744,13 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
                 m.profiles.c.id == profile_id
             ).with_for_update()).scalar_one()
         profile = store.profile(profile_id, profile_version, connection=connection)
+        from services.matching.user_match_feedback import list_feedback_preferences
+        from services.matching.feedback_scoring import (
+            apply_feedback_preferences_to_ordinary_score,
+        )
+        feedback_preferences = list_feedback_preferences(
+            store, profile_id, connection=connection,
+        )["items"]
         job_ids = []
         for job in _candidate_jobs(connection, candidate_job_ids):
             check()
@@ -764,6 +771,7 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
                 composed = compose_selected_search_match(
                     job, {"score": baseline_score}, scoring_criteria,
                     candidate_profile=profile,
+                    feedback_preferences=feedback_preferences,
                 )
                 final_score, versioned_components = apply_preferred_denial_penalty(
                     job, profile, composed["score"], explanation["components"],
@@ -775,6 +783,15 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
                     "scoring_profile": composed["scoring_profile"],
                     "scoring_contributions": composed["scoring_contributions"],
                 }
+            elif has_numeric_baseline and feedback_preferences:
+                final_score, versioned_components = (
+                    apply_feedback_preferences_to_ordinary_score(
+                        job, profile, explanation["score"], explanation["components"],
+                        feedback_preferences, scope="ordinary",
+                    )
+                )
+                explanation["score"] = final_score
+                explanation["components"] = versioned_components
             had_profile_match = connection.execute(select(m.matches.c.id).where(
                 m.matches.c.job_id == job["id"],
                 m.matches.c.profile_id == profile_id,

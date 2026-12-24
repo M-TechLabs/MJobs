@@ -18,8 +18,15 @@ from services.discovery.matching import (
     build_explanation,
 )
 from services.discovery.skill_taxonomy import canonical_skill_id
+from services.matching.feedback_scoring import (
+    apply_feedback_preferences_to_ordinary_score,
+    is_feedback_scoring_dimension,
+    valid_feedback_scoring_weight,
+    validate_feedback_receipt,
+)
 from services.matching.selected_search_scoring import compose_selected_search_match
 from services.matching.scoring_profiles import resolve_role_scoring_profile
+from services.matching.user_match_feedback import list_feedback_preferences
 
 
 _PROFILE_KEY = "role_scoring_profile"
@@ -162,7 +169,7 @@ def _current_resolution(criteria: Any):
         _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
 
 
-def _stored_contributions(components: Any, resolution) -> list[dict]:
+def _stored_contributions(components: Any, resolution, *, allow_feedback=False) -> list[dict]:
     if not isinstance(components, dict):
         _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
     contributions = components.get("scoring_contributions", [])
@@ -212,12 +219,19 @@ def _stored_contributions(components: Any, resolution) -> list[dict]:
     if profile is None:
         # Legacy writers may name their own source for the skills baseline.
         # UNKNOWN cannot substantiate a scored contribution.
+        skills_rows = []
+        for row in result:
+            if is_feedback_scoring_dimension(row["dimension"]):
+                if not allow_feedback or not valid_feedback_scoring_weight(row["weight"]):
+                    _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+                continue
+            skills_rows.append(row)
         if result and (
-            len(result) != 1
-            or result[0]["dimension"] != "skills"
-            or result[0]["weight"] != 100
-            or result[0]["raw_score"] is None
-            or result[0]["provenance"]["source"].casefold() == "unknown"
+            len(skills_rows) != 1
+            or skills_rows[0]["dimension"] != "skills"
+            or skills_rows[0]["weight"] != 100
+            or skills_rows[0]["raw_score"] is None
+            or skills_rows[0]["provenance"]["source"].casefold() == "unknown"
         ):
             _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
         return result
@@ -243,6 +257,7 @@ def _stored_contributions(components: Any, resolution) -> list[dict]:
 
 def _validate_contribution_score(
     score: float, contributions: list[dict], resolution, *, deduction_points=0.0,
+    allow_feedback=False, feedback_receipt=None, feedback_scope="ordinary",
 ) -> None:
     """Fail closed when persisted explanations cannot reproduce the saved score."""
     profile = resolution.profile
@@ -259,14 +274,25 @@ def _validate_contribution_score(
         dimension = row["dimension"]
         weight = row["weight"]
         raw_score = row["raw_score"]
-        if expected_weights is not None and (
-            dimension not in expected_weights or weight != expected_weights[dimension]
-        ):
+        feedback_dimension = is_feedback_scoring_dimension(dimension)
+        if expected_weights is not None and dimension not in expected_weights:
+            if not (
+                allow_feedback and feedback_dimension
+                and valid_feedback_scoring_weight(weight)
+            ):
+                _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+        elif expected_weights is not None and weight != expected_weights[dimension]:
             _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+        if feedback_dimension:
+            if (not allow_feedback or not valid_feedback_scoring_weight(weight)
+                    or (raw_score is not None
+                        and float(raw_score) not in {0.0, 20.0, 100.0})):
+                _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
         if raw_score is None:
             continue
         active_weight += weight
-        effective_score = 0.0 if raw_score < thresholds.get(dimension, 0.0) else raw_score
+        threshold = 0.0 if feedback_dimension else thresholds.get(dimension, 0.0)
+        effective_score = 0.0 if raw_score < threshold else raw_score
         # Contributions are normalized against the final active-weight denominator;
         # calculate those values after the total is known below.
         weighted_points += weight * effective_score
@@ -281,9 +307,11 @@ def _validate_contribution_score(
         raw_score = row["raw_score"]
         if raw_score is None:
             continue
-        effective_score = (
-            0.0 if raw_score < thresholds.get(row["dimension"], 0.0) else raw_score
+        threshold = (
+            0.0 if is_feedback_scoring_dimension(row["dimension"])
+            else thresholds.get(row["dimension"], 0.0)
         )
+        effective_score = 0.0 if raw_score < threshold else raw_score
         expected_contribution = round(row["weight"] * effective_score / active_weight, 2)
         if row["weighted_contribution"] != expected_contribution:
             _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
@@ -291,6 +319,13 @@ def _validate_contribution_score(
     recomposed_score = round(weighted_points / active_weight, 2)
     if deduction_points:
         recomposed_score = round(max(0.0, recomposed_score - deduction_points), 2)
+    if feedback_receipt is not None:
+        try:
+            recomposed_score = validate_feedback_receipt(
+                recomposed_score, feedback_receipt, expected_scope=feedback_scope,
+            )
+        except (TypeError, ValueError):
+            _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
     if score != recomposed_score:
         _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
 
@@ -355,6 +390,7 @@ def _has_confirmed_zero_denominator_coverage(
 
 def _validate_current_evidence(
     job: Any, profile: dict, criteria: Any, match: Any, *, method_version: str, scope: str,
+    feedback_preferences=None,
 ) -> None:
     """Reject saved component reasons that no longer describe current source evidence."""
     stored = match["components"].get("scoring_contributions", [])
@@ -387,6 +423,7 @@ def _validate_current_evidence(
                 {"score": skill_evidence["score"]},
                 criteria,
                 candidate_profile=profile,
+                feedback_preferences=feedback_preferences,
             )
             current_score = composed["score"]
             if method_version == SCORING_METHOD_VERSION:
@@ -404,6 +441,21 @@ def _validate_current_evidence(
             }
         else:
             current_score = skill_evidence["score"]
+            if feedback_preferences:
+                try:
+                    current_score, current_components = (
+                        apply_feedback_preferences_to_ordinary_score(
+                            job, profile, current_score, current_components,
+                            feedback_preferences,
+                            scope=(
+                                "ordinary"
+                                if method_version == SCORING_METHOD_VERSION
+                                else "legacy"
+                            ),
+                        )
+                    )
+                except (TypeError, ValueError):
+                    _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
             current_by_dimension = {}
     except (AttributeError, TypeError, ValueError):
         _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
@@ -423,11 +475,17 @@ def _validate_current_evidence(
         ):
             if match["components"].get(field) != current_components.get(field):
                 _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+    if scope == "ordinary":
+        if (match["components"].get("feedback_preference_score")
+                != current_components.get("feedback_preference_score")):
+            _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+    elif "feedback_preference_score" in match["components"]:
+        _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
     fields = ("weight", "raw_score", "weighted_contribution", "explanation", "provenance")
     for dimension, expected in current_by_dimension.items():
         saved = stored_by_dimension.get(dimension)
         if saved is None:
-            if expected["raw_score"] is not None:
+            if expected["raw_score"] is not None or is_feedback_scoring_dimension(dimension):
                 _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
             continue
         if any(saved.get(field) != expected.get(field) for field in fields):
@@ -474,6 +532,9 @@ def create_matching_explanations_router(store) -> APIRouter:
                 if older_match is not None:
                     _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
                 _error(404, "MATCH_EXPLANATION_MATCH_NOT_FOUND")
+            feedback_preferences = list_feedback_preferences(
+                store, profile_id, connection=connection,
+            )["items"]
 
         if match["profile_version"] != profile["version"]:
             _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
@@ -516,7 +577,10 @@ def create_matching_explanations_router(store) -> APIRouter:
             }
             resolution_label = "CURRENT"
 
-        contributions = _stored_contributions(components, resolution)
+        allow_feedback = method_version == SCORING_METHOD_VERSION
+        contributions = _stored_contributions(
+            components, resolution, allow_feedback=allow_feedback,
+        )
         if resolution.profile is None:
             if not contributions:
                 baseline = (
@@ -535,14 +599,28 @@ def create_matching_explanations_router(store) -> APIRouter:
                     ),
                     "provenance": {"source": "LEGACY_MATCH_BASELINE"},
                 }]
-        if resolution.profile is not None or method_version == SCORING_METHOD_VERSION:
+        if (resolution.profile is not None
+                or method_version == SCORING_METHOD_VERSION
+                or (method_scope == "ordinary"
+                    and "feedback_preference_score" in components)):
             _validate_current_evidence(
                 job, profile, search["criteria"], match,
                 method_version=method_version, scope=method_scope,
+                feedback_preferences=feedback_preferences,
             )
+        stored_feedback_receipt = (
+            components.get("feedback_preference_score")
+            if method_scope == "ordinary" and method_version == SCORING_METHOD_VERSION
+            else None
+        )
         _validate_contribution_score(
             match["score"], contributions, resolution,
             deduction_points=deduction_points,
+            allow_feedback=allow_feedback,
+            feedback_receipt=stored_feedback_receipt,
+            feedback_scope=(
+                "ordinary" if method_version == SCORING_METHOD_VERSION else "legacy"
+            ),
         )
         response = {
             "profile_id": profile_id,

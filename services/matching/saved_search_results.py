@@ -28,6 +28,7 @@ _CONTEXT_FIELDS = {
     "schema_version", "profile_id", "profile_version", "profile_input_sha256",
     "search_profile_id", "search_input_sha256", "scoring_profile_id",
     "scoring_profile_version", "scoring_profile_sha256",
+    "feedback_preferences_sha256",
 }
 _RESULT_FIELDS = {"job_id", "job_input_sha256", "score", "missing", "components"}
 
@@ -116,6 +117,10 @@ def _locked_scope(connection, profile_id, search_profile_id, *, shared=False):
 
 def _current_context(store, connection, search):
     profile = store.profile(search["profile_id"], connection=connection)
+    from services.matching.user_match_feedback import list_feedback_preferences
+    feedback_preferences = list_feedback_preferences(
+        store, search["profile_id"], connection=connection,
+    )["items"]
     criteria, source_ids = search["criteria"], search["source_ids"]
     if not isinstance(criteria, dict) or not isinstance(source_ids, list):
         raise ValueError("SEARCH_MATCH_SEARCH_INPUTS_INVALID")
@@ -142,6 +147,7 @@ def _current_context(store, connection, search):
         "scoring_profile_id": scoring["id"] if scoring else None,
         "scoring_profile_version": scoring["version"] if scoring else None,
         "scoring_profile_sha256": _hash(scoring) if scoring else None,
+        "feedback_preferences_sha256": _hash(feedback_preferences),
     }
 
 
@@ -158,7 +164,10 @@ def _context(value):
         raise ValueError("SEARCH_MATCH_CONTEXT_INVALID")
     for key in ("profile_id", "search_profile_id"):
         _token(value[key])
-    for key in ("profile_version", "profile_input_sha256", "search_input_sha256"):
+    for key in (
+        "profile_version", "profile_input_sha256", "search_input_sha256",
+        "feedback_preferences_sha256",
+    ):
         _digest(value[key])
     scoring = [value[key] for key in
                ("scoring_profile_id", "scoring_profile_version", "scoring_profile_sha256")]

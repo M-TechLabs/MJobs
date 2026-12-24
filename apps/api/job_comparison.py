@@ -15,6 +15,7 @@ from services.discovery.jobs_query_policy import (
     JobsMembershipContext, JobsMembershipQuery, resolve_jobs_membership, without_jobs_posting_window,
 )
 from services.discovery.skill_taxonomy import canonical_skill_id, skill_label
+from services.discovery.matching import SCORING_METHOD_VERSION
 
 
 class ComparisonService(Protocol):
@@ -72,6 +73,7 @@ def _scoring_snapshot(search_criteria: Any, match: Mapping[str, Any]) -> list[di
     components = match["components"]
     if not isinstance(components, dict):
         _error(409, "JOB_COMPARISON_STALE_CONTEXT")
+    allow_feedback = components.get("scoring_method_version") == SCORING_METHOD_VERSION
     resolution = _current_resolution(search_criteria)
     saved_profile = components.get("scoring_profile")
     if saved_profile is not None and not isinstance(saved_profile, dict):
@@ -79,7 +81,9 @@ def _scoring_snapshot(search_criteria: Any, match: Mapping[str, Any]) -> list[di
     if resolution.profile is None:
         if saved_profile is not None and saved_profile.get("selection") != "LEGACY_DEFAULT":
             _error(409, "JOB_COMPARISON_STALE_CONTEXT")
-        contributions = _stored_contributions(components, resolution)
+        contributions = _stored_contributions(
+            components, resolution, allow_feedback=allow_feedback,
+        )
         if not contributions:
             contributions = [{
                 "dimension": "skills", "weight": 100.0, "raw_score": score,
@@ -95,8 +99,12 @@ def _scoring_snapshot(search_criteria: Any, match: Mapping[str, Any]) -> list[di
                 or saved_profile.get("selected_role_family") != expected["selected_role_family"]
                 or saved_profile.get("selection") != expected["selection"]):
             _error(409, "JOB_COMPARISON_STALE_CONTEXT")
-        contributions = _stored_contributions(components, resolution)
-    _validate_contribution_score(score, contributions, resolution)
+        contributions = _stored_contributions(
+            components, resolution, allow_feedback=allow_feedback,
+        )
+    _validate_contribution_score(
+        score, contributions, resolution, allow_feedback=allow_feedback,
+    )
     return contributions
 
 

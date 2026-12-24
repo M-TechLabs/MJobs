@@ -305,6 +305,14 @@ def discover(store, mock_origin, profile_id, check=None, profile_version=None, *
             if import_guard is not None:
                 import_guard(connection)
             client.check()
+            from services.matching.user_match_feedback import list_feedback_preferences
+            from services.matching.feedback_scoring import (
+                apply_feedback_preferences_to_ordinary_score,
+            )
+            feedback_preferences = (
+                list_feedback_preferences(store, profile_id, connection=connection)["items"]
+                if profile is not None else []
+            )
             for company_id, source in sources.items():
                 client.check()
                 upsert(connection, m.companies, {"id": company_id, "name": source["company"], "domain": source["domain"]})
@@ -384,6 +392,18 @@ def discover(store, mock_origin, profile_id, check=None, profile_version=None, *
                 resolve_lifecycle(connection, job_id)
                 if not capture_only:
                     explanation = build_explanation(job, profile)
+                    if feedback_preferences and explanation["score"] is not None:
+                        final_score, versioned_components = (
+                            apply_feedback_preferences_to_ordinary_score(
+                                job, profile, explanation["score"],
+                                explanation["components"], feedback_preferences,
+                                scope="legacy",
+                            )
+                        )
+                        explanation = {
+                            **explanation, "score": final_score,
+                            "components": versioned_components,
+                        }
                     had_profile_match = connection.execute(select(m.matches.c.id).where(
                         m.matches.c.job_id == job_id,
                         m.matches.c.profile_id == profile_id,

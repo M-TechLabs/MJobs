@@ -515,6 +515,25 @@ def capture_manual_job(store, submitted: dict) -> dict:
             )
             if profile is not None:
                 explanation = build_explanation(job_row, profile)
+                from services.matching.user_match_feedback import list_feedback_preferences
+                from services.matching.feedback_scoring import (
+                    apply_feedback_preferences_to_ordinary_score,
+                )
+                feedback_preferences = list_feedback_preferences(
+                    store, profile_id, connection=connection,
+                )["items"]
+                if feedback_preferences and explanation["score"] is not None:
+                    final_score, versioned_components = (
+                        apply_feedback_preferences_to_ordinary_score(
+                            job_row, profile, explanation["score"],
+                            explanation["components"], feedback_preferences,
+                            scope="legacy",
+                        )
+                    )
+                    explanation = {
+                        **explanation, "score": final_score,
+                        "components": versioned_components,
+                    }
                 had_profile_match = connection.execute(select(m.matches.c.id).where(
                     m.matches.c.job_id == job_id,
                     m.matches.c.profile_id == profile_id,
