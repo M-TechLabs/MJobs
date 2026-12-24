@@ -15,6 +15,7 @@ export type RouteSourceListingData = {
   source_job_id?: string | null;
   application_url?: string | null;
   destination_key?: string | null;
+  destination_keys?: string[] | null;
   reason?: string | null;
 };
 
@@ -79,11 +80,24 @@ function listingMapsToDestination(
   destinationKey: string | null,
 ): boolean {
   if (destinationKey && text(listing.destination_key) === destinationKey) return true;
+  if (
+    destinationKey
+    && Array.isArray(listing.destination_keys)
+    && listing.destination_keys.some(key => text(key) === destinationKey)
+  ) return true;
   const postingId = text(listing.posting_id);
   return Boolean(
     postingId
     && Array.isArray(destination.source_posting_ids)
     && destination.source_posting_ids.map(String).includes(postingId),
+  );
+}
+
+function listingIsMatched(listing: RouteSourceListingData): boolean {
+  return Boolean(
+    text(listing.destination_key)
+    || (Array.isArray(listing.destination_keys)
+      && listing.destination_keys.some(key => text(key))),
   );
 }
 
@@ -119,7 +133,7 @@ export function RouteDestinationExplanation({
     || explanation.explanation_scope === 'PERSISTED_APPLICATION_ROUTE_CHOICES';
   const destinationCount = count(explanation.destination_count) ?? destinations.length;
   const sourceListingCount = count(explanation.source_listing_count) ?? listings.length;
-  const unmatched = listings.filter(listing => !text(listing.destination_key));
+  const unmatched = listings.filter(listing => !listingIsMatched(listing));
   const unmatchedCount = count(explanation.unmatched_source_listing_count) ?? unmatched.length;
   const selectedKnown = explanation.selected_route_known === true;
   const selectedRouteId = text(explanation.selected_route_id);
