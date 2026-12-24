@@ -4,9 +4,12 @@ Owner decisions 2026-12-23: the CI Python, web and repository-policy jobs may ru
 organization runners on MulattoTechBox for pull request runs, and the integration shards for pull
 request, manual and merge-group runs. Privileged Docker-capable ephemeral runners are approved. Fork
 pull requests never use them. A merge group uses the local Docker runners only when the merge queue
-is readable, lists the group's own pull request and contains no fork pull request; otherwise it
-runs hosted. CI fast merge groups stay hosted. Fork workflows from outside contributors need
-approval before they run; do not approve one that asks for a local runner.
+is readable, the queue entry for the group's own pull request has this run's merge commit as its
+`headCommit`, every pull request in that commit range is same-repository, the base commit is on
+`main`, the queue contains no fork pull request, and this is the oldest active merge-group
+integration run; otherwise it runs hosted. CI fast merge groups stay hosted. Fork workflows from
+outside contributors need approval before they run; do not approve one that asks for a local
+runner.
 
 ## Routing
 
@@ -16,10 +19,13 @@ A job takes local labels only when all of these hold; anything else is GitHub-ho
 - its switch is exactly `mtl-local`;
 - its heartbeat, an epoch time, is in the future and at most an hour ahead;
 - for an integration merge group, the `changes` job read the active merge queue with the workflow
-  token (`pull-requests: read`), found the pull request number from `GITHUB_REF` among the entries,
-  saw no fork pull request in the queue, and the shard is one of the first two (`matrix.shard` 0
-  or 1). The remaining shards are hosted, so concurrent queue groups stay within runner capacity.
-  Any lookup, permission, pagination or shape failure keeps every shard hosted.
+  token (`contents: read`, `pull-requests: read`, `actions: read`), found the pull request number
+  from `GITHUB_REF` among the entries with `headCommit` equal to `GITHUB_SHA`, walked the
+  `baseCommit` range to verify every included pull request is same-repository and the remaining
+  base commit is on `main` via the compare API, saw no fork pull request in the queue, and
+  confirmed this run is the oldest active merge-group integration run, and the shard is one of the
+  first two (`matrix.shard` 0 or 1). Any lookup, permission, pagination or shape failure keeps
+  every shard hosted.
 
 | Job | Label | Switch | Heartbeat |
 |---|---|---|---|
@@ -38,6 +44,11 @@ A manual integration run is local only when dispatched from `main`; other branch
 Only the two local integration shards per merge group take `mtl-local-large`; the other shards are
 GitHub-hosted in the same run. The setup step and the aggregate still run hosted, so the single
 `CI / required` gate keeps the same names, dependencies and pass conditions.
+
+Only the oldest active merge-group integration run may route local shards; later merge groups route
+fully hosted until it finishes. Together with the two-shard cap, at most one two-shard local wave
+can run at a time (worst case about 35 minutes against the 120-minute merge-queue timeout), instead
+of three concurrent groups piling up three waves (105 minutes).
 
 ## Runners
 
