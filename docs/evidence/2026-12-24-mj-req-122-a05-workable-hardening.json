@@ -5,7 +5,7 @@
   "parent_requirement_id": "MJ-REQ-122",
   "github_issue": 350,
   "issue_title": "[MJ-REQ-122.A05] Application adapter: Workable",
-  "recorded_at_utc": "2026-12-24T03:26:30Z",
+  "recorded_at_utc": "2026-12-24T03:35:30Z",
   "status": "PARTIAL",
   "candidate_verdict": "REVIEW_ONLY_HARDENING_AND_OFFLINE_CONTRACT_EVIDENCE_PENDING_INDEPENDENT_REVIEW",
   "prior_evidence": "docs/evidence/2026-12-23-mj-req-122-a05-workable-adapter.json",
@@ -14,8 +14,8 @@
   "source": {
     "branch": "MulattoTech/refill2-350",
     "base_commit": "d6e5b67cf28953f98d3bf60a5b5e13ef43957bfb",
-    "tested_commit": "75d604928bbbd176b25c61f714211737cf7d6bb7",
-    "tested_tree": "4073a107f56d29bd5dd8daf706ac60530ee9e0bf",
+    "tested_commit": "1e1c015525f41a209e6ceca6301cb5309a74e32c",
+    "tested_tree": "e06c0fab0872bd627184958365c7b3c1c11ca9c2",
     "evidence_only_on_top": true,
     "slice_changed_files": [
       "services/applications/adapters/workable.py",
@@ -24,9 +24,11 @@
       "tests/browser/test_workable_application_adapter.py",
       "tests/fixtures/adapter_350/workable/expected_reports.json",
       "tests/fixtures/adapter_350/workable/aria_readonly.html",
+      "tests/fixtures/adapter_350/workable/aria_readonly_variants.html",
       "tests/fixtures/adapter_350/workable/challenge_class.html",
       "tests/fixtures/adapter_350/workable/challenge_data_cf_chl.html",
       "tests/fixtures/adapter_350/workable/challenge_iframe.html",
+      "tests/fixtures/adapter_350/workable/challenge_iframe_title.html",
       "tests/fixtures/adapter_350/workable/clipped_control.html",
       "tests/fixtures/adapter_350/workable/credential.html",
       "tests/fixtures/adapter_350/workable/custom_prompt_known_name.html",
@@ -42,16 +44,32 @@
       "tests/fixtures/adapter_350/workable/unsafe_label_text.html"
     ]
   },
+  "review_followup": {
+    "no_go_revision": "3f3dec18840a4e2af5b9ce7d9b9b1ba617aa65d0",
+    "findings_addressed": [
+      {
+        "finding": "An exact case-sensitive aria-readonly=true selector accepted aria-readonly values TRUE, True, ' true ', and 1 as editable, so known contact prompts could skip human review.",
+        "fix": "The rendered control-state script now inspects aria-readonly on the control and every ancestor, trims and case-folds the value, and treats any value other than false as read-only.",
+        "regression_coverage": "tests/fixtures/adapter_350/workable/aria_readonly_variants.html golden report and tests/browser/test_workable_application_adapter.py::test_aria_readonly_variants_fail_closed_case_insensitively cover TRUE, True, spaced true, 1, ancestor true, and aria-readonly=false."
+      },
+      {
+        "finding": "_CHALLENGE_SELECTOR lacked iframe[title*=\"challenge\" i], so an iframe titled Challenge verification with a non-challenge src returned PASS.",
+        "fix": "Added iframe[title*=\"challenge\" i] to the challenge selector and added a title-only fixture whose iframe src is https://widgets.example.invalid/embed.",
+        "regression_coverage": "tests/fixtures/adapter_350/workable/challenge_iframe_title.html and tests/browser/test_workable_application_adapter.py::test_challenge_iframe_title_only_fails_closed; unit selector coverage updated."
+      }
+    ],
+    "hosted_workflow_note": "tests/browser/test_workable_application_adapter.py is not run by any hosted PR/required workflow and was executed locally only; no workflow files were changed."
+  },
   "gaps_addressed": [
     {
       "finding": "Embedded challenge widgets using data-cf-chl, challenge iframe/class/id markers, or captcha-name attributes were not matched, so a standard contact form next to such a widget could return PASS without human review. Challenge detection also ran after form metadata extraction.",
-      "fix": "Expanded _CHALLENGE_SELECTOR for iframe title/src captcha and challenge markers, captcha class/id/name markers, data-cf-chl, challenge class/id markers, turnstile/cloudflare, cf-chl and data-sitekey. analyze_page now refuses challenge-protected pages with UNKNOWN/CHALLENGE_PROTECTED_FORM before analyze_form_page or control-state reads, including when no form is present.",
-      "regression_coverage": "tests/unit/test_workable_adapter_350_contract.py challenge-order/selector/failure tests; tests/browser/test_workable_application_adapter.py challenge precedes metadata test and challenge_class, challenge_data_cf_chl, challenge_iframe fixtures."
+      "fix": "Expanded _CHALLENGE_SELECTOR for iframe title/src captcha and challenge markers (including iframe[title*=\"challenge\" i]), captcha class/id/name markers, data-cf-chl, challenge class/id markers, turnstile/cloudflare, cf-chl and data-sitekey. analyze_page now refuses challenge-protected pages with UNKNOWN/CHALLENGE_PROTECTED_FORM before analyze_form_page or control-state reads, including when no form is present.",
+      "regression_coverage": "tests/unit/test_workable_adapter_350_contract.py challenge-order/selector/failure tests; tests/browser/test_workable_application_adapter.py challenge precedes metadata test and challenge_class, challenge_data_cf_chl, challenge_iframe, challenge_iframe_title fixtures."
     },
     {
-      "finding": "A control carrying aria-readonly=true (or inside an aria-readonly ancestor) was reported visible/editable/interactive, so a known contact prompt could skip human review.",
-      "fix": "The rendered control-state script now checks closest('[aria-readonly=\"true\"]') and requires editable false for such controls; requires_human_review refuses them.",
-      "regression_coverage": "tests/fixtures/adapter_350/workable/aria_readonly.html golden report; tests/browser/test_workable_application_adapter.py aria_readonly and transformed clipping test."
+      "finding": "A control carrying aria-readonly=true (or inside an aria-readonly ancestor) was reported visible/editable/interactive, so a known contact prompt could skip human review; an exact case-sensitive selector also missed TRUE, True, spaced true, and 1 variants.",
+      "fix": "The rendered control-state script inspects aria-readonly on the control and every ancestor, trims and case-folds the value, treats any value other than false as read-only, and requires editable false for such controls; requires_human_review refuses them.",
+      "regression_coverage": "tests/fixtures/adapter_350/workable/aria_readonly.html and aria_readonly_variants.html golden reports; tests/browser/test_workable_application_adapter.py aria_readonly, aria_readonly_variants and transformed clipping tests."
     },
     {
       "finding": "Overflow-clipped controls inside an ancestor with a CSS transform could be misclassified visible because client rects and clientWidth/clientHeight are in different coordinate spaces when a transform is present.",
@@ -81,9 +99,9 @@
       "criterion": "Add deterministic fixtures/contract tests.",
       "result": "PASS",
       "evidence": [
-        "Added 17 synthetic HTML fixtures and exact golden summaries under tests/fixtures/adapter_350/workable/ covering standard contacts, custom question/custom accessible prompt, sensitive identity, documents, credential, aria-readonly, hidden, inert, clipped, transformed-clipped, three embedded-challenge shapes, no form, multiple forms, and unsafe rendered label text.",
-        "Added tests/unit/test_workable_adapter_350_contract.py (9 offline tests) and tests/browser/test_workable_application_adapter.py (5 headless Chromium tests) with all network requests blocked/aborted locally.",
-        "Focused suite on tested commit 75d604928bbbd176b25c61f714211737cf7d6bb7: 359 passed, 188 subtests passed in 9.40s (Workable unit/browser/integration plus shared adapter contract suites).",
+        "Added 19 synthetic HTML fixtures and exact golden summaries under tests/fixtures/adapter_350/workable/ covering standard contacts, custom question/custom accessible prompt, sensitive identity, documents, credential, aria-readonly plus case/whitespace variants, hidden, inert, clipped, transformed-clipped, four embedded-challenge shapes including title-only iframe challenge, no form, multiple forms, and unsafe rendered label text.",
+        "Added tests/unit/test_workable_adapter_350_contract.py (9 offline tests) and tests/browser/test_workable_application_adapter.py (7 headless Chromium tests) with all network requests blocked/aborted locally.",
+        "Focused suite on tested commit 1e1c015525f41a209e6ceca6301cb5309a74e32c: 361 passed, 198 subtests passed in 10.05s (Workable unit/browser/integration plus shared adapter contract suites).",
         "tests/unit/test_workable_application_adapter.py test double updated only so the shared-analyzer test provides a zero-challenge page after challenge-first ordering."
       ]
     },
@@ -99,8 +117,8 @@
       "criterion": "Record limitations and last-tested evidence.",
       "result": "PASS",
       "evidence": [
-        "This record binds requirement MJ-REQ-122.A05 / issue #350 to tested commit 75d604928bbbd176b25c61f714211737cf7d6bb7 and tree 4073a107f56d29bd5dd8daf706ac60530ee9e0bf and lists the changed files, commands, results, limitations, and NOT_RUN checks.",
-        "Recorded commands PASS locally: focused pytest 359 passed/188 subtests, catalogue, progress validate, progress_dashboard --check, check_repository, git diff --check, commit_provenance for the tested commit."
+        "This record binds requirement MJ-REQ-122.A05 / issue #350 to tested commit 1e1c015525f41a209e6ceca6301cb5309a74e32c and tree e06c0fab0872bd627184958365c7b3c1c11ca9c2 and lists the changed files, commands, results, limitations, and NOT_RUN checks.",
+        "Recorded commands PASS locally: focused pytest 361 passed/198 subtests, catalogue, progress validate, progress_dashboard --check, check_repository, git diff --check, commit_provenance for the tested commit."
       ]
     },
     {
@@ -116,7 +134,7 @@
     {
       "command": "python -m pytest -q tests/unit/test_workable_adapter_350_contract.py tests/unit/test_workable_application_adapter.py tests/unit/test_workable_adapter_contract_350.py tests/browser/test_workable_application_adapter.py tests/integration/test_workable_adapter_350.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_adapter_capability_225.py tests/unit/test_adapter_operation_control.py tests/unit/test_application_form_review_providers.py tests/unit/test_lever_application_adapter.py tests/unit/test_workable_detection_contract_322.py",
       "result": "PASS",
-      "summary": "359 passed, 188 subtests passed in 9.40s on tested commit 75d604928bbbd176b25c61f714211737cf7d6bb7"
+      "summary": "361 passed, 198 subtests passed in 10.05s on tested commit 1e1c015525f41a209e6ceca6301cb5309a74e32c"
     },
     {
       "command": "python -m tools.verification.catalogue",
@@ -144,9 +162,9 @@
       "summary": "no whitespace errors"
     },
     {
-      "command": "python -m tools.verification.commit_provenance --commit 75d604928bbbd176b25c61f714211737cf7d6bb7",
+      "command": "python -m tools.verification.commit_provenance --commit 1e1c015525f41a209e6ceca6301cb5309a74e32c",
       "result": "PASS",
-      "summary": "PASS: provenance complete for 21 source files"
+      "summary": "PASS: provenance complete for 5 source files"
     }
   ],
   "bounded_live_read_only_validation": {
@@ -157,18 +175,19 @@
   "limits": [
     "The adapter remains review-first only: mock_fixture_upload, document_upload, live_form_interaction, confirmation, and submission are unsupported and declared false; no owned-fixture fill/upload/confirmation journey was added in this slice.",
     "Route normalization accepts only https://apply.workable.com/<tenant>/j/<requisition> (optional trailing slash and query stripped; conflicting tenant/requisition metadata rejected); shared jobs.workable.com board URLs, custom domains, non-HTTPS, userinfo, ports, fragments, encoded separators, control characters, Unicode aliases and extra path segments are rejected.",
-    "Challenge detection matches common embedded widget shapes and fails closed; a rendered page with a challenge marker always requires human review, and unmatched challenge UI remains outside this heuristic.",
+    "Challenge detection matches common embedded widget shapes including captcha/challenge iframe titles and fail closed; a rendered page with a matched challenge marker always requires human review, and unmatched challenge UI remains outside this heuristic.",
     "An ancestor with both overflow clipping and a non-identity CSS transform now fails closed because client rects and client dimensions are in different coordinate spaces; this intentionally sends transformed/clipped controls to human review.",
-    "ARIA read-only controls and hidden, inert, clipped, occluded, sensitive, credential, document, custom-question, custom-accessible-prompt, challenge-marked, or unproven controls require human review.",
+    "ARIA read-only controls (any trimmed case-insensitive aria-readonly value other than false on the control or an ancestor) and hidden, inert, clipped, occluded, sensitive, credential, document, custom-question, custom-accessible-prompt, challenge-marked, or unproven controls require human review.",
     "Static analyze_application_form for Workable returns REVIEW_REQUIRED/DOM_INSPECTION_REQUIRED and does not inspect raw markup; rendered behavior is covered by headless Chromium fixture tests.",
     "This branch modifies services/applications/adapters/workable.py and tests/unit/test_workable_application_adapter.py, which are also touched by open PR #1838 for issue #225 owned-fixture work; this slice intentionally does not add fill/upload/confirmation and avoids all other #1838-touched files.",
+    "tests/browser/test_workable_application_adapter.py is not run by any hosted PR/required workflow and was executed locally only; no workflow files were changed.",
     "No canonical acceptance matrix, planning index, progress dashboard, PR queue, or issue state was modified; formal acceptance remains PARTIAL pending independent review and integration-owner acceptance.",
     "NOT_RUN: full tests/unit, full tests/integration, PostgreSQL/Redis Docker fixtures, full web build, hosted CI / required, hosted CI secret scan, and independent non-author review."
   ],
   "controls": [
     "All new fixtures are synthetic HTML with decoy private markers; no real personal data, credentials, accounts, or live ATS pages are included.",
     "Offline unit tests perform no browser launch, network request, form action, upload, or submission.",
-    "Headless Chromium tests block/abort all browser requests, allow only the synthetic challenge iframe request to be aborted locally, assert no fixture values leak into analysis output, and verify no input/change/submit actions occur on the read-only standard fixture.",
+    "Headless Chromium tests block/abort all browser requests, allow only the two synthetic challenge iframe requests to be aborted locally, assert no fixture values leak into analysis output, and verify no input/change/submit actions occur on the read-only standard fixture.",
     "No anti-bot or access-control circumvention, no CAPTCHA solving, no credential use, and no external application submission were added."
   ]
 }
