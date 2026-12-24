@@ -1,28 +1,32 @@
 {
   "schema_version": 1,
   "evidence_id": "MJ-REQ-105-ANSWER-CONFIDENCE-TIERS-LOCAL-20261224",
-  "recorded_at_utc": "2026-12-24T00:35:05Z",
+  "recorded_at_utc": "2026-12-24T01:00:33Z",
   "result": "PARTIAL",
   "issue": 106,
   "requirement_id": "MJ-REQ-105",
   "base_main": "64aa8f6f30a697969a78efa10113a1502f9c16d5",
-  "tested_commit": "7082c4bb96e8f2bde2fa76dc1f990385b5204b30",
-  "tested_tree": "c79b29fc188c2f9e015155e519d3fe73746ffbc1",
+  "prior_tested_commit": "7082c4bb96e8f2bde2fa76dc1f990385b5204b30",
+  "prior_tested_tree": "c79b29fc188c2f9e015155e519d3fe73746ffbc1",
+  "tested_commit": "239e79cd9e534f5ff8e2b5bb434b4066ed861652",
+  "tested_tree": "e31dcc63cbf1a5fed23bba59eb339e65d563aabe",
+  "chained_migration_dependency": "Migration 20261224aa01 now revises 20261223ak01. PR #2004 was still open in the merge queue at position 11 when this fix was committed, so its 20261223ak01 migration file and its robust single-head audit migration test were copied byte-identically from #2004 head ab4f631fc7eed9999b2451150b201bdaa2f0d5ef; one Alembic head remains 20261224aa01.",
   "source_blobs": {
     "apps/api/application_answer_matching.py": "c972675db337cb291440cdeb5c3c094acb77a0d1",
     "apps/api/main.py": "5f0672fa4bf78decb684b4de104df2a77f30d6c6",
-    "apps/web/src/answer-matching.ts": "7b626574b89384140525173c2e7f84105521bd69",
+    "apps/web/src/answer-matching.ts": "a368cb7b952d18539c4b2763d9438af056606f2e",
     "apps/web/src/application-answer-matching-client.ts": "828b57c5d94aede55cbf8e6fea9dd9047b3e0dda",
     "apps/web/src/application-answer-matching.tsx": "7ee764fddc99adcda4e9b93873a499a8fdf08760",
     "apps/web/src/document-history.tsx": "b1575007716a55c1f5fb7e0eecf5d2e1239777a3",
     "apps/web/src/main.tsx": "e5fc5d0f6a7c3d7184d3492de195b751ad4fa9cb",
-    "migrations/versions/20261224aa01_answer_confidence_tier_thresholds.py": "e2bf6086732a2facec4182341d8592245e6b1094",
+    "migrations/versions/20261223ak01_application_kit_manifests.py": "addb7c4eca05f285cc27a9595574aedcdede8b7f",
+    "migrations/versions/20261224aa01_answer_confidence_tier_thresholds.py": "c2e54f918e9f3d356b1ba86f3cfb55947c35c1af",
     "packages/persistence/models.py": "27b9b456ed24c23f8d5362005f204b5ff30e2bbe",
     "packages/persistence/profile_restore.py": "6c0aace8150000024a00d4baa824513d05b62807",
-    "services/answers/review.py": "fca822a869f89f422163737d0abd40242b7f43f6",
+    "services/answers/review.py": "7d7f73ba2b07e1418a5792434aa90df9245a3c33",
     "services/data_export.py": "7ba72e8af910811f3cbe620c7b875a94bc71bff1",
     "services/documents/answer_confidence.py": "8731c6b84228d378feb8490c788b58e1c547e8e6",
-    "services/documents/answers.py": "f832dea37578f30e5d2d25d68ddf803cb76725bb",
+    "services/documents/answers.py": "192df709eb27e38896c84c22b64e3f8b1f6e04d8",
     "services/documents/generated_answers.py": "c078c958a5d1db7c586dae88c53bc113892b0b49"
   },
   "checklist": {
@@ -32,6 +36,7 @@
     "generated_factual_0_85": "DONE: deterministic producer services/documents/generated_answers.py composes review-only responses only from cited verified approved facts and calls generated_factual_confidence; POST /profiles/{profile_id}/applications/{application_id}/answers/generate-factual exposes it; export accepts generated_fact_ids and revalidates against current profile facts before recording GENERATED_FACTUAL 0.85 in the manifest",
     "unknown_0_30": "DONE: match response answer_confidence, generated proposals, and export manifest report UNKNOWN 0.30 with reason codes (for example UNKNOWN_ANSWER, NO_ELIGIBLE_SAVED_ANSWER, NO_SAVED_ANSWER_EVIDENCE, NO_MATCHING_APPROVED_FACTS, CONFIGURED_TIER_THRESHOLD_NOT_MET, SENSITIVE_QUESTION)",
     "configurable_thresholds_per_tier": "DONE: profile policy tier_thresholds covers EXACT_APPROVED, NORMALIZED_APPROVED, STRONG_SEMANTIC, FUZZY_APPROVED, GENERATED_FACTUAL, and UNKNOWN; persisted in profile_answer_confidence_policies.tier_thresholds (migration 20261224aa01), exposed in GET/PUT API and UI, round-trips profile backup/restore, defaults preserve legacy behavior, and raised thresholds fail closed in matching, preflight, export, and generation; UNKNOWN stays review-only",
+    "sensitive_salary_and_license_classifier": "DONE: desired/target/current/expected salary and professional/license wording now classify as sensitive in the shared backend classifier, browser matcher, generated factual producer, generated-fact export, saved-answer matching/review/export, match API and story citations; ordinary software-license and salary-benchmark questions stay reusable; main's shared classifier had the same gap for saved answers too",
     "connected_browser_workflow": "NOT_RUN: isolated Playwright browser tests were not executed; full web component test suite ran",
     "postgresql": "NOT_RUN: migration and persistence checks ran on SQLite only",
     "hosted_ci_and_independent_audit": "NOT_RUN"
@@ -45,12 +50,22 @@
     {
       "command": "python -m pytest -q -p no:cacheprovider <broad affected answer, preflight, export, restore, mock-binding, migration and database constraint files>",
       "result": "PASS",
-      "observed": "289 passed, 6 skipped, 547 subtests passed (skips are existing PostgreSQL-guarded cases)"
+      "observed": "294 passed, 6 skipped, 563 subtests passed on 239e79cd9 including audit_events_scan_index_migration; prior run on 7082c4bb9 had 289 passed, 6 skipped, 547 subtests passed (skips are existing PostgreSQL-guarded cases)"
+    },
+    {
+      "command": "python -m pytest -q -p no:cacheprovider <focused sensitive/answer/matching/export tests after classifier and migration fixes>",
+      "result": "PASS",
+      "observed": "160 passed, 423 subtests passed"
+    },
+    {
+      "command": "python -m alembic heads; python -m pytest -q -p no:cacheprovider tests/integration/test_audit_events_scan_index_migration.py tests/integration/test_migration_graph.py",
+      "result": "PASS",
+      "observed": "single head 20261224aa01; audit migration and migration graph tests pass with downgrade to 20261221cp01"
     },
     {
       "command": "cd apps/web; node node_modules/vitest/vitest.mjs run",
       "result": "PASS",
-      "observed": "257 test files, 2725 tests passed; existing shared node_modules reused through a temporary junction, then removed"
+      "observed": "257 test files, 2726 tests passed on the final classifier fix; existing shared node_modules reused through a temporary junction, then removed"
     },
     {
       "command": "npm --prefix apps/web run build",
@@ -63,9 +78,9 @@
       "observed": "catalogue PASS, progress PASS, dashboard CURRENT, diff check clean"
     },
     {
-      "command": "python -m tools.verification.commit_provenance --commit 7082c4bb96e8f2bde2fa76dc1f990385b5204b30",
+      "command": "python -m tools.verification.commit_provenance --commit 239e79cd9e534f5ff8e2b5bb434b4066ed861652",
       "result": "PASS",
-      "observed": "provenance complete for 21 source files"
+      "observed": "provenance complete for 11 source files on the fix commit; prior commit 7082c4bb9 passed for 21 source files"
     }
   ],
   "behavior_changes": [
@@ -75,12 +90,15 @@
     "A generated factual export requires reviewed=true, no answer_id, matching verbatim approved fact texts, and current approved facts; sensitive/legal questions remain blocked from reuse and the producer.",
     "GET /profiles/{profile_id}/application-answer-confidence-thresholds now includes tier_thresholds; legacy two-field PUT requests remain accepted and receive default tier thresholds.",
     "A new migration adds nullable profile_answer_confidence_policies.tier_thresholds; legacy rows without it read as defaults and backup export omits the key when absent."
+    ,"Sensitive-question classification now also covers desired/target/current/expected salary and professional/occupational/license wording, closing the gap where these questions could receive GENERATED_FACTUAL 0.85 or be exported via generated_fact_ids; main had the same classifier gap for saved answers because both paths share is_review_sensitive_question.",
+    "Migration 20261224aa01 now revises 20261223ak01 instead of 20261222au01, leaving one Alembic head; the 20261223ak01 file and robust audit migration test match PR #2004 head ab4f631fc."
   ],
   "limitations": [
     "The generated factual producer is deterministic extractive composition of cited approved fact texts; it does not paraphrase or judge whether an approved fact answers the question, and every proposal remains review-only.",
     "The generated factual proposal has an API producer and export consumer but is not wired into the web answer-draft UI this slice.",
     "UNKNOWN is always review-only regardless of its configured display threshold.",
     "The migration upgraded a fresh SQLite database in the migration graph test; PostgreSQL migration execution, isolated Chromium browser tests, hosted CI and independent non-author exact-head review are NOT_RUN.",
+    "PR #2004 was still queued in the merge queue when its migration file was copied identically into this branch; if #2004 changes its revision before merge, reconcile this chain.",
     "Issue #106 / MJ-REQ-105 stays OPEN/PARTIAL pending those gates; no canonical acceptance matrix entry was promoted."
   ],
   "external_application_submission": "OFF"
