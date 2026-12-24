@@ -65,13 +65,16 @@ def test_same_inode_change_during_read_is_rejected_and_handle_closes(tmp_path, k
 def test_post_read_timestamp_change_is_not_accepted(tmp_path, kind, field):
     path = private_fixture(tmp_path); read = selected(tmp_path, kind, path)
     native_fstat = os.fstat; descriptors = []
+    # Windows re-reads handle metadata after the owner-only ACL restriction,
+    # before the credential bytes are read; POSIX keeps its two fstat calls.
+    before_read = 2 if os.name == "nt" else 1
     def changed(descriptor):
         current = native_fstat(descriptor); descriptors.append(descriptor)
-        return current if len(descriptors) == 1 else metadata(current, **{field: getattr(current, field) + 1})
+        return current if len(descriptors) <= before_read else metadata(current, **{field: getattr(current, field) + 1})
     with patch.object(subject.os, "fstat", side_effect=changed):
         with pytest.raises(NotificationError, match=r"^NOTIFICATION_CREDENTIAL_UNAVAILABLE$"):
             read()
-    assert len(descriptors) == 2
+    assert len(descriptors) == before_read + 1
     with pytest.raises(OSError):
         native_fstat(descriptors[0])
 

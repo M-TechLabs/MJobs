@@ -32,7 +32,10 @@ class PublicCITests(unittest.TestCase):
                          Loader=yaml.BaseLoader)['jobs']
         commands = [step.get('run', '') for step in jobs['repository']['steps']]
         install = [command for command in commands if 'pip install' in command]
-        self.assertEqual(install, [f'python -m pip install {yaml_pin} -r .github/docs-requirements.txt'])
+        self.assertEqual(install, [
+            f'python -m tools.ci.preinstalled python -- python -m pip install {yaml_pin} '
+            '-r .github/docs-requirements.txt',
+        ])
         self.assertIn('python -m tools.ci.check_repository', commands)
         self.assertIn('python -m tools.site.build', commands)
         self.assertIn('git diff --check HEAD^ HEAD', commands)
@@ -621,6 +624,18 @@ class PublicCITests(unittest.TestCase):
     def test_required_ci_contract_accepts_all_eight_offline_boundaries(self):
         self.write_required_ci_contract()
         self.assertEqual(check_required_ci(self.root), [])
+
+    def test_required_ci_contract_accepts_pytest_xdist_workers(self):
+        self.write_required_ci_contract()
+        path = self.root / '.github/workflows/ci.yml'
+        path.write_text(path.read_text(encoding='utf-8').replace(
+            'python -m pytest -q tests/unit\n',
+            'python -m pytest -q tests/unit -n 6 --junitxml=outputs/ci/unit.xml\n'),
+            encoding='utf-8')
+        self.assertEqual(check_required_ci(self.root), [])
+        path.write_text(path.read_text(encoding='utf-8').replace('-n 6', '-n'),
+                        encoding='utf-8')
+        self.assertTrue(any('backend tests' in error for error in check_required_ci(self.root)))
 
     def test_required_ci_contract_rejects_split_mock_and_fixture_jobs(self):
         self.write_required_ci_contract()

@@ -151,7 +151,7 @@ def test_hosted_skip_ignores_pytest_xfail_but_rejects_unknown_skip_type():
 
 
 def test_all_hosted_workflows_enforce_skip_contract():
-    for suite,count in (("unit",118),("browser",5),("integration",80)):
+    for suite,count in (("unit",133),("browser",5),("integration",80)):
         assert len(load_hosted_skips(ROOT,suite))==count
     unit_skips=load_hosted_skips(ROOT,"unit")
     assert unit_skips.get("tests/unit/test_e2e_quality_monitor.py::test_windows_monitor_private_diagnostics_do_not_inherit_run_root_acl") == "Windows ACL integration"
@@ -174,6 +174,34 @@ def test_cancel_sensitive_pr_workflows_rerun_when_draft_becomes_ready():
             Loader=yaml.BaseLoader,
         )["on"]["pull_request"]
         assert "ready_for_review" in events.get("types", [])
+
+
+def test_only_main_writes_github_caches_and_setup_actions_do_not_cache():
+    cache_pin = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+    restores = saves = 0
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        doc = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        for job_id, job in doc.get("jobs", {}).items():
+            for step in job.get("steps", []):
+                uses = str(step.get("uses", ""))
+                action = uses.split("@", 1)[0]
+                inputs = step.get("with", {})
+                if action in {"actions/setup-python", "actions/setup-node"}:
+                    assert "cache" not in inputs, (path.name, job_id, action)
+                if action == "actions/cache/restore":
+                    restores += 1
+                    assert uses == f"{action}@{cache_pin}", (path.name, job_id)
+                    assert step.get("if") == "runner.environment == 'github-hosted'"
+                    assert inputs.get("path") and inputs.get("key")
+                if action == "actions/cache/save":
+                    saves += 1
+                    assert uses == f"{action}@{cache_pin}", (path.name, job_id)
+                    condition = str(step.get("if", ""))
+                    assert "github.ref == 'refs/heads/main'" in condition
+                    assert "runner.environment == 'github-hosted'" in condition
+                if action == "docker/build-push-action" and inputs.get("cache-to"):
+                    assert "github.ref == 'refs/heads/main'" in str(inputs["cache-to"]), (path.name, job_id)
+    assert restores == saves and restores >= 10
 
 
 def test_startup_requires_win32_skips_are_registered_under_their_exact_marker_reason():
@@ -225,3 +253,33 @@ def test_browser_driver_native_skips_reconcile_with_exact_source_reasons(tmp_pat
     ET.ElementTree(suite).write(report, encoding="utf-8")
     with pytest.raises(ValueError, match="Unexpected hosted skip"):
         reconcile_unit(tmp_path, 1, tmp_path / "combined.xml", single=True, hosted=True)
+
+
+def test_windows_owner_only_acl_and_launcher_skips_are_registered_with_exact_reasons():
+    from tests.unit import test_mj_req_127_windows_private_files as acl_tests
+    from xml.etree.ElementTree import Element, SubElement
+
+    allowed = load_hosted_skips(ROOT, "unit")
+    reason = acl_tests._WINDOWS_ONLY_REASON
+    prefix = "tests/unit/test_mj_req_127_windows_private_files.py::"
+    registered = {node: value for node, value in allowed.items() if node.startswith(prefix)}
+    assert len(registered) == 14
+    assert set(registered.values()) == {reason}
+    for nodeid in registered:
+        case = Element("testcase")
+        SubElement(case, "skipped", {"type": "pytest.skip", "message": reason})
+        verify_hosted_skip(nodeid, case, allowed)
+
+    launcher = (
+        "tests/unit/test_start_mjobs.py::StartMJobsTests::"
+        "test_unusable_windows_environment_path_fails_before_compose_without_path_or_secret"
+    )
+    launcher_reason = "Windows ACL restriction is Windows-only"
+    assert allowed.get(launcher) == launcher_reason
+    case = Element("testcase")
+    SubElement(case, "skipped", {"type": "pytest.skip", "message": launcher_reason})
+    verify_hosted_skip(launcher, case, allowed)
+    case = Element("testcase")
+    SubElement(case, "skipped", {"type": "pytest.skip", "message": "PowerShell is unavailable"})
+    with pytest.raises(ValueError, match="Unexpected hosted skip"):
+        verify_hosted_skip(launcher, case, allowed)

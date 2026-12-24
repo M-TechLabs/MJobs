@@ -1,0 +1,29 @@
+{
+  "fixture_only": true,
+  "provider": "wellfound",
+  "expected_registration": false,
+  "expected_error_code": "SOURCE_UNSUPPORTED",
+  "collection_strategy": "DISABLED",
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "blocked_response": {
+    "synthetic": true,
+    "http_status": 403,
+    "content_type": "text/html; charset=UTF-8",
+    "server": "cloudflare",
+    "page_title": "Access Restricted | Wellfound",
+    "robots_meta": "noindex, nofollow"
+  },
+  "policy": {
+    "max_retries": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false
+  }
+}

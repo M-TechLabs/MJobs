@@ -7,6 +7,8 @@ import {
   SkeletonRows,
   StatusChip,
 } from './ui/components';
+import { formatMatchScore } from './match-category';
+import { matchScoreReason } from './match-score-reason';
 
 type VerifiedDomain = {
   id: string;
@@ -740,12 +742,16 @@ export function CompanyIntelligenceWorkspace({
                 {visibleWorkspace.jobs.map(job => {
                   const componentEntries = Object.entries(job.match.components)
                     .sort(([left], [right]) => left.localeCompare(right));
+                  const matchScore = formatMatchScore(job.match.score);
+                  const unscoredReason = matchScore
+                    ? null
+                    : matchScoreReason(job.match.score, job.match.components, true);
                   return (
                     <li key={job.id} className="company-workspace-item" data-workspace-job-id={job.id}>
                       <div className="company-workspace-item-head">
                         <strong>{job.title}</strong>
                         <StatusChip variant="attribute">
-                          Match score: {job.match.score !== null ? job.match.score.toFixed(1) : 'Unscored'}
+                          Match score: {matchScore ?? `Unscored (${unscoredReason?.card ?? 'Reason unavailable'})`}
                         </StatusChip>
                       </div>
                       <p className="company-workspace-meta">

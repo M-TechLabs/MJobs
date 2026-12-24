@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 import hashlib
+import os
+from pathlib import Path
 import re
 import secrets
 import time
@@ -21,7 +23,7 @@ from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 from services.applications.application_adapter import (
-    OperationEphemeralBrowserProfile,
+    ConfiguredPrivateBrowserProfile, OperationEphemeralBrowserProfile,
 )
 from services.applications.browser_mcp_contract import (
     BrowserMcpPolicy, BrowserMcpProposal, validate_tool_call,
@@ -34,6 +36,9 @@ from workers.operations import (
 
 FIXTURE_ORIGIN = "http://mjobs.fixture.invalid"
 FIXTURE_HOST = "mjobs.fixture.invalid"
+_PROFILE_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
+_PROFILE_PROVIDER = "browser-mcp"
+_PROFILE_SITE = FIXTURE_ORIGIN
 MAX_PENDING_PROPOSALS = 64
 MAX_REVIEWED_PROPOSALS = 256
 MAX_FILL_VALUE_LENGTH = 160
@@ -131,35 +136,113 @@ def _safe_error(code: str):
     return ValueError(code)
 
 
-class PlaywrightFixtureSession:
-    """Headless Chromium session restricted to the in-memory local fixture."""
+def _application_root_path(value: object) -> Path:
+    try:
+        raw = os.fspath(value)
+    except TypeError:
+        raise _safe_error("BROWSER_MCP_PROFILE_BINDING_INVALID") from None
+    if (not isinstance(raw, str) or not raw or len(raw) > 4096
+            or any(ord(character) < 32 or ord(character) == 127
+                   for character in raw)):
+        raise _safe_error("BROWSER_MCP_PROFILE_BINDING_INVALID")
+    path = Path(raw)
+    if not path.is_absolute() or path.name in {"", ".", ".."}:
+        raise _safe_error("BROWSER_MCP_PROFILE_BINDING_INVALID")
+    return path
 
-    def __init__(self, *, timeout_ms: int = 5000):
+
+class PlaywrightFixtureSession:
+    """Headless Chromium session restricted to the in-memory local fixture.
+
+    With ``application_root`` the session launches the application's pinned
+    persistent BrowserProfile, holds its owned-session lock and ACL baseline,
+    removes only session-added capability ACEs after a confirmed browser exit,
+    and records nonsecret profile metadata only after that clean end. Without
+    it the session creates a fresh ephemeral context.
+    """
+
+    def __init__(self, *, timeout_ms: int = 5000,
+                 application_root: str | Path | None = None):
         if type(timeout_ms) is not int or not 100 <= timeout_ms <= 30000:
             raise _safe_error("BROWSER_MCP_CONFIGURATION_INVALID")
         self._timeout_ms = timeout_ms
+        self._application_root = (
+            _application_root_path(application_root)
+            if application_root is not None else None
+        )
         self._playwright = None
         self._browser = None
         self._context = None
         self._page = None
         self._blocked = False
+        self._owned_session = None
+        self._persistent_profile = None
+        self._persistent_launched = False
         self._start()
 
     def _start(self) -> None:
         try:
-            from playwright.sync_api import sync_playwright
-            self._playwright = sync_playwright().start()
-            self._browser = self._playwright.chromium.launch(
-                headless=True, args=["--disable-gpu"], timeout=self._timeout_ms)
-            self._context = self._browser.new_context(service_workers="block")
+            self._launch()
             self._context.route("**/*", self._route)
-            self._page = self._context.new_page()
+            if self._persistent_profile is not None:
+                pages = list(self._context.pages)
+                if len(pages) == 1:
+                    self._page = pages[0]
+                elif not pages:
+                    self._page = self._context.new_page()
+                else:
+                    raise _safe_error("BROWSER_MCP_RUNTIME_UNAVAILABLE")
+            else:
+                self._page = self._context.new_page()
             self._page.set_default_timeout(self._timeout_ms)
             self._page.set_default_navigation_timeout(self._timeout_ms)
             self._navigate_path("/application/contact")
-        except BaseException:
+        except BaseException as error:
+            code = str(error) if isinstance(error, ValueError) else ""
             self.close()
+            if code in {"BROWSER_MCP_PROFILE_UNAVAILABLE",
+                        "BROWSER_MCP_PROFILE_BINDING_INVALID"}:
+                raise _safe_error(code) from None
             raise _safe_error("BROWSER_MCP_RUNTIME_UNAVAILABLE") from None
+
+    def _launch(self) -> None:
+        if self._application_root is not None:
+            from services.applications.browser_profiles import (
+                begin_owned_browser_session, browser_profile_path,
+            )
+            try:
+                profile = browser_profile_path(self._application_root, initialize=True)
+                owned_session = begin_owned_browser_session(profile)
+            except Exception:
+                raise _safe_error("BROWSER_MCP_PROFILE_UNAVAILABLE") from None
+            self._persistent_profile = profile
+            self._owned_session = owned_session
+        try:
+            from playwright.sync_api import sync_playwright
+            self._playwright = sync_playwright().start()
+        except BaseException:
+            raise _safe_error("BROWSER_MCP_RUNTIME_UNAVAILABLE") from None
+        if self._persistent_profile is not None:
+            try:
+                self._context = self._playwright.chromium.launch_persistent_context(
+                    str(self._persistent_profile), headless=True,
+                    args=["--disable-gpu"], service_workers="block",
+                    timeout=self._timeout_ms,
+                )
+            except BaseException:
+                try:
+                    owned = self._owned_session
+                    self._owned_session = None
+                    if owned is not None:
+                        owned.abandon()
+                except Exception:
+                    pass
+                raise _safe_error("BROWSER_MCP_RUNTIME_UNAVAILABLE") from None
+            self._persistent_launched = True
+        else:
+            self._browser = self._playwright.chromium.launch(
+                headless=True, args=["--disable-gpu"], timeout=self._timeout_ms)
+            self._context = self._browser.new_context(service_workers="block")
 
     def _route(self, route) -> None:
         try:
@@ -368,19 +451,62 @@ class PlaywrightFixtureSession:
             raise _safe_error("BROWSER_MCP_FILL_FAILED") from None
 
     def close(self) -> None:
-        for attribute in ("_context", "_browser", "_playwright"):
-            resource = getattr(self, attribute, None)
-            setattr(self, attribute, None)
-            if resource is None:
-                continue
+        context = self._context
+        self._context = None
+        browser = self._browser
+        self._browser = None
+        self._page = None
+        context_closed = True
+        if context is not None:
             try:
-                if attribute == "_playwright":
-                    resource.stop()
-                else:
-                    resource.close()
+                context.close()
+            except Exception:
+                context_closed = False
+        if browser is not None:
+            try:
+                browser.close()
+            except Exception:
+                context_closed = False
+        owned = self._owned_session
+        self._owned_session = None
+        profile = self._persistent_profile
+        self._persistent_profile = None
+        launched = self._persistent_launched
+        self._persistent_launched = False
+        ended = False
+        if owned is not None:
+            if context_closed and launched:
+                try:
+                    ended = owned.end() is True
+                except Exception:
+                    ended = False
+                    try:
+                        owned.abandon()
+                    except Exception:
+                        pass
+            else:
+                try:
+                    owned.abandon()
+                except Exception:
+                    pass
+            if (ended and profile is not None and self._application_root is not None):
+                try:
+                    from services.applications.browser_profile_metadata import (
+                        record_browser_profile_use,
+                    )
+                    record_browser_profile_use(
+                        self._application_root, profile,
+                        provider=_PROFILE_PROVIDER, site=_PROFILE_SITE,
+                    )
+                except Exception:
+                    pass
+        playwright = self._playwright
+        self._playwright = None
+        if playwright is not None:
+            try:
+                playwright.stop()
             except Exception:
                 pass
-        self._page = None
 
 
 @dataclass(slots=True)
@@ -411,7 +537,10 @@ class FixtureBrowserMcpRuntime:
     def __init__(self, *, session: Any = None, session_factory: Any = None,
                  policy: BrowserMcpPolicy | None = None,
                  capabilities: frozenset[str] = frozenset(),
-                 browser_profile: OperationEphemeralBrowserProfile | None = None):
+                 browser_profile: (
+                     OperationEphemeralBrowserProfile
+                     | ConfiguredPrivateBrowserProfile | None) = None,
+                 application_root: str | Path | None = None):
         if (not isinstance(capabilities, frozenset)
                 or not capabilities.issubset(_ALLOWED_CAPABILITIES)):
             raise _safe_error("BROWSER_MCP_CAPABILITIES_INVALID")
@@ -419,7 +548,8 @@ class FixtureBrowserMcpRuntime:
             raise _safe_error("BROWSER_MCP_POLICY_UNSAFE")
         self._policy = policy if policy is not None else BrowserMcpPolicy()
         if browser_profile is not None and not isinstance(
-                browser_profile, OperationEphemeralBrowserProfile):
+                browser_profile, (OperationEphemeralBrowserProfile,
+                                  ConfiguredPrivateBrowserProfile)):
             raise _safe_error("BROWSER_MCP_PROFILE_BINDING_INVALID")
         if self._policy.enabled is True and browser_profile is None:
             raise _safe_error("BROWSER_MCP_PROFILE_BINDING_REQUIRED")
@@ -430,16 +560,30 @@ class FixtureBrowserMcpRuntime:
             raise _safe_error("BROWSER_MCP_POLICY_UNSAFE")
         self._capabilities = capabilities
         self._browser_profile = browser_profile
+        self._application_root = None
+        if isinstance(browser_profile, ConfiguredPrivateBrowserProfile):
+            if not _PROFILE_IDENTIFIER.fullmatch(browser_profile.application_id):
+                raise _safe_error("BROWSER_MCP_PROFILE_BINDING_INVALID")
+            if application_root is not None:
+                root = _application_root_path(application_root)
+                if root.name != browser_profile.application_id:
+                    raise _safe_error("BROWSER_MCP_PROFILE_BINDING_INVALID")
+                self._application_root = root
+            elif session is None:
+                raise _safe_error("BROWSER_MCP_PROFILE_BINDING_INVALID")
         if session is None:
             if not callable(session_factory):
                 raise _safe_error("BROWSER_MCP_ADAPTER_REQUIRED")
             try:
-                session = session_factory()
+                if isinstance(browser_profile, ConfiguredPrivateBrowserProfile):
+                    session = session_factory(application_root=self._application_root)
+                else:
+                    session = session_factory()
             except ValueError as error:
                 code = str(error)
                 known = {
                     "BROWSER_MCP_CONFIGURATION_INVALID", "BROWSER_MCP_RUNTIME_UNAVAILABLE",
-                    "BROWSER_MCP_OPERATION_TIMEOUT",
+                    "BROWSER_MCP_OPERATION_TIMEOUT", "BROWSER_MCP_PROFILE_UNAVAILABLE",
                 }
                 raise _safe_error(code if code in known else "BROWSER_MCP_RUNTIME_UNAVAILABLE") from None
             except Exception:
@@ -447,6 +591,12 @@ class FixtureBrowserMcpRuntime:
         required = ("page_path", "validate_target", "page_summary", "form_structure",
                     "field_exists", "navigate", "fill", "close")
         if any(not callable(getattr(session, name, None)) for name in required):
+            close = getattr(session, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
             raise _safe_error("BROWSER_MCP_ADAPTER_INVALID")
         self._session = session
         self._pending: OrderedDict[str, _PendingProposal] = OrderedDict()

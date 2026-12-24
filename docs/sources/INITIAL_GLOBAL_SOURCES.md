@@ -41,6 +41,7 @@ real external application submission remains outside source collection and off.
 | YubHub | Discovered public backend jobs source | Supported bounded public JSON | Registered; `PUBLIC_JSON` + discovery | `services/discovery/sources/yubhub.py`; `tests/unit/test_yubhub_source.py` |
 | TestedRecruits | Discovered employer-board HTML source | Supported bounded public HTML | Registered; `PUBLIC_HTML` + discovery | `services/discovery/sources/testedrecruits.py`; `tests/integration/test_testedrecruits_source.py` |
 | Configured browser collection | Trusted-origin browser discovery | Opt-in bounded rendering only | Registered only with trusted worker configuration; `BROWSER` + discovery | `services/discovery/sources/browser.py`; `tests/unit/test_source_adapter_contract_223.py` |
+| Configured accessibility/DOM collection | MJ-REQ-018 rung 7 / #19 | Opt-in bounded accessible-semantics interpretation | Registered only with trusted worker configuration; `ACCESSIBILITY` + discovery | `services/discovery/sources/accessibility_dom.py`; `docs/evidence/2026-12-24-mj-req-018-accessibility-dom-stage.md` |
 
 Greenhouse and Lever remain supported employer-board adapters, not global
 alerts feeds. No source adapter performs an application submission.

@@ -5,7 +5,9 @@ from sqlalchemy.orm.exc import NoResultFound
 from packages.domain.profile import AutomationGlobalSwitches
 from packages.persistence.store import ProfileVersionConflict
 from services.automation.default_policy import automation_policy_for_profile
-from services.automation.global_switches import GlobalAutomationSwitchDisabled, require_global_switch
+from services.automation.global_switches import (
+    GlobalAutomationSwitchDisabled, automation_switches_version, require_global_switch,
+)
 
 
 class AutomationSwitchUpdate(BaseModel):
@@ -78,7 +80,9 @@ def create_automation_global_switches_router(store) -> APIRouter:
         )
         return {
             "profile_id": profile_id,
-            "version": profile["version"],
+            "version": automation_switches_version(
+                profile_id, profile["version"], switches.model_dump(),
+            ),
             "switches": switches.model_dump(),
             "automation_policy": automation_policy_for_profile(profile),
         }
@@ -89,7 +93,14 @@ def create_automation_global_switches_router(store) -> APIRouter:
             profile = store.profile(profile_id)
         except NoResultFound:
             raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"}) from None
-        if profile["version"] != value.expected_version:
+        preferences = profile.get("preferences") or {}
+        current_switches = AutomationGlobalSwitches.model_validate(
+            preferences.get("automation_switches") or {},
+        ).model_dump()
+        current_version = automation_switches_version(
+            profile_id, profile["version"], current_switches,
+        )
+        if current_version != value.expected_version:
             raise HTTPException(409, {"code": "AUTOMATION_SWITCH_PROFILE_STALE"})
 
         payload = _profile_save_payload(profile)
@@ -98,10 +109,11 @@ def create_automation_global_switches_router(store) -> APIRouter:
             "automation_switches": value.switches.model_dump(),
         }
         try:
-            version = store.save_profile(
+            profile_version = store.save_profile(
                 payload,
-                expected_version=value.expected_version,
+                expected_version=profile["version"],
                 require_expected_version=True,
+                expected_automation_version=value.expected_version,
             )
         except ProfileVersionConflict:
             raise HTTPException(409, {
@@ -109,7 +121,9 @@ def create_automation_global_switches_router(store) -> APIRouter:
             }) from None
         return {
             "profile_id": profile_id,
-            "version": version,
+            "version": automation_switches_version(
+                profile_id, profile_version, value.switches.model_dump(),
+            ),
             "switches": value.switches.model_dump(),
             "automation_policy": automation_policy_for_profile({
                 **profile,

@@ -55,6 +55,58 @@ describe('RouteDestinationExplanation', () => {
     expect(html).toContain('does not submit it to an employer');
   });
 
+  it('lists every shared source listing under each destination sharing its match key', () => {
+    const sharedKeyExplanation: RouteExplanationData = {
+      ...explanation,
+      destination_count: 2,
+      source_listing_count: 2,
+      unmatched_source_listing_count: 0,
+      explanation: 'Two source listings resolved to two destinations.',
+      destinations: [
+        {
+          destination_key: 'dest-a',
+          destination: {label: 'Greenhouse · acme · 123'},
+          source_listing_count: 2,
+          source_posting_ids: ['p-dice', 'p-hiring'],
+          resolution_basis: 'verified ATS identity',
+        },
+        {
+          destination_key: 'dest-b',
+          destination: {label: 'Greenhouse · beta · 123'},
+          source_listing_count: 2,
+          source_posting_ids: ['p-dice', 'p-hiring'],
+          resolution_basis: 'verified ATS identity',
+        },
+      ],
+      source_listings: [
+        {
+          posting_id: 'p-dice',
+          source: 'Dice',
+          source_job_id: 'd-1',
+          destination_key: null,
+          destination_keys: ['dest-a', 'dest-b'],
+          reason: 'MATCHED_SAVED_ROUTE_URL',
+        },
+        {
+          posting_id: 'p-hiring',
+          source: 'HiringCafe',
+          source_job_id: 'h-1',
+          destination_key: null,
+          destination_keys: ['dest-a', 'dest-b'],
+          reason: 'MATCHED_SAVED_ROUTE_URL',
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <RouteDestinationExplanation explanation={sharedKeyExplanation} />,
+    );
+    expect(html).toContain('Greenhouse · acme · 123');
+    expect(html).toContain('Greenhouse · beta · 123');
+    expect(html.match(/Dice · d-1/g)).toHaveLength(2);
+    expect(html.match(/HiringCafe · h-1/g)).toHaveLength(2);
+    expect(html).not.toContain('Unmatched source listings');
+  });
+
   it('uses the application heading and makes no primary claim for an unknown saved route', () => {
     const html = renderToStaticMarkup(
       <RouteDestinationExplanation

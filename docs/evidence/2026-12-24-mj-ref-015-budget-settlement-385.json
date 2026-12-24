@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-24T11:58:00Z",
+  "issue": 385,
+  "reference_gap_id": "MJ-REF-015",
+  "result": "PARTIAL",
+  "tested_revision": "b39fe2ed17fb48f6de026d4e74fe3bf85e97a0a7",
+  "tested_tree": "a10c61bbd2c99a85d4317e64af956436c1714e5b",
+  "environment": "Windows local worktree; synthetic fixtures, mocked HTTP transports and temporary SQLite files only; no paid provider calls or credentials",
+  "scope": [
+    "Shared admission ledger supports task scopes in addition to workspace and provider scopes. LLMTelemetryEngine passes task/provider/workspace USD ceilings and a per-attempt liability bound when shared admission is active.",
+    "Known cost within the reserved liability settles the dispatched shared hold (provider-reported usage.cost preferred, else complete price-table estimate). Unknown cost emits AI_BUDGET_UNCERTAIN and leaves the hold uncertain; observed cost or token-derived cost above the reserved liability is recorded in full (never clamped), marks the hold over_liability, emits AI_BUDGET_OVER_LIABILITY, and blocks further budgeted admission on the affected scopes. Missing liability or unpriced remote models fail closed.",
+    "OpenAI-compatible and Azure adapters cap output at 4096 tokens for a finite liability bound and record a valid provider-reported usage.cost and request id without promoting estimates.",
+    "AITaskRouter accepts explicit per-task fallback chains and tries the next provider only for not-sent transient errors (rate/concurrency/timeout/unavailable), never after transport dispatch, budget stop, cancellation, or invalid request; fallback attempts record a bounded fallback_reason.",
+    "Budget warnings are delivered as fixed sanitized events/logs with no prompts, models, responses or credentials. Shared committed spend, blocked state and warning gates are read from the durable ledger across the RQ fork reset, including by_task and by_provider summary budget spend for configured scopes.",
+    "Web profile AI usage maps SHARED_ADMISSION_LEDGER_BUDGETS to its shared-ledger scope label instead of showing budget gates unavailable."
+  ],
+  "review_addressed": {
+    "head_reviewed": "35912557f0ba790c19b08c96d2b40c9e65b03a89",
+    "findings": [
+      "Over-liability provider cost and token counts: fail closed with full-cost recording, over_liability/uncertain warning, and blocked scope admission.",
+      "Web parseBudgetGates label mapping for SHARED_ADMISSION_LEDGER_BUDGETS added and tested.",
+      "get_summary by_task/by_provider now report shared ledger spend and warnings for configured scopes after the fork reset."
+    ]
+  },
+  "runs": [
+    {
+      "kind": "targeted exact-head Python unit and integration",
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_ai_task_fallback_chain_385.py tests/unit/test_llm_telemetry_385_shared_budget.py tests/unit/test_llm_telemetry.py tests/unit/test_llm_telemetry_provider_admission.py tests/unit/test_llm_telemetry_admission_safety.py tests/unit/test_llm_provider_usage_failures.py tests/unit/test_llm_shared_admission.py tests/unit/test_sqlite_shared_budget_admission.py tests/unit/test_sqlite_shared_admission.py tests/unit/test_sqlite_shared_admission_legacy_schema.py tests/unit/test_ai_task_configuration.py tests/unit/test_ai_structured_output.py tests/unit/test_ai_cost_consumer.py tests/unit/test_ai_evaluation_usage_385.py tests/integration/test_ai_usage_aggregate_385.py tests/integration/test_shared_ai_admission_connected.py tests/integration/test_shared_ai_admission_migration.py tests/unit/test_ai_providers.py tests/unit/test_azure_openai_provider.py tests/unit/test_ollama_provider.py tests/integration/test_llm_telemetry_integration.py",
+      "passed": 201,
+      "subtests_passed": 155,
+      "failures": 0
+    },
+    {
+      "kind": "exact-head web unit and typecheck",
+      "command": "npm exec -- vitest run src/profile-ai-usage.test.tsx; npm exec -- tsc --noEmit -p .",
+      "passed": 8,
+      "failures": 0
+    },
+    {
+      "kind": "companion provider and settings tests (same source contents before the docs-only commit)",
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_ai_provider_child_contracts_340_342.py tests/unit/test_ai_provider_transport.py tests/unit/test_ai_failure_behavior.py tests/integration/test_ai_task_settings_api.py tests/integration/test_selected_search_ai.py",
+      "passed": 36,
+      "subtests_passed": 72,
+      "failures": 0
+    }
+  ],
+  "validators": [
+    "python -m tools.verification.catalogue: PASS",
+    "python -m tools.verification.progress validate: PASS",
+    "python -m tools.verification.progress_dashboard --check: CURRENT",
+    "python -m tools.verification.reference_provenance: PASS",
+    "python -m tools.ci.check_repository: PASS (0 errors)",
+    "python -m tools.verification.commit_provenance --commit HEAD: PASS",
+    "git diff --check: PASS"
+  ],
+  "remaining": [
+    "Actual provider invoice reconciliation beyond provider-reported usage.cost (currency conversion, aggregate-only invoices, tax/credits) is not implemented; usage.cost is treated as USD.",
+    "Persisted fallback-chain configuration and durable_evaluation.py wiring are not added; the router API supports explicit chains and runtime callers must supply them.",
+    "Dispatched over-liability and uncertain holds need an explicit operator disposition workflow; current behavior blocks the affected budget scopes fail-closed.",
+    "Real os.fork/RQ/PostgreSQL/Redis, Chromium/browser screenshots, web build/full suites, Compose, live providers, hosted CI and independent review were not run."
+  ]
+}

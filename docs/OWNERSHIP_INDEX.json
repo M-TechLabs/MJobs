@@ -353,7 +353,7 @@
       "title": "AI Provider Implementations",
       "summary": "Provider implementations live behind the provider-neutral contract in `services/ai/providers/__init__.py`.",
       "requirements": [],
-      "sha256": "832dffbb20c65bccae69dcfa0fbb7ecfe3ec8760dacf93e4dc0bd42e5aaec52d"
+      "sha256": "979fe238256d5b57e0cc6ea512e602bf72d7a622879f61d9a072e80383617267"
     },
     {
       "path": "services/analytics/AREA.md",
@@ -369,11 +369,14 @@
       "title": "Mock application adapter",
       "summary": "Own the explicit local mock ATS headless two-page flow, upload integrity, validation, intervention stop, dry-run and receipt-confirmed mock submission. Interface: apply_mock(store, application_id, mock_origin, output_dir, submit=False). Requirements: MJ-REQ-121, 124, 139, 145, 146, 148, 158, 208, 213. Depend on domain policy, persistence and Playwright. One worker/browser at a time. All HTTP/browser requests are restricted to configured mock origin. No real ATS submission is implemented or enabled. Persist SUBMITTING before click; failed receipt lookup yields SUBMISSION_UNCONFIRMED and never a blind retry. Persistent browser sessions reside only in private output storage. Test: python -m unittest tests.browser.test_mock_application.",
       "requirements": [
+        "MJ-REF-054",
         "MJ-REQ-084",
         "MJ-REQ-121",
+        "MJ-REQ-122.L05",
+        "MJ-REQ-122.L06",
         "MJ-REQ-224"
       ],
-      "sha256": "6032f899d2e3673cddb824e96d42296050774b27ed7f401824ad961fa41ba5cf"
+      "sha256": "7621c3186b90668fa401c64edb2337ea7237d11fcba557df56fe610c5a1218d4"
     },
     {
       "path": "services/ats_detection/AREA.md",
@@ -405,7 +408,7 @@
         "MJ-REQ-077",
         "MJ-REQ-083"
       ],
-      "sha256": "8df7d6bd734ee8d00d0bc9c43b5741d57cadaf1b655836813d14b4668ea90bb0"
+      "sha256": "3c39d695cc187131cf67100f857b578cabfeed21309ae62070bab3ddb666bd35"
     },
     {
       "path": "services/dedupe/AREA.md",
@@ -432,12 +435,20 @@
       "requirements": [
         "MJ-REQ-004",
         "MJ-REQ-016",
+        "MJ-REQ-017.F01",
+        "MJ-REQ-017.F02",
+        "MJ-REQ-017.F03",
+        "MJ-REQ-017.F04",
+        "MJ-REQ-017.F05",
         "MJ-REQ-017.F06",
         "MJ-REQ-017.F07",
+        "MJ-REQ-017.S03",
         "MJ-REQ-017.S04",
-        "MJ-REQ-017.S06"
+        "MJ-REQ-017.S05",
+        "MJ-REQ-017.S06",
+        "MJ-REQ-017.S09"
       ],
-      "sha256": "2b13682222583db27e7f8978e74e33a5c23a0f19bcbcc31129db5c035b1ef074"
+      "sha256": "eb2b0f0a4587c0bdf1fe885d7e0af87dd2baac1128c0d62dfae9af4c166143da"
     },
     {
       "path": "services/documents/AREA.md",
@@ -462,6 +473,20 @@
       "summary": "Owns deterministic canonical-job presentation and normalization boundaries.",
       "requirements": [],
       "sha256": "c8eedb93d299167327d6c9b19265fe7972fbd184448513ae55d23e39905c4ed7"
+    },
+    {
+      "path": "services/notifications/AREA.md",
+      "title": "Notification providers",
+      "summary": "Owns the opt-in server-side notification worker, strict private provider configuration, generic profile-owned terminal-operation event selection, the durable SQLite delivery journal, and ntfy, Discord, Slack and SMTP email provider adapters.",
+      "requirements": [
+        "MJ-REQ-204",
+        "MJ-REQ-204.N01",
+        "MJ-REQ-204.N02",
+        "MJ-REQ-204.N03",
+        "MJ-REQ-204.N04",
+        "MJ-REQ-204.N05"
+      ],
+      "sha256": "11f0f963c955e23418f392a14646fec4d34978edd6d4760521ba096ef1b0ab01"
     },
     {
       "path": "tools/verification/AREA.md",
