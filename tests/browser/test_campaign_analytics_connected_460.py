@@ -243,6 +243,10 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                         self.assertEqual(feed_a["sample_sizes"], {
                             "search_runs": 4, "runs_with_new_job_counts": 3,
                             "runs_missing_new_job_counts": 1,
+                            "match_batches": 0, "match_results": 0,
+                            "applications": 0, "raw_application_events": 0,
+                            "deduplicated_application_events": 0,
+                            "outcome_unknown": 0,
                         })
                         self.assertEqual(feed_a["known_new_jobs"], 9)
                         self.assertIsNone(feed_a["discovered_jobs"])
@@ -250,12 +254,12 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                         for configuration in feed_a["configurations"]:
                             self.assertEqual(set(configuration), CONFIGURATION_FIELDS)
                         self.assertIsNone(feed_a["qualified_matches"])
-                        self.assertIsNone(feed_a["applications"])
-                        self.assertIsNone(feed_a["responses"])
-                        self.assertIsNone(feed_a["interviews"])
+                        self.assertEqual(feed_a["applications"], 0)
+                        self.assertEqual(feed_a["responses"], 0)
+                        self.assertEqual(feed_a["interviews"], 0)
                         self.assertEqual(feed_a["outcomes"], {
-                            "offers": None, "rejections": None,
-                            "withdrawals": None, "unknown": None,
+                            "offers": 0, "rejections": 0,
+                            "withdrawals": 0, "unknown": 0,
                         })
                         self.assertEqual(
                             [day["discovered_jobs"] for day in feed_a["time_series"]],
@@ -265,6 +269,10 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                         self.assertEqual(edge_all["sample_sizes"], {
                             "search_runs": 4, "runs_with_new_job_counts": 4,
                             "runs_missing_new_job_counts": 0,
+                            "match_batches": 0, "match_results": 0,
+                            "applications": 0, "raw_application_events": 0,
+                            "deduplicated_application_events": 0,
+                            "outcome_unknown": 0,
                         })
                         self.assertEqual(edge_all["known_new_jobs"], 113)
                         self.assertEqual(edge_all["discovered_jobs"], 113)
@@ -274,7 +282,7 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                         self.assertIsNone(groups[(None, "feed-a")]["campaign_id"])
                         self.assertEqual(groups[(None, "feed-a")]["attribution_coverage"],
                                          "UNATTRIBUTED")
-                        self.assertIsNone(groups[(None, "feed-a")]["applications"])
+                        self.assertEqual(groups[(None, "feed-a")]["applications"], 0)
 
                         feed_a_article = region.locator("article.fact").filter(
                             has_text="Systems roles revised").filter(has_text="Search runs: 4.")
@@ -284,9 +292,13 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                         expect(feed_a_article).to_contain_text(
                             "Known newly discovered jobs: 9. Complete discovered-job total is unknown because some runs have no count.")
                         expect(feed_a_article).to_contain_text(
-                            "Qualified matches, applications, responses, interviews, and outcomes: unknown; this API has no campaign-attributed downstream events.")
+                            "Qualified matches: unknown (no captured campaign match batches in this window).")
+                        expect(feed_a_article).to_contain_text(
+                            "Applications: 0; responses: 0; interviews: 0; outcomes: 0 offers, 0 rejections, 0 withdrawals, 0 unknown.")
                         expect(feed_a_article).to_contain_text(
                             "Campaign attribution covers discovery runs only.")
+                        expect(feed_a_article).to_contain_text(
+                            "No attributed funnel records in this window.")
                         expect(feed_a_article).to_contain_text(
                             "2026-10-08: 1 runs; 1 counted; 2 jobs")
                         expect(feed_a_article).to_contain_text(
@@ -317,11 +329,13 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                             has_text="Unattributed saved search")
                         expect(unattributed).to_have_count(1)
                         expect(unattributed).to_contain_text(
-                            "This activity is unattributed to a campaign.")
+                            "This activity is unattributed to a campaign; records without deterministic campaign lineage are shown here as unknown/unattributed.")
                         expect(unattributed).to_contain_text(
-                            "Qualified matches, applications, responses, interviews, and outcomes: unknown")
+                            "Qualified matches: unknown (no captured campaign match batches in this window).")
                         expect(unattributed).to_contain_text(
-                            "Event-level readback is not available from this API.")
+                            "Applications: 0; responses: 0; interviews: 0; outcomes: 0 offers, 0 rejections, 0 withdrawals, 0 unknown.")
+                        expect(unattributed).to_contain_text(
+                            "Funnel drill-through")
 
                         # Apply an exact inclusive UTC day window around the edge
                         # events and verify the request, real stored response, and
@@ -355,6 +369,10 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                         self.assertEqual(filtered_feed_a["sample_sizes"], {
                             "search_runs": 2, "runs_with_new_job_counts": 2,
                             "runs_missing_new_job_counts": 0,
+                            "match_batches": 0, "match_results": 0,
+                            "applications": 0, "raw_application_events": 0,
+                            "deduplicated_application_events": 0,
+                            "outcome_unknown": 0,
                         })
                         self.assertEqual(filtered_feed_a["known_new_jobs"], 5)
                         self.assertEqual(filtered_feed_a["discovered_jobs"], 5)
@@ -362,6 +380,10 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                         self.assertEqual(filtered_edge["sample_sizes"], {
                             "search_runs": 2, "runs_with_new_job_counts": 2,
                             "runs_missing_new_job_counts": 0,
+                            "match_batches": 0, "match_results": 0,
+                            "applications": 0, "raw_application_events": 0,
+                            "deduplicated_application_events": 0,
+                            "outcome_unknown": 0,
                         })
                         self.assertEqual(filtered_edge["known_new_jobs"], 3)
                         self.assertEqual(filtered_edge["discovered_jobs"], 3)
@@ -467,7 +489,9 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                         expect(region).to_contain_text(
                             "Known newly discovered jobs: 77. Discovered jobs: 77.")
                         expect(region).to_contain_text(
-                            "Qualified matches, applications, responses, interviews, and outcomes: unknown")
+                            "Qualified matches: unknown (no captured campaign match batches in this window).")
+                        expect(region).to_contain_text(
+                            "Applications: 0; responses: 0; interviews: 0; outcomes: 0 offers, 0 rejections, 0 withdrawals, 0 unknown.")
 
                         page.get_by_label("Active profile", exact=True).select_option(primary)
                         expect(region.get_by_role(
