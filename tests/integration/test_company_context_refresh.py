@@ -10,7 +10,7 @@ from unittest.mock import patch
 import httpx
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, delete, inspect, select
+from sqlalchemy import create_engine, delete, inspect, select, update
 from sqlalchemy.exc import IntegrityError
 
 from packages.persistence import models as m
@@ -198,6 +198,11 @@ class CompanyContextRefreshTests(unittest.TestCase):
             return dict(connection.execute(select(m.company_intelligence_revisions).where(
                 m.company_intelligence_revisions.c.id == revision_id,
             )).mappings().one())
+
+    def _revision_rows(self):
+        return [
+            dict(row) for row in self._rows()["company_intelligence_revisions"]
+        ]
 
     @staticmethod
     def _bounded_transport(pages, requests):
@@ -1014,6 +1019,285 @@ class CompanyContextRefreshTests(unittest.TestCase):
         self.assertEqual(set(unverified["source_snapshot"]), SNAPSHOT_KEYS)
         self.assertNotIn("employer_statement", unverified["source_snapshot"])
 
+    def test_generated_summary_company_name_must_match_verified_company_identity(self):
+        before = self._rows()
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            refresh.refresh_company_context(
+                self.store, self.source["id"], profile_id="fixture",
+                expected_profile_version=self.profile_version, expected_revision=0,
+                request_id="summary-forged-company-name",
+                source_url="https://careers.acme.example/about",
+                summarize=lambda _payload: json.dumps({
+                    "company_name": "Forged Unrelated Corp",
+                    "industry": "Regional infrastructure",
+                    "summary": "Acme builds regional infrastructure.",
+                    "key_signals": ["Regional infrastructure"],
+                }),
+                client=self._client(),
+            )
+        self.assertEqual(self._rows(), before)
+
+        record_company_alias(
+            self.store, "acme", "Acme Labs", verified=True,
+            source="synthetic verified alias",
+        )
+        page = "Acme Labs builds regional infrastructure."
+        alias_revision = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="summary-verified-company-alias",
+            source_url="https://careers.acme.example/about",
+            summarize=lambda _payload: json.dumps({
+                "company_name": "Acme Labs",
+                "industry": "Regional infrastructure",
+                "summary": page,
+                "key_signals": ["Regional infrastructure"],
+            }),
+            client=self._client(page),
+        )
+        self.assertEqual(alias_revision["revision"], 1)
+        self.assertIn("Acme Labs", alias_revision["content"])
+
+    def test_restore_appends_pending_revision_from_saved_snapshot_and_replays(self):
+        first = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="restore-source-one",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(), client=self._client(),
+        )
+        first = refresh.review_generated_company_context(
+            self.store, first["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=first["content_sha256"],
+        )
+        second = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=1,
+            request_id="restore-source-two",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(
+                summary="Acme expands regional infrastructure.",
+                excerpt_text="Acme expands regional infrastructure",
+            ),
+            client=self._client("Acme expands regional infrastructure."),
+        )
+        second = refresh.review_generated_company_context(
+            self.store, second["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=second["content_sha256"],
+        )
+        baseline = self._revision_rows()
+
+        with patch.object(
+            PublicCompanyClient, "_request_once",
+            side_effect=AssertionError("restore must not fetch the source"),
+        ):
+            restored = refresh.restore_generated_company_context(
+                self.store, first["id"], profile_id="fixture",
+                company_source_id=self.source["id"],
+                expected_profile_version=self.profile_version,
+                request_id="restore-to-one",
+            )
+        self.assertEqual(restored["revision"], 3)
+        self.assertEqual(restored["review_state"], "PENDING")
+        self.assertFalse(restored["user_reviewed"])
+        self.assertFalse(restored["user_approved"])
+        self.assertIsNone(restored["reviewed_at"])
+        self.assertFalse(restored["replayed"])
+        self.assertEqual(restored["content"], first["content"])
+        self.assertEqual(restored["content_sha256"], first["content_sha256"])
+        self.assertEqual(restored["source_snapshot"], first["source_snapshot"])
+        self.assertEqual(
+            restored["source_snapshot_sha256"], first["source_snapshot_sha256"],
+        )
+        self.assertEqual(restored["approved_fact_ids"], ["python"])
+        self.assertEqual(
+            restored["approved_facts_sha256"], first["approved_facts_sha256"],
+        )
+        self.assertEqual(restored["profile_version"], self.profile_version)
+        self.assertEqual(restored["identity_status"], "VERIFIED")
+        self.assertTrue(restored["profile_current"])
+        self.assertEqual(
+            [row["id"] for row in self._revision_rows()],
+            [first["id"], second["id"], restored["id"]],
+        )
+        self.assertEqual(
+            self._revision_row(first["id"], store=None)["content"], first["content"],
+        )
+        self.assertEqual(
+            refresh.approved_generated_company_context(
+                self.store, self.source["id"], "fixture",
+            )["id"],
+            second["id"],
+        )
+        history = refresh.list_generated_company_contexts(
+            self.store, self.source["id"], profile_id="fixture",
+        )
+        self.assertEqual([row["revision"] for row in history], [3, 2, 1])
+        self.assertEqual(
+            [row["review_state"] for row in history],
+            ["PENDING", "APPROVED", "APPROVED"],
+        )
+
+        replay = refresh.restore_generated_company_context(
+            self.store, first["id"], profile_id="fixture",
+            company_source_id=self.source["id"],
+            expected_profile_version=self.profile_version,
+            request_id="restore-to-one",
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["id"], restored["id"])
+        self.assertEqual(
+            [row["id"] for row in self._revision_rows()],
+            [row["id"] for row in baseline] + [restored["id"]],
+        )
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_REQUEST_CONFLICT"):
+            refresh.restore_generated_company_context(
+                self.store, second["id"], profile_id="fixture",
+                company_source_id=self.source["id"],
+                expected_profile_version=self.profile_version,
+                request_id="restore-to-one",
+            )
+        self.assertEqual(
+            [row["id"] for row in self._revision_rows()],
+            [row["id"] for row in baseline] + [restored["id"]],
+        )
+
+        accepted = refresh.review_generated_company_context(
+            self.store, restored["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=restored["content_sha256"],
+        )
+        self.assertTrue(accepted["user_approved"])
+        self.assertEqual(
+            refresh.approved_generated_company_context(
+                self.store, self.source["id"], "fixture",
+            )["id"],
+            restored["id"],
+        )
+        self.store.engine.dispose()
+        reopened = Store(self.url)
+        try:
+            history = refresh.list_generated_company_contexts(
+                reopened, self.source["id"], profile_id="fixture",
+            )
+            self.assertEqual([row["revision"] for row in history], [3, 2, 1])
+            self.assertEqual(
+                refresh.approved_generated_company_context(
+                    reopened, self.source["id"], "fixture",
+                )["id"],
+                restored["id"],
+            )
+        finally:
+            reopened.engine.dispose()
+
+    def test_restore_rejects_invalid_scope_identity_facts_and_tampering(self):
+        revision = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="restore-fences-one",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(), client=self._client(),
+        )
+        baseline = self._revision_rows()
+
+        def restore(*, revision_id=None, **overrides):
+            arguments = {
+                "profile_id": "fixture",
+                "company_source_id": self.source["id"],
+                "expected_profile_version": self.profile_version,
+                "request_id": "restore-fences-attempt",
+            }
+            arguments.update(overrides)
+            return refresh.restore_generated_company_context(
+                self.store, revision_id or revision["id"], **arguments,
+            )
+
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_REVISION_NOT_FOUND"):
+            restore(revision_id="missing-revision")
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SOURCE_NOT_FOUND"):
+            restore(company_source_id="missing-source")
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_REVISION_NOT_FOUND"):
+            restore(profile_id="other")
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_REQUEST_ID_INVALID"):
+            restore(request_id="invalid request id")
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_PROFILE_VERSION_INVALID"):
+            restore(expected_profile_version="")
+        self.assertEqual(self._revision_rows(), baseline)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_domains).where(
+                m.company_domains.c.company_id == "acme",
+                m.company_domains.c.domain == "acme.example",
+            ).values(verified=False))
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SOURCE_UNVERIFIED"):
+            restore(request_id="restore-fences-unverified")
+        self.assertEqual(self._revision_rows(), baseline)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_domains).where(
+                m.company_domains.c.company_id == "acme",
+                m.company_domains.c.domain == "acme.example",
+            ).values(verified=True))
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_intelligence_revisions).where(
+                m.company_intelligence_revisions.c.id == revision["id"],
+            ).values(verified_domain="stale.example"))
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SOURCE_STALE"):
+            restore(request_id="restore-fences-source-stale")
+        self.assertEqual(
+            self._revision_row(revision["id"])["verified_domain"],
+            "stale.example",
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_intelligence_revisions).where(
+                m.company_intelligence_revisions.c.id == revision["id"],
+            ).values(verified_domain="acme.example"))
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_intelligence_revisions).where(
+                m.company_intelligence_revisions.c.id == revision["id"],
+            ).values(content="Tampered generated content."))
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_CONTENT_CHANGED"):
+            restore(request_id="restore-fences-content")
+        self.assertEqual(self.store.count("company_intelligence_revisions"), 1)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_intelligence_revisions).where(
+                m.company_intelligence_revisions.c.id == revision["id"],
+            ).values(content=revision["content"]))
+        self.assertEqual(self._revision_rows(), baseline)
+
+        changed_version = self.store.save_profile({
+            **PROFILE,
+            "facts": [
+                *PROFILE["facts"],
+                {
+                    "id": "rust", "text": "Rust", "kind": "skill",
+                    "source": "fictional-test-profile", "verified": True,
+                    "user_approved": True, "confidence": 100,
+                },
+            ],
+        })
+        self.assertNotEqual(changed_version, self.profile_version)
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_PROFILE_STALE"):
+            restore(
+                expected_profile_version=changed_version,
+                request_id="restore-fences-facts",
+            )
+        self.assertEqual(self._revision_rows(), baseline)
+
 
 class CompanyContextRefreshMigrationTests(unittest.TestCase):
     def _config(self, url):
@@ -1193,7 +1477,6 @@ class CompanyContextRefreshMigrationTests(unittest.TestCase):
                     )
             finally:
                 engine.dispose()
-
 
 if __name__ == "__main__":
     unittest.main()

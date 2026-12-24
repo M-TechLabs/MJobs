@@ -11,6 +11,7 @@ import json
 import os
 from types import SimpleNamespace
 import sys
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -44,6 +45,17 @@ class _Check:
 
     def remaining_seconds(self):
         return 10
+
+
+def _pacing_time(monotonic, sleep=None):
+    """Replace only the browser adapter's clock, never the process-wide one.
+
+    Patching ``...sources.browser.time.sleep`` mutates the shared ``time``
+    module, so a background thread left by any other test would advance the
+    fake clock and exhaust the operation budget under test.
+    """
+    return patch("services.discovery.sources.browser.time",
+                 SimpleNamespace(monotonic=monotonic, sleep=sleep or time.sleep))
 
 
 class _Route:
@@ -307,9 +319,7 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
         check.remaining_seconds = lambda: max(0.0, 10.0 - clock["now"])
         source = BrowserCollection("fixture", check=check, trusted_origin=ORIGIN,
                                   rate_limit=60)
-        with patch("services.discovery.sources.browser.time.monotonic",
-                   side_effect=lambda: clock["now"]), patch(
-                       "services.discovery.sources.browser.time.sleep", side_effect=sleep):
+        with _pacing_time(lambda: clock["now"], sleep):
             source._wait_for_rate_limit()
             source._wait_for_rate_limit()
 
@@ -317,8 +327,7 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
         self.assertEqual(source.rate_limit, 60)
 
         check.remaining_seconds = lambda: 0.0
-        with patch("services.discovery.sources.browser.time.monotonic",
-                   side_effect=lambda: clock["now"]):
+        with _pacing_time(lambda: clock["now"]):
             with self.assertRaises(SourceError) as failure:
                 source._wait_for_rate_limit()
         self.assertEqual(failure.exception.code, "SOURCE_TIME_LIMIT")
@@ -333,20 +342,21 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
         context = _Context(page)
         browser = _Browser(context)
         fetch_times = []
+        real_time = (time.sleep, time.monotonic)
 
         def sleep(seconds):
             clock["now"] += seconds
 
         def fetch(url):
             fetch_times.append((url, clock["now"]))
+            # Other threads share the ``time`` module, so it must stay real.
+            self.assertEqual((time.sleep, time.monotonic), real_time)
             return b"<html>synthetic</html>", "text/html"
 
         with patch("services.discovery.sources.browser_runtime.bounded_playwright",
                    side_effect=lambda _budget: _fixture_playwright(_Playwright(browser))), \
              patch.object(source, "_fetch_document", side_effect=fetch), \
-             patch("services.discovery.sources.browser.time.monotonic",
-                   side_effect=lambda: clock["now"]), \
-             patch("services.discovery.sources.browser.time.sleep", side_effect=sleep):
+             _pacing_time(lambda: clock["now"], sleep):
             batch = source.search()
 
         self.assertEqual([item[0] for item in fetch_times], [ORIGIN + "/", ORIGIN + "/page2"])
@@ -391,9 +401,8 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
         check = _Check()
         source = BrowserCollection("fixture", check=check, trusted_origin=ORIGIN,
                                   rate_limit=1)
-        with patch("services.discovery.sources.browser.time.monotonic", side_effect=(0.0, 0.0)), \
-             patch("services.discovery.sources.browser.time.sleep",
-                   side_effect=OperationCancelled()):
+        with _pacing_time(Mock(side_effect=(0.0, 0.0)),
+                          Mock(side_effect=OperationCancelled())):
             source._wait_for_rate_limit()
             with self.assertRaises(OperationCancelled):
                 source._wait_for_rate_limit()

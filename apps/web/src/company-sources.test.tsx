@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import type { DiscoveryOriginLabel } from './company-activity';
 
 const modules = import.meta.glob<{CompanySources: React.ComponentType<any>}>('./company-sources.tsx');
 async function render(rows: unknown[]) {
@@ -107,6 +108,30 @@ describe('Companies/Sources view', () => {
     expect(html).toContain('&quot;origin_label&quot;: &quot;Remotive&quot;');
     expect(html).toContain('&quot;job_id&quot;: &quot;job-123&quot;');
     expect(html).not.toContain('listing_url');
+  });
+  it('explains persisted source discovery origin for every reviewed default-tenant origin', async () => {
+    const origins: DiscoveryOriginLabel[] = [
+      'Arbeitnow', 'Remote OK', 'Remotive', 'USAJOBS', 'We Work Remotely', 'YubHub',
+    ];
+    const html = await render([{...source, provenance:{...source.provenance, source_linked_history_available:true,
+      events: origins.map((origin_label, index) => ({
+        id: `learned-source-${index}`, action: 'COMPANY_SOURCE_DISCOVERED', timestamp: '2026-12-13T10:00:00Z',
+        details: {discovered_from: {origin_label, job_id: `job-${index}`}},
+      }))}}]);
+    for (const [index, origin] of origins.entries()) {
+      expect(html).toContain(`Discovered from ${origin} job job-${index}.`);
+    }
+  });
+  it('does not display unlisted or malformed source discovery origin evidence', async () => {
+    const html = await render([{...source, provenance:{...source.provenance, source_linked_history_available:true,
+      events: [
+        {id: 'unlisted', action: 'COMPANY_SOURCE_DISCOVERED', timestamp: '2026-12-13T10:00:00Z',
+          details: {discovered_from: {origin_label: 'Remote Rocketship', job_id: 'job-1'}}},
+        {id: 'unsafe', action: 'COMPANY_SOURCE_DISCOVERED', timestamp: '2026-12-13T10:00:00Z',
+          details: {discovered_from: {origin_label: 'Remotive', job_id: 'job/1'}}},
+      ]}}]);
+    expect(html).toContain('No source-linked activity recorded.');
+    expect(html).not.toContain('Discovered from');
   });
   it('shows an honest empty state', async () => {
     expect(await render([])).toContain('No company sources enrolled');

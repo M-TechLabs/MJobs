@@ -8,6 +8,39 @@ export type CampaignConfiguration = {
   source_ids: string[];
   updated_at: string;
 };
+export type CampaignFunnelMatch = {
+  job_id: string;
+  evaluated_at: string;
+  score: number;
+};
+export type CampaignFunnelApplication = {
+  application_id: string;
+  job_id: string;
+  created_at: string | null;
+  state: string;
+  target: string;
+  lineage_status: 'ATTRIBUTED' | 'MISSING' | 'AMBIGUOUS' | 'INVALID';
+  campaign_configuration_version: string | null;
+};
+export type CampaignFunnelEvent = {
+  application_id: string;
+  record_kind: 'PIPELINE_STATUS' | 'OBSERVED_OUTCOME';
+  kind: string;
+  occurred_at: string;
+  attribution: string;
+};
+export type CampaignDrilldown = {
+  qualified_matches: CampaignFunnelMatch[];
+  applications: CampaignFunnelApplication[];
+  responses: CampaignFunnelEvent[];
+  interviews: CampaignFunnelEvent[];
+  outcomes: {
+    offers: CampaignFunnelEvent[];
+    rejections: CampaignFunnelEvent[];
+    withdrawals: CampaignFunnelEvent[];
+  };
+  truncated: boolean;
+};
 export type CampaignAnalyticsReport = {
   profile_id: string;
   window: {start_at: string | null; end_at: string | null};
@@ -15,17 +48,28 @@ export type CampaignAnalyticsReport = {
     campaign_id: string | null;
     campaign_name: string | null;
     source: string;
-    sample_sizes: {search_runs: number; runs_with_new_job_counts: number; runs_missing_new_job_counts: number};
+    sample_sizes: {
+      search_runs: number;
+      runs_with_new_job_counts: number;
+      runs_missing_new_job_counts: number;
+      match_batches: number;
+      match_results: number;
+      applications: number;
+      raw_application_events: number;
+      deduplicated_application_events: number;
+      outcome_unknown: number;
+    };
     known_new_jobs: number;
     discovered_jobs: number | null;
-    qualified_matches: null;
-    applications: null;
-    responses: null;
-    interviews: null;
-    outcomes: {offers: null; rejections: null; withdrawals: null; unknown: null};
+    qualified_matches: number | null;
+    applications: number;
+    responses: number;
+    interviews: number;
+    outcomes: {offers: number; rejections: number; withdrawals: number; unknown: number};
     configurations: CampaignConfiguration[];
     time_series: {date: string; search_runs: number; runs_with_new_job_counts: number; known_new_jobs: number; discovered_jobs: number | null}[];
-    attribution_coverage: 'DISCOVERY_ONLY' | 'UNATTRIBUTED';
+    attribution_coverage: 'DISCOVERY_ONLY' | 'DISCOVERY_AND_FUNNEL' | 'UNATTRIBUTED';
+    drilldown: CampaignDrilldown;
   }[];
   limitations: string[];
 };
@@ -153,10 +197,25 @@ export function CampaignAnalytics({profileId, startAt, endAt, request = defaultR
         <p>Source: {campaign.source}</p>
         <p>Search runs: {campaign.sample_sizes.search_runs}. Runs with job counts: {campaign.sample_sizes.runs_with_new_job_counts} of {campaign.sample_sizes.search_runs}; missing counts: {campaign.sample_sizes.runs_missing_new_job_counts}.</p>
         <p>Known newly discovered jobs: {campaign.known_new_jobs}. {campaign.discovered_jobs === null ? 'Complete discovered-job total is unknown because some runs have no count.' : `Discovered jobs: ${campaign.discovered_jobs}.`}</p>
-        <p>Qualified matches, applications, responses, interviews, and outcomes: unknown; this API has no campaign-attributed downstream events.</p>
+        <p>{campaign.qualified_matches === null ? 'Qualified matches: unknown (no captured campaign match batches in this window).' : `Qualified matches: ${campaign.qualified_matches} from ${campaign.sample_sizes.match_results} captured match results.`}</p>
+        <p>Applications: {campaign.applications}; responses: {campaign.responses}; interviews: {campaign.interviews}; outcomes: {campaign.outcomes.offers} offers, {campaign.outcomes.rejections} rejections, {campaign.outcomes.withdrawals} withdrawals, {campaign.outcomes.unknown} unknown.</p>
         {campaign.configurations.length > 0 && <section aria-label="Historical campaign configuration"><h4>Captured campaign configuration</h4><ul>{campaign.configurations.map(config => <li key={campaignConfigurationKey(config)}><strong>{config.name}</strong> · version captured <time>{config.updated_at}</time><pre>{JSON.stringify(config, null, 2)}</pre></li>)}</ul></section>}
         <section aria-label="Daily campaign event totals"><h4>Daily discovery counts</h4>{campaign.time_series.length ? <ul>{campaign.time_series.map(day => <li key={day.date}>{day.date}: {day.search_runs} runs; {day.runs_with_new_job_counts} counted; {day.discovered_jobs === null ? `${day.known_new_jobs} known jobs, total unknown` : `${day.discovered_jobs} jobs`}</li>)}</ul> : <p>No daily events in this window.</p>}</section>
-        <p>{campaign.attribution_coverage === 'DISCOVERY_ONLY' ? 'Campaign attribution covers discovery runs only.' : 'This activity is unattributed to a campaign.'} Event-level readback is not available from this API.</p>
+        <section aria-label="Funnel drill-through"><h4>Funnel drill-through</h4>
+          <p>{campaign.drilldown.truncated ? 'Deduplicated records counted above; the displayed drill-through list is truncated.' : 'Deduplicated records counted above.'}</p>
+          {campaign.drilldown.qualified_matches.length + campaign.drilldown.applications.length + campaign.drilldown.responses.length + campaign.drilldown.interviews.length + campaign.drilldown.outcomes.offers.length + campaign.drilldown.outcomes.rejections.length + campaign.drilldown.outcomes.withdrawals.length === 0
+            ? <p>No attributed funnel records in this window.</p>
+            : <ul>
+              {campaign.drilldown.qualified_matches.map((record, index) => <li key={`match:${index}:${record.job_id}:${record.evaluated_at}`}>Qualified match · job {record.job_id} · score {record.score} · evaluated {record.evaluated_at}</li>)}
+              {campaign.drilldown.applications.map((record, index) => <li key={`application:${index}:${record.application_id}`}>Application · {record.application_id} · job {record.job_id} · {record.lineage_status} · created {record.created_at || 'unknown'}</li>)}
+              {campaign.drilldown.responses.map((record, index) => <li key={`response:${index}:${record.application_id}:${record.occurred_at}`}>Response · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
+              {campaign.drilldown.interviews.map((record, index) => <li key={`interview:${index}:${record.application_id}:${record.occurred_at}`}>Interview · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
+              {campaign.drilldown.outcomes.offers.map((record, index) => <li key={`offer:${index}:${record.application_id}:${record.occurred_at}`}>Offer · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
+              {campaign.drilldown.outcomes.rejections.map((record, index) => <li key={`rejection:${index}:${record.application_id}:${record.occurred_at}`}>Rejection · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
+              {campaign.drilldown.outcomes.withdrawals.map((record, index) => <li key={`withdrawal:${index}:${record.application_id}:${record.occurred_at}`}>Withdrawal · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
+            </ul>}
+        </section>
+        <p>{campaign.attribution_coverage === 'DISCOVERY_ONLY' ? 'Campaign attribution covers discovery runs only.' : campaign.attribution_coverage === 'DISCOVERY_AND_FUNNEL' ? 'Campaign attribution includes explicit downstream lineage records.' : 'This activity is unattributed to a campaign; records without deterministic campaign lineage are shown here as unknown/unattributed.'}</p>
       </article>)}
       <ul>{visible.limitations.map((item, index) => <li key={`${index}:${item}`}>{item}</li>)}</ul>
     </>}

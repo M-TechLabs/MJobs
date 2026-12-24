@@ -30,6 +30,7 @@ PRIVATE_MARKERS = (
     "private-generic@example.invalid",
     "PRIVATE-GENERIC-PHONE",
     "PRIVATE-GENERIC-ANSWER",
+    "PRIVATE-GENERIC-ANSWER-MARKUP",
     "PRIVATE-GENERIC-SSN",
     "PRIVATE-GENERIC-PASSWORD",
     "PRIVATE-OPTION-VALUE",
@@ -222,6 +223,132 @@ class GenericHTMLAdapterContract355Tests(unittest.TestCase):
         serialized = json.dumps(report)
         self.assertNotIn("15551234567", serialized)
         self.assertNotIn("15559876543", serialized)
+
+    def test_textarea_prefilled_answer_markup_is_never_parsed_or_leaked(self):
+        markup = (
+            "<form>"
+            '<label for="notes">Notes</label>'
+            '<textarea id="notes" name="notes">PRIVATE-GENERIC-ANSWER '
+            '<input id="PRIVATE-GENERIC-LEAK" name="PRIVATE-GENERIC-LEAK" type="text">'
+            '<label for="email">Social Security number</label>'
+            '<select id="PRIVATE-GENERIC-SELECT" name="PRIVATE-GENERIC-SELECT"></select>'
+            "</textarea>"
+            '<label for="email">Email</label>'
+            '<input id="email" name="email" type="email">'
+            "</form>"
+        )
+        expected = {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [
+                {"id": "notes", "name": "notes", "type": "textarea",
+                 "required": False, "review_reason": "UNKNOWN_QUESTION"},
+                {"id": "email", "name": "email", "type": "email",
+                 "required": False, "review_reason": "UNKNOWN_QUESTION"},
+            ],
+        }
+        self.assertEqual(self.adapter.analyze_form(markup), expected)
+        self.assertEqual(
+            analyze_application_form("generic_html", markup, route_url=ROUTE),
+            expected,
+        )
+        serialized = json.dumps(expected, sort_keys=True)
+        for marker in (
+            "PRIVATE-GENERIC-ANSWER", "PRIVATE-GENERIC-LEAK",
+            "PRIVATE-GENERIC-SELECT", "Social Security number",
+        ):
+            self.assertNotIn(marker, serialized)
+
+    def test_html_self_closing_rules_keep_raw_text_open_until_end_tag(self):
+        textarea_form = (
+            "<form>"
+            '<textarea id="notes" name="notes"/>'
+            '<input id="phantom" name="phantom" type="text">'
+            "</textarea>"
+            '<input id="real" name="real" type="text">'
+            "</form>"
+        )
+        self.assertEqual(self.adapter.analyze_form(textarea_form), {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [
+                {"id": "notes", "name": "notes", "type": "textarea",
+                 "required": False, "review_reason": "UNKNOWN_QUESTION"},
+                {"id": "real", "name": "real", "type": "text",
+                 "required": False, "review_reason": "UNKNOWN_QUESTION"},
+            ],
+        })
+        for unclosed in (
+            '<form><textarea id="notes" name="notes"/>'
+            '<input id="phantom" name="phantom" type="text"></form>',
+            '<form><script/><input id="phantom" name="phantom" type="text"></form>',
+            '<form><label for="email"/>Email<input id="email" name="email"></form>',
+        ):
+            with self.subTest(unclosed=unclosed):
+                self.assertEqual(self.adapter.analyze_form(unclosed), {
+                    "status": "UNKNOWN",
+                    "reason": "FORM_STRUCTURE_UNSUPPORTED",
+                    "fields": [],
+                })
+
+        script_form = (
+            '<form><script/><label for="email">Email</label>'
+            '<input id="phantom" name="phantom" type="email"></script>'
+            '<input id="real" name="real" type="text"></form>'
+        )
+        self.assertEqual(self.adapter.analyze_form(script_form)["fields"], [
+            {"id": "real", "name": "real", "type": "text",
+             "required": False, "review_reason": "UNKNOWN_QUESTION"},
+        ])
+        label_form = (
+            '<form><label for="ssn"/>Social Security number'
+            '<input id="ssn" name="ssn" type="text"></label></form>'
+        )
+        label_report = self.adapter.analyze_form(label_form)
+        self.assertEqual(label_report["fields"], [
+            {"id": "ssn", "name": "ssn", "type": "text",
+             "required": False, "review_reason": "SENSITIVE_FIELD"},
+        ])
+        self.assertNotIn("Social Security number", json.dumps(label_report))
+
+    def test_self_closing_form_void_controls_and_option_markup_follow_html_rules(self):
+        self.assertEqual(
+            self.adapter.analyze_form(
+                '<form/><input id="email" name="email" type="email" /></form>',
+            ),
+            {
+                "status": "REVIEW_REQUIRED",
+                "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+                "fields": [{
+                    "id": "email", "name": "email", "type": "email",
+                    "required": False, "review_reason": "UNKNOWN_QUESTION",
+                }],
+            },
+        )
+        option_form = (
+            '<form><select id="country" name="country" required>'
+            '<option value="x"><input id="phantom" name="phantom" type="text">'
+            "Country One</option></select></form>"
+        )
+        self.assertEqual(self.adapter.analyze_form(option_form), {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [{
+                "id": "country", "name": "country", "type": "select",
+                "required": True, "review_reason": "UNKNOWN_QUESTION",
+            }],
+        })
+        for unsupported in (
+            '<form/><input id="email" name="email" type="email">',
+            '<form><select id="country" name="country">'
+            '<option value="x">Country One</select></form>',
+        ):
+            with self.subTest(unsupported=unsupported):
+                self.assertEqual(self.adapter.analyze_form(unsupported), {
+                    "status": "UNKNOWN",
+                    "reason": "FORM_STRUCTURE_UNSUPPORTED",
+                    "fields": [],
+                })
 
 
 if __name__ == "__main__":

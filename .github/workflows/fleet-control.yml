@@ -51,6 +51,11 @@ jobs:
       - name: Verify shared source manifest
         run: node .fleet-source/scripts/controller-package.js verify mjobs-controller
       - name: Test shared controls with isolated fixtures and no inference
+        env:
+          # Keep fixture temp files on the runner temp volume; the pinned
+          # controller tests compare the temp volume with its 25 GiB disk floor.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: node .fleet-source/packages/mjobs-controller/check-fleet.js
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

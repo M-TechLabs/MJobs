@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-017.S06",
+  "parent_requirement": "MJ-REQ-017",
+  "issue": 307,
+  "provider": "remoterocketship",
+  "recorded_at_utc": "2026-12-23T22:44:16Z",
+  "result": "PARTIAL",
+  "scope": "Global job-source adapter evaluation for Remote Rocketship under MJ-REQ-017.S06. The existing registered adapter remains an explicit manual fictional sandbox preview only. Live credential-backed search requires an active paid subscription and personal API key, the site terms prohibit scraping/automated browser sessions/request bursts and limit response caching to 24 hours, and live provider calls stay off, so no live or scraping integration was added.",
+  "adapter": {
+    "registered": true,
+    "provider_id": "remoterocketship",
+    "requires_explicit_sandbox_preview": true,
+    "credentials_accepted": false,
+    "collection_strategy": "MANUAL",
+    "health_state": "SANDBOX_PREVIEW_ONLY",
+    "normalization_state": "NOT_IMPLEMENTED",
+    "raw_provenance_state": "NOT_COLLECTED",
+    "live_collection_enabled": false
+  },
+  "capabilities": {
+    "DISCOVERY": true,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "assessment": "Remote Rocketship documents a no-key sandbox that returns a fixed fictional job and a paid Jobs API that requires an active subscription and personal bearer key. The Terms of Service (last updated July 28, 2026) prohibit scraping the Platform, running automated browser sessions, and request bursts that mimic scraping; cached responses are limited to 24 hours unless documentation allows longer, and historical archiving, bulk exports, and resale of the dataset are prohibited. Without paid API credentials, obtaining real listings would require scraping against those terms. MJobs therefore keeps only the explicit manual sandbox preview: paid live access is disabled, detail lookup and normalization are unsupported, and no scraping, browser automation, paid collection, or live collection was added.",
+  "policy_findings": {
+    "terms_url": "https://www.remoterocketship.com/terms/",
+    "terms_last_updated": "July 28, 2026",
+    "developer_docs_url": "https://www.remoterocketship.com/developers/",
+    "api_docs_url": "https://www.remoterocketship.com/openclaw/docs/",
+    "live_api_url": "https://www.remoterocketship.com/api/openclaw/jobs/",
+    "live_api_requires_active_paid_subscription": true,
+    "live_api_requires_personal_bearer_key": true,
+    "sandbox_url": "https://www.remoterocketship.com/api/openclaw/sandbox/",
+    "sandbox_documented": true,
+    "sandbox_is_fictional": true,
+    "sandbox_requires_key": false,
+    "sandbox_consumes_quota": false,
+    "scraping_prohibited": true,
+    "automated_browser_sessions_prohibited": true,
+    "request_bursts_mimicking_scraping_prohibited": true,
+    "max_response_cache_hours": 24,
+    "historical_archiving_prohibited": true,
+    "bulk_exports_prohibited": true,
+    "dataset_resale_prohibited": true,
+    "scraping_purchase_voids_refund_rights": true,
+    "live_provider_calls_attempted": false,
+    "paid_features_enabled": false,
+    "live_scraping_adapter_implemented": false,
+    "circumvention_attempted": false,
+    "prohibited_automation_text": "Scraping the Platform, running automated browser sessions, or performing request bursts that mimic scraping is prohibited.",
+    "paid_api_text": "Every API call must include a valid Remote Rocketship API key tied to an active paid plan. Keys are personal and cannot be shared, loaned, or embedded in client-side code.",
+    "retention_text": "Responses may only be cached for up to 24 hours unless the API documentation explicitly allows longer retention. Historical archiving, bulk exports, or resale of our dataset is prohibited."
+  },
+  "bounded_live_check": {
+    "performed": false,
+    "status": "NOT_RUN",
+    "method": "Published terms and API documentation review through web search result excerpts; no direct live provider request was made.",
+    "live_provider_calls_made": 0,
+    "job_endpoint_attempted": false,
+    "paid_credentials_used": false,
+    "circumvention_attempted": false,
+    "reason": "Task and repository constraints keep live provider calls off; the provider's live API requires an active paid subscription and personal key, and its terms prohibit scraping and automated browser sessions."
+  },
+  "evidence": [
+    {
+      "title": "Remote Rocketship Terms of Service",
+      "url": "https://www.remoterocketship.com/terms/",
+      "finding": "Displayed as last updated July 28, 2026. API Access & Usage requires a valid key tied to an active paid plan, personal and not shared/loaned/embedded client-side; responses may only be cached up to 24 hours unless documentation allows longer; historical archiving, bulk exports, or resale of the dataset are prohibited; purchasing access for scraping or reselling voids refund rights. Fair Use & Automation prohibits scraping the Platform, automated browser sessions, and request bursts that mimic scraping, and directs higher-throughput needs to an enterprise agreement."
+    },
+    {
+      "title": "Remote Rocketship developer documentation",
+      "url": "https://www.remoterocketship.com/developers/",
+      "finding": "Documents bearer-key authentication and the no-key sandbox endpoint POST https://www.remoterocketship.com/api/openclaw/sandbox/ with {\"filters\":{}}. The sandbox returns a fixed fictional job, ignores filter values, requires no key, does not access real listings, does not change an account, and does not consume job-search quota."
+    },
+    {
+      "title": "Remote Rocketship Jobs API docs",
+      "url": "https://www.remoterocketship.com/openclaw/docs/",
+      "finding": "Documents the live POST https://www.remoterocketship.com/api/openclaw/jobs/ endpoint. An API key is generated after signing in under Advanced / API access and requires an active subscription. Error responses include 401 for a missing or invalid key and 403 Active subscription required."
+    },
+    {
+      "title": "MJ-REQ-017.S06 issue #307",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/307",
+      "finding": "Child requirement acceptance requires exact capability declarations, deterministic fixtures/contract tests, safe bounded live validation where appropriate, recorded limitations and last-tested evidence, and no anti-bot/access-control circumvention. The prior issue comment records the fictional sandbox preview as PARTIAL, with credential-backed search, live sandbox traffic, and ordinary scheduled imports unverified or unsupported."
+    },
+    {
+      "title": "PR #1288 bounded sandbox preview",
+      "url": "https://github.com/M-TechLabs/MJobs/pull/1288",
+      "finding": "Integrated the explicit --sandbox-preview command for the documented fictional no-key sandbox, bounded by request and response limits; it does not import records, schedule collection, follow redirects, or enable credential-backed live search."
+    },
+    {
+      "title": "Prior verified sandbox evidence",
+      "url": "https://github.com/M-TechLabs/MJobs/blob/6d4f67db70d3273d070fad62f3115a1cee68324e/docs/evidence/2026-12-13-verified-cookie-acls-and-source-sandbox.json",
+      "finding": "Records the protected synthetic run of the existing sandbox preview: 14 tests plus 46 subtests passed; live provider, subscription search, hosted, and production verification remained unrun."
+    }
+  ],
+  "criteria": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior.",
+      "status": "PASS",
+      "evidence": "The remoterocketship provider is registered only with explicit sandbox_preview=true and declares MANUAL strategy with DISCOVERY only. Paid live access is disabled, detail lookup and normalization raise SOURCE_UNSUPPORTED, and no live or scraping mode exists."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests.",
+      "status": "PASS",
+      "evidence": "tests/fixtures/remoterocketship_source_assessment.json and tests/unit/test_remoterocketship_source_evaluation.py lock the preview-only capability contract, credential refusals, absence of live API/scraping paths, and recorded terms boundary alongside the existing hermetic sandbox tests."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe.",
+      "status": "NOT_RUN",
+      "evidence": "Live provider calls remained off under task constraints; the paid live API needs an active subscription and personal key, and site terms prohibit scraping/automated browser sessions. No live sandbox or job API traffic was attempted."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence.",
+      "status": "PASS",
+      "evidence": "docs/sources/REMOTEROCKETSHIP.md, services/discovery/sources/AREA.md, and this record document capabilities, terms limits, decision, and re-evaluation condition."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
+      "status": "PASS",
+      "evidence": "No scraping, automated browser session, request burst, alternate identity, proxy, credential embedding, or access-control workaround was attempted or implemented."
+    }
+  ],
+  "verification": {
+    "focused_command": "python -m pytest -q tests/unit/test_remoterocketship_source_evaluation.py tests/unit/test_remoterocketship_sandbox.py tests/unit/test_remoterocketship_shared_http_234.py tests/unit/test_company_source_capabilities.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py tests/unit/test_extension_point_contracts.py",
+    "focused_result": "PASS: 122 passed, 65 subtests passed",
+    "live_source": "NOT_RUN: live provider calls disabled by task constraints; no paid credentials; scraping prohibited by terms; no live sandbox or job API traffic executed"
+  },
+  "secret_scan_remediation": {
+    "finding": "Run 51457088229 generic-api-key alerts on the assessment and capabilities criterion were false positives on plain prose words, not a secret or digest.",
+    "resolution": "Reworded those two prose fields. No scanner rule, allowlist, ignore file, or reviewed fingerprint was changed, and offending commit cfba6289f is not in this branch history."
+  },
+  "limitations": [
+    "Live credential-backed Remote Rocketship search is not implemented: the documented Jobs API requires an active paid subscription and a personal key, while paid features and real secrets are outside this integration.",
+    "Scraping the Platform, automated browser sessions, and request bursts that mimic scraping are prohibited by the provider's Terms of Service; no such collection path was added.",
+    "The terms limit response caching to 24 hours unless API documentation allows longer and prohibit historical archiving, bulk exports, and resale of the dataset; persistent immutable snapshot collection requires a terms review or express permission.",
+    "The existing sandbox preview returns only fixed fictional data and remains MANUAL/DISCOVERY with incomplete inventory; live sandbox traffic remains unverified because live provider calls stayed off.",
+    "Re-evaluate only after an approved product decision for the documented paid API with a user-supplied key and terms-compatible retention, or express written permission/enterprise agreement."
+  ]
+}

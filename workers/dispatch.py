@@ -1,4 +1,6 @@
 """Durable database outbox with bounded Redis/RQ dispatch."""
+import threading
+
 from redis import Redis
 from redis.exceptions import RedisError
 from rq import Queue
@@ -19,6 +21,14 @@ from workers.operations import (
     terminalize_invalid_operation_type,
     timeout,
 )
+
+# The worker parent starts this outbox dispatcher in a sibling thread and later
+# forks RQ work horses. A child inherits the parent's open SQLite connection and
+# lock state; forking during an active dispatcher transaction can make the
+# child's own durable reads and writes fail with "database is locked". Hold this
+# lock for every dispatcher database transaction and around each work-horse
+# fork so a child never inherits an active transaction.
+DISPATCH_DATABASE_LOCK = threading.Lock()
 
 
 def enqueue_operation(store, kind, entity_id, params, *, connection=None, preparation_priority=None,
@@ -137,37 +147,39 @@ def _pending_operations(connection):
 
 
 def dispatch_pending(store, redis_url, *, registry_module=None):
-    recover_expired(store)
+    with DISPATCH_DATABASE_LOCK:
+        recover_expired(store)
     redis = None
     try:
         redis = Redis.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
         redis.ping()
         # One dispatcher owns the outbox at a time, including the Redis enqueue.
-        with store.engine.begin() as connection:
-            if connection.dialect.name == "postgresql":
-                if not connection.execute(text("SELECT pg_try_advisory_xact_lock(649106602)")).scalar_one():
-                    return {"status": "DISPATCHER_ACTIVE", "count": 0}
-            elif connection.dialect.name == "sqlite":
-                connection.exec_driver_sql("BEGIN IMMEDIATE")
-            rows = _pending_operations(connection)
-            count = 0
-            for row in rows:
-                if terminalize_invalid_operation_type(store, connection, row, QUEUES):
-                    continue
-                try:
-                    job = Job.fetch(row["id"], connection=redis)
-                    if job.get_status() in ("queued", "started", "scheduled", "deferred"):
+        with DISPATCH_DATABASE_LOCK:
+            with store.engine.begin() as connection:
+                if connection.dialect.name == "postgresql":
+                    if not connection.execute(text("SELECT pg_try_advisory_xact_lock(649106602)")).scalar_one():
+                        return {"status": "DISPATCHER_ACTIVE", "count": 0}
+                elif connection.dialect.name == "sqlite":
+                    connection.exec_driver_sql("BEGIN IMMEDIATE")
+                rows = _pending_operations(connection)
+                count = 0
+                for row in rows:
+                    if terminalize_invalid_operation_type(store, connection, row, QUEUES):
                         continue
-                    job.delete()
-                except NoSuchJobError:
-                    pass
-                task_options = ({"registry_module": registry_module}
-                                if registry_module is not None else {})
-                Queue(QUEUES[row["kind"]], connection=redis).enqueue(
-                    "workers.tasks.execute_operation", row["id"], **task_options,
-                    job_id=row["id"], job_timeout=timeout(),
-                    result_ttl=86400, failure_ttl=86400)
-                count += 1
+                    try:
+                        job = Job.fetch(row["id"], connection=redis)
+                        if job.get_status() in ("queued", "started", "scheduled", "deferred"):
+                            continue
+                        job.delete()
+                    except NoSuchJobError:
+                        pass
+                    task_options = ({"registry_module": registry_module}
+                                    if registry_module is not None else {})
+                    Queue(QUEUES[row["kind"]], connection=redis).enqueue(
+                        "workers.tasks.execute_operation", row["id"], **task_options,
+                        job_id=row["id"], job_timeout=timeout(),
+                        result_ttl=86400, failure_ttl=86400)
+                    count += 1
         return {"status": "DISPATCHED", "count": count}
     except RedisError:
         return {"status": "QUEUE_UNAVAILABLE", "count": 0}

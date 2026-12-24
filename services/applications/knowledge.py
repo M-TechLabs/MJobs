@@ -11,14 +11,28 @@ from services.applications.provider_registry import (
 from services.ats_detection.detector import KNOWN_ATS_PROVIDERS
 
 
-def _review_adapter(route, provider, registry):
-    """Resolve an installed review-first adapter for one exact ATS route."""
+def _review_adapter(route, provider, registry, *, discovery_tenant=None):
+    """Resolve an installed review-first adapter for one ATS route.
+
+    A route whose stored provider names a known ATS is normalized directly.
+    When a non-ATS route (for example an aggregator route) was not labelled with
+    its ATS provider, a unique trusted company-discovery identity may validate
+    the URL instead: the configured adapter must normalize the URL to the exact
+    discovered provider and tenant. No URL is rewritten.
+    """
     if (registry is None or not isinstance(provider, str)
             or provider == "mock-ats"):
         return None, None
     route_provider = route.get("provider")
-    if (not isinstance(route_provider, str)
-            or route_provider.casefold() != provider.casefold()):
+    expected_tenant = (discovery_tenant
+                       if isinstance(discovery_tenant, str) and discovery_tenant
+                       else None)
+    if (isinstance(route_provider, str)
+            and route_provider.casefold() == provider.casefold()):
+        candidate = route
+    elif expected_tenant is not None:
+        candidate = {"provider": provider, "url": route.get("url")}
+    else:
         # Company discovery alone never turns an aggregator URL into an ATS route.
         return None, None
     if registry.get(provider) is None:
@@ -39,8 +53,14 @@ def _review_adapter(route, provider, registry):
             or not (capabilities.get("human_review_for_uncertainty") is True
                     or capabilities.get("human_review_for_unknown_fields") is True)):
         return None, None
-    if not isinstance(registry.normalize_route(provider, route), Mapping):
+    normalized = registry.normalize_route(provider, candidate)
+    if not isinstance(normalized, Mapping):
         return None, None
+    if expected_tenant is not None:
+        normalized_tenant = normalized.get("tenant")
+        if (not isinstance(normalized_tenant, str)
+                or normalized_tenant.casefold() != expected_tenant.casefold()):
+            return None, None
     return provider.casefold(), capabilities
 
 
@@ -109,9 +129,12 @@ def application_adapter_knowledge_many(connection, routes, *, operation_mode=Non
         provider = provider or (selected["provider"] if selected else None)
         fixture_adapter = (route["provider"] == "mock-ats" and bound_mode == "FIXTURE"
                            and operation_mode in (None, "FIXTURE"))
+        discovery_tenant = selected["tenant_identifier"] if selected else None
         adapter_key, adapter_capabilities = _review_adapter(
-            route, provider, selected_registry,
+            route, provider, selected_registry, discovery_tenant=discovery_tenant,
         )
+        if adapter_key and basis == "COMPANY_DISCOVERY":
+            basis = "ROUTE_AND_DISCOVERY"
         knowledge_by_route_id[route["id"]] = {
             "route_id": route["id"], "company_id": route["company_id"], "basis": basis,
             "provider": provider, "ats_tenant_id": selected["id"] if selected else None,
