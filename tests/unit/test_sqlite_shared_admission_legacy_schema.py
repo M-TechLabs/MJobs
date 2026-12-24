@@ -9,9 +9,11 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from sqlalchemy import create_engine, inspect
 
+import services.ai.shared_admission_store as store_module
 from services.ai.shared_admission import (
     AdmissionLimitScope, SharedAdmissionRejected, SharedAdmissionUnavailableError,
 )
@@ -21,6 +23,20 @@ from services.ai.shared_admission_store import (
 
 
 WIDE = (AdmissionLimitScope("workspace", 8, None), AdmissionLimitScope("provider", 8, None))
+
+
+class _ControlledDatabaseClock:
+    """Real database time plus an explicit offset that tests advance deterministically."""
+
+    def __init__(self, real_database_time):
+        self._real = real_database_time
+        self.offset = 0.0
+
+    def __call__(self, connection):
+        return self._real(connection) + self.offset
+
+    def advance(self, seconds):
+        self.offset += seconds
 
 
 class LegacySchemaSharedAdmissionTests(unittest.TestCase):
@@ -38,6 +54,13 @@ class LegacySchemaSharedAdmissionTests(unittest.TestCase):
 
     def _engine(self):
         return create_engine("sqlite:///" + self.path.as_posix(), connect_args={"timeout": 5})
+
+    def _controlled_database_clock(self):
+        clock = _ControlledDatabaseClock(store_module._database_time)
+        patcher = mock.patch.object(store_module, "_database_time", new=clock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return clock
 
     def acquire(self, token, *, lease_seconds=30, budget=None):
         return self.authority.acquire(
@@ -59,9 +82,12 @@ class LegacySchemaSharedAdmissionTests(unittest.TestCase):
         recovered.release()
 
     def test_expired_dispatched_recovery_does_not_need_budget_tables(self):
-        lease = self.acquire("owner-a", lease_seconds=0.05)
+        # A real 0.05 s lease can lapse before mark_dispatched() on a slow runner.
+        # Use a safe lease and advance the database clock to force expiry instead.
+        clock = self._controlled_database_clock()
+        lease = self.acquire("owner-a", lease_seconds=30)
         lease.mark_dispatched()
-        time.sleep(0.1)
+        clock.advance(60)
         one_slot = (AdmissionLimitScope("workspace", 1, None), AdmissionLimitScope("provider", 1, None))
         with self.assertRaises(SharedAdmissionRejected) as caught:
             self.authority.acquire(workspace_id="workspace-fixture", provider="openai",
