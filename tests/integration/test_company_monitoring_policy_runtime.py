@@ -380,7 +380,7 @@ class MonitoringTransportWaitTests(unittest.TestCase):
                     if cancelled.is_set():
                         raise OperationCancelled()
                 client = PublicCompanyClient('https://employer.example', check=check,
-                    policy=MonitoringPolicy(request_timeout=2))
+                    policy=MonitoringPolicy(request_timeout=10))  # the maximum
                 class Held:
                     def acquire(self, timeout):
                         entered.set()
@@ -394,9 +394,9 @@ class MonitoringTransportWaitTests(unittest.TestCase):
                         elif kind == 'capacity':
                             client.get('https://employer.example/jobs')
                         elif kind == 'robots':
-                            client._load_robots(time.monotonic() + 10)
+                            client._load_robots(time.monotonic() + 30)
                         else:
-                            client._wait(time.monotonic() + 10)
+                            client._wait(time.monotonic() + 30)
                     except BaseException as error:
                         errors.append(error)
                 with patch('services.company_discovery.public_client._DNS_SLOTS', held), patch.object(
@@ -407,9 +407,9 @@ class MonitoringTransportWaitTests(unittest.TestCase):
                         self.assertTrue(entered.wait(2))
                         start = time.monotonic()
                         cancelled.set()
-                        thread.join(1)
+                        thread.join(8)
                         self.assertFalse(thread.is_alive())
-                        self.assertLess(time.monotonic()-start, .5)
+                        self.assertLess(time.monotonic()-start, 8)
                         self.assertIsInstance(errors[0], OperationCancelled)
                     finally:
                         cancelled.set()

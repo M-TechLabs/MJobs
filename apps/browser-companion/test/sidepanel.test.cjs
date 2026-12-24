@@ -24,7 +24,7 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
     'use-name', 'use-given-name', 'use-additional-name', 'use-family-name', 'use-email', 'use-tel',
     'use-address-line1', 'use-address-line2', 'use-address-level2', 'use-address-level1',
     'use-postal-code', 'use-country-name',
-    'draft-review-button', 'draft-review-status', 'draft-review-result', 'draft-review-before', 'draft-review-after', 'draft-review-facts',
+    'draft-review-button', 'draft-review-status', 'draft-review-result', 'draft-review-before', 'draft-review-after', 'draft-review-diff', 'draft-review-facts',
     'offline-opt-in', 'offline-save-button', 'offline-load-button', 'offline-clear-button', 'offline-status',
   ]) {
     elements.set(id, {
@@ -1245,6 +1245,7 @@ test('draft review shows saved revision N-1 versus N through the revision-previe
   await waitForPanel(() => harness.elements.get('draft-review-result').hidden === false);
   assert.equal(harness.elements.get('draft-review-before').textContent, 'Saved text v1');
   assert.equal(harness.elements.get('draft-review-after').textContent, 'Saved text v2');
+  assert.equal(harness.elements.get('draft-review-diff').textContent, '− Saved text v1\n+ Saved text v2');
   assert.match(harness.elements.get('draft-review-facts').textContent, /1 approved fact/);
   const reviewCalls = fixture.seen.filter(entry => entry.includes('/jobs/job-7/'));
   assert.deepEqual(reviewCalls.filter(entry => entry.startsWith('POST')).length, 2);
@@ -1277,6 +1278,7 @@ test('changing profile after review invalidates the displayed draft and disables
   harness.elements.get('profile-select').listeners.change();
   assert.equal(harness.elements.get('draft-review-result').hidden, true);
   assert.equal(harness.elements.get('draft-review-after').textContent, '');
+  assert.equal(harness.elements.get('draft-review-diff').textContent, '');
   assert.equal(harness.elements.get('draft-review-button').disabled, true);
 });
 
