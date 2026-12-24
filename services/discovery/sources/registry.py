@@ -7,6 +7,9 @@ import os
 import re
 from types import MappingProxyType
 
+from services.company_discovery.aggregator_assessment import (
+    ASSESSED_AGGREGATOR_PROVIDER_IDS,
+)
 from services.discovery.sources.contract import SourceAdapter
 from services.discovery.sources.greenhouse import SourceError
 
@@ -92,7 +95,8 @@ class SourceAdapterRegistry:
                 raise ValueError("SOURCE_ADAPTER_DECLARATION_INVALID")
             if provider_id in extension_ids:
                 raise ValueError("SOURCE_ADAPTER_ID_DUPLICATE")
-            if provider_id in factories or provider_id in _RESERVED:
+            if (provider_id in ASSESSED_AGGREGATOR_PROVIDER_IDS
+                    or provider_id in factories or provider_id in _RESERVED):
                 raise ValueError("SOURCE_ADAPTER_ID_RESERVED")
             extension_ids.add(provider_id)
             factories[provider_id] = factory
@@ -102,6 +106,8 @@ class SourceAdapterRegistry:
             provider_id = _source_id(provider)
             if provider_id is None or provider != provider_id:
                 raise ValueError("SOURCE_ADAPTER_ID_INVALID")
+            if provider_id in ASSESSED_AGGREGATOR_PROVIDER_IDS:
+                raise ValueError("SOURCE_ADAPTER_ID_RESERVED")
             if provider_id not in factories:
                 raise ValueError("SOURCE_ADAPTER_ID_UNKNOWN")
             disabled_ids.add(provider_id)
@@ -119,7 +125,8 @@ class SourceAdapterRegistry:
         if not isinstance(source, Mapping):
             raise SourceError("SOURCE_UNSUPPORTED")
         provider_id = _source_id(source.get("provider"))
-        if provider_id is None or provider_id in self._disabled:
+        if (provider_id is None or provider_id in ASSESSED_AGGREGATOR_PROVIDER_IDS
+                or provider_id in self._disabled):
             raise SourceError("SOURCE_UNSUPPORTED")
         factory = self._factories.get(provider_id)
         if factory is None:

@@ -14,6 +14,7 @@ from packages.persistence import models as m
 from services.discovery.matching import build_explanation
 from services.discovery.search_semantics import evaluate_search
 from services.matching.selected_search_scoring import compose_selected_search_match
+from services.matching.user_match_feedback import list_feedback_preferences
 
 MAX_CANDIDATES = 100
 MAX_DIMENSIONS = 32
@@ -79,6 +80,9 @@ def preview_draft(store, profile_id, search_id, draft, expected_version):
         candidates = [dict(row) for row in connection.execute(
             statement.order_by(m.jobs.c.id).limit(MAX_CANDIDATES + 1),
         ).mappings()]
+        feedback_preferences = list_feedback_preferences(
+            store, profile_id, connection=connection,
+        )["items"]
     truncated = len(candidates) > MAX_CANDIDATES
     candidates = candidates[:MAX_CANDIDATES]
     draft_id = _fingerprint(draft)
@@ -95,8 +99,14 @@ def preview_draft(store, profile_id, search_id, draft, expected_version):
             if baseline.get("score") is None:
                 skipped += 1
                 continue
-            current_score = compose_selected_search_match(job, baseline, criteria, candidate_profile=profile)
-            draft_score = compose_selected_search_match(job, baseline, draft_criteria, candidate_profile=profile)
+            current_score = compose_selected_search_match(
+                job, baseline, criteria, candidate_profile=profile,
+                feedback_preferences=feedback_preferences,
+            )
+            draft_score = compose_selected_search_match(
+                job, baseline, draft_criteria, candidate_profile=profile,
+                feedback_preferences=feedback_preferences,
+            )
             rows.append({
                 "job_id": job["id"], "title": job["title"] or "Untitled stored job",
                 "current_score": current_score["score"], "draft_score": draft_score["score"],

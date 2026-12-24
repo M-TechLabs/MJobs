@@ -487,6 +487,7 @@ def _exercise_public_fixture_worker(trigger, tmp_path, monkeypatch, *, phases=No
                 identifier = admitted.json()['operation_id']
                 phases.operation_id = identifier
                 results, errors = [], []
+                worker_done = threading.Event()
 
                 def execute():
                     phases.record('worker_enter')
@@ -498,11 +499,23 @@ def _exercise_public_fixture_worker(trigger, tmp_path, monkeypatch, *, phases=No
                         phases.worker_error_types.append(type(error).__name__)
                     finally:
                         phases.record('worker_exit')
+                        worker_done.set()
 
                 worker = threading.Thread(target=execute, name='mock004-public-worker')
                 worker.start()
-                assert connecting.wait(2), ('public worker did not attempt loopback connection; phases='
-                                            + phases.describe_failure(worker, phase='connect_entry_failed'))
+                # Worker startup, SQLite commits and the deliberately slow
+                # client preparation happen before the frozen worker budget
+                # admits the connect phase. Do not mistake that real setup
+                # time for a missed loopback connect: wait for connection
+                # attempt or worker termination, bounded only by the same
+                # environment cleanup watchdog used below.
+                admission_deadline = time.monotonic() + 11
+                while not connecting.is_set():
+                    if worker_done.is_set() or time.monotonic() >= admission_deadline:
+                        break
+                    connecting.wait(min(.05, max(0, admission_deadline - time.monotonic())))
+                assert connecting.is_set(), ('public worker did not attempt loopback connection; phases='
+                                             + phases.describe_failure(worker, phase='connect_entry_failed'))
                 time.sleep(.1)
                 assert sockets and not select.select([], [sockets[-1]], [], 0)[1], 'TCP connect not pending'
                 phases.record('pending_connect_confirmed')
@@ -614,7 +627,9 @@ def test_public_worker_pending_connect_budget_excludes_slow_client_preparation(t
         if threading.current_thread().name != 'mock004-public-worker':
             return original_init(client, *args, **kwargs)
         started = time.monotonic()
-        time.sleep(.9)
+        # Longer than both the .8s worker budget and the old fixed 2s
+        # admission wait so startup timing cannot hide this preparation.
+        time.sleep(2.2)
         original_init(client, *args, **kwargs)
         preparation_seconds.append(time.monotonic() - started)
 
@@ -624,7 +639,7 @@ def test_public_worker_pending_connect_budget_excludes_slow_client_preparation(t
             'deadline', tmp_path, scoped, phases=phases,
             transport_unwind_timeout=1.2, worker_join_timeout=10,
         )
-    assert len(preparation_seconds) == 1 and preparation_seconds[0] > .8
+    assert len(preparation_seconds) == 1 and preparation_seconds[0] > 2
     labels = [record[0] for record in phases.records]
     assert labels.index('deadline_budget') < labels.index('mock_get_enter')
     assert labels.index('pending_connect_confirmed') < labels.index('worker_deadline_admitted')

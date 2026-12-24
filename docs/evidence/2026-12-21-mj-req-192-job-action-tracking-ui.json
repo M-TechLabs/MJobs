@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-21T23:26:16Z",
+  "requirement_id": "MJ-REQ-192",
+  "issue": 193,
+  "result": "PARTIAL",
+  "tested": {
+    "revision": "761d996f84e8bf82704f73f0814d4f4711d2d599",
+    "tree": "48f552d46c5479c7af1c39e80ccd11beb18c764b",
+    "source_sha256": {
+      "tests/browser/test_job_actions_193.py": "211DACB162EE21C8FB67DB2D9190BF56677D3397DB894D450371C0FCBF4AB380"
+    },
+    "runs": [
+      {
+        "command": "npm --prefix apps/web run build",
+        "result": "PASS",
+        "observed": "TypeScript typecheck and Vite production build passed; 231 modules transformed. Vite emitted its advisory that the minified JavaScript chunk is larger than 500 kB.",
+        "dependency_setup": "Temporary apps/web/node_modules junction to H:\\DEV\\MJobs\\apps\\web\\node_modules; junction removed after verification."
+      },
+      {
+        "command": "python -m pytest tests/browser/test_job_actions_193.py -q --tb=short",
+        "result": "PASS",
+        "passed": 3,
+        "subtests": 9,
+        "skipped": 0,
+        "failed": 0
+      },
+      {
+        "command": "python -m tools.verification.catalogue",
+        "result": "PASS"
+      },
+      {
+        "command": "python -m tools.verification.progress validate",
+        "result": "PASS"
+      },
+      {
+        "command": "python -m py_compile tests/browser/test_job_actions_193.py",
+        "result": "PASS"
+      },
+      {
+        "command": "git diff --check",
+        "result": "PASS"
+      },
+      {
+        "command": "python -m tools.verification.commit_provenance --commit HEAD",
+        "result": "PASS"
+      }
+    ]
+  },
+  "scope": "Local SQLite persistence and loopback Chromium only. The browser oracle covers Save, Hide and restore, Not Interested, private job notes, profile isolation, company blacklist, and Open Original. No provider, external application, hosted check, or deployment was used.",
+  "remaining": "MJ-REQ-192 remains PARTIAL; document preparation and the Apply/route variants do not gain acceptance from this run. Full browser suite and hosted validation were not run.",
+  "cleanup": "Temporary dependency junction and generated apps/web/dist were removed; the worktree was clean after the source commit."
+}

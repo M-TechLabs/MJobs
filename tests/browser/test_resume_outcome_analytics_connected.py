@@ -14,7 +14,7 @@ from fixtures.browser_ports import bound_browser_socket
 from fixtures.mock_server import fixture_server
 from playwright.sync_api import expect, sync_playwright
 import uvicorn
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -51,6 +51,11 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                 discover(store, fixture_origin, "fixture")
                 job = next(row for row in store.jobs("fixture") if row["requisition"] == "B")
                 application_id = prepare(store, job["id"], "fixture", root / "outputs")
+            # Outcomes are recorded only for real applications. Mark this synthetic one REAL;
+            # nothing is submitted, and the mounted API still performs the recording.
+            with store.engine.begin() as connection:
+                connection.execute(update(m.applications).where(
+                    m.applications.c.id == application_id).values(target="REAL"))
             with store.engine.connect() as connection:
                 resume = connection.execute(select(m.documents).where(
                     m.documents.c.application_id == application_id,
@@ -155,6 +160,21 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                     self.assertEqual(observed["kind"], "RESPONSE")
                     self.assertEqual(observed["attribution"], "USER_REPORTED")
 
+                    offer = page.evaluate("""async ([path, body]) => {
+                      const response = await fetch(path, {method:'POST',
+                        headers:{'content-type':'application/json'}, body:JSON.stringify(body)});
+                      const value=await response.json();
+                      return {status:response.status, kind:value.kind,
+                        attribution:value.attribution};
+                    }""", [base + "/events", {
+                        "kind": "OFFER",
+                        "observed_at": "2026-11-02T10:00:00+00:00",
+                        "request_id": "synthetic-resume-offer-466",
+                    }])
+                    self.assertEqual(offer["status"], 200)
+                    self.assertEqual(offer["kind"], "OFFER")
+                    self.assertEqual(offer["attribution"], "USER_REPORTED")
+
                     next_day = page.evaluate("""async ([path, body]) => {
                       const response = await fetch(path, {method:'POST',
                         headers:{'content-type':'application/json'}, body:JSON.stringify(body)});
@@ -180,13 +200,19 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                     version_row = table.get_by_role("row").filter(
                         has_text="Matching resume text")
                     expect(version_row).to_be_visible()
+                    expect(table.get_by_role("columnheader")).to_have_count(9)
+                    expect(table).to_contain_text("Offers")
+                    expect(table).to_contain_text("Rejections")
+                    expect(table).to_contain_text("Withdrawals")
                     cells = version_row.get_by_role("cell")
-                    expect(cells).to_have_count(6)
+                    expect(cells).to_have_count(8)
                     expect(cells.nth(0)).to_have_text(str(resume["version"]))
                     expect(cells.nth(1)).to_have_text("1")
-                    expect(cells.nth(2)).to_have_text("1 / 0 unknown · 100.0%")
-                    for index in (3, 4, 5):
-                        expect(cells.nth(index)).to_have_text("0 / 1 unknown · 0.0%")
+                    expect(cells.nth(2)).to_have_text("1 observed · 0 unknown · rate withheld")
+                    expect(cells.nth(5)).to_have_text("1 observed · 0 unknown · rate withheld")
+                    for index in (3, 4, 6, 7):
+                        expect(cells.nth(index)).to_have_text(
+                            "0 observed · 1 unknown · rate withheld")
                     expect(analytics).to_contain_text("All comparisons are observational")
                     expect(analytics).to_contain_text(
                         "does not verify employer receipt or submission")

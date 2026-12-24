@@ -34,18 +34,22 @@ function safeStrings(value: unknown, maximum = 100): string[] | null {
   return [...new Set(value.map((item) => (item as string).replace(/\s+/g, ' ').trim()))];
 }
 
-function optionalSections(value: unknown): Map<string, string> | null {
+function optionalSections(value: unknown): Map<string, { label: string; fieldIds: string[] }> | null {
   if (value === undefined) return new Map();
   if (!Array.isArray(value) || value.length > 32) return null;
-  const result = new Map<string, string>();
+  const result = new Map<string, { label: string; fieldIds: string[] }>();
   for (const section of value) {
     if (!isRecord(section) || typeof section.id !== 'string' || !identifier.test(section.id)
         || (section.label !== undefined && (typeof section.label !== 'string' || section.label.length > 500))
         || !Array.isArray(section.field_ids) || section.field_ids.length > 200
         || section.field_ids.some((id) => typeof id !== 'string' || !identifier.test(id))
+        || new Set(section.field_ids).size !== section.field_ids.length
         || result.has(section.id)) return null;
-    result.set(section.id, typeof section.label === 'string' && section.label.trim()
-      ? section.label.replace(/\s+/g, ' ').trim() : `Optional section ${section.id}`);
+    result.set(section.id, {
+      label: typeof section.label === 'string' && section.label.trim()
+        ? section.label.replace(/\s+/g, ' ').trim() : `Optional section ${section.id}`,
+      fieldIds: section.field_ids as string[],
+    });
   }
   return result;
 }
@@ -60,6 +64,7 @@ function repeatableGroups(value: unknown): Map<string, RepeatableGroup> | null {
     if (!isRecord(group) || typeof group.id !== 'string' || !identifier.test(group.id)
         || !Array.isArray(group.field_ids) || group.field_ids.length < 1 || group.field_ids.length > 100
         || group.field_ids.some((id) => typeof id !== 'string' || !identifier.test(id))
+        || new Set(group.field_ids).size !== group.field_ids.length
         || !Number.isInteger(group.minimum_rows) || !Number.isInteger(group.maximum_rows)
         || (group.minimum_rows as number) < 0 || (group.maximum_rows as number) < 1
         || (group.minimum_rows as number) > (group.maximum_rows as number)
@@ -119,12 +124,46 @@ export function parseDynamicApplicationFields(
         || (sectionId !== undefined && (typeof sectionId !== 'string' || !sections.has(sectionId)))) {
       throw new DynamicApplicationFieldsClientError('INVALID_RESPONSE');
     }
-    seen.add(id);
-
     const kindMap: Record<string, DynamicApplicationField['kind']> = {
       text: 'text', select: 'select', boolean: 'checkbox', choice: 'select',
     };
     let kind = kindMap[rawType] || 'unsupported';
+    const condition = raw.condition;
+    if (condition !== undefined && condition !== null) {
+      if (!isRecord(condition) || Object.keys(condition).length !== 2
+          || typeof condition.question_id !== 'string' || !identifier.test(condition.question_id)
+          || typeof condition.equals !== 'string' || condition.equals.length > 500
+          || typeof dependentOn !== 'string' || condition.question_id !== dependentOn) {
+        throw new DynamicApplicationFieldsClientError('INVALID_RESPONSE');
+      }
+    }
+    let optionsBy: Record<string, string[]> | null = null;
+    if (raw.options_by !== undefined && raw.options_by !== null) {
+      if (!isRecord(raw.options_by) || kind !== 'select' || typeof dependentOn !== 'string') {
+        throw new DynamicApplicationFieldsClientError('INVALID_RESPONSE');
+      }
+      const entries = Object.entries(raw.options_by);
+      if (entries.length < 1 || entries.length > 100) {
+        throw new DynamicApplicationFieldsClientError('INVALID_RESPONSE');
+      }
+      const byValue: Record<string, string[]> = {};
+      for (const [parentValue, rawChoices] of entries) {
+        const normalizedParent = parentValue.replace(/\s+/g, ' ').trim();
+        if (!parentValue || parentValue.length > 500 || !normalizedParent
+            || ['__proto__', 'constructor', 'prototype'].includes(normalizedParent)
+            || Object.prototype.hasOwnProperty.call(byValue, normalizedParent)) {
+          throw new DynamicApplicationFieldsClientError('INVALID_RESPONSE');
+        }
+        const allowed = safeStrings(rawChoices);
+        if (!allowed || !allowed.length) {
+          throw new DynamicApplicationFieldsClientError('INVALID_RESPONSE');
+        }
+        byValue[normalizedParent] = allowed;
+      }
+      optionsBy = byValue;
+    }
+    seen.add(id);
+
     let supported = raw.supported && !raw.manual_review_required && !raw.sensitive && kind !== 'unsupported';
     let reason: string | undefined;
     if (raw.sensitive || raw.manual_review_required || !supported) {
@@ -145,31 +184,22 @@ export function parseDynamicApplicationFields(
     if (supported && options.length) field.options = options;
     if (supported && sectionId !== undefined) {
       field.optional_section_id = sectionId;
-      field.optional_section_label = sections.get(sectionId);
+      field.optional_section_label = sections.get(sectionId)!.label;
     }
-    if (supported && dependentOn !== null && isRecord(raw.condition)
-        && raw.condition.question_id === dependentOn
-        && typeof raw.condition.equals === 'string' && raw.condition.equals.length <= 500) {
-      field.visible_when = { field_id: dependentOn, equals: raw.condition.equals };
+    if (supported && dependentOn !== null && condition && isRecord(condition)) {
+      field.visible_when = { field_id: dependentOn, equals: condition.equals as string };
     }
-    if (supported && dependentOn !== null && isRecord(raw.options_by)) {
-      const byValue: Record<string, string[]> = {};
-      for (const [parentValue, rawOptions] of Object.entries(raw.options_by)) {
-        const allowed = safeStrings(rawOptions);
-        if (!parentValue || parentValue.length > 500 || !allowed || !allowed.length) {
-          throw new DynamicApplicationFieldsClientError('INVALID_RESPONSE');
-        }
-        byValue[parentValue] = allowed;
-      }
-      field.options_when = { field_id: dependentOn, by_value: byValue };
+    if (supported && dependentOn !== null && optionsBy) {
+      field.options_when = { field_id: dependentOn, by_value: optionsBy };
     }
     if (supported && raw.repeatable) {
       const groupId = raw.repeatable_group;
       const group = typeof groupId === 'string' ? groups.get(groupId) : undefined;
-      if (!group || group.field_ids.length !== 1 || group.field_ids[0] !== id) {
+      if (!group || group.field_ids.length !== 1 || group.field_ids[0] !== id
+          || !(field.kind === 'select' || field.kind === 'text' || field.kind === 'textarea')) {
         field.kind = 'unsupported';
         field.supported = false;
-        field.reason = 'This repeated group needs manual review before it can be represented safely.';
+        field.reason = 'This repeated control needs manual review before it can be represented safely.';
         needsReview = true;
       } else {
         field.repeatable = {
@@ -180,6 +210,22 @@ export function parseDynamicApplicationFields(
       }
     }
     fields.push(field);
+  }
+  for (const section of sections.values()) {
+    if (section.fieldIds.some((fieldId) => !seen.has(fieldId))) {
+      throw new DynamicApplicationFieldsClientError('INVALID_RESPONSE');
+    }
+  }
+  for (const field of fields) {
+    if (field.optional_section_id
+        && !sections.get(field.optional_section_id)?.fieldIds.includes(field.id)) {
+      throw new DynamicApplicationFieldsClientError('INVALID_RESPONSE');
+    }
+  }
+  for (const group of groups.values()) {
+    if (group.field_ids.some((fieldId) => !seen.has(fieldId))) {
+      throw new DynamicApplicationFieldsClientError('INVALID_RESPONSE');
+    }
   }
   if (fields.some((field) => field.visible_when && !seen.has(field.visible_when.field_id)
       || field.options_when && !seen.has(field.options_when.field_id))) {

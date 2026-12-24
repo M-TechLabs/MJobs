@@ -1,4 +1,5 @@
 """Product API coverage for bounded diagnostic reruns and hard preemption."""
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -59,6 +60,19 @@ def _collection_registry_factory(_store):
         input_model=_Request, output_model=_CollectionResponse, handler=_collection_handler,
     ))
     return registry
+
+
+class _DelayedCollectionRegistryFactory:
+    """Delay only the spawned diagnostic worker's cold startup."""
+
+    def __init__(self, parent_pid: int, delay_seconds: float):
+        self.parent_pid = parent_pid
+        self.delay_seconds = delay_seconds
+
+    def __call__(self, store):
+        if os.getpid() != self.parent_pid:
+            time.sleep(self.delay_seconds)
+        return _collection_registry_factory(store)
 
 
 class AgentDiagnosticsApiTests(unittest.TestCase):
@@ -157,10 +171,48 @@ class AgentDiagnosticsApiTests(unittest.TestCase):
         self.assertEqual(result["attempt_count"], 2)
         for attempt in result["attempts"]:
             trace = read_agent_trace(self.store, attempt["run_id"])
+            self.assertEqual(trace["terminal"]["state"], "COMPLETED", trace["terminal"])
+            self.assertEqual(
+                trace["terminal"]["stop_reason"], "SUCCESS_ARTIFACT_VERIFIED",
+                trace["terminal"],
+            )
             self.assertEqual(trace["terminal"]["collection_result"], {
                 "code": "OUTPUT_VALID", "observed_count": 1, "tail_matches": True,
-            })
+            }, trace["terminal"])
             self.assertEqual(trace["terminal"]["pages_consumed"], 1)
+
+    def test_cold_worker_startup_does_not_spend_diagnostic_execution_budget(self):
+        registry_factory = _DelayedCollectionRegistryFactory(os.getpid(), 2.3)
+        with self.client(registry_factory) as client:
+            response = client.post("/agents/diagnostics", json={
+                "profile_id": "fixture",
+                "task": "resume_tailor",
+                "calls": [{"name": "read_collection", "arguments": {"value": "fixture"}}],
+                "max_attempts": 2,
+                "max_duration_ms": 1_000,
+                "max_pages": 1,
+                "collection_contract": {
+                    "items_key": "items",
+                    "count_key": "count",
+                    "expected_count": 1,
+                    "tail_key": "id",
+                    "expected_tail": "fixture-job",
+                    "required_item_fields": ["id", "title"],
+                },
+            })
+
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["attempt_count"], 2)
+        for attempt in result["attempts"]:
+            trace = read_agent_trace(self.store, attempt["run_id"])
+            terminal = trace["terminal"]
+            self.assertEqual(terminal["state"], "COMPLETED", terminal)
+            self.assertEqual(terminal["stop_reason"], "SUCCESS_ARTIFACT_VERIFIED", terminal)
+            self.assertEqual(terminal["collection_result"], {
+                "code": "OUTPUT_VALID", "observed_count": 1, "tail_matches": True,
+            }, terminal)
+            self.assertEqual(terminal["pages_consumed"], 1, terminal)
 
     def test_invalid_task_and_non_read_tool_calls_are_rejected(self):
         with self.client() as client:

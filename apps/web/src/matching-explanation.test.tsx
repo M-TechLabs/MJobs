@@ -230,6 +230,45 @@ describe('matching explanation panel',()=>{
     expect(html({explanation:malformed})).not.toContain('Copy explanation');
   });
 
+  it('renders signed feedback and denial rows reconciling with the final legacy-default score',()=>{
+    const reconciled:MatchExplanationResponse={
+      profile_id:'profile-1',search_profile_id:'search-cloud',job_id:'job-1',score:55.37,
+      resolution:'LEGACY_DEFAULT',
+      profile_resolution:{
+        requested_role_family:null,selected_role_family:null,
+        profile_id:null,profile_version:null,selection:'LEGACY_DEFAULT',
+      },
+      scoring_profile:null,
+      scoring_contributions:[
+        {dimension:'skills',weight:100,raw_score:66.67,weighted_contribution:66.67,
+          explanation:'Deterministic skill coverage baseline before deductions.',
+          provenance:{source:'LEGACY_MATCH_BASELINE'}},
+        {dimension:'feedback_preference_salary',weight:15,raw_score:0,weighted_contribution:-8.3,
+          explanation:'Reviewed salary feedback preference reduced the score.',
+          provenance:{source:'FEEDBACK_PREFERENCE_SALARY_FIT',evidence_ref:'match:fit_factors/salary'}},
+        {dimension:'preferred_skill_deduction_kubernetes',weight:3,raw_score:0,weighted_contribution:-3,
+          explanation:'Preferred skill explicitly denied in approved profile evidence: Kubernetes (-3 points).',
+          provenance:{source:'EXPLICIT_APPROVED_DENIAL',evidence_ref:'preferred_skill_denial:KUBERNETES'}},
+      ],
+    };
+    const markup=html({explanation:reconciled});
+    expect(markup).toContain('55.37');
+    expect(markup).toContain('66.67');
+    expect(markup).toContain('-8.3');
+    expect(markup).toContain('-3');
+    expect(markup).toContain('Feedback Preference Salary');
+    expect(markup).toContain('Preferred Skill Deduction Kubernetes');
+    expect(markup).toContain('aria-label="Score reconciliation"');
+    expect(markup).toContain('Contribution total:');
+    expect(markup).toContain('reconciled');
+    expect(formatExplanationText(reconciled)).toBe([
+      '+66.67 Skills','',
+      '-8.3 Feedback Preference Salary',
+      '-3 Preferred Skill Deduction Kubernetes','',
+      'Score: 55.37',
+    ].join('\n'));
+  });
+
   it('copies formatted explanation only on clipboard success and shows fixed failure text on error',async()=>{
     const writeText=vi.fn<(text:string)=>Promise<void>>().mockResolvedValueOnce(undefined);
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);

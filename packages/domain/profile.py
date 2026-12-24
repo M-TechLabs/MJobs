@@ -1,4 +1,5 @@
 """Explicit optional profile values; preferences never imply verified answers."""
+import re
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -108,6 +109,61 @@ class AutomationGlobalSwitches(BaseModel):
     auto_submit_enabled: bool = False
 
 
+_SOURCE_POLICY_KEY = re.compile(r"[a-z][a-z0-9_-]{0,63}\Z")
+
+
+class SourceSubmissionRule(BaseModel):
+    """Declarative per-source autofill/autosubmit preference (never consent)."""
+
+    model_config = ConfigDict(strict=True, extra='forbid')
+    autofill: bool
+    autosubmit: bool
+
+
+def _default_source_submission_sources() -> dict[str, SourceSubmissionRule]:
+    return {
+        'greenhouse': SourceSubmissionRule(autofill=True, autosubmit=True),
+        'lever': SourceSubmissionRule(autofill=True, autosubmit=True),
+        'workday': SourceSubmissionRule(autofill=True, autosubmit=False),
+    }
+
+
+class SourceSubmissionPolicy(BaseModel):
+    """User-configurable source policy table matching the MJ-REQ-125 example.
+
+    ``unknown`` is the fail-closed row for unlisted or unrecognized providers.
+    Values are policy preferences only; global admission and external
+    submission gates still decide whether any action may run.
+    """
+
+    model_config = ConfigDict(strict=True, extra='forbid')
+    sources: dict[str, SourceSubmissionRule] = Field(
+        default_factory=_default_source_submission_sources, max_length=64,
+    )
+    unknown: SourceSubmissionRule = Field(
+        default_factory=lambda: SourceSubmissionRule(autofill=True, autosubmit=False),
+    )
+
+    @field_validator('sources', mode='before')
+    @classmethod
+    def normalize_source_keys(cls, value):
+        if not isinstance(value, dict):
+            return value
+        if len(value) > 64:
+            raise ValueError('At most 64 source policies are allowed')
+        normalized = {}
+        for raw_key, rule in value.items():
+            if not isinstance(raw_key, str):
+                raise ValueError('Source policy keys must be strings')
+            key = raw_key.strip().casefold()
+            if key == 'unknown' or not _SOURCE_POLICY_KEY.fullmatch(key):
+                raise ValueError('Source policy key is invalid')
+            if key in normalized:
+                raise ValueError('Duplicate source policy key')
+            normalized[key] = rule
+        return normalized
+
+
 class JobPreferences(BaseModel):
     model_config = ConfigDict(strict=True, extra='forbid', allow_inf_nan=False)
     desired_roles: list[ShortText] = Field(default_factory=list, max_length=30)
@@ -134,6 +190,7 @@ class JobPreferences(BaseModel):
     )
     company_discovery: CompanyDiscoveryPreferences = Field(default_factory=CompanyDiscoveryPreferences)
     automation_switches: AutomationGlobalSwitches = Field(default_factory=AutomationGlobalSwitches)
+    source_submission_policy: SourceSubmissionPolicy = Field(default_factory=SourceSubmissionPolicy)
     application_route_preference: Literal['PREFER_VERIFIED', 'USER_CHOICE'] = 'PREFER_VERIFIED'
     form_preparation_enabled: bool = True
 
