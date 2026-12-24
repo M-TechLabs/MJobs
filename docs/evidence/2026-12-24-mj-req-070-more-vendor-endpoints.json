@@ -1,0 +1,351 @@
+{
+  "schema_version": 1,
+  "github_issue": 71,
+  "requirement_id": "MJ-REQ-070",
+  "result": "PARTIAL",
+  "recorded_at_utc": "2026-12-24T16:05:04Z",
+  "branch": "MulattoTech/evidence-71",
+  "base_revision": "37598714e2deb7b5882613c65d9bd3ba3b517d86",
+  "tested_revision": "23f1a9a55e8dcd55cbff5e7da55ccfe64455af6b",
+  "tested_tree": "4508872cb18469b38d53625db13dfddbd3d58318",
+  "scope": "Owner-directed breadth slice for issue #71 (MJ-REQ-070). Add bounded public machine-readable job-endpoint collectors for Workable and Recruitee, with synthetic fixtures, contract tests and endpoint precedence verification, and record the refusals for Ashby and SmartRecruiters. Existing Greenhouse and Lever machine-readable collectors remain in place and received fresh bounded public-feed checks. External submission remains OFF; no credentials, cookies, browser, anti-bot circumvention, logins, paid services or application actions were used.",
+  "owner_decision": "2026-12-24: a few Greenhouse and Lever boards are not enough proof for 1.0; cover more vendors. Owner follow-up narrowed this slice: add job-endpoint collectors for more vendors that publish an official public job-board API or feed and whose published rules allow automated reads; candidates were Ashby, SmartRecruiters, Workable and Recruitee; skip any whose rules forbid it and record why; do not attempt all 22 detection vendors.",
+  "file_collision_check": {
+    "checked_at_utc": "2026-12-24T15:58:28Z",
+    "open_pull_requests": 65,
+    "queued_planning_items": 211,
+    "open_pr_file_collisions": [],
+    "queued_relevant_collisions": [],
+    "result": "No open pull request or queued PR_QUEUE item touched the implementation, test, fixture, matrix or queue paths used by this slice."
+  },
+  "code_scope": {
+    "registered_public_ats_providers_after": [
+      "greenhouse",
+      "lever",
+      "recruitee",
+      "workable"
+    ],
+    "registered_public_ats_providers_before": [
+      "greenhouse",
+      "lever"
+    ],
+    "new_files": [
+      "services/discovery/sources/workable.py",
+      "services/discovery/sources/recruitee.py",
+      "tests/fixtures/ats_endpoints/workable/account.json",
+      "tests/fixtures/ats_endpoints/recruitee/offers.json",
+      "tests/unit/test_workable_recruitee_ats_collectors.py"
+    ],
+    "implementation": [
+      "Workable collector reads one bounded public Workable account widget feed (GET https://apply.workable.com/api/v1/widget/accounts/{tenant}?details=true) and validates tenant/shortcode identity, provider-supplied URLs, duplicate identities, response bounds and canonical application routes.",
+      "Recruitee collector reads one bounded public Recruitee tenant offer feed (GET https://{tenant}.recruitee.com/api/offers/) and validates tenant/slug identity, published status, provider-supplied URLs, duplicate identities, response bounds and canonical application routes.",
+      "Both providers have structural board-link tenant parsers in services/ats_detection/board_links.py, immutable public ATS provider contracts, detector authoritative-enrollment wiring, enrollment and monitoring support, collection-source support, dedupe authority checks, source filtering and synthetic contract/fixture tests.",
+      "Endpoint precedence: a detected registered official ATS board is preferred over an advertised employer JSON Feed/RSS/Atom alternate; the selected collector endpoint is canonical and validated for the provider/tenant."
+    ],
+    "implementation_tests": {
+      "tested_revision": "23f1a9a55e8dcd55cbff5e7da55ccfe64455af6b",
+      "tested_tree": "4508872cb18469b38d53625db13dfddbd3d58318",
+      "command": "python -m pytest -q tests/unit/test_workable_recruitee_ats_collectors.py tests/unit/test_company_ats_provider_contracts.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py tests/unit/test_source_adapter_contract_sustain_223.py tests/unit/test_ats_detection.py tests/unit/test_ats_detection_signals_064.py tests/unit/test_workable_detection_contract_322.py tests/unit/test_ats_detection_provider_declarations_d03_d05.py tests/unit/test_ats_detection_provider_declarations_d06_d11.py tests/unit/test_ats_detection_provider_declarations_d12_d21.py tests/unit/test_company_job_endpoints.py tests/unit/test_company_source_choice_019.py tests/unit/test_greenhouse_metadata_inventory.py tests/unit/test_lever_source.py tests/unit/test_ats_verified_fetch_observations_064.py tests/unit/test_recruitee_adapter_351.py tests/integration/test_route_save_discovery_providers_57.py tests/integration/test_board_source_revalidation_076.py tests/integration/test_company_discovery.py tests/integration/test_company_sources.py tests/integration/test_company_source_monitoring.py tests/integration/test_company_feed_quality.py tests/integration/test_company_career_candidates.py tests/integration/test_public_company_discovery.py tests/integration/test_mj_req_018_strategy_precedence.py tests/integration/test_mj_req_018_documented_feed_provider_strategy.py tests/integration/test_ats_detection_flywheel_signals_064.py tests/integration/test_ats_migration_retention.py tests/unit/test_company_resolution.py tests/unit/test_company_resolution_sustain_217.py tests/unit/test_search_profile_validation.py tests/unit/test_application_link_search_filter_validation.py --tb=short",
+      "result": "PASS",
+      "passed": 433,
+      "subtests_passed": 877,
+      "duration_seconds": 73.73,
+      "focused_file_run": {
+        "command": "python -m pytest -q tests/unit/test_workable_recruitee_ats_collectors.py --tb=short",
+        "result": "PASS",
+        "passed": 10
+      },
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "git_diff_check": "PASS",
+      "commit_provenance": "PASS: provenance complete for 20 source files",
+      "full_suite": "NOT_RUN",
+      "browser_or_gui_tests": "NOT_RUN",
+      "hosted_ci": "NOT_RUN",
+      "note": "Only targeted headless tests were run. No full suite, browser journey, external provider call, GUI process or long-lived host process was started."
+    }
+  },
+  "live_check_policy": {
+    "method": "single bounded unauthenticated HTTPS GET per vendor feed, no cookies, no authentication, no redirects followed, no retry, raw responses not committed",
+    "user_agent": "MJobs-ReadOnlyCheck/1.0",
+    "maximum_feed_bytes": 262144,
+    "external_application_submission": "OFF",
+    "bot_challenge_bypass": false,
+    "paid_services": false,
+    "logins": false
+  },
+  "vendors": {
+    "greenhouse": {
+      "code_support": "existing native job-endpoint collector retained",
+      "rule_basis": {
+        "robots": [
+          {
+            "url": "https://boards-api.greenhouse.io/robots.txt",
+            "checked_at_utc": "2026-12-24T15:59:14Z",
+            "http_status": 200,
+            "result": "User-agent: * / Disallow: /embed/ only; the requested /v1/boards/greenhouse/jobs path is allowed."
+          },
+          {
+            "url": "https://boards.greenhouse.io/robots.txt",
+            "checked_at_utc": "2026-12-24T15:59:14Z",
+            "http_status": 200,
+            "result": "User-agent: * / Disallow: /embed/ only."
+          }
+        ],
+        "terms": [
+          {
+            "url": "https://www.greenhouse.com/legal",
+            "checked_at_utc": "2026-12-24T15:59:32Z",
+            "http_status": 200,
+            "result": "Retrieved Terms of Service page text; no public-board automated-access restriction was found in the retrieved text. This is not a legal review."
+          }
+        ],
+        "decision": "FETCHED_ONCE",
+        "reason": "The board API robots policy allows the requested path and no retrieved public-board restriction was found."
+      },
+      "live_check": {
+        "url": "https://boards-api.greenhouse.io/v1/boards/greenhouse/jobs",
+        "requested_at_utc": "2026-12-24T15:59:50Z",
+        "http_status": 200,
+        "content_type": "application/json",
+        "bytes": 14458,
+        "response_sha256": "a21626c0f33038ed4451c6816f5a0f0034020a86fd8e696e9c36c6ab303f34f4",
+        "truncated": false,
+        "top_level_keys": [
+          "jobs",
+          "meta"
+        ],
+        "jobs_count": 23,
+        "raw_response_committed": false
+      },
+      "outcome": "FETCHED_ONCE"
+    },
+    "lever": {
+      "code_support": "existing native job-endpoint collector retained",
+      "rule_basis": {
+        "robots": [
+          {
+            "url": "https://api.lever.co/robots.txt",
+            "checked_at_utc": "2026-12-24T15:59:14Z",
+            "http_status": 200,
+            "result": "User-agent: * / Allow: / / Crawl-delay: 1; the single request waited more than one second."
+          },
+          {
+            "url": "https://www.lever.co/robots.txt",
+            "checked_at_utc": "2026-12-24T15:59:14Z",
+            "http_status": 200,
+            "result": "Vendor site allows / except /studio/, /api/ and error paths; the requested API host is separately allowed by api.lever.co/robots.txt."
+          }
+        ],
+        "terms": [
+          {
+            "url": "https://www.lever.co/legal/terms-of-service",
+            "checked_at_utc": "2026-12-24T15:59:32Z",
+            "http_status": 200,
+            "stated_date": "Last updated August 25, 2023",
+            "result": "No scrape, robot, crawler, spider or automatic-means access restriction was found in the retrieved terms text. This is not a legal review."
+          }
+        ],
+        "decision": "FETCHED_ONCE",
+        "reason": "The public Lever API robots policy explicitly allows the path with a one-second crawl delay, which the single request respected."
+      },
+      "live_check": {
+        "url": "https://api.lever.co/v0/postings/leverdemo?mode=json",
+        "requested_at_utc": "2026-12-24T15:59:52Z",
+        "http_status": 200,
+        "content_type": "application/json; charset=utf-8",
+        "bytes": 83430,
+        "response_sha256": "7f214eec723a2fe8ada51da679d2dd35b6028c13b6057ef64e2ce9c53310c7b3",
+        "truncated": false,
+        "top_level_type": "list",
+        "rows": 10,
+        "raw_response_committed": false,
+        "note": "This fresh check used Lever's public leverdemo board to observe the live postings API shape. Prior accepted Lever public board/posting live observations remain in docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json and docs/evidence/2026-12-24-mj-req-122-a02-lever-live-readonly.json; no employer-tenant acceptance is claimed from leverdemo."
+      },
+      "outcome": "FETCHED_ONCE"
+    },
+    "workable": {
+      "code_support": "new native collector added in this slice",
+      "rule_basis": {
+        "robots": [
+          {
+            "url": "https://apply.workable.com/robots.txt",
+            "checked_at_utc": "2026-12-24T15:58:25Z",
+            "http_status": 200,
+            "result": "User-agent: * with Content-Signal search=yes, ai-input=yes, ai-train=no and an empty Disallow; every path is allowed."
+          }
+        ],
+        "terms": [
+          {
+            "url": "https://www.workable.com/terms",
+            "checked_at_utc": "2026-12-24T15:58:25Z",
+            "http_status": 200,
+            "result": "Customer terms page retrieved; no automated-access restriction applicable to this public feed was found by keyword search and context review. This is not a legal review."
+          }
+        ],
+        "decision": "FETCHED_ONCE",
+        "reason": "robots.txt allows every path and signals ai-input=yes; no visitor restriction on automated reading was found."
+      },
+      "live_check": {
+        "url": "https://apply.workable.com/api/v1/widget/accounts/fuseenergy?details=true",
+        "observed_at_utc": "2026-12-24T15:47:00Z",
+        "observed_at_precision": "APPROXIMATE_MINUTE",
+        "http_status": 200,
+        "content_type": "application/json; charset=utf-8",
+        "bytes_read": 2048,
+        "byte_cap": 2048,
+        "truncated_by_byte_cap": true,
+        "response_sha256": null,
+        "prefix_observation": "The received JSON prefix was an object with an account name and jobs array; the full response was intentionally not retained or parsed after the byte cap.",
+        "raw_response_committed": false,
+        "note": "This was the single bounded public-feed GET for Workable. The byte cap stopped the response early; synthetic fixtures and contract tests remain the proof of complete parsing and normalization."
+      },
+      "outcome": "FETCHED_ONCE_PARTIAL_PREFIX"
+    },
+    "recruitee": {
+      "code_support": "new native collector added in this slice",
+      "rule_basis": {
+        "robots": [
+          {
+            "url": "https://ecconsultants.recruitee.com/robots.txt",
+            "checked_at_utc": "2026-12-24T15:58:25Z",
+            "http_status": 200,
+            "result": "User-Agent: * / Disallow: /v/ only; the requested /api/offers/ path is allowed."
+          }
+        ],
+        "terms": [
+          {
+            "url": "https://recruitee.com/terms",
+            "checked_at_utc": "2026-12-24T15:58:25Z",
+            "http_status": 200,
+            "stated_date": "Last modified: 15th of June 2026",
+            "result": "Subscriber terms page retrieved; no visitor automated-access restriction was found by keyword search and context review. This is not a legal review."
+          }
+        ],
+        "decision": "FETCHED_ONCE",
+        "reason": "The tenant robots.txt disallows only /v/ and no visitor restriction on automated reading was found."
+      },
+      "live_check": {
+        "url": "https://ecconsultants.recruitee.com/api/offers/",
+        "requested_at_utc": "2026-12-24T15:49:25Z",
+        "http_status": 200,
+        "content_type": "application/json; charset=utf-8",
+        "bytes": 44760,
+        "response_sha256": "c64cd51eabe2cdd1dd9b05b1d5d7e13ae30788efc2c4b1c68fe3dc943b8e420f",
+        "truncated": false,
+        "top_level_keys": [
+          "offers"
+        ],
+        "offers_count": 3,
+        "raw_response_committed": false
+      },
+      "outcome": "FETCHED_ONCE"
+    },
+    "ashby": {
+      "code_support": "not added; rules refusal recorded",
+      "rule_basis": {
+        "robots": [
+          {
+            "url": "https://jobs.ashbyhq.com/robots.txt",
+            "checked_at_utc": "2026-12-24T15:46:00Z",
+            "checked_at_precision": "APPROXIMATE_MINUTE",
+            "http_status": 200,
+            "result": "User-Agent: * / Disallow: /meeting/, /b/, /api/."
+          },
+          {
+            "url": "https://api.ashbyhq.com/robots.txt",
+            "checked_at_utc": "2026-12-24T15:46:00Z",
+            "checked_at_precision": "APPROXIMATE_MINUTE",
+            "http_status": 401,
+            "content_type": "text/plain; charset=utf-8",
+            "result": "Unauthorized; no robots allow rule was published for the API host."
+          },
+          {
+            "url": "https://www.ashbyhq.com/robots.txt",
+            "checked_at_utc": "2026-12-24T15:46:00Z",
+            "checked_at_precision": "APPROXIMATE_MINUTE",
+            "http_status": 200,
+            "result": "User-agent: * / Allow: / (vendor site only)."
+          }
+        ],
+        "terms": [
+          {
+            "url": "https://www.ashbyhq.com/resources/terms",
+            "checked_at_utc": "2026-12-24T15:58:28Z",
+            "http_status": 200,
+            "stated_date": "Last updated September 29, 2025",
+            "quote": "... access the Service in order to build a competitive product or service, to build a product using similar ideas, features, functions or graphics of the Service, or to copy any ideas, features, functions or graphics of the Service;",
+            "result": "Customer acceptable-use restriction retrieved."
+          },
+          {
+            "url": "https://developers.ashbyhq.com/docs/integration-partners.md",
+            "checked_at_utc": "2026-12-24T15:58:28Z",
+            "http_status": 200,
+            "quote": "We don't support tools that aggregate postings from our Job Postings API.",
+            "result": "Official developer integration notice retrieved."
+          }
+        ],
+        "decision": "NOT_FETCHED",
+        "reason": "No robots allow rule is published on api.ashbyhq.com (robots.txt returns HTTP 401 Unauthorized), the jobs host disallows /api/, and Ashby's official Integration Partners notice states it does not support tools that aggregate postings from its Job Postings API; the collector was skipped and no employer feed was requested."
+      },
+      "live_check": null,
+      "outcome": "NOT_PERFORMED_SITE_RULES"
+    },
+    "smartrecruiters": {
+      "code_support": "not added; rules refusal recorded",
+      "rule_basis": {
+        "robots": [
+          {
+            "url": "https://jobs.smartrecruiters.com/robots.txt",
+            "checked_at_utc": "2026-12-24T15:46:00Z",
+            "checked_at_precision": "APPROXIMATE_MINUTE",
+            "http_status": 404,
+            "content_type": "text/html",
+            "result": "HTTP 404 HTML page; no robots rules published for the posting host."
+          },
+          {
+            "url": "https://www.smartrecruiters.com/robots.txt",
+            "checked_at_utc": "2026-12-24T15:46:00Z",
+            "checked_at_precision": "APPROXIMATE_MINUTE",
+            "http_status": 200,
+            "result": "Vendor robots lists per-employer path disallows; it is not the posting host."
+          }
+        ],
+        "terms": [
+          {
+            "url": "https://www.smartrecruiters.com/legal/terms-of-use/",
+            "checked_at_utc": "2026-12-24T15:58:28Z",
+            "http_status": 200,
+            "stated_date": "Last modified on 14th May 2019",
+            "quote": "Use automatic means to access content or data from other users;",
+            "result": "Terms of use restriction retrieved."
+          }
+        ],
+        "decision": "NOT_FETCHED",
+        "reason": "The Terms of Use prohibit using automatic means to access content or data from other users; whether an employer's public posting is covered is at least unclear, so the collector was skipped and no employer feed was requested."
+      },
+      "live_check": null,
+      "outcome": "NOT_PERFORMED_SITE_RULES"
+    }
+  },
+  "secret_scan": {
+    "tool": "gitleaks v8.30.1 via Docker only",
+    "image": "ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f",
+    "local_binary_used": false,
+    "target": "fresh temporary clone of MulattoTech/evidence-71 at tested revision 23f1a9a55e8dcd55cbff5e7da55ccfe64455af6b",
+    "command": "docker run --rm -v <fresh-clone>:/repo -w /repo ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git /repo --log-opts='37598714e2deb7b5882613c65d9bd3ba3b517d86..23f1a9a55e8dcd55cbff5e7da55ccfe64455af6b' --redact --no-banner --verbose",
+    "result": "PASS",
+    "exit_code": 0,
+    "leaks_found": 0,
+    "commits_scanned": 1,
+    "note": "A separate default full-history scan of the existing repository reported pre-existing generic-api-key findings in historical tests/evidence outside this branch's diff range; those were not introduced by this change. The fresh-clone tested-range scan was clean."
+  },
+  "limitations": [
+    "MJ-REQ-070 remains PARTIAL. This slice adds Workable and Recruitee and records refusals for Ashby and SmartRecruiters; it does not implement every possible ATS vendor or prove all employer tenants.",
+    "The Workable live check was capped at 2,048 bytes and only its JSON prefix was observed; full live parsing and inventory completeness for Workable remain fixture/contract proof, not a live complete-inventory claim.",
+    "The fresh Lever check used Lever's public leverdemo board to observe live API shape; it is not an employer-tenant acceptance. Prior accepted Lever public posting/board observations remain referenced separately.",
+    "Rules checks were keyword/context reviews of retrieved robots and terms pages, not legal advice. Skipped vendors remain unimplemented and future reconsideration requires a fresh rules review.",
+    "No browser, GUI, login, application action, paid service or anti-bot bypass was used. Hosted CI and independent review have not yet run; the PR is a draft and is not armed or merged.",
+    "Only targeted headless tests were executed; full suites, PostgreSQL/Redis/Compose integration, browser journeys and deployment behavior are NOT_RUN."
+  ]
+}
