@@ -4,92 +4,136 @@
   "issue": 143,
   "area": "application_automation",
   "acceptance": "PARTIAL",
-  "base_commit": "7caf2e645698a16300c6dc33ccd4983beda8690f",
-  "source_commit": "0b3bcb93eebb4be66b3f2dac33a3063d9ce48834",
-  "source_tree": "881bba9b02392aab1d6da54ff218781f2967c301",
-  "validated_at_utc": "2026-12-23T17:03:28Z",
+  "base_commit": "b6aea8efde52a54f34f82a5ba0fea311b33bf5b1",
+  "source_commit": "e946f203efb733733741b0358e9d97c65d529778",
+  "source_tree": "d38f2d6f62284dc49da0f1b514827806afd0670c",
+  "included_merge_heads": {
+    "origin/main": "b6aea8efde52a54f34f82a5ba0fea311b33bf5b1",
+    "pr_1951": "f245d90249368658e049ac029e1a79bb36bacce4"
+  },
+  "validated_at_utc": "2026-12-24T12:01:33Z",
   "environment": {
     "os": "Windows",
     "python": "3.12.10",
     "pytest": "9.2.0",
-    "browser": "Playwright Chromium 161 headless",
+    "browser": "Playwright Chromium headless",
     "database": "SQLite synthetic fixture",
     "external_ats_contacted": false
   },
-  "tested_source_files_sha256": {
-    "fixtures/mock_server.py": "86f6d996936770772f277a8d90a5fe50ec3494bdd2caaaf5c37733ab46cc7a4d",
-    "services/applications/mock_adapter.py": "6dd72c62ca5df69cf2799f7d0c327414ba197cdd1b9483eed35f6db6815d1869",
-    "tests/integration/test_authentication_resume_142.py": "fcceb3b928c01c78f960577ae5f520fd5bed5394aea43c2ccdff4bbcc3ae03a9"
-  },
+  "tested_source_files_sha256": [
+    {
+      "path": "fixtures/mock_server.py",
+      "sha256": "5f1bcd7a1853a0467c8bffd804f2516745722372ebe3748e5bfe16a2010c6b51"
+    },
+    {
+      "path": "services/applications/browser_profile_metadata.py",
+      "sha256": "137b50606d1841403306130ed2688f6c1284057cd418ad3974afa1a16e7f3254"
+    },
+    {
+      "path": "services/applications/browser_profiles.py",
+      "sha256": "6818a85ca37f3b04d5af59cc6b2c0386581fedf85bc9eb1ff237fc87c3332974"
+    },
+    {
+      "path": "services/applications/manual_auth.py",
+      "sha256": "d94a9c221e61858e4b14f41becf86ac7a9d7e8e3410ce838900431c7510d62ae"
+    },
+    {
+      "path": "services/applications/mock_adapter.py",
+      "sha256": "341da941b2078985676b014ac752a80aad916eb2400346da97d49fb8a8258ed8"
+    },
+    {
+      "path": "tests/integration/test_authentication_resume_142.py",
+      "sha256": "b82e926c34c5206c834b0fbed301017f5a0b94089187255f91b2f0a006330c6a"
+    },
+    {
+      "path": "tests/integration/test_mock_adapter_profile_metadata_order.py",
+      "sha256": "deb3b6295363369bae3744149034e76c362e304a8518e9c475cd79675a9d1f74"
+    },
+    {
+      "path": "tests/unit/test_browser_profile_metadata.py",
+      "sha256": "e38c25f3bd39fe594ef8bd4993b6a00fb5bfaad32082559c7c89cd4d79ccd2be"
+    }
+  ],
   "gap_closed": {
-    "before": "Login expiry was detected only at the opening navigation (DETECT_FORM). A mock login that expired after form work was sent to the review endpoint returned a login barrier that the adapter misread as a validation/document failure (or, with the old fixture that had no review-stage expiry simulation, proceeded to submission).",
-    "after": "Fixture auth_expire_at=review renders the login barrier only when the review POST lacks the authenticated mock_session cookie. The adapter waits for either validated review or the explicit [data-auth-required] marker, transitions FILLING -> AUTH_REQUIRED, records browser profile metadata, preserves prepared documents, current PASS preflight and completed attempt phases, and leaves manual sign-in plus a separate explicit dry-run rerun working without submitting.",
+    "before": "Login expiry was detected only at the opening navigation (DETECT_FORM). A mock login that expired after form work was sent to the review endpoint returned a login barrier that the adapter misread as a validation/document failure (or, with the old fixture that had no review-stage expiry simulation, proceeded to submission). Browser-profile metadata recorded while the owned Chromium session was live was refused on Windows.",
+    "after": "Fixture auth_expire_at=review renders the login barrier only when the review POST lacks the authenticated mock_session cookie; unknown POST stages and review-stage expiry on the one-page flow fail closed with 422. The adapter waits for either validated review or the explicit [data-auth-required] marker, transitions FILLING -> AUTH_REQUIRED, records browser-profile auth metadata through DeferredProfileUse only after the owned Chromium session ends (profile_use.auth_required = True), preserves prepared documents, current PASS preflight and completed attempt phases, and leaves manual sign-in plus a separate explicit dry-run rerun working without submitting.",
     "progress_preserved": [
       "prepared resume and cover-letter revisions remain current and byte-identical",
       "current PASS question preflight remains is_current=true after restart",
       "completed attempt phases retained up to ANSWER_STANDARD:COMPLETED",
-      "immutable original AUTH_REQUIRED attempt history remains unchanged after resume"
+      "immutable original AUTH_REQUIRED attempt history remains unchanged after resume",
+      "persisted browser-profile metadata reports AUTH_REQUIRED with likely_authenticated=false after the owned session ends"
     ]
   },
   "regression": {
-    "baseline_before_fix": "tests/integration/test_authentication_resume_142.py failed before the fix (paused state was CONFIRMED instead of AUTH_REQUIRED; old fixture ignored auth_expire_at=review).",
-    "after_fix": "3 passed on exact source_commit."
+    "baseline_before_fix": "Historically recorded before the slice: tests/integration/test_authentication_resume_142.py failed with paused state CONFIRMED instead of AUTH_REQUIRED because the old fixture ignored auth_expire_at=review.",
+    "after_fix": "5 passed on exact source_commit e946f203efb733733741b0358e9d97c65d529778."
   },
   "commands": [
     {
       "command": "python -m pytest -q tests/integration/test_authentication_resume_142.py",
       "result": "PASS",
-      "output": "3 passed in 9.60s (rerun on 0b3bcb93e after rebase)"
+      "output": "5 passed in 7.86s"
     },
     {
       "command": "python -m pytest -q tests/integration/test_authentication_resume_142.py tests/unit/test_mock_environment_coverage.py tests/unit/test_mock_html_security.py",
       "result": "PASS",
-      "output": "51 passed in 12.09s"
+      "output": "53 passed in 8.72s"
     },
     {
       "command": "python -m pytest -q tests/browser/test_mock_application.py",
       "result": "PASS",
-      "output": "27 passed, 2 subtests passed in 90.78s"
+      "output": "27 passed, 2 subtests passed in 65.92s (0:01:05)"
     },
     {
       "command": "python -m pytest -q tests/integration/test_application_pipeline.py",
       "result": "PASS",
-      "output": "13 passed in 42.93s"
+      "output": "13 passed in 46.15s"
     },
     {
       "command": "python -m pytest -q tests/integration/test_manual_auth_concurrency.py tests/integration/test_manual_auth_router_mount.py tests/integration/test_manual_auth_session.py",
       "result": "PASS",
-      "output": "49 passed, 9 subtests passed in 155.30s"
+      "output": "49 passed, 9 subtests passed in 152.46s (0:02:32)"
     },
     {
       "command": "python -m pytest -q tests/integration/test_application_run_requests.py tests/unit/test_application_attempt_state_contract_sustain_221.py tests/unit/test_application_state_contract.py tests/unit/test_application_state_machine_137.py tests/unit/test_browser_profile_metadata.py",
       "result": "PASS",
-      "output": "96 passed, 2 skipped, 586 subtests passed in 36.13s"
+      "output": "106 passed, 2 skipped, 639 subtests passed in 36.70s"
     },
     {
       "command": "python -m pytest -q \"tests/browser/test_manual_auth_close_lifecycle.py::ManualAuthCloseLifecycleTests::test_user_close_during_wait_releases_only_owned_capacity_before_driver_exit\" tests/unit/test_manual_auth_path_security.py tests/unit/test_manual_auth_recovery.py tests/unit/test_manual_auth_deadline.py tests/unit/test_manual_auth_host.py tests/unit/test_manual_auth_isolated.py",
       "result": "PASS",
-      "output": "35 passed, 2 skipped, 85 subtests passed in 21.13s"
+      "output": "35 passed, 2 skipped, 85 subtests passed in 19.45s"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_mock_adapter_profile_metadata_order.py",
+      "result": "PASS",
+      "output": "2 passed in 4.63s"
+    },
+    {
+      "command": "python -m pytest -q \"tests/browser/test_manual_auth_close_lifecycle.py::test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun\"",
+      "result": "PASS",
+      "output": "1 passed in 6.97s"
     },
     {
       "command": "python -m tools.verification.catalogue && python -m tools.verification.progress validate && python -m tools.verification.progress_dashboard --check",
       "result": "PASS",
-      "output": "Catalogue PASS; Progress journal validation PASS; Progress dashboard CURRENT"
+      "output": "Catalogue validation: PASS; Progress journal validation: PASS; Progress dashboard: CURRENT"
     },
     {
-      "command": "git diff --check && python -m tools.verification.commit_provenance --commit 0b3bcb93e",
+      "command": "git diff --check && python -m tools.verification.commit_provenance --commit e946f203efb733733741b0358e9d97c65d529778",
       "result": "PASS",
       "output": "clean; provenance complete for 3 source files"
     }
   ],
-  "known_pre_existing_failure": {
+  "previous_environment_limitation_resolved": {
     "test": "tests/browser/test_manual_auth_close_lifecycle.py::test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun",
-    "observation": "Fails on this Windows host because browser_profile_metadata refuses the write while Chromium holds the live profile capability ACL; the same failure reproduced on an untouched baseline worktree before this change.",
-    "status": "PRE_EXISTING_ENVIRONMENT_LIMITATION"
+    "observation": "Previously failed on this Windows host because browser profile metadata was written while Chromium held the live profile capability ACL. With the merged PR #1951 DeferredProfileUse behavior, the headless test passed on the current source.",
+    "status": "PASS"
   },
   "limitations": [
     "Real ATS/provider authentication (for example live Workday sign-in or session expiry) remains NOT_RUN; no external services or credentials were used.",
-    "Hosted CI/required checks and independent non-author review are NOT_RUN on this local-only commit.",
+    "Hosted CI/required checks are NOT_RUN by this local evidence record; hosted check and review status are tracked on the pull request.",
     "PostgreSQL, Redis, Docker and Compose checks are NOT_RUN (no fixture slot grant).",
     "Full tests/unit and apps/web Vitest/build are NOT_RUN (web node_modules/dist absent; no frontend files changed).",
     "Windows isolated native headed manual-auth browser tests (tests/browser/test_manual_auth_isolated.py) are NOT_RUN in this pass.",
