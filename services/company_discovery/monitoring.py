@@ -27,7 +27,8 @@ from services.discovery.source_timing import monotonic_elapsed_ms as _monotonic_
 from services.discovery.sources.errors import SourceError
 from workers.dispatch import enqueue_operation
 from workers.operations import OperationCancelled, timeout
-from services.ats_detection.board_links import greenhouse_board_tenants, lever_board_tenants
+from services.ats_detection.board_links import BOARD_TENANT_PARSERS
+from services.company_discovery.ats_provider_contracts import PUBLIC_ATS_PROVIDER_REGISTRY
 from services.ats_detection.detector import (
     KNOWN_ATS_PROVIDERS, detect_ats, fetched_url_advisory,
 )
@@ -40,7 +41,7 @@ from services.ats_detection.observations import (
 FIELDS = ('company_id', 'provider', 'tenant', 'endpoint', 'career_url', 'collection_strategy', 'collector_source_id')
 ACTIVE = {'QUEUED', 'RUNNING'}
 MAX_RETRYABLE_SOURCE_FAILURES = 3
-_BOARD_PROVIDERS = frozenset({'greenhouse', 'lever'})
+_BOARD_PROVIDERS = frozenset(PUBLIC_ATS_PROVIDER_REGISTRY.contracts)
 _BOARD_STRUCTURAL_CODES = frozenset({
     'MONITOR_ATS_PROVIDER_CHANGED', 'MONITOR_ATS_TENANT_CHANGED',
     'MONITOR_ATS_PARSER_CHANGED', 'MONITOR_FEED_CHANGED',
@@ -69,6 +70,12 @@ def _board_tenant(provider, tenant):
     if provider == 'lever':
         from services.discovery.sources.lever import tenant_identity
         return tenant_identity(tenant)
+    if provider == 'recruitee':
+        from services.discovery.sources.recruitee import tenant_identity
+        return tenant_identity(tenant)
+    if provider == 'workable':
+        from services.discovery.sources.workable import tenant_identifier
+        return tenant_identifier(tenant)
     raise ValueError('MONITOR_SOURCE_UNSUPPORTED')
 
 
@@ -82,7 +89,7 @@ def _board_endpoint(provider, tenant):
 
 
 def _board_source_parts(source):
-    """Recognize an enrolled greenhouse/lever board bound to a canonical API endpoint."""
+    """Recognize an enrolled supported ATS board bound to a canonical API endpoint."""
     try:
         provider = source['provider']
         strategy = source['collection_strategy']
@@ -547,13 +554,19 @@ def _enqueue(connection, source, monitor, profiles, at, manual):
     return dict(source_id=source['id'], operation_id=operation_id)
 
 
-def _enqueue_rediscovery(connection, source, monitor, request_id, profile_id=None):
+def _enqueue_rediscovery(connection, source, monitor, request_id, profile_id=None,
+                         profile_ids=None):
     """Queue one identity-checked public rediscovery without replacing the reviewed source."""
     _validate(connection, source, monitor)
     candidate = dict(company_name='Stored employer', company_website=source['career_url'])
     params = dict(candidate=candidate, fetch_mode='PUBLIC_HTTPS', monitoring_source_id=source['id'],
         monitoring_revision=monitor['revision'], trigger_reason='KNOWN_SOURCE_BROKEN',
         request_id=request_id, profile_id=profile_id)
+    if profile_ids is not None:
+        params['profile_ids'] = sorted({
+            profile_id for profile_id in profile_ids
+            if isinstance(profile_id, str) and profile_id
+        })
     if profile_id is not None:
         params['monitoring_snapshot'] = _snapshot(source)
         task_key = identity('manual-monitor-rediscovery-v1', source['id'], profile_id, request_id)
@@ -1177,17 +1190,16 @@ def _safe_detect_career_ats(careers):
 def _validate_board_career_identity(careers, detected, source):
     """Detect changed provider or tenant from authoritative board links on the career page."""
     url = str(careers.url)
-    try:
-        greenhouse_tenants = greenhouse_board_tenants(url, careers.text)
-    except (ValueError, RecursionError):
-        greenhouse_tenants = set()
-    try:
-        lever_tenants = lever_board_tenants(url, careers.text)
-    except (ValueError, RecursionError):
-        lever_tenants = set()
+    page_tenants = {}
+    for provider, parser in BOARD_TENANT_PARSERS.items():
+        try:
+            page_tenants[provider] = parser(url, careers.text)
+        except (ValueError, RecursionError):
+            page_tenants[provider] = set()
     provider, tenant = source['provider'], source['tenant']
-    configured = greenhouse_tenants if provider == 'greenhouse' else lever_tenants
-    conflicting = lever_tenants if provider == 'greenhouse' else greenhouse_tenants
+    configured = page_tenants.get(provider, set())
+    conflicting = set().union(*(values for name, values in page_tenants.items()
+                                if name != provider))
     if configured and tenant not in configured:
         raise PublicFetchError('MONITOR_ATS_TENANT_CHANGED')
     if conflicting and tenant not in configured:
@@ -1215,7 +1227,7 @@ def _validate_board_api_payload(response, source):
         from services.discovery.sources.greenhouse import Greenhouse
         adapter = Greenhouse(tenant)
         rows = payload['jobs']
-    else:
+    elif provider == 'lever':
         if not isinstance(payload, list):
             if isinstance(payload, dict) and isinstance(payload.get('jobs'), list):
                 raise PublicFetchError('MONITOR_ATS_PROVIDER_CHANGED')
@@ -1225,6 +1237,28 @@ def _validate_board_api_payload(response, source):
         from services.discovery.sources.lever import Lever
         adapter = Lever(tenant)
         rows = payload
+    elif provider == 'workable':
+        if not isinstance(payload, dict) or not isinstance(payload.get('jobs'), list):
+            if isinstance(payload, list) or isinstance(payload, dict) and 'offers' in payload:
+                raise PublicFetchError('MONITOR_ATS_PROVIDER_CHANGED')
+            raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED')
+        if len(payload['jobs']) > 1000:
+            raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED')
+        from services.discovery.sources.workable import Workable
+        adapter = Workable(tenant)
+        rows = payload['jobs']
+    elif provider == 'recruitee':
+        if not isinstance(payload, dict) or not isinstance(payload.get('offers'), list):
+            if isinstance(payload, list) or isinstance(payload, dict) and 'jobs' in payload:
+                raise PublicFetchError('MONITOR_ATS_PROVIDER_CHANGED')
+            raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED')
+        if len(payload['offers']) > 1000:
+            raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED')
+        from services.discovery.sources.recruitee import Recruitee
+        adapter = Recruitee(tenant)
+        rows = payload['offers']
+    else:
+        raise PublicFetchError('MONITOR_SOURCE_UNSUPPORTED')
     seen = set()
     for raw in rows:
         try:
@@ -1616,6 +1650,10 @@ def refresh_company_source(store, operation, check=None):
         return _verify_company_source(store, operation, check)
     source_id = operation['entity_id']
     params = operation['params']
+    profiles = [
+        profile_id for profile_id in params.get('profile_ids', ())
+        if isinstance(profile_id, str) and profile_id
+    ]
     source = None
     imported = False
     import_attempted = False
@@ -1830,7 +1868,10 @@ def refresh_company_source(store, operation, check=None):
                     rediscovery_due = structural or (retryable and failures == MAX_RETRYABLE_SOURCE_FAILURES)
                     if rediscovery_due:
                         try:
-                            rediscovery = _enqueue_rediscovery(c, current_source, current, operation['id'])
+                            rediscovery = _enqueue_rediscovery(
+                                c, current_source, current, operation['id'],
+                                profile_ids=profiles,
+                            )
                         except (ValueError, PublicFetchError):
                             state = 'BLOCKED'
                     stamp = now()

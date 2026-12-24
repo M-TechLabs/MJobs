@@ -40,6 +40,8 @@ _PARSERS = {
     "services.discovery.sources.wwr.WeWorkRemotely",
     "services.discovery.sources.arbeitnow.Arbeitnow",
     "services.discovery.sources.usajobs.USAJobs",
+    "services.discovery.sources.recruitee.Recruitee",
+    "services.discovery.sources.workable.Workable",
 }
 _PARSER_HELPERS = (
     "services.discovery.sources.structured_text", "services.discovery.search_semantics",
@@ -109,9 +111,13 @@ def _helpers(names):
 
 
 def _parser_helper_names(module):
-    # Lever also uses Greenhouse.plain_text; the other adapter normalizers are
-    # independent implementations with the common helpers listed above.
-    inherited = ("services.discovery.sources.greenhouse",) if module == "services.discovery.sources.lever" else ()
+    # Lever, Recruitee and Workable also use Greenhouse helpers/plain_text; the
+    # other adapter normalizers are independent implementations with the common
+    # helpers listed above.
+    inherited = ("services.discovery.sources.greenhouse",) if module in {
+        "services.discovery.sources.lever", "services.discovery.sources.recruitee",
+        "services.discovery.sources.workable",
+    } else ()
     return (module, *inherited, *_PARSER_HELPERS)
 
 

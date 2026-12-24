@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-131-FORM-OCR-EXECUTION-20261224",
+  "requirement_id": "MJ-REQ-131",
+  "github_issue": 132,
+  "issue_title": "[MJ-REQ-131] Ocr",
+  "recorded_at_utc": "2026-12-24T20:46:36Z",
+  "status": "PARTIAL",
+  "candidate_verdict": "BOUNDED_LOCAL_FORM_OCR_EXECUTION_AND_NEGATIVE_PRECEDENCE_CONTROLS_VERIFIED_ON_SYNTHETIC_IMAGE_PENDING_CONNECTED_BROWSER_CAPTURE_AND_UI",
+  "scope": "Implemented and exercised the local application-form OCR execution path behind the source-precedence eligibility rules from PR #1965 on synthetic rendered form images. OCR is invoked only for an OCR_FALLBACK_ELIGIBLE observation (explicitly ABSENT DOM, accessibility, and provider metadata plus a literal-true trusted local capability) and uses only the Tesseract 5.5.0 binary bundled inside the Linux MJobs image. Results are bounded, redacted for obvious private value patterns, strictly validated as review-only records, persisted in the form-review audit payload, and exposed read-only in the form-review API. No host package was installed; no cloud OCR, CAPTCHA solving, browser capture, profile mutation, or submission was used. MJ-REQ-131 remains PARTIAL.",
+  "repository": "M-TechLabs/MJobs",
+  "carried_precedence_work": {
+    "pr": 1965,
+    "pr_head_commit": "507654468bec0f45ff3473fd4af2af72bf344eeb",
+    "cherry_picked_commit": "f0a87e8660b008fd80bc74dd221b70fc21c8337d",
+    "note": "This PR supersedes open draft PR #1965 by carrying its precedence-persistence commit replayed onto current main so the execution path builds directly on its derive_form_source_precedence rules and persisted source_precedence/read API without duplicating them. #1965 was not closed by this worker and remains for the integration owner to reconcile."
+  },
+  "source": {
+    "branch": "MulattoTech/finish-132-ocr-exec",
+    "base_commit": "37598714e2deb7b5882613c65d9bd3ba3b517d86",
+    "merged_origin_main": "1115d2d649c93a83d74003087395b7cb8b2f5d2d",
+    "merge_commit": "6c6f40366e4b02871279210070dc03b89fdc9c5d",
+    "tested_commit": "6c6f40366e4b02871279210070dc03b89fdc9c5d",
+    "evidence_only_on_top": true,
+    "slice_changed_files": [
+      "services/applications/form_ocr.py",
+      "workers/application_form_review.py",
+      "apps/api/application_form_review.py",
+      "fixtures/form_scans.py",
+      "tests/unit/test_application_form_ocr.py",
+      "tests/unit/test_application_form_review_worker.py",
+      "tests/integration/test_application_form_review_flow.py",
+      "tools/ci/hosted_skip_contract.json",
+      "tests/unit/test_final_ci_integrity.py"
+    ],
+    "source_sha256": {
+      "services/applications/form_ocr.py": "4ed5ad7910502d76e2194f546f755e042699bdb52ae388026d92c87d3fe9d695",
+      "workers/application_form_review.py": "5852013e2dd49772e117b7f8c9f8f2f308f554227a1b6d3eac5994c98c1b9dbd",
+      "apps/api/application_form_review.py": "e1ef0d136bbe9dcb93d60f870308246a0b816ccff78126c1f2edef3a2724cb7d",
+      "fixtures/form_scans.py": "8f366506bda333a728a887eaf463d1a9471607059943b61bc1a64249d5f99d10",
+      "tests/unit/test_application_form_ocr.py": "0cf821ea39910c9b825239e4dc62fbb362873cc62c85b76c266a5c208d2c1549",
+      "tests/unit/test_application_form_review_worker.py": "420d134e40f87262a27b2b6ab5028f86c52ccb6bc5ad9c5fa443912fa8f1b195",
+      "tests/integration/test_application_form_review_flow.py": "9e4fc48956d495619b6d814462fec6799c9aff30c99a08cbf3c2253b11e846b7",
+      "tools/ci/hosted_skip_contract.json": "d19f961aa05f1a801b454d48a6499724830efeb814bba239543dbc4f0e9face5",
+      "tests/unit/test_final_ci_integrity.py": "127d6c5de5faa81addc9bb99d0722993fd5a2e82899e5c2bc15d5ef378e0e656"
+    },
+    "evidence_file": "docs/evidence/2026-12-24-mj-req-131-form-ocr-execution.json"
+  },
+  "behavior": [
+    "form_source_precedence derived from PR #1965 is the gate: OCR is never decoded or invoked when structured fields exist, when DOM or accessibility is USABLE or unobserved, for challenge-protected or malformed analyses, or without a literal-true trusted local capability attestation.",
+    "Local capability is literal true only on Linux with the bundled /usr/bin/tesseract; host Windows capability is false and the real-Tesseract tests skip cleanly there.",
+    "The Linux image already provides tesseract-ocr/tesseract-ocr-eng (plugin 5.5.0 verified); OCR runs through a bounded Linux child with 768 MiB address space, 16 MiB child file-size, 12 s CPU, one thread, one process slot, 10 s tool timeout, 20 s total budget, 8 MiB input, 2400 px / 4M pixel image bounds, 1 MiB TSV output bound, 80 lines / 240 chars / 1000 words text caps, and 16 KiB sanitized diagnostic size metadata only.",
+    "Successful OCR returns REVIEW_REQUIRED with fixed reason OCR_TEXT_REVIEW_REQUIRED; low-confidence, truncated, empty, invalid, missing, timeout, launch/nonzero failure, busy-slot, missing-backend, invalid/oversized-image, and precedence-blocked outcomes are explicit fixed review-only reasons. Unproved child cleanup fails closed; cancellation prevents audit persistence; OperationTimedOut and ControlledDryRunError from check propagate through execute_form_ocr and the worker instead of becoming OCR outcomes; pre-launch temp/source storage failures are OCR_STORAGE_UNAVAILABLE with invoked=false.",
+    "Recognized lines are normalized by replacing control characters before whitespace collapse and stripping the result, then bounded and redacted for obvious email, token, credential assignment, and phone patterns before persistence. execute_form_ocr validates its result before return and handle_form_review validates before persistence; a TSV word with leading/trailing control characters persists as clean text and replays/form_review_saved successfully. Raw image bytes, temporary paths, and tool diagnostics are never persisted.",
+    "The durable form-review audit payload and read API expose null `ocr` while idle, stale, structured, legacy, or when no trusted OCR image was supplied; an OCR record is included when the trusted worker boundary supplies an image and precedence is OCR_FALLBACK_ELIGIBLE, including non-invocation review outcomes such as OCR_BACKEND_UNAVAILABLE with invoked=false. Persisted records are validated before persistence and strictly revalidated on replay; legacy receipts default to null and corrupt or contradictory records fail closed.",
+    "validate_form_ocr_result rejects contradictory records: invoked=true with SOURCE_DATA_AVAILABLE or MANUAL_REVIEW_REQUIRED, text lines with non-eligible precedence, OCR_PRECEDENCE_NOT_ELIGIBLE with OCR_FALLBACK_ELIGIBLE, and OCR_BACKEND_UNAVAILABLE with MANUAL_REVIEW_REQUIRED or SOURCE_DATA_AVAILABLE.",
+    "Production remains fail-closed without OCR invocation because workers/tasks.py supplies no image and DOM/accessibility observations remain unobserved (None), so source precedence resolves to MANUAL_REVIEW_REQUIRED or SOURCE_DATA_AVAILABLE and empty analyzed forms stay REVIEW_REQUIRED with NO_STRUCTURED_FORM_FIELDS. OCR_FALLBACK_NOT_INVOKED is only the explicitly OCR-eligible observation without an image, exercised by tests that patch explicit ABSENT observations.",
+    "Every OCR outcome keeps analysis in REVIEW_REQUIRED (reason OCR_FALLBACK_REVIEW_REQUIRED when an OCR record exists), creates zero application attempts, and never submits or mutates a profile or application.",
+    "Hosted skip contract: the three real-Tesseract tests skipped without host Tesseract are registered in tools/ci/hosted_skip_contract.json under the unit suite with exact reason 'Local Tesseract is only available in the supported Linux image' and exact node IDs; after merging #2088 the combined reviewed unit count is verified as 136 (118 baseline + 15 #2088 Windows ACL/launcher skips + 3 Tesseract skips), browser 5, integration 80, with the hosted skip verifier unchanged. The real local Tesseract synthetic-form recognition, blank-image empty-text, and durable-worker real-Tesseract persistence/replay proofs therefore run only in the Linux container image, not on the hosted unit runner."
+  ],
+  "executed_checks": [
+    {
+      "command": "python -m pytest -q tests/unit/test_form_source_precedence.py tests/unit/test_application_form_ocr.py tests/unit/test_application_form_review_worker.py tests/integration/test_application_form_review_flow.py tests/unit/test_application_form_review.py tests/unit/test_application_form_review_providers.py tests/unit/test_form_matching_order.py tests/unit/test_icims_form_review.py",
+      "revision": "6c6f40366e4b02871279210070dc03b89fdc9c5d",
+      "platform": "Windows host, Python 3.12.10, no host Tesseract",
+      "result": "PASS",
+      "summary": "333 passed, 3 skipped, 187 subtests passed in 55.93s, including tests/unit/test_final_ci_integrity.py skip-contract count validation (24 passed). The 3 skips are the real-Tesseract tests (2 in tests/unit/test_application_form_ocr.py and 1 worker test in tests/unit/test_application_form_review_worker.py) registered under the exact same reason in tools/ci/hosted_skip_contract.json. Includes regression tests for control-character sanitization/validation before persistence, contradictory validator records, control-exception propagation, and pre-launch storage failures. Host capability probe printed host_capability=False."
+    },
+    {
+      "command": "python -m pytest -q -p no:cacheprovider -k real_local_tesseract tests/unit/test_application_form_ocr.py tests/unit/test_application_form_review_worker.py --junitxml=<temp>; then verify each skipped testcase with tools.ci.junit_identity.load_hosted_skips/verify_hosted_skip",
+      "revision": "6c6f40366e4b02871279210070dc03b89fdc9c5d",
+      "result": "PASS",
+      "summary": "3 skipped, 45 deselected; all 3 JUnit skipped testcases matched the reviewed unit skip contract exactly; combined unit_skips 136 (including the 15 #2088 entries); the verifier was not modified."
+    },
+    {
+      "command": "docker run --rm --network none --read-only --tmpfs /tmp:rw,exec,size=512m --memory 1g --cpus 1 --pids-limit 128 -v <worktree>:/app:ro -w /app -e PYTHONDONTWRITEBYTECODE=1 mjobs-local:spine python -m unittest tests.unit.test_application_form_ocr tests.unit.test_application_form_review_worker tests.integration.test_application_form_review_flow",
+      "revision": "6c6f40366e4b02871279210070dc03b89fdc9c5d",
+      "platform": "Linux image mjobs-local:spine (sha256:cbbfcc9911a69a706a67638f926bebdc3b6e54233e34e7196849288cd5d4aa6f), Tesseract 5.5.0 at /usr/bin/tesseract",
+      "result": "PASS",
+      "summary": "Ran 67 tests in 40.742s: OK after merging current main. Includes the form OCR unit tests (2 exercising real local Tesseract), durable worker tests (1 exercising real local Tesseract through handle_form_review, SQLite audit persistence and replay), and connected API/worker integration tests (with deterministic stubbed TSV for API/audit persistence on the host-compatible path); real Tesseract execution through the OCR module and durable worker is exercised only in the Linux container image by the three tests registered as hosted-unit skips."
+    },
+    {
+      "command": "docker run --rm --network none --read-only --tmpfs /tmp:rw,size=32m mjobs-local:spine sh -c 'tesseract --version | head -1; which tesseract'",
+      "result": "PASS",
+      "summary": "tesseract 5.5.0; /usr/bin/tesseract. Confirms the local engine is provided inside the MJobs image."
+    },
+    {
+      "command": "docker run --rm -i --network none --read-only --tmpfs /tmp:rw,exec,size=256m --memory 1g --cpus 1 --pids-limit 128 -v <worktree>:/app:ro -w /app -e PYTHONDONTWRITEBYTECODE=1 mjobs-local:spine python - <inline execute_form_ocr synthetic fixture observation>",
+      "revision": "6c6f40366e4b02871279210070dc03b89fdc9c5d",
+      "result": "PASS",
+      "observed": {
+        "status": "REVIEW_REQUIRED",
+        "reason": "OCR_TEXT_REVIEW_REQUIRED",
+        "invoked": true,
+        "engine": "tesseract",
+        "language": "eng",
+        "page_segmentation": 6,
+        "line_count": 4,
+        "word_count": 8,
+        "confidence_min": 96,
+        "confidence_mean": 96,
+        "lines": [
+          {"text": "Application form", "confidence": 96},
+          {"text": "Email address", "confidence": 96},
+          {"text": "Full name", "confidence": 96},
+          {"text": "Portfolio link", "confidence": 97}
+        ],
+        "fixture": "fixtures/form_scans.py synthetic rendered labels; no applicant data"
+      }
+    },
+    {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; git diff --check; python -m tools.verification.commit_provenance --commit 6c6f40366e4b02871279210070dc03b89fdc9c5d",
+      "result": "PASS",
+      "summary": "Catalogue PASS; progress validate PASS; progress dashboard CURRENT; public repository policy PASS (0 errors); git diff --check clean; commit provenance PASS for the merge commit."
+    }
+  ],
+  "hosted_skip_fix": {
+    "failed_job": "159572138377",
+    "issue": "Unexpected hosted skip for tests/unit/test_application_form_ocr.py::ApplicationFormOcrTests::test_real_local_tesseract_blank_image_reports_empty_text_for_review",
+    "reason": "Local Tesseract is only available in the supported Linux image",
+    "registered_nodeids": [
+      "tests/unit/test_application_form_ocr.py::ApplicationFormOcrTests::test_real_local_tesseract_blank_image_reports_empty_text_for_review",
+      "tests/unit/test_application_form_ocr.py::ApplicationFormOcrTests::test_real_local_tesseract_recognizes_synthetic_form_and_stays_review_only",
+      "tests/unit/test_application_form_review_worker.py::ApplicationFormReviewWorkerTests::test_real_local_tesseract_worker_path_persists_review_only_ocr_record"
+    ],
+    "reviewed_unit_count": 136,
+    "container_only_proofs": [
+      "real local Tesseract recognition of the synthetic rendered form labels",
+      "real local Tesseract blank-image empty-text review outcome",
+      "real local Tesseract durable worker persistence and replay"
+    ],
+    "note": "Merged origin/main including #2088 (1115d2d649c93a83d74003087395b7cb8b2f5d2d); combined contract verified with 136 unit entries (15 #2088 entries + 3 Tesseract entries), browser 5, integration 80; hosted skip verifier unchanged."
+  },
+  "review_followup": {
+    "prior_head": "51c7d8945fc7f3c4910c121fc10435d93c033cb9",
+    "fixed_findings": [
+      "Sanitize control characters before whitespace collapse and strip lines; validate OCR records in execute_form_ocr before return and in handle_form_review before persistence; regression tests cover leading/trailing control characters through parse, persistence, replay, and form_review_saved, plus rejection of a malformed executor record before audit.",
+      "validate_form_ocr_result rejects contradictory invocation/precedence combinations and non-eligible precedence on invoked executions or text lines; regression tests cover each reported contradiction.",
+      "OperationTimedOut and ControlledDryRunError from check propagate through execute_form_ocr and handle_form_review without audit persistence; pre-launch temp-directory and source-write failures (including FileNotFoundError) return OCR_STORAGE_UNAVAILABLE with invoked=false and validate; post-launch storage failure with invoked=true validates.",
+      "Corrected PR and evidence wording: ocr is null when no record exists (idle, stale, structured, legacy, or no trusted image), while eligible non-invocation outcomes are non-null records with invoked=false; production stays fail-closed in MANUAL_REVIEW_REQUIRED/SOURCE_DATA_AVAILABLE and NO_STRUCTURED_FORM_FIELDS rather than OCR_FALLBACK_NOT_INVOKED."
+    ]
+  },
+  "not_run_or_limitations": [
+    "MJ-REQ-131 remains PARTIAL; this evidence does not claim requirement PASS or formal acceptance.",
+    "No rendered browser screenshot capture or trusted rendered DOM/accessibility observer is wired. workers/tasks.py calls handle_form_review without ocr_image, and DOM/accessibility observations remain unobserved (None), so production source precedence resolves to MANUAL_REVIEW_REQUIRED or SOURCE_DATA_AVAILABLE and empty analyzed forms stay REVIEW_REQUIRED with NO_STRUCTURED_FORM_FIELDS without OCR invocation; OCR_FALLBACK_NOT_INVOKED requires explicit ABSENT observations that only tests patch at the handler boundary.",
+    "The hosted unit runner has no Tesseract, so the three real-local-Tesseract proofs (synthetic form recognition, blank-image empty-text, durable-worker real-Tesseract persistence/replay) run only in the Linux container image and are registered as exact reviewed hosted skips. Current main including merged #2088 is combined in this branch at reviewed unit count 136 (15 #2088 Windows ACL/launcher entries + 3 Tesseract entries over the 118 baseline), verified by load_hosted_skips and tests/unit/test_final_ci_integrity.py.",
+    "No custom-rendered Chromium/browser fixture was executed; no UI display of OCR lines was added or browser-tested. The API exposes the validated OCR record read-only.",
+    "Only synthetic fixture text was OCR'd; no real applicant form, private data, external network, cloud OCR, paid service, CAPTCHA handling, or submission was exercised.",
+    "OCR text redaction covers obvious email/token/credential/phone patterns but cannot guarantee removal of every sensitive value from arbitrary screenshots; raw images and diagnostics are never persisted and all outcomes stay review-only.",
+    "NOT_RUN: PostgreSQL/Redis integration, full unit suite, frontend build, browser/Compose E2E. Hosted CI / required and the PR CI secret-scan job remain pending after publication; gitleaks was not run as a local binary and no local secret scan result is claimed."
+  ]
+}
