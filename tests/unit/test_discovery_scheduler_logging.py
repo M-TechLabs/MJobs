@@ -25,6 +25,7 @@ class DiscoverySchedulerLoggingTests(unittest.TestCase):
                 patch.object(scheduler, "Store", return_value=store), \
                 patch.object(scheduler.Redis, "from_url", return_value=redis), \
                 patch.object(scheduler, "schedule_due_sources", side_effect=[first_result, {}]) as schedule, \
+                patch.object(scheduler, "schedule_due_job_task_reminders", return_value={}), \
                 patch.object(scheduler, "publish_scheduler_heartbeat") as heartbeat, \
                 patch.object(scheduler, "run_transient_retention_if_configured") as retention, \
                 patch.object(scheduler, "time", clock):

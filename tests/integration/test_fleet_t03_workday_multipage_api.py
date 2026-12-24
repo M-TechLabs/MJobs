@@ -81,6 +81,32 @@ class TestFleetT03WorkdayMultipageApi:
             operation_mode="FIXTURE",
         )
 
+    def test_workday_route_forwards_optional_progress_to_recovery(self):
+        module = ModuleType("services.applications.workday_recovery")
+        reconcile = Mock(return_value={"decision": "INITIALIZED", "execute": False})
+        module.reconcile_workday_checkpoint = reconcile
+        progress = {"my_information": {"city": "Synthetic City"}}
+        payload = {
+            "action": "INITIALIZE",
+            "request_id": "fleet-t03-progress",
+            "expected_version": 0,
+            "current_observation": observation("My Information"),
+            "progress": progress,
+        }
+        with patch.dict(sys.modules, {module.__name__: module}):
+            response = self.client.post(self.url + "/workday", json=payload)
+        assert response.status_code == 200, response.text
+        reconcile.assert_called_once_with(
+            self.store, "fixture", self.application_id,
+            action="INITIALIZE",
+            request_id="fleet-t03-progress",
+            expected_version=0,
+            current_observation=payload["current_observation"],
+            previous_observation=None,
+            operation_mode="FIXTURE",
+            progress=progress,
+        )
+
     def test_workday_observation_contract_rejects_extra_and_oversized_fields(self):
         valid = {
             "action": "INITIALIZE",
@@ -92,7 +118,7 @@ class TestFleetT03WorkdayMultipageApi:
             {**valid, "submit": True},
             {**valid, "current_observation": {**valid["current_observation"], "cookie": "synthetic"}},
             {**valid, "current_observation": observation("x" * 257)},
-            {**valid, "progress": {"password": "synthetic"}},
+            {**valid, "progress": ["not", "an", "object"]},
         ):
             response = self.client.post(self.url + "/workday", json=payload)
             assert response.status_code == 422, response.text
