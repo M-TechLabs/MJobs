@@ -64,6 +64,8 @@ def _remote_rocketship_factory(source, *, transport=None, check=None):
 _BUILTINS = (
     ("lever", _factory("services.discovery.sources.lever", "Lever")),
     ("greenhouse", _factory("services.discovery.sources.greenhouse", "Greenhouse")),
+    ("recruitee", _factory("services.discovery.sources.recruitee", "Recruitee")),
+    ("workable", _factory("services.discovery.sources.workable", "Workable")),
     ("testedrecruits", _factory("services.discovery.sources.testedrecruits", "TestedRecruits")),
     ("remotive", _factory("services.discovery.sources.remotive", "Remotive", default_tenant=True)),
     ("wwr", _factory("services.discovery.sources.wwr", "WeWorkRemotely", default_tenant=True)),

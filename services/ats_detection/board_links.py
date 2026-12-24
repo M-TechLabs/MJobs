@@ -1,8 +1,105 @@
-"""Pure structural Greenhouse board evidence; no network or employer authority."""
+"""Pure structural ATS board evidence; no network or employer authority."""
 import re
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
+
+_WORKABLE_TENANT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z")
+_WORKABLE_RESERVED = frozenset({"apply", "jobs", "www", "api", "j"})
+_RECRUITEE_TENANT = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\Z")
+_RECRUITEE_RESERVED = frozenset({
+    "www", "api", "app", "docs", "help", "status", "blog", "legal", "trust",
+})
+_RECRUITEE_SLUG = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,118}[A-Za-z0-9])?\Z")
+
+
+def _safe_provider_url(page_url, raw):
+    try:
+        parsed = urlsplit(urljoin(page_url, raw))
+    except ValueError:
+        return None
+    if (parsed.scheme != "https" or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.port not in (None, 443) or parsed.fragment):
+        return None
+    return parsed
+
+
+def workable_tenant_identifier(value):
+    """Return one canonical Workable board tenant, or fail closed."""
+    if (not isinstance(value, str)
+            or not _WORKABLE_TENANT.fullmatch(value)
+            or value.casefold() in _WORKABLE_RESERVED):
+        raise ValueError("WORKABLE_BOARD_TENANT_INVALID")
+    return value.casefold()
+
+
+def recruitee_tenant_identity(value):
+    """Return one canonical Recruitee tenant subdomain, or fail closed."""
+    if (not isinstance(value, str)
+            or not _RECRUITEE_TENANT.fullmatch(value)
+            or value.casefold() in _RECRUITEE_RESERVED):
+        raise ValueError("RECRUITEE_BOARD_TENANT_INVALID")
+    return value.casefold()
+
+
+def workable_board_tenants(page_url, html, *, tags=('a', 'iframe', 'script')):
+    """Tenants from exact Workable public board/application/widget URLs."""
+    tenants = set()
+    soup = BeautifulSoup(str(html or '')[:2_000_000], 'html.parser')
+    for tag in soup.find_all(tags):
+        raw = tag.get('href') if tag.name == 'a' else tag.get('src')
+        if not isinstance(raw, str):
+            continue
+        parsed = _safe_provider_url(page_url, raw)
+        if parsed is None:
+            continue
+        host = parsed.hostname.casefold()
+        parts = [part for part in parsed.path.split('/') if part]
+        if host == 'apply.workable.com':
+            if len(parts) == 1:
+                candidate = parts[0]
+            elif len(parts) == 3 and parts[1] == 'j':
+                candidate = parts[0]
+            else:
+                continue
+        elif host == 'jobs.workable.com':
+            if len(parts) == 1:
+                candidate = parts[0]
+            elif len(parts) == 2 and parts[1] == 'widget.js':
+                candidate = parts[0]
+            else:
+                continue
+        else:
+            continue
+        tenants.add(workable_tenant_identifier(candidate))
+    return tenants
+
+
+def recruitee_board_tenants(page_url, html, *, tags=('a', 'iframe', 'script')):
+    """Tenants from exact https://<tenant>.recruitee.com public board URLs."""
+    tenants = set()
+    soup = BeautifulSoup(str(html or '')[:2_000_000], 'html.parser')
+    for tag in soup.find_all(tags):
+        raw = tag.get('href') if tag.name == 'a' else tag.get('src')
+        if not isinstance(raw, str):
+            continue
+        parsed = _safe_provider_url(page_url, raw)
+        if parsed is None:
+            continue
+        host = parsed.hostname.casefold()
+        suffix = '.recruitee.com'
+        if not host.endswith(suffix):
+            continue
+        tenant = host[:-len(suffix)]
+        if '.' in tenant or not tenant:
+            continue
+        parts = [part for part in parsed.path.split('/') if part]
+        if parts and not (len(parts) == 2 and parts[0] == 'o'
+                          and _RECRUITEE_SLUG.fullmatch(parts[1])):
+            continue
+        tenants.add(recruitee_tenant_identity(tenant))
+    return tenants
 
 
 def lever_board_tenants(page_url, html, *, tags=('a','iframe','script')):
@@ -52,3 +149,11 @@ def greenhouse_board_tenants(page_url, html, *, tags=('a', 'iframe', 'script')):
                 raise ValueError('GREENHOUSE_BOARD_TENANT_INVALID')
             tenants.add(candidate.casefold())
     return tenants
+
+
+BOARD_TENANT_PARSERS = {
+    'greenhouse': greenhouse_board_tenants,
+    'lever': lever_board_tenants,
+    'recruitee': recruitee_board_tenants,
+    'workable': workable_board_tenants,
+}
