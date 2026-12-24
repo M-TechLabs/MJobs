@@ -20,6 +20,7 @@ from services.discovery.sources.contract import (
     CollectionStrategy, SearchBatch, SourceCapabilities, SourceCapability,
     SourceCompany, SourceItem,
 )
+from services.discovery.pause import DiscoveryPaused
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.browser_bounds import BrowserBudget
 from services.discovery.sources.http_client import RequestPolicy, SourceHttpClient
@@ -49,7 +50,7 @@ def _is_control_failure(failure):
     from workers.operations import (
         OperationCancelled, OperationControlUnavailable, OperationTimedOut,
     )
-    return isinstance(failure, (AgentToolError, OperationCancelled,
+    return isinstance(failure, (AgentToolError, DiscoveryPaused, OperationCancelled,
                                 OperationControlUnavailable, OperationTimedOut))
 
 
@@ -471,13 +472,7 @@ class BrowserCollection:
                             record_route_failure(failure)
                             call(route, "abort", cleanup=True)
                         except Exception as failure:
-                            from services.agents.registry import AgentToolError
-                            from workers.operations import (
-                                OperationCancelled, OperationControlUnavailable,
-                                OperationTimedOut,
-                            )
-                            if isinstance(failure, (AgentToolError, OperationCancelled,
-                                                    OperationControlUnavailable, OperationTimedOut)):
+                            if _is_control_failure(failure):
                                 _close_without_masking_control(
                                     lambda: call(route, "abort", cleanup=True))
                                 raise
@@ -636,12 +631,7 @@ class BrowserCollection:
             self.status = failure.code
             raise
         except Exception as failure:
-            from services.agents.registry import AgentToolError
-            from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
-            if isinstance(failure, AgentToolError):
-                self.status = failure.code
-                raise
-            if isinstance(failure, (OperationCancelled, OperationControlUnavailable, OperationTimedOut)):
+            if _is_control_failure(failure):
                 self.status = getattr(failure, "code", "OPERATION_INTERRUPTED")
                 raise
             if first_route_failure is not None:

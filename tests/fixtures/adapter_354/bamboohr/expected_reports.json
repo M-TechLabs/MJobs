@@ -1,0 +1,45 @@
+{
+  "fixture_route": "https://acme.bamboohr.com/careers/12345",
+  "reports": {
+    "challenge.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_SEMANTICS_UNSUPPORTED",
+      "fields": []
+    },
+    "credential.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_SEMANTICS_UNSUPPORTED",
+      "fields": []
+    },
+    "custom_prompt_known_field.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_SEMANTICS_UNSUPPORTED",
+      "fields": []
+    },
+    "documents.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_SEMANTICS_UNSUPPORTED",
+      "fields": []
+    },
+    "malformed.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_SEMANTICS_UNSUPPORTED",
+      "fields": []
+    },
+    "no_form.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_SEMANTICS_UNSUPPORTED",
+      "fields": []
+    },
+    "sensitive_identity.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_SEMANTICS_UNSUPPORTED",
+      "fields": []
+    },
+    "standard_contact.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_SEMANTICS_UNSUPPORTED",
+      "fields": []
+    }
+  }
+}

@@ -3,7 +3,7 @@ import { api } from './api';
 import { Button, EmptyState, ErrorState, SkeletonRows } from './ui/components';
 import './analytics.css';
 
-type OutcomeCategory = 'response' | 'screen' | 'interview' | 'outcome';
+type OutcomeCategory = 'response' | 'screen' | 'interview' | 'offer' | 'rejected' | 'withdrawn';
 type Metrics = {
   counts: Record<OutcomeCategory, number>;
   unknown: Record<OutcomeCategory, number>;
@@ -22,6 +22,7 @@ type ResumeOutcomeReport = {
   until: string | null;
   sample_size: number;
   interpretation: 'OBSERVATIONAL';
+  minimum_rate_sample_size: number;
   warnings: string[];
   totals: Metrics;
   versions: ResumeVariant[];
@@ -41,11 +42,17 @@ const categories: Array<{ key: OutcomeCategory; label: string }> = [
   { key: 'response', label: 'Responses' },
   { key: 'screen', label: 'Screens' },
   { key: 'interview', label: 'Interviews' },
-  { key: 'outcome', label: 'Offers or other outcomes' },
+  { key: 'offer', label: 'Offers' },
+  { key: 'rejected', label: 'Rejections' },
+  { key: 'withdrawn', label: 'Withdrawals' },
 ];
 
-function percent(rate: number | null): string {
-  return rate === null ? 'Unknown' : `${(rate * 100).toFixed(1)}%`;
+function metric(metrics: Metrics, key: OutcomeCategory, sampleSize: number, minimum: number): string {
+  const rate = metrics.rates[key];
+  const share = rate !== null
+    ? `at least ${(rate * 100).toFixed(1)}%`
+    : sampleSize < minimum ? 'rate withheld' : 'no rate';
+  return `${metrics.counts[key]} observed · ${metrics.unknown[key]} unknown · ${share}`;
 }
 
 function windowBound(day: string, end: boolean): string {
@@ -151,7 +158,7 @@ export function ResumeOutcomeAnalytics({ profileId, request = defaultResumeOutco
       {report.sample_size === 0
         ? <EmptyState
             title="No resume outcomes recorded"
-            reason="No user-reported resume versions or outcomes are available in this time window."
+            reason="No user-reported resume versions or outcomes are available in this time window. Reports are added from the “Resume used and outcomes” panel in an application’s details, for applications that panel supports."
           />
         : <div className="analytics-table-scroll table-scroll" tabIndex={0}>
             <table className="analytics-table analytics-table-wide">
@@ -167,7 +174,7 @@ export function ResumeOutcomeAnalytics({ profileId, request = defaultResumeOutco
                   <td className="analytics-col-num">—</td>
                   <td className="analytics-col-num num">{report.sample_size}</td>
                   {categories.map(item => <td className="analytics-col-num num" key={item.key}>
-                    {report.totals.counts[item.key]} / {report.totals.unknown[item.key]} unknown · {percent(report.totals.rates[item.key])}
+                    {metric(report.totals, item.key, report.sample_size, report.minimum_rate_sample_size)}
                   </td>)}
                 </tr>
                 {report.versions.map(variant => <tr key={variant.variant_id}>
@@ -178,13 +185,14 @@ export function ResumeOutcomeAnalytics({ profileId, request = defaultResumeOutco
                   <td className="analytics-col-num num">{variant.document_versions.join(', ') || 'Unknown'}</td>
                   <td className="analytics-col-num num">{variant.sample_size}</td>
                   {categories.map(item => <td className="analytics-col-num num" key={item.key}>
-                    {variant.counts[item.key]} / {variant.unknown[item.key]} unknown · {percent(variant.rates[item.key])}
+                    {metric(variant, item.key, variant.sample_size, report.minimum_rate_sample_size)}
                   </td>)}
                 </tr>)}
               </tbody>
             </table>
           </div>}
-      <p className="analytics-note">A version is linked only when a user reports which prepared resume they used. This report does not verify employer receipt or submission. “Outcome” combines offer, rejection, and withdrawal reports.</p>
+      <p className="analytics-note">A version is linked only when a user reports which prepared resume they used. This report does not verify employer receipt or submission. Offers, rejections, and withdrawals appear in separate columns; an application can appear in more than one outcome column if you report multiple outcomes.</p>
+      <p className="analytics-note">A percentage appears only for a sample of at least {report.minimum_rate_sample_size} applications with a reported milestone. It is a minimum, because an unreported milestone is unknown rather than negative. Dates filter both when the version was reported as used and when each milestone was observed.</p>
     </>}
   </section>;
 }

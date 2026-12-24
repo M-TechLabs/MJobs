@@ -9,7 +9,7 @@ import httpx
 from services.discovery.sources import http_client
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.http_client import SourceHttpClient
-from workers.operations import OperationCancelled
+from workers.operations import OperationCancelled, OperationTimedOut
 
 
 class TrackingStream(httpx.SyncByteStream):
@@ -222,6 +222,65 @@ class SourceHttpClientTests(unittest.TestCase):
         with self.assertRaises(SourceError) as raised:
             adapter(lambda _request: httpx.Response(200, stream=stream),
                     check=BudgetCheck()).get_json("https://example.invalid/api")
+        self.assertEqual(raised.exception.code, "SOURCE_TIME_LIMIT")
+        self.assertTrue(stream.closed)
+
+    def test_local_budget_expiry_wins_over_matching_body_deadline(self):
+        clock = [100.0]
+
+        class DripBody(httpx.SyncByteStream):
+            closed = False
+
+            def __iter__(self):
+                clock[0] = 100.81
+                yield b'{"jobs": []}'
+
+            def close(self):
+                self.closed = True
+
+        stream = DripBody()
+
+        def check():
+            if clock[0] >= 100.8:
+                raise OperationTimedOut("OPERATION_TIMEOUT")
+
+        def remaining_seconds():
+            check()
+            return max(0.0, 100.8 - clock[0])
+
+        check.remaining_seconds = remaining_seconds
+        client = adapter(lambda _request: httpx.Response(200, stream=stream),
+                         check=check, request_timeout=2)
+        with patch.object(http_client.time, "monotonic", side_effect=lambda: clock[0]):
+            with self.assertRaises(OperationTimedOut):
+                client.get_json("https://example.invalid/api", poll_interval=60)
+        self.assertTrue(stream.closed)
+
+    def test_provider_body_deadline_remains_time_limit_with_longer_local_budget(self):
+        clock = [100.0]
+
+        class DripBody(httpx.SyncByteStream):
+            closed = False
+
+            def __iter__(self):
+                clock[0] = 105.01
+                yield b'{"jobs": []}'
+
+            def close(self):
+                self.closed = True
+
+        stream = DripBody()
+
+        def check():
+            if clock[0] >= 110.0:
+                raise OperationTimedOut("OPERATION_TIMEOUT")
+
+        check.remaining_seconds = lambda: max(0.0, 110.0 - clock[0])
+        client = adapter(lambda _request: httpx.Response(200, stream=stream),
+                         check=check, request_timeout=2)
+        with patch.object(http_client.time, "monotonic", side_effect=lambda: clock[0]):
+            with self.assertRaises(SourceError) as raised:
+                client.get_json("https://example.invalid/api", poll_interval=60)
         self.assertEqual(raised.exception.code, "SOURCE_TIME_LIMIT")
         self.assertTrue(stream.closed)
 

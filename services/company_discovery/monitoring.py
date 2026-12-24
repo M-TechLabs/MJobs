@@ -1040,6 +1040,15 @@ def _lost_feed_code(careers):
         return 'MONITOR_FEED_CHANGED'
 
 
+def _lost_html_code(careers, code):
+    """Label an already invalid HTML source; unreadable ATS markup keeps the parser code."""
+    try:
+        detected = _detect_career_ats(careers)
+    except (ValueError, RecursionError):
+        return code
+    return 'MONITOR_ATS_IDENTITY_CHANGED' if detected.status == 'MATCH' else code
+
+
 def _verify_endpoint_ats_observation(page_detection, response, source, operation, spec):
     """Project advice only from the dynamically requested public source endpoint."""
     return produce_verify_observation(
@@ -1429,13 +1438,10 @@ def refresh_company_source(store, operation, check=None):
                 if source['endpoint'] != source['career_url']:
                     raise PublicFetchError('MONITOR_FEED_CHANGED')
                 feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
-                detected = _detect_career_ats(careers)
-                # A newly appeared higher-precedence endpoint or conflicting ATS
-                # never silently retargets an existing monitored source.
+                # A newly appeared higher-precedence endpoint never silently
+                # retargets an existing monitored source.
                 if feeds:
                     raise PublicFetchError('MONITOR_FEED_CHANGED')
-                if detected.status != 'NO_MATCH':
-                    raise PublicFetchError(_lost_route_code(detected))
                 feed_attempted = True
                 media_type = (careers.headers.get('content-type') or '').split(';', 1)[0].strip().casefold()
                 if media_type not in {'text/html', 'application/xhtml+xml'}:
@@ -1443,7 +1449,13 @@ def refresh_company_source(store, operation, check=None):
                 with store.engine.connect() as c:
                     company_name = c.execute(select(m.companies.c.name).where(
                         m.companies.c.id == source['company_id'])).scalar_one_or_none()
-                items = parse_structured_html_jobs(careers.text, str(careers.url), company_name)
+                try:
+                    items = parse_structured_html_jobs(careers.text, str(careers.url), company_name)
+                except ValueError as invalid:
+                    code = str(invalid)
+                    if not code.startswith('COMPANY_STRUCTURED_HTML_'):
+                        raise
+                    raise PublicFetchError(_lost_html_code(careers, code)) from None
                 available = True
                 reports = None
             else:

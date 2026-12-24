@@ -225,11 +225,23 @@ def review_company_context(store, context_id, *, approved, content_sha256,
 
 def list_company_contexts(store, company_source_id):
     """Return the saved versions for the exact source, newest first."""
+    return list_company_contexts_page(store, company_source_id)[0]
+
+
+def list_company_contexts_page(store, company_source_id, *, limit=None):
+    """Return at most limit newest versions plus whether older versions were omitted."""
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+        raise ValueError("COMPANY_CONTEXT_PAGE_LIMIT_INVALID")
     with store.engine.connect() as connection:
-        rows = connection.execute(select(m.company_contexts).where(
+        query = select(m.company_contexts).where(
             m.company_contexts.c.company_source_id == company_source_id).order_by(
-                m.company_contexts.c.version.desc())).mappings()
-        return [_display(connection, row) for row in rows]
+                m.company_contexts.c.version.desc())
+        if limit is not None:
+            query = query.limit(limit + 1)
+        rows = list(connection.execute(query).mappings())
+        truncated = limit is not None and len(rows) > limit
+        rows = rows[:limit] if limit is not None else rows
+        return [_display(connection, row) for row in rows], truncated
 
 
 def _connection(store_or_connection):

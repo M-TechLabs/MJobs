@@ -1,0 +1,96 @@
+{
+  "requirement_id": "MJ-REQ-133",
+  "issue": 134,
+  "implementation_commit": "a9eeb450736ff9211b8a3bba4c05fdad59ff1b97",
+  "starting_revision": "6ad24e00f388b5d59307478e8748599e91057605",
+  "acceptance_status": "PARTIAL",
+  "scope": [
+    "Nested conditional fields stay hidden when their controlling field is hidden by its own condition or an unexpanded optional section; restored drafts and state transitions remove stale answers and reviews for hidden fields.",
+    "Restored draft answers for visible out-of-choice single selects are pruned iteratively with dependency visibility.",
+    "Repeated checkbox/boolean metadata fails closed as manual review instead of rendering a text input, in both the strict metadata parser and direct form configuration checks.",
+    "The dynamic-field metadata parser rejects malformed condition, options_by, section-membership and repeatable-group references instead of silently ignoring them.",
+    "Connected Continue revalidates the exact form fingerprint and scope before saving any local draft; a 200 response with a different fingerprint is treated as stale and no draft is written.",
+    "The dynamic-fields API rejects conditions without a matching select/choice dependent_on parent, non-identifier condition references, duplicate or blank normalized options_by parents, and dependencies whose field or parent is not select/choice.",
+    "Backend dynamic form state evaluation rejects repeatable select row values outside the current field choices and marks required rows unresolved."
+  ],
+  "changed_files": [
+    "apps/api/dynamic_application_fields.py",
+    "apps/web/src/dynamic-application-form-client.ts",
+    "apps/web/src/dynamic-application-form-client.test.ts",
+    "apps/web/src/dynamic-application-form-connected.tsx",
+    "apps/web/src/dynamic-application-form-connected.test.tsx",
+    "apps/web/src/dynamic-application-form.tsx",
+    "apps/web/src/dynamic-application-form.test.tsx",
+    "services/applications/dynamic_form_state.py",
+    "tests/integration/test_dynamic_application_fields_api.py",
+    "tests/unit/test_dynamic_form_state.py"
+  ],
+  "validation": {
+    "exact_commit_source": {
+      "web_dynamic_tests": {
+        "command": "npm --prefix apps/web run test -- src/dynamic-application-form.test.tsx src/dynamic-application-form-client.test.ts src/dynamic-application-form-connected.test.tsx src/application-dynamic-field-review.test.tsx",
+        "result": "PASS",
+        "tests": 41
+      },
+      "python_dynamic_tests": {
+        "command": "pytest -q tests/unit/test_dynamic_form_state.py tests/integration/test_dynamic_application_fields_api.py",
+        "result": "PASS",
+        "tests": 22,
+        "subtests": 9
+      },
+      "provenance": "PASS: provenance complete for 10 source files"
+    },
+    "same_tree_before_commit": {
+      "full_web": {
+        "command": "npm --prefix apps/web run test",
+        "result": "PASS",
+        "tests": 2700,
+        "files": 254
+      },
+      "web_typecheck_build": {
+        "command": "npm --prefix apps/web run typecheck && npm --prefix apps/web run build",
+        "result": "PASS"
+      },
+      "broader_dynamic_python": {
+        "command": "pytest -q tests/unit/test_dynamic_form_state.py tests/unit/test_mock_dynamic_review.py tests/unit/test_application_preflight_dynamic_metadata.py tests/unit/test_fleet_t02_b_dynamic_fields_api.py tests/unit/test_fleet_t02_workday_dynamic_contract.py tests/unit/test_fleet_t02_workday_dynamic_forms.py tests/integration/test_dynamic_application_fields_api.py tests/integration/test_dynamic_application_fields_app_mount.py tests/integration/test_fleet_t02_b_dynamic_review_api.py tests/integration/test_fleet_t02_lead_dynamic_review.py tests/integration/test_fleet_t02_workday_dynamic_review.py",
+        "result": "PASS",
+        "tests": 100,
+        "subtests": 98
+      },
+      "mock_dynamic_review_integration": {
+        "command": "pytest -q tests/integration/test_mock_dynamic_review.py",
+        "result": "PASS",
+        "tests": 12,
+        "subtests": 18
+      },
+      "mounted_browser_root_flow": {
+        "command": "pytest -q tests/browser/test_dynamic_application_fields_root_flow.py::DynamicApplicationFieldsRootFlowTests::test_prepared_mock_application_supports_local_dynamic_review_and_reload tests/browser/test_dynamic_application_fields_root_flow.py::test_repeatable_selects_require_current_choices_and_fresh_reviews",
+        "result": "PASS",
+        "tests": 2
+      },
+      "repository_checks": {
+        "commands": [
+          "python -m tools.verification.catalogue",
+          "python -m tools.verification.progress validate",
+          "python -m tools.verification.progress_dashboard --check",
+          "git diff --check"
+        ],
+        "result": "PASS"
+      }
+    },
+    "not_run": [
+      "PostgreSQL/Redis integration tests",
+      "Docker/Compose fixtures",
+      "full Python unit suite",
+      "Ruff",
+      "secret scan",
+      "live ATS/provider dynamic forms",
+      "hosted CI and independent review"
+    ]
+  },
+  "limits": [
+    "MJ-REQ-133 and issue #134 remain OPEN/PARTIAL: broader real ATS/provider dynamic-form support, live employer-side filling, and submission remain outside this local review-only slice.",
+    "The Workday dynamic-fields projection still exposes only value-free manual-review metadata; no fill or submit path was added.",
+    "No canonical acceptance matrix, progress journal, GitHub issue/PR, or remote branch was changed; external application submission remains OFF."
+  ]
+}
