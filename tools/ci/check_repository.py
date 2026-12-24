@@ -285,6 +285,7 @@ _BOUNDARY_ARGUMENT_POLICIES = {
     },
     'python -m pytest': {
         'flags': frozenset({'-q'}),
+        'value_options': frozenset({'-n'}),
         'assignment_options': frozenset({'--junitxml='}),
         'allow_positionals': True,
     },

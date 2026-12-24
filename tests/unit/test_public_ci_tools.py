@@ -622,6 +622,18 @@ class PublicCITests(unittest.TestCase):
         self.write_required_ci_contract()
         self.assertEqual(check_required_ci(self.root), [])
 
+    def test_required_ci_contract_accepts_pytest_xdist_workers(self):
+        self.write_required_ci_contract()
+        path = self.root / '.github/workflows/ci.yml'
+        path.write_text(path.read_text(encoding='utf-8').replace(
+            'python -m pytest -q tests/unit\n',
+            'python -m pytest -q tests/unit -n 6 --junitxml=outputs/ci/unit.xml\n'),
+            encoding='utf-8')
+        self.assertEqual(check_required_ci(self.root), [])
+        path.write_text(path.read_text(encoding='utf-8').replace('-n 6', '-n'),
+                        encoding='utf-8')
+        self.assertTrue(any('backend tests' in error for error in check_required_ci(self.root)))
+
     def test_required_ci_contract_rejects_split_mock_and_fixture_jobs(self):
         self.write_required_ci_contract()
         path = self.root / '.github/workflows/connected-acceptance.yml'
