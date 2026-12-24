@@ -41,6 +41,7 @@ describe('formatMatchScore', () => {
     [91, '91/100 — Excellent Match'],
     [90.91, '90.9/100 — Excellent Match'],
     [84.62, '84.6/100 — Strong Match'],
+    [84.25, '84.3/100 — Strong Match'],
     [84.99, '84.9/100 — Strong Match'],
     [94.96, '94.9/100 — Excellent Match'],
     [39.96, '39.9/100 — Poor Match'],

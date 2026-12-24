@@ -35,6 +35,7 @@ class JobMatchingEngineUnitTests(unittest.TestCase):
 
     def test_format_match_score_never_rounds_across_a_category_boundary(self):
         self.assertEqual(format_match_score(94.96), "94.9/100 — Excellent Match")
+        self.assertEqual(format_match_score(84.25), "84.3/100 — Strong Match")
         self.assertEqual(format_match_score(84.99), "84.9/100 — Strong Match")
         self.assertEqual(format_match_score(39.96), "39.9/100 — Poor Match")
         self.assertEqual(format_match_score(90.99), "91/100 — Excellent Match")
