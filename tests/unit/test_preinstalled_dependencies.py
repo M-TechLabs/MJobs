@@ -29,11 +29,19 @@ PIP_COMMAND = ['python', '-m', 'pip', 'install', '-r', 'requirements.lock',
 NPM_COMMAND = ['npm', 'ci', '--prefix', 'apps/web', '--no-audit', '--no-fund']
 
 
-def _write_checkout(root: Path, files: dict[str, bytes] | None = None) -> None:
+def _write_checkout(root: Path, files: dict[str, bytes] | None = None,
+                    actions: tuple[str, ...] = ACTIONS) -> None:
     for relative, content in (files or INPUTS).items():
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
+    workflow = root / '.github/workflows/ci.yml'
+    workflow.parent.mkdir(parents=True, exist_ok=True)
+    lines = ['jobs:', '  test:', '    steps:']
+    for entry in actions:
+        repo, sha = entry.split(' ')
+        lines.append(f'      - uses: {repo}@{sha}')
+    workflow.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
 def _manifest(files: dict[str, bytes] | None = None,
@@ -216,6 +224,44 @@ def test_manifest_ignores_unsafe_node_modules_path(tmp_path, monkeypatch):
     assert calls == [NPM_COMMAND]
 
 
+@pytest.mark.parametrize('mode', ['python', 'npm'])
+@pytest.mark.parametrize('state', ['action-pin-changed', 'actions-missing',
+                                   'actions-empty', 'fingerprint-mismatch'])
+def test_action_or_fingerprint_mismatch_falls_back(tmp_path, monkeypatch, mode, state):
+    _write_checkout(tmp_path)
+    base = _preinstalled(tmp_path)
+    manifest_path = base / 'manifest.json'
+    if state == 'action-pin-changed':
+        extra = tmp_path / '.github/workflows/extra.yml'
+        extra.write_text(
+            'steps:\n  - uses: actions/setup-python@' + 'b' * 40 + '\n',
+            encoding='utf-8',
+        )
+    else:
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        if state == 'actions-missing':
+            manifest.pop('actions')
+        elif state == 'actions-empty':
+            manifest['actions'] = []
+            manifest['fingerprint'] = runner_image.fingerprint_from_hashes(
+                manifest['files'], [])
+        else:
+            manifest['fingerprint'] = '0' * 64
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+    monkeypatch.setenv(preinstalled.MANIFEST_ENV, str(manifest_path))
+    if mode == 'python':
+        argv = ['python', '--root', str(tmp_path), '--', *PIP_COMMAND]
+        expected = [[sys.executable, *PIP_COMMAND[1:]]]
+    else:
+        argv = ['npm', '--root', str(tmp_path), '--prefix', 'apps/web', '--', *NPM_COMMAND]
+        expected = [NPM_COMMAND]
+
+    result, calls = _run_main(monkeypatch, argv)
+
+    assert result == 0
+    assert calls == expected
+
+
 def test_fingerprint_changes_for_each_input_and_action_pin():
     baseline = runner_image.dependency_fingerprint(INPUTS, ACTIONS)
     assert baseline == runner_image.dependency_fingerprint(dict(INPUTS), tuple(reversed(ACTIONS)))
@@ -231,12 +277,14 @@ def test_action_pin_normalization_handles_subpaths_and_deduplicates():
     lines = [
         'uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803',
         'uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803',
+        '      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6',
         'uses: docker/build-push-action/sub@10e90e3645eae34f1e60eeb005ba3a3d33f178e8',
         'uses: ./local-action',
         'uses: owner/repo@not-a-sha',
     ]
     assert runner_image.normalize_action_lines(lines) == (
         'actions/checkout d23441a48e516b6c34aea4fa41551a30e30af803',
+        'actions/setup-node 249970729cb0ef3589644e2896645e5dc5ba9c38',
         'docker/build-push-action 10e90e3645eae34f1e60eeb005ba3a3d33f178e8',
     )
 
@@ -317,19 +365,25 @@ def test_prepare_build_context_uses_origin_main_files_and_recipe(tmp_path):
     assert not (context / 'inputs/requirements.lock').read_bytes().startswith(b'uncommitted')
 
 
-def test_prepare_build_context_allows_an_explicit_test_recipe(tmp_path):
+def test_prepare_build_context_ignores_a_branch_or_worktree_recipe(tmp_path):
     repo = tmp_path / 'repo'
     repo.mkdir()
     _make_git_repo(repo, INPUTS)
-    override = tmp_path / 'Dockerfile.cache'
-    override.write_text('FROM ${BASE}\n# explicit recipe\n', encoding='utf-8')
+    _git(repo, 'checkout', '-q', '-b', 'feature')
+    recipe = repo / 'ops/local-runners/image/Dockerfile.cache'
+    recipe.write_text('FROM ${BASE}\n# branch recipe\n', encoding='utf-8')
+    _git(repo, 'add', '-A')
+    _git(repo, 'commit', '-q', '-m', 'branch recipe')
+    recipe.write_text('FROM ${BASE}\n# worktree recipe\n', encoding='utf-8')
     context = tmp_path / 'context'
     context.mkdir()
 
-    runner_image.prepare_build_context(repo, 'main', context, dockerfile=override)
+    manifest = runner_image.prepare_build_context(repo, 'main', context)
 
     assert (context / 'Dockerfile').read_text(encoding='utf-8') == (
-        'FROM ${BASE}\n# explicit recipe\n')
+        'FROM ${BASE}\n# recipe from main\n')
+    assert manifest['recipe_sha256'] == hashlib.sha256(
+        b'FROM ${BASE}\n# recipe from main\n').hexdigest()
 
 
 def test_build_command_sets_labels_and_never_deletes_existing_images(tmp_path):
@@ -337,6 +391,7 @@ def test_build_command_sets_labels_and_never_deletes_existing_images(tmp_path):
     context.mkdir()
     labels = {
         runner_image.LABEL_FINGERPRINT: 'f' * 64,
+        runner_image.LABEL_RECIPE_SHA256: 'c' * 64,
         runner_image.LABEL_MAIN_SHA: 'a' * 40,
         runner_image.LABEL_BASE_REF: 'mtl-local-runner:ubuntu-2404-8',
         runner_image.LABEL_BASE_DIGEST: 'sha256:' + 'b' * 64,
@@ -373,9 +428,10 @@ def test_plan_rebuild_noops_when_the_latest_image_matches():
     images = {
         f'{prefix}8': {},
         f'{prefix}9': {runner_image.LABEL_FINGERPRINT: 'f' * 64,
+                       runner_image.LABEL_RECIPE_SHA256: 'c' * 64,
                        runner_image.LABEL_BASE_REF: f'{prefix}8'},
     }
-    assert runner_image.plan_rebuild(images, 'f' * 64) is None
+    assert runner_image.plan_rebuild(images, 'f' * 64, 'c' * 64) is None
 
 
 def test_plan_rebuild_builds_new_tag_from_base_and_keeps_previous():
@@ -385,21 +441,23 @@ def test_plan_rebuild_builds_new_tag_from_base_and_keeps_previous():
         f'{prefix}6': {},
         base: {},
         f'{prefix}9': {runner_image.LABEL_FINGERPRINT: 'e' * 64,
+                       runner_image.LABEL_RECIPE_SHA256: 'd' * 64,
                        runner_image.LABEL_BASE_REF: base},
     }
-    plan = runner_image.plan_rebuild(images, 'f' * 64)
+    plan = runner_image.plan_rebuild(images, 'f' * 64, 'c' * 64)
 
     assert plan == {
         'base': base,
         'tag': f'{prefix}10',
         'previous': f'{prefix}9',
         'fingerprint': 'f' * 64,
+        'recipe_sha256': 'c' * 64,
     }
 
 
 def test_plan_rebuild_first_preinstalled_build_uses_the_latest_tag_as_base():
     prefix = runner_image.IMAGE_PREFIX
-    plan = runner_image.plan_rebuild({f'{prefix}8': {}}, 'f' * 64)
+    plan = runner_image.plan_rebuild({f'{prefix}8': {}}, 'f' * 64, 'c' * 64)
     assert plan['base'] == f'{prefix}8'
     assert plan['tag'] == f'{prefix}9'
     assert plan['previous'] == f'{prefix}8'
@@ -410,10 +468,11 @@ def test_plan_rebuild_prefers_a_newer_base_image_over_the_old_base_label():
     images = {
         f'{prefix}8': {},
         f'{prefix}9': {runner_image.LABEL_FINGERPRINT: 'e' * 64,
+                       runner_image.LABEL_RECIPE_SHA256: 'd' * 64,
                        runner_image.LABEL_BASE_REF: f'{prefix}8'},
         f'{prefix}10': {},
     }
-    plan = runner_image.plan_rebuild(images, 'f' * 64)
+    plan = runner_image.plan_rebuild(images, 'f' * 64, 'c' * 64)
     assert plan['base'] == f'{prefix}10'
     assert plan['tag'] == f'{prefix}11'
     assert plan['previous'] == f'{prefix}10'
@@ -421,7 +480,49 @@ def test_plan_rebuild_prefers_a_newer_base_image_over_the_old_base_label():
 
 def test_plan_rebuild_requires_a_base_when_no_image_exists():
     with pytest.raises(runner_image.InputError):
-        runner_image.plan_rebuild({}, 'f' * 64)
+        runner_image.plan_rebuild({}, 'f' * 64, 'c' * 64)
+
+
+@pytest.mark.parametrize('recipe_label', [None, 'd' * 64])
+def test_plan_rebuild_rebuilds_when_recipe_is_missing_or_changed(recipe_label):
+    prefix = runner_image.IMAGE_PREFIX
+    labels = {
+        runner_image.LABEL_FINGERPRINT: 'f' * 64,
+        runner_image.LABEL_BASE_REF: f'{prefix}8',
+    }
+    if recipe_label is not None:
+        labels[runner_image.LABEL_RECIPE_SHA256] = recipe_label
+    images = {f'{prefix}8': {}, f'{prefix}9': labels}
+
+    plan = runner_image.plan_rebuild(images, 'f' * 64, 'c' * 64)
+
+    assert plan is not None
+    assert plan['base'] == f'{prefix}8'
+    assert plan['tag'] == f'{prefix}10'
+    assert plan['previous'] == f'{prefix}9'
+    assert plan['recipe_sha256'] == 'c' * 64
+
+
+def test_build_image_refuses_an_existing_tag_before_running_docker(tmp_path, monkeypatch):
+    tag = 'mtl-local-runner:ubuntu-2404-9'
+    monkeypatch.setattr(runner_image, 'inspect_image',
+                        lambda ref: {'labels': {}, 'id': 'sha256:existing'}
+                        if ref == tag else None)
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError('docker build must not run for an existing tag')
+
+    monkeypatch.setattr(runner_image.subprocess, 'run', unexpected)
+
+    with pytest.raises(runner_image.InputError, match='already exists'):
+        runner_image.build_image(tmp_path, 'mtl-local-runner:ubuntu-2404-8', tag, fetch=False)
+
+
+@pytest.mark.parametrize('extra', [('--ref', 'main'), ('--dockerfile', 'Dockerfile')])
+def test_cli_rejects_arbitrary_ref_and_dockerfile_override(extra):
+    with pytest.raises(SystemExit) as excinfo:
+        runner_image.main(['build', '--base', 'b', '--tag', 't', *extra])
+    assert excinfo.value.code == 2
 
 
 def test_dockerfile_preinstalls_locked_packages_and_keeps_zoomies_cache_off():
@@ -485,11 +586,17 @@ def test_local_runner_scripts_never_delete_images_volumes_or_build_cache():
                           'docker system prune', 'docker builder prune', 'docker image prune',
                           'start-process', 'invoke-item'):
             assert forbidden not in lowered, (relative, forbidden)
-        assert 'tools.ci.runner_image' in script, relative
+        assert 'tools/ci/runner_image.py' in script, relative
+        assert 'origin/main' in script, relative
+        assert 'git -C $repo archive' in script, relative
+        assert 'python -m tools.ci.runner_image' not in script, relative
     ensure = (ROOT / 'ops/local-runners/ensure-runner-image.ps1').read_text(encoding='utf-8')
     assert '-Once' in ensure and '-Install' in ensure
+    assert '-Ref' not in ensure and '--ref' not in ensure
     build = (ROOT / 'ops/local-runners/build-cache-image.ps1').read_text(encoding='utf-8')
     assert 'build' in build and '--base' in build and '--tag' in build
+    for forbidden in ('-Dockerfile', '--dockerfile', '--ref', '-Ref'):
+        assert forbidden not in build, forbidden
     module = (ROOT / 'tools/ci/runner_image.py').read_text(encoding='utf-8')
     for forbidden in ('docker rmi', 'image prune', 'volume rm', 'builder prune',
                       'system prune', '--force-rm'):

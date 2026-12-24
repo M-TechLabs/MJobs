@@ -6,8 +6,9 @@ job checkout with that manifest:
 
 * match: the job installs nothing (Python skips ``pip install``; npm links the baked
   ``node_modules`` instead of running ``npm ci``);
-* mismatch, missing manifest or missing baked environment (including every GitHub-hosted job):
-  the exact original install command runs, so a pull request with different lock files still
+* mismatch, missing manifest, changed action pins or a manifest whose fingerprint does not match
+  its own files/actions or has no actions list (including every GitHub-hosted job): the exact
+  original install command runs, so a pull request with different lock files or action pins still
   installs everything its own files request.
 
 The manifest is the only trust input. Malformed or incomplete manifests fail safe to installing.
@@ -23,10 +24,13 @@ import shutil
 import subprocess
 import sys
 
+from tools.ci.runner_image import extract_action_pins, fingerprint_from_hashes
+
 MANIFEST_ENV = 'MJOBS_PREINSTALLED_MANIFEST'
 DEFAULT_MANIFEST = Path('/opt/mjobs-preinstalled/manifest.json')
 SCHEMA = 1
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
+ACTION_ENTRY = re.compile(r'^[^ /@]+/[^ /@]+ [0-9a-f]{40}$')
 PYTHON_INPUTS = (
     'requirements.lock',
     'requirements.txt',
@@ -84,6 +88,17 @@ def load_manifest(path: Path) -> dict | None:
     if not all(isinstance(name, str) and isinstance(value, str) and SHA256.fullmatch(value)
                for name, value in files.items()):
         return None
+    actions = raw.get('actions')
+    if (not isinstance(actions, list)
+            or not all(isinstance(entry, str) and ACTION_ENTRY.fullmatch(entry)
+                       for entry in actions)
+            or actions != sorted(set(actions))):
+        return None
+    fingerprint = raw.get('fingerprint')
+    if not isinstance(fingerprint, str) or not SHA256.fullmatch(fingerprint):
+        return None
+    if fingerprint_from_hashes(files, actions) != fingerprint:
+        return None
     if _safe_relative(raw.get('node_modules')) is None:
         return None
     return raw
@@ -96,6 +111,35 @@ def _matches(root: Path, manifest: dict, inputs: tuple[str, ...]) -> bool:
         if expected is None or _sha256_file(root / relative) != expected:
             return False
     return True
+
+
+def _checkout_actions(root: Path) -> tuple[str, ...] | None:
+    directory = root / '.github' / 'workflows'
+    if not directory.is_dir():
+        return ()
+    entries: set[str] = set()
+    try:
+        for path in sorted(directory.iterdir()):
+            if path.is_file() and path.suffix in {'.yml', '.yaml'}:
+                entries.update(extract_action_pins(path.read_text(encoding='utf-8')))
+    except (OSError, UnicodeError):
+        return None
+    return tuple(sorted(entries))
+
+
+def _matching_manifest(root: Path, manifest_path: Path, inputs: tuple[str, ...],
+                       marker: str) -> dict | None:
+    manifest = load_manifest(manifest_path)
+    if manifest is None:
+        return None
+    if not (manifest_path.parent / marker).is_file():
+        return None
+    if not _matches(root, manifest, inputs):
+        return None
+    actions = _checkout_actions(root)
+    if actions is None or tuple(manifest['actions']) != actions:
+        return None
+    return manifest
 
 
 def _normalize_command(command: list[str]) -> list[str]:
@@ -131,11 +175,7 @@ def _link_or_copy(source: Path, target: Path) -> str:
 
 
 def _install_python(root: Path, manifest_path: Path, command: list[str]) -> int:
-    manifest = load_manifest(manifest_path)
-    preinstalled = manifest_path.parent
-    if (manifest is not None
-            and (preinstalled / 'python.complete').is_file()
-            and _matches(root, manifest, PYTHON_INPUTS)):
+    if _matching_manifest(root, manifest_path, PYTHON_INPUTS, 'python.complete') is not None:
         print('python dependencies match the preinstalled origin/main manifest; skipping install')
         return 0
     print('python preinstalled dependencies unavailable or changed; running install')
@@ -143,12 +183,10 @@ def _install_python(root: Path, manifest_path: Path, command: list[str]) -> int:
 
 
 def _install_npm(root: Path, prefix: str, manifest_path: Path, command: list[str]) -> int:
-    manifest = load_manifest(manifest_path)
-    preinstalled = manifest_path.parent
+    manifest = _matching_manifest(root, manifest_path, NPM_INPUTS, 'npm.complete')
     target = root / prefix / 'node_modules'
-    if (manifest is not None
-            and (preinstalled / 'npm.complete').is_file()
-            and _matches(root, manifest, NPM_INPUTS)):
+    if manifest is not None:
+        preinstalled = manifest_path.parent
         relative = _safe_relative(manifest.get('node_modules'))
         source = preinstalled / relative if relative else None
         if source is not None and source.is_dir():
