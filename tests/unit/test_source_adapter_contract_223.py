@@ -45,6 +45,15 @@ FIXTURES = {
                   'absolute_url': 'https://job-boards.greenhouse.io/acme/jobs/101'},
     'lever': {'id': LEVER_ID, 'text': 'Platform Engineer', 'description': DESCRIPTION,
               'hostedUrl': f'https://jobs.lever.co/acme/{LEVER_ID}'},
+    'workable': {'title': 'Platform Engineer', 'shortcode': 'ABC123',
+                 'description': DESCRIPTION, 'location': 'Remote, United States',
+                 'url': 'https://apply.workable.com/j/ABC123',
+                 'published_on': POSTED},
+    'recruitee': {'id': 101, 'slug': 'platform-engineer', 'status': 'published',
+                  'title': 'Platform Engineer', 'company_name': 'Acme',
+                  'description': DESCRIPTION, 'location': 'Remote, United States',
+                  'careers_url': 'https://acme.recruitee.com/o/platform-engineer',
+                  'published_at': POSTED},
     'remotive': {'id': 101, 'title': 'Platform Engineer', 'description': DESCRIPTION,
                  'company_name': 'Acme', 'publication_date': POSTED,
                  'url': 'https://remotive.com/remote-jobs/platform-engineer-101'},
@@ -66,6 +75,8 @@ MINIMAL_FIELDS = {
     'arbeitnow': ('slug', 'company_name', 'title', 'url'),
     'greenhouse': ('id', 'title'),
     'lever': ('id', 'text', 'hostedUrl'),
+    'workable': ('title', 'shortcode'),
+    'recruitee': ('id', 'slug', 'title'),
     'remotive': ('id', 'title'),
     'remoteok': ('id', 'position'),
     'testedrecruits': ('id', 'title', 'company_name'),
@@ -73,8 +84,8 @@ MINIMAL_FIELDS = {
     'yubhub': ('id', 'company', 'title', 'source_url'),
 }
 HTTP_TRANSPORT_FIXTURE_PROVIDERS = frozenset({
-    "arbeitnow", "greenhouse", "lever", "remotive", "remoteok",
-    "testedrecruits", "usajobs", "wwr", "yubhub",
+    "arbeitnow", "greenhouse", "lever", "recruitee", "remotive", "remoteok",
+    "testedrecruits", "usajobs", "workable", "wwr", "yubhub",
 })
 BROWSER_SOURCE_PROVIDERS = frozenset({"browser", "accessibility"})
 SANDBOX_PREVIEW_SOURCE_PROVIDERS = frozenset({"remoterocketship"})
@@ -93,6 +104,10 @@ def adapter(provider, requests):
             payload = {'data': [raw]}
         elif provider == 'greenhouse':
             payload = {'jobs': [raw]} if request.url.path.endswith('/jobs') else {'name': 'Acme'}
+        elif provider == 'workable':
+            payload = {'name': 'Acme', 'jobs': [raw]}
+        elif provider == 'recruitee':
+            payload = {'offers': [raw]}
         elif provider == 'remotive':
             payload = {'jobs': [raw]}
         elif provider == 'yubhub':

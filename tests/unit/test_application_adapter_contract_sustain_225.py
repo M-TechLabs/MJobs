@@ -23,6 +23,7 @@ ROUTES = {
     "oracle_taleo": "https://acme.taleo.net/careersection/ex/jobdetail.ftl?job=12345",
     "recruitee": "https://example.recruitee.com/o/software-engineer",
     "smartrecruiters": "https://jobs.smartrecruiters.com/acmesoft/743999123456789-Engineer",
+    "successfactors": "https://career4.successfactors.com/career?company=Acme&career_job_req_id=12345",
     "teamtailor": "https://acme.teamtailor.com/jobs/Senior-Engineer",
     "workable": "https://apply.workable.com/ExampleCo/j/ABC123DEF/",
     "workday": "https://example.wd5.myworkdayjobs.com/en-US/Careers/job/Engineer_R123",

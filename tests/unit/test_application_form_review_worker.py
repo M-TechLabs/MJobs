@@ -1,6 +1,7 @@
 """Durable, read-only Greenhouse form review worker behavior."""
 import copy
 import json
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
@@ -12,6 +13,7 @@ from sqlalchemy import select, update
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now
+from services.applications import form_ocr
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
@@ -363,6 +365,797 @@ class ApplicationFormReviewWorkerTests(unittest.TestCase):
         self.assertNotIn("private provider response", str(raised.exception))
         parser.assert_not_called()
         self.assertEqual(self.audit_events(operation["id"]), [])
+
+    def test_structured_fields_record_source_data_available_with_zero_ocr_calls(self):
+        from services.applications.form_source_precedence import SOURCE_DATA_AVAILABLE
+
+        operation = self.make_operation()
+        html = (
+            "<form><label for='email'>Email address</label>"
+            "<input id='email' name='email' type='email'></form>"
+        )
+        fetch_html = Mock(return_value=html)
+        forbidden = AssertionError("OCR must not run when structured sources exist")
+        with (
+            patch("services.career_profile.ocr.ocr_pdf_pages", side_effect=forbidden),
+            patch("subprocess.Popen", side_effect=forbidden),
+            patch("subprocess.run", side_effect=forbidden),
+        ):
+            result = handle_form_review(
+                self.store, operation, fetch_html=fetch_html, check=lambda: None,
+            )
+            replay = handle_form_review(
+                self.store, operation,
+                fetch_html=Mock(side_effect=AssertionError("replay refetched")),
+                check=lambda: None,
+            )
+
+        self.assertEqual(result["status"], "ANALYZED")
+        self.assertEqual(result["source_precedence"], SOURCE_DATA_AVAILABLE)
+        self.assertEqual(result["analysis"]["fields"][0]["name"], "email")
+        self.assertEqual(replay, result)
+        fetch_html.assert_called_once_with(self.route_url)
+        events = self.audit_events(operation["id"])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["payload"]["source_precedence"], SOURCE_DATA_AVAILABLE)
+        self.assertEqual(events[0]["payload"]["analysis"], result["analysis"])
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_empty_custom_rendered_form_requires_review_without_ocr_backend(self):
+        from services.applications.form_source_precedence import MANUAL_REVIEW_REQUIRED
+
+        operation = self.make_operation()
+        html = (
+            "<form><canvas data-private='PRIVATE_CANVAS'>"
+            "PRIVATE_CUSTOM_TEXT</canvas></form>"
+        )
+        forbidden = AssertionError("OCR must not run without a trusted backend")
+        with (
+            patch("services.career_profile.ocr.ocr_pdf_pages", side_effect=forbidden),
+            patch("subprocess.Popen", side_effect=forbidden),
+            patch("subprocess.run", side_effect=forbidden),
+        ):
+            result = handle_form_review(
+                self.store, operation, fetch_html=Mock(return_value=html),
+                check=lambda: None,
+            )
+
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["source_precedence"], MANUAL_REVIEW_REQUIRED)
+        self.assertEqual(result["analysis"], {
+            "status": "REVIEW_REQUIRED",
+            "reason": "NO_FORM_CONTROLS",
+            "fields": [],
+        })
+        serialized = json.dumps(result) + json.dumps(self.audit_events(operation["id"]))
+        self.assertNotIn("PRIVATE_CANVAS", serialized)
+        self.assertNotIn("PRIVATE_CUSTOM_TEXT", serialized)
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_empty_analyzed_observation_is_never_persisted_as_analyzed_without_ocr(self):
+        from services.applications.form_source_precedence import MANUAL_REVIEW_REQUIRED
+
+        operation = self.make_operation()
+        empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+        service_patch, parser = self.with_analysis_service(empty_analysis)
+        with service_patch:
+            result = handle_form_review(
+                self.store, operation, fetch_html=Mock(return_value="<form></form>"),
+                check=lambda: None,
+            )
+
+        parser.assert_called_once()
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["source_precedence"], MANUAL_REVIEW_REQUIRED)
+        self.assertEqual(result["analysis"], {
+            "status": "REVIEW_REQUIRED",
+            "reason": "NO_STRUCTURED_FORM_FIELDS",
+            "fields": [],
+        })
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_ocr_eligible_empty_form_stays_review_only_when_no_executor_runs(self):
+        from services.applications.form_source_precedence import OCR_FALLBACK_ELIGIBLE
+
+        operation = self.make_operation()
+        empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+        service_patch, _parser = self.with_analysis_service(empty_analysis)
+        forbidden = AssertionError("OCR execution is not configured and must not run")
+        with (
+            service_patch,
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+            patch("services.career_profile.ocr.ocr_pdf_pages", side_effect=forbidden),
+            patch("subprocess.Popen", side_effect=forbidden),
+            patch("subprocess.run", side_effect=forbidden),
+        ):
+            result = handle_form_review(
+                self.store, operation, fetch_html=Mock(return_value="<form></form>"),
+                check=lambda: None,
+            )
+            replay = handle_form_review(
+                self.store, operation,
+                fetch_html=Mock(side_effect=AssertionError("replay refetched")),
+                check=lambda: None,
+            )
+
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["source_precedence"], OCR_FALLBACK_ELIGIBLE)
+        self.assertEqual(result["analysis"], {
+            "status": "REVIEW_REQUIRED",
+            "reason": "OCR_FALLBACK_NOT_INVOKED",
+            "fields": [],
+        })
+        self.assertEqual(replay, result)
+        self.assertEqual(
+            self.audit_events(operation["id"])[0]["payload"]["source_precedence"],
+            OCR_FALLBACK_ELIGIBLE,
+        )
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_challenge_protected_form_never_becomes_ocr_eligible(self):
+        from services.applications.form_source_precedence import MANUAL_REVIEW_REQUIRED
+
+        operation = self.make_operation()
+        html = (
+            "<form><div class='cf-turnstile'>PRIVATE_CHALLENGE</div>"
+            "<input id='email' name='email' type='email'></form>"
+        )
+        with (
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            result = handle_form_review(
+                self.store, operation, fetch_html=Mock(return_value=html),
+                check=lambda: None,
+            )
+
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["analysis"]["reason"], "CHALLENGE_PROTECTED")
+        self.assertEqual(result["source_precedence"], MANUAL_REVIEW_REQUIRED)
+        serialized = json.dumps(self.audit_events(operation["id"]))
+        self.assertNotIn("PRIVATE_CHALLENGE", serialized)
+
+    def test_contradictory_source_observation_is_recorded_as_manual_review(self):
+        from services.applications.form_source_precedence import MANUAL_REVIEW_REQUIRED
+
+        operation = self.make_operation()
+        html = "<form><input id='email' name='email' type='email'></form>"
+        with patch(
+            "workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE",
+            {"contradictory": True},
+        ):
+            result = handle_form_review(
+                self.store, operation, fetch_html=Mock(return_value=html),
+                check=lambda: None,
+            )
+
+        self.assertEqual(result["source_precedence"], MANUAL_REVIEW_REQUIRED)
+        self.assertEqual(result["status"], "ANALYZED")
+        self.assertEqual(result["analysis"]["fields"][0]["name"], "email")
+
+    def test_legacy_receipt_without_source_precedence_replays_as_manual_review(self):
+        from services.applications.form_source_precedence import MANUAL_REVIEW_REQUIRED
+
+        operation = self.make_operation()
+        service_patch, _parser = self.with_analysis_service()
+        with service_patch:
+            handle_form_review(
+                self.store, operation,
+                fetch_html=Mock(return_value="<form>PRIVATE_CURRENT_ANSWER</form>"),
+                check=lambda: None,
+            )
+        event = self.audit_events(operation["id"])[0]
+        payload = event["payload"]
+        payload.pop("source_precedence")
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == event["id"],
+            ).values(payload=payload))
+        fetch_html = Mock(side_effect=AssertionError("replay refetched"))
+
+        replay = handle_form_review(
+            self.store, operation, fetch_html=fetch_html, check=lambda: None,
+        )
+
+        self.assertEqual(replay["source_precedence"], MANUAL_REVIEW_REQUIRED)
+        self.assertEqual(replay["analysis"], SAFE_ANALYSIS)
+        fetch_html.assert_not_called()
+
+    def test_corrupt_persisted_source_precedence_rejects_replay(self):
+        operation = self.make_operation()
+        service_patch, _parser = self.with_analysis_service()
+        with service_patch:
+            handle_form_review(
+                self.store, operation,
+                fetch_html=Mock(return_value="<form>PRIVATE_CURRENT_ANSWER</form>"),
+                check=lambda: None,
+            )
+        event = self.audit_events(operation["id"])[0]
+        for corrupt in ("SYNTHETIC_INVALID_CODE", None, ["MANUAL_REVIEW_REQUIRED"]):
+            with self.subTest(corrupt=corrupt):
+                payload = dict(event["payload"])
+                payload["source_precedence"] = corrupt
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.audit).where(
+                        m.audit.c.id == event["id"],
+                    ).values(payload=payload))
+                fetch_html = Mock(
+                    side_effect=AssertionError("corrupt receipt must not refetch"),
+                )
+
+                with self.assertRaises(FormReviewError) as raised:
+                    handle_form_review(
+                        self.store, operation, fetch_html=fetch_html, check=lambda: None,
+                    )
+
+                self.assertEqual(raised.exception.code, "FORM_REVIEW_ANALYSIS_INVALID")
+                fetch_html.assert_not_called()
+
+    def test_ocr_fallback_runs_only_when_eligible_and_persists_safe_review_only_record(self):
+        from fixtures.form_scans import custom_rendered_form
+        from services.applications import form_ocr
+        from services.applications.form_source_precedence import OCR_FALLBACK_ELIGIBLE
+
+        operation = self.make_operation(
+            request_id="ocr-eligible", input_fingerprint="1" * 64,
+        )
+        empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+        service_patch, _parser = self.with_analysis_service(empty_analysis)
+        image = custom_rendered_form()
+        calls = []
+        header = "\t".join(form_ocr._TSV_HEADER)
+        tsv = (
+            header + "\n"
+            "5\t1\t1\t1\t1\t1\t0\t0\t1\t1\t96\tEmail\n"
+            "5\t1\t1\t1\t1\t2\t0\t0\t1\t1\t95\taddress\n"
+            "5\t1\t1\t1\t2\t1\t0\t0\t1\t1\t94\tapplicant@example.invalid\n"
+        )
+
+        def tool(executable, args, timeout, check=None):
+            calls.append(args)
+            Path(args[1] + ".tsv").write_text(tsv, encoding="utf-8")
+
+        with (
+            service_patch,
+            patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True),
+            patch(
+                "services.applications.form_ocr.shutil.which",
+                side_effect=lambda name: "/fake/" + name,
+            ),
+            patch("services.applications.form_ocr._run_tool", side_effect=tool),
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            result = handle_form_review(
+                self.store, operation,
+                fetch_html=Mock(return_value="<form></form>"),
+                check=lambda: None, ocr_image=image,
+            )
+            replay = handle_form_review(
+                self.store, operation,
+                fetch_html=Mock(side_effect=AssertionError("replay refetched")),
+                check=lambda: None, ocr_image=image,
+            )
+
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["analysis"]["reason"], "OCR_FALLBACK_REVIEW_REQUIRED")
+        self.assertEqual(result["source_precedence"], OCR_FALLBACK_ELIGIBLE)
+        self.assertEqual(result["ocr"]["reason"], "OCR_TEXT_REVIEW_REQUIRED")
+        self.assertTrue(result["ocr"]["invoked"])
+        self.assertEqual(result["ocr"]["line_count"], 2)
+        self.assertEqual(
+            result["ocr"]["lines"][0],
+            {"text": "Email address", "confidence": 95},
+        )
+        self.assertNotIn("applicant@example.invalid", json.dumps(result))
+        self.assertEqual(replay, result)
+        self.assertEqual(len(calls), 1)
+        events = self.audit_events(operation["id"])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["payload"]["ocr"], result["ocr"])
+        serialized = json.dumps(events[0]["payload"])
+        self.assertNotIn("applicant@example.invalid", serialized)
+        self.assertNotIn("mjobs-form-ocr-", serialized)
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_structured_or_challenge_protected_forms_never_invoke_ocr_with_image(self):
+        from fixtures.form_scans import custom_rendered_form
+        from services.applications.form_source_precedence import (
+            MANUAL_REVIEW_REQUIRED,
+            SOURCE_DATA_AVAILABLE,
+        )
+
+        image = custom_rendered_form()
+        forbidden = AssertionError("OCR must not run when structured sources exist")
+        operation = self.make_operation(
+            request_id="structured-with-image", input_fingerprint="2" * 64,
+        )
+        html = (
+            "<form><label for='email'>Email</label>"
+            "<input id='email' name='email' type='email'></form>"
+        )
+        with (
+            patch("services.applications.form_ocr._run_tool", side_effect=forbidden),
+            patch("subprocess.Popen", side_effect=forbidden),
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            result = handle_form_review(
+                self.store, operation,
+                fetch_html=Mock(return_value=html),
+                check=lambda: None, ocr_image=image,
+            )
+        self.assertEqual(result["status"], "ANALYZED")
+        self.assertEqual(result["source_precedence"], SOURCE_DATA_AVAILABLE)
+        self.assertIsNone(result["ocr"])
+
+        challenge_operation = self.make_operation(
+            request_id="challenge-with-image", input_fingerprint="3" * 64,
+        )
+        challenge_html = (
+            "<form><div class='cf-turnstile'>PRIVATE_CHALLENGE</div>"
+            "<input id='email' name='email' type='email'></form>"
+        )
+        with (
+            patch("services.applications.form_ocr._run_tool", side_effect=forbidden),
+            patch("subprocess.Popen", side_effect=forbidden),
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            challenge = handle_form_review(
+                self.store, challenge_operation,
+                fetch_html=Mock(return_value=challenge_html),
+                check=lambda: None, ocr_image=image,
+            )
+        self.assertEqual(challenge["status"], "REVIEW_REQUIRED")
+        self.assertEqual(challenge["analysis"]["reason"], "CHALLENGE_PROTECTED")
+        self.assertEqual(challenge["source_precedence"], MANUAL_REVIEW_REQUIRED)
+        self.assertIsNone(challenge["ocr"])
+        serialized = json.dumps(self.audit_events(challenge_operation["id"]))
+        self.assertNotIn("PRIVATE_CHALLENGE", serialized)
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_unattested_ocr_capability_keeps_empty_form_in_manual_review(self):
+        from fixtures.form_scans import custom_rendered_form
+        from services.applications.form_source_precedence import MANUAL_REVIEW_REQUIRED
+
+        operation = self.make_operation(
+            request_id="capability-unavailable", input_fingerprint="9" * 64,
+        )
+        empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+        service_patch, _parser = self.with_analysis_service(empty_analysis)
+        forbidden = AssertionError("OCR must not run without an attested capability")
+        with (
+            service_patch,
+            patch("services.applications.form_ocr._run_tool", side_effect=forbidden),
+            patch("services.applications.form_ocr.subprocess.Popen",
+                  side_effect=forbidden),
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", False),
+        ):
+            result = handle_form_review(
+                self.store, operation,
+                fetch_html=Mock(return_value="<form></form>"),
+                check=lambda: None, ocr_image=custom_rendered_form(),
+            )
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["source_precedence"], MANUAL_REVIEW_REQUIRED)
+        self.assertEqual(result["analysis"], {
+            "status": "REVIEW_REQUIRED",
+            "reason": "NO_STRUCTURED_FORM_FIELDS",
+            "fields": [],
+        })
+        self.assertIsNone(result["ocr"])
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_ocr_missing_backend_and_tool_timeout_stay_review_only_and_replay(self):
+        from fixtures.form_scans import custom_rendered_form
+        from services.applications.form_source_precedence import OCR_FALLBACK_ELIGIBLE
+
+        image = custom_rendered_form()
+        empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+        missing_operation = self.make_operation(
+            request_id="backend-missing", input_fingerprint="4" * 64,
+        )
+        missing_patch, _parser = self.with_analysis_service(empty_analysis)
+        with (
+            missing_patch,
+            patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True),
+            patch("services.applications.form_ocr.shutil.which", return_value=None),
+            patch(
+                "services.applications.form_ocr.subprocess.Popen",
+                side_effect=AssertionError("missing backend must not launch"),
+            ),
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            missing = handle_form_review(
+                self.store, missing_operation,
+                fetch_html=Mock(return_value="<form></form>"),
+                check=lambda: None, ocr_image=image,
+            )
+            missing_replay = handle_form_review(
+                self.store, missing_operation,
+                fetch_html=Mock(side_effect=AssertionError("replay refetched")),
+                check=lambda: None,
+            )
+        self.assertEqual(missing["status"], "REVIEW_REQUIRED")
+        self.assertEqual(missing["analysis"]["reason"], "OCR_FALLBACK_REVIEW_REQUIRED")
+        self.assertEqual(missing["source_precedence"], OCR_FALLBACK_ELIGIBLE)
+        self.assertEqual(missing["ocr"]["reason"], "OCR_BACKEND_UNAVAILABLE")
+        self.assertFalse(missing["ocr"]["invoked"])
+        self.assertEqual(missing_replay, missing)
+
+        timeout_operation = self.make_operation(
+            request_id="ocr-timeout", input_fingerprint="5" * 64,
+        )
+        timeout_patch, _parser = self.with_analysis_service(empty_analysis)
+        with (
+            timeout_patch,
+            patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True),
+            patch(
+                "services.applications.form_ocr.shutil.which",
+                side_effect=lambda name: "/fake/" + name,
+            ),
+            patch(
+                "services.applications.form_ocr._run_tool",
+                side_effect=subprocess.TimeoutExpired("tesseract", 1),
+            ),
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            timed = handle_form_review(
+                self.store, timeout_operation,
+                fetch_html=Mock(return_value="<form></form>"),
+                check=lambda: None, ocr_image=image,
+            )
+            timed_replay = handle_form_review(
+                self.store, timeout_operation,
+                fetch_html=Mock(side_effect=AssertionError("replay refetched")),
+                check=lambda: None,
+            )
+        self.assertEqual(timed["status"], "REVIEW_REQUIRED")
+        self.assertEqual(timed["analysis"]["reason"], "OCR_FALLBACK_REVIEW_REQUIRED")
+        self.assertEqual(timed["ocr"]["reason"], "OCR_TOOL_TIMEOUT")
+        self.assertTrue(timed["ocr"]["invoked"])
+        self.assertEqual(timed_replay, timed)
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_legacy_ocr_receipt_replays_none_and_corrupt_ocr_is_rejected(self):
+        operation = self.make_operation(
+            request_id="legacy-ocr", input_fingerprint="6" * 64,
+        )
+        service_patch, _parser = self.with_analysis_service()
+        with service_patch:
+            handle_form_review(
+                self.store, operation,
+                fetch_html=Mock(return_value="<form>PRIVATE_CURRENT_ANSWER</form>"),
+                check=lambda: None,
+            )
+        event = self.audit_events(operation["id"])[0]
+        original = event["payload"]
+        payload = dict(original)
+        payload.pop("ocr", None)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == event["id"],
+            ).values(payload=payload))
+        fetch_html = Mock(side_effect=AssertionError("legacy replay refetched"))
+        replay = handle_form_review(
+            self.store, operation, fetch_html=fetch_html, check=lambda: None,
+        )
+        self.assertIsNone(replay["ocr"])
+        fetch_html.assert_not_called()
+
+        for corrupt in ("SYNTHETIC_INVALID", 7, {"status": "REVIEW_REQUIRED"}):
+            with self.subTest(corrupt=corrupt):
+                corrupt_payload = dict(original)
+                corrupt_payload["ocr"] = corrupt
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.audit).where(
+                        m.audit.c.id == event["id"],
+                    ).values(payload=corrupt_payload))
+                corrupt_fetch = Mock(
+                    side_effect=AssertionError("corrupt receipt must not refetch"),
+                )
+                with self.assertRaises(FormReviewError) as raised:
+                    handle_form_review(
+                        self.store, operation,
+                        fetch_html=corrupt_fetch, check=lambda: None,
+                    )
+                self.assertEqual(
+                    raised.exception.code, "FORM_REVIEW_ANALYSIS_INVALID",
+                )
+                corrupt_fetch.assert_not_called()
+
+    def test_worker_ocr_cleanup_unproved_fails_closed_without_audit(self):
+        from fixtures.form_scans import custom_rendered_form
+        from services.applications import form_ocr
+
+        operation = self.make_operation(
+            request_id="ocr-cleanup", input_fingerprint="7" * 64,
+        )
+        empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+        service_patch, _parser = self.with_analysis_service(empty_analysis)
+        with (
+            service_patch,
+            patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True),
+            patch(
+                "services.applications.form_ocr.shutil.which",
+                side_effect=lambda name: "/fake/" + name,
+            ),
+            patch(
+                "services.applications.form_ocr._run_tool",
+                side_effect=form_ocr.FormOcrProcessCleanupUnproved(),
+            ),
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            with self.assertRaises(FormReviewError) as raised:
+                handle_form_review(
+                    self.store, operation,
+                    fetch_html=Mock(return_value="<form></form>"),
+                    check=lambda: None, ocr_image=custom_rendered_form(),
+                )
+        self.assertEqual(
+            raised.exception.code, "FORM_REVIEW_PROCESS_CLEANUP_UNPROVED",
+        )
+        self.assertEqual(self.audit_events(operation["id"]), [])
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_worker_cancellation_after_ocr_prevents_audit_persistence(self):
+        from fixtures.form_scans import custom_rendered_form
+        from services.applications import form_ocr
+        from workers.operations import OperationCancelled
+
+        operation = self.make_operation(
+            request_id="ocr-cancelled", input_fingerprint="8" * 64,
+        )
+        empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+        service_patch, _parser = self.with_analysis_service(empty_analysis)
+        header = "\t".join(form_ocr._TSV_HEADER)
+        tsv = header + "\n5\t1\t1\t1\t1\t1\t0\t0\t1\t1\t96\tEmail\n"
+        tool_calls = []
+        checks = []
+
+        def tool(executable, args, timeout, check=None):
+            tool_calls.append(args)
+            Path(args[1] + ".tsv").write_text(tsv, encoding="utf-8")
+            if check is not None:
+                check()
+
+        def check():
+            checks.append(True)
+            if len(checks) == 6:
+                raise OperationCancelled("synthetic cancellation")
+
+        with (
+            service_patch,
+            patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True),
+            patch(
+                "services.applications.form_ocr.shutil.which",
+                side_effect=lambda name: "/fake/" + name,
+            ),
+            patch("services.applications.form_ocr._run_tool", side_effect=tool),
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            with self.assertRaises(OperationCancelled):
+                handle_form_review(
+                    self.store, operation,
+                    fetch_html=Mock(return_value="<form></form>"),
+                    check=check, ocr_image=custom_rendered_form(),
+                )
+        self.assertEqual(len(tool_calls), 1)
+        self.assertEqual(self.audit_events(operation["id"]), [])
+        self.assertEqual(self.store.count("application_attempts"), 0)
+        self.assertTrue(form_ocr._SLOT.acquire(blocking=False))
+        form_ocr._SLOT.release()
+
+    def test_worker_persists_control_character_ocr_text_cleanly_and_replays_saved_receipt(self):
+        from fixtures.form_scans import custom_rendered_form
+        from services.applications.form_source_precedence import OCR_FALLBACK_ELIGIBLE
+        from workers.application_form_review import form_review_saved
+
+        operation = self.make_operation(
+            request_id="ocr-control-chars", input_fingerprint="cd" * 32,
+        )
+        empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+        service_patch, _parser = self.with_analysis_service(empty_analysis)
+        header = "\t".join(form_ocr._TSV_HEADER)
+        tsv = (
+            header + "\n"
+            "5\t1\t1\t1\t1\t1\t0\t0\t1\t1\t96\tEmail\x01\n"
+            "5\t1\t1\t1\t1\t2\t0\t0\t1\t1\t95\taddress\x7f\n"
+        )
+
+        def tool(executable, args, timeout, check=None):
+            Path(args[1] + ".tsv").write_text(tsv, encoding="utf-8")
+
+        with (
+            service_patch,
+            patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True),
+            patch(
+                "services.applications.form_ocr.shutil.which",
+                side_effect=lambda name: "/fake/" + name,
+            ),
+            patch("services.applications.form_ocr._run_tool", side_effect=tool),
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            result = handle_form_review(
+                self.store, operation,
+                fetch_html=Mock(return_value="<form></form>"),
+                check=lambda: None, ocr_image=custom_rendered_form(),
+            )
+            replay = handle_form_review(
+                self.store, operation,
+                fetch_html=Mock(side_effect=AssertionError("replay refetched")),
+                check=lambda: None,
+            )
+            with self.store.engine.connect() as connection:
+                saved = form_review_saved(connection, operation)
+
+        self.assertEqual(result["source_precedence"], OCR_FALLBACK_ELIGIBLE)
+        self.assertEqual(
+            result["ocr"]["lines"],
+            [{"text": "Email address", "confidence": 95}],
+        )
+        self.assertEqual(form_ocr.validate_form_ocr_result(result["ocr"]), result["ocr"])
+        self.assertEqual(replay, result)
+        self.assertTrue(saved)
+        self.assertEqual(
+            self.audit_events(operation["id"])[0]["payload"]["ocr"],
+            result["ocr"],
+        )
+        self.assertNotIn("\x01", json.dumps(result))
+        self.assertNotIn("\x7f", json.dumps(result))
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_worker_validates_ocr_record_before_persisting(self):
+        from fixtures.form_scans import custom_rendered_form
+
+        operation = self.make_operation(
+            request_id="ocr-invalid-before-persist",
+            input_fingerprint="ef" * 32,
+        )
+        empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+        service_patch, _parser = self.with_analysis_service(empty_analysis)
+        corrupt = form_ocr._result(
+            reason="OCR_TEXT_REVIEW_REQUIRED",
+            source_precedence="OCR_FALLBACK_ELIGIBLE",
+            invoked=True,
+            input_sha256="a" * 64,
+            image_width=120,
+            image_height=80,
+            lines=[{"text": " Email", "confidence": 95}],
+            word_count=1,
+            confidence_min=95,
+            confidence_mean=95,
+        )
+        with (
+            service_patch,
+            patch(
+                "workers.application_form_review.execute_form_ocr",
+                return_value=corrupt,
+            ),
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            with self.assertRaises(FormReviewError) as raised:
+                handle_form_review(
+                    self.store, operation,
+                    fetch_html=Mock(return_value="<form></form>"),
+                    check=lambda: None, ocr_image=custom_rendered_form(),
+                )
+        self.assertEqual(raised.exception.code, "FORM_REVIEW_ANALYSIS_INVALID")
+        self.assertEqual(self.audit_events(operation["id"]), [])
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_worker_propagates_ocr_control_timeouts_and_dry_run_errors_without_audit(self):
+        from fixtures.form_scans import custom_rendered_form
+        from services.applications.controlled_dry_run import ControlledDryRunError
+        from workers.operations import OperationTimedOut
+
+        for index, error in enumerate((
+            OperationTimedOut("OPERATION_TIMEOUT"),
+            ControlledDryRunError("APPLICATION_AUTOMATION_PAUSED"),
+        )):
+            with self.subTest(error=type(error).__name__):
+                operation = self.make_operation(
+                    request_id=f"ocr-control-{index}",
+                    input_fingerprint=str(index + 1) * 64,
+                )
+                empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+                service_patch, _parser = self.with_analysis_service(empty_analysis)
+                with (
+                    service_patch,
+                    patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True),
+                    patch(
+                        "services.applications.form_ocr.shutil.which",
+                        side_effect=lambda name: "/fake/" + name,
+                    ),
+                    patch(
+                        "services.applications.form_ocr._run_tool",
+                        side_effect=error,
+                    ),
+                    patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+                    patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+                    patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+                ):
+                    with self.assertRaises(type(error)) as raised:
+                        handle_form_review(
+                            self.store, operation,
+                            fetch_html=Mock(return_value="<form></form>"),
+                            check=lambda: None,
+                            ocr_image=custom_rendered_form(),
+                        )
+                self.assertIs(raised.exception, error)
+                self.assertEqual(self.audit_events(operation["id"]), [])
+                self.assertEqual(self.store.count("application_attempts"), 0)
+                self.assertTrue(form_ocr._SLOT.acquire(blocking=False))
+                form_ocr._SLOT.release()
+
+    @unittest.skipUnless(
+        form_ocr.local_form_ocr_capability(),
+        "Local Tesseract is only available in the supported Linux image",
+    )
+    def test_real_local_tesseract_worker_path_persists_review_only_ocr_record(self):
+        from fixtures.form_scans import custom_rendered_form
+        from services.applications.form_source_precedence import OCR_FALLBACK_ELIGIBLE
+
+        operation = self.make_operation(
+            request_id="real-tesseract", input_fingerprint="ab" * 32,
+        )
+        empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+        service_patch, _parser = self.with_analysis_service(empty_analysis)
+        image = custom_rendered_form()
+        with (
+            service_patch,
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT"),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            result = handle_form_review(
+                self.store, operation,
+                fetch_html=Mock(return_value="<form></form>"),
+                check=lambda: None, ocr_image=image,
+            )
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["analysis"]["reason"], "OCR_FALLBACK_REVIEW_REQUIRED")
+        self.assertEqual(result["source_precedence"], OCR_FALLBACK_ELIGIBLE)
+        self.assertTrue(result["ocr"]["invoked"])
+        self.assertEqual(result["ocr"]["reason"], "OCR_TEXT_REVIEW_REQUIRED")
+        text = " ".join(line["text"] for line in result["ocr"]["lines"]).casefold()
+        for label in ("application form", "email address", "full name", "portfolio link"):
+            self.assertIn(label, text)
+        self.assertGreaterEqual(
+            result["ocr"]["confidence_min"], form_ocr.OCR_MIN_CONFIDENCE,
+        )
+        self.assertEqual(
+            self.audit_events(operation["id"])[0]["payload"]["ocr"],
+            result["ocr"],
+        )
+        self.assertEqual(self.store.count("application_attempts"), 0)
+        replay = handle_form_review(
+            self.store, operation,
+            fetch_html=Mock(side_effect=AssertionError("replay refetched")),
+            check=lambda: None,
+        )
+        self.assertEqual(replay, result)
 
 
 if __name__ == "__main__":
