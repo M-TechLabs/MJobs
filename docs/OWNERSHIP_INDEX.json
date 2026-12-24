@@ -404,7 +404,7 @@
         "MJ-REQ-077",
         "MJ-REQ-083"
       ],
-      "sha256": "607b1cdba7edf14486489a8ce6b239dff1bc5f8d34fedfb898e7971d0d2a7f66"
+      "sha256": "3c39d695cc187131cf67100f857b578cabfeed21309ae62070bab3ddb666bd35"
     },
     {
       "path": "services/dedupe/AREA.md",

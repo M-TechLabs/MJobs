@@ -24,8 +24,10 @@ from services.company_discovery.public_resolution import resolve_public_company
 from services.company_discovery.requests import _website
 from services.company_discovery.sources import _url
 from services.discovery.source_timing import monotonic_elapsed_ms as _monotonic_elapsed_ms
+from services.discovery.sources.errors import SourceError
 from workers.dispatch import enqueue_operation
 from workers.operations import OperationCancelled, timeout
+from services.ats_detection.board_links import greenhouse_board_tenants, lever_board_tenants
 from services.ats_detection.detector import (
     KNOWN_ATS_PROVIDERS, detect_ats, fetched_url_advisory,
 )
@@ -38,6 +40,11 @@ from services.ats_detection.observations import (
 FIELDS = ('company_id', 'provider', 'tenant', 'endpoint', 'career_url', 'collection_strategy', 'collector_source_id')
 ACTIVE = {'QUEUED', 'RUNNING'}
 MAX_RETRYABLE_SOURCE_FAILURES = 3
+_BOARD_PROVIDERS = frozenset({'greenhouse', 'lever'})
+_BOARD_STRUCTURAL_CODES = frozenset({
+    'MONITOR_ATS_PROVIDER_CHANGED', 'MONITOR_ATS_TENANT_CHANGED',
+    'MONITOR_ATS_PARSER_CHANGED', 'MONITOR_FEED_CHANGED',
+})
 
 
 def _snapshot(source):
@@ -55,11 +62,67 @@ def _verify_fetch_timeout():
     return max(1.0, min(90.0, operation_timeout - 5.0))
 
 
+def _board_tenant(provider, tenant):
+    if provider == 'greenhouse':
+        from services.discovery.sources.greenhouse import tenant_identifier
+        return tenant_identifier(tenant)
+    if provider == 'lever':
+        from services.discovery.sources.lever import tenant_identity
+        return tenant_identity(tenant)
+    raise ValueError('MONITOR_SOURCE_UNSUPPORTED')
+
+
+def _board_endpoint(provider, tenant):
+    from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
+    from services.discovery.sources.registry import DEFAULT_SOURCE_ADAPTER_REGISTRY
+    contract = public_ats_provider_contract(provider)
+    if contract is None:
+        raise ValueError('MONITOR_SOURCE_UNSUPPORTED')
+    return contract.build_endpoint(tenant, DEFAULT_SOURCE_ADAPTER_REGISTRY)
+
+
+def _board_source_parts(source):
+    """Recognize an enrolled greenhouse/lever board bound to a canonical API endpoint."""
+    try:
+        provider = source['provider']
+        strategy = source['collection_strategy']
+        tenant = source['tenant']
+        endpoint = source['endpoint']
+        career_url = source['career_url']
+        collector_source_id = source['collector_source_id']
+    except (KeyError, IndexError, TypeError):
+        return None
+    if (provider not in _BOARD_PROVIDERS or strategy != 'API'
+            or not isinstance(collector_source_id, str) or not collector_source_id
+            or not isinstance(career_url, str) or not career_url
+            or not isinstance(tenant, str) or not isinstance(endpoint, str)):
+        return None
+    try:
+        canonical = _board_tenant(provider, tenant)
+        expected = _board_endpoint(provider, canonical)
+    except (ValueError, TypeError, KeyError):
+        return None
+    if canonical != tenant or expected != endpoint:
+        return None
+    return provider, tenant, expected
+
+
+def _is_board_source(source):
+    return _board_source_parts(source) is not None
+
+
+def _supported_feed_source(source):
+    try:
+        return (not source['collector_source_id'] and source['tenant'] == source['company_id']
+                and (source['provider'], source['collection_strategy']) in {
+                    ('rss', 'RSS'), ('json_feed', 'PUBLIC_JSON'), ('structured_html', 'PUBLIC_HTML')}
+                and (source['provider'] != 'structured_html' or source['endpoint'] == source['career_url']))
+    except (KeyError, IndexError, TypeError):
+        return False
+
+
 def supported_source(source):
-    return (not source['collector_source_id'] and source['tenant'] == source['company_id']
-            and (source['provider'], source['collection_strategy']) in {
-                ('rss', 'RSS'), ('json_feed', 'PUBLIC_JSON'), ('structured_html', 'PUBLIC_HTML')}
-            and (source['provider'] != 'structured_html' or source['endpoint'] == source['career_url']))
+    return _supported_feed_source(source) or _is_board_source(source)
 
 
 def _instant(value):
@@ -94,12 +157,64 @@ def _monitor(connection, source_id, lock=False):
     return dict(row) if row else None
 
 
+def _board_authority(connection, source, authorization, expected_proof=None):
+    """Revalidate an enrolled board binding and its employer identity authority."""
+    provider, tenant, _ = _board_source_parts(source)
+    collector = connection.execute(select(m.job_sources).where(
+        m.job_sources.c.id == source['collector_source_id'])).mappings().one_or_none()
+    if (collector is None or not collector['enabled']
+            or collector['provider'] != provider or collector['tenant'] != tenant
+            or collector['strategy'] != 'API'):
+        raise ValueError('MONITOR_SOURCE_UNSUPPORTED')
+    try:
+        website = _website(source['career_url'])
+        parsed = urlsplit(website)
+    except (ValueError, TypeError):
+        raise ValueError('MONITOR_ORIGIN_INVALID') from None
+    if parsed.scheme.casefold() != 'https' or not parsed.hostname:
+        raise ValueError('MONITOR_ORIGIN_INVALID')
+    proof = []
+    if source['identity_authorization'] is not None:
+        from services.company_discovery.requests import authorize_confirmed_source
+        try:
+            resolved = authorize_confirmed_source(connection, source, lock=False)
+        except (ValueError, PublicFetchError):
+            raise ValueError('MONITOR_COMPANY_IDENTITY_CHANGED') from None
+        if resolved.get('company_id') != source['company_id']:
+            raise ValueError('MONITOR_COMPANY_IDENTITY_CHANGED')
+    else:
+        resolved = resolve_public_company(None, {'company_name': 'Stored employer',
+            'company_website': website}, connection=connection)
+        if resolved['company_id'] != source['company_id']:
+            raise ValueError('MONITOR_COMPANY_IDENTITY_CHANGED')
+        if 'VERIFIED_DOMAIN_MATCH' not in resolved['evidence']:
+            raise ValueError('MONITOR_DOMAIN_AUTHORIZATION_CHANGED')
+        for row in connection.execute(select(m.company_domains).where(
+                m.company_domains.c.company_id == source['company_id'],
+                m.company_domains.c.domain == parsed.hostname,
+                m.company_domains.c.verified.is_(True)).order_by(m.company_domains.c.id)).mappings():
+            if row['verification_method'] in VERIFIED_METHODS and row['evidence']:
+                value = {key: row[key] for key in ('id', 'company_id', 'domain', 'verification_method', 'evidence')}
+                proof.append(hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest())
+        if not proof:
+            raise ValueError('MONITOR_DOMAIN_AUTHORIZATION_CHANGED')
+    if authorization == 'VERIFIED_DOMAIN' and not proof:
+        raise ValueError('MONITOR_DOMAIN_AUTHORIZATION_CHANGED')
+    if authorization not in {'VERIFIED_DOMAIN', 'USER_REVIEWED'}:
+        raise ValueError('MONITOR_AUTHORIZATION_REQUIRED')
+    if expected_proof is not None and proof != expected_proof:
+        raise ValueError('MONITOR_DOMAIN_AUTHORIZATION_CHANGED')
+    return proof
+
+
 def _authority(connection, source, authorization, expected_proof=None):
     _personal(connection)
     if not source['enabled']:
         raise ValueError('MONITOR_SOURCE_DISABLED')
     if not supported_source(source):
         raise ValueError('MONITOR_SOURCE_UNSUPPORTED')
+    if _is_board_source(source):
+        return _board_authority(connection, source, authorization, expected_proof)
     try:
         website = _website(source['career_url'])
         endpoint = _website(source['endpoint'])
@@ -844,8 +959,11 @@ def schedule_company_sources(store, at=None):
             monitor = _monitor(c, source_id, lock=True)
             try:
                 if monitor is None:
-                    proof = _authority(c, source, 'VERIFIED_DOMAIN')
-                    monitor = _create(c, source, 'VERIFIED_DOMAIN', proof, 3600, at.isoformat())
+                    authorization = ('USER_REVIEWED'
+                        if _is_board_source(source) and source['identity_authorization'] is not None
+                        else 'VERIFIED_DOMAIN')
+                    proof = _authority(c, source, authorization)
+                    monitor = _create(c, source, authorization, proof, 3600, at.isoformat())
                 _validate(c, source, monitor)
             except (ValueError, PublicFetchError) as failure:
                 if monitor and not _active(c, monitor['operation_id']):
@@ -1047,6 +1165,99 @@ def _lost_html_code(careers, code):
     except (ValueError, RecursionError):
         return code
     return 'MONITOR_ATS_IDENTITY_CHANGED' if detected.status == 'MATCH' else code
+
+
+def _safe_detect_career_ats(careers):
+    try:
+        return _detect_career_ats(careers)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _validate_board_career_identity(careers, detected, source):
+    """Detect changed provider or tenant from authoritative board links on the career page."""
+    url = str(careers.url)
+    try:
+        greenhouse_tenants = greenhouse_board_tenants(url, careers.text)
+    except (ValueError, RecursionError):
+        greenhouse_tenants = set()
+    try:
+        lever_tenants = lever_board_tenants(url, careers.text)
+    except (ValueError, RecursionError):
+        lever_tenants = set()
+    provider, tenant = source['provider'], source['tenant']
+    configured = greenhouse_tenants if provider == 'greenhouse' else lever_tenants
+    conflicting = lever_tenants if provider == 'greenhouse' else greenhouse_tenants
+    if configured and tenant not in configured:
+        raise PublicFetchError('MONITOR_ATS_TENANT_CHANGED')
+    if conflicting and tenant not in configured:
+        raise PublicFetchError('MONITOR_ATS_PROVIDER_CHANGED')
+    if (detected is not None and detected.status == 'MATCH'
+            and detected.provider in KNOWN_ATS_PROVIDERS
+            and detected.provider != provider and not configured):
+        raise PublicFetchError('MONITOR_ATS_PROVIDER_CHANGED')
+
+
+def _validate_board_api_payload(response, source):
+    """Validate the board API contract and provider parser without importing jobs."""
+    provider, tenant = source['provider'], source['tenant']
+    try:
+        payload = json.loads(response.text)
+    except (TypeError, ValueError):
+        raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED') from None
+    if provider == 'greenhouse':
+        if not isinstance(payload, dict) or not isinstance(payload.get('jobs'), list):
+            if isinstance(payload, list):
+                raise PublicFetchError('MONITOR_ATS_PROVIDER_CHANGED')
+            raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED')
+        if len(payload['jobs']) > 1000:
+            raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED')
+        from services.discovery.sources.greenhouse import Greenhouse
+        adapter = Greenhouse(tenant)
+        rows = payload['jobs']
+    else:
+        if not isinstance(payload, list):
+            if isinstance(payload, dict) and isinstance(payload.get('jobs'), list):
+                raise PublicFetchError('MONITOR_ATS_PROVIDER_CHANGED')
+            raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED')
+        if len(payload) > 100:
+            raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED')
+        from services.discovery.sources.lever import Lever
+        adapter = Lever(tenant)
+        rows = payload
+    seen = set()
+    for raw in rows:
+        try:
+            normalized = adapter.normalize(raw)
+        except SourceError as failure:
+            if failure.code == 'COMPANY_ATS_JOB_TENANT_MISMATCH':
+                raise PublicFetchError('MONITOR_ATS_TENANT_CHANGED') from None
+            raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED') from None
+        except (TypeError, ValueError, KeyError, AttributeError):
+            raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED') from None
+        identifier = normalized.get('requisition')
+        if not isinstance(identifier, str) or not identifier or identifier in seen:
+            raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED')
+        seen.add(identifier)
+
+
+def _validate_board_endpoint(store, operation, source, policy, check):
+    expected = _board_endpoint(source['provider'], source['tenant'])
+    if expected != source['endpoint']:
+        raise PublicFetchError('MONITOR_FEED_CHANGED')
+    with closing(PublicCompanyClient(source['endpoint'], check=check,
+            total_timeout=_verify_fetch_timeout(), policy=policy,
+            reserve_rate=lambda delay, deadline, wait: reserve_request(
+                store, operation, delay, deadline, wait))) as client:
+        try:
+            response = client.get(source['endpoint'])
+        except HTTPStatusError as failure:
+            if failure.status_code in {404, 410}:
+                raise PublicFetchError('MONITOR_FEED_CHANGED') from None
+            raise
+        if _url(str(response.url), 'ENDPOINT') != source['endpoint']:
+            raise PublicFetchError('MONITOR_FEED_CHANGED')
+        _validate_board_api_payload(response, source)
 
 
 def _verify_endpoint_ats_observation(page_detection, response, source, operation, spec):
@@ -1266,11 +1477,22 @@ def _verify_company_source(store, operation, check):
                     outcome, code = 'ENDPOINT_UNAVAILABLE', 'ENDPOINT_UNAVAILABLE'
                     failure_reason = 'MONITOR_CAREER_URL_CHANGED'
                 else:
-                    detected = detect_ats(str(careers.url), careers.text,
-                        redirect_chain=[str(response.url) for response in getattr(careers, 'history', ())])
-                    ats_observation = _verify_career_ats_observation(
-                        detected, careers, source, operation, spec)
-                if (careers_valid and outcome == 'ENDPOINT_UNAVAILABLE'
+                    if _is_board_source(source):
+                        detected = _safe_detect_career_ats(careers)
+                    else:
+                        detected = detect_ats(str(careers.url), careers.text,
+                            redirect_chain=[str(response.url) for response in getattr(careers, 'history', ())])
+                    if detected is not None:
+                        ats_observation = _verify_career_ats_observation(
+                            detected, careers, source, operation, spec)
+                if careers_valid and _is_board_source(source):
+                    try:
+                        _validate_board_career_identity(careers, detected, source)
+                        _validate_board_endpoint(store, operation, source, policy, authorized)
+                        available, outcome = True, 'ENDPOINT_AVAILABLE'
+                    except PublicFetchError as failure:
+                        failure_reason = failure.code
+                elif (careers_valid and outcome == 'ENDPOINT_UNAVAILABLE'
                         and source['collection_strategy'] == 'PUBLIC_HTML'):
                     feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
                     media_type = (careers.headers.get('content-type') or '').split(';', 1)[0].strip().casefold()
@@ -1399,6 +1621,7 @@ def refresh_company_source(store, operation, check=None):
     import_attempted = False
     network_started = False
     feed_attempted = False
+    board_revalidation = False
     available = None
     authorization_rejected = False
     client = None
@@ -1435,7 +1658,15 @@ def refresh_company_source(store, operation, check=None):
             careers = client.get(source['career_url'])
             if _url(str(careers.url), 'CAREER_URL') != source['career_url']:
                 raise PublicFetchError('MONITOR_CAREER_URL_CHANGED')
-            if source['collection_strategy'] == 'PUBLIC_HTML':
+            if _is_board_source(source):
+                detected = _safe_detect_career_ats(careers)
+                _validate_board_career_identity(careers, detected, source)
+                _validate_board_endpoint(store, operation, source, policy, authorized)
+                available = True
+                board_revalidation = True
+                items = ()
+                reports = None
+            elif source['collection_strategy'] == 'PUBLIC_HTML':
                 if source['endpoint'] != source['career_url']:
                     raise PublicFetchError('MONITOR_FEED_CHANGED')
                 feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
@@ -1472,6 +1703,36 @@ def refresh_company_source(store, operation, check=None):
                 items = parse_public_job_feed(response.text, source['collection_strategy'])
                 from services.company_discovery.application_links import sample_feed_links
                 reports = sample_feed_links(items, source['collection_strategy'], source['endpoint'], client, check=authorized)
+        if board_revalidation:
+            with store.engine.begin() as c:
+                _begin(c)
+                current_source = _source(c, source_id, lock=True)
+                current = _monitor(c, source_id, lock=True)
+                _authorize(c, operation, lock_operation=True)
+                if source_version(current_source) != source_version(source):
+                    raise PublicFetchError('MONITOR_SOURCE_VERSION_CONFLICT')
+                stamp = now()
+                instant = _instant(stamp)
+                duration_ms = _monotonic_elapsed_ms(started_monotonic, _monotonic_clock())
+                changed = c.execute(update(m.company_source_monitoring).where(
+                    m.company_source_monitoring.c.id == source_id,
+                    m.company_source_monitoring.c.operation_id == operation['id'],
+                    m.company_source_monitoring.c.revision == params.get('monitoring_revision')).values(
+                        status='HEALTHY', last_error=None, failure_count=0,
+                        completed_operation_id=operation['id'],
+                        last_collection_duration_ms=duration_ms,
+                        last_collection_new_postings=None,
+                        last_collection_duplicates=None,
+                        next_due=next_due(current, instant).isoformat(), updated_at=stamp))
+                if changed.rowcount != 1:
+                    raise PublicFetchError('MONITOR_OPERATION_SUPERSEDED')
+                c.execute(update(m.company_sources).where(
+                    m.company_sources.c.id == source_id).values(last_validation=stamp))
+                store._audit(c, source_id, 'COMPANY_SOURCE_REFRESHED', dict(
+                    company_source_id=source_id, operation_id=operation['id'],
+                    jobs_enumerated=None, duration_ms=duration_ms,
+                    new_postings=None, duplicates=None, revalidation=True))
+            return None
         profiles = params['profile_ids']
         if not params.get('manual'):
             with store.engine.connect() as c:
@@ -1536,7 +1797,9 @@ def refresh_company_source(store, operation, check=None):
             pass
     except Exception as failure:
         code = failure.code if isinstance(failure, PublicFetchError) else str(failure) if isinstance(failure, ValueError) and str(failure).isidentifier() else type(failure).__name__
-        structural = (code in {'MONITOR_FEED_CHANGED', 'MONITOR_CAREER_URL_CHANGED', 'MONITOR_ATS_IDENTITY_CHANGED', 'COMPANY_JOB_FEED_INVALID', 'COMPANY_JOB_FEED_STRATEGY_INVALID', 'REDIRECT_BLOCKED'}
+        structural = (code in (_BOARD_STRUCTURAL_CODES | {
+            'MONITOR_CAREER_URL_CHANGED', 'MONITOR_ATS_IDENTITY_CHANGED',
+            'COMPANY_JOB_FEED_INVALID', 'COMPANY_JOB_FEED_STRATEGY_INVALID', 'REDIRECT_BLOCKED'})
                       or code.startswith('COMPANY_STRUCTURED_HTML_')
                       or isinstance(failure, HTTPStatusError) and failure.status_code in {404,410})
         retryable = (isinstance(failure, HTTPStatusError) and failure.status_code >= 500) or code in {
