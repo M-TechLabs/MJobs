@@ -1,12 +1,17 @@
 """Offline tests for merge-queue gate aggregation and docs-only scoping."""
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 import yaml
 
 from tools.ci import changed_scope, sibling_gates
-from tools.ci.check_repository import ROUTED_JOBS, ROUTED_RUNS_ON
+from tools.ci.check_repository import ROUTED_DOCKER_RUNS_ON, ROUTED_JOBS, ROUTED_RUNS_ON
+from tools.ci import local_route
+from tools.ci.local_route import local_available
+
+NOW = 1_800_000_000
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -263,23 +268,30 @@ def _condition(expression, *, event='pull_request', labels=(), head='a' * 40,
     return eval(expression.replace('&&', ' and ').replace('||', ' or '), {'__builtins__': {}}, {})
 
 
-def _runner_labels(runner, *, event, fork=False, variable=''):
+MAIN_INTEGRATION_REF = 'M-TechLabs/MJobs/.github/workflows/integration.yml@refs/heads/main'
+
+
+def _runner_labels(runner, *, event, fork=False, variable='', until=str(NOW + 900), template=False,
+                   ref='refs/heads/main', workflow_ref=MAIN_INTEGRATION_REF):
     """Offline expression oracle for event-specific runner isolation assertions."""
     import json
     if not runner.startswith('${{'):
         return {runner}
     expression = runner[3:-2].strip()
     values = {
+        '!inputs.postgres_template': repr(not template),
         'github.event.pull_request.head.repo.full_name': repr('outside/fork' if fork else 'M-TechLabs/MJobs'),
         'github.repository': repr('M-TechLabs/MJobs'),
         'github.event_name': repr(event),
-        'github.ref': repr('refs/heads/main'),
-        'vars.MJOBS_PYTHON_RUNS_ON': repr(variable),
+        'github.ref': repr(ref),
+        'github.workflow_ref': repr(workflow_ref),
+        'needs.changes.outputs.local': repr('true' if local_available(variable, until, NOW) else 'false'),
     }
     for token, value in values.items():
         expression = expression.replace(token, value)
     labels = eval(expression.replace('&&', ' and ').replace('||', ' or '),
-                  {'__builtins__': {}, 'fromJSON': json.loads}, {})
+                  {'__builtins__': {}, 'fromJSON': json.loads,
+                   'format': lambda text, *args: text.format(*args)}, {})
     return {labels} if isinstance(labels, str) else set(labels)
 
 
@@ -288,14 +300,78 @@ LOCAL_LABELS = {'self-hosted', 'linux', 'x64', 'mtl-local'}
 
 def _routed_jobs():
     return [(name, job_id, job) for name, doc in _workflows() for job_id, job in doc['jobs'].items()
-            if 'vars.' in job['runs-on']]
+            if 'needs.' in job['runs-on'] or 'vars.' in job['runs-on']]
 
 
-def test_only_the_python_unit_job_is_routed():
+def test_only_light_ci_jobs_and_integration_shards_are_routed():
     jobs = _routed_jobs()
-    assert {(name, job_id) for name, job_id, _ in jobs} == ROUTED_JOBS == {('ci.yml', 'python')}
-    assert jobs[0][2]['runs-on'] == ROUTED_RUNS_ON
-    assert jobs[0][2]['name'] == 'Python / unit and integrity'
+    found = {(name, job_id): job for name, job_id, job in jobs}
+    assert set(found) == set(ROUTED_JOBS) == {
+        ('ci.yml', 'python'), ('ci.yml', 'web'), ('ci.yml', 'repository'), ('integration.yml', 'shard')}
+    for key, job in found.items():
+        assert job['runs-on'] == ROUTED_JOBS[key]
+        assert 'changes' in job['needs']
+
+
+def test_integration_changes_job_uses_its_own_switch_and_heartbeat():
+    job = dict(_workflows())['integration.yml']['jobs']['changes']
+    assert job['runs-on'] == 'ubuntu-24.04'
+    assert job['outputs']['local'] == '${{ steps.route.outputs.local }}'
+    step = next(step for step in job['steps'] if step.get('id') == 'route')
+    assert step['env'] == {'MJOBS_LOCAL_SWITCH': '${{ vars.MJOBS_INTEGRATION_RUNS_ON }}',
+                           'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_DOCKER_UNTIL }}'}
+
+
+@pytest.mark.parametrize('event,fork,template,local', [
+    ('pull_request', False, False, True), ('pull_request', True, False, False),
+    ('workflow_dispatch', False, False, True), ('workflow_dispatch', False, True, False),
+    ('merge_group', False, False, False), ('schedule', False, False, False),
+])
+def test_integration_shard_routing(event, fork, template, local):
+    labels = _runner_labels(ROUTED_DOCKER_RUNS_ON, event=event, fork=fork, template=template,
+                            variable='mtl-local')
+    assert labels == ({'self-hosted', 'linux', 'x64', 'mtl-local-large'} if local else {'ubuntu-24.04'})
+    assert _runner_labels(ROUTED_DOCKER_RUNS_ON, event=event, fork=fork, template=template) == {'ubuntu-24.04'}
+
+
+@pytest.mark.parametrize('ref,workflow_ref', [
+    (ref, f'M-TechLabs/MJobs/.github/workflows/integration.yml@{ref}')
+    for ref in ('refs/heads/feature', 'refs/heads/main-copy', 'refs/tags/main', 'refs/tags/v1.0.0', 'refs/pull/1/merge')
+] + [
+    ('refs/heads/main', 'M-TechLabs/MJobs/.github/workflows/integration.yml@refs/heads/feature'),
+    ('refs/heads/main', 'M-TechLabs/MJobs/.github/workflows/other.yml@refs/heads/main'),
+    ('refs/heads/main', 'outside/fork/.github/workflows/integration.yml@refs/heads/main'),
+    ('refs/heads/feature', MAIN_INTEGRATION_REF),
+])
+def test_manual_dispatch_outside_main_stays_hosted(ref, workflow_ref):
+    assert _runner_labels(ROUTED_DOCKER_RUNS_ON, event='workflow_dispatch', variable='mtl-local',
+                          ref=ref, workflow_ref=workflow_ref) == {'ubuntu-24.04'}
+
+
+def test_changes_job_publishes_the_availability_answer():
+    job = dict(_workflows())['ci.yml']['jobs']['changes']
+    assert job['runs-on'] == 'ubuntu-24.04'
+    assert job['outputs']['local'] == '${{ steps.route.outputs.local }}'
+    step = next(step for step in job['steps'] if step.get('id') == 'route')
+    assert step['run'] == 'python -m tools.ci.local_route'
+    assert step['env'] == {'MJOBS_LOCAL_SWITCH': '${{ vars.MJOBS_PYTHON_RUNS_ON }}',
+                           'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_UNTIL }}'}
+
+
+@pytest.mark.parametrize('until', ['', '0', 'soon', '-1', ' 1', str(NOW), str(NOW - 1), str(NOW + 3601), '²'])
+def test_missing_expired_or_implausible_heartbeat_stays_hosted(until):
+    assert _runner_labels(ROUTED_RUNS_ON, event='pull_request', variable='mtl-local', until=until) == {'ubuntu-24.04'}
+
+
+def test_route_writes_the_job_output(tmp_path, monkeypatch):
+    output = tmp_path / 'out'
+    monkeypatch.setenv('GITHUB_OUTPUT', str(output))
+    monkeypatch.setenv('MJOBS_LOCAL_SWITCH', 'mtl-local')
+    monkeypatch.setenv('MJOBS_LOCAL_UNTIL', str(int(time.time()) + 900))
+    assert local_route.main() == 0
+    monkeypatch.delenv('MJOBS_LOCAL_UNTIL')
+    assert local_route.main() == 0
+    assert output.read_text(encoding='utf-8') == 'local=true\nlocal=false\n'
 
 
 def test_configured_variable_selects_local_runners_for_same_repository_pull_requests():
@@ -418,3 +494,10 @@ def test_heavy_aggregate_shell_requires_success_unless_pr_scope_exception():
             env = dict(os.environ, RESULT=result, HEAVY=heavy, DRAFT=draft)
             run = subprocess.run([bash, '-c', script], env=env, capture_output=True, text=True, check=False)
             assert run.returncode == expected, (name, result, heavy, draft, run.stdout)
+
+
+def test_web_caps_vitest_workers_only_on_the_local_runner():
+    steps = dict(_workflows())['ci.yml']['jobs']['web']['steps']
+    cap = next(i for i, step in enumerate(steps) if 'VITEST_MAX_WORKERS=2' in step.get('run', ''))
+    assert steps[cap]['if'] == "runner.environment == 'self-hosted'"
+    assert cap < next(i for i, step in enumerate(steps) if step.get('run') == 'npm test --prefix apps/web')

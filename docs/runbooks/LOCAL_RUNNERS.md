@@ -1,40 +1,60 @@
 # Local CI runners (mtl-local)
 
-Owner decision 2026-12-23: only the CI `Python / unit and integrity` job may run on M-TechLabs
-organization runners on MulattoTechBox, for same-repository pull requests. Merge groups stay
-hosted until recovering a stuck merge group run is solved (follow-up). The public-repository
-and fork risk is accepted. Fork workflows from outside contributors need approval before they run.
-Every other job stays GitHub-hosted: the small host cannot carry them inside the merge queue window.
+Owner decisions 2026-12-23: the CI Python, web and repository-policy jobs may run on M-TechLabs
+organization runners on MulattoTechBox for pull request runs, and the integration shards for pull
+request and manual runs. Privileged Docker-capable ephemeral runners are approved. Fork pull
+requests never use them. Merge groups stay hosted until recovering a stuck one has been tried live.
+Fork workflows from outside contributors need approval before they run; do not approve one that
+asks for a local runner.
 
 ## Routing
 
-The job takes local labels only when `MJOBS_PYTHON_RUNS_ON` is exactly `mtl-local`; unset or any
-other value means GitHub-hosted. `ops/local-runners/watchdog.ps1` sets `mtl-local` while a
-`mtl-local` runner is online, and `hosted` when none is, or for 30 minutes after a local job has
-waited 10 minutes in the queue.
+A job takes local labels only when all of these hold; anything else is GitHub-hosted:
+
+- the event and repository guard written in its `runs-on`;
+- its switch is exactly `mtl-local`;
+- its heartbeat, an epoch time, is in the future and at most an hour ahead.
+
+| Job | Label | Switch | Heartbeat |
+|---|---|---|---|
+| CI Python, web, repository policy | `mtl-local` | `MJOBS_PYTHON_RUNS_ON` | `MJOBS_LOCAL_UNTIL` |
+| Integration shards | `mtl-local-large` | `MJOBS_INTEGRATION_RUNS_ON` | `MJOBS_LOCAL_DOCKER_UNTIL` |
+
+The `changes` job checks switch and heartbeat (`tools/ci/local_route.py`).
+`ops/local-runners/watchdog.ps1` writes each heartbeat 15 minutes ahead while its pool can take
+jobs: the light pool needs one free runner, the Docker pool needs all of them free, so extra runs go
+to GitHub instead of piling up. No secret is involved.
+
+A queued job is treated as stuck only when its pool has no runner online.
+
+A manual integration run is local only when dispatched from `main`; other branches and tags are hosted.
 
 ## Runners
 
-Zoomies pool `zoomies-mtl-local`: five ephemeral runners, 2 vCPU and 4 GB each, no Docker, pool
-cache off. The `mtl-local-large` pool is disabled. A job that needs Docker or service containers
-cannot run on these runners.
+| Zoomies pool | Use | Docker |
+|---|---|---|
+| `zoomies-mtl-local` | light jobs | none |
+| `zoomies-mtl-local-large` | jobs that need service containers | own privileged daemon per runner |
+
+Runners are ephemeral, one job each, pool cache off. The host Docker socket is never mounted into a
+runner. Sizes are host settings and are tuned there.
 
 ## Limits
 
-- The watchdog runs on the runner host. If the host powers off or loses its network while the
-  variable says `mtl-local`, new jobs queue. Fall back by hand from any machine:
-  `gh variable delete MJOBS_PYTHON_RUNS_ON --repo M-TechLabs/MJobs`, then re-run the queued runs.
 - Jobs already queued keep the labels they were created with. The watchdog force-cancels and
-  re-runs stuck pull request runs, which then read the hosted value. It retries five times and then
-  logs the run ID to re-run by hand.
-- With the watchdog or host down, nothing re-runs anything: queued pull request jobs stay queued
-  (GitHub gives up after 24 hours) until someone deletes the variable and re-runs them.
+  re-runs stuck runs, which then read the expired heartbeat. It retries five times and then logs the
+  run ID to re-run by hand.
+- With the watchdog or host down, nothing re-runs anything. Jobs queued before the heartbeat expired
+  stay queued until someone re-runs the whole run (GitHub gives up after 24 hours).
+- "Re-run failed jobs" reuses the earlier routing answer. Re-run all jobs to decide again.
 
 ## Start after a reboot
 
 Docker Desktop must be running. Run `pwsh -File ops/local-runners/watchdog.ps1 -Install` once from
-a checkout that stays in place; the scheduled task then starts at each logon.
+a checkout that stays in place. It sets both switches to `mtl-local`, and the scheduled
+task then starts at each logon.
 
 ## Turn local runners off
 
-Stop the `MTL local runner watchdog` scheduled task, then delete the variable as above.
+`gh variable set MJOBS_PYTHON_RUNS_ON --repo M-TechLabs/MJobs --body hosted` (and the same for
+`MJOBS_INTEGRATION_RUNS_ON`), then re-run any queued runs. The watchdog never changes them.

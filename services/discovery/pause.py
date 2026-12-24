@@ -6,7 +6,31 @@ from packages.persistence import models as m
 from services.automation.global_switches import discovery_profile_enabled
 
 
-DISCOVERY_PAUSE_CODES = frozenset({"AUTOMATION_DISCOVERY_DISABLED", "SOURCE_PAUSED"})
+class DiscoveryPaused(Exception):
+    """A DISCOVER operation reached a durable pause boundary."""
+
+    def __init__(self, code="SAVED_SEARCH_PAUSED"):
+        super().__init__(code)
+        self.code = code
+
+
+DISCOVERY_PAUSE_CODES = frozenset({
+    "AUTOMATION_DISCOVERY_DISABLED", "SOURCE_PAUSED", "SAVED_SEARCH_PAUSED",
+})
+
+
+def saved_search_pause_reason(connection, params):
+    """Return SAVED_SEARCH_PAUSED while a queued DISCOVER names a disabled saved search."""
+    if not isinstance(params, dict):
+        return None
+    search_profile_id = params.get("search_profile_id")
+    if not isinstance(search_profile_id, str) or not search_profile_id:
+        return None
+    search_enabled = connection.execute(select(m.search_profiles.c.enabled).where(
+        m.search_profiles.c.id == search_profile_id)).scalar_one_or_none()
+    if search_enabled is not None and not search_enabled:
+        return "SAVED_SEARCH_PAUSED"
+    return None
 
 
 def discovery_pause_reason(store, connection, kind, entity_id, params):
@@ -33,6 +57,9 @@ def discovery_pause_reason(store, connection, kind, entity_id, params):
             m.job_sources.c.id == source_id)).scalar_one_or_none()
         if source_enabled is not None and not source_enabled:
             return "SOURCE_PAUSED"
+    search_pause = saved_search_pause_reason(connection, params)
+    if search_pause is not None:
+        return search_pause
     return None
 
 

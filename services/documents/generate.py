@@ -469,7 +469,7 @@ def _resolved_role_lens(store, profile, job, profile_id, role_lens_id,
     }
 
 
-def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=None, route_mode="DEFAULT", route_id=None, tailor_resume=False, tailor_fact_ids=None, tailor_fact_rewrites=None, include_resume_contact=False, cover_letter_style="professional", cover_letter_length="normal", resume_page_target=None, resume_page_fit_job_fingerprint=None, role_lens_id=None, expected_role_lens_version=None, cover_letter_story_ids=None, cover_letter_story_job_fingerprint=None, resume_story_ids=None, resume_story_job_fingerprint=None, expected_job_fingerprint=None, ai_evaluation_run_id=None, reprepare_expected=None, preserve_fact_ids=None, resolved_route_id=None, reviewed_cover_letter_document_id=None, reviewed_cover_letter_sha256=None, ai_resume_review=None, campaign_id=None, campaign_configuration_version=None):
+def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=None, route_mode="DEFAULT", route_id=None, tailor_resume=False, tailor_fact_ids=None, tailor_fact_rewrites=None, include_resume_contact=False, cover_letter_style="professional", cover_letter_length="normal", resume_page_target=None, resume_page_fit_job_fingerprint=None, role_lens_id=None, expected_role_lens_version=None, cover_letter_story_ids=None, cover_letter_story_job_fingerprint=None, resume_story_ids=None, resume_story_job_fingerprint=None, expected_job_fingerprint=None, ai_evaluation_run_id=None, reprepare_expected=None, preserve_fact_ids=None, resolved_route_id=None, reviewed_cover_letter_document_id=None, reviewed_cover_letter_sha256=None, ai_resume_review=None, campaign_id=None, campaign_configuration_version=None, application_registry=None):
     if ((reviewed_cover_letter_document_id is None)
             != (reviewed_cover_letter_sha256 is None)):
         raise ValueError('reviewed cover-letter ID and hash must be selected together')
@@ -1136,7 +1136,8 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 "route_mode": route_plan["mode"],
                 "preparation_config": saved_preparation_config,
                 "document_kinds": sorted({record["kind"] for record in current_records}),
-                "adapter_knowledge": application_adapter_knowledge(connection, route["id"]),
+                "adapter_knowledge": application_adapter_knowledge(
+                    connection, route["id"], registry=application_registry),
                 "reprepare": reprepare_audit,
             })
         upsert(connection, m.applications, {"id": application_id, "job_id": job_id, "route_id": route["id"], "profile_id": profile_id,
@@ -1158,7 +1159,8 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             "route_mode": route_plan["mode"],
             "preparation_config": saved_preparation_config,
             "document_kinds": sorted({record["kind"] for record in current_records}),
-            "adapter_knowledge": application_adapter_knowledge(connection, route["id"])}
+            "adapter_knowledge": application_adapter_knowledge(
+                connection, route["id"], registry=application_registry)}
         if reprepare_audit is None:
             store._audit(connection, application_id, "DOCUMENTS_PREPARED", prepared_payload)
         return application_id

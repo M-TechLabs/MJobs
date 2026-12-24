@@ -1,5 +1,9 @@
 """Durable tables for explicit resume-version reports and outcome observations."""
 
+import hashlib
+import json
+import re
+
 from sqlalchemy import (
     JSON,
     CheckConstraint,
@@ -13,6 +17,25 @@ from sqlalchemy import (
 )
 
 from packages.persistence.models import metadata
+
+_TEXT_SHA256 = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
+
+
+def _identity(*parts) -> str:
+    return hashlib.sha256(json.dumps(
+        parts, ensure_ascii=False, separators=(",", ":"),
+    ).encode()).hexdigest()
+
+
+def resume_variant_id(profile_id: str, binding_id: str, document_sha256) -> str:
+    """Group exact resume text within one profile without exposing its raw digest."""
+    hashes = document_sha256 if isinstance(document_sha256, dict) else {}
+    text_digest = hashes.get("txt")
+    if isinstance(text_digest, str) and _TEXT_SHA256.fullmatch(text_digest):
+        return _identity("resume-variant-v1", profile_id, text_digest.lower())
+    # Never merge records whose immutable snapshot cannot prove a shared variant.
+    return _identity("resume-variant-unavailable-v1", profile_id, binding_id)
+
 
 bindings = Table(
     "resume_outcome_bindings", metadata,
