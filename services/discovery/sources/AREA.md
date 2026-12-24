@@ -118,6 +118,24 @@ capabilities remain unsupported and undeclared. Deterministic fixtures live in
 are documented in `docs/sources/BUILTIN.md` and
 `docs/evidence/2026-12-23-mj-req-017-s09-builtin-evaluation.json`.
 
+## Remote Rocketship sandbox preview and terms boundary — MJ-REQ-017.S06
+
+The `remoterocketship` provider is registered only for the provider's documented
+no-key fictional sandbox preview (`sandbox_preview: true`), with MANUAL strategy
+and DISCOVERY only; credentials are rejected and `fetch()`/`normalize()` are
+unsupported. Live searches require the provider's documented Jobs API with a
+personal key tied to an active paid subscription. The provider's Terms of
+Service prohibit scraping the Platform, automated browser sessions, and request
+bursts that mimic scraping, limit response caching to 24 hours, and prohibit
+historical archiving, bulk exports, or resale of its dataset. No scraping,
+browser automation, paid credential path, or live collection is implemented.
+Live validation is NOT_RUN under the scoped evaluation because live provider
+calls stay off. Deterministic fixture/tests live in
+`tests/fixtures/remoterocketship_source_assessment.json` and
+`tests/unit/test_remoterocketship_source_evaluation.py`; full limits and the
+re-evaluation condition are in `docs/sources/REMOTEROCKETSHIP.md` and
+`docs/evidence/2026-12-23-mj-req-017-s06-remoterocketship-evaluation.json`.
+
 ## Explicit source controls during collection
 
 Configured Greenhouse/Lever collectors reject disabled linked company sources before
