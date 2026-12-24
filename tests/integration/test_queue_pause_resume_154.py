@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import unittest
@@ -619,6 +620,51 @@ class QueuePauseResumePrepareTests(unittest.TestCase):
                 m.audit.c.action == "DOCUMENTS_PREPARED",
             )).scalars())
         self.assertEqual(len(prepared_events), 1)
+
+    def test_paused_prepare_does_not_starve_another_profile_candidate(self):
+        other_id = "other-profile"
+        self.store.save_profile({
+            **PROFILE,
+            "id": other_id,
+            "name": "Synthetic Other Profile",
+            "email": "other-profile@example.test",
+        })
+        paused = self._queue_prepare("queue-pause-starvation-a")
+        response = self.client.post("/applications", json={
+            "profile_id": other_id,
+            "job_id": self.job_id,
+            "request_id": "queue-pause-starvation-b",
+        })
+        self.assertEqual(response.status_code, 202, response.text)
+        active = response.json()
+        earlier = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == paused["operation_id"],
+            ).values(updated_at=earlier))
+
+        self._set_switches(application_prep_enabled=False)
+        pending = self._pending()
+        self.assertNotIn(paused["operation_id"], pending)
+        self.assertIn(active["operation_id"], pending)
+        from services.matching.preparation_priority import scheduling_key
+        timestamp = datetime.now(timezone.utc).isoformat()
+        with self.store.engine.connect() as connection:
+            queued_rows = connection.execute(select(m.operations).where(
+                m.operations.c.kind == "PREPARE",
+                m.operations.c.state == "QUEUED",
+            )).mappings().all()
+        self.assertEqual(
+            min(queued_rows, key=lambda row: scheduling_key(row, timestamp))["id"],
+            paused["operation_id"],
+        )
+        claimed = claim(self.store, active["operation_id"])
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed["id"], active["operation_id"])
+        self.assertEqual(claimed["entity_id"], other_id)
+        self.assertIsNone(claim(self.store, paused["operation_id"]))
+        row = self._row(paused["operation_id"])
+        self.assertEqual((row["state"], row["attempt_count"]), ("QUEUED", 0))
 
     def test_replayed_application_request_returns_post_commit_paused_operation(self):
         request_id = "queue-pause-prepare-replay"

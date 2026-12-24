@@ -12,7 +12,9 @@ from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeoutError
 
 from services.discovery.pause import discovery_pause_reason
-from services.automation.queue_pause import QUEUE_PAUSE_KINDS, queue_pause_reason
+from services.automation.queue_pause import (
+    QUEUE_PAUSE_KINDS, filter_paused_queue_rows, queue_pause_reason,
+)
 from packages.domain.operation_types import validate_operation_type
 from packages.persistence import models as m
 from packages.persistence.store import now, identity
@@ -366,6 +368,9 @@ def claim(store, operation_id, *, _return_diagnostic_refusal=False):
                 m.operations.c.cancel_requested.is_(False),
                 or_(m.operations.c.next_attempt_at.is_(None), m.operations.c.next_attempt_at <= timestamp),
             )).mappings().all()
+            candidates = filter_paused_queue_rows(connection, candidates)
+            if not candidates:
+                return None
             # A stale FIFO delivery does not consume an attempt. The outbox
             # redispatches it after the RQ delivery finishes, preserving its ID.
             if min(candidates, key=lambda candidate: scheduling_key(candidate, timestamp))["id"] != operation_id:
