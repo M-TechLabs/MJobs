@@ -8,12 +8,20 @@ import {CampaignAnalytics, campaignConfigurationKey, type CampaignAnalyticsRepor
 const report = (profile_id: string, overrides: Partial<CampaignAnalyticsReport> = {}): CampaignAnalyticsReport => ({
   profile_id, window: {start_at: null, end_at: null}, campaigns: [{
     campaign_id: 'campaign-a', campaign_name: 'Winter search', source: 'fixture',
-    sample_sizes: {search_runs: 2, runs_with_new_job_counts: 2, runs_missing_new_job_counts: 0},
-    known_new_jobs: 0, discovered_jobs: 0, qualified_matches: null, applications: null,
-    responses: null, interviews: null, outcomes: {offers: null, rejections: null, withdrawals: null, unknown: null},
+    sample_sizes: {
+      search_runs: 2, runs_with_new_job_counts: 2, runs_missing_new_job_counts: 0,
+      match_batches: 0, match_results: 0, applications: 0, raw_application_events: 0,
+      deduplicated_application_events: 0, outcome_unknown: 0,
+    },
+    known_new_jobs: 0, discovered_jobs: 0, qualified_matches: null, applications: 0,
+    responses: 0, interviews: 0, outcomes: {offers: 0, rejections: 0, withdrawals: 0, unknown: 0},
     configurations: [{id: 'campaign-a', name: 'Winter search', criteria: {}, source_ids: ['fixture'], updated_at: '2026-01-01T00:00:00.000000+00:00'}],
     time_series: [{date: '2026-01-02', search_runs: 2, runs_with_new_job_counts: 2, known_new_jobs: 0, discovered_jobs: 0}],
     attribution_coverage: 'DISCOVERY_ONLY',
+    drilldown: {
+      qualified_matches: [], applications: [], responses: [], interviews: [],
+      outcomes: {offers: [], rejections: [], withdrawals: []}, truncated: false,
+    },
   }], limitations: ['Observational counts do not establish cause.'], ...overrides,
 });
 let root: Root | undefined; let host: HTMLDivElement;
@@ -205,9 +213,11 @@ describe('CampaignAnalytics', () => {
     expect(host.querySelectorAll('section[aria-label="Historical campaign configuration"] li')).toHaveLength(3);
     expect(consoleError.mock.calls.flat().join(' ')).not.toContain('same key');
     expect(host.textContent).not.toContain('snapshot_id');
-    expect(host.textContent).toContain('applications, responses, interviews, and outcomes: unknown');
+    expect(host.textContent).toContain('Qualified matches: unknown (no captured campaign match batches in this window).');
+    expect(host.textContent).toContain('Applications: 0; responses: 0; interviews: 0; outcomes: 0 offers, 0 rejections, 0 withdrawals, 0 unknown.');
+    expect(host.textContent).toContain('No attributed funnel records in this window.');
     expect(host.textContent).toContain('Observational counts do not establish cause.');
-    const missing = report('profile-a', {campaigns: [{...report('profile-a').campaigns[0], sample_sizes: {search_runs: 2, runs_with_new_job_counts: 1, runs_missing_new_job_counts: 1}, known_new_jobs: 2, discovered_jobs: null, time_series: [{date: '2026-01-02', search_runs: 2, runs_with_new_job_counts: 1, known_new_jobs: 2, discovered_jobs: null}]}]});
+    const missing = report('profile-a', {campaigns: [{...report('profile-a').campaigns[0], sample_sizes: {...report('profile-a').campaigns[0].sample_sizes, search_runs: 2, runs_with_new_job_counts: 1, runs_missing_new_job_counts: 1}, known_new_jobs: 2, discovered_jobs: null, time_series: [{date: '2026-01-02', search_runs: 2, runs_with_new_job_counts: 1, known_new_jobs: 2, discovered_jobs: null}]}]});
     await act(async () => root!.render(<CampaignAnalytics profileId="profile-a" request={async () => missing}/>));
     expect(host.textContent).toContain('Complete discovered-job total is unknown');
     expect(host.textContent).toContain('total unknown');
@@ -222,9 +232,52 @@ describe('CampaignAnalytics', () => {
     }]});
     await mount(<CampaignAnalytics profileId="profile-a" request={async () => unattributed}/>);
     expect(host.textContent).toContain('Unattributed saved search');
-    expect(host.textContent).toContain('This activity is unattributed to a campaign.');
-    expect(host.textContent).toContain('Qualified matches, applications, responses, interviews, and outcomes: unknown');
-    expect(host.textContent).toContain('Event-level readback is not available from this API.');
+    expect(host.textContent).toContain('This activity is unattributed to a campaign; records without deterministic campaign lineage are shown here as unknown/unattributed.');
+    expect(host.textContent).toContain('Qualified matches: unknown (no captured campaign match batches in this window).');
+    expect(host.textContent).toContain('Applications: 0; responses: 0; interviews: 0; outcomes: 0 offers, 0 rejections, 0 withdrawals, 0 unknown.');
+    expect(host.textContent).toContain('Funnel drill-through');
+  });
+  it('renders attributed funnel counts and deduplicated drill-through records', async () => {
+    const base = report('profile-a').campaigns[0];
+    const funnel: CampaignAnalyticsReport['campaigns'][number] = {
+      ...base,
+      qualified_matches: 1,
+      applications: 2,
+      responses: 1,
+      interviews: 1,
+      outcomes: {offers: 1, rejections: 1, withdrawals: 0, unknown: 0},
+      sample_sizes: {
+        ...base.sample_sizes, match_batches: 2, match_results: 2, applications: 2,
+        raw_application_events: 12, deduplicated_application_events: 4, outcome_unknown: 0,
+      },
+      attribution_coverage: 'DISCOVERY_AND_FUNNEL',
+      drilldown: {
+        qualified_matches: [{job_id: 'job-1', evaluated_at: '2026-10-08T10:00:00.000000+00:00', score: 80}],
+        applications: [{
+          application_id: 'app-1', job_id: 'job-1',
+          created_at: '2026-10-08T12:00:00.000000+00:00', state: 'PREPARED',
+          target: 'REAL', lineage_status: 'ATTRIBUTED',
+          campaign_configuration_version: `sha256:${'a'.repeat(64)}`,
+        }],
+        responses: [{
+          application_id: 'app-1', record_kind: 'PIPELINE_STATUS',
+          kind: 'RECRUITER_CONTACT', occurred_at: '2026-10-10T09:00:00.000000+00:00',
+          attribution: 'USER_REPORTED',
+        }],
+        interviews: [],
+        outcomes: {offers: [], rejections: [], withdrawals: []},
+        truncated: false,
+      },
+    };
+    await mount(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [funnel]})}/>);
+    expect(host.textContent).toContain('Qualified matches: 1 from 2 captured match results.');
+    expect(host.textContent).toContain('Applications: 2; responses: 1; interviews: 1; outcomes: 1 offers, 1 rejections, 0 withdrawals, 0 unknown.');
+    expect(host.textContent).toContain('Campaign attribution includes explicit downstream lineage records.');
+    const drill = host.querySelector('section[aria-label="Funnel drill-through"]')!;
+    expect(drill.textContent).toContain('Deduplicated records counted above.');
+    expect(drill.textContent).toContain('job-1');
+    expect(drill.textContent).toContain('app-1');
+    expect(drill.textContent).toContain('RECRUITER_CONTACT');
   });
   it('reports an unavailable response and retries only on explicit request', async () => {
     const request = vi.fn()
