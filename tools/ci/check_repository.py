@@ -603,15 +603,15 @@ def check_fast_skip_contract(root: Path) -> list[str]:
     needs = set(needs_raw) if isinstance(needs_raw, list) else {needs_raw}
     if required.get('if') != 'always()' or needs != expected_needs:
         errors.append('ci.yml: CI / required must always aggregate the exact fast and sibling job inventory')
-    if required.get('permissions') != {'contents': 'read'}:
-        errors.append('ci.yml: CI / required must use only contents: read for result evaluation')
+    if required.get('permissions') != {'checks': 'read', 'contents': 'read'}:
+        errors.append('ci.yml: CI / required must use only contents: read and checks: read for result evaluation')
     required_env = required.get('env') if isinstance(required, dict) else None
     if not isinstance(required_env, dict):
         errors.append('ci.yml: CI / required must declare its evaluation environment')
         required_env = {}
     if _normalize_expression(required_env.get('RESULTS')) != '${{ toJSON(needs) }}':
         errors.append('ci.yml: CI / required must evaluate the exact needs results')
-    for key in ('EVENT_NAME', 'ACTION', 'IS_DRAFT', 'HEAVY', 'DEFER_HEAVY'):
+    for key in ('EVENT_NAME', 'ACTION', 'IS_DRAFT', 'HEAVY', 'DEFER_HEAVY', 'GATE_SHA', 'GH_TOKEN'):
         if key not in required_env:
             errors.append(f'ci.yml: CI / required evaluation environment is missing {key}')
     required_steps = required.get('steps', []) if isinstance(required, dict) else []
@@ -635,7 +635,8 @@ def check_fast_skip_contract(root: Path) -> list[str]:
     except OSError:
         errors.append('tools/ci/sibling_gates.py: required gate evaluator source is missing')
     else:
-        for token in ('fast_gate_skip_allowed', 'sibling_skip_allowed'):
+        for token in ('fast_gate_skip_allowed', 'sibling_skip_allowed',
+                      'verified_prior_light_successes'):
             if token not in evaluator_source:
                 errors.append(f'tools/ci/sibling_gates.py: required evaluator must use {token}')
     return errors

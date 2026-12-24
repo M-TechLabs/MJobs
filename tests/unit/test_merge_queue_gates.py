@@ -113,14 +113,22 @@ def test_sibling_skip_semantics_preserve_pre_go_draft_docs_and_label_events():
     assert sibling_gates.evaluate(_needs(), event='merge_group', deferred=True) == 'fail'
     labeled = _needs(dependency_review='skipped', secret_scan='skipped')
     for action in ('labeled', 'unlabeled'):
-        assert sibling_gates.evaluate(labeled, event='pull_request', action=action) == 'pass'
+        assert sibling_gates.evaluate(labeled, event='pull_request', action=action) == 'fail'
+        assert sibling_gates.evaluate(labeled, event='pull_request', action=action,
+                                      verified_light=frozenset(sibling_gates.LIGHT_GATE_NAMES)) == 'pass'
+        assert sibling_gates.evaluate(labeled, event='pull_request', action=action,
+                                      verified_light=frozenset({'dependency_review'})) == 'fail'
         assert sibling_gates.evaluate(labeled, event='pull_request', action='synchronize') == 'fail'
+        assert sibling_gates.evaluate(labeled, event='pull_request', action='synchronize',
+                                      verified_light=frozenset(sibling_gates.LIGHT_GATE_NAMES)) == 'fail'
         assert sibling_gates.evaluate(_needs(integration='skipped', dependency_review='skipped',
                                              secret_scan='skipped'),
-                                       event='pull_request', action=action) == 'fail'
+                                       event='pull_request', action=action,
+                                       verified_light=frozenset(sibling_gates.LIGHT_GATE_NAMES)) == 'fail'
         assert sibling_gates.evaluate(_needs(integration='skipped', connected_acceptance='skipped',
                                              dependency_review='skipped', secret_scan='skipped'),
-                                       event='pull_request', action=action, deferred=True) == 'pass'
+                                       event='pull_request', action=action, deferred=True,
+                                       verified_light=frozenset(sibling_gates.LIGHT_GATE_NAMES)) == 'pass'
     for event in ('push', 'workflow_dispatch'):
         assert sibling_gates.evaluate(_needs(integration='skipped', connected_acceptance='skipped',
                                              dependency_review='skipped', secret_scan='skipped'),
@@ -200,6 +208,58 @@ def test_required_evaluator_cli_reads_exact_env_and_fails_closed(monkeypatch, ca
     assert sibling_gates.main([]) == 1
     monkeypatch.setenv('HEAVY', 'maybe')
     assert sibling_gates.main([]) == 1
+
+
+def test_label_event_light_skip_requires_verified_prior_exact_head_success(monkeypatch, capsys):
+    for name in ('RESULTS', 'EVENT_NAME', 'ACTION', 'IS_DRAFT', 'HEAVY', 'DEFER_HEAVY',
+                 'GATE_SHA', 'GH_TOKEN'):
+        monkeypatch.delenv(name, raising=False)
+    needs = _needs(dependency_review='skipped', secret_scan='skipped')
+    monkeypatch.setenv('RESULTS', json.dumps(needs))
+    monkeypatch.setenv('EVENT_NAME', 'pull_request')
+    monkeypatch.setenv('ACTION', 'labeled')
+    monkeypatch.setenv('IS_DRAFT', 'false')
+    monkeypatch.setenv('HEAVY', 'true')
+    monkeypatch.setenv('DEFER_HEAVY', 'false')
+    monkeypatch.setenv('GATE_SHA', 'a' * 40)
+    monkeypatch.setenv('GH_TOKEN', 'synthetic-token')
+    calls = []
+    status = {}
+
+    def fake_retrieve(sha, *, token='', deadline=None):
+        calls.append((sha, token))
+        return [{'synthetic': True}]
+
+    def fake_assess(checks, required):
+        assert set(required) == set(sibling_gates.LIGHT_GATE_CHECK_NAMES.values())
+        return {name: status.get(name, 'MISSING') for name in required}
+
+    monkeypatch.setattr(sibling_gates, 'retrieve_checks', fake_retrieve)
+    monkeypatch.setattr(sibling_gates, 'assess_checks', fake_assess)
+    dep_check = sibling_gates.LIGHT_GATE_CHECK_NAMES['dependency_review']
+    sec_check = sibling_gates.LIGHT_GATE_CHECK_NAMES['secret_scan']
+    # Failed, cancelled, running, missing or partially successful prior scans block.
+    for bad in ({}, {dep_check: 'FAILURE'}, {dep_check: 'CANCELLED'},
+                {dep_check: 'PENDING'}, {dep_check: 'SUCCESS'},
+                {dep_check: 'SUCCESS', sec_check: 'FAILURE'}):
+        status.clear()
+        status.update(bad)
+        assert sibling_gates.main([]) == 1, bad
+    assert all(sha == 'a' * 40 and token == 'synthetic-token' for sha, token in calls)
+    # Both prior exact-head light checks succeeded: the non-rerun skip passes.
+    status.clear()
+    status.update({dep_check: 'SUCCESS', sec_check: 'SUCCESS'})
+    assert sibling_gates.main([]) == 0
+    assert 'Every required fast and sibling gate passed' in capsys.readouterr().out
+    # Without a verified exact-head SHA, the skip stays blocked.
+    monkeypatch.setenv('GATE_SHA', '')
+    assert sibling_gates.main([]) == 1
+    monkeypatch.setenv('GATE_SHA', 'a' * 40)
+    # A non-label event never accepts a skipped light gate even if old checks exist.
+    monkeypatch.setenv('ACTION', 'synchronize')
+    calls.clear()
+    assert sibling_gates.main([]) == 1
+    assert calls == []
 
 
 def _workflows():
@@ -512,8 +572,9 @@ def test_required_gate_is_hosted_and_evaluates_results_without_polling():
     assert job['runs-on'] == 'ubuntu-24.04'
     assert job['timeout-minutes'] == '10'
     assert set(job['needs']) == set(sibling_gates.REQUIRED_NEED_NAMES)
-    assert job['permissions'] == {'contents': 'read'}
-    assert 'GH_TOKEN' not in job['env']
+    assert job['permissions'] == {'checks': 'read', 'contents': 'read'}
+    assert job['env']['GH_TOKEN'] == '${{ github.token }}'
+    assert job['env']['GATE_SHA'] == '${{ github.event.pull_request.head.sha || github.sha }}'
     assert job['env']['RESULTS'] == '${{ toJSON(needs) }}'
     assert job['steps'][-1]['run'] == 'python -m tools.ci.sibling_gates'
     assert '--timeout-seconds' not in job['steps'][-1]['run']

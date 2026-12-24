@@ -174,7 +174,10 @@ The repository ruleset was switched on 2026-12-18. This section describes the li
   needed job results explicitly and never polls check runs from a runner while
   waiting. Labeled/unlabeled PR events do not rerun dependency review or secret
   scan; their light calls are deliberately skipped on those events, while the
-  head's non-label run owns those scans.
+  head's non-label run owns those scans. `CI / required` accepts such a skipped
+  light call only after one read-only exact-head check-run lookup proves the new
+  `<caller> / <called>` light check runs already succeeded for that exact head;
+  failed, cancelled, pending, missing or unreadable prior scans fail closed.
 - **Merge queue:** the active `MJobs verified pull-request integration` ruleset enables
   the `ALLGREEN` merge queue. It requires **CI / required**, allows up to five entries
   to build and merge, and starts a group after one entry or a one-minute wait. Queue
