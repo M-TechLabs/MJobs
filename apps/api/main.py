@@ -1734,6 +1734,27 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if ('preferences' in payload
                 and 'automation_switches' not in value.preferences.model_fields_set):
             payload['preferences'].pop('automation_switches')
+        incoming_preferences = payload.get('preferences')
+        incoming_switches = (
+            incoming_preferences.get('automation_switches')
+            if isinstance(incoming_preferences, dict) else None
+        )
+        if (isinstance(incoming_switches, dict)
+                and incoming_switches.get('auto_submit_enabled') is True):
+            try:
+                existing = store.profile(value.id)
+            except NoResultFound:
+                existing = None
+            existing_enabled = bool(
+                existing and (
+                    ((existing.get('preferences') or {}).get('automation_switches') or {})
+                    .get('auto_submit_enabled') is True
+                )
+            )
+            if not existing_enabled:
+                raise HTTPException(409, {
+                    'code': 'AUTO_SUBMIT_REQUIRES_EXPLICIT_SWITCH_SAVE',
+                })
         try:
             version = store.save_profile(payload, expected_version=value.expected_version,
                                          require_expected_version=True)

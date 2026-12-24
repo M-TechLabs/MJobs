@@ -11,7 +11,11 @@ from typing import Any
 
 from sqlalchemy import select, text
 
-from packages.domain.profile import ContactDetails, JobPreferences
+from packages.domain.profile import (
+    AutomationGlobalSwitches,
+    ContactDetails,
+    JobPreferences,
+)
 from packages.domain.employer_verification import disabled_preference
 from packages.domain.safety import Fact
 from packages.persistence import models as m
@@ -80,6 +84,7 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
     preferences["company_discovery"]["company_search_approval"] = None
     preferences["company_discovery"]["employer_verification"] = disabled_preference()
     preferences["application_route_preference"] = "USER_CHOICE"
+    preferences["automation_switches"]["auto_submit_enabled"] = False
     sensitive_categories = (
         "RACE_ETHNICITY", "RELIGION", "SEX_GENDER", "DISABILITY",
         "VETERAN_STATUS", "OTHER_VOLUNTARY_DEMOGRAPHIC",
@@ -331,8 +336,26 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
         restored_discovery = {**discovery, "company_discovery_enabled": False,
                               "company_search_approval": None,
                               "employer_verification": disabled_preference()}
-        restored_contact = {**contact, "preferences": {**preferences,
-                            "company_discovery": restored_discovery}}
+        restored_preferences = {**preferences, "company_discovery": restored_discovery}
+        if "automation_switches" in preferences:
+            configured_switches = preferences["automation_switches"]
+            if not isinstance(configured_switches, dict):
+                raise ProfileRestoreInvalidPlan(
+                    "Restore profile version automation switches are invalid",
+                )
+            try:
+                validated_switches = AutomationGlobalSwitches.model_validate(
+                    configured_switches,
+                ).model_dump()
+            except Exception:
+                raise ProfileRestoreInvalidPlan(
+                    "Restore profile version automation switches are invalid",
+                ) from None
+            restored_preferences["automation_switches"] = {
+                **validated_switches,
+                "auto_submit_enabled": False,
+            }
+        restored_contact = {**contact, "preferences": restored_preferences}
         restored_versions.append({**row, "contact": restored_contact})
     normalized_history["profile_versions"] = restored_versions
     source_versions = {row.get("source_version") for row in normalized_history["profile_versions"]}
@@ -541,6 +564,11 @@ def _stage_files(uploads: list[dict], documents: list[dict], output_dir: str | P
 
 def _profile_rows(profile: dict, fingerprint: str):
     preferences = {**profile["preferences"]}
+    automation = preferences.get("automation_switches")
+    if isinstance(automation, dict):
+        preferences["automation_switches"] = {
+            **automation, "auto_submit_enabled": False,
+        }
     discovery = {**preferences["company_discovery"], "company_search_approval": None}
     preferences["company_discovery"] = discovery
     safe_profile = {**profile, "preferences": preferences}
