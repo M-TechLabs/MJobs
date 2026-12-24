@@ -18,7 +18,7 @@ from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket, run_owned_browser_server
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
-from packages.persistence.resume_outcomes import bindings, events
+from packages.persistence.resume_outcomes import bindings, events, revisions
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
@@ -117,25 +117,27 @@ class ResumeOutcomeRecorderBrowserTests(unittest.TestCase):
                     page.set_default_timeout(10000)
                     page.on("pageerror", lambda error: page_errors.append(str(error)))
 
-                    def open_recorder():
-                        page.get_by_label("Active profile", exact=True).select_option("fixture")
-                        main_nav = page.get_by_role("navigation", name="Main navigation")
+                    def open_recorder(target_page):
+                        target_page.get_by_label("Active profile", exact=True).select_option("fixture")
+                        main_nav = target_page.get_by_role("navigation", name="Main navigation")
                         main_nav.get_by_role("button").filter(has_text="Applications").click()
-                        pipeline = page.get_by_role("region", name="Application pipeline")
+                        pipeline = target_page.get_by_role("region", name="Application pipeline")
                         not_tracked = pipeline.get_by_role("region", name="Not tracked", exact=True)
                         card = not_tracked.get_by_role("button", name=job_title, exact=False)
                         expect(card).to_be_visible()
                         card.click()
-                        panel = page.get_by_role(
+                        panel = target_page.get_by_role(
                             "region", name="Resume used and outcomes", exact=True)
                         expect(panel).to_be_visible()
                         panel.get_by_role(
                             "button", name="Show resume and outcome reports", exact=True).click()
-                        expect(panel.get_by_label("Resume you used")).to_be_visible()
+                        expect(panel.get_by_role("checkbox").or_(
+                            panel.get_by_role("button", name="Retract resume report", exact=True)
+                        )).to_be_visible()
                         return panel
 
                     page.goto(origin, wait_until="domcontentloaded")
-                    panel = open_recorder()
+                    panel = open_recorder(page)
                     panel.get_by_label("Resume you used").select_option(resume["id"])
                     panel.get_by_label("Date you applied or used this resume").fill("2026-11-01")
                     panel.get_by_role("checkbox").check()
@@ -147,8 +149,9 @@ class ResumeOutcomeRecorderBrowserTests(unittest.TestCase):
                     record = context.request.get(origin + base_path).json()
                     self.assertEqual(record["binding"]["document_id"], resume["id"])
                     self.assertEqual(record["binding"]["applied_on"], "2026-11-01")
-                    self.assertEqual(record["binding"]["reported_at"],
-                                     "2026-11-01T00:00:00.000000+00:00")
+                    initial_reported_at = record["binding"]["reported_at"]
+                    self.assertRegex(initial_reported_at,
+                                     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00$")
                     self.assertNotIn("request_id", str(record))
 
                     # Record an outcome through the recording control.
@@ -168,8 +171,8 @@ class ResumeOutcomeRecorderBrowserTests(unittest.TestCase):
                     expect(panel).to_contain_text("Resume report corrected.")
                     record = context.request.get(origin + base_path).json()
                     self.assertEqual(record["binding"]["applied_on"], "2026-11-03")
-                    self.assertEqual(record["binding"]["reported_at"],
-                                     "2026-11-03T00:00:00.000000+00:00")
+                    # Correcting the applied date does not rewrite the time of the original report.
+                    self.assertEqual(record["binding"]["reported_at"], initial_reported_at)
                     event_id = record["events"][0]["event_id"]
 
                     # The analytics window follows the applied date, not when the row was saved.
@@ -232,12 +235,44 @@ class ResumeOutcomeRecorderBrowserTests(unittest.TestCase):
                     recreated = context.request.get(origin + base_path).json()
                     self.assertEqual(recreated["binding"]["applied_on"], "2026-11-05")
 
+                    # A user ahead of UTC can save their local today without a false future error.
+                    ahead = browser.new_context(
+                        viewport={"width": 1365, "height": 1000},
+                        timezone_id="Pacific/Kiritimati")
+                    try:
+                        ahead.route("**/*", local_synthetic_api_only)
+                        ahead_page = ahead.new_page()
+                        ahead_page.set_default_timeout(10000)
+                        ahead_page.goto(origin, wait_until="domcontentloaded")
+                        ahead_panel = open_recorder(ahead_page)
+                        ahead_panel.get_by_role(
+                            "button", name="Retract resume report", exact=True).click()
+                        ahead_panel.get_by_role(
+                            "button", name="Confirm retract resume report", exact=True).click()
+                        expect(ahead_panel).to_contain_text("Choose a revision")
+                        local_today = ahead_page.evaluate("""() => {
+                          const d = new Date();
+                          const p = n => String(n).padStart(2, '0');
+                          return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+                        }""")
+                        ahead_panel.get_by_label("Resume you used").select_option(resume["id"])
+                        ahead_panel.get_by_label(
+                            "Date you applied or used this resume").fill(local_today)
+                        ahead_panel.get_by_role("checkbox").check()
+                        ahead_panel.get_by_role(
+                            "button", name="Save resume report", exact=True).click()
+                        expect(ahead_panel).to_contain_text(f"Applied on {local_today}.")
+                        ahead_record = ahead.request.get(origin + base_path).json()
+                        self.assertEqual(ahead_record["binding"]["applied_on"], local_today)
+                    finally:
+                        ahead.close()
+
                     # The mounted Analytics view shows the distinct variant label.
                     page.get_by_role("button", name="Analytics", exact=True).click()
                     analytics = page.get_by_role(
                         "region", name="Resume version outcome analytics", exact=True)
-                    analytics.get_by_label("Outcome window start").fill("2026-11-05")
-                    analytics.get_by_label("Outcome window end").fill("2026-11-05")
+                    analytics.get_by_label("Outcome window start").fill(local_today)
+                    analytics.get_by_label("Outcome window end").fill(local_today)
                     analytics.get_by_role("button", name="Apply dates", exact=True).click()
                     expect(analytics).to_contain_text("1 application in this sample.")
                     version_row = analytics.get_by_role("table").get_by_role("row").filter(
@@ -251,10 +286,16 @@ class ResumeOutcomeRecorderBrowserTests(unittest.TestCase):
                     with store.engine.connect() as connection:
                         self.assertEqual(connection.execute(select(func.count()).select_from(
                             bindings)).scalar_one(), 1)
-                        self.assertEqual(connection.execute(select(func.count()).select_from(
-                            events)).scalar_one(), 0)
+                        self.assertIsNone(connection.execute(select(
+                            bindings.c.retracted_at)).scalar_one())
+                        event_tombstones = connection.execute(select(
+                            events.c.retracted_at)).scalars().all()
+                        self.assertEqual(len(event_tombstones), 2)
+                        self.assertTrue(all(stamp is not None for stamp in event_tombstones))
+                        self.assertGreaterEqual(connection.execute(select(func.count()).select_from(
+                            revisions)).scalar_one(), 2)
                     self.assertEqual(outcome_requests.count(
-                        ("DELETE", base_path + "/binding")), 1)
+                        ("DELETE", base_path + "/binding")), 2)
                     self.assertIn(
                         ("PATCH", base_path + "/binding"), outcome_requests)
                     self.assertIn(

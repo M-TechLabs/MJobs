@@ -72,7 +72,7 @@ describe('resume outcome recorder', () => {
           ...bound.binding,
           document_id: String(saved.document_id),
           reported_at: String(saved.reported_at),
-          applied_on: String(saved.reported_at).slice(0, 10),
+          applied_on: String(saved.applied_on),
         },
       } : empty;
     });
@@ -98,8 +98,11 @@ describe('resume outcome recorder', () => {
     expect(post[0]).toBe(`${path}/binding`);
     expect(posted(post[1])).toMatchObject({
       document_id: 'doc-2',
-      reported_at: '2026-11-01T00:00:00.000Z',
+      applied_on: '2026-11-01',
+      timezone_offset_minutes: expect.any(Number),
+      reported_at: expect.any(String),
     });
+    expect(posted(post[1]).reported_at).not.toBe('2026-11-01T00:00:00.000Z');
     expect(container.textContent).toContain('You reported using resume revision 2.');
     expect(container.textContent).toContain('Applied on 2026-11-01');
     expect(container.textContent).toContain('unknown, not negative');
@@ -143,8 +146,8 @@ describe('resume outcome recorder', () => {
           binding: {
             document_id: body.document_id,
             document_version: body.document_id === 'doc-1' ? 1 : 2,
-            reported_at: body.reported_at,
-            applied_on: String(body.reported_at).slice(0, 10),
+            reported_at: state.binding!.reported_at,
+            applied_on: body.applied_on,
           },
         };
         return state.binding;
@@ -162,9 +165,11 @@ describe('resume outcome recorder', () => {
     await click('Save corrected resume report');
     const patch = request.mock.calls.find(call => call[1]?.method === 'PATCH')!;
     expect(patch[0]).toBe(`${path}/binding`);
-    expect(posted(patch[1])).toEqual({
-      document_id: 'doc-1', reported_at: '2026-11-05T00:00:00.000Z',
+    expect(posted(patch[1])).toMatchObject({
+      document_id: 'doc-1', applied_on: '2026-11-05',
+      timezone_offset_minutes: expect.any(Number),
     });
+    expect(posted(patch[1])).not.toHaveProperty('reported_at');
     expect(container.textContent).toContain('Resume report corrected.');
     expect(container.textContent).toContain('Applied on 2026-11-05');
     expect(container.textContent).not.toContain('Applied on 2026-11-01');
@@ -252,6 +257,21 @@ describe('resume outcome recorder', () => {
     expect(queryByRole(container, 'button', { name: 'Show resume and outcome reports' })).toBeNull();
     expect(queryByRole(container, 'button', { name: 'Save outcome report' })).toBeNull();
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('retracts a saved report after an application becomes non-real without reading it', async () => {
+    const request = vi.fn(async () => ({ retracted: true }));
+    await act(async () => {
+      root.render(<ResumeOutcomeRecorder profileId="p1" applicationId="a1" target="MOCK"
+        documents={documents} request={request} />);
+    });
+    expect(request).not.toHaveBeenCalled();
+    await click('Retract saved report');
+    expect(request).not.toHaveBeenCalled();
+    await click('Confirm retract saved report');
+    expect(request).toHaveBeenCalledWith(`${path}/binding`, { method: 'DELETE' });
+    expect(container.textContent).toContain('Resume report retracted.');
+    expect(queryByRole(container, 'button', { name: 'Confirm retract saved report' })).toBeNull();
   });
 
   it('explains a service refusal for a non-real application', async () => {

@@ -543,10 +543,21 @@ def export_profile_backup(store, profile_id: str, *, output_dir=None) -> dict:
                 predicate).order_by(table.c.id).limit(MAX_EXPORT_ROWS + 1)
             related[name] = _collect_rows(connection, statement)
 
-        outcome_binding_rows = _profile_rows(
-            connection, resume_outcome_bindings, profile_id,
-            ("id", "application_id", "document_id", "document_version", "document_sha256",
-             "variant_id", "reported_at", "created_at"),
+        outcome_binding_rows = _collect_rows(
+            connection,
+            select(
+                resume_outcome_bindings.c.id,
+                resume_outcome_bindings.c.application_id,
+                resume_outcome_bindings.c.document_id,
+                resume_outcome_bindings.c.document_version,
+                resume_outcome_bindings.c.document_sha256,
+                resume_outcome_bindings.c.variant_id,
+                resume_outcome_bindings.c.reported_at,
+                resume_outcome_bindings.c.created_at,
+            ).where(
+                resume_outcome_bindings.c.profile_id == profile_id,
+                resume_outcome_bindings.c.retracted_at.is_(None),
+            ).order_by(resume_outcome_bindings.c.id).limit(MAX_EXPORT_ROWS + 1),
         )
         outcome_event_statement = (
             select(resume_outcome_events.c.id, resume_outcome_events.c.binding_id,
@@ -554,7 +565,9 @@ def export_profile_backup(store, profile_id: str, *, output_dir=None) -> dict:
                    resume_outcome_events.c.created_at)
             .join(resume_outcome_bindings,
                   resume_outcome_events.c.binding_id == resume_outcome_bindings.c.id)
-            .where(resume_outcome_bindings.c.profile_id == profile_id)
+            .where(resume_outcome_bindings.c.profile_id == profile_id,
+                   resume_outcome_bindings.c.retracted_at.is_(None),
+                   resume_outcome_events.c.retracted_at.is_(None))
             .order_by(resume_outcome_events.c.id)
             .limit(MAX_EXPORT_ROWS + 1)
         )

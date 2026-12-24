@@ -20,6 +20,7 @@ from services.tracking.resume_outcomes import (
     read_resume_outcome_record,
     record_observed_outcome,
     report_submitted_resume_version,
+    retract_observed_outcome,
 )
 from tests.integration import test_document_generation_audit as fixture
 
@@ -272,6 +273,42 @@ class ResumeOutcomeBackupRestoreTests(unittest.TestCase):
         self.assertEqual(len(backup["resume_outcome_bindings"]), 1)
         with self.assertRaises(ProfileRestoreError):
             preview_profile_restore(backup)
+
+    def test_retracted_outcomes_are_not_resurrected_by_backup_restore(self):
+        record = read_resume_outcome_record(self.store, "fixture", self.application_id)
+        retracted_id = next(event["event_id"] for event in record["events"]
+                            if event["kind"] == "OFFER")
+        retract_observed_outcome(
+            self.store, "fixture", self.application_id, retracted_id)
+        backup = export_profile_backup(
+            self.store, "fixture", output_dir=self.root)
+        self.assertEqual(len(backup["resume_outcome_events"]), 2)
+        self.assertNotIn(retracted_id, {
+            event["id"] for event in backup["resume_outcome_events"]})
+        source_analysis = analyze_resume_outcomes(
+            self.store, "fixture", "2026-11-01T00:00:00+00:00",
+            "2026-11-05T00:00:00+00:00")
+        self.assertEqual(source_analysis["totals"]["counts"]["offer"], 0)
+
+        restored_store, profile_id = self._restore(backup, "retracted")
+        with restored_store.engine.connect() as connection:
+            restored_application = connection.execute(select(
+                m.applications.c.id).where(
+                    m.applications.c.profile_id == profile_id)).scalar_one()
+        restored_analysis = analyze_resume_outcomes(
+            restored_store, profile_id, "2026-11-01T00:00:00+00:00",
+            "2026-11-05T00:00:00+00:00")
+        self.assertEqual(restored_analysis["totals"], source_analysis["totals"])
+        restored_record = read_resume_outcome_record(
+            restored_store, profile_id, restored_application)
+        self.assertEqual([event["kind"] for event in restored_record["events"]],
+                         ["RESPONSE", "SCREEN"])
+        with restored_store.engine.connect() as connection:
+            self.assertEqual(len(list(connection.execute(select(events)).mappings())), 2)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(len(list(connection.execute(select(events)).mappings())), 3)
+            self.assertIsNotNone(connection.execute(select(events.c.retracted_at).where(
+                events.c.id == retracted_id)).scalar_one())
 
 
 if __name__ == "__main__":

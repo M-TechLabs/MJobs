@@ -26,6 +26,8 @@ class ResumeVersionReportInput(BaseModel):
     document_id: str = Field(min_length=1, max_length=128)
     reported_at: str = Field(min_length=1, max_length=64)
     request_id: str = Field(min_length=1, max_length=64)
+    applied_on: str | None = Field(default=None, min_length=10, max_length=10)
+    timezone_offset_minutes: int | None = Field(default=None, ge=-840, le=840)
 
 
 class ResumeOutcomeEventInput(BaseModel):
@@ -41,10 +43,12 @@ class ResumeVersionReportUpdateInput(BaseModel):
 
     document_id: str | None = Field(default=None, min_length=1, max_length=128)
     reported_at: str | None = Field(default=None, min_length=1, max_length=64)
+    applied_on: str | None = Field(default=None, min_length=10, max_length=10)
+    timezone_offset_minutes: int | None = Field(default=None, ge=-840, le=840)
 
     @model_validator(mode="after")
     def require_correction(self):
-        if self.document_id is None and self.reported_at is None:
+        if self.document_id is None and self.reported_at is None and self.applied_on is None:
             raise ValueError("Provide a resume revision or applied date to correct")
         return self
 
@@ -92,6 +96,8 @@ def create_resume_outcomes_router(store) -> APIRouter:
             return report_submitted_resume_version(
                 store, profile_id, application_id, value.document_id,
                 value.reported_at, value.request_id,
+                applied_on=value.applied_on,
+                timezone_offset_minutes=value.timezone_offset_minutes,
             )
         except (NoResultFound, LookupError, ValueError) as error:
             _raise_service_error(error)
@@ -115,6 +121,8 @@ def create_resume_outcomes_router(store) -> APIRouter:
             return correct_submitted_resume_version(
                 store, profile_id, application_id,
                 document_id=value.document_id, reported_at=value.reported_at,
+                applied_on=value.applied_on,
+                timezone_offset_minutes=value.timezone_offset_minutes,
             )
         except (NoResultFound, LookupError, ValueError) as error:
             _raise_service_error(error)

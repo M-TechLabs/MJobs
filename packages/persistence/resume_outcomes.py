@@ -47,8 +47,11 @@ bindings = Table(
     Column("document_sha256", JSON, nullable=False),
     Column("variant_id", String(128), nullable=False),
     Column("reported_at", String(64), nullable=False),
+    Column("applied_on", String(10), nullable=True),
     Column("request_id", String(64), nullable=False),
     Column("created_at", String(64), nullable=False),
+    Column("revision", Integer, nullable=False, server_default="1"),
+    Column("retracted_at", String(64), nullable=True),
     UniqueConstraint("profile_id", "application_id", name="uq_resume_outcome_application"),
     CheckConstraint("document_version > 0", name="ck_resume_outcome_document_version"),
 )
@@ -61,11 +64,36 @@ events = Table(
     Column("observed_at", String(64), nullable=False),
     Column("request_id", String(64), nullable=False),
     Column("created_at", String(64), nullable=False),
+    Column("revision", Integer, nullable=False, server_default="1"),
+    Column("retracted_at", String(64), nullable=True),
     UniqueConstraint("binding_id", "request_id", name="uq_resume_outcome_event_request"),
     CheckConstraint(
         "kind IN ('RESPONSE','SCREEN','INTERVIEW','OFFER','REJECTED','WITHDRAWN')",
         name="ck_resume_outcome_event_kind",
     ),
 )
+
+revisions = Table(
+    "resume_outcome_revisions", metadata,
+    Column("id", String(128), primary_key=True),
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("application_id", String(128), nullable=False),
+    Column("binding_id", String(128), nullable=False),
+    Column("record_kind", String(16), nullable=False),
+    Column("record_id", String(128), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("action", String(16), nullable=False),
+    Column("snapshot", JSON, nullable=False),
+    Column("created_at", String(64), nullable=False),
+    UniqueConstraint("record_kind", "record_id", "revision",
+                     name="uq_resume_outcome_revision"),
+    CheckConstraint("record_kind IN ('binding','event')",
+                    name="ck_resume_outcome_revision_kind"),
+    CheckConstraint("action IN ('CORRECTED','RETRACTED')",
+                    name="ck_resume_outcome_revision_action"),
+    CheckConstraint("revision > 0", name="ck_resume_outcome_revision_number"),
+)
 Index("ix_resume_outcome_profile_time", bindings.c.profile_id, bindings.c.reported_at)
 Index("ix_resume_outcome_binding_time", events.c.binding_id, events.c.observed_at)
+Index("ix_resume_outcome_revisions_profile", revisions.c.profile_id,
+      revisions.c.application_id, revisions.c.created_at)

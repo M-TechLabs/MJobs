@@ -31,6 +31,7 @@ const defaultRequest: ResumeOutcomeRecordRequest = (path, init) => api<unknown>(
 const when = (value: string) => new Date(value).toLocaleString();
 const appliedDay = (binding: { reported_at: string; applied_on?: string }) =>
   binding.applied_on ?? binding.reported_at.slice(0, 10);
+const timezoneOffset = () => -new Date().getTimezoneOffset();
 
 function appliedTimestamp(day: string): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
@@ -171,16 +172,17 @@ export function ResumeOutcomeRecorder({
   }
 
   function saveResume() {
-    const reportedAt = appliedTimestamp(appliedDate);
-    if (!reportedAt) {
+    if (!appliedTimestamp(appliedDate)) {
       setError('Choose the date you applied or used this resume.');
       return;
     }
     const key = `binding:${documentId}:${appliedDate}`;
-    const ids = attempt(key, reportedAt);
+    const ids = attempt(key, new Date().toISOString());
     void mutate('POST', 'binding', key, {
       document_id: documentId,
       reported_at: ids.reported_at,
+      applied_on: appliedDate,
+      timezone_offset_minutes: timezoneOffset(),
       request_id: ids.request_id,
     }, () => {
       setConfirmed(false);
@@ -220,14 +222,14 @@ export function ResumeOutcomeRecorder({
   }
 
   function saveBindingCorrection() {
-    const reportedAt = appliedTimestamp(appliedDate);
-    if (!reportedAt) {
+    if (!appliedTimestamp(appliedDate)) {
       setError('Choose the date you applied or used this resume.');
       return;
     }
     void mutate('PATCH', 'binding', null, {
       document_id: documentId,
-      reported_at: reportedAt,
+      applied_on: appliedDate,
+      timezone_offset_minutes: timezoneOffset(),
     }, () => {
       setEditingBinding(false);
       setAppliedDate('');
@@ -242,6 +244,27 @@ export function ResumeOutcomeRecorder({
       setDocumentId('');
       setConfirmed(false);
     }, 'Resume report retracted.');
+  }
+
+  async function retractNonRealBinding() {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await request(`${path}/binding`, { method: 'DELETE' });
+      if (mounted.current) {
+        setConfirmRetractBinding(false);
+        setNotice('Resume report retracted.');
+      }
+    } catch (reason) {
+      if (!mounted.current) return;
+      const code = (reason as { code?: string } | null)?.code;
+      setError(code === 'RESUME_OUTCOME_NOT_FOUND'
+        ? 'No saved resume report was found for this application.'
+        : failureMessage(reason));
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
   }
 
   function startEventCorrection(item: OutcomeRecord['events'][number]) {
@@ -285,6 +308,25 @@ export function ResumeOutcomeRecorder({
     return <section className="panel application-tracking" aria-label="Resume used and outcomes">
       <h3>Resume used and outcomes</h3>
       <p>Resume outcomes are recorded only for real applications. This application is not real, so no report can be saved for it.</p>
+      <p className="muted">If a report was saved before this application changed, you can still retract it.</p>
+      {!confirmRetractBinding && <button type="button" disabled={locked}
+        onClick={() => {
+          setConfirmRetractBinding(true);
+          setError('');
+          setNotice('');
+        }}>Retract saved report</button>}
+      {confirmRetractBinding && <div className="outcome-report-confirmation">
+        <p>Retracting a saved resume report also removes its reported outcomes. This cannot be undone.</p>
+        <div className="outcome-report-actions">
+          <button type="button" disabled={locked}
+            onClick={() => void retractNonRealBinding()}>Confirm retract saved report</button>
+          <button type="button" disabled={locked}
+            onClick={() => setConfirmRetractBinding(false)}>Cancel</button>
+        </div>
+      </div>}
+      {busy && <p role="status">Retracting saved report…</p>}
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
     </section>;
   }
 
