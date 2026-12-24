@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { formatMatchScore } from './match-category';
 import { api } from './api';
 import { Button, EmptyState, ErrorState, Field, PageHeader, SkeletonRows, StatusChip } from './ui/components';
 
@@ -244,10 +245,10 @@ function selectedItems(items:PipelineWorkbenchItem[],filter:StageFilter):Pipelin
   return filter==='ALL'?items:items.filter(item=>item.stage===filter);
 }
 
-function matchGrade(score:number):{level:1|2|3;label:string;toneClass:string} {
-  if(score>=75)return {level:3,label:'Strong match',toneClass:'is-strong'};
-  if(score>=50)return {level:2,label:'Fair match',toneClass:'is-fair'};
-  return {level:1,label:'Weak match',toneClass:'is-weak'};
+function matchGrade(score:number):{level:1|2|3;toneClass:string} {
+  if(score>=75)return {level:3,toneClass:'is-strong'};
+  if(score>=50)return {level:2,toneClass:'is-fair'};
+  return {level:1,toneClass:'is-weak'};
 }
 
 export function PipelineWorkbenchView({profileId,workbench,loading,error,notice,actionError,stageFilter='ALL',onStageFilter,
@@ -347,18 +348,17 @@ export function PipelineWorkbenchView({profileId,workbench,loading,error,notice,
           </div>
           <ul className="pipeline-workbench-items">{rows.map(item=>{
             const busy=busyJobId===item.job_id;
-            const roundedScore=item.score===null?null:Math.round(item.score);
-            const grade=roundedScore===null?null:matchGrade(roundedScore);
+            const scoreLabel=formatMatchScore(item.score);
+            const grade=item.score===null?null:matchGrade(item.score);
             return <li key={item.job_id} className="fact pipeline-record-row">
               <div className="pipeline-cell-role">
                 <h3>{item.title}</h3>
                 <p className="pipeline-company">{item.company}</p>
               </div>
               <div className="pipeline-cell-match">
-                {grade!==null&&roundedScore!==null
+                {grade!==null&&scoreLabel!==null
                   ?<div className={`pipeline-grade ${grade.toneClass}`}>
-                    <StatusChip variant="grade" gradeLevel={grade.level}>{grade.label}</StatusChip>
-                    <span className="pipeline-score-num num" aria-label={`Match score ${roundedScore}`}>Score {roundedScore}</span>
+                    <StatusChip variant="grade" gradeLevel={grade.level}>{scoreLabel}</StatusChip>
                   </div>
                   :<StatusChip variant="attribute">Unknown score — not treated as zero</StatusChip>}
               </div>
