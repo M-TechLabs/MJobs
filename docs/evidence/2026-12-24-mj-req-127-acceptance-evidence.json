@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-127",
+  "issue": "https://github.com/M-TechLabs/MJobs/issues/128",
+  "recorded_at_utc": "2026-12-24T23:28:01Z",
+  "source": {
+    "repository": "M-TechLabs/MJobs",
+    "branch": "MulattoTech/s128a",
+    "tested_commit": "95bf88ac98fdde5a53621c51c1fc7efb8b303955",
+    "tested_tree": "20510508085015f6a3ebc331cf70f1a3ce7c70dd",
+    "base_main": "7dbb2ecc99f91b2d90ed68a960f331314254c900",
+    "scope": "Verification and evidence only. No product or test source changed in this slice. All executable evidence was produced with the working tree clean at tested_commit 95bf88ac9. The branch fast-forwarded to base_main 7dbb2ecc9 before this evidence commit; the diff between those two commits contains only docs/PROGRESS_CARD.json, docs/PROGRESS_DASHBOARD.md, one unrelated docs/evidence JSON record, planning/REFERENCE_GAP_MATRIX.json and planning/REQUIREMENT_INDEX.json, so the executable source and test tree is identical (tree 20510508085015f6a3ebc331cf70f1a3ce7c70dd).",
+    "merged_prerequisites": [
+      {
+        "pr": 1895,
+        "merge_commit": "bf2ed4f93ef5b040f08a577190c4454e486a2c62",
+        "head": "9d5dac0a5ffabd522a1e8fd1949318e136d4f1ed",
+        "scope": "Credential lifecycle log-privacy regressions and guarded PostgreSQL credential-error routing."
+      },
+      {
+        "pr": 1915,
+        "merge_commit": "40577d69e23c715831470d97011ec29f9c19f2f9",
+        "head": "fba1d499fed1c6072097eed760e61d48775ac1b0",
+        "scope": "Gmail route failure privacy, Gmail and SMTP log tests, real Chromium session-cookie lifecycle, POSIX secret file mode tests."
+      },
+      {
+        "pr": 2088,
+        "merge_commit": "92cae9896abb666900ae504fc581eaa7fb342c5d",
+        "head": "666498e60baac040ed339cf4d00fd5cbe8853cea",
+        "scope": "Windows owner-only DACLs for notification token files, SMTP password files and .env; POSIX behavior preserved."
+      },
+      {
+        "pr": 1951,
+        "merge_commit": "1115d2d64",
+        "scope": "Named browser profile metadata persistence after the owned session ends (resolves the previous Windows named-profile failure)."
+      }
+    ]
+  },
+  "acceptance": {
+    "result": "PARTIAL",
+    "criteria": [
+      {
+        "criterion": "Never place passwords, cookies, tokens, API secrets or session credentials into normal logs.",
+        "result": "PASS",
+        "evidence": "Targeted synthetic log-privacy tests passed on Windows and Linux for Gmail refresh/access tokens and client secret, SMTP password failures, notification token and SMTP-password file handling, provider credential API and probe failures, database exception and validation error privacy, webhook private HTTP handling, application log privacy on SQLite and guarded PostgreSQL, and local Chromium session-cookie and browser-profile metadata flows. Assertions exclude synthetic secret canaries, ciphertext and metadata paths from captured DEBUG/INFO/WARNING logs, responses and database/audit records where exercised."
+      },
+      {
+        "criterion": "Use server-side secrets and appropriate file permissions.",
+        "result": "PASS",
+        "evidence": "Server-side AES-GCM credential storage, masked API responses, atomic 0600 .env creation on POSIX, POSIX owner-only mode enforcement and symlink/hardlink/FIFO refusal were exercised with real temporary files and mode bits in a short-lived non-root Linux container. On Windows, real temporary notification token, SMTP-password and .env files receive verified current-user owner-only DACLs, and real headless Chromium temporary-profile sessions verify capability-ACE attribution/restoration, post-close readmission and create/rotate/delete/reopen cookie lifecycle without touching a real profile. Guarded disposable PostgreSQL runs verify credential error privacy, profile AI credential routing/rotation/deletion, application log privacy and provider connection bounds. No credential boundary was weakened."
+      }
+    ],
+    "remaining_for_full_acceptance": [
+      "Hosted CI / required on the final PR head, including the Linux hosted unit inventory (which executes the POSIX permission and symlink checks), integration PostgreSQL shards and the CI secret-scan job; draft PR only, so these hosted jobs have not run on this head.",
+      "Independent non-author exact-head audit by the separate reviewer and integration-owner acceptance decision; this author record is not an independent review.",
+      "Log-privacy assertions prove the exercised routes, filters and storage paths only; they are not a proof about every possible third-party process, proxy or future log site.",
+      "Real operator .env, notification token or SMTP-password files, browser profiles and real provider/mailbox credentials were not opened; all fixtures used synthetic temporary files and temporary profiles.",
+      "No full unit/integration suites or frontend build were run locally (targeted headless checks only; this slice changes no apps/web file)."
+    ]
+  },
+  "local_validation": [
+    {
+      "name": "windows_targeted_unit",
+      "command": "python -m pytest -q -rs tests/unit/test_mj_req_127_credential_logging_boundary.py tests/unit/test_mj_req_127_posix_secret_file_modes.py tests/unit/test_mj_req_127_windows_private_files.py tests/unit/test_credential_store.py tests/unit/test_credential_connection_bounds.py tests/unit/test_browser_profile_privacy.py tests/unit/test_browser_profile_acl.py tests/unit/test_browser_profile_metadata.py tests/unit/test_browser_profile_configuration.py tests/unit/test_browser_debug_capture.py tests/unit/test_init_env.py tests/unit/test_database_exception_privacy.py tests/unit/test_validation_error_privacy.py tests/unit/test_webhook_private_http.py tests/unit/test_gmail_verification.py tests/unit/test_email_provider.py tests/unit/test_notification_credential_compatibility.py tests/unit/test_notification_credential_file_safety.py tests/unit/test_notification_credential_stability.py tests/unit/test_notification_credential_acl_restriction.py tests/unit/test_notification_configuration.py tests/unit/test_notification_protective_recovery.py tests/unit/test_start_mjobs.py",
+      "result": "PASS",
+      "summary": "619 passed, 22 skipped, 69 subtests passed in 24.77s on Windows Python 3.12.10. The 22 skips are 21 POSIX-only mode/directory/FIFO assertions and one pre-existing Playwright-internal ProtocolCallback import skip in test_browser_debug_capture.py; none is a credential or Windows ACL check. Real Windows owner-only ACL checks on temporary token, SMTP-password and .env files, including failure injection and symlink/hardlink/directory rejection, executed."
+    },
+    {
+      "name": "windows_targeted_integration",
+      "command": "python -m pytest -q -rs tests/integration/test_provider_credentials_api.py tests/integration/test_provider_credential_timeout_api.py tests/integration/test_provider_credential_connection_bounds.py tests/integration/test_credential_error_privacy.py tests/integration/test_gmail_verification_api.py tests/integration/test_gmail_verification_migration.py tests/integration/test_application_log_privacy.py tests/integration/test_mj_req_127_secret_category_logs.py tests/integration/test_browser_profile_acl_windows.py tests/integration/test_named_browser_profile.py tests/integration/test_mj_req_127_browser_session_lifecycle.py",
+      "result": "PASS",
+      "summary": "69 passed, 15 skipped, 17 subtests passed in 76.15s. All 15 skips are PostgreSQL-gated credential-error/application-log-privacy cases without MJOBS_TEST_POSTGRES_URL; they were executed in the guarded PostgreSQL run below."
+    },
+    {
+      "name": "windows_profile_credential_and_migration",
+      "command": "python -m pytest -q -rs tests/integration/test_profile_ai_credentials.py tests/integration/test_provider_credentials_migration.py",
+      "result": "PASS",
+      "summary": "19 passed in 22.21s."
+    },
+    {
+      "name": "windows_real_chromium_acl_lifecycle",
+      "command": "python -m pytest -q -rs tests/integration/test_browser_profile_acl_windows.py tests/integration/test_named_browser_profile.py tests/integration/test_mj_req_127_browser_session_lifecycle.py",
+      "result": "PASS",
+      "summary": "10 passed in 14.77s. Headless Chromium only, temporary profiles only, synthetic cookie values only; real Windows DACL capability-ACE attribution/restoration, post-close readmission, named-profile metadata persistence and default/review cookie create-rotate-delete-reopen lifecycle executed. No real user browser profile was opened."
+    },
+    {
+      "name": "windows_real_chromium_readmission_opt_in",
+      "command": "MJOBS_WINDOWS_BROWSER_READMISSION_127=1 python -m pytest -q -rs tests/browser/test_windows_browser_profile_readmission_127.py",
+      "result": "PASS",
+      "summary": "1 passed, 2 subtests passed in 2.35s. Real headless Chromium loaded only the owned loopback fixture through a deny-only proxy, recorded a synthetic session cookie in the temporary profile, and verified ACL/guard-trace readmission without network egress."
+    },
+    {
+      "name": "linux_container_posix_permission_and_symlink_suite",
+      "image": "mjobs-main-integration:bf2ed4f",
+      "command": "docker run --rm --network none --cap-drop ALL -v <clean worktree>:/repo:ro -w /repo -e PYTHONDONTWRITEBYTECODE=1 -e HOME=/tmp mjobs-main-integration:bf2ed4f -c \"python -m pytest -q -rs -p no:cacheprovider tests/unit/test_mj_req_127_posix_secret_file_modes.py tests/unit/test_mj_req_127_windows_private_files.py tests/unit/test_mj_req_127_credential_logging_boundary.py tests/unit/test_notification_credential_file_safety.py tests/unit/test_notification_credential_stability.py tests/unit/test_notification_credential_acl_restriction.py tests/unit/test_notification_credential_compatibility.py tests/unit/test_notification_protective_recovery.py tests/unit/test_browser_profile_privacy.py tests/unit/test_browser_profile_metadata.py tests/unit/test_browser_profile_acl.py tests/unit/test_browser_profile_configuration.py tests/unit/test_browser_debug_capture.py tests/unit/test_credential_store.py tests/unit/test_credential_connection_bounds.py tests/unit/test_init_env.py tests/unit/test_linux_launcher.py tests/unit/test_database_exception_privacy.py tests/unit/test_validation_error_privacy.py tests/unit/test_webhook_private_http.py tests/unit/test_gmail_verification.py tests/unit/test_email_provider.py\"",
+      "result": "PASS",
+      "summary": "544 passed, 24 skipped, 63 subtests passed in 103.22s in a short-lived non-root Linux container with read-only worktree mount. The 24 skips are exactly the registered Windows-only hosted skip contract nodes (14 Native Windows owner-only file ACL check nodes in test_mj_req_127_windows_private_files.py plus 10 Windows ACL/junction/confinement nodes in test_browser_profile_privacy.py). Zero POSIX permission, symlink, hardlink, FIFO or mode checks skipped: real POSIX mode bits, .env umask behavior, symlink/hardlink refusal, aliased profile symlink refusal, symlink/hardlink metadata refusal and FIFO refusal all executed and passed. These tests are not listed in the Linux hosted skip contract and are part of the CI complete unit inventory on ubuntu-24.04; hosted CI execution on the final head remains NOT_RUN for the draft PR.",
+      "note": "The local image predates the pypdf 7.2.0 pin (image has 6.21.4) and pytest-xdist/execnet test tooling added to main after that image was built; these targeted credential and POSIX tests do not import pypdf or require xdist. Hosted CI installs current pins from requirements.lock."
+    },
+    {
+      "name": "linux_container_real_chromium_posix_lifecycle",
+      "image": "mjobs-main-integration:bf2ed4f",
+      "command": "docker run --rm --network none --cap-drop ALL -v <clean worktree>:/repo:ro -w /repo -e PYTHONDONTWRITEBYTECODE=1 -e HOME=/tmp mjobs-main-integration:bf2ed4f -c \"python -m pytest -q -rs -p no:cacheprovider tests/integration/test_mj_req_127_browser_session_lifecycle.py\"",
+      "result": "PASS",
+      "summary": "2 passed in 10.43s. Real headless Chromium session-cookie create, rotate, delete and reopen in temporary default and review profiles with synthetic values; asserted POSIX directory modes are owner-only and synthetic values are absent from captured logs and non-session files."
+    },
+    {
+      "name": "guarded_postgres_credential_fixtures",
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 10 -- python <wrapper mapping MJOBS_TEST_POSTGRES_URL to MJOBS_AI_EVALUATION_POSTGRES_URL and running pytest -q -rs tests/integration/test_credential_error_privacy.py tests/integration/test_application_log_privacy.py tests/integration/test_profile_ai_credentials_postgres.py tests/integration/test_provider_credential_connection_bounds.py>",
+      "result": "PASS",
+      "summary": "62 passed, 34 subtests passed in 86.46s, no skips. Guard started one bounded disposable postgres:17 container (image digest sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f, project mjobs-fixture-cfd0e6ceb49e) on loopback only and reported Disposed PostgreSQL fixture mjobs-fixture-cfd0e6ceb49e; post-run container inspection showed no remaining mjobs fixture container. Covers credential error privacy including actual PostgreSQL driver detail sanitization, application log privacy on PostgreSQL, profile AI credential routing/rotation/deletion on PostgreSQL (the previously skipped profile-routing suite), and provider credential connection bounds. Synthetic data only; no shared database or host setting changed."
+    }
+  ],
+  "repository_validation": [
+    {
+      "command": "python -m tools.verification.catalogue",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress validate",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress_dashboard --check",
+      "result": "CURRENT"
+    },
+    {
+      "command": "python -m tools.verification.reference_provenance",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.agent_skills",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.ci.check_repository",
+      "result": "PASS (0 errors)"
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "prior_evidence": [
+    "docs/evidence/2026-12-21-mj-req-127-lifecycle.md",
+    "docs/evidence/2026-12-22-mj-req-127-acceptance-gaps.md",
+    "docs/evidence/2026-12-24-mj-req-127-windows-private-files.md"
+  ],
+  "not_run_or_not_proven": [
+    "Hosted CI / required on the final PR head (Linux unit inventory, hosted integration PostgreSQL shards, frontend build job and CI secret-scan job) is NOT_RUN: PR is draft and heavy hosted jobs require non-draft status plus coordinator audit-go label. The local Linux container run is CI-equivalent evidence for the targeted POSIX checks, not a hosted CI result.",
+    "Independent exact-head audit by a separate non-author reviewer is NOT_RUN; this record is authored evidence, not independent review.",
+    "Full unit and integration suites and the frontend production build were not run locally; task scope required targeted headless tests only. No apps/web files changed in this slice.",
+    "Real operator .env, notification token or SMTP password files, real browser profiles and real Gmail/provider credentials were never opened, read or modified; all Windows ACL and Chromium lifecycle runs used temporary synthetic files/profiles under pytest temporary directories.",
+    "Log-privacy tests assert the exercised code paths, DEBUG/INFO/WARNING capture, responses, audit records and database rows; they cannot prove absence of secrets in arbitrary third-party libraries, reverse proxies, OS-level logs or future code.",
+    "Pinned Docker gitleaks scan runs on a fresh temporary clone of this branch; it is a secret-pattern scan of committed history, not proof that no secret can ever be introduced."
+  ],
+  "safety": {
+    "external_submissions": "OFF during all verification.",
+    "real_credentials_read": false,
+    "real_browser_profile_used": false,
+    "gui_windows_opened": false,
+    "long_lived_host_processes_started": false,
+    "docker_containers_left": false,
+    "gitleaks": "ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f (v8.30.1) on a fresh temporary clone only."
+  }
+}

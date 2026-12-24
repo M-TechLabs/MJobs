@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-20T21:29:08Z",
+  "timestamp": "2026-12-24T23:28:01Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1742,9 +1742,14 @@
     },
     {
       "requirement_id": "MJ-REQ-127",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-21-mj-req-127-lifecycle.md",
+        "docs/evidence/2026-12-22-mj-req-127-acceptance-gaps.md",
+        "docs/evidence/2026-12-24-mj-req-127-windows-private-files.md",
+        "docs/evidence/2026-12-24-mj-req-127-acceptance-evidence.json"
+      ],
+      "note": "Merged PRs #1895, #1915 and #2088 (plus merged #1951 named-profile metadata persistence) verified on base 7dbb2ecc9 with an executable source/test tree identical to tested commit 95bf88ac9 (tree 20510508085015f6a3ebc331cf70f1a3ce7c70dd). 2026-12-24 local verification: Windows targeted unit 619 passed/22 skipped (21 POSIX-only and one pre-existing Playwright-internal skip) and integration 69 passed/15 PostgreSQL-gated skips, plus 19 profile-credential/migration tests; Windows real headless Chromium temporary-profile ACL lifecycle 10 passed and opt-in readmission 1 passed/2 subtests; short-lived Linux container POSIX permission/symlink/FIFO suite 544 passed/24 exactly registered Windows-only skips/63 subtests plus real Chromium POSIX lifecycle 2 passed; guarded disposable PostgreSQL credential/profile/log-privacy fixture 62 passed/34 subtests and disposed. POSIX permission and symlink checks execute in the Linux CI-equivalent unit inventory and are absent from the Linux hosted skip contract; Windows owner-only DACLs are enforced on token, SMTP-password and .env files, and no credential boundary was weakened. Result stays PARTIAL pending hosted CI on the final head and independent exact-head audit/integration-owner acceptance; log coverage is bounded to exercised paths and no real operator files, credentials, provider calls or submissions were used.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
