@@ -7,6 +7,7 @@ import {
 } from './application-preview-confidence';
 import { BulkSelectCheckbox } from './bulk-actions';
 import type { IconName } from './icons';
+import { RouteDestinationExplanation, type RouteExplanationData } from './route-destination-explanation';
 import { Button, EmptyState, StatusChip } from './ui/components';
 
 export type ApplicationsViewMode = 'list' | 'board';
@@ -32,6 +33,7 @@ export type ApplicationReviewData = PreviewConfidenceApplication & {
   title?: string;
   company?: string;
   route_choices?: { route_id: string; underlying_key: string; requested_mode: string; state: string }[];
+  route_explanation?: RouteExplanationData | null;
   adapter_knowledge?: ApplicationAdapterKnowledge | null;
 };
 
@@ -381,6 +383,15 @@ export function ApplicationReviewLedger({
             ? `${application.adapter_knowledge?.provider || 'UNKNOWN'}${application.adapter_knowledge?.tenant_identifier ? ' · ' + application.adapter_knowledge.tenant_identifier : ''} · ${route.requested_mode} · ${route.state}`
             : 'UNKNOWN — no saved route choice is available.'}
         </dd>
+        {application.route_explanation && <>
+          <dt>Why these sources map here</dt>
+          <dd>
+            <RouteDestinationExplanation
+              explanation={application.route_explanation}
+              variant="application"
+            />
+          </dd>
+        </>}
         <dt>Resume</dt>
         <dd>
           {resume
