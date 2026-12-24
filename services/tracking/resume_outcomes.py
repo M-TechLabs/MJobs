@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from packages.persistence import models as m
-from packages.persistence.resume_outcomes import bindings, events
+from packages.persistence.resume_outcomes import bindings, events, resume_variant_id
 from packages.persistence.store import identity, now
 
 OUTCOME_KINDS = frozenset({"RESPONSE", "SCREEN", "INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN"})
@@ -86,16 +86,6 @@ def _public_binding(row) -> dict:
     }
 
 
-def _resume_variant_id(profile_id: str, binding_id: str, document_sha256) -> str:
-    """Group exact resume text within one profile without exposing its raw digest."""
-    hashes = document_sha256 if isinstance(document_sha256, dict) else {}
-    text_digest = hashes.get("txt")
-    if isinstance(text_digest, str) and _TEXT_SHA256.fullmatch(text_digest):
-        return identity("resume-variant-v1", profile_id, text_digest.lower())
-    # Never merge records whose immutable snapshot cannot prove a shared variant.
-    return identity("resume-variant-unavailable-v1", profile_id, binding_id)
-
-
 def report_submitted_resume_version(store, profile_id: str, application_id: str,
                                     document_id: str, reported_at: str, request_id: str) -> dict:
     """Pin one explicitly reported resume document per application, without submitting."""
@@ -132,7 +122,7 @@ def report_submitted_resume_version(store, profile_id: str, application_id: str,
             "application_id": application_id, "document_id": document_id,
             "document_version": document["version"],
             "document_sha256": document["sha256"],
-            "variant_id": _resume_variant_id(profile_id, binding_id, document["sha256"]),
+            "variant_id": resume_variant_id(profile_id, binding_id, document["sha256"]),
             "reported_at": reported_at, "request_id": request_id,
             "created_at": now(),
         }
@@ -241,7 +231,7 @@ def analyze_resume_outcomes(store, profile_id: str, since: str | None = None,
         text_digest = hashes.get("txt")
         has_shared_text_identity = (isinstance(text_digest, str)
                                     and _TEXT_SHA256.fullmatch(text_digest) is not None)
-        variant_id = row["variant_id"] or _resume_variant_id(
+        variant_id = row["variant_id"] or resume_variant_id(
             row["profile_id"], row["id"], row["document_sha256"])
         item = grouped.setdefault(variant_id, {
             "variant_id": variant_id,

@@ -58,6 +58,11 @@ class DiscoveryPauseRaceBase(unittest.TestCase):
             connection.execute(update(m.job_sources).where(
                 m.job_sources.c.id == self.source_id).values(enabled=enabled))
 
+    def pause_search(self, enabled):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.search_profiles).where(
+                m.search_profiles.c.id == "race-search").values(enabled=enabled))
+
     def set_discovery_switch(self, enabled):
         self.store.save_profile({**PROFILE, "preferences": {"automation_switches": {
             "discovery_enabled": enabled, "company_discovery_enabled": True,
@@ -202,17 +207,72 @@ class DiscoveryPauseRaceTests(DiscoveryPauseRaceBase):
         self.assertNotEqual(self.row(operation_id)["state"], "QUEUED")
         self.assertEqual(self.audits(operation_id, "DISCOVER_PAUSED_AFTER_FAILURE"), [])
 
-    def test_disabled_saved_search_still_blocks_rather_than_deferring(self):
+    def test_paused_saved_search_requeues_after_claim_and_resumes_once(self):
         operation_id = self.enqueue()
-        with self.store.engine.begin() as connection:
-            connection.execute(update(m.search_profiles).where(
-                m.search_profiles.c.id == "race-search").values(enabled=False))
 
-        result, collect = self.execute_once(operation_id)
+        def pause_after_claim(store, requested_id, **kwargs):
+            claimed = real_claim(store, requested_id, **kwargs)
+            self.pause_search(False)
+            return claimed
 
+        with patch("workers.tasks.claim", side_effect=pause_after_claim):
+            result, collect = self.execute_once(operation_id)
+
+        self.assertEqual(result["status"], "PAUSED", result)
+        self.assertEqual(result["error"], "SAVED_SEARCH_PAUSED")
         collect.assert_not_called()
-        self.assertNotEqual(result.get("status"), "PAUSED", result)
-        self.assertNotEqual(self.row(operation_id)["state"], "QUEUED")
+        row = self.row(operation_id)
+        self.assertEqual((row["state"], row["attempt_count"]), ("QUEUED", 1))
+        self.assertEqual(row["error"], "SAVED_SEARCH_PAUSED")
+        self.assertEqual(row["recovery_metadata"], {"action": "RESUME"})
+
+        self.pause_search(True)
+        result, collect = self.execute_once(operation_id)
+        self.assertEqual(result["status"], "COMPLETED", result)
+        collect.assert_called_once()
+        self.assertEqual(self.row(operation_id)["state"], "COMPLETED")
+
+    def test_paused_saved_search_mid_run_requeues_and_audits_the_original_failure(self):
+        operation_id = self.enqueue()
+
+        def pause_then_check(*args, **kwargs):
+            self.pause_search(False)
+            kwargs["check"]()
+
+        result, collect = self.execute_once(operation_id, collect_side_effect=pause_then_check)
+
+        self.assertEqual(result["status"], "PAUSED", result)
+        collect.assert_called_once()
+        row = self.row(operation_id)
+        self.assertEqual((row["state"], row["error"]), ("QUEUED", "SAVED_SEARCH_PAUSED"))
+        self.assertEqual(row["attempt_count"], 1)
+        self.assertEqual(row["recovery_metadata"], {"action": "RESUME"})
+        audit = self.audits(operation_id, "DISCOVER_PAUSED_AFTER_FAILURE")
+        self.assertEqual(len(audit), 1)
+        self.assertEqual(audit[0]["payload"]["original_error"], "SAVED_SEARCH_PAUSED")
+        self.assertEqual(audit[0]["payload"]["pause_reason"], "SAVED_SEARCH_PAUSED")
+
+        self.pause_search(True)
+        result, collect = self.execute_once(operation_id)
+        self.assertEqual(result["status"], "COMPLETED", result)
+        collect.assert_called_once()
+        self.assertEqual(self.row(operation_id)["state"], "COMPLETED")
+        self.assertEqual(len(self.audits(operation_id, "DISCOVER_PAUSED_AFTER_FAILURE")), 1)
+
+    def test_paused_saved_search_queued_discovery_does_not_block_another_search(self):
+        self.enqueue()
+        save_search_profile(self.store, {
+            "id": "other-search", "profile_id": "fixture", "name": "Other search",
+            "enabled": True, "include_titles": ["Engineer"], "remote": "ANY",
+            "employment_types": [], "source_ids": [self.source_id],
+            "scheduler": {"enabled": True, "interval_seconds": 600},
+        })
+        self.pause_search(False)
+
+        result = schedule_due_sources(self.store, AT)
+
+        scheduled = [row["search_profile_id"] for row in result["saved_searches"]["scheduled"]]
+        self.assertIn("other-search", scheduled)
 
     def test_paused_profile_queued_discovery_does_not_block_another_profiles_search(self):
         second = "fixture-two"
@@ -291,6 +351,39 @@ class CampaignPartialPutResumeTests(DiscoveryPauseRaceBase):
         result, collect = self.execute_once(operation_id)
         self.assertEqual(result["status"], "COMPLETED", result)
         self.assertNotIn(result.get("error"), ("DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",))
+        collect.assert_called_once()
+        self.assertEqual(self.row(operation_id)["state"], "COMPLETED")
+
+    def test_paused_campaign_search_defers_then_resumes_through_partial_put(self):
+        with TestClient(self.app) as client:
+            queued = client.post(f"/sources/{self.source_id}/collect", json={
+                "profile_id": "fixture", "request_id": "campaign-pause-defer",
+                "search_profile_id": "campaign-race",
+            })
+            self.assertEqual(queued.status_code, 202, queued.text)
+            operation_id = queued.json()["operation_id"]
+            paused = client.put("/search-profiles", json={
+                "id": "campaign-race", "profile_id": "fixture",
+                "name": "Synthetic roles", "enabled": False,
+            })
+            self.assertEqual(paused.status_code, 200, paused.text)
+
+        result, collect = self.execute_once(operation_id)
+        self.assertEqual(result["status"], "PAUSED", result)
+        self.assertEqual(result["error"], "SAVED_SEARCH_PAUSED")
+        collect.assert_not_called()
+        row = self.row(operation_id)
+        self.assertEqual((row["state"], row["attempt_count"]), ("QUEUED", 0))
+
+        with TestClient(self.app) as client:
+            resumed = client.put("/search-profiles", json={
+                "id": "campaign-race", "profile_id": "fixture",
+                "name": "Synthetic roles", "enabled": True,
+            })
+            self.assertEqual(resumed.status_code, 200, resumed.text)
+
+        result, collect = self.execute_once(operation_id)
+        self.assertEqual(result["status"], "COMPLETED", result)
         collect.assert_called_once()
         self.assertEqual(self.row(operation_id)["state"], "COMPLETED")
 

@@ -1,0 +1,36 @@
+# Download caches on top of the runner image, so local jobs do not fetch the same files each run.
+# Build only with ../build-cache-image.ps1, which takes every input from origin/main. A job writes
+# to its own copy of these layers, which is discarded with the runner.
+ARG BASE
+FROM ${BASE}
+
+ARG PYTHON_BIN=/opt/hostedtoolcache/Python/3.12.16/x64/bin/python
+ARG NODE_BIN=/opt/hostedtoolcache/node/24.24.0/x64/bin
+
+USER root
+RUN mkdir -p /opt/pip-cache /opt/npm-cache /opt/action-cache /tmp/warm && chown -R runner:runner /opt/pip-cache /opt/npm-cache /opt/action-cache /tmp/warm
+USER runner
+COPY --chown=runner:runner inputs/ /tmp/warm/
+
+# pip: fill the HTTP and wheel cache by installing once into a throwaway environment. Nothing stays
+# installed, so a job still installs exactly what its own requirements ask for.
+RUN set -eux; \
+    "${PYTHON_BIN}" -m venv /tmp/warm/venv; \
+    /tmp/warm/venv/bin/python -m pip install --cache-dir /opt/pip-cache -r /tmp/warm/requirements.lock -r /tmp/warm/.github/test-requirements.txt
+
+# npm: fill the package cache from the lock file.
+RUN set -eux; \
+    cd /tmp/warm/apps/web; \
+    PATH="${NODE_BIN}:${PATH}" npm ci --cache /opt/npm-cache --no-audit --no-fund --ignore-scripts
+
+# GitHub actions pinned by commit in the workflows, in the layout the runner looks for.
+RUN set -eux; \
+    while read -r repo sha; do \
+      dir="/opt/action-cache/$(printf %s "$repo" | tr / _)"; mkdir -p "$dir"; \
+      curl -fsSL --retry 5 --retry-all-errors -o "$dir/$sha.tar.gz" "https://api.github.com/repos/$repo/tarball/$sha"; \
+    done < /tmp/warm/actions.txt; \
+    rm -rf /tmp/warm
+
+ENV PIP_CACHE_DIR=/opt/pip-cache \
+    npm_config_cache=/opt/npm-cache \
+    ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE=/opt/action-cache

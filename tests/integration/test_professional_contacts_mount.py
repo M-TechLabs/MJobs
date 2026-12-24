@@ -169,3 +169,127 @@ def test_contact_links_history_export_and_deletion_are_profile_scoped(tmp_path, 
             assert client.get(f"{owner}/export").json()["contacts"] == []
     finally:
         store.engine.dispose()
+
+
+def test_contact_links_refuse_foreign_records_and_enforce_revisions_and_cleanup(tmp_path, monkeypatch):
+    url = f"sqlite:///{(tmp_path / 'contacts-negative.db').as_posix()}"
+    monkeypatch.setenv("MJOBS_DATABASE_URL", url)
+    config = Config(str(ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(ROOT / "migrations"))
+    command.upgrade(config, "head")
+    store = Store(url)
+    try:
+        app = create_app(store, "http://127.0.0.1:1", tmp_path, "redis://127.0.0.1:1/0",
+                         operation_mode="FIXTURE")
+        store.save_profile(dict(PROFILE))
+        store.save_profile({**PROFILE, "id": "fixture-other"})
+        profile_version = store.profile("fixture")["version"]
+        other_version = store.profile("fixture-other")["version"]
+        with store.engine.begin() as connection:
+            connection.execute(m.companies.insert().values(
+                id="company-synthetic", name="Synthetic Employer", domain="employer.example",
+            ))
+            connection.execute(m.jobs.insert().values(
+                id="job-synthetic", company_id="company-synthetic", requisition="req-synthetic",
+                title="Synthetic Role", description="Synthetic description", skills=[],
+                location="Remote", remote_type="REMOTE", attributes={},
+            ))
+            connection.execute(m.matches.insert().values(
+                id="match-synthetic", job_id="job-synthetic", profile_id="fixture",
+                profile_version=profile_version, score=80.0, missing=[], components={},
+            ))
+            connection.execute(m.companies.insert().values(
+                id="company-foreign", name="Foreign Employer", domain="foreign.example",
+            ))
+            connection.execute(m.jobs.insert().values(
+                id="job-foreign", company_id="company-foreign", requisition="req-foreign",
+                title="Foreign Role", description="Synthetic description", skills=[],
+                location="Remote", remote_type="REMOTE", attributes={},
+            ))
+            connection.execute(m.matches.insert().values(
+                id="match-foreign", job_id="job-foreign", profile_id="fixture-other",
+                profile_version=other_version, score=60.0, missing=[], components={},
+            ))
+
+        owner = "/profiles/fixture/professional-contacts"
+        other = "/profiles/fixture-other/professional-contacts"
+        with TestClient(app) as client:
+            created = client.post(owner, json={
+                "name": "Riley Fixture", "email": "riley@example.test",
+                "source_type": "USER_ENTERED", "request_id": "negative-create",
+            })
+            assert created.status_code == 201, created.text
+            contact_id = created.json()["id"]
+            contact = f"{owner}/{contact_id}"
+            foreign_contact = f"{other}/{contact_id}"
+
+            # Records owned only by another profile must not be linkable from this profile.
+            assert client.post(f"{contact}/links", json={
+                "type": "job", "entity_id": "job-foreign", "request_id": "foreign-job-link",
+            }).status_code == 404
+            assert client.post(f"{contact}/links", json={
+                "type": "company", "entity_id": "company-foreign", "request_id": "foreign-company-link",
+            }).status_code == 404
+            # Cross-profile direct access to this contact is indistinguishable from absence.
+            assert client.get(foreign_contact).status_code == 404
+            assert client.put(foreign_contact, json={
+                "name": "Hijacked", "expected_revision": 1, "request_id": "foreign-update",
+            }).status_code == 404
+            assert client.delete(foreign_contact).status_code == 404
+            assert client.post(f"{foreign_contact}/interactions", json={
+                "kind": "NOTE", "occurred_at": "2026-12-20T18:00:00Z",
+                "text": "Foreign note", "request_id": "foreign-note",
+            }).status_code == 404
+
+            linked = client.post(f"{contact}/links", json={
+                "type": "job", "entity_id": "job-synthetic", "request_id": "owned-job-link",
+            })
+            assert linked.status_code == 200, linked.text
+            # Replaying the same link request is idempotent; reusing it for other content conflicts.
+            replay = client.post(f"{contact}/links", json={
+                "type": "job", "entity_id": "job-synthetic", "request_id": "owned-job-link",
+            })
+            assert replay.status_code == 200, replay.text
+            assert len(replay.json()["links"]) == 1
+            assert client.post(f"{contact}/links", json={
+                "type": "company", "entity_id": "company-synthetic", "request_id": "owned-job-link",
+            }).status_code == 409
+
+            noted = client.post(f"{contact}/interactions", json={
+                "kind": "NOTE", "occurred_at": "2026-12-20T18:00:00Z",
+                "text": "Owned note", "request_id": "owned-note",
+            })
+            assert noted.status_code == 200, noted.text
+
+            changed = client.put(contact, json={
+                "name": "Riley Fixture", "email": "riley@example.test", "role": "Recruiter",
+                "source_type": "USER_ENTERED", "expected_revision": 1, "request_id": "update-1",
+            })
+            assert changed.status_code == 200, changed.text
+            assert changed.json()["revision"] == 2
+            # A stale revision is rejected and does not overwrite the newer record.
+            stale = client.put(contact, json={
+                "name": "Stale Name", "email": "riley@example.test",
+                "source_type": "USER_ENTERED", "expected_revision": 1, "request_id": "update-stale",
+            })
+            assert stale.status_code == 409, stale.text
+            assert client.get(contact).json()["name"] == "Riley Fixture"
+            # Replaying the committed update with the same content is idempotent.
+            replayed = client.put(contact, json={
+                "name": "Riley Fixture", "email": "riley@example.test", "role": "Recruiter",
+                "source_type": "USER_ENTERED", "expected_revision": 1, "request_id": "update-1",
+            })
+            assert replayed.status_code == 200, replayed.text
+            assert replayed.json()["revision"] == 2
+
+            # Deleting the contact removes its related links and interaction history.
+            assert client.delete(contact).json()["deleted"] is True
+        with store.engine.connect() as connection:
+            assert connection.execute(m.professional_contact_links.select().where(
+                m.professional_contact_links.c.contact_id == contact_id)).fetchall() == []
+            assert connection.execute(m.professional_contact_interactions.select().where(
+                m.professional_contact_interactions.c.contact_id == contact_id)).fetchall() == []
+            assert connection.execute(m.professional_contacts.select().where(
+                m.professional_contacts.c.id == contact_id)).fetchall() == []
+    finally:
+        store.engine.dispose()

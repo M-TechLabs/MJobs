@@ -171,8 +171,10 @@ class ApplicationRouteTests(unittest.TestCase):
         )
         choices = list_route_choices(self.store, application_id)
         self.assertEqual(len(choices), 2)
-        self.assertEqual({row["underlying_key"] for row in choices},
-                         {"employer:company:req-a", "employer:company:req-b"})
+        self.assertEqual({row["underlying_key"] for row in choices}, {
+            "employer:company:req-a",
+            "ats:company:lever:global:example:00000000-0000-0000-0000-000000000002",
+        })
         self.assertEqual(self.store.count("job_postings"), 3)
         self.assertEqual(self.store.count("canonical_jobs"), 1)
 
