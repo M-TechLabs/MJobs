@@ -73,6 +73,9 @@ def test_numeric_loopback_readbacks_meet_unchanged_api_host_policy(
     monkeypatch.setenv("NO_PROXY", "")
     monkeypatch.setattr(client_type, "_init_proxy_transport", unexpected_proxy)
     monkeypatch.setattr(maintenance.httpx, "AsyncClient", client)
+    # The wall-clock deadline is production policy, exercised by the stalled
+    # transport test. Here a cold in-process first request must not race it.
+    monkeypatch.setattr(maintenance, "REQUEST_TIMEOUT_SECONDS", 30.0)
     transport = RecordedASGI(api)
     assert maintenance.main(
         ["--base-url", origin, *command], transport=transport,
