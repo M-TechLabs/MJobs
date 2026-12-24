@@ -144,8 +144,34 @@ Required before anything consumes the MJ-REQ-150 rule:
   classification confidence, restored-backup duplicate evidence, rules UI/audit
   receipts, PostgreSQL/browser/hosted evidence and independent review remain
   open.
-- #151 stays open: evaluator has no consumer; source autosubmit setting is
-  absent; #2045 remains pending and should consume the derived score after
-  merge; restored-backup duplicate gap must close before any consumer is added.
+- #151 stays open: evaluator has no production consumer; source autosubmit
+  setting is absent; #2045 is now merged on main and adds the read-only rule
+  facts API plus restored tracking-evidence fixes/tests, but its facts builder
+  still reports `application_adapter_confidence` as `None`, so consuming the
+  derived score remains a gap.
 - Open PR #2057 automation-mode files and PR #2045 source/API files were not
   touched; open draft PRs touching `mock_adapter.py` were avoided.
+
+## Post-merge record refresh (2026-12-24)
+
+Merged `origin/main` `8908707e2` (including #2012 and its strict Lever markup
+tokenizer changes) into the PR branch. The main changes affecting recorded
+adapter code were the `ashby.py` docstring and `lever_markup.py`, which Ashby
+imports. Greenhouse and Lever records still matched their unchanged live
+revisions (both VERIFIED, score 80).
+
+Re-ran the cited Ashby fixture capability checks against the merged adapter
+code before refreshing only its revision hash:
+
+- `python -m pytest -q tests/unit/test_ashby_application_adapter.py` -> 17 passed, 100 subtests passed.
+- `python -m pytest -q tests/integration/test_ashby_owned_dry_run_225.py` -> 13 passed.
+- The Ashby capability declaration still matches the reviewed all-bool contract
+  exactly, and the full matrix has `mock_fixture_upload` only; public document
+  upload, live interaction and submission remain `False`.
+- Updated Ashby `adapter_revision` to `43780e4c24fb2ecb2bcb90801187dac7cad2aeecf61314f2c47d50adb9a6f38f`; the score, capabilities and fixture-test references did not change.
+
+Queued-ahead/open PR check: #2005 is merged and touches Teamtailor only; #2092
+touches discovery source collectors for Workable/Recruitee, not application
+adapter files; #2102 touches only `services/applications/adapters/recruitee.py`.
+None touch Ashby, Greenhouse, Lever or the helper modules included in their
+revision hashes; the same is true of the PRs currently in the merge queue.
