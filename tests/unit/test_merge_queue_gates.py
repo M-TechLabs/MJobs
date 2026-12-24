@@ -546,14 +546,44 @@ def _queue(*nodes, more=False):
         'pageInfo': {'hasNextPage': more}, 'nodes': list(nodes)}}}}}
 
 
-def _runs(*items):
-    return {'workflow_runs': [
-        {'id': run_id, 'event': 'merge_group', 'status': status} for run_id, status in items
-    ]}
-
-
 def _group_ref(number):
     return f'refs/heads/gh-readonly-queue/main/pr-{number}-' + 'a' * 40
+
+
+def _group_branch(number, base=BASE):
+    return f'gh-readonly-queue/main/pr-{number}-{base}'
+
+
+def _run(run_id, status, *, pr=100, branch=None, event='merge_group'):
+    run = {'id': run_id, 'event': event, 'status': status}
+    if branch is None:
+        branch = _group_branch(pr)
+    if branch is not False:
+        run['head_branch'] = branch
+    return run
+
+
+def _runs(*runs):
+    return {'total_count': len(runs), 'workflow_runs': list(runs)}
+
+
+def _job(name, labels, *, status='completed'):
+    return {'name': name, 'labels': labels, 'status': status}
+
+
+def _jobs(*jobs):
+    return {'total_count': len(jobs), 'jobs': list(jobs)}
+
+
+def _hosted_jobs():
+    return _jobs(_job('Scope / heavy jobs needed', ['ubuntu-24.04']),
+                 *(_job(f'Integration / shard {shard}', ['ubuntu-24.04']) for shard in range(8)))
+
+
+def _local_jobs(shard=0):
+    return _jobs(_job('Scope / heavy jobs needed', ['ubuntu-24.04']),
+                 _job(f'Integration / shard {shard}',
+                      ['self-hosted', 'linux', 'x64', 'mtl-local-large']))
 
 
 def _on_base(oid):
@@ -573,6 +603,22 @@ def _on_base(oid):
 ])
 def test_only_merge_group_refs_name_a_group_pr(ref, expected):
     assert local_route.group_pr_number(ref) == expected
+
+
+@pytest.mark.parametrize('branch,expected', [
+    (_group_branch(2033), 2033),
+    (_group_branch(7, base='b' * 40), 7),
+    ('gh-readonly-queue/release/main/pr-7-' + 'b' * 40, 7),
+    ('refs/heads/gh-readonly-queue/main/pr-2033-' + 'a' * 40, None),
+    ('refs/heads/main', None),
+    ('gh-readonly-queue/main/pr-0-' + 'a' * 40, None),
+    ('gh-readonly-queue/main/pr-2033-' + 'A' * 40, None),
+    ('gh-readonly-queue/main/pr-2033-' + 'a' * 39, None),
+    ('', None),
+    (None, None),
+])
+def test_only_merge_group_head_branches_name_a_queue_pr(branch, expected):
+    assert local_route.branch_pr_number(branch) == expected
 
 
 OK_QUEUE = _queue(_entry(100, head=RUN, base=BASE))
@@ -626,21 +672,201 @@ def test_commit_range_rejects_a_cycle_or_unverifiable_stale_base():
     assert local_route.queue_run_is_fork_free(stale, 100, RUN, lambda oid: False) is False
 
 
-@pytest.mark.parametrize('reply,current,oldest', [
-    (_runs((42, 'in_progress')), 42, True),
-    (_runs((42, 'queued')), 42, True),
-    (_runs((41, 'in_progress'), (42, 'queued')), 42, False),
-    (_runs((41, 'completed'), (42, 'in_progress')), 42, True),
-    (_runs((41, 'completed')), 42, False),
-    (_runs((42, 'completed')), 42, False),
-    (_runs(), 42, False),
-    (None, 42, False),
-    ({'workflow_runs': [{'id': 42, 'event': 'pull_request', 'status': 'in_progress'}]}, 42, False),
-    ({'workflow_runs': [{'id': 42, 'event': 'merge_group', 'status': 'weird'}]}, 42, False),
-    (_runs((42, 'in_progress')), None, False),
+LIVE_QUEUE = _queue(_entry(100, head=RUN, base=BASE), _entry(101, head=H2, base=RUN))
+
+
+def _wave(queue, *runs, current=42, jobs=None):
+    calls = []
+
+    def lookup(run_id):
+        calls.append(run_id)
+        if callable(jobs):
+            return jobs(run_id)
+        if isinstance(jobs, dict):
+            return jobs.get(run_id)
+        return jobs
+
+    allowed = local_route.local_wave_available(queue, _runs(*runs), current, lookup)
+    return allowed, calls
+
+
+def test_run_routing_reads_job_labels_and_requires_a_decided_shard_routing():
+    assert local_route.run_routed_local(_hosted_jobs()) is False
+    assert local_route.run_routed_local(_local_jobs(0)) is True
+    assert local_route.run_routed_local(_local_jobs(1)) is True
+    assert local_route.run_routed_local(_jobs(
+        _job('Scope / heavy jobs needed', ['self-hosted']),
+        _job('Integration / shard 0', ['ubuntu-24.04']))) is True
+    assert local_route.run_routed_local(_jobs(
+        _job('Scope / heavy jobs needed', ['ubuntu-24.04']),
+        _job('Integration / shard 0', ['windows-latest']))) is False
+
+
+@pytest.mark.parametrize('reply', [
+    None,
+    {'errors': [{'message': 'partial'}]},
+    {},
+    {'total_count': 0, 'jobs': []},
+    {'total_count': 2, 'jobs': [_job('Scope / heavy jobs needed', ['ubuntu-24.04'])]},
+    _jobs(_job('Scope / heavy jobs needed', ['ubuntu-24.04'])),
+    _jobs(_job('Scope / heavy jobs needed', [])),
+    _jobs(_job('Integration / shard 0', [])),
+    _jobs(_job('Integration / shard 0', ['private-pool'])),
+    _jobs(_job('Integration / shard 0', [1])),
+    _jobs(_job('', ['ubuntu-24.04'])),
+    _jobs({'name': 'Integration / shard 0'}),
+    _jobs('not-a-job'),
+    _jobs(_local_jobs()['jobs'][1], 'not-a-job'),
 ])
-def test_only_the_oldest_active_merge_group_may_take_local_shards(reply, current, oldest):
-    assert local_route.is_oldest_active_merge_group(reply, current) is oldest
+def test_ambiguous_or_malformed_jobs_never_prove_local_or_hosted_routing(reply):
+    assert local_route.run_routed_local(reply) is None
+
+
+def test_a_single_active_merge_group_run_may_take_local_shards():
+    assert _wave(OK_QUEUE, _run(42, 'in_progress', pr=100)) == (True, [])
+    assert _wave(OK_QUEUE, _run(42, 'queued', pr=100)) == (True, [])
+
+
+def test_live_older_hosted_run_does_not_block_a_merge_group_local_wave():
+    allowed, calls = _wave(
+        LIVE_QUEUE,
+        _run(41, 'in_progress', pr=101),
+        _run(42, 'queued', pr=100),
+        jobs={41: _hosted_jobs()},
+    )
+    assert allowed is True and calls == [41]
+
+
+@pytest.mark.parametrize('shard', [0, 1])
+def test_live_older_local_run_blocks_a_merge_group_local_wave(shard):
+    allowed, calls = _wave(
+        LIVE_QUEUE,
+        _run(41, 'in_progress', pr=101),
+        _run(42, 'queued', pr=100),
+        jobs={41: _local_jobs(shard)},
+    )
+    assert allowed is False and calls == [41]
+
+
+def test_dead_older_local_run_does_not_block_a_merge_group_local_wave():
+    allowed, calls = _wave(
+        OK_QUEUE,
+        _run(41, 'in_progress', pr=999),
+        _run(42, 'queued', pr=100),
+        jobs={41: _local_jobs(0)},
+    )
+    assert allowed is True and calls == []
+
+
+def test_completed_local_run_does_not_block_a_merge_group_local_wave():
+    allowed, calls = _wave(
+        LIVE_QUEUE,
+        _run(41, 'completed', pr=101),
+        _run(42, 'in_progress', pr=100),
+        jobs={41: _local_jobs(0)},
+    )
+    assert allowed is True and calls == []
+
+
+def test_only_live_routed_local_older_runs_block_among_many_runs():
+    allowed, calls = _wave(
+        LIVE_QUEUE,
+        _run(40, 'in_progress', pr=999),
+        _run(41, 'in_progress', pr=101),
+        _run(42, 'queued', pr=100),
+        jobs={40: _local_jobs(0), 41: _hosted_jobs()},
+    )
+    assert allowed is True and calls == [41]
+    allowed, calls = _wave(
+        LIVE_QUEUE,
+        _run(40, 'in_progress', pr=999),
+        _run(41, 'in_progress', pr=101),
+        _run(42, 'queued', pr=100),
+        jobs={40: _local_jobs(0), 41: _local_jobs(1)},
+    )
+    assert allowed is False and calls == [41]
+
+
+def test_three_live_merge_groups_only_block_behind_a_live_local_wave():
+    queue = _queue(
+        _entry(101, head=H1, base=BASE),
+        _entry(102, head=H2, base=H1),
+        _entry(100, head=RUN, base=H2),
+    )
+    runs = (
+        _run(41, 'in_progress', pr=101),
+        _run(42, 'in_progress', pr=102),
+        _run(43, 'queued', pr=100),
+    )
+    allowed, calls = _wave(
+        queue, *runs, current=43,
+        jobs={41: _hosted_jobs(), 42: _hosted_jobs()},
+    )
+    assert allowed is True and calls == [41, 42]
+    allowed, calls = _wave(
+        queue, *runs, current=43,
+        jobs={41: _hosted_jobs(), 42: _local_jobs(0)},
+    )
+    assert allowed is False and calls == [41, 42]
+    allowed, calls = _wave(
+        queue, *runs, current=43,
+        jobs={41: _local_jobs(1), 42: _hosted_jobs()},
+    )
+    assert allowed is False and calls == [41]
+
+
+@pytest.mark.parametrize('jobs_reply', [
+    None,
+    {},
+    _jobs(),
+    _jobs(_job('Scope / heavy jobs needed', ['ubuntu-24.04'])),
+    _jobs(_job('Integration / shard 0', [])),
+])
+def test_live_older_run_with_undecided_or_failed_jobs_lookup_stays_hosted(jobs_reply):
+    allowed, calls = _wave(
+        LIVE_QUEUE,
+        _run(41, 'in_progress', pr=101),
+        _run(42, 'queued', pr=100),
+        jobs={41: jobs_reply},
+    )
+    assert allowed is False and calls == [41]
+
+
+@pytest.mark.parametrize('queue_reply', [
+    None,
+    {'errors': [{'message': 'partial'}]},
+    _queue(),
+    _queue(_entry(100, head=RUN, base=BASE), _entry(100, head=H2, base=RUN)),
+    {'data': {'repository': {'mergeQueue': None}}},
+])
+def test_malformed_or_ambiguous_queue_reply_stays_hosted(queue_reply):
+    allowed, calls = _wave(queue_reply, _run(42, 'in_progress', pr=100))
+    assert allowed is False and calls == []
+
+
+@pytest.mark.parametrize('runs_reply,current', [
+    (None, 42),
+    ({'errors': [{'message': 'partial'}]}, 42),
+    (_runs(), 42),
+    (_runs(_run(42, 'completed', pr=100)), 42),
+    (_runs(_run(41, 'in_progress', pr=100)), 42),
+    (_runs(_run(42, 'weird', pr=100)), 42),
+    (_runs(_run(42, 'in_progress', pr=100, event='pull_request')), 42),
+    (_runs(_run(42, 'in_progress', pr=100), _run(42, 'queued', pr=100)), 42),
+    (_runs(_run(42, 'in_progress', branch=False)), 42),
+    (_runs(_run(42, 'in_progress', branch='bad')), 42),
+    (_runs(_run(42, 'in_progress', pr=100)), None),
+    (_runs(_run(42, 'in_progress', pr=100)), True),
+])
+def test_malformed_or_duplicate_active_runs_stay_hosted(runs_reply, current):
+    calls = []
+
+    def lookup(run_id):
+        calls.append(run_id)
+        return _hosted_jobs()
+
+    assert local_route.local_wave_available(OK_QUEUE, runs_reply, current, lookup) is False
+    assert calls == []
 
 
 def _route_env(monkeypatch, *, number=100, sha=RUN, run_id='42'):
@@ -653,23 +879,60 @@ def _route_env(monkeypatch, *, number=100, sha=RUN, run_id='42'):
     monkeypatch.setenv('MJOBS_LOCAL_UNTIL', str(int(time.time()) + 900))
 
 
-@pytest.mark.parametrize('queue_reply,active_reply,on_main,expected', [
-    (OK_QUEUE, _runs((42, 'in_progress')), True, 'local=true'),
-    (OK_QUEUE, _runs((41, 'in_progress'), (42, 'queued')), True, 'local=false'),
-    (OK_QUEUE, _runs((41, 'completed'), (42, 'in_progress')), True, 'local=true'),
-    (OK_QUEUE, None, True, 'local=false'),
-    (None, _runs((42, 'in_progress')), True, 'local=false'),
-    (OK_QUEUE, _runs((42, 'in_progress')), False, 'local=false'),
-    (_queue(_entry(100, head=RUN, base=BASE, fork=True)), _runs((42, 'in_progress')), True, 'local=false'),
-])
-def test_route_checks_queue_and_oldest_active_run_for_merge_groups(
-        monkeypatch, capsys, queue_reply, active_reply, on_main, expected):
+def _route(monkeypatch, capsys, *, queue_reply, runs_reply, jobs=None, on_main=True):
     _route_env(monkeypatch)
     monkeypatch.setattr(local_route, 'fetch_queue', lambda: queue_reply)
-    monkeypatch.setattr(local_route, 'fetch_active_merge_group_runs', lambda: active_reply)
+    monkeypatch.setattr(local_route, 'fetch_active_merge_group_runs', lambda: runs_reply)
     monkeypatch.setattr(local_route, 'commit_on_main', lambda oid: on_main and oid == BASE)
+    calls = []
+
+    def lookup(run_id):
+        calls.append(run_id)
+        if callable(jobs):
+            return jobs(run_id)
+        if isinstance(jobs, dict):
+            return jobs.get(run_id)
+        return jobs
+
+    monkeypatch.setattr(local_route, 'fetch_run_jobs', lookup)
     assert local_route.main() == 0
-    assert capsys.readouterr().out.strip() == expected
+    return capsys.readouterr().out.strip(), calls
+
+
+def test_route_allows_a_group_when_older_live_run_is_hosted_or_dead_local(monkeypatch, capsys):
+    output, calls = _route(
+        monkeypatch, capsys, queue_reply=LIVE_QUEUE,
+        runs_reply=_runs(_run(41, 'in_progress', pr=101), _run(42, 'queued', pr=100)),
+        jobs={41: _hosted_jobs()})
+    assert output == 'local=true' and calls == [41]
+    output, calls = _route(
+        monkeypatch, capsys, queue_reply=OK_QUEUE,
+        runs_reply=_runs(_run(41, 'in_progress', pr=999), _run(42, 'queued', pr=100)),
+        jobs={41: _local_jobs(0)})
+    assert output == 'local=true' and calls == []
+
+
+@pytest.mark.parametrize('queue_reply,runs_reply,jobs,on_main,expected', [
+    (LIVE_QUEUE, _runs(_run(41, 'in_progress', pr=101), _run(42, 'queued', pr=100)),
+     {41: _local_jobs(0)}, True, 'local=false'),
+    (LIVE_QUEUE, _runs(_run(41, 'in_progress', pr=101), _run(42, 'queued', pr=100)),
+     {41: _jobs(_job('Scope / heavy jobs needed', ['ubuntu-24.04']))}, True, 'local=false'),
+    (LIVE_QUEUE, _runs(_run(41, 'in_progress', pr=101), _run(42, 'queued', pr=100)),
+     None, True, 'local=false'),
+    (LIVE_QUEUE, _runs(_run(41, 'completed', pr=101), _run(42, 'in_progress', pr=100)),
+     {41: _local_jobs(0)}, True, 'local=true'),
+    (OK_QUEUE, _runs(_run(42, 'in_progress', pr=100)), None, True, 'local=true'),
+    (OK_QUEUE, None, None, True, 'local=false'),
+    (None, _runs(_run(42, 'in_progress', pr=100)), None, True, 'local=false'),
+    (OK_QUEUE, _runs(_run(42, 'in_progress', pr=100)), None, False, 'local=false'),
+    (_queue(_entry(100, head=RUN, base=BASE, fork=True)),
+     _runs(_run(42, 'in_progress', pr=100)), None, True, 'local=false'),
+])
+def test_route_checks_queue_live_older_routing_for_merge_groups(
+        monkeypatch, capsys, queue_reply, runs_reply, jobs, on_main, expected):
+    output, _ = _route(monkeypatch, capsys, queue_reply=queue_reply, runs_reply=runs_reply,
+                       jobs=jobs, on_main=on_main)
+    assert output == expected
 
 
 def test_route_skips_all_lookups_for_pull_requests(monkeypatch, capsys):
@@ -684,6 +947,7 @@ def test_route_skips_all_lookups_for_pull_requests(monkeypatch, capsys):
 
     monkeypatch.setattr(local_route, 'fetch_queue', fail)
     monkeypatch.setattr(local_route, 'fetch_active_merge_group_runs', fail)
+    monkeypatch.setattr(local_route, 'fetch_run_jobs', fail)
     assert local_route.main() == 0
     assert capsys.readouterr().out.strip() == 'local=true'
 
@@ -694,6 +958,7 @@ def test_route_keeps_a_malformed_merge_group_ref_hosted(monkeypatch, capsys):
     calls = []
     monkeypatch.setattr(local_route, 'fetch_queue', lambda: calls.append(1))
     monkeypatch.setattr(local_route, 'fetch_active_merge_group_runs', lambda: calls.append(1))
+    monkeypatch.setattr(local_route, 'fetch_run_jobs', lambda run_id: calls.append(1))
     assert local_route.main() == 0
     assert capsys.readouterr().out.strip() == 'local=false'
     assert calls == []
@@ -706,6 +971,7 @@ def test_route_keeps_a_missing_run_id_hosted(monkeypatch, capsys):
     monkeypatch.setattr(local_route, 'commit_on_main', _on_base)
     calls = []
     monkeypatch.setattr(local_route, 'fetch_active_merge_group_runs', lambda: calls.append(1))
+    monkeypatch.setattr(local_route, 'fetch_run_jobs', lambda run_id: calls.append(1))
     assert local_route.main() == 0
     assert capsys.readouterr().out.strip() == 'local=false'
     assert calls == []
@@ -733,6 +999,7 @@ def test_transport_failures_are_hosted(monkeypatch):
     assert local_route.fetch_queue() is None
     assert local_route.commit_on_main(BASE) is False
     assert local_route.fetch_active_merge_group_runs() is None
+    assert local_route.fetch_run_jobs(42) is None
 
 
 class _Reply:
@@ -807,20 +1074,70 @@ def test_commit_on_main_requires_verified_main_ancestry(monkeypatch, payload, al
 
 
 def test_fetch_active_merge_group_runs_uses_the_workflow_runs_endpoint(monkeypatch):
-    captured = {}
+    captured = []
 
     def fake_urlopen(request, timeout):
-        captured['url'] = request.full_url
-        captured['auth'] = request.get_header('Authorization')
-        return _Reply(_runs((42, 'in_progress')))
+        captured.append((request.full_url, request.get_header('Authorization')))
+        status = request.full_url.split('status=', 1)[1].split('&', 1)[0]
+        return _Reply(_runs(_run(42, status, pr=100)))
 
     monkeypatch.setattr(local_route.urllib.request, 'urlopen', fake_urlopen)
     monkeypatch.setenv('GH_TOKEN', 'synthetic-token')
     monkeypatch.setenv('GITHUB_REPOSITORY', 'M-TechLabs/MJobs')
     monkeypatch.setenv('GITHUB_API_URL', 'https://api.github.example')
-    assert local_route.fetch_active_merge_group_runs() == _runs((42, 'in_progress'))
+    expected = sorted(local_route.ACTIVE_STATUSES)
+    reply = local_route.fetch_active_merge_group_runs()
+    assert [(run['id'], run['status']) for run in reply['workflow_runs']] == [
+        (42, status) for status in expected]
+    assert captured == [
+        ('https://api.github.example/repos/M-TechLabs/MJobs/actions/workflows/'
+         'integration.yml/runs?event=merge_group&status=' + status + '&per_page=100',
+         'Bearer synthetic-token')
+        for status in expected]
+
+
+@pytest.mark.parametrize('payload', [
+    None,
+    {'errors': [{'message': 'partial'}]},
+    {'workflow_runs': [], 'total_count': 1},
+    {'workflow_runs': {}, 'total_count': 0},
+    {'workflow_runs': [], 'total_count': True},
+    {'workflow_runs': []},
+])
+def test_fetch_active_merge_group_runs_rejects_incomplete_or_bad_pages(monkeypatch, payload):
+    def fake_urlopen(request, timeout):
+        return _Reply(payload)
+
+    monkeypatch.setattr(local_route.urllib.request, 'urlopen', fake_urlopen)
+    monkeypatch.setenv('GH_TOKEN', 'synthetic-token')
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'M-TechLabs/MJobs')
+    assert local_route.fetch_active_merge_group_runs() is None
+
+
+def test_fetch_run_jobs_uses_the_latest_jobs_endpoint(monkeypatch):
+    captured = {}
+
+    def fake_urlopen(request, timeout):
+        captured['url'] = request.full_url
+        captured['auth'] = request.get_header('Authorization')
+        return _Reply(_hosted_jobs())
+
+    monkeypatch.setattr(local_route.urllib.request, 'urlopen', fake_urlopen)
+    monkeypatch.setenv('GH_TOKEN', 'synthetic-token')
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'M-TechLabs/MJobs')
+    monkeypatch.setenv('GITHUB_API_URL', 'https://api.github.example')
+    assert local_route.fetch_run_jobs(42) == _hosted_jobs()
     assert captured == {
-        'url': 'https://api.github.example/repos/M-TechLabs/MJobs/actions/workflows/'
-               'integration.yml/runs?event=merge_group&per_page=50',
+        'url': 'https://api.github.example/repos/M-TechLabs/MJobs/actions/runs/42/'
+               'jobs?filter=latest&per_page=100',
         'auth': 'Bearer synthetic-token',
     }
+
+
+@pytest.mark.parametrize('run_id', [None, True, False, 0, -1, '42'])
+def test_fetch_run_jobs_rejects_invalid_run_ids(monkeypatch, run_id):
+    def fail(*args, **kwargs):
+        raise AssertionError('invalid run id must not call the API')
+
+    monkeypatch.setattr(local_route.urllib.request, 'urlopen', fail)
+    assert local_route.fetch_run_jobs(run_id) is None
