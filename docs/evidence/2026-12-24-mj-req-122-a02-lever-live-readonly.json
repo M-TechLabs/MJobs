@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "issue": 347,
+  "requirement_id": "MJ-REQ-122.A02",
+  "parent_requirement_id": "MJ-REQ-122",
+  "result": "PARTIAL",
+  "recorded_at_utc": "2026-12-24T03:30:40Z",
+  "branch": "MulattoTech/r-347-live-validation",
+  "base_revision": "d6e5b67cf28953f98d3bf60a5b5e13ef43957bfb",
+  "tested_revision": "2551133cc96b27d2577f5e93829c26b0fc4dc356",
+  "tested_tree": "30f0c7b77b6785eb3759419cca59b8539692e87c",
+  "scope": "Follow-up to merged partial PR #2001 (2ae6f35d8) under MJ-REQ-122.A02. Closes the remaining issue #347 acceptance gap by performing bounded live read-only validation of public Lever posting pages and recording sanitized limitations and last-tested evidence; adds deterministic offline regression coverage for the observed bounded markup-limit and /apply-alias fail-closed behavior. External submission remains OFF; no credentials, cookies, browser, or anti-bot circumvention were used.",
+  "gap_analysis": {
+    "plan_row_note": "No plan.md exists in the repository or this worktree at base d6e5b67cf28953f98d3bf60a5b5e13ef43957bfb; the planning/CAPABILITY_MATRIX.json row for MJ-REQ-122.A02 and the issue #347 acceptance criteria were compared.",
+    "capability_row_before": {
+      "requirement_id": "MJ-REQ-122.A02",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-10-11-connected-feature-batch.json"
+      ],
+      "note": "Bounded implementation is integrated locally; broader requirement remains PARTIAL. See connected feature batch evidence."
+    },
+    "acceptance_before": [
+      {
+        "criterion": "Declare exact capabilities supported rather than implying unsupported behavior",
+        "status": "MET",
+        "evidence": "Merged PR #2001 Lever capabilities declaration and docstrings."
+      },
+      {
+        "criterion": "Add deterministic fixtures/contract tests",
+        "status": "MET",
+        "evidence": "Merged PR #2001 added 17 fixtures, golden reports, and tests/unit/test_lever_adapter_347.py; this follow-up adds bounded markup-limit and /apply-alias regression coverage."
+      },
+      {
+        "criterion": "Perform bounded live read-only validation where appropriate and safe",
+        "status": "NOT_RUN",
+        "evidence": "Merged evidence recorded NOT_RUN because the earlier task kept live provider calls OFF."
+      },
+      {
+        "criterion": "Record limitations and last-tested evidence",
+        "status": "PARTIAL",
+        "evidence": "Merged evidence recorded limitations but live-form limitation and capability-matrix evidence were not current."
+      },
+      {
+        "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported",
+        "status": "MET",
+        "evidence": "Merged challenge fixtures fail closed; no circumvention added."
+      }
+    ],
+    "remaining_gaps": [
+      "Bounded live read-only validation of a public Lever posting page had not been performed or recorded.",
+      "The planning/CAPABILITY_MATRIX.json row for MJ-REQ-122.A02 still cited only the 2026-10-11 shared batch evidence and lacked current Lever adapter/live-validation evidence.",
+      "No deterministic offline test pinned the live-observed bounded markup-limit fail-closed behavior through provider dispatch or the /apply alias through analyze_application_form."
+    ]
+  },
+  "capabilities": {
+    "route_normalization": true,
+    "form_metadata_extraction": true,
+    "human_review_for_uncertainty": true,
+    "mock_fixture_upload": true,
+    "document_upload": false,
+    "live_form_interaction": false,
+    "submission": false
+  },
+  "acceptance_after": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior",
+      "status": "MET",
+      "evidence": "LeverApplicationAdapter.capabilities() exact declaration and module limitations are unchanged from merged PR #2001 and pinned by tests."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests",
+      "status": "MET",
+      "evidence": "17 synthetic fixtures plus golden reports remain in tests/fixtures/adapter_347/lever/; tests/unit/test_lever_adapter_347.py now has 10 tests / 66 subtests including apply-alias dispatch and bounded markup-limit fail-closed coverage."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe",
+      "status": "MET",
+      "evidence": "Eight bounded unauthenticated GET requests with 10s timeout, disabled redirects, no cookies/auth, no browser/JS, byte caps and no raw content retained. Public Lever posting and /apply pages normalized through the allow-listed route and returned HTTP 200 HTML exceeding the 524,288-byte read cap / 100,000-character static markup cap; the adapter failed closed with REVIEW_REQUIRED/MARKUP_LIMIT_EXCEEDED and no fields. No anti-bot bypass or submission was attempted."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence",
+      "status": "MET",
+      "evidence": "This evidence records tested revision/tree, exact bounded requests/results, tests, policy checks, gitleaks result, limitations and NOT_RUN items; planning/CAPABILITY_MATRIX.json row now cites current Lever evidence."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported",
+      "status": "MET",
+      "evidence": "No circumvention code was added. Live reads used plain GET requests without JS, cookies or challenge solving; challenge markup fixtures remain fail-closed."
+    }
+  ],
+  "implemented": [
+    "Added tests/unit/test_lever_adapter_347.py coverage proving /apply aliases normalize and analyze through the canonical route and that over-limit real-page-shaped markup fails closed through both analyze_lever_markup and provider dispatch with REVIEW_REQUIRED/MARKUP_LIMIT_EXCEEDED and no fields.",
+    "Performed bounded live read-only validation against public Lever pages and recorded sanitized observations and limitations.",
+    "Updated planning/CAPABILITY_MATRIX.json MJ-REQ-122.A02 evidence and note while keeping result PARTIAL pending independent review and integration-owner acceptance."
+  ],
+  "tests_added": [
+    "tests/unit/test_lever_adapter_347.py::LeverAdapterAcceptanceTests::test_bounded_markup_limit_and_apply_alias_fail_closed"
+  ],
+  "live_read_only_validation": {
+    "performed_utc_window": "2026-12-24T03:15:00Z/2026-12-24T03:29:00Z",
+    "boundaries": {
+      "method": "GET only",
+      "timeout_seconds_per_request": 10,
+      "redirects": "disabled",
+      "accounts_or_credentials": false,
+      "cookies_or_auth_headers": false,
+      "script_execution_or_browser_navigation": false,
+      "form_fill_upload_submission_or_click": false,
+      "anti_bot_or_access_control_bypass": false,
+      "response_byte_caps": true,
+      "maximum_bytes_read_per_response": 524288,
+      "raw_response_content_retained": false,
+      "total_requests": 8
+    },
+    "requests": [
+      {
+        "requested_url": "https://jobs.lever.co/lever",
+        "purpose": "public board landing probe",
+        "status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "bytes_read": 262144,
+        "truncated": true,
+        "body_prefix_sha256": "dde586a07c946d97dc99cd99c284917b2e5b9c38506732351469bf7d16742a7d"
+      },
+      {
+        "requested_url": "https://jobs.lever.co/lever",
+        "purpose": "bounded prefix recheck for posting identifiers",
+        "status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "bytes_read": 262144,
+        "truncated": true,
+        "body_prefix_sha256": null
+      },
+      {
+        "requested_url": "https://jobs.lever.co/lever/84963f7c-5208-4789-813f-59b515174479",
+        "purpose": "validate UUID-shaped candidate found in board prefix",
+        "status": 404,
+        "content_type": "text/html; charset=utf-8",
+        "bytes_read": 0,
+        "truncated": false,
+        "body_prefix_sha256": null
+      },
+      {
+        "requested_url": "https://api.lever.co/v0/postings/lever?mode=json&limit=5",
+        "purpose": "public postings API discovery probe",
+        "status": 200,
+        "content_type": "application/json; charset=utf-8",
+        "bytes_read": 2,
+        "truncated": false,
+        "body_prefix_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "parsed_records": 0
+      },
+      {
+        "requested_url": "https://api.lever.co/v0/postings/leverdemo?mode=json&limit=5",
+        "purpose": "public postings API discovery to select one current public posting",
+        "status": 200,
+        "content_type": "application/json; charset=utf-8",
+        "bytes_read": 39683,
+        "truncated": false,
+        "body_prefix_sha256": "ee2c8065a8cde5a1ef7655438803d07e893f6d5ff5e9d3e98dcc1d8686ebc976",
+        "parsed_records": 5,
+        "selected_hosted_url": "https://jobs.lever.co/leverdemo/ad208490-4052-4f91-a57e-433f2d1e484b"
+      },
+      {
+        "requested_url": "https://jobs.lever.co/leverdemo/55320787-5ca3-4d4b-9c9a-99d26c6172af",
+        "purpose": "stale public posting URL from web-search discovery",
+        "status": 404,
+        "content_type": "text/html; charset=utf-8",
+        "bytes_read": 0,
+        "truncated": false,
+        "body_prefix_sha256": null
+      },
+      {
+        "requested_url": "https://jobs.lever.co/leverdemo/ad208490-4052-4f91-a57e-433f2d1e484b",
+        "purpose": "canonical public posting page for adapter route/analysis validation",
+        "status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "bytes_read": 524288,
+        "truncated": true,
+        "body_prefix_sha256": "6cd24df6fb08a15b1a54c92163be5445aff1e2aba7960d78881ac0648a2d31f7"
+      },
+      {
+        "requested_url": "https://jobs.lever.co/leverdemo/ad208490-4052-4f91-a57e-433f2d1e484b/apply",
+        "purpose": "public posting /apply alias page for adapter route/analysis validation",
+        "status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "bytes_read": 524288,
+        "truncated": true,
+        "body_prefix_sha256": "808952b253505d6b1d09f5dc7f12ecd09365dc7ba7bdf3441b08a98f2d4f150e"
+      }
+    ],
+    "adapter_contract_result": {
+      "route_normalization_canonical_posting": {
+        "accepted": true,
+        "provider": "lever",
+        "tenant": "leverdemo",
+        "url_host": "jobs.lever.co",
+        "canonical_url_matches_input": true
+      },
+      "route_normalization_apply_alias": {
+        "accepted": true,
+        "aliased_to_canonical_posting": true
+      },
+      "posting_page_analysis": {
+        "adapter_report_status": "REVIEW_REQUIRED",
+        "adapter_report_reason": "MARKUP_LIMIT_EXCEEDED",
+        "adapter_report_field_count": 0,
+        "raw_analysis_status": "UNKNOWN",
+        "raw_analysis_reason": "MARKUP_LIMIT_EXCEEDED",
+        "raw_analysis_field_count": 0
+      },
+      "apply_page_analysis": {
+        "adapter_report_status": "REVIEW_REQUIRED",
+        "adapter_report_reason": "MARKUP_LIMIT_EXCEEDED",
+        "adapter_report_field_count": 0,
+        "raw_analysis_status": "UNKNOWN",
+        "raw_analysis_reason": "MARKUP_LIMIT_EXCEEDED",
+        "raw_analysis_field_count": 0
+      }
+    },
+    "interpretation": "The public Lever posting and /apply pages returned HTTP 200 HTML larger than the bounded 524,288-byte read cap. The adapter's static markup analyzer therefore received an over-limit document and truthfully failed closed with REVIEW_REQUIRED/MARKUP_LIMIT_EXCEEDED and no fields or values. This is a bounded read-only validation of route acceptance and fail-closed behavior; it does not establish live form metadata extraction and no browser, script execution, hidden API extraction, challenge bypass, or submission was attempted to make the integration appear supported."
+  },
+  "validation": [
+    {
+      "command": "python -m pytest -q tests/unit/test_lever_adapter_347.py",
+      "revision": "2551133cc96b27d2577f5e93829c26b0fc4dc356",
+      "result": "PASS",
+      "detail": "10 passed, 66 subtests passed in 1.18s. Python 3.12.10, pytest 9.2.0; offline only."
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_lever_adapter_347.py tests/unit/test_lever_application_adapter.py tests/unit/test_lever_markup.py tests/unit/test_application_form_review_providers.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_adapter_capability_225.py tests/unit/test_greenhouse_lever_detection_declarations.py tests/unit/test_lever_detection_contract_319.py",
+      "revision": "2551133cc96b27d2577f5e93829c26b0fc4dc356",
+      "result": "PASS",
+      "detail": "190 passed, 159 subtests passed in 4.27s."
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_lever_form_review_flow.py tests/integration/test_lever_form_review_security.py",
+      "revision": "2551133cc96b27d2577f5e93829c26b0fc4dc356",
+      "result": "PASS",
+      "detail": "13 passed, 9 skipped (PostgreSQL opt-in tests NOT_RUN), 15 subtests passed in 23.27s."
+    },
+    {
+      "command": "python -m pytest -q tests/browser/test_lever_application_adapter.py",
+      "revision": "2551133cc96b27d2577f5e93829c26b0fc4dc356",
+      "result": "PASS",
+      "detail": "2 passed, 6 subtests passed in 1.22s; local synthetic Chromium fixture only."
+    },
+    {
+      "command": "python -m tools.ci.check_repository",
+      "revision": "2551133cc96b27d2577f5e93829c26b0fc4dc356",
+      "result": "PASS",
+      "detail": "Public repository policy: PASS (0 errors)."
+    },
+    {
+      "command": "python -m tools.ownership_index --check",
+      "revision": "2551133cc96b27d2577f5e93829c26b0fc4dc356",
+      "result": "PASS",
+      "detail": "Ownership index current: docs/OWNERSHIP_INDEX.json (no AREA.md changed)."
+    },
+    {
+      "command": "python -m tools.verification.catalogue",
+      "revision": "2551133cc96b27d2577f5e93829c26b0fc4dc356",
+      "result": "PASS",
+      "detail": "Catalogue validation: PASS."
+    },
+    {
+      "command": "python -m tools.verification.progress validate",
+      "revision": "2551133cc96b27d2577f5e93829c26b0fc4dc356",
+      "result": "PASS",
+      "detail": "Progress journal validation: PASS."
+    },
+    {
+      "command": "python -m tools.verification.progress_dashboard --check",
+      "revision": "2551133cc96b27d2577f5e93829c26b0fc4dc356",
+      "result": "PASS",
+      "detail": "Progress dashboard: CURRENT."
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit 2551133cc96b27d2577f5e93829c26b0fc4dc356",
+      "revision": "2551133cc96b27d2577f5e93829c26b0fc4dc356",
+      "result": "PASS",
+      "detail": "Provenance complete for 1 source file."
+    },
+    {
+      "command": "docker run --rm -v <fresh-temp-clone>:/repo -w /repo ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git . --log-opts=origin/main..HEAD --redact --no-banner --report-format json --report-path /tmp/gitleaks-report.json --gitleaks-ignore-path .gitleaksignore",
+      "revision": "2551133cc96b27d2577f5e93829c26b0fc4dc356",
+      "result": "PASS",
+      "detail": "Fresh temporary clone of branch; pinned gitleaks v8.30.1 image: 1 commit scanned, no leaks found."
+    },
+    {
+      "command": "git diff --check",
+      "revision": "2551133cc96b27d2577f5e93829c26b0fc4dc356",
+      "result": "PASS",
+      "detail": "No whitespace errors."
+    }
+  ],
+  "source_sha256": [
+    {
+      "path": "services/applications/adapters/lever.py",
+      "sha256": "FAD30B61E440BC57E78D9404B5DA9A2E2E375CF6E1F603F7B0A699F96284913E"
+    },
+    {
+      "path": "services/applications/adapters/lever_markup.py",
+      "sha256": "68E849CD7EEA8E778D9C2F747E7A6670B94F15FE14771B3E8393EE1D8EE6E602"
+    },
+    {
+      "path": "tests/unit/test_lever_adapter_347.py",
+      "sha256": "1E2565FDF37A6D4D17C313D99B6ABCD57EAD29E929EA5FE5C1F2DAB6DB79D580"
+    }
+  ],
+  "not_run": [
+    "Live public form fill, upload, submit click, confirmation, or external submission: OFF; no credentials or personal data used.",
+    "Full tests/unit, full browser suite, PostgreSQL/Redis integration (9 opt-in Lever PostgreSQL tests skipped), Docker Compose, web build, and hosted CI checks.",
+    "Independent non-author review of this exact head and canonical acceptance promotion: not performed by this worker."
+  ],
+  "limitations": [
+    "The Lever adapter remains review-first only: public autofill, public document upload, live form interaction, submission, and confirmation are unsupported and declared false.",
+    "Bounded live read-only validation observed HTTP 200 public Lever pages larger than the bounded read/static-analysis caps, so the adapter failed closed with REVIEW_REQUIRED/MARKUP_LIMIT_EXCEEDED and no fields. Live form metadata extraction from real Lever pages is not established and would require a separately reviewed bounded extraction design; no cap relaxation or challenge bypass was attempted.",
+    "mock_fixture_upload is inherited from GreenhouseApplicationAdapter, loopback-only, and rejects public Lever origins with GREENHOUSE_FIXTURE_ORIGIN_REQUIRED.",
+    "No plan.md exists in the repository/worktree; planning/CAPABILITY_MATRIX.json row for MJ-REQ-122.A02 was updated with current evidence and note while result remains PARTIAL pending independent review and integration-owner acceptance. Parent MJ-REQ-122 remains PARTIAL and external submission remains OFF."
+  ],
+  "policy": {
+    "external_submission": "OFF",
+    "live_form_interaction": "OFF",
+    "bounded_live_read_only_validation": "PERFORMED_NO_CREDENTIALS_NO_BROWSER",
+    "anti_bot_or_access_control_circumvention": false,
+    "secrets_or_settings_changed": false,
+    "force_push_used": false,
+    "tests_use_fixtures_or_mocks_only": true
+  }
+}

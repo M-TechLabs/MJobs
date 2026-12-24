@@ -1,8 +1,10 @@
 """Review-first route and form metadata boundary for Workable applications.
 
 This adapter recognizes public Workable job routes and reuses the shared
-value-free form analyzer. Unknown prompts and challenge-protected controls
-require manual review. It has no live form action or submission path.
+value-free form analyzer. Challenge widgets are refused before metadata or
+control-state reads, and unknown prompts, ARIA read-only controls, transformed
+clipping containers, or challenge-protected controls require manual review.
+It has no live form action, upload, confirmation, or submission path.
 """
 from __future__ import annotations
 
@@ -28,10 +30,12 @@ _CHALLENGE_MARKERS = re.compile(
 )
 _CHALLENGE_SELECTOR = (
     'iframe[src*="captcha" i], iframe[title*="captcha" i], '
-    '[class*="captcha" i], [id*="captcha" i], '
+    'iframe[src*="challenge" i], iframe[title*="challenge" i], '
+    '[class*="captcha" i], [id*="captcha" i], [name*="captcha" i], '
     'iframe[src*="turnstile" i], iframe[src*="challenges.cloudflare.com" i], '
     '[class*="turnstile" i], [id*="turnstile" i], '
-    '[class*="cf-chl-" i], [id*="cf-chl-" i], [data-sitekey]'
+    '[class*="cf-chl-" i], [id*="cf-chl-" i], [data-cf-chl], '
+    '[class*="challenge" i], [id*="challenge" i], [data-sitekey]'
 )
 _INTERACTIVE_INPUT_TYPES = {
     "text", "email", "tel", "url", "search", "number", "date",
@@ -57,8 +61,18 @@ _CONTROL_INTERACTIVITY_SCRIPT = r"""nodes => nodes.map(node => {
     && rect.width > 0 && rect.height > 0
     && rect.left >= viewportLeft && rect.top >= viewportTop
     && rect.right <= viewportRight && rect.bottom <= viewportBottom;
-  for (let ancestor = node; visible && ancestor; ancestor = ancestor.parentElement) {
-    const style = getComputedStyle(ancestor);
+  const ancestors = [];
+  for (let current = node; current; current = current.parentElement) ancestors.push(current);
+  const styles = ancestors.map(current => getComputedStyle(current));
+  const hasNonIdentityTransform = style => (
+    style.transform !== 'none' || !['none', '1'].includes(style.scale)
+    || !['none', '0deg'].includes(style.rotate)
+    || !['none', '0px'].includes(style.translate)
+    || !['1', 'normal'].includes(style.zoom)
+  );
+  for (let index = 0; index < ancestors.length; index += 1) {
+    const ancestor = ancestors[index];
+    const style = styles[index];
     if (ancestor.hidden || ancestor.getAttribute('aria-hidden') === 'true'
         || ancestor.getAttribute('aria-disabled') === 'true'
         || style.display === 'none' || style.visibility === 'hidden'
@@ -68,17 +82,32 @@ _CONTROL_INTERACTIVITY_SCRIPT = r"""nodes => nodes.map(node => {
         || style.maskImage !== 'none' || style.filter !== 'none') {
       visible = false;
     }
-    if (ancestor !== node) {
-      const ancestorRect = ancestor.getBoundingClientRect();
-      const clipLeft = ancestorRect.left + ancestor.clientLeft;
-      const clipTop = ancestorRect.top + ancestor.clientTop;
-      const clipRight = clipLeft + ancestor.clientWidth;
-      const clipBottom = clipTop + ancestor.clientHeight;
-      if ((['hidden', 'clip', 'scroll', 'auto'].includes(style.overflowX)
-           && (rect.left < clipLeft || rect.right > clipRight))
-          || (['hidden', 'clip', 'scroll', 'auto'].includes(style.overflowY)
-              && (rect.top < clipTop || rect.bottom > clipBottom))) {
-        visible = false;
+    if (visible && index > 0) {
+      const clipsX = ['hidden', 'clip', 'scroll', 'auto'].includes(style.overflowX);
+      const clipsY = ['hidden', 'clip', 'scroll', 'auto'].includes(style.overflowY);
+      if (clipsX || clipsY) {
+        let transformedClip = false;
+        for (let transformIndex = index; transformIndex < styles.length; transformIndex += 1) {
+          if (hasNonIdentityTransform(styles[transformIndex])) {
+            transformedClip = true;
+            break;
+          }
+        }
+        if (transformedClip) {
+          // Client rects and clientWidth/Height use different coordinate spaces
+          // under a transform; fail closed instead of guessing visibility.
+          visible = false;
+        } else {
+          const ancestorRect = ancestor.getBoundingClientRect();
+          const clipLeft = ancestorRect.left + ancestor.clientLeft;
+          const clipTop = ancestorRect.top + ancestor.clientTop;
+          const clipRight = clipLeft + ancestor.clientWidth;
+          const clipBottom = clipTop + ancestor.clientHeight;
+          if ((clipsX && (rect.left < clipLeft || rect.right > clipRight))
+              || (clipsY && (rect.top < clipTop || rect.bottom > clipBottom))) {
+            visible = false;
+          }
+        }
       }
     }
   }
@@ -102,10 +131,18 @@ _CONTROL_INTERACTIVITY_SCRIPT = r"""nodes => nodes.map(node => {
     'text', 'email', 'tel', 'url', 'search', 'number', 'date',
     'datetime-local', 'time', 'month', 'week', 'checkbox', 'radio', 'password'
   ]);
+  let ariaReadonly = false;
+  for (let current = node; current; current = current.parentElement) {
+    const value = current.getAttribute('aria-readonly');
+    if (value !== null && String(value).trim().toLowerCase() !== 'false') {
+      ariaReadonly = true;
+      break;
+    }
+  }
   const inert = node.closest('[inert]') !== null;
   const interactive = !inert && (tag === 'select' || tag === 'textarea'
     || (tag === 'input' && interactiveTypes.has(inputType)));
-  const editable = !inert && !node.matches(':disabled')
+  const editable = !inert && !ariaReadonly && !node.matches(':disabled')
     && !((tag === 'input' || tag === 'textarea') && node.readOnly);
   return {
     tag,
@@ -148,12 +185,6 @@ class WorkableApplicationAdapter:
     def analyze_page(self, page, *, check=None) -> dict:
         """Analyze value-free controls and detect common embedded challenge widgets."""
         if check is not None:
-            analysis = analyze_form_page(page, check=check)
-        else:
-            analysis = analyze_form_page(page)
-        if analysis.get("status") != "PASS":
-            return analysis
-        if check is not None:
             check()
         try:
             challenge_count = count_page_selector(
@@ -170,6 +201,14 @@ class WorkableApplicationAdapter:
             check()
         if challenge_count:
             return {"status": "UNKNOWN", "reason": "CHALLENGE_PROTECTED_FORM", "fields": []}
+        if check is not None:
+            check()
+        if check is not None:
+            analysis = analyze_form_page(page, check=check)
+        else:
+            analysis = analyze_form_page(page)
+        if analysis.get("status") != "PASS":
+            return analysis
         if check is not None:
             check()
         try:
