@@ -1162,6 +1162,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     from apps.api.application_automation_modes import create_application_automation_modes_router
     app.include_router(create_application_automation_modes_router(store))
     app.include_router(create_automation_global_switches_router(store))
+    from apps.api.application_rules import create_application_rules_router
+    app.include_router(create_application_rules_router(store))
     from apps.api.daily_review_inbox_routes import create_daily_review_inbox_router
     app.include_router(create_daily_review_inbox_router(store))
     from apps.api.resume_outcomes import create_resume_outcomes_router
@@ -1734,6 +1736,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if ('preferences' in payload
                 and 'automation_switches' not in value.preferences.model_fields_set):
             payload['preferences'].pop('automation_switches')
+        if ('preferences' in payload
+                and 'application_rules' not in value.preferences.model_fields_set):
+            payload['preferences'].pop('application_rules', None)
         try:
             version = store.save_profile(payload, expected_version=value.expected_version,
                                          require_expected_version=True)

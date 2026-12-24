@@ -62,6 +62,11 @@ class RulesAdmissionTests(unittest.TestCase):
         with patch.dict(os.environ, environ or {}):
             return authorize_submission(self.store, self.application, 95)
 
+    def _set_profile_rules(self, settings):
+        profile = self.store.profile("fixture")
+        profile["preferences"]["application_rules"] = settings
+        self.store.save_profile(profile, expected_version=profile["version"])
+
     def test_disabled_by_default_matches_unwired_behavior(self):
         baseline = self._authorize()
         with patch("services.applications.submission_admission.evaluate_application_rules",
@@ -99,6 +104,27 @@ class RulesAdmissionTests(unittest.TestCase):
                                     rg.RULES_SETTING_NAME: json.dumps(allow)})
         self.assertEqual(decision, baseline)
         self.assertEqual(self._state()[0], "READY_TO_SUBMIT")
+
+    def test_profile_rules_apply_without_env_and_override_env(self):
+        baseline = self._authorize()
+        self.assertEqual(baseline.reasons, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
+        deny = [{"id": "never", "field": "match_score", "op": "gte", "value": 101}]
+        allow = [{"id": "ok", "field": "match_score", "op": "gte", "value": 0}]
+        self._set_profile_rules({"enabled": True, "rules": deny})
+        before = self._state()
+        denied = self._authorize()
+        self.assertEqual(denied.reasons[0], rg.RULES_DENIED)
+        self.assertEqual(self._state(), before)
+        # Profile rules take precedence over deployment env rules.
+        self._set_profile_rules({"enabled": True, "rules": allow})
+        profile_baseline = self._authorize()
+        self.assertEqual(profile_baseline, baseline)
+        env_deny = {rg.ENABLED_SETTING_NAME: "true",
+                    rg.RULES_SETTING_NAME: json.dumps(deny)}
+        self.assertEqual(self._authorize(env_deny), baseline)
+        # A saved but disabled ruleset overrides deployment env rules too.
+        self._set_profile_rules({"enabled": False, "rules": deny})
+        self.assertEqual(self._authorize(env_deny), baseline)
 
 
 if __name__ == "__main__":

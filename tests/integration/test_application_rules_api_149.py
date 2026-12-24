@@ -1,0 +1,222 @@
+"""MJ-REQ-149 per-profile application rule configuration API."""
+import os
+import tempfile
+import unittest
+from copy import deepcopy
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from apps.api.main import create_app
+from packages.persistence.store import Store
+from services.applications import rule_gate as rg
+from tests.integration.test_spine import PROFILE
+
+ISSUE_RULES = [
+    {"id": "score", "field": "match_score", "op": "gte", "value": 85},
+    {"id": "remote", "field": "remote", "op": "is_true"},
+    {"id": "salary", "field": "salary", "op": "salary_minimum", "value": 100000,
+     "allow_unknown": True},
+    {"id": "level", "field": "experience_level", "op": "level_below", "value": "SENIOR"},
+    {"id": "blacklist", "field": "blacklisted_company", "op": "is_false"},
+    {"id": "clearance", "field": "clearance_required", "op": "is_false"},
+]
+NORMALIZED_RULES = [
+    {"id": "score", "field": "match_score", "op": "gte", "value": 85, "allow_unknown": False},
+    {"id": "remote", "field": "remote", "op": "is_true", "allow_unknown": False},
+    {"id": "salary", "field": "salary", "op": "salary_minimum", "value": 100000,
+     "allow_unknown": True},
+    {"id": "level", "field": "experience_level", "op": "level_below", "value": "SENIOR",
+     "allow_unknown": False},
+    {"id": "blacklist", "field": "blacklisted_company", "op": "is_false",
+     "allow_unknown": False},
+    {"id": "clearance", "field": "clearance_required", "op": "is_false",
+     "allow_unknown": False},
+]
+
+
+class ApplicationRulesApiTests(unittest.TestCase):
+    def setUp(self):
+        for name in (rg.ENABLED_SETTING_NAME, rg.RULES_SETTING_NAME):
+            os.environ.pop(name, None)
+        self.temp = tempfile.TemporaryDirectory(prefix="mjobs-application-rules-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.store = Store(f"sqlite:///{(self.root / 'profile.db').as_posix()}")
+        self.store.migrate()
+        self.addCleanup(self.store.engine.dispose)
+        self.store.bind_workspace_mode("FIXTURE")
+        self.profile_id = "application-rules-profile"
+        self.store.save_profile(deepcopy(PROFILE) | {"id": self.profile_id})
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root,
+            "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+        ))
+        self.addCleanup(self.client.close)
+
+    def _read(self, profile_id=None):
+        response = self.client.get(
+            f"/profiles/{profile_id or self.profile_id}/application-rules",
+        )
+        return response
+
+    def _put(self, application_rules, profile_id=None, expected_version=None):
+        selected = profile_id or self.profile_id
+        current = self._read(selected)
+        self.assertEqual(current.status_code, 200, current.text)
+        return self.client.put(
+            f"/profiles/{selected}/application-rules",
+            json={
+                "expected_version": expected_version or current.json()["version"],
+                "application_rules": application_rules,
+            },
+        )
+
+    def _profile_payload(self):
+        profile = self.store.profile(self.profile_id)
+        facts = [{
+            "id": row.get("fact_id", row.get("id")),
+            "text": row["text"],
+            "source": row["source"],
+            "verified": row["verified"],
+            "user_approved": row["user_approved"],
+            "confidence": row["confidence"],
+            "kind": row.get("kind", "skill"),
+        } for row in profile["facts"]]
+        return {key: deepcopy(profile[key]) for key in (
+            "id", "name", "email", "contact", "preferences", "answers",
+        )} | {"facts": facts, "expected_version": profile["version"]}
+
+    def test_default_readback_save_and_profile_isolation(self):
+        initial = self._read()
+        self.assertEqual(initial.status_code, 200, initial.text)
+        data = initial.json()
+        self.assertEqual(data, {
+            "profile_id": self.profile_id,
+            "version": data["version"],
+            "application_rules": {"enabled": False, "rules": []},
+            "effective": {"active": False, "source": "NONE", "rules": []},
+            "external_submission_enabled": False,
+        })
+        second_id = "application-rules-profile-2"
+        self.store.save_profile(deepcopy(PROFILE) | {"id": second_id})
+
+        saved = self._put({"enabled": True, "rules": ISSUE_RULES})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        saved_data = saved.json()
+        self.assertNotEqual(saved_data["version"], data["version"])
+        self.assertEqual(saved_data["application_rules"],
+                         {"enabled": True, "rules": NORMALIZED_RULES})
+        self.assertEqual(saved_data["effective"], {
+            "active": True, "source": "PROFILE", "rules": NORMALIZED_RULES,
+        })
+        self.assertIs(saved_data["external_submission_enabled"], False)
+        self.assertEqual(self._read().json(), saved_data)
+        self.assertEqual(self._read(second_id).json()["application_rules"],
+                         {"enabled": False, "rules": []})
+        self.assertEqual(self._read(second_id).json()["effective"]["source"], "NONE")
+        self.assertEqual(
+            self.store.profile(self.profile_id)["preferences"]["application_rules"],
+            {"enabled": True, "rules": NORMALIZED_RULES},
+        )
+        settings = self.client.get("/settings")
+        self.assertEqual(settings.status_code, 200, settings.text)
+        self.assertIs(settings.json()["external_submission_enabled"], False)
+
+    def test_profile_update_omitting_rules_preserves_saved_rules(self):
+        saved = self._put({"enabled": True, "rules": ISSUE_RULES})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        legacy_payload = self._profile_payload()
+        legacy_payload["preferences"].pop("application_rules")
+        legacy_payload["name"] = "Synthetic Updated Name"
+        updated = self.client.put("/profiles", json=legacy_payload)
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(self._read().json()["application_rules"],
+                         {"enabled": True, "rules": NORMALIZED_RULES})
+
+    def test_invalid_rules_stale_version_and_unknown_profile_are_rejected(self):
+        before = self._read().json()
+        invalid_settings = [
+            {"enabled": True, "rules": []},
+            {"enabled": True, "rules": [{"id": "a", "field": "match_score", "op": "bogus"}]},
+            {"enabled": True, "rules": [{"id": "a", "field": "match_score", "op": "gte", "value": "85"}]},
+            {"enabled": True, "rules": [{"id": "a", "field": "match_score", "op": "gte", "value": True}]},
+            {"enabled": True, "rules": [{"id": "a", "field": "remote", "op": "is_true", "value": True}]},
+            {"enabled": True, "rules": [{"id": "a", "field": "remote", "op": "eq"}]},
+            {"enabled": True, "rules": [{"id": "a", "field": "remote", "op": "in", "value": []}]},
+            {"enabled": True, "rules": [{"id": "a", "field": "match_score", "op": "gte", "value": 1},
+                                        {"id": "a", "field": "match_score", "op": "lte", "value": 2}]},
+            {"enabled": True, "rules": [{"id": "a", "field": "remote", "op": "eq", "value": True, "x": 1}]},
+            {"enabled": True, "rules": [{"id": "a", "field": "remote", "op": "eq", "value": True}] * 51},
+            {"enabled": 1, "rules": ISSUE_RULES},
+            {"enabled": False, "rules": "not-a-list"},
+            {"enabled": False, "rules": [], "extra": True},
+        ]
+        for settings in invalid_settings:
+            with self.subTest(settings=repr(settings)[:90]):
+                rejected = self.client.put(
+                    f"/profiles/{self.profile_id}/application-rules",
+                    json={"expected_version": before["version"],
+                          "application_rules": settings},
+                )
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+                self.assertEqual(self._read().json(), before)
+        for body in (
+            {"expected_version": before["version"]},
+            {"application_rules": {"enabled": False, "rules": []}},
+            {"expected_version": "not-a-version", "application_rules": {"enabled": False, "rules": []}},
+            {"expected_version": before["version"], "application_rules": {"enabled": False, "rules": []},
+             "extra": True},
+        ):
+            with self.subTest(body=body):
+                rejected = self.client.put(
+                    f"/profiles/{self.profile_id}/application-rules", json=body,
+                )
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+                self.assertEqual(self._read().json(), before)
+
+        stale = self._put({"enabled": True, "rules": ISSUE_RULES}, expected_version="f" * 64)
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(stale.json()["detail"]["code"], "APPLICATION_RULES_PROFILE_STALE")
+        self.assertEqual(self._read().json(), before)
+
+        self.assertEqual(self._read("missing-profile").status_code, 404)
+        self.assertEqual(self._read("missing-profile").json()["detail"]["code"],
+                         "PROFILE_NOT_FOUND")
+        missing = self.client.put(
+            "/profiles/missing-profile/application-rules",
+            json={"expected_version": "f" * 64,
+                  "application_rules": {"enabled": False, "rules": []}},
+        )
+        self.assertEqual(missing.status_code, 404, missing.text)
+        self.assertEqual(missing.json()["detail"]["code"], "PROFILE_NOT_FOUND")
+
+    def test_saved_disabled_ruleset_reports_none_and_overrides_deployment_env(self):
+        saved = self._put({"enabled": False, "rules": ISSUE_RULES})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["application_rules"],
+                         {"enabled": False, "rules": NORMALIZED_RULES})
+        self.assertEqual(saved.json()["effective"],
+                         {"active": False, "source": "NONE", "rules": []})
+
+        legacy = self._put({"enabled": False, "rules": []})
+        self.assertEqual(legacy.status_code, 200, legacy.text)
+        self.assertEqual(legacy.json()["effective"]["source"], "NONE")
+        # With deployment rules configured, a legacy empty/disabled profile
+        # still inherits that deployment gate.
+        os.environ[rg.ENABLED_SETTING_NAME] = "true"
+        os.environ[rg.RULES_SETTING_NAME] = '[{"id":"ok","field":"match_score","op":"gte","value":0}]'
+        try:
+            self.assertEqual(self._read().json()["effective"], {
+                "active": True,
+                "source": "DEPLOYMENT",
+                "rules": [{"id": "ok", "field": "match_score", "op": "gte",
+                           "value": 0, "allow_unknown": False}],
+            })
+        finally:
+            os.environ.pop(rg.ENABLED_SETTING_NAME, None)
+            os.environ.pop(rg.RULES_SETTING_NAME, None)
+
+
+if __name__ == "__main__":
+    unittest.main()
