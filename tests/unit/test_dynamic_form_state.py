@@ -182,6 +182,48 @@ class DynamicFormStateTests(unittest.TestCase):
         )
         self.assertEqual(recovered, first)
 
+    def test_repeatable_select_rows_require_current_choices(self):
+        schema = {
+            **FORM,
+            "repeatable_groups": [{
+                **FORM["repeatable_groups"][0],
+                "fields": [
+                    {"question_id": "employer", "kind": "select", "required": True,
+                     "options": ["Acme", "Beta"]},
+                    {"question_id": "role", "kind": "text", "required": True},
+                ],
+            }],
+        }
+        base_answers = {
+            "country": "United States",
+            "region": "Oklahoma",
+            "has_experience": "yes",
+            "years": "4",
+            "experience[work-a].role": "Engineer",
+        }
+        invalid = reconcile_dynamic_form_state(
+            schema,
+            {**base_answers, "experience[work-a].employer": "Outside"},
+            expanded_sections=["optional_details"],
+            repeatable_rows={"experience": ["work-a"]},
+        )
+        self.assertEqual(invalid["status"], "PASS")
+        self.assertEqual(invalid["fields_by_id"]["experience[work-a].employer"]["reason"],
+                         "ANSWER_NOT_IN_CURRENT_CHOICES")
+        self.assertFalse(invalid["fields_by_id"]["experience[work-a].employer"]["answer_valid"])
+        self.assertIn("experience[work-a].employer", invalid["unresolved_required_field_ids"])
+        self.assertNotIn("Outside", str(invalid))
+
+        valid = reconcile_dynamic_form_state(
+            schema,
+            {**base_answers, "experience[work-a].employer": "Acme"},
+            expanded_sections=["optional_details"],
+            repeatable_rows={"experience": ["work-a"]},
+        )
+        self.assertTrue(valid["fields_by_id"]["experience[work-a].employer"]["answer_valid"])
+        self.assertEqual(valid["unresolved_required_field_ids"], [])
+        self.assertTrue(valid["complete"])
+
 
 if __name__ == "__main__":
     unittest.main()

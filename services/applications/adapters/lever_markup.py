@@ -1,10 +1,27 @@
-"""Value-free, bounded extraction of static Lever form control metadata."""
+"""Value-free, bounded extraction of static Lever form control metadata.
+
+Implemented surface: one bounded static HTML form (or a projected control
+list) is inspected locally with the shared value-free analyzer. Only
+allow-listed control attributes, label copy, and option labels are retained;
+control values, answers, and selected options are discarded, and textarea
+content is treated as a raw value that is never read as label metadata or
+parsed as markup. HTML's self-closing slash is not an end tag for non-void
+elements, so textarea/raw-text/label/form content stays raw or open until its
+real end tag appears; unclosed elements fail closed.
+
+Limitations: challenge-protected, malformed, multi-form, outside-control,
+non-native interactive, and over-limit markup fail closed with a fixed reason
+and no fields. This module performs no network request, browser navigation,
+document upload, form interaction, or submission, and adds no anti-bot or
+access-control circumvention.
+"""
 from __future__ import annotations
 
 from collections.abc import Mapping
 from html import unescape
 
 from services.applications.form_analysis import analyze_controls
+from services.applications.form_html_context import StaticFormContext
 
 
 MAX_MARKUP_LENGTH = 100_000
@@ -23,8 +40,8 @@ _RAW_TEXT_ELEMENTS = {
     "script", "style", "title", "textarea", "xmp", "iframe", "noembed",
     "noframes", "plaintext",
 }
-# Template and noscript content is parsed as markup in HTML and can nest in
-# ways a value-free static extractor cannot safely ignore; fail closed instead.
+# Template and noscript content is parsed as markup in HTML. A balanced element
+# is ignored; nesting one inside another is ambiguous and fails closed.
 _AMBIGUOUS_CONTENT_ELEMENTS = {"template", "noscript"}
 _ASCII_WHITESPACE = "\t\n\f\r "
 _TAG_NAME_EXTRA = ":_.-"
@@ -100,6 +117,10 @@ class _StaticFormParser:
         self.form_count = 0
         self.active_form = False
         self.outside_form_controls = False
+        self.context = StaticFormContext()
+        # HTML textarea content is a control value (raw text), not prompt copy
+        # or markup. Track it so it cannot leak into labels or add controls.
+        self.textarea_open = False
 
     def _challenge(self, value):
         text = str(value or "").casefold()
@@ -300,6 +321,8 @@ class _StaticFormParser:
 
     def handle_starttag(self, tag, attrs):
         tag = tag.casefold()
+        if self.textarea_open:
+            return
         names = [str(key).casefold() for key, _ in attrs]
         if len(names) != len(set(names)):
             self.invalid_attributes = True
@@ -312,17 +335,22 @@ class _StaticFormParser:
             self._challenge(value)
 
         all_attrs = {str(key).casefold(): str(value or "") for key, value in attrs}
-        if tag in _AMBIGUOUS_CONTENT_ELEMENTS:
-            raise _MarkupParseError
         if self.ignored_stack:
+            if tag in _AMBIGUOUS_CONTENT_ELEMENTS:
+                raise _MarkupParseError
             return
-        if tag in _RAW_TEXT_ELEMENTS and tag != "textarea":
+        if tag in _AMBIGUOUS_CONTENT_ELEMENTS or (
+                tag in _RAW_TEXT_ELEMENTS and tag != "textarea"):
             self.ignored_stack.append(tag)
+            if self.active_form:
+                self.context.start_tag(tag, all_attrs)
             return
 
         if tag == "form":
             self.form_count += 1
             self.active_form = True
+            if self.form_count == 1:
+                self.context.start_form()
             return
         if not self.active_form:
             if tag in {"input", "select", "textarea"}:
@@ -337,6 +365,7 @@ class _StaticFormParser:
                     and all_attrs["contenteditable"].casefold() != "false")):
             self.unsupported_interactive_control = True
 
+        control = None
         if tag in {"input", "select", "textarea"}:
             if len(self.controls) < 101:
                 control = {"tag": tag, "labels": [], "options": []}
@@ -358,9 +387,8 @@ class _StaticFormParser:
                     label["wrapped_index"] = len(self.controls) - 1
             if tag == "textarea":
                 # A textarea's initial content is its value, not a label or
-                # markup. Consume it until the matching end tag. Self-closing
-                # textarea syntax does not close the element in HTML.
-                self.ignored_stack.append("textarea")
+                # markup. Self-closing syntax does not close it in HTML.
+                self.textarea_open = True
 
         if tag == "label":
             self.label_stack.append({
@@ -370,16 +398,26 @@ class _StaticFormParser:
             self.option_index = self.select_index
             if self.option_index < len(self.controls):
                 self.controls[self.option_index]["options"].append("")
+        self.context.start_tag(tag, all_attrs, control=control)
 
     def handle_endtag(self, tag):
         tag = tag.casefold()
+        if self.textarea_open:
+            if tag == "textarea":
+                self.textarea_open = False
+                self.context.end_tag(tag)
+            return
         if self.ignored_stack:
             if self.ignored_stack[-1] == "plaintext":
                 return
             if tag == self.ignored_stack[-1]:
                 self.ignored_stack.pop()
+                if self.active_form and not self.ignored_stack:
+                    self.context.end_tag(tag)
             return
         if tag == "form":
+            if self.active_form:
+                self.context.end_form()
             self.active_form = False
             return
         if not self.active_form:
@@ -399,8 +437,12 @@ class _StaticFormParser:
                     self.controls[wrapped]["labels"].append(text)
                 if label["for"]:
                     self.labels_by_id.setdefault(label["for"], []).append(text)
+        self.context.end_tag(tag)
 
     def _record_text(self, data, *, decode=True):
+        if self.textarea_open:
+            # Never retain or inspect a textarea's pre-filled control value.
+            return
         text = unescape(data) if decode else data
         folded = str(text or "").casefold()
         if any(marker in folded for marker in _TEXT_CHALLENGE_MARKERS):
@@ -409,6 +451,7 @@ class _StaticFormParser:
             return
         if not self.active_form:
             return
+        self.context.data(text)
         for label in self.label_stack:
             label["text"].append(text)
         if self.option_index is not None and self.option_index < len(self.controls):
@@ -446,7 +489,10 @@ def analyze_lever_markup(source) -> dict:
         # Incomplete input cannot establish that every question was inspected.
         if (parser.invalid_attributes or parser.active_form or parser.label_stack
                 or parser.ignored_stack or parser.select_index is not None
-                or parser.option_index is not None):
+                or parser.option_index is not None or parser.textarea_open):
+            return _unknown("MARKUP_PARSE_FAILED")
+        ready, _reason = parser.context.finish()
+        if not ready:
             return _unknown("MARKUP_PARSE_FAILED")
         if parser.form_count == 0:
             return _unknown("NO_FORM")
@@ -458,10 +504,15 @@ def analyze_lever_markup(source) -> dict:
             return _unknown("CHALLENGE_PROTECTED")
         if parser.unsupported_interactive_control:
             return _unknown("UNSUPPORTED_INTERACTIVE_CONTROL")
+        for control in controls:
+            if isinstance(control, dict):
+                control.update(parser.context.metadata_for(control))
         requiredness = parser.requiredness
+        static_html = True
     else:
         controls = source
         requiredness = None
+        static_html = False
     projected, projected_requiredness = _project_controls(controls)
     if requiredness is None:
         requiredness = projected_requiredness
@@ -472,4 +523,9 @@ def analyze_lever_markup(source) -> dict:
             if isinstance(field, dict):
                 field["required"] = (requiredness[index]
                                      if index < len(requiredness) else False)
+                if static_html:
+                    # Static page context is used only transiently for review
+                    # classification and is never returned by this analyzer.
+                    for key in ("nearby_text", "section_heading", "fieldset_legend"):
+                        field[key] = None
     return analysis

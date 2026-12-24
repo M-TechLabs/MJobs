@@ -122,6 +122,80 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
             "status": "UNKNOWN", "reason": "HTML_TOO_LARGE", "fields": [],
         })
 
+    def test_static_heading_legend_and_nearby_context_require_review_without_echo(self):
+        cases = (
+            ("heading",
+             "<form><section><h2>Work authorization</h2>"
+             "<input id='email' name='email' type='email'></section></form>",
+             "SENSITIVE_FIELD", "Work authorization"),
+            ("legend",
+             "<form><fieldset><legend>Social Security number</legend>"
+             "<input id='email' name='email' type='email'></fieldset></form>",
+             "SENSITIVE_FIELD", "Social Security number"),
+            ("nearby",
+             "<form><p>Candidate password</p>"
+             "<input id='email' name='email' type='email'></form>",
+             "CREDENTIAL_FIELD", "Candidate password"),
+        )
+        for source, markup, expected_reason, marker in cases:
+            with self.subTest(source=source):
+                report = self.adapter.analyze_form(markup)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                self.assertEqual(report["fields"], [{
+                    "id": "email", "name": "email", "type": "email",
+                    "required": False, "review_reason": expected_reason,
+                }])
+                serialized = json.dumps(report)
+                self.assertNotIn(marker, serialized)
+                self.assertNotIn("value", serialized.casefold())
+
+    def test_oversized_static_context_fails_closed_without_echo(self):
+        marker = "PRIVATE_CONTEXT_" + ("x" * 500)
+        report = self.adapter.analyze_form(
+            f"<form><h2>{marker}</h2><input name='email'></form>"
+        )
+        self.assertEqual(report, {
+            "status": "UNKNOWN",
+            "reason": "FORM_STRUCTURE_UNSUPPORTED",
+            "fields": [],
+        })
+        self.assertNotIn("PRIVATE_CONTEXT_", json.dumps(report))
+
+    def test_context_alias_conflicts_cannot_demote_sensitive_fields(self):
+        markup = (
+            '<form><label for="q1">Willing to travel</label>'
+            '<p>Contact email</p>'
+            '<input id="q1" name="q1" type="text"></form>'
+        )
+        report = self.adapter.analyze_form(markup)
+
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(report["fields"][0]["review_reason"], "SENSITIVE_FIELD")
+        serialized = json.dumps(report)
+        for marker in ("Willing to travel", "Contact email"):
+            self.assertNotIn(marker, serialized)
+
+    def test_nested_section_and_nearby_wrapper_context_stay_scoped(self):
+        heading = self.adapter.analyze_form(
+            '<form><section><h2>Social Security number</h2>'
+            '<input id="inside" name="inside" type="text"></section>'
+            '<input id="outside" name="outside" type="text"></form>'
+        )
+        by_id = {field["id"]: field for field in heading["fields"]}
+        self.assertEqual(by_id["inside"]["review_reason"], "SENSITIVE_FIELD")
+        self.assertEqual(by_id["outside"]["review_reason"], "UNKNOWN_QUESTION")
+
+        nearby = self.adapter.analyze_form(
+            '<form><div><input id="email" name="email"></div>'
+            '<div><p>Social Security number</p>'
+            '<input id="q1" name="q1"></div></form>'
+        )
+        by_id = {field["id"]: field for field in nearby["fields"]}
+        self.assertEqual(by_id["email"]["review_reason"], "UNKNOWN_QUESTION")
+        self.assertEqual(by_id["q1"]["review_reason"], "SENSITIVE_FIELD")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,7 +11,7 @@ _CAPABILITIES = frozenset({
 })
 
 
-def effective_application_capability(connection, route_id):
+def effective_application_capability(connection, route_id, *, application_registry=None):
     """Return the effective capability for one persisted application route.
 
     The exact route and the workspace's persisted mode are resolved by
@@ -21,6 +21,7 @@ def effective_application_capability(connection, route_id):
     capability values listed above; unexpected knowledge statuses fail closed
     to ``UNKNOWN``.
     """
-    knowledge = application_adapter_knowledge(connection, route_id)
+    knowledge = application_adapter_knowledge(
+        connection, route_id, registry=application_registry)
     capability = knowledge.get("adapter_status")
     return capability if isinstance(capability, str) and capability in _CAPABILITIES else "UNKNOWN"

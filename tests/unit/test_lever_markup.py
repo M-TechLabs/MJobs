@@ -255,6 +255,111 @@ class LeverMarkupTests(unittest.TestCase):
         self.assertEqual(outside["status"], "UNKNOWN")
         self.assertEqual(outside["reason"], "AMBIGUOUS_FORM")
 
+    def test_static_heading_legend_and_nearby_text_classify_without_echo(self):
+        cases = (
+            ("nearby",
+             '<form><p>Candidate password</p>'
+             '<input id="email" name="email"></form>',
+             "CREDENTIAL", "Candidate password"),
+            ("heading",
+             '<form><section><h2>Work authorization</h2>'
+             '<input id="email" name="email"></section></form>',
+             "SENSITIVE", "Work authorization"),
+            ("legend",
+             '<form><fieldset><legend>Social Security number</legend>'
+             '<input id="email" name="email"></fieldset></form>',
+             "SENSITIVE", "Social Security number"),
+        )
+        for source, markup, expected, marker in cases:
+            with self.subTest(source=source):
+                result = analyze_lever_markup(markup)
+                self.assertEqual(result["status"], "PASS")
+                field = result["fields"][0]
+                self.assertEqual(field["sensitivity"], expected)
+                self.assertIsNone(field["nearby_text"])
+                self.assertIsNone(field["section_heading"])
+                self.assertIsNone(field["fieldset_legend"])
+                self.assertNotIn(marker, json.dumps(result))
+
+        benign = analyze_lever_markup(
+            '<form><section><h2>Contact details</h2>'
+            '<fieldset><legend>Applicant</legend>'
+            '<p>Use an email address you check regularly</p>'
+            '<input id="email" name="email"></fieldset></section></form>'
+        )
+        self.assertEqual(benign["status"], "PASS")
+        self.assertEqual(benign["fields"][0]["sensitivity"], "STANDARD")
+        self.assertNotIn("Contact details", json.dumps(benign))
+        self.assertNotIn("Applicant", json.dumps(benign))
+        self.assertNotIn("Use an email address", json.dumps(benign))
+
+    def test_oversized_static_context_fails_closed(self):
+        marker = "PRIVATE_CONTEXT_" + ("x" * 500)
+        cases = (
+            f'<form><h2>{marker}</h2><input id="email" name="email"></form>',
+            f'<form><fieldset><legend>{marker}</legend>'
+            '<input id="email" name="email"></fieldset></form>',
+            f'<form><p>{marker}</p><input id="email" name="email"></form>',
+        )
+        for markup in cases:
+            with self.subTest(markup=markup[:80]):
+                result = analyze_lever_markup(markup)
+                self.assertEqual(result["status"], "UNKNOWN")
+                self.assertEqual(result["reason"], "MARKUP_PARSE_FAILED")
+                self.assertEqual(result["fields"], [])
+                self.assertNotIn("PRIVATE_CONTEXT_", json.dumps(result))
+
+    def test_context_alias_conflicts_cannot_demote_sensitive_fields(self):
+        cases = (
+            ("nearby",
+             '<form><label for="q1">Willing to travel</label><p>Contact email</p>'
+             '<input id="q1" name="q1" type="text"></form>'),
+            ("heading",
+             '<form><section><h2>Contact email</h2>'
+             '<label for="q1">Willing to relocate</label>'
+             '<input id="q1" name="q1" type="text"></section></form>'),
+            ("legend",
+             '<form><fieldset><legend>Contact email</legend>'
+             '<label for="q1">Upload resume</label>'
+             '<input id="q1" name="q1" type="text"></fieldset></form>'),
+        )
+        for source, markup in cases:
+            with self.subTest(source=source):
+                result = analyze_lever_markup(markup)
+                self.assertEqual(result["status"], "PASS")
+                field = result["fields"][0]
+                self.assertEqual(field["sensitivity"], "SENSITIVE")
+                self.assertFalse(field["offline_eligible"])
+                self.assertNotIn("Contact email", json.dumps(result))
+
+    def test_nested_section_and_nearby_wrapper_context_stay_scoped(self):
+        heading = analyze_lever_markup(
+            '<form><section><h2>Social Security number</h2>'
+            '<input id="inside" name="inside" type="text"></section>'
+            '<input id="outside" name="outside" type="text"></form>'
+        )
+        by_id = {field["id"]: field for field in heading["fields"]}
+        self.assertEqual(by_id["inside"]["sensitivity"], "SENSITIVE")
+        self.assertEqual(by_id["outside"]["sensitivity"], "STANDARD")
+
+        nearby = analyze_lever_markup(
+            '<form><div><input id="email" name="email"></div>'
+            '<div><p>Social Security number</p>'
+            '<input id="q1" name="q1"></div></form>'
+        )
+        by_id = {field["id"]: field for field in nearby["fields"]}
+        self.assertEqual(by_id["email"]["sensitivity"], "STANDARD")
+        self.assertEqual(by_id["q1"]["sensitivity"], "SENSITIVE")
+
+    def test_context_resumes_after_a_textarea_closes(self):
+        result = analyze_lever_markup(
+            '<form><textarea id="note" name="note">x</textarea>'
+            '<h3>Social Security number</h3>'
+            '<input id="q1" name="q1"></form>'
+        )
+        by_id = {field["id"]: field for field in result["fields"]}
+        self.assertEqual(by_id["q1"]["sensitivity"], "SENSITIVE")
+
 
 if __name__ == "__main__":
     unittest.main()
