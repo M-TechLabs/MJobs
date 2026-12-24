@@ -5,7 +5,7 @@
   "parent_requirement_id": "MJ-REQ-122",
   "github_issue": 358,
   "issue_title": "[MJ-REQ-122.L03] Later application adapter: Jobvite",
-  "recorded_at_utc": "2026-12-24T23:05:36Z",
+  "recorded_at_utc": "2026-12-24T23:17:51Z",
   "status": "PARTIAL",
   "candidate_verdict": "REVIEW_ONLY_ROUTE_AND_STATIC_FORM_CONTRACT_DEMONSTRATED_LOCALLY_WITH_CONTROL_AND_RAW_TEXT_GATING_LIVE_READ_ONLY_NOT_PERFORMED_SITE_RULES",
   "scope": "Jobvite is independently traceable as a review-first application adapter: strict public route normalization on jobs.jobvite.com, value-free static markup form metadata extraction through the shared analyzer, embedded-challenge refusal, control-type review gating that keeps free-form textareas and non-contact or unsupported input controls in review even with known contact prompts, raw-text fail-closed parsing parity with the Taleo adapter, and human-review gating for required, unknown, custom, sensitive, credential, and ambiguous controls. Every non-empty label, aria-label, and placeholder must normalize to a known contact prompt. Document upload, mock fixture upload, live form interaction, and submission remain unsupported and declared false. Deterministic fixtures and offline sentinels are used. Origin/main contains the merged bounds/terms review record docs/evidence/2026-12-24-mj-req-122-l03-jobvite-live-read.json merged via PR #2059 at e072477e05802dd0b28bcfef103d3049c3176896, which decided NOT_FETCHED (NOT_PERFORMED_SITE_RULES) because Jobvite's terms bar scraping with unclear reach and jobs.jobvite.com robots.txt returns HTTP 404; this adapter adds no automated access that those site rules forbid. After PR #1998 merged the SuccessFactors adapter to main at e685bb12be4d290e106a3c5bb21652fa6189400a, this branch merged current origin/main at fc8f902f9dda65310aac50888261f07acd031341, retained jobvite alongside successfactors, generic_html, oracle_taleo, and dayforce in the registry, dispatch, AREA, and contract matrices for 16 built-ins, and moved the extension-provider autofill knowledge tests off built-in jobvite without weakening their assertions.",
@@ -18,7 +18,6 @@
     "slice_changed_files": [
       ".gitleaksignore",
       "docs/OWNERSHIP_INDEX.json",
-      "docs/evidence/2026-12-23-mj-req-122-l03-jobvite-adapter.json",
       "services/applications/AREA.md",
       "services/applications/adapters/jobvite.py",
       "services/applications/form_review_providers.py",
@@ -46,7 +45,6 @@
     "source_sha256": {
       ".gitleaksignore": "516C2F2E2E7FE47C89D06B73C82756F84BED59218D788B692F54766B8784A061",
       "docs/OWNERSHIP_INDEX.json": "3CAC122D3E40B63B54321058D22FAD97EC455A218561DD9FC2FBA3E5A7802917",
-      "docs/evidence/2026-12-23-mj-req-122-l03-jobvite-adapter.json": "1B42C73D51C5C1AD7AC8EFFE645D2094876CA09DDA1991CFA0CBF69D38F3E80C",
       "services/applications/AREA.md": "62AFEF461BA28F785D89332FA82FCC3E6AEFCFF1DF6E71E5715F5B631621859E",
       "services/applications/adapters/jobvite.py": "CF430AF41CA2A59D6C64641D037DFBBAC2FFA7F44498E32A249AF5E6A61DC53A",
       "services/applications/form_review_providers.py": "974B1C5A17CF858BBDC8C29C5FD85571B61C04F61B9C35975319CA7F75906AA0",
