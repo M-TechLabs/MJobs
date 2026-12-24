@@ -170,7 +170,7 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         self.assertEqual(_thread_error_stage_from_frames([(True, 70000)]), "OTHER")
         self.assertEqual(_thread_error_stage_from_frames([(False, 965)]), "OTHER")
         self.assertEqual(_thread_error_stage_from_frames([]), "OTHER")
-        self.assertEqual(_thread_error_stage_from_frames([(False, 1200), (True, 1042)]), "FORM_DYNAMIC")
+        self.assertEqual(_thread_error_stage_from_frames([(False, 1200), (True, 1160)]), "FORM_DYNAMIC")
         cases = [
             (PlaywrightError("secret raw text"), "PLAYWRIGHT_ERROR"),
             (PlaywrightTimeoutError("secret raw text"), "PLAYWRIGHT_TIMEOUT"),
@@ -196,12 +196,12 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         self.assertNotIn("co_filename", helper)
         self.assertNotIn("co_name", helper)
         adapter = (root / "services/applications/mock_adapter.py").read_text(encoding="utf-8").splitlines()
-        self.assertIn("def apply_mock(", adapter[649])
-        self.assertIn('start_step("NAVIGATE")', adapter[970])
-        self.assertIn("page.goto(", adapter[972])
-        self.assertIn("shape_choice_matches_current(", adapter[1049])
-        self.assertIn("context.close()", adapter[1209])
-        self.assertIn("browser.close()", adapter[1220])
+        self.assertIn("def apply_mock(", adapter[761])
+        self.assertIn('start_step("NAVIGATE")', adapter[1082])
+        self.assertIn("page.goto(", adapter[1084])
+        self.assertIn("shape_choice_matches_current(", adapter[1168])
+        self.assertIn("context.close()", adapter[1334])
+        self.assertIn("browser.close()", adapter[1345])
 
     def test_context_site_and_message_patterns_are_bounded_without_raw_text(self):
         from tests.browser.test_mock_dynamic_review import (
@@ -214,10 +214,10 @@ class MockDynamicFieldContractTests(unittest.TestCase):
             with self.subTest(site=site, first=first, last=last):
                 self.assertEqual(_thread_error_site_from_frames([(True, first)]), site)
                 self.assertEqual(_thread_error_site_from_frames([(True, last)]), site)
-        self.assertEqual(_thread_error_site_from_frames([(True, 950)]), "OTHER")
-        self.assertEqual(_thread_error_site_from_frames([(True, 968)]), "OTHER")
-        self.assertEqual(_thread_error_site_from_frames([(True, 969)]), "OTHER")
-        self.assertEqual(_thread_error_site_from_frames([(True, 971)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(True, 1070)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(True, 1080)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(True, 1081)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(True, 1083)]), "OTHER")
         self.assertEqual(_thread_error_site_from_frames([(False, 958)]), "OTHER")
         self.assertEqual(_thread_error_site_from_frames([]), "OTHER")
         self.assertEqual(set(_THREAD_ERROR_SITE_ENUMS),
