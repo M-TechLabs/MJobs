@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "github_issue": 351,
+  "requirement_id": "MJ-REQ-122.A06",
+  "adapter": "recruitee",
+  "recorded_at_utc": "2026-12-24T09:56:23Z",
+  "authorization": "Owner-approved bounded unauthenticated read-only check of one public posting per site, only where site rules allow it",
+  "client_user_agent": "MJobs-ReadOnlyCheck/1.0",
+  "posting_host": "ecconsultants.recruitee.com",
+  "rule_basis": {
+    "test_applied": "Fetch only if robots.txt explicitly allows the path and no published term plausibly restricts a visitor's automated read",
+    "robots": [
+      {
+        "url": "https://ecconsultants.recruitee.com/robots.txt",
+        "checked_at_utc": "2026-12-24T09:54:27Z",
+        "result": "User-agent * disallows /v/ only"
+      }
+    ],
+    "terms": [
+      {
+        "url": "https://recruitee.com/terms",
+        "checked_at_utc": "2026-12-24T09:53:21Z",
+        "stated_date": "Last modified 15 June 2026",
+        "result": "Subscriber agreement; no automated-access clause found by keyword search"
+      }
+    ],
+    "decision": "FETCHED_ONCE",
+    "reason": "The tenant robots.txt disallows only /v/; no visitor restriction on automated reading was found."
+  },
+  "outcome": "INCONCLUSIVE_POSTING_NOT_FOUND",
+  "live_check": {
+    "url": "https://ecconsultants.recruitee.com/o/junior-software-engineer-back-end",
+    "requested_at_utc": "2026-12-24T09:54:36Z",
+    "method": "single HTTPS GET, no cookies, no redirects followed, no retry, no authentication",
+    "http_status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "bytes": 68281,
+    "response_sha256": "7e5e1ff8b1df69abfc6110495d76ad675c2d43057965603c578d03ad9771f842",
+    "raw_response_committed": false,
+    "detection": {
+      "harness": "headless Chromium, JavaScript disabled, saved bytes served at the posting URL, all other requests aborted",
+      "adapter_revision": "d69867f0e78f5230c43e32532c6c1cd7e2717f75",
+      "route": {
+        "provider": "recruitee",
+        "tenant": "ecconsultants",
+        "requisition": "junior-software-engineer-back-end",
+        "url": "https://ecconsultants.recruitee.com/o/junior-software-engineer-back-end"
+      },
+      "status": "UNKNOWN",
+      "reason": "NO_FORM",
+      "field_count": 0,
+      "field_tags": {},
+      "field_sensitivity": {},
+      "requires_human_review": true,
+      "dom": {
+        "forms": 0,
+        "controls": 0,
+        "password_inputs": 0,
+        "captcha_or_challenge_nodes": 0
+      }
+    }
+  },
+  "adapter_source": {
+    "pull_request": 1996,
+    "state_at_check": "merged",
+    "pr_head": "1506498799f5fb727566ef0eb1788e20b2318dae"
+  },
+  "issue_criteria": {
+    "declared_capabilities": "present on main",
+    "deterministic_fixtures_and_tests": "present on main; not re-run for this record",
+    "bounded_live_read_only_validation": "NOT_MET: posting not found",
+    "limitations_and_last_tested_evidence": "recorded here",
+    "no_circumvention": "held: no challenge, login or access control was bypassed",
+    "all_met": false
+  },
+  "limitations": [
+    "The chosen posting returned HTTP 404 ('job does not exist or was removed'). No second posting was tried.",
+    "Route normalization accepted the URL and analysis failed closed with NO_FORM, which says nothing about a live posting form.",
+    "Terms were checked by keyword search and reading the relevant sections; this is not a legal review."
+  ]
+}

@@ -160,6 +160,21 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                     self.assertEqual(observed["kind"], "RESPONSE")
                     self.assertEqual(observed["attribution"], "USER_REPORTED")
 
+                    offer = page.evaluate("""async ([path, body]) => {
+                      const response = await fetch(path, {method:'POST',
+                        headers:{'content-type':'application/json'}, body:JSON.stringify(body)});
+                      const value=await response.json();
+                      return {status:response.status, kind:value.kind,
+                        attribution:value.attribution};
+                    }""", [base + "/events", {
+                        "kind": "OFFER",
+                        "observed_at": "2026-11-02T10:00:00+00:00",
+                        "request_id": "synthetic-resume-offer-466",
+                    }])
+                    self.assertEqual(offer["status"], 200)
+                    self.assertEqual(offer["kind"], "OFFER")
+                    self.assertEqual(offer["attribution"], "USER_REPORTED")
+
                     next_day = page.evaluate("""async ([path, body]) => {
                       const response = await fetch(path, {method:'POST',
                         headers:{'content-type':'application/json'}, body:JSON.stringify(body)});
@@ -185,12 +200,17 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                     version_row = table.get_by_role("row").filter(
                         has_text="Matching resume text")
                     expect(version_row).to_be_visible()
+                    expect(table.get_by_role("columnheader")).to_have_count(9)
+                    expect(table).to_contain_text("Offers")
+                    expect(table).to_contain_text("Rejections")
+                    expect(table).to_contain_text("Withdrawals")
                     cells = version_row.get_by_role("cell")
-                    expect(cells).to_have_count(6)
+                    expect(cells).to_have_count(8)
                     expect(cells.nth(0)).to_have_text(str(resume["version"]))
                     expect(cells.nth(1)).to_have_text("1")
                     expect(cells.nth(2)).to_have_text("1 observed · 0 unknown · rate withheld")
-                    for index in (3, 4, 5):
+                    expect(cells.nth(5)).to_have_text("1 observed · 0 unknown · rate withheld")
+                    for index in (3, 4, 6, 7):
                         expect(cells.nth(index)).to_have_text(
                             "0 observed · 1 unknown · rate withheld")
                     expect(analytics).to_contain_text("All comparisons are observational")

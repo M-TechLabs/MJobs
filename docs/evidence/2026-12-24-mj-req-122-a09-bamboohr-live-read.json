@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "github_issue": 354,
+  "requirement_id": "MJ-REQ-122.A09",
+  "adapter": "bamboohr",
+  "recorded_at_utc": "2026-12-24T09:56:23Z",
+  "authorization": "Owner-approved bounded unauthenticated read-only check of one public posting per site, only where site rules allow it",
+  "client_user_agent": "MJobs-ReadOnlyCheck/1.0",
+  "posting_host": "*.bamboohr.com",
+  "rule_basis": {
+    "test_applied": "Fetch only if robots.txt explicitly allows the path and no published term plausibly restricts a visitor's automated read",
+    "robots": [
+      {
+        "url": "https://www.bamboohr.com/robots.txt",
+        "checked_at_utc": "2026-12-24T09:52:52Z",
+        "result": "Vendor site allows /; no tenant host was contacted"
+      }
+    ],
+    "terms": [
+      {
+        "url": "https://www.bamboohr.com/legal/terms-of-service",
+        "checked_at_utc": "2026-12-24T09:53:21Z",
+        "stated_date": "Last updated 18 September 2026",
+        "result": "Prohibits automated monitoring or copying",
+        "quote": "with any robot, spider, other automated device, or manual process to monitor or copy any content from the Service"
+      }
+    ],
+    "decision": "NOT_FETCHED",
+    "reason": "The terms of service bar robots and automated devices from monitoring or copying content of the Service, which includes hosted careers pages as far as can be told."
+  },
+  "outcome": "NOT_PERFORMED_SITE_RULES",
+  "live_check": null,
+  "adapter_source": {
+    "pull_request": 2010,
+    "state_at_check": "merged",
+    "pr_head": "305abb0f9d0cdc1c7cc3a0c3294bf8d11bd2f408"
+  },
+  "issue_criteria": {
+    "declared_capabilities": "present on main",
+    "deterministic_fixtures_and_tests": "present on main; not re-run for this record",
+    "bounded_live_read_only_validation": "NOT_PERFORMED: whether 'where appropriate and safe' is satisfied by this refusal is the integration owner's decision",
+    "limitations_and_last_tested_evidence": "recorded here",
+    "no_circumvention": "held: no challenge, login or access control was bypassed",
+    "all_met": false
+  },
+  "limitations": [
+    "No posting was requested, so nothing about the adapter's live behaviour is proven.",
+    "Terms were checked by keyword search and reading the relevant sections; this is not a legal review.",
+    "The vendor's robots.txt and terms page were each retrieved once with curl in order to read the rule, although the terms themselves restrict automated access."
+  ]
+}

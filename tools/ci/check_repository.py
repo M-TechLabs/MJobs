@@ -27,9 +27,10 @@ PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
 # Owner decisions 2026-12-23: only these jobs may run on the org's local runners, never for a fork
 # pull request. The changes job reports whether the runner host is available and, for an integration
 # merge group, that its queue entry binds this run's merge commit to a fork-free commit range on
-# main and that it is the oldest active merge-group run; without that the job is GitHub-hosted. At
-# most two integration shards per merge group take the large local pool, and only one merge group
-# at a time claims it, so queues stay inside the merge-queue timeout. See docs/runbooks/LOCAL_RUNNERS.md.
+# main and that no older active merge-group run still holds a live merge queue entry after routing
+# shards to a local runner; without that the job is GitHub-hosted. At most two integration shards
+# per merge group take the large local pool, and at most one live local wave runs at a time, so
+# queues stay inside the merge-queue timeout. See docs/runbooks/LOCAL_RUNNERS.md.
 ROUTED_RUNS_ON = (
     "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
     "needs.changes.outputs.local == 'true' && "
@@ -290,6 +291,7 @@ _BOUNDARY_ARGUMENT_POLICIES = {
     },
     'python -m pytest': {
         'flags': frozenset({'-q'}),
+        'value_options': frozenset({'-n'}),
         'assignment_options': frozenset({'--junitxml='}),
         'allow_positionals': True,
     },

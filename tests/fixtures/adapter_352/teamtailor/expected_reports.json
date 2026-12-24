@@ -1,0 +1,112 @@
+{
+  "standard_contact": {
+    "status": "PASS",
+    "reason": null,
+    "requires_human_review": false,
+    "fields": [
+      {"name": "full_name", "tag": "input", "input_type": "text", "sensitivity": "STANDARD", "user_visible": true, "user_editable": true},
+      {"name": "email", "tag": "input", "input_type": "email", "sensitivity": "STANDARD", "user_visible": true, "user_editable": true},
+      {"name": "phone", "tag": "input", "input_type": "tel", "sensitivity": "STANDARD", "user_visible": true, "user_editable": true},
+      {"name": "country", "tag": "select", "input_type": null, "sensitivity": "STANDARD", "user_visible": true, "user_editable": true}
+    ]
+  },
+  "custom_question": {
+    "status": "PASS",
+    "reason": null,
+    "requires_human_review": true,
+    "fields": [
+      {"name": "email", "tag": "input", "input_type": "email", "sensitivity": "STANDARD", "user_visible": true, "user_editable": true},
+      {"name": "custom_q", "tag": "textarea", "input_type": null, "sensitivity": "STANDARD", "user_visible": true, "user_editable": true}
+    ]
+  },
+  "custom_prompt_known_name": {
+    "status": "PASS",
+    "reason": null,
+    "requires_human_review": true,
+    "fields": [
+      {"name": "email", "tag": "input", "input_type": "email", "sensitivity": "STANDARD", "user_visible": true, "user_editable": true}
+    ]
+  },
+  "non_ascii_prompt": {
+    "status": "PASS",
+    "reason": null,
+    "requires_human_review": true,
+    "fields": [
+      {"name": "email", "tag": "input", "input_type": "email", "sensitivity": "STANDARD", "user_visible": true, "user_editable": true}
+    ]
+  },
+  "hidden_control": {
+    "status": "PASS",
+    "reason": null,
+    "requires_human_review": true,
+    "fields": [
+      {"name": "email", "tag": "input", "input_type": "email", "sensitivity": "STANDARD", "user_visible": true, "user_editable": true},
+      {"name": "hidden_email", "tag": "input", "input_type": "email", "sensitivity": "STANDARD", "user_visible": false, "user_editable": false}
+    ]
+  },
+  "sensitive_identity": {
+    "status": "PASS",
+    "reason": null,
+    "requires_human_review": true,
+    "fields": [
+      {"name": "email", "tag": "input", "input_type": "email", "sensitivity": "STANDARD", "user_visible": true, "user_editable": true},
+      {"name": "veteran_status", "tag": "select", "input_type": null, "sensitivity": "SENSITIVE", "user_visible": true, "user_editable": true}
+    ]
+  },
+  "credential": {
+    "status": "PASS",
+    "reason": null,
+    "requires_human_review": true,
+    "fields": [
+      {"name": "account_password", "tag": "input", "input_type": "password", "sensitivity": "CREDENTIAL", "user_visible": true, "user_editable": true}
+    ]
+  },
+  "documents": {
+    "status": "PASS",
+    "reason": null,
+    "requires_human_review": true,
+    "fields": [
+      {"name": "email", "tag": "input", "input_type": "email", "sensitivity": "STANDARD", "user_visible": true, "user_editable": true},
+      {"name": "resume", "tag": "input", "input_type": "file", "sensitivity": "SENSITIVE", "user_visible": true, "user_editable": true}
+    ]
+  },
+  "challenge_cf_chl": {
+    "status": "UNKNOWN",
+    "reason": "CHALLENGE_PROTECTED",
+    "requires_human_review": true,
+    "fields": []
+  },
+  "challenge_iframe": {
+    "status": "UNKNOWN",
+    "reason": "CHALLENGE_PROTECTED",
+    "requires_human_review": true,
+    "fields": []
+  },
+  "visible_label_text": {
+    "status": "UNKNOWN",
+    "reason": "UNSAFE_TEXT_CONTEXT",
+    "requires_human_review": true,
+    "fields": []
+  },
+  "disabled_readonly": {
+    "status": "PASS",
+    "reason": null,
+    "requires_human_review": true,
+    "fields": [
+      {"name": "email", "tag": "input", "input_type": "email", "sensitivity": "STANDARD", "user_visible": true, "user_editable": false},
+      {"name": "phone", "tag": "input", "input_type": "tel", "sensitivity": "STANDARD", "user_visible": true, "user_editable": false}
+    ]
+  },
+  "no_form": {
+    "status": "UNKNOWN",
+    "reason": "NO_FORM",
+    "requires_human_review": true,
+    "fields": []
+  },
+  "multiple_forms": {
+    "status": "UNKNOWN",
+    "reason": "AMBIGUOUS_FORM",
+    "requires_human_review": true,
+    "fields": []
+  }
+}

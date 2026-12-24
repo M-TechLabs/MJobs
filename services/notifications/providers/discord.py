@@ -11,7 +11,7 @@ import httpx
 
 from services.discovery.sources.http_transport import SourceTransport
 from services.discovery.sources.retry_after import retry_after_seconds
-from services.notifications.configuration import _valid_discord_token, read_token
+from services.notifications.configuration import _discord_id, _valid_discord_token, read_token
 from services.notifications.contract import (
     DeliveryResult, NotificationError, ProviderCapabilities, ValidationResult,
 )
@@ -150,6 +150,10 @@ class DiscordProvider:
     def __init__(self, config, *, transport=None, environ=None):
         if not config.enabled or config.provider != "discord":
             raise NotificationError("NOTIFICATION_PROVIDER_DISABLED")
+        if not _discord_id(config.webhook_id):
+            # A direct NotificationConfig can bypass parse_config; never let a
+            # noncanonical webhook ID alter the fixed Discord route.
+            raise NotificationError("NOTIFICATION_CONFIG_INVALID")
         self.config = config
         self.transport = transport
         self.environ = environ

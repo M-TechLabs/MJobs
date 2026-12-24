@@ -1,0 +1,250 @@
+{
+ "different": [
+  [
+   "Have you used C ++?",
+   "Have you used C?"
+  ],
+  [
+   "Have you used C #?",
+   "Have you used C?"
+  ],
+  [
+   "Have you used C ++?",
+   "Have you used C #?"
+  ],
+  [
+   "Have you used F #?",
+   "Have you used F?"
+  ],
+  [
+   "Have you used . NET?",
+   "Have you used NET?"
+  ],
+  [
+   "Have you used ..NET?",
+   "Have you used NET?"
+  ],
+  [
+   "Have you used ..NET?",
+   "Have you used .NET?"
+  ],
+  [
+   "Have you used . NET?",
+   "Have you used .NET?"
+  ],
+  [
+   "Have you used C ++ ?",
+   "Have you used C?"
+  ],
+  [
+   "Have you used C + +?",
+   "Have you used C?"
+  ],
+  [
+   "Have you used # channels?",
+   "Have you used channels?"
+  ],
+  [
+   "Have you used A -B testing?",
+   "Have you used A B testing?"
+  ],
+  [
+   "Do you have C -- experience?",
+   "Do you have C experience?"
+  ],
+  [
+   "Are you level 5 +?",
+   "Are you level 5?"
+  ],
+  [
+   "Have you used R & D tools?",
+   "Have you used R D tools?"
+  ],
+  [
+   "Country++",
+   "Country"
+  ],
+  [
+   "Country ++",
+   "Country"
+  ],
+  [
+   "C*",
+   "C"
+  ],
+  [
+   "A*",
+   "A"
+  ],
+  [
+   "*Country",
+   "Country"
+  ],
+  [
+   "Country*",
+   "Country"
+  ],
+  [
+   " *",
+   "*"
+  ],
+  [
+   "* ?",
+   "?"
+  ],
+  [
+   " -",
+   "-"
+  ],
+  [
+   ":*",
+   "*"
+  ],
+  [
+   ":-",
+   "-"
+  ],
+  [
+   "Is a C- grade enough?",
+   "Is a C grade enough?"
+  ],
+  [
+   "Did you get a C-?",
+   "Did you get a C?"
+  ],
+  [
+   "Is your blood type AB-?",
+   "Is your blood type AB?"
+  ],
+  [
+   "Is the salary $1,000?",
+   "Is the salary $1 000?"
+  ],
+  [
+   "Is the salary $1,000?",
+   "Is the salary $1000?"
+  ],
+  [
+   "Do you start at 10:30?",
+   "Do you start at 10 30?"
+  ],
+  [
+   "Do you have 5-10 years?",
+   "Do you have 5 10 years?"
+  ],
+  [
+   "Do you have 5-10 years?",
+   "Do you have 510 years?"
+  ],
+  [
+   "Have you used and/or gates?",
+   "Have you used and or gates?"
+  ],
+  [
+   "Have you used R&D tools?",
+   "Have you used R D tools?"
+  ],
+  [
+   "Have you used Node.js?",
+   "Have you used Node js?"
+  ],
+  [
+   "Country #",
+   "Country"
+  ],
+  [
+   "Country++:",
+   "Country:"
+  ]
+ ],
+ "same": [
+  [
+   "HAVE YOU USED C++ ?",
+   "have you used c++"
+  ],
+  [
+   "Have you used \"C#\"?",
+   "Have you used C#."
+  ],
+  [
+   "Have you used  .NET?!",
+   "have you used\t.net"
+  ],
+  [
+   "Have you used C\u266f\u2026",
+   "Have you used C#"
+  ],
+  [
+   "Do you have a bachelor\u2019s degree?",
+   "do you have a bachelor's degree"
+  ],
+  [
+   "Country:",
+   "Country"
+  ],
+  [
+   "Country *",
+   "Country"
+  ],
+  [
+   "* Country",
+   "Country"
+  ],
+  [
+   "* ?",
+   "*"
+  ],
+  [
+   "Country:*",
+   "country"
+  ],
+  [
+   "Country,",
+   "Country"
+  ],
+  [
+   "Country;",
+   "Country"
+  ],
+  [
+   "Country -",
+   "Country"
+  ],
+  [
+   "Country \u2014",
+   "Country"
+  ],
+  [
+   "Country\u2013",
+   "Country"
+  ],
+  [
+   "Country (required):",
+   "Country"
+  ],
+  [
+   "Country (required)",
+   "Country"
+  ],
+  [
+   "Have you used (C)?",
+   "Have you used C?"
+  ],
+  [
+   "Have you used [C#] {daily}?",
+   "have you used c# daily"
+  ],
+  [
+   "What tech-stack do you use?",
+   "What tech stack do you use?"
+  ],
+  [
+   "How long have you had, please?",
+   "How long have you had please?"
+  ],
+  [
+   "Do you have experience: Python; SQL?",
+   "Do you have experience Python SQL?"
+  ]
+ ]
+}

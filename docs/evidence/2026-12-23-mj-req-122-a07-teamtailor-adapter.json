@@ -1,0 +1,222 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-122.A07-TEAMTAILOR-ADAPTER-20261223",
+  "requirement_id": "MJ-REQ-122.A07",
+  "parent_requirement_id": "MJ-REQ-122",
+  "github_issue": 352,
+  "issue_title": "[MJ-REQ-122.A07] Application adapter: Teamtailor",
+  "recorded_at_utc": "2026-12-23T22:59:30Z",
+  "status": "PARTIAL",
+  "candidate_verdict": "ISSUE_ACCEPTANCE_LIST_DEMONSTRATED_ON_LOCAL_REVIEW_ONLY_BOUNDARY_PENDING_INDEPENDENT_REVIEW",
+  "scope": "Review-first Teamtailor application adapter hardening and deterministic fixture/contract verification for MJ-REQ-122.A07 / issue #352. The merged PR #689 adapter already provided strict canonical route normalization, value-free form metadata extraction, challenge refusal, visibility/clipping geometry, budgeted read-only DOM probes, and human-review gating. This slice closes two concrete acceptance gaps with synthetic fixtures and targeted tests: rendered control-state identity binding and embedded Cloudflare cf-chl/turnstile challenge markers. External submission, live provider calls, document upload, live form interaction, and shared adapter registry edits remain OFF.",
+  "repository": "M-TechLabs/MJobs",
+  "source": {
+    "branch": "MulattoTech/r-352",
+    "base_commit": "1aba285ceaa76e02e59a55256296c8d2dea2e36e",
+    "tested_commit": "ddd04205eed5903141360e138258dc08caa778e6",
+    "tested_tree": "f8d010ce5aafdba0aadd7803b189ce608d83215d",
+    "evidence_only_on_top": true,
+    "source_changed_files": [
+      "services/applications/adapters/teamtailor.py",
+      "tests/browser/test_teamtailor_application_adapter.py",
+      "tests/fixtures/adapter_352/teamtailor/challenge_cf_chl.html",
+      "tests/fixtures/adapter_352/teamtailor/challenge_iframe.html",
+      "tests/fixtures/adapter_352/teamtailor/credential.html",
+      "tests/fixtures/adapter_352/teamtailor/custom_prompt_known_name.html",
+      "tests/fixtures/adapter_352/teamtailor/custom_question.html",
+      "tests/fixtures/adapter_352/teamtailor/disabled_readonly.html",
+      "tests/fixtures/adapter_352/teamtailor/documents.html",
+      "tests/fixtures/adapter_352/teamtailor/expected_reports.json",
+      "tests/fixtures/adapter_352/teamtailor/hidden_control.html",
+      "tests/fixtures/adapter_352/teamtailor/multiple_forms.html",
+      "tests/fixtures/adapter_352/teamtailor/no_form.html",
+      "tests/fixtures/adapter_352/teamtailor/non_ascii_prompt.html",
+      "tests/fixtures/adapter_352/teamtailor/sensitive_identity.html",
+      "tests/fixtures/adapter_352/teamtailor/standard_contact.html",
+      "tests/fixtures/adapter_352/teamtailor/visible_label_text.html",
+      "tests/unit/test_teamtailor_adapter_contract_352.py",
+      "tests/unit/test_teamtailor_application_adapter.py"
+    ],
+    "shared_surfaces_not_modified": [
+      "services/applications/provider_registry.py",
+      "services/applications/form_review_providers.py",
+      "services/applications/form_analysis.py",
+      "services/applications/adapters/contact_prompts.py",
+      "tests/unit/test_application_adapter_contract.py",
+      "tests/unit/test_application_adapter_contract_matrix_225.py",
+      "tests/unit/test_application_adapter_registry_parity_225.py",
+      "tests/unit/test_extension_point_contracts.py",
+      "tests/unit/test_fleet_t05_registry.py",
+      "planning/CAPABILITY_MATRIX.json",
+      "planning/REQUIREMENT_INDEX.json"
+    ]
+  },
+  "declared_capabilities": {
+    "route_normalization": true,
+    "form_metadata_extraction": true,
+    "human_review_for_uncertainty": true,
+    "mock_fixture_upload": false,
+    "document_upload": false,
+    "live_form_interaction": false,
+    "submission": false
+  },
+  "gaps_fixed": [
+    {
+      "finding": "Teamtailor paired extracted field metadata with rendered control states by count and list position only. A same-count DOM mutation between metadata extraction and state evaluation could replace a known contact control with a custom question while retaining the old known contact metadata, allowing requires_human_review to return False for a changed form.",
+      "fix": "The rendered control-state script now returns normalized tag, input_type, name, and id identity alongside visibility/editability evidence. analyze_page rejects any identity mismatch with UNKNOWN / FORM_CONTROL_METADATA_CHANGED before attaching visibility evidence or returning the analysis.",
+      "regression_tests": [
+        "tests/unit/test_teamtailor_adapter_contract_352.py::test_control_identity_change_after_metadata_fails_closed",
+        "tests/browser/test_teamtailor_application_adapter.py::test_control_identity_change_after_metadata_fails_closed_offline",
+        "tests/unit/test_teamtailor_application_adapter.py existing budgeted/visibility fixtures updated with explicit control identity"
+      ]
+    },
+    {
+      "finding": "The embedded challenge selector list did not cover Cloudflare cf-chl class/id widgets or explicit turnstile/challenges.cloudflare.com iframe markers. The synthetic challenge_cf_chl fixture returned PASS with requires_human_review False before the fix.",
+      "fix": "Expanded challenge selectors for captcha iframe/title/name, turnstile and challenges.cloudflare.com iframes, cf-chl class/id widgets, challenge class/id markers, and existing data-sitekey/data-cf-chl markers. analyze_page still checks challenges before any form metadata or control-state read and fails closed with UNKNOWN / CHALLENGE_PROTECTED.",
+      "regression_tests": [
+        "tests/unit/test_teamtailor_adapter_contract_352.py::test_analyze_page_fixtures_match_golden_reports_and_leak_no_values",
+        "tests/browser/test_teamtailor_application_adapter.py::test_synthetic_fixtures_match_golden_reports_offline",
+        "tests/unit/test_teamtailor_application_adapter.py::test_challenge_protected_form_fails_closed_without_returning_markup"
+      ]
+    }
+  ],
+  "implementation_summary": [
+    "Preserved the merged review-first Teamtailor route boundary: canonical HTTPS <tenant>.teamtailor.com/jobs/<slug> only; lowercase tenant/slug canonicalization; tracking query discarded; custom domains, scheme/port/userinfo/fragment/encoded/extra-path variants, lookalike hosts, non-ASCII aliases, and conflicting supplied tenant/requisition metadata rejected.",
+    "Added fourteen sanitized synthetic HTML fixtures with a deterministic golden report file covering standard contact fields (including a known contact select), custom question textarea, custom placeholder under a known name, non-ASCII prompt, hidden control, sensitive identity select, credential password, file/document control, cf-chl and iframe challenge markers, rendered label text, disabled/readonly controls, no form, and multiple forms.",
+    "Added an offline contract test suite with an in-process synthetic page surface and a local headless Chromium fixture test that aborts all requests via route interception; decoy applicant values remain outside labels and reports, and no value key exists in analysis fields.",
+    "Capabilities remain exact and limited: no autofill, confirmation, validation, fill, click, submit, file upload, live form interaction, or submission surface exists on the adapter; mock_fixture_upload, document_upload, live_form_interaction, and submission are false."
+  ],
+  "acceptance": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior.",
+      "result": "PASS",
+      "evidence": [
+        "TeamtailorApplicationAdapter.capabilities() returns strict booleans with route_normalization, form_metadata_extraction, human_review_for_uncertainty true and mock_fixture_upload, document_upload, live_form_interaction, submission false.",
+        "tests/unit/test_teamtailor_adapter_contract_352.py::test_capabilities_declare_exact_review_only_boundary checks exact flags plus absence of fill, click, goto, press_key, set_input_files, submit, submit_application, confirm, validate_page, and upload_mock_fixture_documents surfaces.",
+        "tests/unit/test_teamtailor_adapter_contract_352.py::test_registry_wires_teamtailor_detection_but_not_application_support checks registry parity, detector MATCH on the canonical route, HOSTNAME evidence, and application_supported false."
+      ]
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests.",
+      "result": "PASS",
+      "evidence": [
+        "tests/fixtures/adapter_352/teamtailor contains 14 synthetic HTML fixtures plus expected_reports.json golden outcomes.",
+        "tests/unit/test_teamtailor_adapter_contract_352.py (7 tests, 54 subtests) covers capabilities, registry/detection, route normalization and rejection, offline static fixture analysis, golden analyze_page reports, challenge ordering, value-free output, identity mismatch fail-closed, and malformed-state review gating.",
+        "tests/browser/test_teamtailor_application_adapter.py (3 tests, 14 subtests) renders every synthetic fixture in local headless Chromium with route interception and asserts golden reports, no private decoy value leakage, no requests for ordinary fixtures, aborted local-only iframe attempt, and read-only identity-mutation failure.",
+        "Existing Teamtailor unit tests (14 passed, 71 subtests), focused adapter/registry/form-review unit suite (379 passed, 230 subtests), and affected adapter integration tests (9 passed, 7 subtests) passed on the tested source commit."
+      ]
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe.",
+      "result": "NOT_RUN",
+      "evidence": [
+        "Task instruction keeps live provider calls OFF and limits work to synthetic fixtures. No live network, tenant page, browser fetch, account, cookie, or provider request was made.",
+        "All Chromium fixture rendering used local set_content with page.route aborting requests; no external traffic is claimed or counted as validation.",
+        "Existing merged PR #689 recorded public/live Teamtailor validation as NOT_RUN; this slice preserves that limitation honestly rather than inventing live evidence."
+      ]
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence.",
+      "result": "PASS",
+      "evidence": [
+        "This evidence record binds requirement, issue, tested source commit/tree, changed paths, executed commands/results, limitations, and NOT_RUN checks.",
+        "No canonical acceptance matrix, requirement index, progress dashboard, issue state, settings, secrets, ruleset, or shared adapter registry file was modified."
+      ]
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
+      "result": "PASS",
+      "evidence": [
+        "No CAPTCHA, MFA, Cloudflare/Turnstile, anti-bot, auth, cookie, or rate-limit bypass was added or used.",
+        "Challenge markers fail closed with UNKNOWN / CHALLENGE_PROTECTED before form metadata or control-state reads; tests assert zero metadata/state evaluations on challenge fixtures.",
+        "No real application values or credentials exist in fixtures; only synthetic PRIVATE_DECOY markers are present in decoy value attributes and are asserted absent from reports."
+      ]
+    }
+  ],
+  "bounded_live_read_only_validation": {
+    "status": "NOT_RUN",
+    "reason": "Task instruction explicitly keeps live provider calls OFF and requires synthetic fixtures only.",
+    "not_run": [
+      "Public Teamtailor tenant/posting HTTP or browser reachability validation was not attempted.",
+      "Live form inspection, fill, upload, confirmation, or submission was not attempted; those capabilities are unsupported and external submission remains OFF."
+    ]
+  },
+  "checks": [
+    {
+      "command": "python -m pytest -q tests/unit/test_teamtailor_adapter_contract_352.py tests/unit/test_teamtailor_application_adapter.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_form_review_providers.py tests/unit/test_adapter_operation_control.py tests/unit/test_application_browser_control.py tests/unit/test_fleet_t07_a_identity.py tests/unit/test_fleet_t07_a_provider_contracts.py tests/unit/test_fleet_t05_registry.py tests/unit/test_adapter_capability_225.py tests/unit/test_application_adapter_inspection_failure_225.py",
+      "result": "PASS",
+      "summary": "379 passed, 230 subtests passed in 5.64s"
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_teamtailor_adapter_contract_352.py",
+      "result": "PASS",
+      "summary": "7 passed, 54 subtests passed in 1.03s"
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_teamtailor_application_adapter.py",
+      "result": "PASS",
+      "summary": "14 passed, 71 subtests passed in 0.80s"
+    },
+    {
+      "command": "python -m pytest -q tests/browser/test_teamtailor_application_adapter.py",
+      "result": "PASS",
+      "summary": "3 passed, 14 subtests passed in 1.77s (local synthetic Chromium fixtures with route abort)"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_adapter_contract_gap_225.py tests/integration/test_application_adapter_context_122.py tests/integration/test_application_adapter_ordinary_context_122.py",
+      "result": "PASS",
+      "summary": "9 passed, 7 subtests passed in 28.00s"
+    },
+    {
+      "command": "python -m pytest -q tests/browser/test_teamtailor_application_adapter.py tests/browser/test_application_adapter_budget.py",
+      "result": "PARTIAL_PRE_EXISTING_ENVIRONMENT_FAILURE",
+      "summary": "11 passed, 36 subtests passed, 2 failed. The two failures are pre-existing test modules importing playwright._impl._locator (ModuleNotFoundError) before adapter execution in test_application_adapter_budget.py::test_teamtailor_stalled_selector_stops_within_remaining_budget and ::test_teamtailor_stalled_dom_evaluation_stops_within_remaining_budget. The file was not modified by this slice; those two checks are NOT claimed as pass."
+    },
+    {
+      "command": "python -m tools.verification.catalogue",
+      "result": "PASS",
+      "summary": "Catalogue validation: PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress validate",
+      "result": "PASS",
+      "summary": "Progress journal validation: PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress_dashboard --check",
+      "result": "PASS",
+      "summary": "Progress dashboard: CURRENT"
+    },
+    {
+      "command": "python -m tools.ci.check_repository",
+      "result": "PASS",
+      "summary": "Public repository policy: PASS (0 errors)"
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS",
+      "summary": "no whitespace errors"
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit ddd04205eed5903141360e138258dc08caa778e6",
+      "result": "PASS",
+      "summary": "PASS: provenance complete for 18 source files"
+    }
+  ],
+  "limits": [
+    "Route normalization accepts only HTTPS https://<tenant>.teamtailor.com/jobs/<slug> with a single ASCII tenant label and an ASCII slug of letters, digits, or hyphens (maximum length bounded in adapter); query text is discarded. Custom career domains, trailing slashes, ports including 443, userinfo, fragments, encoded separators, extra path segments, lookalike/unicode aliases, and conflicting supplied tenant/requisition metadata are rejected.",
+    "The static application form path analyze_application_form('teamtailor', html, route_url=...) deterministically returns REVIEW_REQUIRED / DOM_INSPECTION_REQUIRED with empty fields because rendered DOM visibility, editability, interactivity, and challenge widgets cannot be established from static markup; analyze_page is the value-free rendered-DOM inspection path.",
+    "The shared value-free analyzer conservatively returns UNKNOWN / UNSAFE_TEXT_CONTEXT when rendered label, heading, or legend text is present (pinned by tests/fixtures/adapter_352/teamtailor/visible_label_text.html); accessible prompt metadata without rendered text can be classified as standard contact metadata.",
+    "analyze_page operates on an already-loaded caller-supplied page object and requires exactly one form. It reads metadata and rendered state only; it never fills, clicks, navigates, presses keys, selects files, uploads, validates, submits, or confirms.",
+    "mock_fixture_upload, document_upload, live_form_interaction, and submission remain unsupported and declared false; file/document controls, textareas, custom or non-ASCII prompts, sensitive/credential fields, hidden/disabled/readonly controls, ambiguous/no/multiple forms, and challenge markers all require human review or fail closed.",
+    "Local Chromium validation uses headless Chromium only with synthetic set_content fixtures and page.route abort; the challenge_iframe fixture's embedded iframe request attempt is locally aborted and no external network validation is claimed.",
+    "One existing browser test file (tests/browser/test_application_adapter_budget.py) has two pre-existing import failures on this environment due missing playwright._impl._locator; those two tests were not modified and remain NOT_RUN/FAILED for this slice. tests/browser/test_teamtailor_application_adapter.py passed 3/3.",
+    "Full tests/unit, full browser suite, PostgreSQL/Redis integration, Docker Compose/E2E, web build, hosted CI, and independent non-author review are NOT_RUN. Canonical acceptance matrices, requirement index, progress dashboard, and issue state were not changed; formal acceptance remains PARTIAL pending independent review and integration-owner decision."
+  ],
+  "controls": [
+    "All fixtures and page surfaces are synthetic and in-process or local headless Chromium artifacts; no live provider calls, network fetches, accounts, cookies, credentials, secrets, settings, rulesets, or deletes occurred.",
+    "No applicant or real personal data is present; decoy values are synthetic PRIVATE_DECOY markers or example.invalid addresses and are asserted absent from serialized reports and extracted field labels/values.",
+    "Shared adapter registry, form review provider routing, shared analyzer, shared contract-matrix tests, planning matrices, and AREA.md/ownership files were deliberately left untouched to avoid conflicts with open PRs #1995 and #1998 and concurrent adapter workers.",
+    "External submission remains OFF; no anti-bot/access-control circumvention exists; challenge-protected forms fail closed before metadata or control-state reads."
+  ]
+}
