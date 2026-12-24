@@ -144,3 +144,27 @@ the merged terms/robots review
 automated read because Jobvite's terms bar scraping and robots.txt was
 unavailable (HTTP 404). Tests:
 `python -m pytest -q tests/unit/test_jobvite_adapter_contract_358.py`.
+
+## SuccessFactors review-only adapter (MJ-REQ-122.L04)
+
+`SuccessFactorsApplicationAdapter` (`provider="successfactors"`) recognizes only
+`https://<label>.successfactors.<com|eu|de>/career?company=<company>` (optional
+`career_job_req_id` becomes the canonical requisition) and projects supplied
+static form markup through the shared value-free analyzer. Capabilities declare
+route normalization, form metadata extraction, and human review for uncertainty
+only; document upload, mock fixture upload, live form interaction, and
+submission are false and no action entry points exist. Required, credential,
+sensitive, ambiguous, challenge-protected, and custom-prompt fields remain in
+review; every non-empty label, aria-label, and placeholder must normalize to a
+known contact prompt. Free-form textareas and non-contact or unsupported input
+controls remain in review even with known contact prompts, and markup with
+unsupported raw-text containers fails closed. Legacy `/careersection/` paths,
+custom career domains, and
+network fetch, browser interaction, or external submission are not implemented.
+Bounded live read-only validation was NOT_PERFORMED_SITE_RULES: the merged
+robots review
+(`docs/evidence/2026-12-24-mj-req-122-l04-successfactors-live-read.json`)
+refused any automated read because sap.com robots.txt disallows all paths for
+generic clients and no visitor terms were found, so no tenant host was
+contacted. Tests:
+`python -m pytest -q tests/unit/test_successfactors_adapter_contract_359.py`.

@@ -373,11 +373,12 @@
         "MJ-REQ-084",
         "MJ-REQ-121",
         "MJ-REQ-122.L03",
+        "MJ-REQ-122.L04",
         "MJ-REQ-122.L05",
         "MJ-REQ-122.L06",
         "MJ-REQ-224"
       ],
-      "sha256": "d6473c8f7c342490528ef7c4e4a0db3afb8103dd055bb0618d8365db1895ee0a"
+      "sha256": "62afef461ba28f785d89332fa82fcc3e6aefcff1df6e71e5715f5b631621859e"
     },
     {
       "path": "services/ats_detection/AREA.md",

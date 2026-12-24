@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { formatMatchScore } from './match-category';
 
 export interface MatchFactorItemView {
   points: number;
@@ -117,9 +118,7 @@ export const ExplainableMatchingBreakdown: React.FC<ExplainableMatchingBreakdown
             data-testid="score-badge"
             className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 text-sm font-bold ${scoreBadgeColor}`}
           >
-            <span>{totalScore}/100</span>
-            <span>—</span>
-            <span>{categoryLabel}</span>
+            <span>{formatMatchScore(totalScore) ?? `${totalScore}/100 — ${categoryLabel}`}</span>
           </div>
         </div>
       </div>
