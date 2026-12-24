@@ -693,11 +693,21 @@ def company_refresh_saved(connection, operation):
         except (TypeError, ValueError, KeyError):
             return False
         return _read_verify_receipt(connection, operation, spec) is not None
-    return connection.execute(select(m.audit.c.id).where(
+    payload = connection.execute(select(m.audit.c.payload).where(
         m.audit.c.action == 'COMPANY_SOURCE_REFRESHED',
         m.audit.c.entity_id == operation['entity_id'],
         m.audit.c.payload['company_source_id'].as_string() == operation['entity_id'],
-        m.audit.c.payload['operation_id'].as_string() == operation['id']).limit(1)).first() is not None
+        m.audit.c.payload['operation_id'].as_string() == operation['id']).limit(1)).scalar_one_or_none()
+    if not isinstance(payload, dict):
+        return False
+    if 'ats_endpoint_observation' not in payload:
+        return True
+    from services.company_discovery.monitoring import _refresh_receipt_observation
+    source = connection.execute(select(m.company_sources).where(
+        m.company_sources.c.id == operation['entity_id'])).mappings().one_or_none()
+    valid, _ = _refresh_receipt_observation(
+        payload, operation, dict(source) if source is not None else None)
+    return valid
 
 
 def dry_run_saved(connection, operation):

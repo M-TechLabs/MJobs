@@ -33,6 +33,10 @@ from services.company_discovery.ats_provider_contracts import public_ats_provide
 from services.company_discovery.search import search_company_careers
 from services.company_discovery.sources import register_ats_tenant, upsert_company_job_source
 from services.ats_detection.detector import detect_ats
+from services.ats_detection.observations import (
+    ROLE_DISCOVERY_JOB_FEED, endpoint_url_provider,
+    produce_endpoint_observation, validate_endpoint_observation,
+)
 
 
 _LEGAL_NAME_WORDS = {"inc", "incorporated", "corp", "corporation", "llc", "ltd", "limited", "company", "co"}
@@ -330,7 +334,8 @@ def _search_provenance(candidate, provider, selected, rejected, attempted=False)
 
 def discover_company_source(store, candidate, client, check=None, search_provider=None,
                             profile_id=None, profile_version=None, preserve_source_id=None, enrollment_guard=None,
-                            monitored_operation: MonitoredOperationContext | None = None):
+                            monitored_operation: MonitoredOperationContext | None = None,
+                            operation_id=None):
     """Resolve one employer, prove its careers/ATS source, enroll, and enumerate immediately."""
     check = check or (lambda: None)
     observation_profile_version = profile_version
@@ -886,6 +891,35 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                     source_record = upsert_company_job_source(connection, **source_values)
                 if preserve_source_id and source_record['id'] != preserve_source_id:
                     raise PublicFetchError('COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED')
+            endpoint_observation = None
+            if not feed.get("_inline") and detected.status == "MATCH" and isinstance(source_record, dict):
+                from services.company_discovery.monitoring import source_version
+                observation_operation_id = (monitored_operation.operation_id
+                    if monitored_operation is not None else operation_id)
+                observation_revision = (monitored_operation.monitoring_revision
+                    if monitored_operation is not None else None)
+                candidate_observation = produce_endpoint_observation(
+                    role=ROLE_DISCOVERY_JOB_FEED,
+                    page_detection=detected,
+                    response=feed_response,
+                    authorized_url=feed["url"],
+                    source_id=source_record["id"],
+                    company_id=resolved["company_id"],
+                    profile_id=profile_id,
+                    operation_id=observation_operation_id,
+                    source_version=source_version(source_record),
+                    monitoring_revision=observation_revision,
+                )
+                if (candidate_observation is not None and validate_endpoint_observation(
+                        candidate_observation,
+                        expected_role=ROLE_DISCOVERY_JOB_FEED,
+                        source_id=source_record["id"],
+                        company_id=resolved["company_id"],
+                        profile_id=profile_id,
+                        operation_id=observation_operation_id,
+                        source_version=source_version(source_record),
+                        monitoring_revision=observation_revision)):
+                    endpoint_observation = candidate_observation
             from services.discovery.company_feed import import_company_feed_jobs
             from services.company_discovery.application_links import sample_feed_links
             try:
@@ -936,6 +970,8 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             }
             if "declaration" in feed:
                 source_audit["feed_declaration"] = feed["declaration"]
+            if endpoint_observation is not None:
+                source_audit["ats_endpoint_observation"] = endpoint_observation
             search_origin = _web_search_origin(search_context, homepage.url)
             if search_origin is not None:
                 source_audit["web_search_origin"] = search_origin
@@ -1124,6 +1160,58 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         "jobs": jobs,
         "jobs_enumerated": len(jobs),
     }
+
+
+def read_discovery_endpoint_observation(store, company_source_id):
+    """Read and strictly validate one discovery receipt's endpoint observation."""
+    if (not isinstance(company_source_id, str) or not company_source_id
+            or company_source_id != company_source_id.strip()
+            or len(company_source_id) > 512
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in company_source_id)):
+        raise ValueError('COMPANY_SOURCE_NOT_FOUND')
+    with store.engine.connect() as connection:
+        source = connection.execute(select(m.company_sources).where(
+            m.company_sources.c.id == company_source_id)).mappings().one_or_none()
+        if source is None:
+            raise ValueError('COMPANY_SOURCE_NOT_FOUND')
+        source = dict(source)
+        event = connection.execute(select(m.audit.c.entity_id, m.audit.c.payload).where(
+            m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED',
+            m.audit.c.payload['company_source_id'].as_string() == company_source_id,
+        ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).mappings().one_or_none()
+        if (event is None or event['entity_id'] != source['company_id']
+                or not isinstance(event['payload'], dict)):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_RECEIPT_INVALID')
+        observation = event['payload'].get('ats_endpoint_observation')
+        if observation is None:
+            return None
+        if not isinstance(observation, dict):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        operation_id = observation.get('operation_id')
+        operation = connection.execute(select(m.operations).where(
+            m.operations.c.id == operation_id)).mappings().one_or_none()
+        if operation is None:
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        operation = dict(operation)
+        params = operation.get('params') if isinstance(operation.get('params'), dict) else {}
+        expected_revision = (params.get('monitoring_revision')
+            if params.get('monitoring_source_id') else None)
+        from services.company_discovery.monitoring import source_version
+        if (operation['kind'] != 'COMPANY_DISCOVER'
+                or operation['entity_id'] != source['company_id']
+                or params.get('profile_id') != observation.get('profile_id')
+                or endpoint_url_provider(source['endpoint']) != observation.get('provider')
+                or not validate_endpoint_observation(
+                    observation,
+                    expected_role=ROLE_DISCOVERY_JOB_FEED,
+                    source_id=source['id'],
+                    company_id=source['company_id'],
+                    profile_id=observation.get('profile_id'),
+                    operation_id=operation_id,
+                    source_version=source_version(source),
+                    monitoring_revision=expected_revision)):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        return dict(observation)
 
 
 def directly_monitored(store, company_id, *, public=False, connection=None):
