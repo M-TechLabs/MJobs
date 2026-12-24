@@ -134,6 +134,47 @@ class ApplicationFormReviewProvidersTests(unittest.TestCase):
                                      expected_reason)
                     self.assertNotIn(marker, json.dumps(report))
 
+    def test_split_sensitive_context_stays_flagged_across_static_providers(self):
+        routes = (
+            ("greenhouse", self.greenhouse_route),
+            ("lever", self.lever_route),
+            ("recruitee", self.recruitee_route),
+            ("ashby", "https://jobs.ashbyhq.com/fixture/engineering-123"),
+            ("icims", "https://careers-example.icims.com/jobs/6534/hr-it-project-manager/job"),
+            ("generic_html", "https://careers.example/jobs/42"),
+        )
+        contexts = (
+            ("password", "CREDENTIAL_FIELD"),
+            ("pass word", "CREDENTIAL_FIELD"),
+            ("pass<!-- x -->word", "CREDENTIAL_FIELD"),
+            ("Pass<br>word", "CREDENTIAL_FIELD"),
+            ("SSN", "SENSITIVE_FIELD"),
+            ("S SN", "SENSITIVE_FIELD"),
+            ("S<!-- x -->SN", "SENSITIVE_FIELD"),
+            ("S<br>SN", "SENSITIVE_FIELD"),
+        )
+        sources = (
+            ("nearby", "<p>{context}</p>{control}"),
+            ("heading", "<section><h2>{context}</h2>{control}</section>"),
+            ("legend", "<fieldset><legend>{context}</legend>{control}</fieldset>"),
+        )
+        for provider, route_url in routes:
+            for context, expected_reason in contexts:
+                for source, wrapper in sources:
+                    with self.subTest(provider=provider, context=context, source=source):
+                        control = '<input id="q" name="q" type="text">'
+                        html = "<form>" + wrapper.format(
+                            context=context, control=control,
+                        ) + "</form>"
+                        report = analyze_application_form(
+                            provider, html, route_url=route_url,
+                        )
+                        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                        self.assertEqual(report["fields"][0]["review_reason"],
+                                         expected_reason)
+                        self.assertNotIn(context, json.dumps(report))
+
     def test_context_alias_conflict_cannot_demote_sensitive_provider_field(self):
         html = (
             '<form><label for="q1">Willing to travel</label>'

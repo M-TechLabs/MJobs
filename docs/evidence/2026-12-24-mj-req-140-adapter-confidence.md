@@ -207,3 +207,30 @@ rubric, capability declarations, test references, and the Greenhouse/Lever
 records were not changed. The recorded public Ashby GET observation was not
 repeated; this revalidation is fixture and shared-code evidence, not a fresh
 live-provider observation.
+
+## Sensitive-word split regression and Ashby revalidation (2026-12-24)
+
+After merging current `origin/main` `e0fa35ae6e98a28a14bd04f0ca17dbdb8a0495f0`
+as merge head `838a4d33f05b614702f5325e8ec722abb69b0153`, added a regression
+matrix for the static Greenhouse, Lever, Recruitee, Ashby,
+iCIMS, and generic HTML providers. The matrix checks intact and space-separated
+`password`/`SSN` as well as comment- and `<br>`-split variants in nearby text,
+section headings, and fieldset legends. It verifies each still returns
+`REVIEW_REQUIRED` with the matching `CREDENTIAL_FIELD` or `SENSITIVE_FIELD`
+reason and does not echo the context.
+
+The shared classifier now checks the original normalized context and each
+single-space-joined candidate against the unchanged taxonomy patterns. This
+keeps the normal word-separated matches and detects terms split at one rendered
+boundary. The test matrix passed 1 test with 144 subtests.
+
+To bind the Ashby record to this shared behavior, its contract revision now
+includes the form analysis, semantic fields, static context, form review,
+provider dispatch, and generic HTML modules in addition to the adapter modules.
+The record also cites the new cross-provider test for metadata extraction and
+human-review evidence. After running the record's cited Ashby unit and owned
+fixture integration tests plus the targeted shared form modules, the combined
+command (including `test_adapter_confidence_140.py`) passed on that merged tree:
+123 tests and 497 subtests. The resulting Ashby revision is
+`5ebe1b790a9bc1789d98924c4b4cc4161716f4db4cad18892f31b0a90b751ac5`; the
+rubric and confidence test were unchanged. No live Ashby GET was repeated.

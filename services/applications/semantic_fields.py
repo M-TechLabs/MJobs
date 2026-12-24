@@ -113,6 +113,27 @@ def _metadata_values(metadata: Mapping) -> list[str]:
     return values
 
 
+def _context_pattern_matches(pattern: re.Pattern, text: str) -> bool:
+    """Match normal context and context split at one rendered-text boundary.
+
+    Static HTML can put a line break or comment between the pieces of a
+    sensitive term. The context collector represents that boundary as one
+    space, so test each single-space join while preserving all other word
+    boundaries for the existing taxonomy regex.
+    """
+    if pattern.search(text):
+        return True
+    start = 0
+    while True:
+        boundary = text.find(" ", start)
+        if boundary < 0:
+            return False
+        if (boundary > 0 and boundary + 1 < len(text)
+                and pattern.search(text[:boundary] + text[boundary + 1:])):
+            return True
+        start = boundary + 1
+
+
 def semantic_context_sensitivity(metadata: Mapping) -> str:
     """Classify the entire control context before offering a semantic match."""
     if (not isinstance(metadata, Mapping) or metadata.get("unsafe_text_context") is True
@@ -145,9 +166,10 @@ def semantic_context_sensitivity(metadata: Mapping) -> str:
     if any(len(value) > _MAX_CONTEXT_CHARACTERS for value in values):
         return "UNKNOWN"
     text = _normalize(_CAMEL_BOUNDARY.sub(_split_camel_match, " ".join(values)))
-    if _CONTEXT_POLICY["credential"].search(text):
+    if _context_pattern_matches(_CONTEXT_POLICY["credential"], text):
         return "CREDENTIAL"
-    if declared == "SENSITIVE" or _CONTEXT_POLICY["sensitive"].search(text):
+    if declared == "SENSITIVE" or _context_pattern_matches(
+            _CONTEXT_POLICY["sensitive"], text):
         return "SENSITIVE"
     return "STANDARD"
 
