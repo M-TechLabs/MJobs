@@ -6,12 +6,13 @@ must not require them unless a budget is actually requested.
 from __future__ import annotations
 
 import tempfile
-import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from sqlalchemy import create_engine, inspect
 
+from services.ai import shared_admission_store
 from services.ai.shared_admission import (
     AdmissionLimitScope, SharedAdmissionRejected, SharedAdmissionUnavailableError,
 )
@@ -53,25 +54,31 @@ class LegacySchemaSharedAdmissionTests(unittest.TestCase):
         self.assertNotIn("ai_budget_holds", inspect(self.engine).get_table_names())
 
     def test_expired_pre_dispatch_recovery_does_not_need_budget_tables(self):
-        self.acquire("owner-a", lease_seconds=0.05)
-        time.sleep(0.1)
-        recovered = self.acquire("owner-b")
-        recovered.release()
+        clock = [100.0]
+        with patch.object(shared_admission_store, "_database_time",
+                          side_effect=lambda _connection: clock[0]):
+            self.acquire("owner-a", lease_seconds=0.05)
+            clock[0] = 101.0
+            recovered = self.acquire("owner-b")
+            recovered.release()
 
     def test_expired_dispatched_recovery_does_not_need_budget_tables(self):
-        lease = self.acquire("owner-a", lease_seconds=0.05)
-        lease.mark_dispatched()
-        time.sleep(0.1)
-        one_slot = (AdmissionLimitScope("workspace", 1, None), AdmissionLimitScope("provider", 1, None))
-        with self.assertRaises(SharedAdmissionRejected) as caught:
-            self.authority.acquire(workspace_id="workspace-fixture", provider="openai",
-                owner_token="owner-b", timeout_seconds=0, lease_seconds=30, limits=one_slot,
-                rate_window_seconds=60, cancellation_event=None)
-        # A dispatched owner keeps its slot until it finalizes; this is a real
-        # concurrency refusal, not a missing-table error.
-        self.assertEqual(caught.exception.kind, "concurrency")
-        lease.release()
-        self.acquire("owner-c").release()
+        clock = [100.0]
+        with patch.object(shared_admission_store, "_database_time",
+                          side_effect=lambda _connection: clock[0]):
+            lease = self.acquire("owner-a", lease_seconds=0.05)
+            lease.mark_dispatched()
+            clock[0] = 101.0
+            one_slot = (AdmissionLimitScope("workspace", 1, None), AdmissionLimitScope("provider", 1, None))
+            with self.assertRaises(SharedAdmissionRejected) as caught:
+                self.authority.acquire(workspace_id="workspace-fixture", provider="openai",
+                    owner_token="owner-b", timeout_seconds=0, lease_seconds=30, limits=one_slot,
+                    rate_window_seconds=60, cancellation_event=None)
+            # A dispatched owner keeps its slot until it finalizes; this is a real
+            # concurrency refusal, not a missing-table error.
+            self.assertEqual(caught.exception.kind, "concurrency")
+            lease.release()
+            self.acquire("owner-c").release()
 
     def test_requested_budget_on_legacy_schema_fails_closed_without_partial_state(self):
         from services.ai.shared_admission import AdmissionBudget
