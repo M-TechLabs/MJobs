@@ -86,7 +86,8 @@ export type InterviewPreparationProps = {
 type PackCollection = {schema_version: 1; profile_id: string; job_id: string; packs: InterviewPrepPack[]};
 type JsonFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 type RecordingRequest = {sessionId: string; profileId: string; jobId: string; generation: number};
-type OwnedAudioClip = RecordingRequest & {blob: Blob};
+/** `consentGeneration` is the audio consent generation of a durable session's clip; deleting its audio moves past it. */
+type OwnedAudioClip = RecordingRequest & {blob: Blob; consentGeneration?: number};
 type ActiveAudioRecording = {
   request: RecordingRequest; recorder: MediaRecorder; stream: MediaStream; chunks: Blob[]; interrupted: boolean;
   /** Set only for sessions that explicitly opted in to durable local audio when recording started. */
@@ -876,9 +877,15 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     window.setTimeout(() => { if (exportObjectUrl.current === blobUrl) revokeExportObjectUrl(); }, 0);
   }
 
+  function dropAudioClip(clip: OwnedAudioClip) {
+    revokeExportObjectUrl();
+    setRecordingBlob(current => current === clip ? null : current);
+  }
+
   async function deleteSavedAudio(session: MockInterviewSession) {
     const owner = {profileId, jobId, sessionId: session.id};
     const shown = savedAudio[session.id];
+    const clip = recordingBlob;
     invalidateAudio(session.id);
     try {
       // Delete exactly the clip the user saw; a newer or unknown copy is never removed by key.
@@ -887,6 +894,11 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
       const current = await privateAudio.get(owner);
       if (!matchesScopeOf(owner)) return;
       setAudioState(session.id, current ? metaOf(current) : null);
+      // This tab's in-memory copy of the recording is deleted audio too.
+      if (clip?.sessionId === session.id) {
+        dropAudioClip(clip);
+        if (!recording.current) clearRecordingNotice();
+      }
       setError('');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Saved audio could not be deleted.'); }
   }
@@ -1062,7 +1074,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
         recording.current = null;
         setRecordingActive(false);
         const blob = entry.chunks.length ? new Blob(entry.chunks, {type: recorder.mimeType || 'audio/webm'}) : null;
-        setRecordingBlob(blob ? {...request, blob} : null);
+        setRecordingBlob(blob ? {...request, blob, consentGeneration: entry.durable?.generation} : null);
         if (entry.interrupted) setRecordingNotice(blob
           ? `Audio stopped unexpectedly. Export the partial recording if you want it; text responses remain saved.${entry.durable ? ' Interrupted audio is not kept in this browser.' : ''}`
           : 'Audio stopped before any data was captured. Text responses remain saved.', request);
@@ -1106,10 +1118,24 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     if (active && matchesCurrentIdentity(active.request) && active.recorder.state === 'recording') active.recorder.stop();
   }
 
-  function exportAudioRecording(session: MockInterviewSession) {
-    if (!recordingBlob || recordingBlob.sessionId !== session.id || !matchesCurrentIdentity(recordingBlob)) return;
+  async function exportAudioRecording(session: MockInterviewSession) {
+    const clip = recordingBlob;
+    if (!clip || clip.sessionId !== session.id || !matchesCurrentIdentity(clip)) return;
+    // Another tab raises no storage event when it deletes saved audio, so ask the store before exporting.
+    if (clip.consentGeneration !== undefined) {
+      let generation: number;
+      try { generation = await privateAudio.generation({profileId, jobId, sessionId: session.id}); }
+      catch { setError('Saved audio consent could not be checked, so the recording was not exported. Try again.'); return; }
+      if (!matchesCurrentIdentity(clip)) return;
+      if (generation !== clip.consentGeneration) {
+        dropAudioClip(clip);
+        setAudioState(session.id, null);
+        setRecordingNotice('This recording was deleted, possibly in another tab, so it was not exported.', clip);
+        return;
+      }
+    }
     revokeExportObjectUrl();
-    const blobUrl = URL.createObjectURL(recordingBlob.blob);
+    const blobUrl = URL.createObjectURL(clip.blob);
     exportObjectUrl.current = blobUrl;
     const link = document.createElement('a');
     link.href = blobUrl; link.download = 'mock-interview-audio.webm'; link.click();
@@ -1333,7 +1359,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
           {recordingMessage && recordingMessageOwner.current && matchesCurrentIdentity(recordingMessageOwner.current)
             && recordingMessageOwner.current.sessionId === session.id && <p role="status">{recordingMessage}</p>}
           {recordingBlob && recordingBlob.sessionId === session.id && matchesCurrentIdentity(recordingBlob)
-            && <button type="button" onClick={() => exportAudioRecording(session)}>Export audio recording</button>}
+            && <button type="button" onClick={() => void exportAudioRecording(session)}>Export audio recording</button>}
           {session.audioPersistence === 'local' && savedAudio[session.id] && <>
             <p role="status">Saved audio in this browser · {kilobytes(savedAudio[session.id].bytes)} · saved {shortDate(savedAudio[session.id].savedAt)} · {savedAudio[session.id].expiresAt ? `kept until ${shortDate(savedAudio[session.id].expiresAt ?? '')}` : 'kept until you delete it'}</p>
             <button type="button" onClick={() => void exportSavedAudio(session)}>Export saved audio</button>

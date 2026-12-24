@@ -3,7 +3,7 @@ import { api } from './api';
 import { Button, EmptyState, ErrorState, SkeletonRows } from './ui/components';
 import './analytics.css';
 
-type OutcomeCategory = 'response' | 'screen' | 'interview' | 'outcome';
+type OutcomeCategory = 'response' | 'screen' | 'interview' | 'offer' | 'rejected' | 'withdrawn';
 type Metrics = {
   counts: Record<OutcomeCategory, number>;
   unknown: Record<OutcomeCategory, number>;
@@ -42,7 +42,9 @@ const categories: Array<{ key: OutcomeCategory; label: string }> = [
   { key: 'response', label: 'Responses' },
   { key: 'screen', label: 'Screens' },
   { key: 'interview', label: 'Interviews' },
-  { key: 'outcome', label: 'Offers or other outcomes' },
+  { key: 'offer', label: 'Offers' },
+  { key: 'rejected', label: 'Rejections' },
+  { key: 'withdrawn', label: 'Withdrawals' },
 ];
 
 function metric(metrics: Metrics, key: OutcomeCategory, sampleSize: number, minimum: number): string {
@@ -189,7 +191,7 @@ export function ResumeOutcomeAnalytics({ profileId, request = defaultResumeOutco
               </tbody>
             </table>
           </div>}
-      <p className="analytics-note">A version is linked only when a user reports which prepared resume they used. This report does not verify employer receipt or submission. “Outcome” combines offer, rejection, and withdrawal reports.</p>
+      <p className="analytics-note">A version is linked only when a user reports which prepared resume they used. This report does not verify employer receipt or submission. Offers, rejections, and withdrawals appear in separate columns; an application can appear in more than one outcome column if you report multiple outcomes.</p>
       <p className="analytics-note">A percentage appears only for a sample of at least {report.minimum_rate_sample_size} applications with a reported milestone. It is a minimum, because an unreported milestone is unknown rather than negative. Dates filter both when the version was reported as used and when each milestone was observed.</p>
     </>}
   </section>;
