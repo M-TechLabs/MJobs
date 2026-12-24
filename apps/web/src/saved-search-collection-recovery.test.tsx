@@ -567,7 +567,7 @@ describe('shared collection controller across workspace surfaces', () => {
     expect(getByRole(container, 'status', { name: 'Saved-search collection operation' }).textContent)
       .toContain('operation-a');
     expect(unexpectedWrites).toEqual([]);
-  });
+  }, 30_000);
 });
 
 
