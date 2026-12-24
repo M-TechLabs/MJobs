@@ -1,5 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {answerConfidenceAllowed,isSensitiveAnswerQuestion,matchAnswerQuestion,savedAnswerConfidence,suggestAnswers} from './answer-matching';
+import corpus from '../../../fixtures/answer_question_classifier_corpus.v1.json';
 
 describe('application answer question matching',()=>{
   it('normalizes punctuation and case without upgrading the match method',()=>{
@@ -67,6 +68,18 @@ describe('application answer question matching',()=>{
       'trade show licensing',
     ]) {
       expect(isSensitiveAnswerQuestion(question)).toBe(false);
+    }
+  });
+
+  it('keeps Python and browser classifiers aligned with the shared corpus',()=>{
+    for(const question of [...corpus.sensitive,...corpus.sensitive_fact_texts]) {
+      expect(isSensitiveAnswerQuestion(question),question).toBe(true);
+      expect(matchAnswerQuestion(question,question),question).toBeNull();
+    }
+    for(const question of corpus.ordinary) {
+      expect(isSensitiveAnswerQuestion(question),question).toBe(false);
+      expect(matchAnswerQuestion(question,question),question)
+        .toEqual({method:'EXACT_NORMALIZATION',score:1});
     }
   });
 

@@ -359,6 +359,17 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
             ("Do you hold a CPA license?", "saved-cpa-license"),
             ("What is your desired salary?", "saved-desired-salary"),
             ("Do you hold a professional license?", "saved-professional-license"),
+            ("What is your salary?", "saved-salary"),
+            ("What are your salary needs?", "saved-salary-needs"),
+            ("What is your salary history?", "saved-salary-history"),
+            ("What is your pay?", "saved-pay"),
+            ("Are you 18+?", "saved-age-18-plus"),
+            ("Are you 21+?", "saved-age-21-plus"),
+            ("Do you have experience as a licensed attorney?", "saved-licensed-experience"),
+            ("What is your experience with being treated for cancer?", "saved-cancer-experience"),
+            ("Do you have experience with your mental health?", "saved-mental-health-experience"),
+            ("What is your experience with your salary?", "saved-salary-experience"),
+            ("Do you have experience with being 21+?", "saved-age-experience"),
         )
         saved = self.put_profile(dict(
             PROFILE, facts=FACTS, answers=[{
@@ -465,6 +476,35 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         self.assertEqual(allowed.json()["answer_confidence"], {
             "tier": "GENERATED_FACTUAL", "score": 0.85,
             "reason": "VERBATIM_APPROVED_FACTS"})
+
+    def test_sensitive_fact_text_blocks_generated_factual_answer(self):
+        sensitive_fact = {
+            "id": "sensitive-fact", "kind": "skill",
+            "text": "I was treated for cancer", "source": "Synthetic profile",
+            "verified": True, "user_approved": True, "confidence": 95,
+        }
+        profile = dict(PROFILE, facts=[*FACTS, sensitive_fact], answers=[])
+        self.assertEqual(self.put_profile(profile).status_code, 200)
+        generated = self.client.post(self.generate_url, json={
+            "question": "Which tools do you use for deployments?",
+            "fact_ids": ["sensitive-fact"],
+        })
+        self.assertEqual(generated.status_code, 200, generated.text)
+        self.assertFalse(generated.json()["generated_answer"]["generated"])
+        self.assertIsNone(generated.json()["generated_answer"]["text"])
+        self.assertEqual(generated.json()["answer_confidence"], {
+            "tier": "UNKNOWN", "score": 0.30,
+            "reason": "SENSITIVE_EVIDENCE"})
+        denied = self.client.post(self.export_url, json={
+            "profile_id": "fixture",
+            "items": [{
+                "question": "Which tools do you use for deployments?",
+                "text": "I was treated for cancer",
+                "generated_fact_ids": ["sensitive-fact"],
+                "reviewed": True,
+            }],
+        })
+        self.assertEqual(denied.status_code, 422, denied.text)
 
 
 if __name__ == "__main__":

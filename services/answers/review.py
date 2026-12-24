@@ -27,7 +27,10 @@ from services.documents.sensitive_answer_policy import classify_sensitive_catego
 _MEDICAL = re.compile(
     r"\b(?:medical(?!\s+software\b)\w*|health(?:care)?\s+(?:condition|status|history)|"
     r"(?:your|my)\s+(?:own\s+)?blood\s+pressure|"
-    r"diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b", re.IGNORECASE,
+    r"diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*|"
+    r"cancer\w*|tumou?r\w*|chemotherapy|being\s+treated|treated\s+(?:for|with)|"
+    r"mental\s+(?:health|illness|condition|disorder)(?!\s*(?:software|platform|app|"
+    r"tool|system|records|data|services?|clinic)))\b", re.IGNORECASE,
 )
 _MEDICAL_SOFTWARE = re.compile(r"\bmedical\s+software\b", re.IGNORECASE)
 _MEDICAL_SOFTWARE_USE = re.compile(

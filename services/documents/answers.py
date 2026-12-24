@@ -40,8 +40,12 @@ _SENSITIVE_SALARY_PATTERN = (
     r"(?:salary|pay|compensation|wage|rate)\b"
     r"(?!\s*(?:trend|equity|benchmark|analysis|audit|survey|data|report))|"
     r"(?:salary|pay|compensation|wage)\s+"
-    r"(?:expectation\w*|requirements?|range|desired|expected|requested|preferred|target)\b"
+    r"(?:expectation\w*|requirements?|needs?|history|range|desired|expected|"
+    r"requested|preferred|target)\b"
     r"(?!\s*(?:trend|equity|benchmark|analysis|audit|survey|data|report))|"
+    r"(?:your|my)\s+(?:salary|pay|compensation|wage)\b"
+    r"(?!\s*(?:adjustment|adjustments|adjusting|analysis|analytics|audit|audits|"
+    r"equity|trend|trends|benchmark|benchmarking|survey|data|report|reports))|"
     r"(?:salary|pay|compensation|wage)\s+(?:are|is|would|will|do|did)\s+you\s+"
     r"(?:currently\s+)?(?:looking\s+for|seeking|expecting|expect|desiring|desire|"
     r"wanting|want|requiring|require|needing|need|requesting|request|anticipating|"
@@ -61,6 +65,10 @@ _SENSITIVE_LICENSE_PATTERN = (
     r"medical|nursing|teaching|engineering|architect(?:ure)?|accounting|cpa|attorney|"
     r"bar|real\s+estate|insurance|financial|securities|pilot|pharmacist|dental)\b"
     r"(?:\s+[\w-]+){0,3}\s+licens(?:e|es|ure|ed)\b|"
+    r"licens(?:ed|ure)\s+(?:[\w-]+\s+){0,2}(?:attorney|lawyer|counsel|nurse|"
+    r"physician|doctor|therapist|counselor|pharmacist|architect|engineer|accountant|"
+    r"cpa|teacher|social\s+worker|psychologist|dentist|veterinarian|realtor|"
+    r"insurance\s+agent|financial\s+advisor)\b|"
     r"(?:are|were)\s+you\s+(?:currently\s+)?(?:a\s+|an\s+)?(?:[\w-]+\s+){0,3}"
     r"licens(?:ed|ure)\b(?!\s+to\s+(?:use|run|access|install|deploy|operate)\b)|"
     r"(?:do|does|did|will|would|can)\s+you\s+(?:currently\s+)?"
@@ -74,12 +82,19 @@ _SENSITIVE_LICENSE_PATTERN = (
     r"licens(?:e|es|ure)\s+to\s+(?:practice|work\s+as|provide|perform|operate|teach|drive|sell)\b"
 )
 _SENSITIVE_AGE_PATTERN = (
-    r"(?:at least |over |under )?\d{1,3}\s*(?:\+\s*)?years?\s*(?:of age|old|or older)|"
-    r"\+\s*years?\b(?!\s+(?:experience|of\s+(?:[\w.+#/-]+\s+)*experience)\b)|"
-    r"\d{1,3}\s*(?:or\s+(?:older|younger)|and\s+(?:older|over))\b|"
-    r"\b(?:older|younger)\s+than\s+\d{1,3}\b|"
-    r"\b(?:at least|over|under)\s+\d{1,3}\b"
-    r"(?!\s*(?:years?|servers?|months?|days?|hours?|minutes?|projects?|people|percent|%|\.\d))"
+    r"\bhow\s+old\s+are\s+you\b|"
+    r"\b(?:are|were)\s+you\s+(?:at\s+least\s+|over\s+|under\s+)?\d{1,3}"
+    r"(?=\s*(?:\+|plus)?\s*(?:years?\s*)?(?:of\s+age\s*)?(?:old\s*)?"
+    r"(?:or\s+(?:older|over|younger)|and\s+(?:older|over))?\s*[?.!]*(?:\s|$))|"
+    r"\b(?:are|were)\s+you\s+(?:older|younger)\s+than\s+(?:1[3-9]|2[0-1])\b|"
+    r"\b(?:1[3-9]|2[0-1])\s*(?:or\s+(?:older|younger)|and\s+(?:older|over))\b|"
+    r"\b(?:1[3-9]|2[0-1])\s*(?:\+\s*|plus\s*)?years?\s+(?:old|of\s+age)\b|"
+    r"\b(?:i\s+am|i['’]m|being|aged?)\s+(?:1[3-9]|2[0-1])\b"
+)
+_SENSITIVE_MEDICAL_TOPIC_PATTERN = (
+    r"\bcancer\w*|being\s+treated|treated\s+(?:for|with)\b|"
+    r"\bmental\s+(?:health|illness|condition|disorder)\b"
+    r"(?!\s*(?:software|platform|app|tool|system|records|data|services?|clinic))"
 )
 _SENSITIVE_TERMS = re.compile(
     r"\b(?:race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|"
@@ -87,7 +102,7 @@ _SENSITIVE_TERMS = re.compile(
     r"eligible to work|work eligibility|right to work|"
     r"visa|sponsorship|criminal|convict\w*|felon\w*|background check|legally authorized|"
     + _SENSITIVE_SALARY_PATTERN + r"|" + _SENSITIVE_LICENSE_PATTERN + r"|"
-    + _SENSITIVE_AGE_PATTERN + r"|"
+    + _SENSITIVE_AGE_PATTERN + r"|" + _SENSITIVE_MEDICAL_TOPIC_PATTERN + r"|"
     r"non[ -]?compete|conflict\w* of interest|minimum age|attest\w*|"
     r"certif\w* under penalty)\b", re.IGNORECASE)
 # Keep the existing guard independent so "not unable" still differs from "unable".

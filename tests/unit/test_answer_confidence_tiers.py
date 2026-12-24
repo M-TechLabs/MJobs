@@ -221,6 +221,19 @@ class GeneratedFactualTierTests(unittest.TestCase):
                            generated_factual_confidence(
                                "Do you have a license for the software?", RESPONSE,
                                ["terraform", "ansible"], FACTS))
+        for question in (
+            "Do you have experience as a licensed attorney?",
+            "What is your experience with being treated for cancer?",
+            "Do you have experience with your mental health?",
+            "What is your experience with your salary?",
+            "Do you have experience with being 21+?",
+            "Describe your experience with being treated for cancer.",
+            "What tools do you use while being treated for cancer?",
+            "Which tools do you use to manage your mental health?",
+        ):
+            with self.subTest(embedded_sensitive=question):
+                self.assertUnknown("SENSITIVE_QUESTION", generated_factual_confidence(
+                    question, RESPONSE, ["terraform", "ansible"], FACTS))
         self.assertUnknown("SENSITIVE_EVIDENCE", generated_factual_confidence(
             QUESTION, "I am a US citizen", ["status"],
             [fact("status", "I am a US citizen")]))
@@ -233,6 +246,32 @@ class GeneratedFactualTierTests(unittest.TestCase):
             generated_factual_confidence(
                 QUESTION, RESPONSE, ["terraform"], FACTS,
                 minimum_fact_confidence=10)
+
+    def test_sensitive_fact_texts_are_never_generated_factual_evidence(self):
+        for text in (
+            "I am a licensed attorney",
+            "I was treated for cancer",
+            "I manage my mental health",
+            "My salary is $100,000",
+            "I am 21+",
+            "I am 18 or older",
+            "I hold a CPA license",
+        ):
+            with self.subTest(text=text):
+                rows = [fact("sensitive-fact", text)]
+                self.assertUnknown("SENSITIVE_EVIDENCE", generated_factual_confidence(
+                    QUESTION, text, ["sensitive-fact"], rows))
+                proposal = propose_generated_factual_answer(
+                    QUESTION, rows,
+                    validate_answer_confidence_policy({
+                        "minimum_saved_answer_confidence": 80,
+                        "minimum_question_match_confidence": 0.75}),
+                    fact_ids=["sensitive-fact"])
+                self.assertFalse(proposal["generated"])
+                self.assertIsNone(proposal["text"])
+                self.assertEqual(proposal["answer_confidence"], {
+                    "tier": "UNKNOWN", "score": 0.30,
+                    "reason": "SENSITIVE_EVIDENCE"})
 
 
 class GeneratedFactualProducerTests(unittest.TestCase):

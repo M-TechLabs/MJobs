@@ -1,4 +1,5 @@
 """Sensitive reuse follows the same boundary regardless of the caller."""
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -8,7 +9,45 @@ from services.documents.answers import match_answer_question
 from services.answers.review import assess_answer_review, is_review_sensitive_question
 
 
+CORPUS = json.loads(
+    (Path(__file__).resolve().parents[2] / "fixtures" /
+     "answer_question_classifier_corpus.v1.json").read_text(encoding="utf-8"))
+
+
 class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
+    def test_shared_corpus_sensitive_questions_and_fact_texts_require_review(self):
+        for question in (*CORPUS["sensitive"], *CORPUS["sensitive_fact_texts"]):
+            with self.subTest(question=question):
+                self.assertTrue(is_review_sensitive_question(question))
+                self.assertIsNone(match_answer_question(question, question))
+                row = {
+                    "id": "saved-sensitive", "question": question,
+                    "text": "SYNTHETIC_SENSITIVE_ANSWER", "source": "Synthetic fixture",
+                    "verified": True, "user_approved": True, "confidence": 95,
+                }
+                result = assess_answer_review(question, [row])
+                self.assertTrue(result["review_required"])
+                self.assertEqual(result["reason"], "SENSITIVE_QUESTION")
+                self.assertEqual(result["matches"], [])
+                self.assertNotIn("SYNTHETIC_SENSITIVE_ANSWER", str(result))
+
+    def test_shared_corpus_ordinary_questions_remain_reusable(self):
+        for question in CORPUS["ordinary"]:
+            with self.subTest(question=question):
+                self.assertFalse(is_review_sensitive_question(question))
+                self.assertEqual(match_answer_question(question, question), {
+                    "method": "EXACT_NORMALIZATION", "score": 1.0,
+                })
+                row = {
+                    "id": "saved-ordinary", "question": question,
+                    "text": "SYNTHETIC_ORDINARY_ANSWER", "source": "Synthetic fixture",
+                    "verified": True, "user_approved": True, "confidence": 95,
+                }
+                result = assess_answer_review(question, [row])
+                self.assertFalse(result["review_required"])
+                self.assertEqual([match["answer_id"] for match in result["matches"]],
+                                 ["saved-ordinary"])
+
     def test_desired_salary_and_professional_license_require_saved_answer_review(self):
         for question in (
             "What salary are you looking for?",
