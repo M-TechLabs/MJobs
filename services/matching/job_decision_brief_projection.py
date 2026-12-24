@@ -11,44 +11,25 @@ pointers must resolve back to the immutable source snapshot.
 from __future__ import annotations
 
 from collections.abc import Mapping
-import re
 from typing import Any
 
 from sqlalchemy import select
 
 from packages.persistence import models as m
 from services.matching.job_decision_brief import build_job_decision_brief
-from services.matching.requirement_strength import classify_strength_from_clause
+from services.matching.job_decision_support import (
+    STRUCTURED_REQUIREMENT_FIELDS,
+    STRUCTURED_SKILL_EVIDENCE,
+)
+from services.matching.job_description_summary import (
+    DESCRIPTION_REF,
+    classify_segment,
+    segment_description,
+)
 
 
 _MAX_SECTION_ROWS = 12
-_MAX_QUOTE_CHARS = 4000
 _MAX_SOURCE_POSTINGS = 20
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?;])\s+|[\r\n]+")
-_DUTY_CUE = re.compile(
-    r"\b(?:manage|maintain|design|build|develop|implement|lead|collaborate|support|"
-    r"create|analy[sz]e|operate|deliver|coordinate|monitor|document|test|troubleshoot|"
-    r"deploy|own|drive|ensure|participate|review|provide|prepare|conduct|administer|"
-    r"optimi[sz]e|automate|integrate|mentor|architect|engineer|write|debug|research|"
-    r"plan|execute|oversee|supervise|handle|resolve|improve|migrate|configure|install|"
-    r"upgrade)\b",
-    re.I,
-)
-_RISK_CUE = re.compile(
-    r"\b(?:clearance|must be authorized|work authorization|on[- ]call|night shift|"
-    r"weekend|rotating|travel|temporary|contract|probation|relocation|in[- ]office|"
-    r"physical demand|lifting|driving|license|unpaid|commission|layoff|restructur|"
-    r"hazard|non[- ]compete|background check|drug test|polygraph|overtime|hybrid)\b",
-    re.I,
-)
-_STRUCTURED_REQUIREMENT_FIELDS = (
-    ("required_skills", "REQUIRED"),
-    ("preferred_skills", "PREFERRED"),
-    ("nice_to_have_skills", "NICE_TO_HAVE"),
-)
-_STRUCTURED_SKILL_EVIDENCE = frozenset({
-    "structured_requirements", "structured_required_skills",
-})
 
 
 class JobDecisionBriefSourceError(ValueError):
@@ -171,52 +152,28 @@ def _profile_snapshot(profile: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _description_sections(job: Mapping[str, Any]) -> tuple[
-    list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]],
-]:
-    description = job.get("description")
-    if not isinstance(description, str):
-        return [], [], []
-    responsibilities: list[dict[str, Any]] = []
-    requirements: list[dict[str, Any]] = []
-    risks: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
-    for raw in _SENTENCE_SPLIT.split(description):
-        quote = raw.strip()
-        if (not quote or len(quote) > _MAX_QUOTE_CHARS
-                or (quote, "/description_revision/description") in seen):
-            continue
-        if classify_strength_from_clause(quote) != "UNKNOWN":
-            target = requirements
-        elif _RISK_CUE.search(quote):
-            target = risks
-        elif _DUTY_CUE.search(quote):
-            target = responsibilities
-        else:
-            continue
-        if len(target) >= _MAX_SECTION_ROWS:
-            continue
-        target.append({
-            "text": quote,
-            "evidence_ref": "/description_revision/description",
-        })
-        seen.add((quote, "/description_revision/description"))
-    return responsibilities, requirements, risks
+def _description_sections(job: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    sections: dict[str, list[dict[str, Any]]] = {
+        "responsibility": [], "requirement": [], "risk": [],
+    }
+    for quote in segment_description(job.get("description")):
+        section = classify_segment(quote)
+        if section is not None:
+            sections[section].append({"text": quote, "evidence_ref": DESCRIPTION_REF})
+    return sections
 
 
 def _structured_requirements(job: Mapping[str, Any]) -> list[dict[str, Any]]:
     attributes = job.get("attributes")
     if (not isinstance(attributes, Mapping)
-            or attributes.get("skill_evidence") not in _STRUCTURED_SKILL_EVIDENCE):
+            or attributes.get("skill_evidence") not in STRUCTURED_SKILL_EVIDENCE):
         return []
     rows: list[dict[str, Any]] = []
-    for field, strength in _STRUCTURED_REQUIREMENT_FIELDS:
+    for field, strength in STRUCTURED_REQUIREMENT_FIELDS:
         values = attributes.get(field)
         if not isinstance(values, list):
             continue
         for index, value in enumerate(values):
-            if len(rows) >= _MAX_SECTION_ROWS:
-                return rows
             if not isinstance(value, str) or not value.strip():
                 continue
             rows.append({
@@ -228,14 +185,16 @@ def _structured_requirements(job: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def _quote_inputs(job: Mapping[str, Any]):
-    responsibilities, described_requirements, risks = _description_sections(job)
-    requirements = _structured_requirements(job) + described_requirements
-    requirements = requirements[:_MAX_SECTION_ROWS]
-    return (
-        responsibilities or None,
-        requirements or None,
-        risks or None,
-    )
+    """Cap each section and name the ones that lost rows to the cap."""
+    described = _description_sections(job)
+    sections = {
+        "responsibilities": described["responsibility"],
+        "requirements": _structured_requirements(job) + described["requirement"],
+        "risks": described["risk"],
+    }
+    truncated = [name for name, rows in sections.items() if len(rows) > _MAX_SECTION_ROWS]
+    capped = {name: rows[:_MAX_SECTION_ROWS] or None for name, rows in sections.items()}
+    return capped, truncated
 
 
 def build_persisted_job_decision_brief(
@@ -266,14 +225,13 @@ def build_persisted_job_decision_brief(
         "posting_snapshot": posting_snapshot,
         "posting_candidate": candidate,
     }
-    responsibilities, requirements, risks = _quote_inputs(job)
+    sections, truncated = _quote_inputs(job)
     return build_job_decision_brief(
         source_snapshot=source_snapshot,
         profile_snapshot=_profile_snapshot(profile),
         profile_id=profile_id,
         profile_version=profile_version,
         match_snapshot=match,
-        responsibilities=responsibilities,
-        requirements=requirements,
-        risks=risks,
+        truncated_sections=truncated,
+        **sections,
     )
