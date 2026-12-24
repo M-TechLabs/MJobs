@@ -501,27 +501,27 @@ class DistinctApplicationChannelApiTests(DistinctApplicationsFixture):
         if operations.status_code == 200 and isinstance(operations.json(), dict):
             self.assertEqual(len(operations.json().get("operations", [])), 2)
 
-    def test_external_capture_rejects_unmatched_route_when_channels_are_saved(self):
+    def _assert_channel_capture_rejected(self, request_id, application_url):
         legacy_id = self.prepare(self.route_gh)
         channel_id = self.prepare(self.route_lever)
         self.assertEqual(legacy_id, identity(self.job_id, "fixture"))
         self.assertNotEqual(channel_id, legacy_id)
-        route = self.routes_by_id()[self.route_unproven]
         before = (
             self.store.application(legacy_id),
             self.store.application(channel_id),
         )
-
-        response = self.client.post("/applications/external", json={
+        payload = {
             "profile_id": "fixture",
-            "request_id": "external-unmatched-channel-148",
+            "request_id": request_id,
             "company": "Distinct Channel Co",
             "title": "Platform Engineer",
-            "application_url": route["url"],
             "source": "MANUAL",
             "applied_at": "2026-10-03T12:00:00Z",
-        })
+        }
+        if application_url is not None:
+            payload["application_url"] = application_url
 
+        response = self.client.post("/applications/external", json=payload)
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(
             (self.store.application(legacy_id),
@@ -533,6 +533,23 @@ class DistinctApplicationChannelApiTests(DistinctApplicationsFixture):
             self.assertEqual(connection.execute(select(m.audit).where(
                 m.audit.c.action == "EXTERNAL_APPLICATION_CAPTURE",
             )).all(), [])
+
+    def test_external_capture_rejects_unmatched_route_when_channels_are_saved(self):
+        route = self.routes_by_id()[self.route_unproven]
+        self._assert_channel_capture_rejected(
+            "external-unmatched-channel-148", route["url"],
+        )
+
+    def test_external_capture_rejects_company_title_match_with_missing_url_when_channels_are_saved(self):
+        self._assert_channel_capture_rejected(
+            "external-missing-url-ambiguous-channels-148", None,
+        )
+
+    def test_external_capture_rejects_company_title_match_with_unknown_url_when_channels_are_saved(self):
+        self._assert_channel_capture_rejected(
+            "external-unknown-url-ambiguous-channels-148",
+            "https://unknown.example.test/apply/unmatched-148",
+        )
 
     def test_profile_update_without_channel_policy_preserves_opt_in(self):
         profile = self.store.profile("fixture")

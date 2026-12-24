@@ -101,8 +101,9 @@ def _resolve(store, data: dict):
         if len(job_ids) > 1:
             raise ExternalCaptureConflict("Application URL matches multiple canonical jobs")
         if matches:
-            chosen = sorted(matches, key=lambda row: row["route_id"])[0]
-            return chosen["job_id"], chosen["route_id"], "APPLICATION_URL"
+            return (matches[0]["job_id"],
+                    sorted({row["route_id"] for row in matches}),
+                    "APPLICATION_URL")
 
     company, title = _normalize(data["company"]), _normalize(data["title"])
     matches = [row for row in routes
@@ -115,8 +116,8 @@ def _resolve(store, data: dict):
         raise ExternalCaptureConflict("Company and title match multiple canonical jobs")
     if by_job:
         job_id, rows = next(iter(by_job.items()))
-        route = sorted(rows, key=lambda row: row["route_id"])[0]
-        return job_id, route["route_id"], "COMPANY_TITLE_EXACT"
+        return (job_id, sorted({row["route_id"] for row in rows}),
+                "COMPANY_TITLE_EXACT")
     return None
 
 
@@ -224,10 +225,10 @@ def capture_external_application(store, submitted: dict) -> dict:
         except ManualCaptureConflict as error:
             raise ExternalCaptureConflict(str(error)) from error
         job_id = captured["job"]["id"]
-        route_id = load_job_routes(store, job_id)[0]["id"]
+        route_ids = [load_job_routes(store, job_id)[0]["id"]]
         reconciliation = "CREATED_MINIMAL_JOB"
     else:
-        job_id, route_id, reconciliation = resolved
+        job_id, route_ids, reconciliation = resolved
 
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
@@ -239,6 +240,13 @@ def capture_external_application(store, submitted: dict) -> dict:
             m.applications.c.profile_id == data["profile_id"],
         ).order_by(m.applications.c.created_at, m.applications.c.id)
             .with_for_update()).mappings()]
+        if len(applications) > 1 and (
+            reconciliation != "APPLICATION_URL" or len(route_ids) != 1
+        ):
+            raise ExternalCaptureConflict(
+                "External application could not be matched to one saved channel"
+            )
+        route_id = route_ids[0] if len(route_ids) == 1 else sorted(route_ids)[0]
         application = next(
             (row for row in applications if row["route_id"] == route_id), None,
         )
