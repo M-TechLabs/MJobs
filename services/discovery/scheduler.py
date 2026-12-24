@@ -9,6 +9,7 @@ import re
 import time
 
 from sqlalchemy import select
+from sqlalchemy.orm.exc import NoResultFound
 from redis import Redis
 from redis.exceptions import RedisError
 
@@ -16,6 +17,8 @@ from packages.domain.automation import SavedSearchRule
 from packages.domain.operation_mode import operation_mode_from_env
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
+from services.automation.global_switches import discovery_profile_enabled
+from services.discovery.pause import discovery_pause_reason, paused_queued_discovery
 from services.discovery.campaign_configuration import (
     MAX_GLOBAL_LIMIT,
     effective_campaign_actions,
@@ -30,12 +33,14 @@ ACTIVE_STATES = {"QUEUED", "RUNNING"}
 RETENTION_INTERVAL_ENV = "MJOBS_TRANSIENT_RETENTION_INTERVAL_SECONDS"
 DEFAULT_RETENTION_INTERVAL_SECONDS = 86400
 MAX_SOURCE_POLICY_PROFILES = 1000
+MAX_JOB_TASK_REMINDER_PROFILES = 500
 MAX_SOURCE_POLICY_ACTIVE_OPERATIONS = 1000
 MAX_SOURCE_POLICY_BOUND_COMPANY_ROWS = 1000
 LIMIT_WINDOWS = {
     "hourly": timedelta(hours=1),
     "daily": timedelta(days=1),
 }
+_job_task_reminder_cursor = None
 MAX_LIMIT_ADMISSIONS = 10000
 DISCOVERY_LIMIT_ENV = {
     "hourly": "MJOBS_DISCOVERY_HOURLY_LIMIT",
@@ -269,6 +274,12 @@ def read_source_policy_schedule(store, source_rows, at=None):
             .limit(MAX_SOURCE_POLICY_PROFILES + 1)).mappings()]
         profiles_overflow = len(profiles) > MAX_SOURCE_POLICY_PROFILES
         profiles = profiles[:MAX_SOURCE_POLICY_PROFILES]
+        # Mirror schedule_due_sources: an OFF Discovery profile admits no lane.
+        discovery_on = {
+            profile_id: _discovery_profile_on(store, connection, profile_id)
+            for profile_id in {row["profile_id"] for row in profiles}
+        }
+        profiles = [row for row in profiles if discovery_on[row["profile_id"]]]
 
         active = []
         active_overflow = (not source_ids_valid
@@ -279,12 +290,17 @@ def read_source_policy_schedule(store, source_rows, at=None):
                 select(
                     m.operations.c.kind,
                     m.operations.c.state,
+                    m.operations.c.entity_id,
+                    m.operations.c.params,
                     operation_source_id.label("source_id"),
                 ).where(
                     m.operations.c.state.in_(ACTIVE_STATES),
                 ).order_by(m.operations.c.kind, m.operations.c.state)
                 .limit(MAX_SOURCE_POLICY_ACTIVE_OPERATIONS + 1)
             ).mappings())
+            # Paused queued discovery does not hold its source's collection lane.
+            active = [row for row in active
+                      if not paused_queued_discovery(store, connection, row)]
         active_overflow = active_overflow or len(active) > MAX_SOURCE_POLICY_ACTIVE_OPERATIONS
         active = active[:MAX_SOURCE_POLICY_ACTIVE_OPERATIONS]
 
@@ -395,6 +411,39 @@ def read_source_policy_schedule(store, source_rows, at=None):
     return {"checked_at": at.isoformat(), "sources": projections}
 
 
+def _discovery_profile_on(store, connection, profile_id):
+    """Fail closed for missing profiles or OFF/unknown Discovery switch state.
+
+    A stale profile keeps the legacy ordinary-collection path only while every
+    persisted version snapshot shows the Discovery switch enabled.
+    """
+    if not isinstance(profile_id, str) or not profile_id:
+        return False
+    try:
+        profile = store.profile(profile_id, connection=connection)
+    except NoResultFound:
+        if connection.execute(select(m.profiles.c.id).where(
+                m.profiles.c.id == profile_id)).scalar_one_or_none() is None:
+            return False
+        snapshots = connection.execute(select(m.profile_versions.c.contact).where(
+            m.profile_versions.c.profile_id == profile_id)).scalars().all()
+        if not snapshots:
+            return False
+        for contact in snapshots:
+            if not isinstance(contact, dict):
+                return False
+            preferences = contact.get("preferences")
+            if not isinstance(preferences, dict):
+                return False
+            try:
+                if not discovery_profile_enabled({"preferences": preferences}):
+                    return False
+            except (TypeError, ValueError):
+                return False
+        return True
+    return discovery_profile_enabled(profile)
+
+
 def schedule_due_search_profiles(store, at=None, global_limits=None):
     """Enqueue due saved-search discovery, honoring cadence and optional local windows.
 
@@ -426,6 +475,9 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
         # search edits. Newly created profiles wait until the next tick.
         profile_ids = list(connection.execute(select(m.profiles.c.id).order_by(
             m.profiles.c.id).with_for_update()).scalars())
+        # An OFF Discovery switch pauses scheduling without disabling saved searches.
+        profile_ids = [pid for pid in profile_ids
+                       if _discovery_profile_on(store, connection, pid)]
         sources = [dict(row) for row in connection.execute(
             select(m.job_sources).where(m.job_sources.c.enabled.is_(True))).mappings()]
         source_by_id = {row["id"]: row for row in sources}
@@ -434,8 +486,10 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
                                            m.search_profiles.c.profile_id.in_(profile_ids))).mappings()]
         receipts = [dict(row) for row in connection.execute(select(m.audit).where(
             m.audit.c.action == "SEARCH_PROFILE_SCHEDULE_ENQUEUED")).mappings()]
-        active = list(connection.execute(select(m.operations).where(
-            m.operations.c.state.in_(ACTIVE_STATES))).mappings())
+        # A paused queued discovery is not active work and must not block its source.
+        active = [row for row in connection.execute(select(m.operations).where(
+            m.operations.c.state.in_(ACTIVE_STATES))).mappings()
+            if not paused_queued_discovery(store, connection, row)]
         campaign_ids = {
             row["id"] for row in profiles
             if isinstance(row.get("criteria"), dict)
@@ -629,8 +683,16 @@ def schedule_due_sources(store, at=None, global_limits=None):
             select(m.job_sources).where(m.job_sources.c.enabled.is_(True))).mappings()]
         profiles = [dict(row) for row in connection.execute(
             select(m.search_profiles).where(m.search_profiles.c.enabled.is_(True))).mappings()]
-        active = list(connection.execute(select(m.operations).where(
-            m.operations.c.state.in_(ACTIVE_STATES))).mappings())
+        # OFF Discovery profiles contribute no source-policy or saved-search work.
+        discovery_on = {}
+        for row in profiles:
+            pid = row["profile_id"]
+            if pid not in discovery_on:
+                discovery_on[pid] = _discovery_profile_on(store, connection, pid)
+        profiles = [row for row in profiles if discovery_on[row["profile_id"]]]
+        active = [row for row in connection.execute(select(m.operations).where(
+            m.operations.c.state.in_(ACTIVE_STATES))).mappings()
+            if not paused_queued_discovery(store, connection, row)]
     active_sources = {
         row["params"].get("source_id")
         for row in active
@@ -709,6 +771,57 @@ def schedule_due_sources(store, at=None, global_limits=None):
             "fixture_company_sources": schedule_fixture_sources(store, os.environ.get("MJOBS_MOCK_ORIGIN", ""), at)}
 
 
+def schedule_due_job_task_reminders(store, at=None):
+    """Persist due in-app task reminders for profiles with task history."""
+    global _job_task_reminder_cursor
+    from services.tracking.job_tasks import queue_due_job_task_reminders
+    from services.notifications.configuration import load_config
+    from apps.api.job_tasks import profile_job_authority
+
+    at = at or datetime.now(timezone.utc)
+    if at.tzinfo is None or at.utcoffset() is None:
+        raise ValueError("Scheduler time must be timezone-aware")
+    at = at.astimezone(timezone.utc)
+    with store.engine.connect() as connection:
+        profile_column = m.audit.c.payload["profile_id"].as_string()
+        query = select(profile_column).where(
+            m.audit.c.action == "JOB_TASK_CREATED",
+            profile_column.is_not(None),
+        ).distinct()
+        if _job_task_reminder_cursor is not None:
+            query = query.where(profile_column > _job_task_reminder_cursor)
+        profile_ids = list(connection.execute(
+            query.order_by(profile_column).limit(MAX_JOB_TASK_REMINDER_PROFILES)
+        ).scalars())
+    # Advance in bounded batches; wrap after the final page so profiles beyond
+    # the cap are still visited on later scheduler ticks without a schema change.
+    _job_task_reminder_cursor = (
+        profile_ids[-1] if len(profile_ids) == MAX_JOB_TASK_REMINDER_PROFILES else None
+    )
+    policy = load_config().quiet_hours
+    profiles = []
+    failed_profiles = 0
+    for profile_id in profile_ids:
+        if not isinstance(profile_id, str) or not profile_id:
+            continue
+        try:
+            with store.engine.begin() as connection:
+                if connection.dialect.name == "sqlite":
+                    connection.exec_driver_sql("BEGIN IMMEDIATE")
+                if profile_job_authority(connection, profile_id, None) is not True:
+                    continue
+                pending = queue_due_job_task_reminders(
+                    store, profile_id, at=at, quiet_hours=policy,
+                    connection=connection, authorize=profile_job_authority)
+            profiles.append({"profile_id": profile_id, "pending": pending})
+        except Exception:
+            # A stale task/job or one damaged profile must not block other profiles.
+            failed_profiles += 1
+            logging.warning("JOB_TASK_REMINDER_PROFILE_FAILED")
+    return {"checked_at": at.isoformat(), "profiles": profiles,
+            "failed_profiles": failed_profiles}
+
+
 def run_transient_retention_if_configured(environ=None, *, runner=None, store=None):
     """Run only the operator-configured managed-root retention policy.
 
@@ -745,6 +858,13 @@ def scheduler_tick(store, redis_connection, at=None, interval_seconds=30,
         result = schedule_due_sources(store, at)
     else:
         result = schedule_due_sources(store, at, global_limits=global_limits)
+    try:
+        result["job_task_reminders"] = schedule_due_job_task_reminders(store, at)
+    except Exception:
+        # Reminder collection is a separate local feature stage; preserve the
+        # discovery tick's heartbeat even when reminder storage/config is absent.
+        logging.warning("JOB_TASK_REMINDER_TICK_FAILED")
+        result["job_task_reminders"] = {"status": "unavailable", "profiles": []}
     publish_scheduler_heartbeat(redis_connection, at=at,
                                 interval_seconds=interval_seconds)
     return result

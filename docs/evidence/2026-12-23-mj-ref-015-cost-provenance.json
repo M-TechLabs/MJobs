@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-23T13:44:30Z",
+  "issue": 385,
+  "reference_gap_id": "MJ-REF-015",
+  "result": "PARTIAL",
+  "tested_revision": "fd3cdfc2b696d2ad7cac42557fe205ef17c328ac",
+  "tested_tree": "b5c0ffa9a926947a52d71ace52143527cc710f25",
+  "environment": "Windows local worktree; synthetic fixtures, mocked transports and temporary SQLite only",
+  "runs": [
+    {
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_ai_evaluation_usage_385.py tests/integration/test_ai_usage_aggregate_385.py tests/integration/test_durable_ai_*.py tests/unit/test_llm_*.py tests/integration/test_llm_telemetry_integration.py tests/unit/test_sqlite_shared_*.py tests/integration/test_shared_ai_admission_*.py tests/integration/test_ai_cost_policy_api.py tests/integration/test_ai_tls_recovery.py tests/unit/test_ai_providers.py tests/unit/test_ollama_provider.py tests/unit/test_azure_openai_provider.py",
+      "passed": 209,
+      "skipped": 22,
+      "subtests_passed": 151,
+      "failures": 0
+    },
+    {
+      "command": "npx vitest run src/profile-ai-usage.test.tsx src/ai-cost-funnel.test.tsx src/llm-telemetry-dashboard.test.tsx src/ai-settings (apps/web); npx tsc --noEmit -p .",
+      "note": "Run on the same file contents before the code commit.",
+      "passed": 33,
+      "failures": 0
+    }
+  ],
+  "pr_1795_open_points": {
+    "actual_provider_cost_provenance": {
+      "status": "NOT_IMPLEMENTED",
+      "needs": [
+        "A billing source. The adapters record token counts only. A provider cost export or a gateway that returns per-request cost must be chosen, with its credential handling.",
+        "A persisted billed amount, currency, source and provider request identifier per attempt, including failed and uncertain attempts.",
+        "Reconciliation rules where the source reports only aggregates, so that no per-request amount is invented.",
+        "Verification against a live provider, which needs authorization."
+      ]
+    },
+    "shared_budget_settlement_and_runtime_recovery": {
+      "status": "NOT_IMPLEMENTED_IN_RUNTIME",
+      "exists": "The ledger can hold, refund and settle, and expired pre-dispatch holds are recovered. The telemetry engine never passes a budget to acquire and never calls settle.",
+      "needs": [
+        "An owner decision on ceiling scope and reset window, and on whether a price-table estimate may settle a hold. settle() requires verified cost.",
+        "A maximum liability per call: the adapters set no output token limit, and unpriced models need a rule.",
+        "Engine and adapter wiring for acquire with a budget, dispatch, and settlement, replacing the current refusal of shared admission with local budgets.",
+        "A disposition workflow for dispatched holds left by a crashed worker; they are deliberately never released by time.",
+        "PostgreSQL concurrency and crash tests."
+      ],
+      "why_not_here": "It changes admission and spending-cap behaviour and depends on the decisions above."
+    }
+  },
+  "not_run": ["PostgreSQL and Redis fixtures", "Chromium", "web build and full web suite", "full Python unit suite", "Compose", "live providers"],
+  "remaining": "Criteria 1 and 4 stay PARTIAL; issue 385 stays open."
+}

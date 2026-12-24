@@ -398,6 +398,66 @@ class ApplicationStateSqliteTests(unittest.TestCase):
                     pattern="receipt-bearing confirmation",
                 )
 
+    def test_confirmation_payload_is_only_valid_for_confirmed_transitions(self):
+        legal_non_confirmed = (
+            ("PREPARED", "FILLING", "NAVIGATE"),
+            ("FILLING", "FILLING", "DETECT_FORM"),
+            ("READY_TO_SUBMIT", "DRY_RUN_COMPLETE", "STOP_BEFORE_SUBMIT"),
+            ("SUBMITTING", "SUBMISSION_UNCONFIRMED", "RECONCILE_CONFIRMATION"),
+        )
+        for source, target, step in legal_non_confirmed:
+            with self.subTest(source=source, target=target):
+                self.set_state(source)
+                self.assert_rejected_without_durable_change(
+                    lambda source=source, target=target, step=step: self.store.transition(
+                        self.application_id, [source], target, step=step,
+                        confirmation={"receipt": "SYNTHETIC-PREMATURE-RECEIPT"},
+                    ),
+                    pattern="confirmation is only valid for CONFIRMED",
+                )
+
+    def test_same_state_replay_respects_self_edges_and_terminal_closure(self):
+        for state in sorted(m.APPLICATION_STATES):
+            with self.subTest(state=state):
+                self.set_state(state)
+                before = self.application()
+                if state == "CONFIRMED":
+                    self.store.transition(
+                        self.application_id, ["CONFIRMED"], "CONFIRMED")
+                    self.assertEqual(self.application(), before)
+                elif state in sm.TERMINAL_STATES or state == "SUBMISSION_UNCONFIRMED":
+                    self.assert_rejected_without_durable_change(
+                        lambda state=state: self.store.transition(
+                            self.application_id, [state], state),
+                        pattern="Unsafe application transition",
+                    )
+                else:
+                    self.store.transition(
+                        self.application_id, [state], state)
+                    self.assertEqual(self.application(), before)
+
+    def test_terminal_and_uncertain_states_reject_same_state_trace_writes(self):
+        for state in sorted(set(sm.TERMINAL_STATES) | {"SUBMISSION_UNCONFIRMED"}):
+            with self.subTest(state=state):
+                self.set_state(state)
+                self.assert_rejected_without_durable_change(
+                    lambda state=state: self.store.transition(
+                        self.application_id, [state], state,
+                        step="ILLEGAL_REOPEN",
+                    ),
+                    pattern="Unsafe application transition",
+                )
+
+    def test_unknown_target_state_is_rejected_without_durable_change(self):
+        self.set_state("PREPARED")
+        self.assert_rejected_without_durable_change(
+            lambda: self.store.transition(
+                self.application_id, ["PREPARED"], "NOT_A_STATE",
+                step="UNKNOWN_STATE",
+            ),
+            pattern="Unsafe application transition",
+        )
+
     def test_receipt_backed_confirmation_is_durable_and_exact_replay_is_idempotent(self):
         self.store.transition(self.application_id, ["PREPARED"], "FILLING", step="NAVIGATE")
         self.store.transition(
@@ -564,6 +624,34 @@ class ApplicationStateSqliteTests(unittest.TestCase):
                 operation = self.operation(identifier)
                 self.assertEqual((operation["state"], operation["error"]),
                                  ("BLOCKED", "PRE_SUBMIT_REVIEW_REQUIRED"))
+
+    def test_expiry_recovery_transitions_only_where_the_graph_permits(self):
+        """Every persisted state is checked against the explicit edge set."""
+        for state in sorted(m.APPLICATION_STATES):
+            with self.subTest(state=state):
+                self.set_state(state)
+                identifier = f"expired-graph-{state.lower()}"
+                self.expire_apply_operation(identifier)
+                before = self.application()
+                application_audits = self.durable_audits()
+
+                recover_expired(self.store)
+
+                after = self.application()
+                if after["state"] != state:
+                    self.assertEqual(after["state"], "REVIEW_REQUIRED")
+                    self.assertTrue(
+                        sm.is_transition_allowed(state, "REVIEW_REQUIRED"))
+                    self.assertEqual(after["trace"], before["trace"])
+                if not sm.is_transition_allowed(state, "REVIEW_REQUIRED"):
+                    self.assertEqual(after, before)
+                self.assertEqual(self.durable_audits(), application_audits)
+                self.assertEqual(self.store.count("application_attempts"), 0)
+                operation = self.operation(identifier)
+                self.assertIsNone(operation["lease_expires_at"])
+                operation_audits = self.operation_audit(identifier)
+                self.assertEqual(len(operation_audits), 1)
+                self.assertEqual(operation_audits[0]["action"], "LEASE_RECOVERY")
 
 
 if __name__ == "__main__":

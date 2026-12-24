@@ -2,7 +2,9 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
+  JobActionsQuickNav,
   JobApplicationActions,
+  jumpToJobActionSection,
   type JobApplicationActionsProps,
 } from './job-application-actions';
 
@@ -109,5 +111,90 @@ describe('JobApplicationActions', () => {
 
     const otherRoute = render({ routeReviewRequired: true, preservedRouteId: 'another-route' });
     expect(findButton(otherRoute, 'Apply via Selected Route')?.props.disabled).toBe(true);
+  });
+
+  it('renders optional review-first document generation shortcuts when handlers are supplied', () => {
+    const onGenerateResume = vi.fn();
+    const onGenerateCoverLetter = vi.fn();
+    const tree = render({ onGenerateResume, onGenerateCoverLetter });
+    const resumeBtn = findButton(tree, 'Generate Resume');
+    const coverBtn = findButton(tree, 'Generate Cover Letter');
+
+    expect(resumeBtn?.props.disabled).toBe(false);
+    expect(coverBtn?.props.disabled).toBe(false);
+    resumeBtn?.props.onClick?.();
+    coverBtn?.props.onClick?.();
+    expect(onGenerateResume).toHaveBeenCalledTimes(1);
+    expect(onGenerateCoverLetter).toHaveBeenCalledTimes(1);
+    expect(renderToStaticMarkup(tree)).toContain(
+      'Opens the review-first resume PDF page-fit or read-only cover letter preview section above.',
+    );
+
+    const disabledTree = render({
+      onGenerateResume,
+      onGenerateCoverLetter,
+      documentShortcutsDisabled: true,
+    });
+    expect(findButton(disabledTree, 'Generate Resume')?.props.disabled).toBe(true);
+    expect(findButton(disabledTree, 'Generate Cover Letter')?.props.disabled).toBe(true);
+  });
+
+  it('omits document generation shortcuts when no handlers are supplied', () => {
+    const tree = render();
+    expect(findButton(tree, 'Generate Resume')).toBeNull();
+    expect(findButton(tree, 'Generate Cover Letter')).toBeNull();
+  });
+});
+
+describe('JobActionsQuickNav', () => {
+  it('renders jump targets and invokes the selected target id', () => {
+    const onJump = vi.fn();
+    const targets = [
+      { id: 'job-tracking-section', label: 'Track & note' },
+      { id: 'job-resume-section', label: 'Resume' },
+      { id: 'job-application-actions-section', label: 'Prepare & apply' },
+    ];
+    const tree = JobActionsQuickNav({ targets, onJump });
+    expect(renderToStaticMarkup(tree!)).toContain('aria-label="Job quick actions"');
+
+    for (const target of targets) {
+      const btn = findButton(tree, target.label);
+      expect(btn, `${target.label} jump button should exist`).not.toBeNull();
+      btn?.props.onClick?.();
+    }
+    expect(onJump.mock.calls).toEqual(targets.map(target => [target.id]));
+  });
+
+  it('returns null when there are no jump targets', () => {
+    expect(JobActionsQuickNav({ targets: [] })).toBeNull();
+  });
+
+  it('scrolls and focuses matching elements using reduced-motion preference', () => {
+    const origDocument = globalThis.document;
+    const origWindow = globalThis.window;
+    const scrollIntoView = vi.fn();
+    const focus = vi.fn();
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        getElementById: (id: string) =>
+          id === 'job-resume-section' ? { scrollIntoView, focus } : null,
+      },
+    });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        matchMedia: () => ({ matches: true }),
+      },
+    });
+    try {
+      expect(jumpToJobActionSection('job-resume-section')).toBe(true);
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto', block: 'start' });
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+      expect(jumpToJobActionSection('missing-section')).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, 'document', { configurable: true, value: origDocument });
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: origWindow });
+    }
   });
 });

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from './api';
-import { discoveryActivity } from './company-activity';
+import { discoveryActivity, type DiscoveryOriginLabel } from './company-activity';
 import { SourceLinkEvidence, type LinkVerification } from './source-link-evidence';
 import { CompanySourceMonitoring, type Monitoring } from './company-source-monitoring';
 import { SourceQuality, type SourceQualityValue } from './source-quality';
@@ -72,7 +72,7 @@ export type CompanySourceEvidenceEvent = {
   action: string;
   timestamp: string;
   details: Record<string, unknown> & {
-    discovered_from?: {origin_label: 'Remotive' | 'We Work Remotely' | 'YubHub'; job_id: string};
+    discovered_from?: {origin_label: DiscoveryOriginLabel; job_id: string};
   };
 };
 type CompanyContext = {

@@ -1,0 +1,299 @@
+{
+  "aria_readonly": {
+    "fields": [
+      {
+        "editable": false,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      }
+    ],
+    "reason": null,
+    "requires_human_review": true,
+    "status": "PASS"
+  },
+  "aria_readonly_variants": {
+    "fields": [
+      {
+        "editable": false,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email_upper",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      },
+      {
+        "editable": false,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email_mixed",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      },
+      {
+        "editable": false,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email_spaced",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      },
+      {
+        "editable": false,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email_one",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      },
+      {
+        "editable": false,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email_ancestor",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      },
+      {
+        "editable": true,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email_writable",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      }
+    ],
+    "reason": null,
+    "requires_human_review": true,
+    "status": "PASS"
+  },
+  "challenge_class": {
+    "fields": [],
+    "reason": "CHALLENGE_PROTECTED_FORM",
+    "requires_human_review": true,
+    "status": "UNKNOWN"
+  },
+  "challenge_data_cf_chl": {
+    "fields": [],
+    "reason": "CHALLENGE_PROTECTED_FORM",
+    "requires_human_review": true,
+    "status": "UNKNOWN"
+  },
+  "challenge_iframe": {
+    "fields": [],
+    "reason": "CHALLENGE_PROTECTED_FORM",
+    "requires_human_review": true,
+    "status": "UNKNOWN"
+  },
+  "challenge_iframe_title": {
+    "fields": [],
+    "reason": "CHALLENGE_PROTECTED_FORM",
+    "requires_human_review": true,
+    "status": "UNKNOWN"
+  },
+  "clipped_control": {
+    "fields": [
+      {
+        "editable": true,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": false
+      }
+    ],
+    "reason": null,
+    "requires_human_review": true,
+    "status": "PASS"
+  },
+  "credential": {
+    "fields": [
+      {
+        "editable": true,
+        "input_type": "password",
+        "interactive": true,
+        "name": "password",
+        "sensitivity": "CREDENTIAL",
+        "tag": "input",
+        "visible": true
+      }
+    ],
+    "reason": null,
+    "requires_human_review": true,
+    "status": "PASS"
+  },
+  "custom_prompt_known_name": {
+    "fields": [
+      {
+        "editable": true,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      }
+    ],
+    "reason": null,
+    "requires_human_review": true,
+    "status": "PASS"
+  },
+  "custom_question": {
+    "fields": [
+      {
+        "editable": true,
+        "input_type": null,
+        "interactive": true,
+        "name": "custom_question",
+        "sensitivity": "STANDARD",
+        "tag": "textarea",
+        "visible": true
+      }
+    ],
+    "reason": null,
+    "requires_human_review": true,
+    "status": "PASS"
+  },
+  "documents": {
+    "fields": [
+      {
+        "editable": true,
+        "input_type": "file",
+        "interactive": false,
+        "name": "resume",
+        "sensitivity": "SENSITIVE",
+        "tag": "input",
+        "visible": true
+      }
+    ],
+    "reason": null,
+    "requires_human_review": true,
+    "status": "PASS"
+  },
+  "hidden_control": {
+    "fields": [
+      {
+        "editable": true,
+        "input_type": "hidden",
+        "interactive": false,
+        "name": "email",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": false
+      }
+    ],
+    "reason": null,
+    "requires_human_review": true,
+    "status": "PASS"
+  },
+  "inert_control": {
+    "fields": [
+      {
+        "editable": false,
+        "input_type": "email",
+        "interactive": false,
+        "name": "email",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": false
+      }
+    ],
+    "reason": null,
+    "requires_human_review": true,
+    "status": "PASS"
+  },
+  "multiple_forms": {
+    "fields": [],
+    "reason": "AMBIGUOUS_FORM",
+    "requires_human_review": true,
+    "status": "UNKNOWN"
+  },
+  "no_form": {
+    "fields": [],
+    "reason": "NO_FORM",
+    "requires_human_review": true,
+    "status": "UNKNOWN"
+  },
+  "sensitive_identity": {
+    "fields": [
+      {
+        "editable": true,
+        "input_type": null,
+        "interactive": true,
+        "name": "gender",
+        "sensitivity": "SENSITIVE",
+        "tag": "select",
+        "visible": true
+      }
+    ],
+    "reason": null,
+    "requires_human_review": true,
+    "status": "PASS"
+  },
+  "standard_contact": {
+    "fields": [
+      {
+        "editable": true,
+        "input_type": "text",
+        "interactive": true,
+        "name": "full_name",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      },
+      {
+        "editable": true,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      },
+      {
+        "editable": true,
+        "input_type": "tel",
+        "interactive": true,
+        "name": "phone",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      }
+    ],
+    "reason": null,
+    "requires_human_review": false,
+    "status": "PASS"
+  },
+  "transformed_clipped_control": {
+    "fields": [
+      {
+        "editable": true,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": false
+      }
+    ],
+    "reason": null,
+    "requires_human_review": true,
+    "status": "PASS"
+  },
+  "unsafe_label_text": {
+    "fields": [],
+    "reason": "UNSAFE_TEXT_CONTEXT",
+    "requires_human_review": true,
+    "status": "UNKNOWN"
+  }
+}

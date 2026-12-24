@@ -55,7 +55,13 @@ def complete_target_profile(files: list[str], reports: list[Path]) -> dict[str, 
             raise ValueError('A test file appeared in multiple shard reports')
         weights.update(current)
     expected = set(files) | {node for node in SPLIT_NODES if target_file(node) in files}
-    missing = expected - weights.keys()
+    # A file whose every test is a split clock node has no whole-file remainder
+    # weight; its split-node weights cover the file completely.
+    covered_by_split = {
+        target_file(node) for node in SPLIT_NODES
+        if target_file(node) in files and node in weights
+    }
+    missing = expected - weights.keys() - covered_by_split
     if missing:
         raise ValueError(f'Missing test files: {sorted(missing)}')
     if not weights:
@@ -67,7 +73,8 @@ def complete_profile(files: list[str], reports: list[Path]) -> dict[str, float]:
     weights = complete_target_profile(files, reports)
     for node in SPLIT_NODES:
         if node in weights:
-            weights[target_file(node)] += weights.pop(node)
+            parent = target_file(node)
+            weights[parent] = weights.get(parent, 0.0) + weights.pop(node)
     return {p: round(seconds, 3) for p, seconds in sorted(weights.items())}
 
 
@@ -105,7 +112,8 @@ def main() -> None:
     targets = complete_target_profile(files, args.reports)
     case_seconds = {node: targets.pop(node) for node in SPLIT_NODES if node in targets}
     for node, seconds in case_seconds.items():
-        targets[target_file(node)] += seconds
+        parent = target_file(node)
+        targets[parent] = targets.get(parent, 0.0) + seconds
     weights = {path: round(seconds, 3) for path, seconds in targets.items()}
     profile = {'source_run': args.run, 'source_head': args.head, 'seconds': weights,
                'case_seconds': case_seconds}

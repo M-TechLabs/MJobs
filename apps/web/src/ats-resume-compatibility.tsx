@@ -40,6 +40,7 @@ export type AtsCompatibilityProfile = {
 export type AtsCompatibilityProfilesResponse = {
   owner_profile_id: string;
   as_of: string | null;
+  supported_ats_providers: string[];
   profiles: AtsCompatibilityProfile[];
 };
 
@@ -70,8 +71,14 @@ export type AtsCompatibilityEvaluation = {
   document_unchanged: boolean;
   read_only: boolean;
   signals: AtsCompatibilitySignal[];
-  score: null;
-  score_kind: null;
+  score: number | null;
+  score_kind: 'LOCAL_FORMAT_PARSE_COMPATIBILITY' | null;
+  scoring_explanation: {
+    basis: string;
+    eligible_signal_ids: string[];
+    excluded_unknown_signal_ids: string[];
+    denominator: number;
+  } | null;
   limitations: string[];
 };
 
@@ -131,8 +138,25 @@ function isValidEvaluation(value: unknown): value is AtsCompatibilityEvaluation 
     && result.read_only === true
     && Array.isArray(result.signals)
     && Array.isArray(result.limitations)
-    && result.score === null
-    && result.score_kind === null;
+    && (result.requested_ats_provider === null
+      || typeof result.requested_ats_provider === 'string')
+    && (result.profile_scope === null || typeof result.profile_scope === 'string')
+    && (result.score === null || (typeof result.score === 'number'
+      && Number.isInteger(result.score)
+      && result.score >= 0 && result.score <= 100))
+    && (result.score_kind === null || result.score_kind === 'LOCAL_FORMAT_PARSE_COMPATIBILITY')
+    && (result.scoring_explanation === null || (
+      typeof result.scoring_explanation === 'object'
+      && typeof result.scoring_explanation.basis === 'string'
+      && Array.isArray(result.scoring_explanation.eligible_signal_ids)
+      && Array.isArray(result.scoring_explanation.excluded_unknown_signal_ids)
+      && typeof result.scoring_explanation.denominator === 'number'
+    ))
+    && ((result.score === null && result.score_kind === null
+      && result.scoring_explanation === null)
+      || (result.score !== null
+        && result.score_kind === 'LOCAL_FORMAT_PARSE_COMPATIBILITY'
+        && result.scoring_explanation !== null));
 }
 
 function profileListPath(profileId: string): string {
@@ -140,11 +164,12 @@ function profileListPath(profileId: string): string {
 }
 
 function evaluationPath(profileId: string, document: AtsCompatibilityDocument,
-                        atsProfileId: string): string {
+                        ats: {provider: string} | {profileId: string}): string {
   const params = new URLSearchParams();
   if (document.revision_id) params.set('revision_id', document.revision_id);
   else params.set('resume_id', document.id);
-  params.set('ats_profile_id', atsProfileId);
+  if ('provider' in ats) params.set('ats_provider', ats.provider);
+  else params.set('ats_profile_id', ats.profileId);
   return `/profiles/${encodeURIComponent(profileId)}/ats-resume-compatibility/evaluation?`
     + params.toString();
 }
@@ -155,10 +180,12 @@ export function AtsResumeCompatibility(props: {
   disabled?: boolean;
 }) {
   const [profiles, setProfiles] = useState<AtsCompatibilityProfile[]>([]);
+  const [supportedProviders, setSupportedProviders] = useState<string[]>([]);
   const [profilesLoading, setProfilesLoading] = useState(false);
   const [profilesError, setProfilesError] = useState<string | null>(null);
   const [selectedDocumentId, setSelectedDocumentId] = useState('');
   const [selectedProfileId, setSelectedProfileId] = useState('');
+  const [selectedProvider, setSelectedProvider] = useState('');
   const [evaluating, setEvaluating] = useState(false);
   const [evaluation, setEvaluation] = useState<AtsCompatibilityEvaluation | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -178,7 +205,7 @@ export function AtsResumeCompatibility(props: {
     profile => profile.ats_profile_id === selectedProfileId,
   ) || null;
   const scopeKey = JSON.stringify([
-    props.profileId, selectedDocumentId, selectedProfileId,
+    props.profileId, selectedDocumentId, selectedProvider, selectedProfileId,
     selectedDocument?.sha256 || null,
   ]);
   const scopeKeyRef = useRef(scopeKey);
@@ -197,7 +224,9 @@ export function AtsResumeCompatibility(props: {
     const sequence = ++loadSequence.current;
     evaluationSequence.current += 1;
     setProfiles([]);
+    setSupportedProviders([]);
     setSelectedProfileId('');
+    setSelectedProvider('');
     setSelectedDocumentId('');
     setEvaluation(null);
     setError(null);
@@ -216,10 +245,15 @@ export function AtsResumeCompatibility(props: {
         if (!mounted.current || sequence !== loadSequence.current) return;
         if (!response || response.owner_profile_id !== props.profileId
             || !Array.isArray(response.profiles)
-            || !response.profiles.every(isValidProfile)) {
+            || !response.profiles.every(isValidProfile)
+            || !Array.isArray(response.supported_ats_providers)
+            || !response.supported_ats_providers.every(
+              provider => typeof provider === 'string' && provider.length > 0,
+            )) {
           throw new Error('Compatibility profiles belong to another profile or are malformed.');
         }
         setProfiles(response.profiles);
+        setSupportedProviders(response.supported_ats_providers);
       } catch (failure) {
         if (!mounted.current || sequence !== loadSequence.current) return;
         setProfilesError(
@@ -243,12 +277,15 @@ export function AtsResumeCompatibility(props: {
   }, [scopeKey]);
 
   const canEvaluate = Boolean(
-    props.profileId && selectedDocument && selectedProfile
+    props.profileId && selectedDocument && (selectedProvider || selectedProfile)
     && !props.disabled && !evaluating && !profilesLoading,
   );
 
   async function evaluate() {
-    if (!canEvaluate || !selectedDocument || !selectedProfile) return;
+    if (!canEvaluate || !selectedDocument || (!selectedProvider && !selectedProfile)) return;
+    const provider = selectedProvider;
+    const profile = selectedProfile;
+    const atsProfileId = profile ? profile.ats_profile_id : null;
     const requestScope = scopeKey;
     const sequence = ++evaluationSequence.current;
     setEvaluating(true);
@@ -256,18 +293,26 @@ export function AtsResumeCompatibility(props: {
     setEvaluation(null);
     try {
       const response = await api<AtsCompatibilityEvaluation>(
-        evaluationPath(props.profileId, selectedDocument, selectedProfile.ats_profile_id),
+        evaluationPath(
+          props.profileId,
+          selectedDocument,
+          provider ? {provider} : {profileId: atsProfileId ?? ''},
+        ),
       );
       if (!mounted.current || sequence !== evaluationSequence.current
           || scopeKeyRef.current !== requestScope) return;
       if (!isValidEvaluation(response)
           || response.owner_profile_id !== props.profileId
-          || response.ats_profile_id !== selectedProfile.ats_profile_id
+          || (provider
+            ? response.requested_ats_provider !== provider
+            : response.ats_profile_id !== atsProfileId)
           || response.document_sha256 !== selectedDocument.sha256
           || response.input_sha256_after !== selectedDocument.sha256
           || response.document_unchanged !== true) {
         throw new Error(
-          'ATS compatibility readback did not match the selected profile and unchanged document.',
+          `ATS compatibility readback did not match the ${
+            provider ? 'selected ATS provider' : 'selected profile'
+          } and unchanged document.`,
         );
       }
       setEvaluation(response);
@@ -328,10 +373,27 @@ export function AtsResumeCompatibility(props: {
             })}
           </select>
         </Field>
+        <Field id={`${fieldPrefix}-provider`} label="ATS provider (optional)">
+          <select aria-label="ATS provider" value={selectedProvider}
+            disabled={!!props.disabled || evaluating}
+            onChange={event => {
+              const provider = event.target.value;
+              setSelectedProvider(provider);
+              if (provider) setSelectedProfileId('');
+            }}>
+            <option value="">Use an explicit compatibility profile</option>
+            {supportedProviders.map(provider => <option key={provider}
+              value={provider}>{provider}</option>)}
+          </select>
+        </Field>
         <Field id={`${fieldPrefix}-profile`} label="ATS compatibility profile">
           <select aria-label="ATS compatibility profile" value={selectedProfileId}
             disabled={!!props.disabled || evaluating}
-            onChange={event => setSelectedProfileId(event.target.value)}>
+            onChange={event => {
+              const profileId = event.target.value;
+              setSelectedProfileId(profileId);
+              if (profileId) setSelectedProvider('');
+            }}>
             <option value="">Select an ATS profile</option>
             {profiles.map(profile => <option key={profile.ats_profile_id}
               value={profile.ats_profile_id}>{profileLabel(profile)}</option>)}
@@ -374,7 +436,7 @@ export function AtsResumeCompatibility(props: {
           </li>)}
         </ul>
       </details>}
-      {evaluation && selectedDocument && selectedProfile && <section className="documents-result"
+      {evaluation && selectedDocument && (selectedProvider || selectedProfile) && <section className="documents-result"
         aria-label="ATS compatibility result" data-status={evaluation.status}>
         <div className="documents-result-head">
           <h3>Compatibility observations: {evaluation.status}</h3>
@@ -396,9 +458,20 @@ export function AtsResumeCompatibility(props: {
           && evaluation.input_sha256_after === evaluation.document_sha256
           ? 'Original document hash unchanged after read-only evaluation.'
           : 'Original document hash changed; do not trust this result.'}</p>
-        <p className="muted">No employer hiring score is produced. Compatibility is reported
-          only as local format and parse observations with evidence and limitations, and
-          evaluation does not modify your resume document.</p>
+        <p className="muted">These are local format and parse observations, not an
+          employer hiring score. Evaluation does not modify your resume document.</p>
+        {evaluation.score === null
+          && <p>No compatibility score is reported for this result.</p>}
+        {evaluation.score !== null && evaluation.scoring_explanation && <section
+          aria-label="Local compatibility score">
+          <h4>Local format and parse compatibility: {evaluation.score}%</h4>
+          <p>{evaluation.scoring_explanation.basis}. Score inputs:
+            {' '}{evaluation.scoring_explanation.eligible_signal_ids.join(', ')}.
+            {evaluation.scoring_explanation.excluded_unknown_signal_ids.length > 0
+              && <> Unknown signals excluded:
+                {' '}{evaluation.scoring_explanation.excluded_unknown_signal_ids.join(', ')}.</>}
+          </p>
+        </section>}
         {evaluation.signals.length > 0 ? <ol className="documents-signal-list" aria-label="Compatibility signals">
           {evaluation.signals.map(signal => <li key={signal.id} data-signal-id={signal.id}
             data-status={signal.status}>

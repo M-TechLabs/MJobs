@@ -36,3 +36,13 @@ def capability_descriptors():
     # Pure descriptor: no client, credential lookup, socket, or delivery starts.
     return (asdict(NtfyProvider.capabilities()), asdict(DiscordProvider.capabilities()),
             asdict(SlackProvider.capabilities()), asdict(EmailProvider.capabilities()))
+
+
+def validate_provider(config, *, transport=None, environ=None):
+    """Run an explicit read-only provider validation when that surface exists."""
+    if not config.enabled:
+        return None
+    if config.provider == "discord":
+        from services.notifications.providers.discord import DiscordProvider
+        return DiscordProvider(config, transport=transport, environ=environ).validate()
+    raise NotificationError("NOTIFICATION_READONLY_VALIDATION_UNSUPPORTED")
