@@ -94,3 +94,28 @@ GUI window was started.
   parented on `20261222au01` until #2052 merges, and the PR remains draft. Re-run
   `python -m alembic heads` after #2052/#2076 merges and reparent
   `20261224jd01` onto the merged head.
+
+## Second review follow-up at `5c108383d`
+
+- Selected-search validation now rebuilds the legacy skill baseline
+  (`LEGACY_SCORING_METHOD_VERSION`) exactly as `recalculate(...,
+  scoring_criteria=...)` does, composes the selected-search contributions, and
+  applies the preferred-denial penalty once afterward. A valid selected-search
+  match with an explicitly denied preferred skill now resolves its rationale
+  (regression fixture: skills raw `66.67`, selected-score final `80.33`) with
+  factors instead of `MATCH_RATIONALE_CONTRIBUTIONS_INVALID`.
+- When saved search criteria exist for the stored scoring profile, any
+  contribution mismatch fails closed. When no saved criteria exist, the
+  fallback still validates each dimension against deterministic job/profile
+  evidence and reconciles score arithmetic, but it cannot distinguish a
+  uniform weight rescale (e.g. doubled weights) because normalized
+  contributions are unchanged. The evidence claim is narrowed accordingly:
+  that path now emits `MATCH_RATIONALE_SCORING_PROFILE_UNVERIFIED` and is never
+  reported as `READY`; it does not claim independent verification of profile
+  weights.
+- New regression coverage was added to
+  `tests/integration/test_job_decision_brief_rationale_versions_464.py`
+  for the denied-preferred-skill baseline and the unverified-weights fallback.
+- Targeted rerun on `5c108383d`:
+  `python -m pytest -q tests/integration/test_job_decision_brief_rationale_versions_464.py tests/integration/test_job_decision_brief_api_464.py tests/unit/test_job_decision_brief_464.py tests/unit/test_job_decision_support_464.py tests/browser/test_job_decision_brief_panel_464.py`
+  -> `41 passed, 16 subtests passed`.
