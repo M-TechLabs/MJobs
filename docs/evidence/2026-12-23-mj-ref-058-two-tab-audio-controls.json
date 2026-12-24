@@ -1,0 +1,60 @@
+{
+  "requirement_id": "MJ-REF-058",
+  "github_issue": 469,
+  "status": "PARTIAL",
+  "scope": "Real two-tab Chromium proof of mock-interview live sync and of audio retention, export and delete, plus a fix for a recording that stayed exportable after its saved audio was deleted. Status stays PARTIAL until independent review and the acceptance ledger update.",
+  "source_commit": "c67c0bcef48a5f3eeb41df3b539c57d948689e24",
+  "source_sha256_of_committed_blobs": {
+    "apps/web/src/interview-preparation.tsx": "a18d2cbdf8336326e102366cce59b3f6ea3cd5d6b00cced99433a54263c2ae4b",
+    "apps/web/src/mock-interview-session.test.tsx": "071667bc8f6102608943c73cb62b85afea6297bb3ca6c7068ae44ddb21d23393",
+    "tests/browser/test_mock_interview_two_tab_469.py": "1de0eeabebf37668bc4e9eff9063593ab270ddef0a66cb01f18261de91b33d08"
+  },
+  "defect_reproduction": "Against the source of 891919b41, both new component cases (audio deleted in the recording tab, and in another tab) failed: the in-memory recording stayed exportable. 'before' screenshot shows 'Export audio recording' still offered after 'Delete saved audio'.",
+  "environment": {
+    "os": "Windows 11",
+    "node": "v27.0.0-alpha.0.0.0",
+    "dependencies": "npm ci from apps/web/package-lock.json in this worktree",
+    "browser": "Headless Playwright Chromium, local SQLite FIXTURE API, loopback only, synthetic media"
+  },
+  "results": [
+    {
+      "command": "python -m pytest -q tests/browser/test_mock_interview_two_tab_469.py tests/browser/test_mock_interview_session_connected_469.py tests/browser/test_mock_interview_durable_audio_469.py",
+      "result": "PASS, 3 tests"
+    },
+    {"command": "vitest run --coverage.enabled=false --shard=1/4 .. 4/4", "result": "PASS, 257 files, 2747 tests"},
+    {"command": "tsc --noEmit", "result": "PASS"},
+    {"command": "eslint on the two changed web files", "result": "PASS"},
+    {"command": "node scripts/lint.mjs", "result": "PASS, 485 files"},
+    {"command": "vite build", "result": "PASS"}
+  ],
+  "two_tab_browser_proof": [
+    "Sessions and answer edits cross two pages of one browser context in both directions without reload.",
+    "Opted-in audio carries the session retention limit (30 and 90 days checked).",
+    "Saved-audio export from the other tab returns the exact synthetic clip bytes; session export returns the stored text record without audio.",
+    "Deleting saved audio in one tab leaves no IndexedDB clip, and neither tab can export it.",
+    "Stopping or deleting a session in one tab closes the other tab's live microphone; no clip is kept and stopped text remains.",
+    "After retention elapses, the expired session, its text and its clip are removed in both tabs; an 'until I delete them' session is kept.",
+    "Deleting the last session removes the stored record for both tabs."
+  ],
+  "screenshots": {
+    "route": "Jobs, selected synthetic job, Interview preparation, one practice session after Delete saved audio",
+    "viewport": "1280x900, element capture, feedback panel included",
+    "server": "Per-run loopback fixture API serving the built app",
+    "before": "docs/evidence/2026-12-23-mj-ref-058-delete-audio-before.png",
+    "after": "docs/evidence/2026-12-23-mj-ref-058-delete-audio-after.png"
+  },
+  "not_run": [
+    "Python unit, integration and PostgreSQL suites",
+    "Hosted CI at the time of recording",
+    "Independent non-author review",
+    "A real microphone, or any browser other than Chromium"
+  ],
+  "limitations": [
+    "Elapsed retention time is simulated by moving stored timestamps back 31 days.",
+    "Saved-audio changes raise no storage event: the other tab shows old saved-audio state until the next session write, reopen or export attempt.",
+    "A recording made in a session without the keep-audio opt-in is a volatile copy in that tab and is not covered by saved-audio deletion.",
+    "There is no lock across tabs; two genuinely simultaneous localStorage writes can still drop one edit.",
+    "Browser text history is unencrypted local storage."
+  ],
+  "recorded_at_utc": "2026-12-24T05:57:00Z"
+}

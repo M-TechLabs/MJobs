@@ -2,7 +2,7 @@
 
 import unittest
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from packages.domain.safety import Policy
 from packages.persistence import models as m
@@ -40,7 +40,8 @@ class FormClassificationAdmission141Tests(unittest.TestCase):
                     m.audit.c.id)).mappings()]
         return application, attempts, operations, audit
 
-    def _assert_classification_refusal_has_no_effects(self, application_id, attempt_id):
+    def _assert_refusal_has_no_effects(
+            self, application_id, attempt_id, expected_reasons):
         before = self._state_snapshot(application_id)
         receipts_before = [row for row in before[3]
                            if row["action"] == "SUBMITTING"]
@@ -53,11 +54,31 @@ class FormClassificationAdmission141Tests(unittest.TestCase):
             active_attempt_id=attempt_id,
         )
         self.assertFalse(decision.allowed)
-        self.assertEqual(decision.reasons,
-                         ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
+        self.assertEqual(decision.reasons, expected_reasons)
         after = self._state_snapshot(application_id)
         self.assertEqual(after, before)
         self.assertEqual(after[0]["state"], "READY_TO_SUBMIT")
+
+    def _assert_classification_refusal_has_no_effects(self, application_id, attempt_id):
+        self._assert_refusal_has_no_effects(
+            application_id, attempt_id,
+            ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
+
+    def _tamper_latest_preflight(self, application_id, mutate):
+        with self.support.store.engine.begin() as connection:
+            row = dict(connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == application_id,
+                m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+            ).order_by(
+                m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)
+            ).mappings().one())
+            payload = dict(row["payload"])
+            mutate(payload)
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == row["id"],
+                m.audit.c.entity_id == application_id,
+                m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+            ).values(payload=payload))
 
     def test_superseded_questionnaire_receipt_cannot_authorize_mock_admission(self):
         application_id = self.support.applications[0]
@@ -135,6 +156,71 @@ class FormClassificationAdmission141Tests(unittest.TestCase):
             ).values(payload=malformed_payload))
 
         self._assert_classification_refusal_has_no_effects(application_id, attempt_id)
+
+    def test_unresolved_required_question_cannot_authorize_mock_admission(self):
+        application_id = self.support.applications[0]
+        self.support._set_match_score(application_id, 100)
+        attempt_id = self.support._prepare_mock_admission(
+            application_id, request_suffix="classification-unresolved-question")
+
+        def unresolved(payload):
+            self.assertEqual(payload["result"], "PASS")
+            payload["missing"] = [
+                {"question_id": "remote", "question": "Remote work"},
+            ]
+
+        self._tamper_latest_preflight(application_id, unresolved)
+        self._assert_classification_refusal_has_no_effects(application_id, attempt_id)
+
+    def test_review_required_answer_cannot_authorize_mock_admission(self):
+        application_id = self.support.applications[0]
+        self.support._set_match_score(application_id, 100)
+        attempt_id = self.support._prepare_mock_admission(
+            application_id, request_suffix="classification-review-required-answer")
+
+        def review_required(payload):
+            self.assertEqual(payload["result"], "PASS")
+            payload["answer_review"] = [{
+                "question_id": "fixture_question",
+                "fingerprint": "0" * 64,
+                "reason": "UNKNOWN_ANSWER",
+                "review_required": True,
+            }]
+
+        self._tamper_latest_preflight(application_id, review_required)
+        self._assert_classification_refusal_has_no_effects(application_id, attempt_id)
+
+    def test_missing_validated_documents_cannot_authorize_mock_admission(self):
+        application_id = self.support.applications[0]
+        self.support._set_match_score(application_id, 100)
+        attempt_id = self.support._prepare_mock_admission(
+            application_id, request_suffix="classification-missing-document-validation")
+        with self.support.store.engine.begin() as connection:
+            connection.execute(delete(m.audit).where(
+                m.audit.c.entity_id == application_id,
+                m.audit.c.action == "DOCUMENTS_VALIDATED",
+            ))
+
+        self._assert_refusal_has_no_effects(
+            application_id, attempt_id,
+            ("QUALITY_REVIEW_REQUIRED", "UNVERIFIED_FACTS"),
+        )
+
+    def test_unverified_current_fact_cannot_authorize_mock_admission(self):
+        application_id = self.support.applications[0]
+        self.support._set_match_score(application_id, 100)
+        attempt_id = self.support._prepare_mock_admission(
+            application_id, request_suffix="classification-unverified-fact")
+        application = self.support.store.application(application_id)
+        with self.support.store.engine.begin() as connection:
+            connection.execute(update(m.facts).where(
+                m.facts.c.profile_id == application["profile_id"],
+                m.facts.c.version == application["profile_version"],
+                m.facts.c.fact_id == application["fact_ids"][0],
+            ).values(verified=False))
+
+        self._assert_refusal_has_no_effects(
+            application_id, attempt_id, ("UNVERIFIED_FACTS",))
 
 
 if __name__ == "__main__":

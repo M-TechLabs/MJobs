@@ -556,14 +556,31 @@ class SourceHttpClient:
                                 raise SourceError("SOURCE_PAYLOAD_LIMIT")
 
                         body_budget = max(5, min(120, self.request_timeout * 2))
+                        # Remember when the local worker budget, rather than a
+                        # provider cap, selected the total-body deadline.
+                        budget_limited_body = False
                         if callable(remaining_budget):
-                            body_budget = min(body_budget, remaining_budget())
+                            remaining = remaining_budget()
+                            budget_limited_body = remaining <= body_budget
+                            body_budget = min(body_budget, remaining)
                         deadline = time.monotonic() + body_budget
                         if absolute_deadline is not None:
                             deadline = min(deadline, absolute_deadline)
 
                         def enforce_body_deadline():
                             if time.monotonic() >= deadline:
+                                if cancellation_errors:
+                                    raise cancellation_errors[0]
+                                if budget_limited_body:
+                                    # The local callback raises its own
+                                    # authoritative stop once the budget is
+                                    # spent; while time remains it may also
+                                    # observe cancellation. An expired local
+                                    # stop wins over the provider timeout
+                                    # classification.
+                                    remaining_budget()
+                                    if cancellation_errors:
+                                        raise cancellation_errors[0]
                                 self._log("SOURCE_TIME_LIMIT", response.status_code)
                                 try:
                                     response.close()

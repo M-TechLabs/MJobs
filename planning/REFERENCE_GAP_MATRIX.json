@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-24T01:46:25Z",
+  "generated_at": "2026-12-24T12:46:39Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -170,7 +170,8 @@
       "evidence": [
         "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
         "docs/evidence/2026-12-13-mj-ref-015-shared-admission.json",
-        "docs/evidence/2026-12-13-mj-ref-015-budget-settings-visibility.json"
+        "docs/evidence/2026-12-13-mj-ref-015-budget-settings-visibility.json",
+        "docs/evidence/2026-12-22-mj-ref-015-main-reverification.json"
       ]
     },
     "MJ-REF-016": {
@@ -206,9 +207,10 @@
     "MJ-REF-021": {
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json"
+        "docs/evidence/2026-12-22-mj-ref-021-ui-workspace-evidence.json",
+        "docs/evidence/2026-12-24-mj-ref-021-company-workspace-acceptance.json"
       ],
-      "note": "Protected PR #1508 adds source-scoped append-only restoration of a company context revision. Broader company intelligence and advisor workflow acceptance remains open."
+      "note": "All five functional criteria are met by merged PRs #1156/#1210/#1806/#1911/#2032 and executed local targeted checks on current origin/main ebc5f98ac282849cf04cdb13198861c9dbb7a55c (includes merged PRs #2042/#2044): clean npm ci lockfile build (Vite 8.4.4), 58 integration tests with 12 subtests, 29 focused Vitest tests, 3 connected headless Chromium browser witnesses, and a headless synthetic local throwaway loopback instance run (/health 200, /__deployment at the exact commit, built SPA served, revisions and restore verified). Reference matrix and docs/FEATURE_COMPLETENESS.md are updated with this evidence; overall remains PARTIAL because real live-deployment acceptance and a PostgreSQL/Redis connected workspace run are NOT_RUN and require an authorized deployed exact-revision stack."
     },
     "MJ-REF-022": {
       "result": "NOT_RUN",
@@ -336,9 +338,10 @@
       "evidence": [
         "docs/evidence/2026-12-06-mj-ref-041-jd-quality-audit.json",
         "docs/evidence/2026-12-14-protected-workflow-continuation.json",
-        "docs/evidence/2026-12-16-mj-ref-041-protected-history-regeneration.json"
+        "docs/evidence/2026-12-16-mj-ref-041-protected-history-regeneration.json",
+        "docs/evidence/2026-12-24-mj-ref-041-verification-completion.json"
       ],
-      "note": "Protected PR #1445 verifies literal saved-text coverage with exact document and receipt binding. Invalid present metadata withholds the audit and substring boundaries preserve lexical accuracy. Protected #1643 (merge bc0ce625) and #1672 (merge eb2211a1) add guarded synthetic cold-rejection and SQLite reopen evidence, a mounted saved-resume feedback audit check, and a supported-omission preparation control. PostgreSQL-gated document-generation and submission-route preflight tests remain NOT_RUN, and broader quality and prerequisite acceptance remain open."
+      "note": "Protected PRs #1445, #1583, #1643, #1672 and #1673 verify literal saved-text coverage with exact document and receipt binding, bounded before/after regeneration, guarded synthetic cold-rejection and SQLite reopen, a mounted saved-resume feedback audit check, and a supported-omission preparation control. On 2026-12-24 at 64aa8f6f3 the PostgreSQL-gated document-generation audit and submission-route preflight cases passed (62 passed, 48 subtests, 0 skipped) via the guarded disposable PostgreSQL 17 fixture, the focused SQLite/unit suite passed (76 passed, 60 subtests; 31 PostgreSQL cases ran separately), and the mounted Chromium saved-resume feedback audit passed (1 passed). The verification-time matrix/completion update is recorded, but the historical start-time matrix update was missed and is not backdated. Prerequisite MJ-REQ-096 is PASS; MJ-REQ-112 remains PARTIAL (issue #113 open), so prerequisite acceptance remains unmet and MJ-REF-041 stays PARTIAL. No live provider, deployment or external submission is claimed."
     },
     "MJ-REF-042": {
       "result": "PASS",

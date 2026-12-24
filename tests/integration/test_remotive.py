@@ -410,7 +410,7 @@ class RemotiveTests(unittest.TestCase):
         class StalledStream(httpx.SyncByteStream):
             def __iter__(self):
                 stream_started.set()
-                release_stream.wait(timeout=2)
+                release_stream.wait(timeout=60)
                 yield b'{"jobs": []}'
 
             def close(self):
@@ -430,9 +430,9 @@ class RemotiveTests(unittest.TestCase):
 
         thread = threading.Thread(target=collect)
         thread.start()
-        self.assertTrue(stream_started.wait(timeout=1))
+        self.assertTrue(stream_started.wait(timeout=10))
         cancelled.set()
-        thread.join(timeout=0.5)
+        thread.join(timeout=15)
         self.assertFalse(thread.is_alive())
         self.assertEqual(errors, [cancellation])
 

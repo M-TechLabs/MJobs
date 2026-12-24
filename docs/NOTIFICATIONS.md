@@ -59,7 +59,12 @@ token into the configuration URL or repository. For example:
 
 The provider sends only fixed generic text, disables all mentions, uses the
 fixed `discord.com` HTTPS endpoint, disables proxies and redirects, and limits
-request time. HTTPX request logs redact the webhook token. A 429 preserves its
+request time. HTTPX request logs redact the webhook token. Provider construction
+revalidates the canonical numeric webhook ID before route construction, so a
+directly constructed invalid configuration cannot alter the fixed Discord path;
+configuration repr omits destination, credential-reference and private-path
+fields, and status, capabilities, validation output and the journal never export
+the webhook token or destination. A 429 preserves its
 retry delay for explicit operator retry; uncertain delivery is never replayed
 automatically. `DELIVERED` requires a complete HTTP 200 Message acknowledgement
 matching the configured webhook and exact generic content, with a canonical
@@ -99,12 +104,19 @@ wire tests use synthetic credentials and never contact Discord.
 
 Discord's API also exposes a read-only [Get Webhook with Token](https://docs.discord.com/developers/resources/webhook)
 metadata operation, separately from Execute Webhook, which publishes a message.
-The 2026-12-06 N03 verification had no selected notification configuration or
-Discord credential, so this live read-only check was **NOT_RUN**. No Discord GET
-or POST was made during that verification; the child remains **PARTIAL** pending
-credentialed live read-only validation through the command above. Exact local
-results and limitations are recorded in
-[`docs/evidence/2026-12-06-discord-notifications.json`](evidence/2026-12-06-discord-notifications.json).
+The latest N03 verification record is
+[`docs/evidence/2026-12-23-discord-notifications-recheck.json`](evidence/2026-12-23-discord-notifications-recheck.json),
+bound to source revision `b048446360c96d814ef571630f9d13938641418a` with a
+documentation/evidence-only delta to the branch head. It exercises the read-only
+validation surface with deterministic mock and owned-loopback wire transports,
+but no selected notification configuration or Discord credential was available
+and external provider network calls remained OFF; the live read-only check is
+**NOT_RUN** and no external Discord GET or POST was made. The child remains
+**PARTIAL** pending credentialed live read-only validation through the command
+above. Exact local results and limitations are recorded in that evidence file;
+the earlier
+[`docs/evidence/2026-12-06-discord-notifications.json`](evidence/2026-12-06-discord-notifications.json)
+remains historical.
 
 ## Slack incoming-webhook provider
 

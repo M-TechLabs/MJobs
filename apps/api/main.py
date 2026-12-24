@@ -35,6 +35,7 @@ from apps.api.automation_global_switches import (
     require_company_discovery_profile,
     require_profile_automation_switch,
 )
+from apps.api.source_submission_policy import create_source_submission_policy_router
 from services.career_profile.durable_extraction import (
     DurableExtractionError, OPERATION_KIND as DURABLE_RESUME_EXTRACT_KIND,
     read_extraction as read_durable_extraction, queue_extraction as queue_durable_extraction,
@@ -423,6 +424,9 @@ class ResumeExtractionQueueInput(BaseModel):
 class ApplicationInput(DiscoveryBaseInput):
     job_id: str = Field(min_length=64, max_length=64)
     campaign_id: str | None = Field(default=None, min_length=1, max_length=128)
+    campaign_configuration_version: str | None = Field(
+        default=None, pattern=r"^sha256:[0-9a-f]{64}$",
+    )
     route_mode: Literal["DEFAULT", "THIS_ROUTE", "EMPLOYER_SITE", "ALL_DISTINCT"] = "DEFAULT"
     route_id: str | None = Field(default=None, min_length=1, max_length=128)
     tailor_resume: bool = Field(default=True, strict=True)
@@ -442,6 +446,8 @@ class ApplicationInput(DiscoveryBaseInput):
 
     @model_validator(mode='after')
     def selected_facts_require_tailoring_and_snapshot(self):
+        if self.campaign_configuration_version is not None and self.campaign_id is None:
+            raise ValueError('A campaign policy version requires a campaign')
         if self.tailor_fact_ids is not None and (not self.tailor_resume or not self.expected_profile_version):
             raise ValueError('Explicit resume facts require tailoring and the observed profile version')
         if self.tailor_fact_rewrites is not None and (
@@ -871,7 +877,7 @@ class SourceInput(BaseModel):
         if self.provider == 'lever':
             from services.discovery.sources.lever import tenant_identity
             self.tenant = tenant_identity(self.tenant)
-        elif self.provider in {"remotive", "remoteok", "wwr", "yubhub"} and self.tenant != "default":
+        elif self.provider in {"remotive", "remoteok", "wwr", "yubhub", "arbeitnow", "usajobs"} and self.tenant != "default":
             raise ValueError("Global sources use the canonical default tenant")
         if self.provider == "yubhub":
             if "rate_limit" not in self.model_fields_set:
@@ -1159,9 +1165,14 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_application_kit_manifest_router(store))
     from apps.api.application_attempt_history import create_application_attempt_history_router
     app.include_router(create_application_attempt_history_router(store))
+    from apps.api.application_auto_submit_rule import create_application_auto_submit_rule_router
+    app.include_router(create_application_auto_submit_rule_router(store))
     from apps.api.application_automation_modes import create_application_automation_modes_router
     app.include_router(create_application_automation_modes_router(store))
     app.include_router(create_automation_global_switches_router(store))
+    from apps.api.application_rules import create_application_rules_router
+    app.include_router(create_application_rules_router(store))
+    app.include_router(create_source_submission_policy_router(store))
     from apps.api.daily_review_inbox_routes import create_daily_review_inbox_router
     app.include_router(create_daily_review_inbox_router(store))
     from apps.api.resume_outcomes import create_resume_outcomes_router
@@ -1734,6 +1745,39 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if ('preferences' in payload
                 and 'automation_switches' not in value.preferences.model_fields_set):
             payload['preferences'].pop('automation_switches')
+        if 'preferences' in payload:
+            # The model dump omits default rules, so restore an explicit value:
+            # disabled-and-empty must clear saved rules, not look like omission.
+            if 'application_rules' in value.preferences.model_fields_set:
+                payload['preferences']['application_rules'] = (
+                    value.preferences.application_rules.model_dump())
+            else:
+                payload['preferences'].pop('application_rules', None)
+        if ('preferences' in payload
+                and 'source_submission_policy'
+                not in value.preferences.model_fields_set):
+            payload['preferences'].pop('source_submission_policy')
+        incoming_preferences = payload.get('preferences')
+        incoming_switches = (
+            incoming_preferences.get('automation_switches')
+            if isinstance(incoming_preferences, dict) else None
+        )
+        if (isinstance(incoming_switches, dict)
+                and incoming_switches.get('auto_submit_enabled') is True):
+            try:
+                existing = store.profile(value.id)
+            except NoResultFound:
+                existing = None
+            existing_enabled = bool(
+                existing and (
+                    ((existing.get('preferences') or {}).get('automation_switches') or {})
+                    .get('auto_submit_enabled') is True
+                )
+            )
+            if not existing_enabled:
+                raise HTTPException(409, {
+                    'code': 'AUTO_SUBMIT_REQUIRES_EXPLICIT_SWITCH_SAVE',
+                })
         try:
             version = store.save_profile(payload, expected_version=value.expected_version,
                                          require_expected_version=True)
@@ -3070,12 +3114,31 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             if any(story["profile_version"] != profile["version"]
                    for story in selection["stories"]):
                 raise HTTPException(409, {"code": "STORY_SELECTION_CONTEXT_STALE"})
+        campaign_configuration_version = None
         with store.engine.connect() as connection:
             connection.execute(select(m.jobs.c.id).where(m.jobs.c.id == value.job_id)).one()
             try:
                 require_route_review(connection, value.job_id, value.route_mode, value.route_id)
             except ValueError as error:
                 raise HTTPException(409, str(error)) from error
+            if value.campaign_id is not None:
+                from services.applications.campaign_policy import (
+                    CampaignPolicyError, document_policy_for_campaign,
+                )
+                try:
+                    campaign_policy = document_policy_for_campaign(
+                        connection, value.campaign_id, value.profile_id,
+                        user_requested=True,
+                    )
+                except CampaignPolicyError as error:
+                    raise HTTPException(409, {"code": str(error)}) from None
+                if (value.campaign_configuration_version is not None
+                        and value.campaign_configuration_version
+                        != campaign_policy["configuration_version"]):
+                    raise HTTPException(
+                        409, {"code": "APPLICATION_CAMPAIGN_POLICY_CHANGED"},
+                    )
+                campaign_configuration_version = campaign_policy["configuration_version"]
         route_preference = (profile.get("preferences") or {}).get(
             "application_route_preference", "PREFER_VERIFIED")
         if route_preference == "USER_CHOICE" and value.route_mode != "THIS_ROUTE":
@@ -3090,10 +3153,26 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if operation_mode == "PERSONAL" and any(route["provider"] == "mock-ats" for route in selected_routes):
             raise HTTPException(409, "Fictional applications are unavailable in personal mode")
         from services.matching.preparation_priority import admission_snapshot
-        priority = admission_snapshot(job, profile, now())
+        from services.matching.user_match_feedback import (
+            list_feedback_preferences, list_feedback_preferences_on,
+        )
+        feedback_preferences = (
+            list_feedback_preferences_on(operation_connection, value.profile_id)
+            if operation_connection is not None
+            else list_feedback_preferences(store, value.profile_id)
+        )["items"]
+        priority = (
+            admission_snapshot(
+                job, profile, now(), feedback_preferences=feedback_preferences,
+            )
+            if feedback_preferences
+            else admission_snapshot(job, profile, now())
+        )
         operation = queued("PREPARE", value.profile_id, {
             "job_id": value.job_id, "profile_version": profile["version"], "request_id": value.request_id,
-            **({"campaign_id": value.campaign_id} if value.campaign_id is not None else {}),
+            **({"campaign_id": value.campaign_id,
+                "campaign_configuration_version": campaign_configuration_version}
+               if value.campaign_id is not None else {}),
             **({'ai_evaluation_run_id': value.ai_evaluation_run_id} if value.ai_evaluation_run_id else {}),
             "route_mode": value.route_mode, "route_id": value.route_id,
             "tailor_resume": value.tailor_resume,

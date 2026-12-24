@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "task_id": "MJ-REF-051",
+  "objective": "Issue 462: evidence-bound resume compatibility profiles and scoring",
+  "owner": "deepseek-flash",
+  "branch": "MulattoTech/dsh-462",
+  "head_sha": "5ac543266493ec2d723172c24fedfb3e758ee5ca",
+  "routing_state": "PARTIALLY_BLOCKED",
+  "next_action": "Independent review of 5ac543266 on MulattoTech/dsh-462; publish draft PR (Refs #462) when the coordinator permits; keep #462 OPEN/PARTIAL pending verified provider evidence and the MJ-REQ-112 applicability resolver",
+  "created_at": "2026-12-22T21:07:34.531660+00:00",
+  "requirements": [],
+  "tests": [
+    {
+      "command": "pytest tests/unit/test_ats_resume_compatibility_462.py tests/integration/test_ats_resume_compatibility_462_api.py tests/integration/test_ats_compatibility_app_mount.py: 30 passed, 8 subtests passed",
+      "result": "PASS"
+    },
+    {
+      "command": "pytest tests/unit/test_resume_extraction.py tests/unit/test_resume_ocr.py tests/unit/test_resume_extraction_control_failures.py: 85 passed, 7 subtests passed",
+      "result": "PASS"
+    },
+    {
+      "command": "vitest apps/web/src/ats-resume-compatibility.test.tsx and documents-screen.test.tsx: 14 passed; web lint, typecheck and build",
+      "result": "PASS"
+    },
+    {
+      "command": "catalogue, progress validate, progress_dashboard --check, commit_provenance and git diff --check",
+      "result": "PASS"
+    },
+    {
+      "command": "PostgreSQL/Redis, browser, Compose, hosted CI",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "Provider-specific rules need verified vendor evidence and an employer/tenant applicability resolver (MJ-REQ-112 PARTIAL)",
+    "Browser proof, full unit suite, PostgreSQL/Redis and Compose checks remain NOT_RUN"
+  ]
+}

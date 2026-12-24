@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 
 from tests.browser import conftest as transport
+from fixtures.browser_ports import run_owned_browser_server
 
 
 def test_fixture_adapter_only_selects_owned_loopback_worker_thread():
@@ -92,3 +93,64 @@ def test_fixture_adapter_disconnect_cancels_response_and_stops_real_server():
             server.should_exit = True
             thread.join(timeout=5)
         assert not thread.is_alive(), "Owned API fixture did not stop"
+
+
+def test_owned_browser_fixture_bounds_graceful_shutdown_with_active_request():
+    app = FastAPI()
+    request_started = threading.Event()
+    request_cancelled = threading.Event()
+
+    @app.get("/held")
+    async def held():
+        request_started.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            request_cancelled.set()
+        return {"ok": True}
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        server = uvicorn.Server(uvicorn.Config(app, loop="auto", log_level="error"))
+        thread = threading.Thread(
+            target=run_owned_browser_server,
+            args=(server,),
+            kwargs={"sockets": [sock]},
+            daemon=True,
+        )
+        thread.start()
+        client = None
+        request_thread = None
+        try:
+            deadline = time.monotonic() + 10
+            while not server.started:
+                assert thread.is_alive() and time.monotonic() < deadline
+                time.sleep(.02)
+            client = httpx.Client(trust_env=False, timeout=None)
+
+            def send_held_request():
+                try:
+                    client.get(origin + "/held")
+                except Exception:
+                    pass
+
+            request_thread = threading.Thread(target=send_held_request, daemon=True)
+            request_thread.start()
+            assert request_started.wait(5), "Synthetic request did not reach the fixture server"
+            assert server.config.timeout_graceful_shutdown is not None
+            server.should_exit = True
+            thread.join(timeout=8)
+            assert not thread.is_alive(), (
+                "Unbounded graceful shutdown left the owned browser fixture thread alive past the join deadline"
+            )
+            assert request_cancelled.is_set(), "Bounded shutdown did not cancel the active synthetic request"
+        finally:
+            server.force_exit = True
+            server.should_exit = True
+            if client is not None:
+                client.close()
+            thread.join(timeout=5)
+            if request_thread is not None:
+                request_thread.join(timeout=1)
+        assert not thread.is_alive(), "Fixture server did not stop"

@@ -236,6 +236,24 @@ class CompanySourceViewScaleTests(unittest.TestCase):
         self.assertTrue(parsed)
         # Enrollment payloads carry no source key and their action is not history.
         self.assertEqual(parsed.count(False), 0)
+        # The audit lookup is bounded to the page's companies and sources. All
+        # 3,000 stored sources hold 75,000 history payloads; a page must parse
+        # only the payloads belonging to its seven companies (42 sources).
+        page_scope_payloads = len(FIRST_PAGE_COMPANIES) * SOURCES_PER_COMPANY * EVENTS_PER_SOURCE
+        self.assertLessEqual(len(parsed), page_scope_payloads * 3)
+
+    def test_audit_queries_use_the_company_scan_index(self):
+        audit_statements = [(statement, parameters) for statement, parameters, _rows in self.large
+                            if "audit_events" in statement]
+        self.assertEqual(len(audit_statements), 2)
+        with self.store.engine.connect() as connection:
+            for statement, parameters in audit_statements:
+                plan = [tuple(row) for row in connection.exec_driver_sql(
+                    "EXPLAIN QUERY PLAN " + statement, tuple(parameters)).fetchall()]
+                detail = " ".join(str(row[3]) for row in plan)
+                self.assertNotIn("SCAN audit_events", detail)
+                self.assertIn(
+                    "USING INDEX ix_audit_events_action_entity_timestamp", detail)
 
     def test_latest_current_endpoint_availability_decides_review(self):
         statuses = {row["id"]: row["status"] for row in self.body["company_sources"]}

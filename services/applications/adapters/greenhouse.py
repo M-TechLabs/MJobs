@@ -64,8 +64,13 @@ class GreenhouseApplicationAdapter:
             port = parsed.port
         except ValueError:
             return None
+        if not parsed.netloc.isascii():
+            return None
+        host = parsed.hostname or ""
+        if not host.isascii():
+            return None
         if (parsed.scheme.casefold() != "https"
-                or (parsed.hostname or "").casefold() not in _GREENHOUSE_HOSTS
+                or host.casefold() not in _GREENHOUSE_HOSTS
                 or parsed.username is not None or parsed.password is not None
                 or port not in (None, 443)):
             return None

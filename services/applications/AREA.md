@@ -52,7 +52,11 @@ For an exact saved ATS route whose provider and URL normalize through the
 configured immutable adapter registry, the projection resolves that review-first
 adapter's key and fail-closed capabilities; it never advertises submission, live
 form interaction, document upload, or autofill. Other real providers report
-UNSUPPORTED and external submission stays disabled.
+UNSUPPORTED and external submission stays disabled. When a non-ATS route (for
+example an aggregator route) was not labelled with its ATS provider, a unique
+trusted company-discovery identity may validate an exact ATS URL through that
+same registry only when the normalized provider and tenant match the discovery
+record; route provider, tenant, URL, and authority are never rewritten.
 Tests: `python -m unittest tests.integration.test_application_knowledge -v` and
 `python -m unittest tests.integration.test_ats_knowledge_handoff_085 -v`.
 
