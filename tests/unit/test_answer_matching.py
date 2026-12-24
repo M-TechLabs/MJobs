@@ -81,6 +81,52 @@ class AnswerMatchingTests(unittest.TestCase):
                 self.assertEqual(answers.normalize_question(question),
                                  answers.normalize_question(saved))
 
+    def test_characters_unknown_to_either_runtime_stay_distinct(self):
+        # Assigned after Unicode 15.0 (CJK extension I, new emoji, new case
+        # pair) or never assigned: none may fold two questions together.
+        match = self.matcher()
+        for left, right in (
+            ("\U0002ebf0", "\U0002ebf1"),
+            ("\U0001fa89", "\U0001fa8f"),
+            ("\u1c89", "\u1c8a"),
+            ("\u0378", "\u0379"),
+            ("\U000e0080", "\U000e0081"),
+        ):
+            with self.subTest(left=ascii(left)):
+                question = f"Have you used {left}?"
+                saved = f"Have you used {right}?"
+                self.assertIsNone(match(question, saved))
+                self.assertIsNone(match(question, "Have you used?"))
+                self.assertEqual(match(question, question)["method"], "EXACT_NORMALIZATION")
+
+    def test_every_code_point_has_the_same_key_in_python_and_browser(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node unavailable for cross-language matcher parity")
+        root = Path(__file__).resolve().parents[2]
+        matcher_path = root / "apps" / "web" / "src" / "answer-matching.ts"
+        script = (
+            f"import {{normalizeAnswerQuestion}} from {json.dumps(matcher_path.as_uri())};\n"
+            "const keys = [];\n"
+            "for (let point = 0; point <= 0x10ffff; point++) {\n"
+            "  if (point >= 0xd800 && point <= 0xdfff) continue;\n"
+            "  keys.push(normalizeAnswerQuestion('a' + String.fromCodePoint(point) + 'b'));\n"
+            "}\n"
+            "process.stdout.write(JSON.stringify(keys));\n"
+        )
+        result = subprocess.run(
+            [node, "--no-warnings", "--experimental-strip-types",
+             "--input-type=module", "-e", script],
+            cwd=root, capture_output=True, timeout=120, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        points = [point for point in range(0x110000) if not 0xD800 <= point <= 0xDFFF]
+        different = [
+            hex(point) for point, key in zip(points, json.loads(result.stdout.decode("utf-8")), strict=True)
+            if answers.normalize_question(f"a{chr(point)}b") != key
+        ]
+        self.assertEqual(different[:20], [])
+
     def test_fuzzy_matching_allows_only_filler_word_differences(self):
         cases = (
             (
@@ -299,6 +345,13 @@ class AnswerMatchingTests(unittest.TestCase):
             ["\u0e01\u0e32 experience", "\u0e01\u0e35 experience"],
             ["Do you have experience with C++?", "Have you used C++?"],
             ["Have you used the C#?", "Have you used C#?"],
+            ["Have you used \U0002ebf0?", "Have you used \U0002ebf1?"],
+            ["What CRM\u00e9 have you used?",
+             "What customer relationship management\u00e9 have you used?"],
+            ["What CRM\U0002ebf0 have you used?",
+             "What customer relationship management\U0002ebf0 have you used?"],
+            ["What \u0131tsm tools have you used?",
+             "What it service management tools have you used?"],
         ]
         script = (
             "import fs from 'node:fs';\n"

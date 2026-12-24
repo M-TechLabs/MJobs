@@ -32,11 +32,25 @@ const privateOrLegalQuestion = /\b(?:national origin|military service|served in 
 export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value);
 const isNegatedQuestion = (value:string) => questionNegation.test(value);
 
-// Keep characters that name a subject ("C++", "C#", ".NET", non-ASCII letters and
-// their combining marks) identical to the backend's normalize_question.
-export const normalizeAnswerQuestion = (value:string) => value.normalize('NFC').toLowerCase()
-  .replace(/\u266f/g,'#').replace(/[^\p{L}\p{M}\p{N}+#.]/gu,' ')
+// Fold case and listed punctuation; keep every other character. Browsers and
+// Python ship different Unicode versions, so nothing here asks for a character's
+// category: an unknown character must never make two questions equal. Case and
+// NFC are folded only below U+0530. Identical to the backend's normalize_question.
+const foldableRun = /[\x00-\u052f]+/gu;
+const questionSeparator = /[\x00-\x22\x24-\x2a\x2c\x2d\x2f\x3a-\x60\x7b-\xa1\xa7\xab\xad\xb6\xb7\xbb\xbf\u1680\u2000-\u200b\u2010-\u2060\u3000-\u3003\u3008-\u3011\u3014-\u301f\ufeff\uff01\uff02\uff04-\uff0a\uff0c\uff0d\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/gu;
+export const normalizeAnswerQuestion = (value:string) => value
+  .replace(foldableRun,run=>run.normalize('NFC').toLowerCase())
+  .replace(/\u266f/g,'#').replace(questionSeparator,' ')
   .match(/(?:(?<![^ ])\.)?[^ +#.]+[+#]*/g)?.join(' ')||'';
+
+export const sameAnswerQuestion = (left:string,right:string) => {
+  const key=normalizeAnswerQuestion(left);
+  return key?key===normalizeAnswerQuestion(right):left.trim()===right.trim();
+};
+
+// A saved answer replaces only bank rows that ask the same question.
+export const replaceBankAnswer = <T extends {question?:string}>(answers:T[],answer:T) =>
+  [...answers.filter(row=>!row.question||!sameAnswerQuestion(row.question,answer.question||'')),answer];
 
 const semanticQuestionKey = (value:string) => {
   const normalized=normalizeAnswerQuestion(value);
@@ -44,29 +58,29 @@ const semanticQuestionKey = (value:string) => {
   return normalizeAnswerQuestion(normalized
     // Curate only ordinary weekend-availability paraphrases. Weekday, negated,
     // and sensitive/legal questions stay outside this equivalence.
-    .replace(/\b(?:are you available (?:to work )?(?:on )?weekends|can you work (?:on )?weekends)\b/gi,'can you work weekends')
+    .replace(/(?<![^ ])(?:are you available (?:to work )?(?:on )?weekends|can you work (?:on )?weekends)(?![^ ])/g,'can you work weekends')
     // Keep relocation willingness distinct from travel and location terms.
-    .replace(/\b(?:are you open to relocation|are you willing to relocate)\b/gi,'are you willing to relocate')
-    .replace(/\b(coding|software development)\s+languages?\b/gi,'programming languages')
+    .replace(/(?<![^ ])(?:are you open to relocation|are you willing to relocate)(?![^ ])/g,'are you willing to relocate')
+    .replace(/(?<![^ ])(coding|software development) +languages?(?![^ ])/g,'programming languages')
     // A narrow ordinary-question synonym; this is not a general semantic model.
-    .replace(/\bcloud providers\b/gi,'cloud platforms')
+    .replace(/(?<![^ ])cloud providers(?![^ ])/g,'cloud platforms')
     // Expand only the standard ITSM acronym, not adjacent service-desk wording.
-    .replace(/\bitsm\b/gi,'it service management')
+    .replace(/(?<![^ ])itsm(?![^ ])/g,'it service management')
     // Expand this specific business-software acronym, not other CRM meanings.
-    .replace(/\bcrm\b/gi,'customer relationship management')
+    .replace(/(?<![^ ])crm(?![^ ])/g,'customer relationship management')
     // Keep current, targeted, and desired role wording distinct by normalizing
     // the job-title synonym only within the role phrase.
-    .replace(/\bjob titles\b/gi,'positions')
-    .replace(/\bjob title\b/gi,'position')
+    .replace(/(?<![^ ])job titles(?![^ ])/g,'positions')
+    .replace(/(?<![^ ])job title(?![^ ])/g,'position')
     // These full question forms ask about a completed bachelor's credential;
     // studying toward it remains a different answer.
-    .replace(/\bhave you (?:earned|completed) (?:a|your) bachelor(?:'|\s)?s degree\b/gi,'have you earned a bachelors degree')
+    .replace(/(?<![^ ])have you (?:earned|completed) (?:a|your) bachelor(?:'| )?s degree(?![^ ])/g,'have you earned a bachelors degree')
     // Match only when the skill and every contextual word remain identical.
-    .replace(/\bdo you have experience (?:with|using)\b/gi,'have you used')
-    .replace(/\b(what|which)\b/gi,'which')
-    .replace(/\bworked with\b/gi,'used')
+    .replace(/(?<![^ ])do you have experience (?:with|using)(?![^ ])/g,'have you used')
+    .replace(/(?<![^ ])(what|which)(?![^ ])/g,'which')
+    .replace(/(?<![^ ])worked with(?![^ ])/g,'used')
     // Whole-phrase shorthand only, matching the backend matcher.
-    .replace(/\btech stack\b/gi,'technology stack'));
+    .replace(/(?<![^ ])tech stack(?![^ ])/g,'technology stack'));
 };
 
 const tokenEditDistance = (left:string[],right:string[]) => {

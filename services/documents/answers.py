@@ -39,6 +39,11 @@ _QUESTION_NEGATION = re.compile(
     re.IGNORECASE,
 )
 _FUZZY_FILLER_WORDS = frozenset({"a", "an", "the", "please"})
+_FOLDABLE_RUN = re.compile(r"[\x00-\u052f]+")
+_QUESTION_SEPARATOR = re.compile(
+    r"[\x00-\x22\x24-\x2a\x2c\x2d\x2f\x3a-\x60\x7b-\xa1\xa7\xab\xad\xb6\xb7\xbb\xbf\u1680"
+    r"\u2000-\u200b\u2010-\u2060\u3000-\u3003\u3008-\u3011\u3014-\u301f"
+    r"\ufeff\uff01\uff02\uff04-\uff0a\uff0c\uff0d\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]")
 # A word, with its "+"/"#" suffix and a leading "." only where it starts a name.
 _QUESTION_TOKEN = re.compile(r"(?:(?<![^ ])\.)?[^ +#.]+[+#]*")
 
@@ -193,60 +198,56 @@ def _answer_export_path(application_root, version, file_name):
 
 
 def normalize_question(value):
-    """Fold case and punctuation while keeping characters that name a subject.
+    """Fold case and listed punctuation; keep every other character.
 
-    "C++", "C#" and ".NET" are not "C" or "NET", and non-ASCII letters (with
-    their combining marks) are part of a word. Keep this identical to the
-    browser matcher.
+    Python and browsers ship different Unicode versions, so nothing here asks
+    for a character's category: a character neither side knows must not be
+    dropped, or two different questions would become equal. Case and NFC are
+    folded only below U+0530. Keep this identical to the browser matcher.
     """
-    folded = unicodedata.normalize("NFC", value).lower().replace("\u266f", "#")
-    text = "".join(
-        char if char in "+#." or unicodedata.category(char)[0] in "LMN" else " "
-        for char in folded
-    )
+    folded = _FOLDABLE_RUN.sub(
+        lambda run: unicodedata.normalize("NFC", run[0]).lower(), value)
+    text = _QUESTION_SEPARATOR.sub(" ", folded.replace("\u266f", "#"))
     return " ".join(_QUESTION_TOKEN.findall(text))
 
 
 _SEMANTIC_QUESTION_REWRITES = (
     # Curate only this ordinary scheduling pair. Weekday availability and
     # sensitive/legal questions stay outside this equivalence.
-    (re.compile(r"\b(are you available (?:to work )?(?:on )?weekends|can you work (?:on )?weekends)\b",
-                re.IGNORECASE),
+    (re.compile(r"(?<![^ ])(are you available (?:to work )?(?:on )?weekends|can you work (?:on )?weekends)(?![^ ])"),
      "can you work weekends"),
     # Match only the direct relocation-preference pair, not travel or location
     # requirements, which may carry different constraints.
-    (re.compile(r"\b(?:are you open to relocation|are you willing to relocate)\b",
-                re.IGNORECASE), "are you willing to relocate"),
-    (re.compile(r"\b(coding|software development)\s+languages?\b", re.IGNORECASE),
+    (re.compile(r"(?<![^ ])(?:are you open to relocation|are you willing to relocate)(?![^ ])"), "are you willing to relocate"),
+    (re.compile(r"(?<![^ ])(coding|software development) +languages?(?![^ ])"),
      "programming languages"),
     # "Provider" and "platform" are interchangeable here only as part of the
     # ordinary cloud experience prompt. This bounded rewrite is not a general
     # semantic model; sensitive and legal prompts remain excluded separately.
-    (re.compile(r"\bcloud providers\b", re.IGNORECASE), "cloud platforms"),
+    (re.compile(r"(?<![^ ])cloud providers(?![^ ])"), "cloud platforms"),
     # Expand one standard IT operations acronym; do not equate adjacent fields
     # such as service desk or service delivery with service management.
-    (re.compile(r"\bitsm\b", re.IGNORECASE), "it service management"),
+    (re.compile(r"(?<![^ ])itsm(?![^ ])"), "it service management"),
     # Expand this specific business-software acronym without rewriting other
     # uses of CRM, such as customer-response management.
-    (re.compile(r"\bcrm\b", re.IGNORECASE), "customer relationship management"),
+    (re.compile(r"(?<![^ ])crm(?![^ ])"), "customer relationship management"),
     # Normalize the role label while preserving surrounding tense and intent;
     # current, targeted, and desired roles remain distinguishable by their words.
-    (re.compile(r"\bjob titles\b", re.IGNORECASE), "positions"),
-    (re.compile(r"\bjob title\b", re.IGNORECASE), "position"),
+    (re.compile(r"(?<![^ ])job titles(?![^ ])"), "positions"),
+    (re.compile(r"(?<![^ ])job title(?![^ ])"), "position"),
     # These whole degree-question forms ask whether the same credential was
     # completed. Pursuing or studying toward it is deliberately not equivalent.
-    (re.compile(r"\bhave you (?:earned|completed) (?:a|your) bachelor(?:'|\s)?s degree\b",
-                re.IGNORECASE), "have you earned a bachelors degree"),
+    (re.compile(r"(?<![^ ])have you (?:earned|completed) (?:a|your) bachelor(?:'| )?s degree(?![^ ])"), "have you earned a bachelors degree"),
     # Normalize only the skill-question stem; the skill and its context must
     # remain identical for experience wording to match prior use.
-    (re.compile(r"\bdo you have experience (?:with|using)\b", re.IGNORECASE),
+    (re.compile(r"(?<![^ ])do you have experience (?:with|using)(?![^ ])"),
      "have you used"),
-    (re.compile(r"\b(what|which)\b", re.IGNORECASE), "which"),
-    (re.compile(r"\bworked with\b", re.IGNORECASE), "used"),
+    (re.compile(r"(?<![^ ])(what|which)(?![^ ])"), "which"),
+    (re.compile(r"(?<![^ ])worked with(?![^ ])"), "used"),
     # "Tech stack" is a common shorthand for "technology stack". Keep this
     # as a whole-phrase rewrite so unrelated uses of "tech" or "stack" do
     # not become semantic matches.
-    (re.compile(r"\btech stack\b", re.IGNORECASE), "technology stack"),
+    (re.compile(r"(?<![^ ])tech stack(?![^ ])"), "technology stack"),
 )
 
 
