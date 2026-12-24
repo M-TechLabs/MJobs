@@ -330,7 +330,7 @@ class ApplicationAnswerExportBrowserTests(unittest.TestCase):
                     page.goto(origin)
                     page.evaluate("localStorage.setItem('mjobs-profile','fixture')")
                     page.reload()
-                    question = 'How many years of professional experience have you had please?'
+                    question = 'How many years of professional experience have you had, please?'
                     answer = 'Five years of user-confirmed experience.'
                     navigate_to_tab(page, "Profile")
                     expect(page.get_by_role('button', name='Add answer', exact=True)).to_be_enabled(timeout=10000)
@@ -398,7 +398,7 @@ class ApplicationAnswerExportBrowserTests(unittest.TestCase):
                     page.get_by_label('Employer question').fill(
                         'How many years of professional experience have you had?')
                     expect(page.get_by_text('Fuzzy wording match · match score 90%', exact=False)).to_be_visible()
-                    expect(page.get_by_text('Saved question: How many years of professional experience have you had please? · Provenance: Reviewed synthetic profile', exact=False)).to_be_visible()
+                    expect(page.get_by_text('Saved question: How many years of professional experience have you had, please? · Provenance: Reviewed synthetic profile', exact=False)).to_be_visible()
                     expect(page.get_by_role('textbox', name='Answer', exact=True)).to_have_value('')
                     page.get_by_role('button', name='Use saved answer (review required)', exact=True).click()
                     expect(page.get_by_role('textbox', name='Answer', exact=True)).to_have_value(answer)

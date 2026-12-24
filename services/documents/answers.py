@@ -40,11 +40,21 @@ _QUESTION_NEGATION = re.compile(
 )
 _FUZZY_FILLER_WORDS = frozenset({"a", "an", "the", "please"})
 _FOLDABLE_RUN = re.compile(r"[\x00-\u052f]+")
-# The only characters a question key may discard: quotes, whitespace, and
-# sentence punctuation at the very end. Keep identical to the browser matcher.
+# The only characters a question key may discard or read as a space are listed
+# here. Keep identical to the browser matcher. Letters and digits are explicit
+# ranges because Python and browsers ship different Unicode versions.
 _QUESTION_QUOTES = re.compile(r"[\"'\xab\xbb\u2018-\u201f\u2039\u203a\u300c-\u300f\uff02\uff07]")
 _QUESTION_SPACE = "\t\n\v\f\r \x85\xa0\u1680" + "".join(map(chr, range(0x2000, 0x200B))) + "\u2028\u2029\u202f\u205f\u3000"
-_QUESTION_ENDING = ".?!\u2026\u3002\uff1f\uff01"
+_QUESTION_ENDING = ".?!\u2026\u3002\uff1f\uff01:*,;"
+# A final dash is a label mark when spaced or long; "C-" keeps its hyphen.
+_QUESTION_LONG_DASHES = "\u2013\u2014\u2015"
+_QUESTION_DASHES = "-\u2010\u2011\u2012\u2212" + _QUESTION_LONG_DASHES
+_DIGIT = r"[0-9\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\uff10-\uff19]"
+_LETTER = r"[a-z\xdf-\xf6\xf8-\u024f\u0386\u0388-\u03ce\u0400-\u0481\u048a-\u052f]"
+_SEPARATOR = r"[,:;()\[\]{}]"
+# A comma, colon, semicolon or bracket, unless it sits between two digits.
+_QUESTION_SEPARATOR = re.compile(f"(?<!{_DIGIT}){_SEPARATOR}|{_SEPARATOR}(?!{_DIGIT})")
+_LETTER_HYPHEN = re.compile(f"(?<={_LETTER})[-\u2010\u2011](?={_LETTER})")
 _QUESTION_GAP = re.compile(f"[{_QUESTION_SPACE}]+")
 
 _EXPORT_LOCKS_GUARD = Lock()
@@ -198,19 +208,28 @@ def _answer_export_path(application_root, version, file_name):
 
 
 def normalize_question(value):
-    """Fold case and spacing; discard nothing that could change the question.
+    """Fold case, spacing and label punctuation; keep everything else.
 
-    Only quotes, listed whitespace and sentence punctuation at the end are
-    dropped. Every other character stays, joined to its neighbour or as its own
-    token, so "C ++", "C" and ". NET" remain different. No Unicode category is
-    consulted, because Python and browsers ship different versions; case and
-    NFC are folded only below U+0530. Keep this identical to the browser matcher.
+    Quotes and listed whitespace separate words. A comma, colon, semicolon or
+    bracket does too unless it sits between digits, and a hyphen does between
+    letters. Sentence punctuation and label marks are dropped at the end. All
+    other characters stay, so "C ++", "C", "C-" and "$1,000" remain different.
+    No Unicode category is consulted; case and NFC are folded only below U+0530.
+    Keep this identical to the browser matcher.
     """
     folded = _FOLDABLE_RUN.sub(
         lambda run: unicodedata.normalize("NFC", run[0]).lower(), value)
     text = _QUESTION_QUOTES.sub(" ", folded.replace("\u266f", "#"))
-    text = text.rstrip(_QUESTION_SPACE + _QUESTION_ENDING)
-    return _QUESTION_GAP.sub(" ", text).strip(" ")
+    text = _LETTER_HYPHEN.sub(" ", _QUESTION_SEPARATOR.sub(" ", text))
+    end = len(text)
+    while end:
+        last = text[end - 1]
+        if not (last in _QUESTION_SPACE or last in _QUESTION_ENDING
+                or last in _QUESTION_LONG_DASHES
+                or (last in _QUESTION_DASHES and end > 1 and text[end - 2] in _QUESTION_SPACE)):
+            break
+        end -= 1
+    return _QUESTION_GAP.sub(" ", text[:end]).strip(" ")
 
 
 _SEMANTIC_QUESTION_REWRITES = (

@@ -73,8 +73,8 @@ class AnswerMatchingTests(unittest.TestCase):
 
     def test_normalization_folds_equivalent_spellings_of_a_subject(self):
         for question, saved in (
-            ("Have you used C#?", "Have you used C\u266f?"),
-            ("Have you used .NET?", "have you used .net"),
+            ("Have you used (C#)?", "Have you used C\u266f?"),
+            ("Have you used .NET?", "have you used: .net"),
             ("Do you speak franc\u0327ais?", "Do you speak fran\u00e7ais?"),
         ):
             with self.subTest(question=question):
@@ -99,18 +99,28 @@ class AnswerMatchingTests(unittest.TestCase):
         whitespace.update(map(chr, range(0x2000, 0x200B)))
         quotes = set("\"'\xab\xbb\u2039\u203a\u300c\u300d\u300e\u300f\uff02\uff07")
         quotes.update(map(chr, range(0x2018, 0x2020)))
-        ending = set(".?!\u2026\u3002\uff1f\uff01")
+        ending = set(".?!\u2026\u3002\uff1f\uff01:*,;\u2013\u2014\u2015")
+        # Read as a space only in some positions; each rule keeps them elsewhere.
+        # U+037E is canonically a semicolon, so NFC makes it one.
+        separators = set(",:;()[]{}\u037e")
+        hyphens = set("-\u2010\u2011")
         key = answers.normalize_question
-        base = key("used c now")
+        word, number = key("used c now"), key("used 50 now")
         unchanged = []
         for point in range(0x110000):
             char = chr(point)
             if 0xD800 <= point <= 0xDFFF or char in whitespace or char in quotes:
                 continue
-            variants = [f"used c{char} now", f"used c {char} now", f"used {char}c now"]
-            if char not in ending:
-                variants.append(f"used c now{char}")
-            if any(key(variant) == base for variant in variants):
+            between_digits = key(f"used 5{char}0 now") == number
+            if char in separators:
+                variants = []
+            elif char in hyphens:
+                variants = [f"used c{char} now", f"used {char}c now"]
+            else:
+                variants = [f"used c{char} now", f"used c {char} now", f"used {char}c now"]
+                if char not in ending:
+                    variants.append(f"used c now{char}")
+            if between_digits or any(key(variant) == word for variant in variants):
                 unchanged.append(hex(point))
         self.assertEqual(unchanged[:20], [])
 
@@ -144,7 +154,7 @@ class AnswerMatchingTests(unittest.TestCase):
             "const keys = [];\n"
             "for (let point = 0; point <= 0x10ffff; point++) {\n"
             "  if (point >= 0xd800 && point <= 0xdfff) continue;\n"
-            "  const c = String.fromCodePoint(point); keys.push(['a' + c + 'b', 'a ' + c + ' b', 'a b' + c].map(normalizeAnswerQuestion));\n"
+            "  const c = String.fromCodePoint(point); keys.push(['a' + c + 'b', 'a ' + c + ' b', 'a b' + c, '1' + c + '2'].map(normalizeAnswerQuestion));\n"
             "}\n"
             "process.stdout.write(JSON.stringify(keys));\n"
         )
@@ -158,7 +168,8 @@ class AnswerMatchingTests(unittest.TestCase):
         different = [
             hex(point) for point, key in zip(points, json.loads(result.stdout.decode("utf-8")), strict=True)
             if [answers.normalize_question(text) for text in
-                (f"a{chr(point)}b", f"a {chr(point)} b", f"a b{chr(point)}")] != key
+                (f"a{chr(point)}b", f"a {chr(point)} b", f"a b{chr(point)}",
+                 f"1{chr(point)}2")] != key
         ]
         self.assertEqual(different[:20], [])
 
@@ -166,7 +177,7 @@ class AnswerMatchingTests(unittest.TestCase):
         cases = (
             (
                 "How many years of professional experience have you had?",
-                "How many years of professional experience have you had please?",
+                "How many years of professional experience have you had, please?",
                 0.9,
             ),
             (
@@ -291,24 +302,20 @@ class AnswerMatchingTests(unittest.TestCase):
 
         self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
 
-    def test_punctuation_inside_a_question_is_not_folded_into_a_rewrite(self):
-        for question, saved_question in (
+    def test_semantic_matching_normalizes_punctuation_before_curated_rewrites(self):
+        cases = (
+            ("Have you completed your bachelor\u2019s degree?",
+             "Have you earned a bachelor's degree?"),
+            ("Have you completed your bachelor\u2019s degree?",
+             "Have you earned a bachelor\u2019s degree?"),
             ("What tech-stack have you worked with?",
              "Which technology stack have you used?"),
             ("What job-title do you currently have?",
              "What position do you currently have?"),
             ("Do you have experience, with Python in production?",
              "Have you used Python in production?"),
-        ):
-            with self.subTest(question=question):
-                self.assertIsNone(self.matcher()(question, saved_question))
-
-    def test_semantic_matching_folds_quotes_before_curated_rewrites(self):
-        cases = (
-            ("Have you completed your bachelor\u2019s degree?",
-             "Have you earned a bachelor's degree?"),
-            ("Have you completed your bachelor\u2019s degree?",
-             "Have you earned a bachelor\u2019s degree?"),
+            ("Do you have experience, using Python in production?",
+             "Have you used Python in production?"),
         )
         for question, saved_question in cases:
             with self.subTest(question=question):
@@ -365,7 +372,7 @@ class AnswerMatchingTests(unittest.TestCase):
             ["Have you supported clients in Lackawanna County offices?",
              "Have you supported clients in county offices?"],
             ["How many years of professional experience have you had?",
-             "How many years of professional experience have you had please?"],
+             "How many years of professional experience have you had, please?"],
             ["Please describe the tools and skills that you use.",
              "Describe tools and skills that you use."],
             ["Have you used a Python framework?",

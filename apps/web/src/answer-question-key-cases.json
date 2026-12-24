@@ -61,16 +61,64 @@
    "Have you used R D tools?"
   ],
   [
-   "Have you used (C)?",
-   "Have you used C?"
-  ],
-  [
    "Country++",
    "Country"
   ],
   [
    "Country ++",
    "Country"
+  ],
+  [
+   "Is a C- grade enough?",
+   "Is a C grade enough?"
+  ],
+  [
+   "Did you get a C-?",
+   "Did you get a C?"
+  ],
+  [
+   "Is your blood type AB-?",
+   "Is your blood type AB?"
+  ],
+  [
+   "Is the salary $1,000?",
+   "Is the salary $1 000?"
+  ],
+  [
+   "Is the salary $1,000?",
+   "Is the salary $1000?"
+  ],
+  [
+   "Do you start at 10:30?",
+   "Do you start at 10 30?"
+  ],
+  [
+   "Do you have 5-10 years?",
+   "Do you have 5 10 years?"
+  ],
+  [
+   "Do you have 5-10 years?",
+   "Do you have 510 years?"
+  ],
+  [
+   "Have you used and/or gates?",
+   "Have you used and or gates?"
+  ],
+  [
+   "Have you used R&D tools?",
+   "Have you used R D tools?"
+  ],
+  [
+   "Have you used Node.js?",
+   "Have you used Node js?"
+  ],
+  [
+   "Country #",
+   "Country"
+  ],
+  [
+   "Country++:",
+   "Country:"
   ]
  ],
  "same": [
@@ -93,6 +141,62 @@
   [
    "Do you have a bachelor\u2019s degree?",
    "do you have a bachelor's degree"
+  ],
+  [
+   "Country:",
+   "Country"
+  ],
+  [
+   "Country *",
+   "Country"
+  ],
+  [
+   "Country:*",
+   "country"
+  ],
+  [
+   "Country,",
+   "Country"
+  ],
+  [
+   "Country;",
+   "Country"
+  ],
+  [
+   "Country -",
+   "Country"
+  ],
+  [
+   "Country \u2014",
+   "Country"
+  ],
+  [
+   "Country\u2013",
+   "Country"
+  ],
+  [
+   "Country (required):",
+   "country required"
+  ],
+  [
+   "Have you used (C)?",
+   "Have you used C?"
+  ],
+  [
+   "Have you used [C#] {daily}?",
+   "have you used c# daily"
+  ],
+  [
+   "What tech-stack do you use?",
+   "What tech stack do you use?"
+  ],
+  [
+   "How long have you had, please?",
+   "How long have you had please?"
+  ],
+  [
+   "Do you have experience: Python; SQL?",
+   "Do you have experience Python SQL?"
   ]
  ]
 }

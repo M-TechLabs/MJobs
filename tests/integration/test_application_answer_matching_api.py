@@ -34,7 +34,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                 "confidence": 95,
             }, {
                 "id": "fuzzy-experience",
-                "question": "How many years of professional experience have you had please?",
+                "question": "How many years of professional experience have you had, please?",
                 "text": "A synthetic answer for a fuzzy wording match.",
                 "source": "Synthetic user-authored example",
                 "verified": True,
@@ -141,7 +141,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                     "confidence": 95,
                 }, {
                     "id": "fuzzy-experience",
-                    "question": "How many years of professional experience have you had please?",
+                    "question": "How many years of professional experience have you had, please?",
                     "text": "A shared synthetic answer for comparison.",
                     "source": "Synthetic user-authored example",
                     "verified": True,

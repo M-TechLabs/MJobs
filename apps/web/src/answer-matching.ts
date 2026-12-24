@@ -32,21 +32,38 @@ const privateOrLegalQuestion = /\b(?:national origin|military service|served in 
 export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value);
 const isNegatedQuestion = (value:string) => questionNegation.test(value);
 
-// Fold case and spacing; discard nothing that could change the question. Only
-// quotes, listed whitespace and sentence punctuation at the end are dropped, so
-// "C ++", "C" and ". NET" remain different. No Unicode category is consulted,
-// because Python and browsers ship different versions; case and NFC are folded
-// only below U+0530. Identical to the backend's normalize_question.
+// Fold case, spacing and label punctuation; keep everything else. Quotes and
+// listed whitespace separate words. A comma, colon, semicolon or bracket does
+// too unless it sits between digits, and a hyphen does between letters. Sentence
+// punctuation and label marks are dropped at the end. All other characters stay,
+// so "C ++", "C", "C-" and "$1,000" remain different. Letters and digits are
+// explicit ranges and case and NFC are folded only below U+0530, because Python
+// and browsers ship different Unicode versions. Identical to the backend.
 const foldableRun = /[\x00-\u052f]+/gu;
 const questionQuotes = /["'\xab\xbb\u2018-\u201f\u2039\u203a\u300c-\u300f\uff02\uff07]/gu;
 const questionSpace = '\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000';
-const questionEnding = '.?!\u2026\u3002\uff1f\uff01';
+const questionEnding = '.?!\u2026\u3002\uff1f\uff01:*,;';
+// A final dash is a label mark when spaced or long; "C-" keeps its hyphen.
+const longDashes = '\u2013\u2014\u2015';
+const dashes = '-\u2010\u2011\u2012\u2212'+longDashes;
+// A comma, colon, semicolon or bracket, unless it sits between two digits.
+const digit = '[0-9\\u0660-\\u0669\\u06f0-\\u06f9\\u0966-\\u096f\\uff10-\\uff19]';
+const letter = '[a-z\\xdf-\\xf6\\xf8-\\u024f\\u0386\\u0388-\\u03ce\\u0400-\\u0481\\u048a-\\u052f]';
+const separator = '[,:;()\\[\\]{}]';
+const questionSeparator = new RegExp(`(?<!${digit})${separator}|${separator}(?!${digit})`,'gu');
+const letterHyphen = new RegExp(`(?<=${letter})[-\\u2010\\u2011](?=${letter})`,'gu');
 const questionGap = new RegExp(`[${questionSpace}]+`,'u');
+const isEnding = (text:string,end:number) => {
+  const last=text[end-1];
+  return questionSpace.includes(last)||questionEnding.includes(last)||longDashes.includes(last)||
+    (dashes.includes(last)&&end>1&&questionSpace.includes(text[end-2]));
+};
 export const normalizeAnswerQuestion = (value:string) => {
   const text=value.replace(foldableRun,run=>run.normalize('NFC').toLowerCase())
-    .replace(/\u266f/g,'#').replace(questionQuotes,' ');
+    .replace(/\u266f/g,'#').replace(questionQuotes,' ')
+    .replace(questionSeparator,' ').replace(letterHyphen,' ');
   let end=text.length;
-  while(end&&(questionSpace+questionEnding).includes(text[end-1]))end--;
+  while(end&&isEnding(text,end))end--;
   return text.slice(0,end).split(questionGap).filter(Boolean).join(' ');
 };
 
