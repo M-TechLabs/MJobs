@@ -35,6 +35,7 @@ from apps.api.automation_global_switches import (
     require_company_discovery_profile,
     require_profile_automation_switch,
 )
+from apps.api.source_submission_policy import create_source_submission_policy_router
 from services.career_profile.durable_extraction import (
     DurableExtractionError, OPERATION_KIND as DURABLE_RESUME_EXTRACT_KIND,
     read_extraction as read_durable_extraction, queue_extraction as queue_durable_extraction,
@@ -871,7 +872,7 @@ class SourceInput(BaseModel):
         if self.provider == 'lever':
             from services.discovery.sources.lever import tenant_identity
             self.tenant = tenant_identity(self.tenant)
-        elif self.provider in {"remotive", "remoteok", "wwr", "yubhub"} and self.tenant != "default":
+        elif self.provider in {"remotive", "remoteok", "wwr", "yubhub", "arbeitnow", "usajobs"} and self.tenant != "default":
             raise ValueError("Global sources use the canonical default tenant")
         if self.provider == "yubhub":
             if "rate_limit" not in self.model_fields_set:
@@ -1162,6 +1163,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     from apps.api.application_automation_modes import create_application_automation_modes_router
     app.include_router(create_application_automation_modes_router(store))
     app.include_router(create_automation_global_switches_router(store))
+    app.include_router(create_source_submission_policy_router(store))
     from apps.api.daily_review_inbox_routes import create_daily_review_inbox_router
     app.include_router(create_daily_review_inbox_router(store))
     from apps.api.resume_outcomes import create_resume_outcomes_router
@@ -1734,6 +1736,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if ('preferences' in payload
                 and 'automation_switches' not in value.preferences.model_fields_set):
             payload['preferences'].pop('automation_switches')
+        if ('preferences' in payload
+                and 'source_submission_policy'
+                not in value.preferences.model_fields_set):
+            payload['preferences'].pop('source_submission_policy')
         try:
             version = store.save_profile(payload, expected_version=value.expected_version,
                                          require_expected_version=True)
