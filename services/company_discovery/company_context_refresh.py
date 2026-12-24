@@ -17,6 +17,7 @@ import json
 import math
 import re
 import unicodedata
+from copy import deepcopy
 
 from bs4 import BeautifulSoup
 from bs4.element import NavigableString
@@ -264,7 +265,8 @@ def _stored_summary_has_source_support(row):
     return _summary_has_source_support(result, row.get("source_snapshot"))
 
 
-def _summary_result(raw, source_snapshot, *, company_name=None, verified_aliases=()):
+def _summary_result(raw, source_snapshot, *, company_name=None,
+                    verified_aliases=()):
     try:
         if isinstance(raw, CompanySummaryResult):
             result = raw
@@ -292,10 +294,14 @@ def _summary_result(raw, source_snapshot, *, company_name=None, verified_aliases
         # The generated name must be the verified company (or one of its
         # verified aliases); otherwise the revision would describe another
         # employer under this company's identity.
-        allowed = {normalize_company_name(company_name)}
-        allowed.update(normalize_company_name(alias) for alias in verified_aliases)
-        allowed.discard("")
-        if normalize_company_name(result.company_name) not in allowed:
+        # Exact text covers non-Latin names; the company form covers legal suffixes.
+        names = [value for value in (company_name, *verified_aliases)
+                 if isinstance(value, str)]
+        if not any(
+            normalize(result.company_name)
+            and normalize(result.company_name) in {normalize(value) for value in names}
+            for normalize in (_normalize_support_text, normalize_company_name)
+        ):
             raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID")
     if not _summary_has_source_support(result, source_snapshot):
         raise ValueError("COMPANY_CONTEXT_SUMMARY_UNSUPPORTED")
@@ -684,7 +690,10 @@ def refresh_company_context(store, company_source_id, *, profile_id,
         raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID") from None
     _, content, content_sha256 = _summary_result(
         raw_summary, snapshot, company_name=str(company or ""),
-        verified_aliases=name_aliases,
+        # Aliases must be uniquely owned by this company and not a former name.
+        verified_aliases=tuple(
+            alias for alias in verified_aliases if alias in name_aliases
+        ),
     )
 
     revision_id = identity(
@@ -819,6 +828,120 @@ def review_generated_company_context(store, revision_id, *, approved,
             raise ValueError("COMPANY_CONTEXT_REVISION_NOT_FOUND")
         current = connection.execute(select(m.company_intelligence_revisions).where(
             *scope)).mappings().one()
+        return _display(connection, current)
+
+
+def restore_generated_company_context(store, revision_id, *, profile_id,
+                                      company_source_id, expected_profile_version,
+                                      request_id):
+    """Append a new pending proposal from a stored generated revision.
+
+    No first-party fetch or model call occurs. The restored proposal copies the
+    chosen revision's content and source snapshot, stays unapproved and keeps
+    the existing revision history intact; explicit review is required again.
+    """
+    if (not isinstance(revision_id, str) or not revision_id
+            or len(revision_id) > 200):
+        raise ValueError("COMPANY_CONTEXT_REVISION_NOT_FOUND")
+    if (not isinstance(expected_profile_version, str)
+            or not expected_profile_version.strip()):
+        raise ValueError("COMPANY_CONTEXT_PROFILE_VERSION_INVALID")
+    if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
+        raise ValueError("COMPANY_CONTEXT_REQUEST_ID_INVALID")
+    source_id, profile_id = _require_scope(company_source_id, profile_id)
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        source = connection.execute(select(m.company_sources).where(
+            m.company_sources.c.id == source_id,
+        ).with_for_update()).mappings().one_or_none()
+        if source is None:
+            raise ValueError("COMPANY_CONTEXT_SOURCE_NOT_FOUND")
+        target = connection.execute(select(m.company_intelligence_revisions).where(
+            m.company_intelligence_revisions.c.id == revision_id,
+            m.company_intelligence_revisions.c.profile_id == profile_id,
+            m.company_intelligence_revisions.c.company_source_id == source_id,
+        )).mappings().one_or_none()
+        if target is None:
+            raise ValueError("COMPANY_CONTEXT_REVISION_NOT_FOUND")
+        prior = _prior_request(connection, profile_id, source_id, request_id)
+        if prior is not None:
+            if (prior["revision"] > target["revision"]
+                    and prior["content_sha256"] == target["content_sha256"]
+                    and prior["source_snapshot_sha256"]
+                    == target["source_snapshot_sha256"]
+                    and prior["approved_facts_sha256"]
+                    == target["approved_facts_sha256"]
+                    and prior["profile_version"] == target["profile_version"]
+                    and prior["source_url"] == target["source_url"]
+                    and prior["company_id"] == target["company_id"]):
+                return _display(connection, prior, replayed=True)
+            raise ValueError("COMPANY_CONTEXT_REQUEST_CONFLICT")
+        actual_hash = hashlib.sha256(
+            target["content"].encode("utf-8")).hexdigest()
+        if (actual_hash != target["content_sha256"]
+                or not _snapshot_integrity(target)):
+            raise ValueError("COMPANY_CONTEXT_CONTENT_CHANGED")
+        proof = _identity_for_source_url(
+            connection, source_id, target["source_url"], source["company_id"],
+        )
+        if proof is None:
+            raise ValueError("COMPANY_CONTEXT_SOURCE_UNVERIFIED")
+        if (target["company_id"] != source["company_id"]
+                or target["verified_domain"] != proof["verified_domain"]
+                or target["source_identity_method"]
+                != proof["source_identity_method"]
+                or target["source_host"] != proof["source_host"]):
+            raise ValueError("COMPANY_CONTEXT_SOURCE_STALE")
+        facts, facts_sha256 = _profile_facts_on_connection(
+            store, connection, profile_id, expected_profile_version,
+        )
+        if (facts_sha256 != target["approved_facts_sha256"]
+                or [fact["fact_id"] for fact in facts]
+                != list(target["approved_fact_ids"])):
+            raise ValueError("COMPANY_CONTEXT_PROFILE_STALE")
+        latest = _latest_revision(connection, profile_id, source_id)
+        revision = latest + 1
+        restored_id = identity(
+            "company-intelligence-revision", profile_id, source_id, request_id,
+        )
+        row = {
+            "id": restored_id,
+            "company_id": source["company_id"],
+            "company_source_id": source_id,
+            "profile_id": profile_id,
+            "profile_version": expected_profile_version,
+            "revision": revision,
+            "request_id": request_id,
+            "content": target["content"],
+            "content_origin": "GENERATED",
+            "content_status": "SOURCE_GROUNDED",
+            "content_sha256": target["content_sha256"],
+            "source_url": target["source_url"],
+            "source_host": proof["source_host"],
+            "verified_domain": proof["verified_domain"],
+            "source_identity_method": proof["source_identity_method"],
+            "identity_status": "VERIFIED",
+            "source_snapshot": deepcopy(target["source_snapshot"]),
+            "source_snapshot_sha256": target["source_snapshot_sha256"],
+            "approved_fact_ids": [fact["fact_id"] for fact in facts],
+            "approved_facts_sha256": facts_sha256,
+            "review_state": "PENDING",
+            "reviewed_at": None,
+            "created_at": now(),
+        }
+        upsert(connection, m.company_intelligence_revisions, row)
+        current = connection.execute(select(m.company_intelligence_revisions).where(
+            m.company_intelligence_revisions.c.id == restored_id,
+        )).mappings().one_or_none()
+        if current is None:
+            raise ValueError("COMPANY_CONTEXT_REFRESH_CONFLICT")
+        if (current["content_sha256"] != row["content_sha256"]
+                or current["source_snapshot_sha256"]
+                != row["source_snapshot_sha256"]
+                or current["revision"] != revision
+                or current["request_id"] != request_id):
+            raise ValueError("COMPANY_CONTEXT_REQUEST_CONFLICT")
         return _display(connection, current)
 
 

@@ -297,6 +297,22 @@ class CompanyContextRefreshMountTests(unittest.TestCase):
             },
         )
 
+    def _restore_request(self, client, profile_id, source_id, revision_id, *,
+                         profile_version, request_id, header=None):
+        headers = (
+            {"X-Profile-ID": header}
+            if header is not None else {"X-Profile-ID": profile_id}
+        )
+        return client.post(
+            f"/profiles/{profile_id}/company-sources/{source_id}/"
+            f"generated-contexts/{revision_id}/restore",
+            headers=headers,
+            json={
+                "expected_profile_version": profile_version,
+                "request_id": request_id,
+            },
+        )
+
     def test_default_and_capability_disabled_providers_do_not_fetch_or_mutate(self):
         accepted = self._seed_revision(request_id="seed-accepted-provider")
         client = self._open_app(client_factory=self._client_factory)
@@ -869,6 +885,169 @@ class CompanyContextRefreshMountTests(unittest.TestCase):
             tampered_review.json()["detail"]["code"],
             "COMPANY_CONTEXT_CONTENT_CHANGED",
         )
+
+    def test_restore_route_appends_pending_revision_without_fetch_or_provider(self):
+        first = self._seed_revision(
+            request_id="mount-restore-source-one",
+            summary="Acme builds regional infrastructure.",
+        )
+        self._enable_provider()
+        self.pages = {"/about": "Acme expands regional infrastructure."}
+        provider = SyntheticProvider(
+            self._valid_summary("Acme expands regional infrastructure."),
+        )
+        client = self._open_app(
+            client_factory=self._client_factory,
+            router_factory=self._router_factory(provider),
+        )
+        created = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=1,
+            request_id="mount-restore-source-two",
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        second = created.json()
+        reviewed_second = self._review_request(
+            client, "fixture", self.source["id"], second["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256=second["content_sha256"],
+        )
+        self.assertEqual(reviewed_second.status_code, 200, reviewed_second.text)
+        client_count = len(self.clients)
+        provider_call_count = len(provider.calls)
+        baseline_revision_ids = [
+            row["id"] for row in self._revision_rows()
+        ]
+        with patch.object(
+            PublicCompanyClient, "_request_once",
+            side_effect=AssertionError("restore route must not fetch"),
+        ):
+            restored = self._restore_request(
+                client, "fixture", self.source["id"], first["id"],
+                profile_version=self.profile_version,
+                request_id="mount-restore-to-one",
+            )
+        self.assertEqual(restored.status_code, 201, restored.text)
+        revised = restored.json()
+        self.assertEqual(revised["revision"], 3)
+        self.assertEqual(revised["review_state"], "PENDING")
+        self.assertFalse(revised["user_reviewed"])
+        self.assertFalse(revised["user_approved"])
+        self.assertIsNone(revised["reviewed_at"])
+        self.assertEqual(revised["content"], first["content"])
+        self.assertEqual(revised["content_sha256"], first["content_sha256"])
+        self.assertEqual(revised["source_snapshot"], first["source_snapshot"])
+        self.assertEqual(
+            revised["source_snapshot_sha256"], first["source_snapshot_sha256"],
+        )
+        self.assertEqual(revised["approved_fact_ids"], ["python"])
+        self.assertTrue(revised["profile_current"])
+        self.assertEqual(len(self.clients), client_count)
+        self.assertEqual(len(provider.calls), provider_call_count)
+        self.assertEqual(
+            [row["id"] for row in self._revision_rows()],
+            baseline_revision_ids + [revised["id"]],
+        )
+        replay = self._restore_request(
+            client, "fixture", self.source["id"], first["id"],
+            profile_version=self.profile_version,
+            request_id="mount-restore-to-one",
+        )
+        self.assertEqual(replay.status_code, 201, replay.text)
+        self.assertTrue(replay.json()["replayed"])
+        self.assertEqual(replay.json()["id"], revised["id"])
+        self.assertEqual(
+            [row["id"] for row in self._revision_rows()],
+            baseline_revision_ids + [revised["id"]],
+        )
+
+        conflict = self._restore_request(
+            client, "fixture", self.source["id"], second["id"],
+            profile_version=self.profile_version,
+            request_id="mount-restore-to-one",
+        )
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        self.assertEqual(
+            conflict.json()["detail"]["code"],
+            "COMPANY_CONTEXT_REQUEST_CONFLICT",
+        )
+        wrong_header = self._restore_request(
+            client, "fixture", self.source["id"], first["id"],
+            profile_version=self.profile_version,
+            request_id="mount-restore-wrong-header", header="other",
+        )
+        self.assertEqual(wrong_header.status_code, 404, wrong_header.text)
+        self.assertEqual(
+            wrong_header.json()["detail"]["code"],
+            "COMPANY_CONTEXT_PROFILE_NOT_FOUND",
+        )
+        wrong_source = self._restore_request(
+            client, "fixture", self.beta_source["id"], first["id"],
+            profile_version=self.profile_version,
+            request_id="mount-restore-wrong-source",
+        )
+        self.assertEqual(wrong_source.status_code, 404, wrong_source.text)
+        stale_version = self._restore_request(
+            client, "fixture", self.source["id"], first["id"],
+            profile_version="0" * 64,
+            request_id="mount-restore-stale-version",
+        )
+        self.assertEqual(stale_version.status_code, 409, stale_version.text)
+        self.assertEqual(
+            stale_version.json()["detail"]["code"],
+            "COMPANY_CONTEXT_PROFILE_VERSION_STALE",
+        )
+        missing_target = self._restore_request(
+            client, "fixture", self.source["id"], "missing-revision",
+            profile_version=self.profile_version,
+            request_id="mount-restore-missing-target",
+        )
+        self.assertEqual(missing_target.status_code, 404, missing_target.text)
+        self.assertEqual(
+            missing_target.json()["detail"]["code"],
+            "COMPANY_CONTEXT_REVISION_NOT_FOUND",
+        )
+        invalid_body = client.post(
+            f"/profiles/fixture/company-sources/{self.source['id']}/"
+            f"generated-contexts/{first['id']}/restore",
+            headers={"X-Profile-ID": "fixture"},
+            json={
+                "expected_profile_version": self.profile_version,
+                "request_id": "invalid request id",
+            },
+        )
+        self.assertEqual(invalid_body.status_code, 422, invalid_body.text)
+        self.assertEqual(
+            invalid_body.json()["detail"]["code"],
+            "COMPANY_CONTEXT_REQUEST_ID_INVALID",
+        )
+        self.assertEqual(len(self.clients), client_count)
+        self.assertEqual(len(provider.calls), provider_call_count)
+        self.assertEqual(
+            [row["id"] for row in self._revision_rows()],
+            baseline_revision_ids + [revised["id"]],
+        )
+
+        reviewed = self._review_request(
+            client, "fixture", self.source["id"], revised["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256=revised["content_sha256"],
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        self.assertEqual(reviewed.json()["review_state"], "APPROVED")
+        history = self._list_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version,
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        rows = history.json()["revisions"]
+        self.assertEqual([row["revision"] for row in rows], [3, 2, 1])
+        self.assertEqual(
+            [row["review_state"] for row in rows],
+            ["APPROVED", "APPROVED", "APPROVED"],
+        )
+        self.assertEqual(rows[2]["content_sha256"], first["content_sha256"])
+        self.assertEqual(rows[0]["content_sha256"], first["content_sha256"])
 
 
 if __name__ == "__main__":

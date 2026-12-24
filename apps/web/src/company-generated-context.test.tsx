@@ -265,6 +265,105 @@ describe('generated company context Company Sources panel', () => {
     expect(container.textContent).toContain('does not change the cover-letter approval fence');
   });
 
+  it('restores an older generated revision as a new pending proposal with retry identity', async () => {
+    const restoredPending = {
+      ...revisionOne,
+      id: 'generated-3',
+      revision: 3,
+      request_id: 'restore-request-1',
+      profile_version: mountedVersion,
+      review_state: 'PENDING' as const,
+      reviewed_at: null,
+      user_reviewed: false,
+      user_approved: false,
+    };
+    let revisions: unknown[] = [revisionTwoApproved, revisionOne];
+    let restoreCalls = 0;
+    const restoreBodies: Record<string, unknown>[] = [];
+    const refreshPaths: string[] = [];
+    apiMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, revisions);
+      }
+      if (path === '/profiles/profile-1/company-sources/source-1/generated-contexts/generated-1/restore'
+          && init?.method === 'POST') {
+        restoreCalls += 1;
+        restoreBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        if (restoreCalls === 1) throw apiError('COMPANY_CONTEXT_PROFILE_STALE');
+        revisions = [restoredPending, revisionTwoApproved, revisionOne];
+        return restoredPending;
+      }
+      if (path.endsWith('/refresh')) refreshPaths.push(path);
+      throw new Error(`Unexpected request ${init?.method || 'GET'} ${path}`);
+    });
+    await renderPanel();
+    await flush();
+
+    const restoreButton = button('Restore revision 1 as new proposal') as HTMLButtonElement;
+    expect(restoreButton.disabled).toBe(false);
+    expect(queryByRole(container, 'button', {name: 'Restore revision 2 as new proposal'})).toBeNull();
+
+    await act(async () => { fireEvent.click(restoreButton); });
+    await flush();
+    expect(getByRole(container, 'alert').textContent).toContain('The profile changed.');
+    expect(container.textContent).not.toContain('Generated revision 3');
+    expect(restoreBodies).toEqual([{
+      expected_profile_version: mountedVersion,
+      request_id: 'refresh-request-1',
+    }]);
+
+    await act(async () => { fireEvent.click(button('Restore revision 1 as new proposal')); });
+    await flush();
+    expect(restoreBodies).toHaveLength(2);
+    expect(restoreBodies[1].request_id).toBe(restoreBodies[0].request_id);
+    expect(container.textContent).toContain('Generated revision 3');
+    expect(container.textContent).toContain('PENDING REVIEW');
+    expect(container.textContent).toContain('Earlier approved generated summary.');
+    expect(queryByRole(container, 'button', {name: 'Restore revision 3 as new proposal'})).toBeNull();
+    expect(button('Restore revision 1 as new proposal')).toBeTruthy();
+    const restoredRow = [...container.querySelectorAll('li')]
+      .find(item => item.textContent?.includes('Generated revision 3'))!;
+    expect((getByRole(restoredRow, 'checkbox') as HTMLInputElement).checked).toBe(false);
+    expect(getByRole(restoredRow, 'button', {name: 'Approve generated context'})).toBeTruthy();
+    expect(refreshPaths).toEqual([]);
+  });
+
+  it('disables restore for stale-profile or integrity-mismatched older revisions', async () => {
+    const staleOlder = {
+      ...revisionOne,
+      id: 'generated-stale',
+      profile_current: false,
+    };
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [revisionTwoApproved, staleOlder]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+    expect((button('Restore revision 1 as new proposal') as HTMLButtonElement).disabled).toBe(true);
+
+    const tamperedOlder = {
+      ...revisionOne,
+      id: 'generated-tampered',
+      content_integrity: 'MISMATCH' as const,
+    };
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [revisionTwoApproved, tamperedOlder]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await act(async () => { fireEvent.click(button('Reload generated context')); });
+    await flush();
+    expect((button('Restore revision 1 as new proposal') as HTMLButtonElement).disabled).toBe(true);
+    expect(container.textContent).toContain('Integrity mismatch');
+  });
+
   it.each([
     ['AI_PROVIDER_DISABLED', 'Company summarization is disabled for this profile.'],
     ['AI_STRUCTURED_OUTPUT_UNSUPPORTED', 'does not support structured company summaries'],

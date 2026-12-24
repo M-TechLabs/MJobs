@@ -26,6 +26,7 @@ from services.company_discovery.company_context import _identity_for_source_url
 from services.company_discovery.company_context_refresh import (
     list_generated_company_contexts,
     refresh_company_context,
+    restore_generated_company_context,
     review_generated_company_context,
 )
 from services.company_discovery.company_workspace import _associated
@@ -50,6 +51,12 @@ class CompanyContextReviewInput(BaseModel):
     profile_version: str = Field(min_length=1, max_length=64)
     approved: bool
     content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class CompanyContextRestoreInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    expected_profile_version: str = Field(min_length=1, max_length=64)
+    request_id: str = Field(min_length=1, max_length=64)
 
 
 def _error(status_code: int, code: str) -> None:
@@ -312,6 +319,33 @@ def create_company_context_refresh_router(
                 store, revision_id, profile_id=profile_id,
                 company_source_id=source_id, approved=value.approved,
                 content_sha256=value.content_sha256,
+            )
+        except ValueError as error:
+            _service_error(error)
+
+    @router.post(
+        "/profiles/{profile_id}/company-sources/{source_id}/generated-contexts/"
+        "{revision_id}/restore",
+        status_code=201,
+    )
+    def restore_company_context_refresh_revision(
+        profile_id: str,
+        source_id: str,
+        revision_id: str,
+        value: CompanyContextRestoreInput,
+        request: Request,
+    ):
+        _authorize_active_profile(request, profile_id)
+        _profile_for_scope(store, profile_id, value.expected_profile_version)
+        _source_for_scope(
+            store, profile_id, value.expected_profile_version, source_id,
+        )
+        try:
+            return restore_generated_company_context(
+                store, revision_id, profile_id=profile_id,
+                company_source_id=source_id,
+                expected_profile_version=value.expected_profile_version,
+                request_id=value.request_id,
             )
         except ValueError as error:
             _service_error(error)
