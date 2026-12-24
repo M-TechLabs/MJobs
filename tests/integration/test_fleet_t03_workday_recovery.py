@@ -67,6 +67,143 @@ class FleetT03WorkdayRecoveryTests(unittest.TestCase):
         self.store.engine.dispose()
         self.temp.cleanup()
 
+    def test_workday_recovery_api_persists_progress_across_pages_and_reopen(self):
+        first = observation("My Information")
+        initialized = self.client.post(self.url + "/workday", json={
+            "action": "INITIALIZE",
+            "request_id": "t03-progress-init",
+            "expected_version": 0,
+            "current_observation": first,
+            "progress": {"my_information": {"city": "Synthetic City"}},
+        })
+        self.assertEqual(initialized.status_code, 200, initialized.text)
+        created = initialized.json()
+        self.assertEqual(created["decision"], "INITIALIZED")
+        self.assertEqual(created["state"]["progress"], {
+            "my_information": {"city": "Synthetic City"},
+        })
+        self.assertEqual(created["state"]["version"], 1)
+
+        experience = observation("My Experience")
+        advanced = self.client.post(self.url + "/workday", json={
+            "action": "NEXT",
+            "request_id": "t03-progress-next",
+            "expected_version": 1,
+            "previous_observation": first,
+            "current_observation": experience,
+            "progress": {"my_information": {"city": "Updated Synthetic City"}},
+        })
+        self.assertEqual(advanced.status_code, 200, advanced.text)
+        moved = advanced.json()
+        self.assertEqual(moved["decision"], "CONFIRMED")
+        self.assertEqual(moved["state"]["current_page_id"], "my_experience")
+        self.assertEqual(moved["state"]["progress"], {
+            "my_information": {"city": "Updated Synthetic City"},
+        })
+
+        saved = self.client.post(self.url + "/workday", json={
+            "action": "SAVE_PROGRESS",
+            "request_id": "t03-progress-save",
+            "expected_version": 2,
+            "current_observation": experience,
+            "progress": {
+                "my_information": {"city": "Updated Synthetic City"},
+                "my_experience": {"summary": "Synthetic experience answer"},
+            },
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        saved_state = saved.json()["state"]
+        self.assertEqual(saved.json()["decision"], "CONFIRMED")
+        self.assertEqual(saved_state["progress"], {
+            "my_information": {"city": "Updated Synthetic City"},
+            "my_experience": {"summary": "Synthetic experience answer"},
+        })
+        self.assertEqual(saved_state["version"], 3)
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(f"sqlite:///{self.database.as_posix()}")
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        self.client = self._client()
+        readback = self.client.get(self.url)
+        self.assertEqual(readback.status_code, 200, readback.text)
+        self.assertEqual(readback.json(), saved_state)
+
+        returned = self.client.post(self.url + "/workday", json={
+            "action": "PREVIOUS",
+            "request_id": "t03-progress-previous",
+            "expected_version": 3,
+            "previous_observation": experience,
+            "current_observation": first,
+        })
+        self.assertEqual(returned.status_code, 200, returned.text)
+        self.assertEqual(returned.json()["decision"], "CONFIRMED")
+        self.assertEqual(returned.json()["state"]["current_page_id"], "my_information")
+        self.assertEqual(returned.json()["state"]["progress"], saved_state["progress"])
+        application = self.store.application(self.application_id)
+        self.assertEqual(application["state"], "PREPARED")
+        self.assertIsNone(application["confirmation"])
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_workday_recovery_api_rejects_unsafe_progress_and_cross_page_overwrite(self):
+        first = observation("My Information")
+        audit_before = self.store.count("audit_events")
+        for request_id, progress in (
+            ("t03-bad-secret", {"my_information": {"password": "synthetic-only"}}),
+            ("t03-bad-page", {"review": {"note": "Synthetic review note"}}),
+            ("t03-bad-oversize", {"my_information": {"note": "x" * (256 * 1024 + 1)}}),
+        ):
+            with self.subTest(request_id=request_id):
+                response = self.client.post(self.url + "/workday", json={
+                    "action": "INITIALIZE",
+                    "request_id": request_id,
+                    "expected_version": 0,
+                    "current_observation": first,
+                    "progress": progress,
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["decision"], "MANUAL_REVIEW")
+                self.assertEqual(response.json()["reason"], "INVALID_PROGRESS")
+                self.assertIsNone(response.json()["state"])
+                self.assertEqual(self.store.count("audit_events"), audit_before)
+                self.assertEqual(self.client.get(self.url).json()["version"], 0)
+
+        initialized = self.client.post(self.url + "/workday", json={
+            "action": "INITIALIZE",
+            "request_id": "t03-fence-init",
+            "expected_version": 0,
+            "current_observation": first,
+            "progress": {"my_information": {"city": "Synthetic City"}},
+        })
+        self.assertEqual(initialized.status_code, 200, initialized.text)
+        experience = observation("My Experience")
+        advanced = self.client.post(self.url + "/workday", json={
+            "action": "NEXT",
+            "request_id": "t03-fence-next",
+            "expected_version": 1,
+            "previous_observation": first,
+            "current_observation": experience,
+        })
+        self.assertEqual(advanced.status_code, 200, advanced.text)
+        before = self.client.get(self.url).json()
+        audit_before = self.store.count("audit_events")
+
+        overwritten = self.client.post(self.url + "/workday", json={
+            "action": "NEXT",
+            "request_id": "t03-fence-overwrite",
+            "expected_version": 2,
+            "previous_observation": experience,
+            "current_observation": observation("Application Questions"),
+            "progress": {"my_information": {"city": "Overwritten City"}},
+        })
+        self.assertEqual(overwritten.status_code, 200, overwritten.text)
+        self.assertEqual(overwritten.json()["decision"], "MANUAL_REVIEW")
+        self.assertEqual(overwritten.json()["reason"], "INVALID_PROGRESS")
+        self.assertIsNone(overwritten.json()["state"])
+        self.assertEqual(self.store.count("audit_events"), audit_before)
+        self.assertEqual(self.client.get(self.url).json(), before)
+
     def test_checkpoint_survives_api_readback_restart_and_interrupted_resume(self):
         first = observation("My Information")
         initialized = initialize_workday_multipage_state(

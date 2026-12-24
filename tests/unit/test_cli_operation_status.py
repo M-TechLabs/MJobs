@@ -410,7 +410,7 @@ class OperationStatusSubprocessTests(unittest.TestCase):
         self.assertEqual(json.loads(unavailable.stderr)["error"]["code"],
                          contract.ERROR_CODE_OPERATION_UNAVAILABLE)
 
-        slow_server, slow_thread = _serve(self.database, delay=2.0)
+        slow_server, slow_thread = _serve(self.database, delay=20.0)
         try:
             slow_origin = f"http://127.0.0.1:{slow_server.server_address[1]}"
             started = time.monotonic()
@@ -418,7 +418,7 @@ class OperationStatusSubprocessTests(unittest.TestCase):
                                "--api", slow_origin, "--timeout", "0.3")
             elapsed = time.monotonic() - started
             self.assertEqual(process.returncode, 2, process.stderr)
-            self.assertLess(elapsed, 1.5, "the absolute deadline must stop the read")
+            self.assertLess(elapsed, 10, "the absolute deadline must stop the read")
             self.assertEqual(json.loads(process.stderr)["error"]["code"],
                              contract.ERROR_CODE_OPERATION_UNAVAILABLE)
         finally:

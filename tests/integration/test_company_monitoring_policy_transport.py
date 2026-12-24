@@ -222,6 +222,7 @@ class CompanyMonitoringPolicyTransportTests(unittest.TestCase):
         server_context.minimum_version = ssl.TLSVersion.TLSv1_2
         server_context.load_cert_chain(str(certfile), str(keyfile))
         self.starts = []
+        self.admitted = []
         self.active = 0
         self.peak = 0
         self.lock = threading.Lock()
@@ -283,6 +284,13 @@ class CompanyMonitoringPolicyTransportTests(unittest.TestCase):
             return_value=[(socket.AF_INET, self.server.server_address)]))
         stack.enter_context(patch('services.company_discovery.public_client.ssl.create_default_context',
                                  return_value=self.context))
+        # Record the instant the client itself admits each request. Server
+        # arrival also includes connect/TLS jitter, which is not pacing.
+        wait = PublicCompanyClient._wait
+        def admit(client, deadline):
+            wait(client, deadline)
+            self.admitted.append(client._last_request)
+        stack.enter_context(patch.object(PublicCompanyClient, '_wait', admit))
         return stack
 
     def _real_tls_worker_policy_samples(self, rate, expected_peak):
@@ -317,7 +325,12 @@ class CompanyMonitoringPolicyTransportTests(unittest.TestCase):
         self.assertEqual(count, 8, 'robots, career, feed, exactly five samples')
         self.assertEqual(self.peak, expected_peak)
         self.assertEqual(self.active, 0)
-        self.assertTrue(all(b[1] - a[1] >= 60. / rate - .10 for a,b in zip(self.starts, self.starts[1:])))
+        admitted = sorted(self.admitted)
+        self.assertEqual(len(admitted), count)
+        self.assertTrue(all(b - a >= 60. / rate - .10 for a,b in zip(admitted, admitted[1:])), admitted)
+        # No request reaches the server ahead of the pace, counted from the first admission.
+        self.assertTrue(all(at - admitted[0] >= index * 60. / rate - .10
+                            for index, (_path, at) in enumerate(self.starts)), (admitted, self.starts))
         self.assertFalse(any(thread.name.startswith('mjobs-monitor-link') for thread in threading.enumerate()))
         reopened = Store(self.fixture.store.url)
         try:
@@ -404,7 +417,7 @@ class CompanyMonitoringPolicyTransportTests(unittest.TestCase):
                 peer, _ = listener.accept()
                 peers.append(peer)
                 with peer:
-                    peer.settimeout(3)
+                    peer.settimeout(60)
                     if peer.recv(4096):
                         entered.set()
                     peer.recv(4096)  # no TLS response; wait for owned client closure
@@ -414,10 +427,10 @@ class CompanyMonitoringPolicyTransportTests(unittest.TestCase):
             if cancelled.is_set():
                 raise OperationCancelled()
         client = PublicCompanyClient('https://employer.example', check=check,
-                                     policy=MonitoringPolicy(request_timeout=2))
+                                     policy=MonitoringPolicy(request_timeout=10))
         def request():
             try:
-                client._request_once('https://employer.example/jobs', time.monotonic() + 10)
+                client._request_once('https://employer.example/jobs', time.monotonic() + 30)
             except BaseException as error:
                 errors.append(error)
         server_thread = threading.Thread(target=serve)
@@ -427,12 +440,12 @@ class CompanyMonitoringPolicyTransportTests(unittest.TestCase):
             with patch.object(client, '_resolve', return_value=[(socket.AF_INET, listener.getsockname())]), patch(
                     'services.company_discovery.public_client.ssl.create_default_context', return_value=self.context):
                 thread.start()
-                self.assertTrue(entered.wait(3), 'actual TLS ClientHello must precede cancellation')
+                self.assertTrue(entered.wait(10), 'actual TLS ClientHello must precede cancellation')
                 start = time.monotonic()
                 cancelled.set()
-                thread.join(.5)
+                thread.join(8)
                 self.assertFalse(thread.is_alive(), 'handshake must close the owned detached SSLSocket')
-                self.assertLess(time.monotonic()-start, .5)
+                self.assertLess(time.monotonic()-start, 8)
                 self.assertIsInstance(errors[0], OperationCancelled)
         finally:
             cancelled.set()

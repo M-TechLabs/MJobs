@@ -1,0 +1,200 @@
+{
+  "requirement_id": "MJ-REF-058",
+  "github_issue": 469,
+  "status": "PARTIAL",
+  "scope": "Local web slice: practice-session text mutations apply to the current stored record, so an older tab cannot restore a deleted or expired session, reopen a stopped one, or drop an answer saved by another tab. The stored record also gates microphone use, the durable audio write, text export and local feedback.",
+  "source_commit": "e26a5332f7e57ab5273bf7fcccd0857bc9d7f433",
+  "includes_unpublished_commit": "709c5692bb69585de79327cc8ea5f8e2b4814421",
+  "source_sha256_of_committed_blobs": {
+    "apps/web/src/interview-preparation.tsx": "12984f861b6ef439178f951a88aacf864a8007942bdb635ca2d602547026c348",
+    "apps/web/src/mock-interview-history.ts": "3d60f7d85df166c6ba923c32776ae57b9c7669da8705f391e1352d962fd8c27a",
+    "apps/web/src/mock-interview-history.test.ts": "3ba75c9f224248175a828621e9512d0a0f00d37d3c58bfb617952c5593601ef2",
+    "apps/web/src/mock-interview-session.test.tsx": "1c6b7301d977c9983d53cfcec84db0d70213e152c7a4ab6499d75cbf958de6c7"
+  },
+  "defect_reproduction": "Before the source change, the six two-mount tests that existed at that point failed against 709c5692b (6 failed, 31 passed in mock-interview-session.test.tsx). The export case and the history unit cases were added afterwards and were not run against the old source.",
+  "environment": {
+    "node": "v27.0.0-alpha.0.0.0",
+    "vitest": "v5.0.3",
+    "dependency_source": "Existing shared apps/web/node_modules with an identical package-lock.json, linked by a temporary junction that was removed after the run. Nothing was installed."
+  },
+  "results_on_source_commit": [
+    {
+      "command": "vitest run mock-interview interview-feedback interview-preparation --coverage.enabled=false",
+      "result": "PASS, 9 files, 129 tests"
+    },
+    {
+      "command": "vitest run --coverage.enabled=false",
+      "result": "PASS, 244 files, 2593 tests"
+    },
+    {
+      "command": "tsc --noEmit",
+      "result": "PASS"
+    },
+    {
+      "command": "eslint on the four changed files",
+      "result": "PASS"
+    },
+    {
+      "command": "node scripts/lint.mjs",
+      "result": "PASS, 460 files"
+    },
+    {
+      "command": "vite build to a scratch output directory",
+      "result": "PASS"
+    }
+  ],
+  "results_before_commit_on_equivalent_source": [
+    {
+      "command": "python -m tools.verification.catalogue",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress validate",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress_dashboard --check",
+      "result": "CURRENT"
+    },
+    {
+      "command": "python -m tools.ci.check_repository",
+      "result": "PASS, 0 errors"
+    },
+    {
+      "note": "A single orphaned source comment was removed after these four runs."
+    }
+  ],
+  "acceptance_checklist": [
+    {
+      "criterion": "Sessions with selected questions, response history and timestamps; recording optional and explicitly authorized.",
+      "state": "Covered by component tests with synthetic media. Not re-proven in a browser on this source."
+    },
+    {
+      "criterion": "Visible start/stop and durable local/private storage with retention, export and deletion controls.",
+      "state": "Present. This slice closes the stale-tab deletion and retention bypass for text and the deleted-elsewhere audio write. Storage is unencrypted browser-local storage, and there is no live cross-tab sync."
+    },
+    {
+      "criterion": "Permission refusal, interruption or unavailable media must not lose text responses or imply a recording exists.",
+      "state": "Covered by component tests with synthetic media, plus saving after a backwards clock step and across two tabs. Not re-proven in a browser on this source."
+    }
+  ],
+  "not_run": [
+    "Both MJ-REF-058 Chromium tests under tests/browser",
+    "Any real two-tab browser run; the two tabs here are two mounts over one jsdom localStorage",
+    "Python unit, integration and PostgreSQL suites",
+    "Hosted CI",
+    "Independent non-author review"
+  ],
+  "limitations": [
+    "Tabs do not refresh live. A microphone already open in one tab stays open after another tab stops or deletes the session, until that tab is used.",
+    "When two tabs edit the same question, the last write wins and the other tab's answer box keeps showing its older text.",
+    "Read, change and write of localStorage is not locked across tabs.",
+    "A durable recording finished in a tab after another tab merely stopped the session is still saved to that session.",
+    "The chronology check in 709c5692b rejects a whole stored collection if an earlier build saved a timestamp before the session start. New writes are clamped; existing data is not repaired."
+  ],
+  "recorded_at_utc": "2026-12-22T21:09:00Z",
+  "follow_up": {
+    "source_commit": "bbd70bd87abbd822dfbefd60db8d4f9d1eb2f964",
+    "scope": "Local feedback in a stale tab now scores the stored record plus that tab's unsaved answers, and a session stopped elsewhere is closed on screen before evaluating.",
+    "source_sha256_of_committed_blobs": {
+      "apps/web/src/interview-preparation.tsx": "07c2f2c5dfe848e15a8861543c2e14e48ce3f3e63ba1240a56a54ca1bb4729c8",
+      "apps/web/src/mock-interview-session.test.tsx": "88cf1f9d794dbb0b6a060963373f183d8b86ef874a50623010f1b7fc360e2946"
+    },
+    "defect_reproduction": "Both added two-mount tests failed against 885774eb7 (2 failed, 38 passed in mock-interview-session.test.tsx). One remounts the component to stand in for a restart.",
+    "results": [
+      {
+        "command": "vitest run mock-interview interview-feedback interview-preparation --coverage.enabled=false",
+        "result": "PASS, 9 files, 131 tests"
+      },
+      {
+        "command": "tsc --noEmit",
+        "result": "PASS"
+      },
+      {
+        "command": "eslint on the two changed files",
+        "result": "PASS"
+      },
+      {
+        "command": "node scripts/lint.mjs",
+        "result": "PASS, 460 files"
+      }
+    ],
+    "not_run": [
+      "Whole web suite",
+      "vite build",
+      "Any browser run",
+      "Hosted CI",
+      "Independent non-author review"
+    ],
+    "limitations": [
+      "After evaluating, a stale tab's answer box can still show its older text while the feedback reflects the stored answer."
+    ],
+    "recorded_at_utc": "2026-12-23T01:19:00Z"
+  },
+  "live_sync_follow_up": {
+    "source_commit": "ad1ea8d1715f63dccb2709200a23d980ba247996",
+    "scope": "Stale tabs now refresh from browser storage events, keep answer boxes controlled from stored truth while preserving local unsaved drafts, stop their microphone when another tab stops or deletes the session, and refuse or compensate durable audio writes for a session closed elsewhere. Legacy response and stop timestamps outside the session window are clamped and persisted on read instead of discarding the whole collection.",
+    "closes_limitations": [
+      "Tabs do not refresh live. A microphone already open in one tab stays open after another tab stops or deletes the session, until that tab is used.",
+      "When two tabs edit the same question, the last write wins and the other tab's answer box keeps showing its older text.",
+      "A durable recording finished in a tab after another tab merely stopped the session is still saved to that session.",
+      "The chronology check in 709c5692b rejects a whole stored collection if an earlier build saved a timestamp before the session start. New writes are clamped; existing data is not repaired.",
+      "After evaluating, a stale tab's answer box can still show its older text while the feedback reflects the stored answer."
+    ],
+    "source_sha256_of_committed_blobs": {
+      "apps/web/src/interview-preparation.tsx": "1e1fb566f1400eb81e82ab3785837de252a8172286396bb05919d1f553996891",
+      "apps/web/src/mock-interview-history.ts": "c112b38c2d79837414c8f10add3388c5fecffe5a2bbe054f60c677120f70abd8",
+      "apps/web/src/mock-interview-history.test.ts": "ff4f6c4c4d706a34ba1e3b6c1a33d00c5d6c89528564db52c8c7fe9ac67fdc5c",
+      "apps/web/src/mock-interview-session.test.tsx": "fb762df326da5cb84e70e0a65ad1ba8de45c0b526e00df893d5786d42f45b52b"
+    },
+    "defect_reproduction": "The new two-tab storage-event, closed-session durable audio, controlled answer-box and legacy-chronology tests were added with these fixes and were not replayed against the pre-fix parent source.",
+    "results": [
+      {
+        "command": "vitest run mock-interview mock-interview-history interview-feedback interview-preparation --coverage.enabled=false",
+        "result": "PASS, 9 files, 144 tests"
+      },
+      {
+        "command": "vitest run --coverage.enabled=false",
+        "result": "PASS, 254 files, 2712 tests"
+      },
+      {
+        "command": "tsc --noEmit",
+        "result": "PASS"
+      },
+      {
+        "command": "eslint on the four changed files",
+        "result": "PASS"
+      },
+      {
+        "command": "node scripts/lint.mjs",
+        "result": "PASS, 479 files"
+      },
+      {
+        "command": "vite build",
+        "result": "PASS"
+      },
+      {
+        "command": "python -m unittest tests.browser.test_mock_interview_session_connected_469",
+        "result": "PASS, 1 test on a local SQLite fixture with synthetic media and loopback-only requests"
+      },
+      {
+        "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; git diff --check",
+        "result": "PASS, PASS, CURRENT, PASS (0 errors), clean"
+      }
+    ],
+    "not_run": [
+      "Real two-tab Chromium browser run; the two-tab proof exercises two mounted components over one jsdom localStorage and dispatched storage events",
+      "Python unit, integration and PostgreSQL suites",
+      "Hosted CI",
+      "Independent non-author review"
+    ],
+    "limitations": [
+      "Cross-tab updates rely on browser storage events and there is no distributed lock across tabs; two genuinely simultaneous read-change-write localStorage mutations can still drop one edit.",
+      "Saved-audio state from the private audio store refreshes on session storage events or reopen; a saved-audio change alone does not emit a session storage event.",
+      "Legacy chronology repair clamps out-of-range timestamps on read, so repaired response times are approximate; unparseable dates still reject the stored collection.",
+      "Live storage-event refresh applies to window.localStorage; an injected custom sessionStorage is read per action as before.",
+      "Browser text history remains unencrypted local storage visible in the browser profile; optional audio is browser-local until exported, and no real microphone, external service or deployment was exercised."
+    ],
+    "recorded_at_utc": "2026-12-23T16:03:29Z"
+  }
+}

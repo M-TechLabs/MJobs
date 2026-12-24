@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import event, select
@@ -12,6 +13,8 @@ from sqlalchemy import event, select
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
 from services.notifications.quiet_hours import QuietHoursPolicy
+from services.discovery import scheduler as scheduler_module
+from services.notifications.configuration import NotificationConfig
 from services.tracking.job_tasks import (
     acknowledge_job_task_reminder, complete_job_task, create_job_task,
     due_job_task_reminders, edit_job_task, list_job_tasks,
@@ -22,6 +25,7 @@ from tests.integration.test_spine import PROFILE
 
 class JobTasks458Tests(unittest.TestCase):
     def setUp(self):
+        scheduler_module._job_task_reminder_cursor = None
         self.directory = tempfile.TemporaryDirectory(prefix="mjobs-job-tasks-458-")
         self.root = Path(self.directory.name)
         self.url = f"sqlite:///{(self.root / 'tasks.db').as_posix()}"
@@ -127,6 +131,134 @@ class JobTasks458Tests(unittest.TestCase):
         later = datetime.fromisoformat(due_job_task_reminders(
             self.store, "fixture", at=now + timedelta(hours=3))[0]["reminder_at"])
         self.assertGreater(later, now)
+
+    def test_scheduler_tick_queues_due_reminder_once_and_preserves_it_after_restart(self):
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        due_local = (now - timedelta(minutes=5)).astimezone(
+            ZoneInfo("America/Chicago")).replace(
+                tzinfo=None).isoformat(timespec="minutes")
+        task = create_job_task(self.store, "fixture", "task-job", "Scheduler reminder",
+                               due_local, "America/Chicago", "scheduler-create")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.insert().values(
+                id="scheduler-match-fixture",
+                job_id="task-job", profile_id="fixture",
+                profile_version=self.store.profile("fixture")["version"],
+                score=75, missing=[], components={},
+            ))
+
+        with (patch.object(scheduler_module, "schedule_due_sources", return_value={}),
+              patch.object(scheduler_module, "publish_scheduler_heartbeat")):
+            first = scheduler_module.scheduler_tick(self.store, object(), at=now)
+            second = scheduler_module.scheduler_tick(self.store, object(), at=now)
+
+        queued = first["job_task_reminders"]["profiles"]
+        self.assertEqual([row["profile_id"] for row in queued], ["fixture"])
+        self.assertEqual(len(queued[0]["pending"]), 1)
+        self.assertEqual(queued[0]["pending"][0]["task_id"], task["id"])
+        self.assertEqual(second["job_task_reminders"]["profiles"][0]["pending"],
+                         queued[0]["pending"])
+
+        reopened = Store(self.url)
+        try:
+            with (patch.object(scheduler_module, "schedule_due_sources", return_value={}),
+                  patch.object(scheduler_module, "publish_scheduler_heartbeat")):
+                after_restart = scheduler_module.scheduler_tick(reopened, object(), at=now)
+            self.assertEqual(after_restart["job_task_reminders"]["profiles"][0]["pending"],
+                             queued[0]["pending"])
+            with reopened.engine.connect() as connection:
+                events = connection.execute(select(m.audit.c.id).where(
+                    m.audit.c.action == "JOB_TASK_REMINDER_QUEUED",
+                    m.audit.c.payload["profile_id"].as_string() == "fixture",
+                )).all()
+            self.assertEqual(len(events), 1)
+        finally:
+            reopened.engine.dispose()
+
+    def test_scheduler_reminder_scan_observes_quiet_hours_and_job_authority(self):
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        due_local = (now - timedelta(minutes=5)).astimezone(
+            ZoneInfo("America/Chicago")).replace(
+                tzinfo=None).isoformat(timespec="minutes")
+        create_job_task(self.store, "fixture", "task-job", "Reminder policy task",
+                        due_local, "America/Chicago", "policy-create")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.insert().values(
+                id="policy-match-fixture", job_id="task-job", profile_id="fixture",
+                profile_version=self.store.profile("fixture")["version"],
+                score=75, missing=[], components={},
+            ))
+        policy = QuietHoursPolicy(
+            enabled=True, time_zone="UTC", start_local=now.strftime("%H:%M"),
+            end_local=(now + timedelta(minutes=2)).strftime("%H:%M"))
+        with patch("services.notifications.configuration.load_config",
+                   return_value=NotificationConfig(quiet_hours=policy)):
+            quiet_result = scheduler_module.schedule_due_job_task_reminders(
+                self.store, at=now)
+        self.assertEqual(quiet_result["profiles"][0]["pending"], [])
+
+        scheduler_module._job_task_reminder_cursor = None
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.delete().where(
+                m.matches.c.id == "policy-match-fixture"))
+        with patch("services.notifications.configuration.load_config",
+                   return_value=NotificationConfig()):
+            unauthorized = scheduler_module.schedule_due_job_task_reminders(
+                self.store, at=now)
+        self.assertEqual(unauthorized["profiles"], [{
+            "profile_id": "fixture", "pending": [], "unavailable_jobs": ["task-job"]}])
+        self.assertEqual(unauthorized["failed_profiles"], 0)
+        self.assertEqual(pending_job_task_reminders(self.store, "fixture"), [])
+
+    def test_scheduler_reminder_profiles_are_ordered_and_processed_in_bounded_batches(self):
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        due_local = (now - timedelta(minutes=5)).astimezone(
+            ZoneInfo("America/Chicago")).replace(
+                tzinfo=None).isoformat(timespec="minutes")
+        for profile_id in ("other", "fixture"):
+            create_job_task(self.store, profile_id, "task-job", "Ordered reminder",
+                            due_local, "America/Chicago", f"ordered-{profile_id}")
+            with self.store.engine.begin() as connection:
+                connection.execute(m.matches.insert().values(
+                    id=f"ordered-match-{profile_id}",
+                    job_id="task-job", profile_id=profile_id,
+                    profile_version=self.store.profile(profile_id)["version"],
+                    score=75, missing=[], components={},
+                ))
+        scheduler_module._job_task_reminder_cursor = None
+        with patch.object(scheduler_module, "MAX_JOB_TASK_REMINDER_PROFILES", 1), \
+                patch("services.notifications.configuration.load_config",
+                      return_value=NotificationConfig()):
+            first = scheduler_module.schedule_due_job_task_reminders(self.store, at=now)
+            second = scheduler_module.schedule_due_job_task_reminders(self.store, at=now)
+        self.assertEqual([row["profile_id"] for row in first["profiles"]], ["fixture"])
+        self.assertEqual([row["profile_id"] for row in second["profiles"]], ["other"])
+
+    def test_scheduler_continues_after_one_profile_has_an_unauthorized_stale_job(self):
+        """The stale job is reported; neither it nor its profile blocks anything else."""
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        due_local = (now - timedelta(minutes=5)).astimezone(
+            ZoneInfo("America/Chicago")).replace(
+                tzinfo=None).isoformat(timespec="minutes")
+        for profile_id in ("fixture", "other"):
+            create_job_task(self.store, profile_id, "task-job", "Profile isolation",
+                            due_local, "America/Chicago", f"isolated-{profile_id}")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.insert().values(
+                id="isolation-match-fixture", job_id="task-job", profile_id="fixture",
+                profile_version=self.store.profile("fixture")["version"],
+                score=75, missing=[], components={},
+            ))
+        scheduler_module._job_task_reminder_cursor = None
+        with patch("services.notifications.configuration.load_config",
+                   return_value=NotificationConfig()):
+            result = scheduler_module.schedule_due_job_task_reminders(self.store, at=now)
+        self.assertEqual([row["profile_id"] for row in result["profiles"]],
+                         ["fixture", "other"])
+        self.assertEqual(result["failed_profiles"], 0)
+        self.assertEqual(result["profiles"][1]["pending"], [])
+        self.assertEqual(result["profiles"][1]["unavailable_jobs"], ["task-job"])
+        self.assertEqual(len(result["profiles"][0]["pending"]), 1)
 
     def test_validation_rejects_dst_gaps_ambiguous_times_and_invalid_edits(self):
         for due in ("2026-03-08T02:30", "2026-11-01T01:30"):

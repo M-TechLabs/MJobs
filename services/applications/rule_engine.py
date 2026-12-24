@@ -12,36 +12,24 @@ sets ``allow_unknown`` (e.g. ``salary >= minimum OR salary unknown``).
 """
 from __future__ import annotations
 
-import math
-import re
 from dataclasses import dataclass
 
+from packages.domain.application_rules import (
+    EXPERIENCE_LEVELS, NUMERIC_OPS as _NUMERIC_OPS, RuleConfigurationError,
+    is_finite_number as _number, validate_rules,
+)
 from services.applications.eligibility import evaluate_salary_minimum
-
-# Ordered lowest to highest; matches the discovery vocabulary (UNKNOWN is not a level:
-# it must reach the engine as a missing fact).
-EXPERIENCE_LEVELS = ("INTERNSHIP", "ENTRY", "JUNIOR", "ASSOCIATE", "MID", "SENIOR",
-                     "LEAD", "MANAGER", "DIRECTOR", "EXECUTIVE")
 
 RULE_FACT_UNKNOWN = "RULE_FACT_UNKNOWN"
 RULE_FACT_MALFORMED = "RULE_FACT_MALFORMED"
 RULE_FAILED = "RULE_FAILED"
 
-_NUMERIC_OPS = {
+_COMPARISONS = {
     "gte": lambda a, b: a >= b,
     "gt": lambda a, b: a > b,
     "lte": lambda a, b: a <= b,
     "lt": lambda a, b: a < b,
 }
-_OPS = frozenset(_NUMERIC_OPS) | {"eq", "ne", "is_true", "is_false", "in", "not_in",
-                                  "level_below", "salary_minimum"}
-_NO_VALUE_OPS = frozenset({"is_true", "is_false"})
-_MAX_RULES = 50
-_RULE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-
-
-class RuleConfigurationError(ValueError):
-    """Raised for invalid rule definitions; configuration must never be guessed."""
 
 
 @dataclass(frozen=True)
@@ -61,60 +49,6 @@ class RuleDecision:
         return tuple(o for o in self.outcomes if not o.passed)
 
 
-def _number(value) -> bool:
-    if not (isinstance(value, (int, float)) and not isinstance(value, bool)):
-        return False
-    try:
-        return math.isfinite(value)
-    except (OverflowError, TypeError, ValueError):
-        return False
-
-
-def validate_rules(rules) -> tuple[dict, ...]:
-    """Validate and normalise a rule list; raises ``RuleConfigurationError``."""
-    if not isinstance(rules, (list, tuple)) or not rules or len(rules) > _MAX_RULES:
-        raise RuleConfigurationError(f"rules must be a list of 1..{_MAX_RULES} items")
-    seen, clean = set(), []
-    for rule in rules:
-        if not isinstance(rule, dict):
-            raise RuleConfigurationError("each rule must be an object")
-        extra = set(rule) - {"id", "field", "op", "value", "allow_unknown"}
-        if extra:
-            raise RuleConfigurationError(f"unknown rule keys: {sorted(extra)}")
-        rid, field, op = rule.get("id"), rule.get("field"), rule.get("op")
-        if not isinstance(rid, str) or not _RULE_ID.match(rid) or rid in seen:
-            raise RuleConfigurationError("rule id must be a unique [A-Za-z0-9_-]{1,64} string")
-        if not isinstance(field, str) or not field:
-            raise RuleConfigurationError("rule field must be a non-empty string")
-        if op not in _OPS:
-            raise RuleConfigurationError(f"unsupported op: {op!r}")
-        allow_unknown = rule.get("allow_unknown", False)
-        if not isinstance(allow_unknown, bool):
-            raise RuleConfigurationError("allow_unknown must be a boolean")
-        value = rule.get("value")
-        if op in _NO_VALUE_OPS:
-            if "value" in rule:
-                raise RuleConfigurationError(f"op {op} takes no value")
-        elif op in _NUMERIC_OPS or op == "salary_minimum":
-            if not _number(value) or (op == "salary_minimum" and value < 0):
-                raise RuleConfigurationError(f"op {op} needs a finite numeric value")
-        elif op in ("in", "not_in"):
-            if not isinstance(value, (list, tuple)) or not value:
-                raise RuleConfigurationError(f"op {op} needs a non-empty list")
-            value = tuple(value)
-        elif op == "level_below":
-            if value not in EXPERIENCE_LEVELS:
-                raise RuleConfigurationError("level_below needs a known experience level")
-        elif "value" not in rule:
-            raise RuleConfigurationError(f"op {op} needs a value")
-        seen.add(rid)
-        normal = {"id": rid, "field": field, "op": op, "allow_unknown": allow_unknown}
-        if op not in _NO_VALUE_OPS:
-            normal["value"] = value
-        clean.append(normal)
-    return tuple(clean)
-
-
 def _check(rule: dict, fact) -> tuple[bool, str | None]:
     op, value = rule["op"], rule.get("value")
     if op == "salary_minimum":
@@ -122,7 +56,7 @@ def _check(rule: dict, fact) -> tuple[bool, str | None]:
     if op in _NUMERIC_OPS:
         if not _number(fact):
             return False, RULE_FACT_MALFORMED
-        return (True, None) if _NUMERIC_OPS[op](fact, value) else (False, RULE_FAILED)
+        return (True, None) if _COMPARISONS[op](fact, value) else (False, RULE_FAILED)
     if op in ("is_true", "is_false"):
         if not isinstance(fact, bool):
             return False, RULE_FACT_MALFORMED

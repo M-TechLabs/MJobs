@@ -150,3 +150,31 @@ def test_actual_single_runner_collection_and_evidence(tmp_path):
     assert manifest['inventory'] == manifest['selected'] == manifest['completed']
     assert reconcile(output, 1, output / 'unit.xml', single=True) == 3
     assert len(list(ET.parse(output / 'unit.xml').iter('testcase'))) == 3
+
+
+def test_xdist_workers_preserve_manifest_and_clean_child_environment(tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    suite = tmp_path / 'tests/unit'
+    suite.mkdir(parents=True)
+    (tmp_path / 'pytest.ini').write_text('[pytest]\n', encoding='utf-8')
+    (suite / 'test_parallel.py').write_text(
+        'import os\n'
+        'import pytest\n'
+        '@pytest.mark.parametrize("value", [1, 2, 3])\n'
+        'def test_parallel(value):\n'
+        '    assert "MJOBS_CI_UNIT_SHARD_INDEX" not in os.environ\n'
+        '    assert "MJOBS_CI_UNIT_SHARD_COUNT" not in os.environ\n'
+        '    assert "tools.ci.unit_shard_selection" not in os.environ.get("PYTEST_PLUGINS", "")\n'
+        '    assert value > 0\n',
+        encoding='utf-8')
+    env = os.environ.copy()
+    env.update(PYTHONPATH=str(root), PYTEST_PLUGINS='tools.ci.unit_shard_selection',
+               MJOBS_CI_UNIT_SHARD_INDEX='0', MJOBS_CI_UNIT_SHARD_COUNT='1')
+    result = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-n', '2', 'tests/unit',
+                             '--junitxml=outputs/ci/unit.xml'],
+                            cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    output = tmp_path / 'outputs/ci'
+    manifest = json.loads((output / 'unit-collection.json').read_text(encoding='utf-8'))
+    assert manifest['inventory'] == manifest['selected'] == manifest['completed']
+    assert reconcile(output, 1, output / 'unit.xml', single=True) == 3

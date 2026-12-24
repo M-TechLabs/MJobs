@@ -1,0 +1,272 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-122.A10-GENERIC-HTML-LIVE-READONLY-20261224",
+  "requirement_id": "MJ-REQ-122.A10",
+  "parent_requirement_id": "MJ-REQ-122",
+  "github_issue": 355,
+  "issue_title": "[MJ-REQ-122.A10] Application adapter: Generic HTML",
+  "recorded_at_utc": "2026-12-24T12:35:12Z",
+  "status": "PARTIAL",
+  "candidate_verdict": "ISSUE_ACCEPTANCE_LIVE_VALIDATION_RECORDED_ON_LOCAL_REVIEW_ONLY_BOUNDARY_PENDING_INDEPENDENT_REVIEW",
+  "scope": "Follow-up to merged partial PRs #1988 (36195ac4) and #2036 (b4190bb3) under MJ-REQ-122.A10 / issue #355. Closes the remaining acceptance gap by performing one bounded, unauthenticated, read-only public-posting check on a real employer's public Generic HTML employment application form after confirming the site's robots.txt and published terms/privacy policy allow the read. Records value-free observations and limitations; external submission remains OFF and no credentials, cookies, browser, JavaScript, form interaction, challenge bypass, or paid service was used.",
+  "gap_analysis": {
+    "plan_row_note": "No plan.md exists in the repository or this worktree at base 5da895f515d39ac8ee535070b563b12401799aad; the issue #355 acceptance criteria and planning/CAPABILITY_MATRIX.json row for MJ-REQ-122.A10 were compared.",
+    "acceptance_before": [
+      {
+        "criterion": "Declare exact capabilities supported rather than implying unsupported behavior",
+        "status": "MET",
+        "evidence": "Merged PRs #1988 and #2036 expose the exact Generic HTML capability declaration and always-human-review boundary."
+      },
+      {
+        "criterion": "Add deterministic fixtures/contract tests",
+        "status": "MET",
+        "evidence": "Merged tests/unit/test_generic_html_adapter_355_contract.py and tests/fixtures/generic_html_application_form.html cover deterministic value-free metadata, raw-text/self-closing rules, privacy, and offline sentinels."
+      },
+      {
+        "criterion": "Perform bounded live read-only validation where appropriate and safe",
+        "status": "NOT_RUN",
+        "evidence": "Prior evidence recorded only https://httpbin.org/forms/post, a public test-form page that does not count as a real employer form."
+      },
+      {
+        "criterion": "Record limitations and last-tested evidence",
+        "status": "MET",
+        "evidence": "Merged evidence docs/evidence/2026-12-23-mj-req-122-a10-generic-html-adapter.json and docs/evidence/2026-12-24-mj-req-122-a10-generic-html-raw-text.json record tested revisions, hashes, and limitations; this evidence records the real-employer live check and current revision."
+      },
+      {
+        "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported",
+        "status": "MET",
+        "evidence": "No circumvention code was added. The live read used a plain HTTPS GET with an honest user-agent, no browser/JavaScript, no cookies/auth, and no form interaction or submission."
+      }
+    ],
+    "remaining_gaps_before": [
+      "No bounded live read-only validation had been performed against a real employer's Generic HTML application form; the only live page was a public test form."
+    ]
+  },
+  "acceptance_after": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior",
+      "status": "MET",
+      "evidence": "Unchanged from merged PRs #1988 and #2036; pinned by tests/unit/test_generic_html_adapter_355_contract.py."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests",
+      "status": "MET",
+      "evidence": "Unchanged from merged PRs #1988 and #2036; focused suites rerun on base 5da895f515d39ac8ee535070b563b12401799aad (15 passed / 36 subtests; 201 passed / 81 subtests; 49 passed / 42 subtests)."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe",
+      "status": "MET",
+      "evidence": "One unauthenticated read-only HTTPS GET to a real employer's public employment application page (Ananda Salon & Spa) returned HTTP 200 text/html, 75,030 bytes, no truncation. Generic HTML route normalization accepted the HTTPS route and analyze_application_form returned REVIEW_REQUIRED / FORM_REQUIRES_HUMAN_REVIEW with 6 value-free field metadata entries and no raw markup, prompts, identifiers, or values recorded. The recorded robots.txt returned HTTP 200 with User-agent: *, an empty Disallow, and Crawl-delay: 10, and can_fetch allowed the page; the published Privacy Policy / Terms of Use contained no prohibition on a single read-only public GET. No browser, cookies, credentials, form interaction, CAPTCHA interaction, challenge bypass, or submission was used."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence",
+      "status": "MET",
+      "evidence": "This evidence records the employer page, robots/terms checks, bounded request parameters, source revision/tree and hashes, executed checks, gitleaks/CI status, and remaining limitations/NOT_RUN items."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported",
+      "status": "MET",
+      "evidence": "No code was changed and no circumvention was attempted; the read-only page GET was permitted by robots.txt and published terms."
+    }
+  ],
+  "source": {
+    "branch": "MulattoTech/live-355",
+    "base_commit": "5da895f515d39ac8ee535070b563b12401799aad",
+    "tested_commit": "5da895f515d39ac8ee535070b563b12401799aad",
+    "tested_tree": "b00767acccb8615e3b69eb5eacde9276176c258b",
+    "evidence_only_on_top": true,
+    "changed_files": [
+      "docs/evidence/2026-12-24-mj-req-122-a10-generic-html-live-readonly.json"
+    ],
+    "source_sha256": {
+      "services/applications/adapters/generic_html.py": "1E6A95675DD55BB5AECEC7823C84B2A273397CB967CC7030BA559EF4B5BE54C3",
+      "services/applications/form_review_providers.py": "D6900A69C557B9AD8C3793D780D55BF9335A6AAE3AC7002C81DA6EAFAD3BA8D2",
+      "tests/fixtures/generic_html_application_form.html": "C0E580737718B8A252A2692801841B56AC6323D5F781EE4F58D81D9EAD1E1C8A",
+      "tests/unit/test_generic_html_adapter_355_contract.py": "10E9DE191B5F4E0C14128709750B7E003943E0222A69A245CB28DB10057B2211",
+      "tests/unit/test_generic_html_application_adapter.py": "BC54C90C415C4EF93EC0EED1DC999DDD954641158EF33CB689F3ED8BC155EAFC"
+    }
+  },
+  "live_read_only_validation": {
+    "performed_utc_window": "2026-12-24T12:33:00Z/2026-12-24T12:35:00Z",
+    "selected_employer": {
+      "name": "Ananda Salon & Spa",
+      "location": "Cortlandt Manor, NY",
+      "public_page_url": "https://anandasalonandspa.com/our-story/careers/employment-application/",
+      "public_page_title": "Employment Application",
+      "classification": "real employer's public careers employment application form; not a synthetic fixture or public test form"
+    },
+    "boundaries": {
+      "method": "GET only",
+      "timeout_seconds_per_request": 10,
+      "redirects": "disabled",
+      "accounts_or_credentials": false,
+      "cookies_or_auth_headers": false,
+      "script_execution_or_browser_navigation": false,
+      "form_fill_upload_submission_or_click": false,
+      "captcha_or_anti_bot_challenge_interaction": false,
+      "anti_bot_or_access_control_bypass": false,
+      "response_byte_caps": true,
+      "maximum_bytes_read_per_response": 524288,
+      "raw_response_content_retained": false,
+      "request_user_agent": "MJobsReadOnlyValidation/1.0 (+https://github.com/M-TechLabs/MJobs)",
+      "total_get_requests_to_selected_employer": 3,
+      "selected_employer_get_breakdown": [
+        "GET https://anandasalonandspa.com/robots.txt",
+        "GET https://anandasalonandspa.com/privacy-policyterms-of-use/",
+        "GET https://anandasalonandspa.com/our-story/careers/employment-application/"
+      ],
+      "request_count_summary": "3 GETs to the selected employer (robots.txt, published Privacy Policy / Terms of Use, and employment application page) plus separate candidate rules-page screening GETs made before selection; candidate screening requests are not included in the selected-employer count of 3.",
+      "candidate_screening_note": "Before selecting this employer, eligibility screening made additional read-only GETs to other candidate employer sites for public rules/policy pages only: robots.txt files, published privacy/terms pages, one sitemap, one public homepage link check, and three 404 policy-path probes. No candidate application form page was requested while screening, and only the selected employer's application page was read for validation."
+    },
+    "site_rules": {
+      "robots_txt": {
+        "requested_url": "https://anandasalonandspa.com/robots.txt",
+        "status": 200,
+        "content_type": "text/plain",
+        "bytes_read": 297,
+        "rules_summary": "User-agent: *; Disallow: (empty); Crawl-delay: 10; sitemap entries present",
+        "can_fetch_selected_page": true,
+        "can_fetch_terms_page": true,
+        "crawl_delay_seconds": 10,
+        "spacing_respected": true
+      },
+      "terms_of_use": {
+        "requested_url": "https://anandasalonandspa.com/privacy-policyterms-of-use/",
+        "status": 200,
+        "content_type": "text/html; charset=UTF-8",
+        "bytes_read": 45874,
+        "body_sha256": "5472820a4f5fb724dce2d6e96c28efce4281af58fa95efe0bc8eb78e98fa9ca4",
+        "page_title": "Privacy Policy & Terms of Use",
+        "review_outcome": "No clause prohibiting a single unauthenticated read-only GET of the public page was found. The published policy addresses visitor information, cookies, and site security measures; it does not impose a scraping/robot ban or require login/account/terms acceptance to view public pages.",
+        "automated_access_prohibition_found": false
+      }
+    },
+    "requests": [
+      {
+        "requested_url": "https://anandasalonandspa.com/robots.txt",
+        "purpose": "site rules check before any page validation",
+        "status": 200,
+        "content_type": "text/plain",
+        "bytes_read": 297,
+        "truncated": false
+      },
+      {
+        "requested_url": "https://anandasalonandspa.com/privacy-policyterms-of-use/",
+        "purpose": "terms review before any application page validation",
+        "status": 200,
+        "content_type": "text/html; charset=UTF-8",
+        "bytes_read": 45874,
+        "truncated": false,
+        "body_sha256": "5472820a4f5fb724dce2d6e96c28efce4281af58fa95efe0bc8eb78e98fa9ca4"
+      },
+      {
+        "requested_url": "https://anandasalonandspa.com/our-story/careers/employment-application/",
+        "purpose": "real employer public employment application form validation",
+        "status": 200,
+        "final_url": "https://anandasalonandspa.com/our-story/careers/employment-application/",
+        "content_type": "text/html; charset=UTF-8",
+        "bytes_read": 75030,
+        "truncated": false,
+        "body_sha256": "6b5b726eb5853f3fe9e69711ce71b2fed0f5a71115cd46b2dcced15b8c37c2da",
+        "route_normalization": {
+          "accepted": true,
+          "provider": "generic_html",
+          "tenant": "anandasalonandspa.com",
+          "canonical_url_matches_input": true
+        },
+        "adapter_report": {
+          "status": "REVIEW_REQUIRED",
+          "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+          "field_count": 6,
+          "required_count": 0,
+          "field_type_counts": {
+            "email": 2,
+            "tel": 1,
+            "text": 3
+          },
+          "review_reason_counts": {
+            "UNKNOWN_QUESTION": 6
+          },
+          "raw_values_or_prompts_retained": false,
+          "identifier_fields_recorded_here": false
+        }
+      }
+    ],
+    "interpretation": "One bounded unauthenticated read-only GET of a real employer's public employment application page returned HTTP 200 static HTML within the 524,288-byte cap. The Generic HTML adapter normalized the HTTPS route and returned REVIEW_REQUIRED / FORM_REQUIRES_HUMAN_REVIEW with 6 value-free field metadata entries (all requiring human review), demonstrating live generic static-form metadata recognition without browser, JavaScript, cookies, credentials, form interaction, CAPTCHA interaction, challenge bypass, or submission. This evidence records only aggregate, value-free counts and response digests; no raw HTML, field identifiers, prompts, values, option text, or personal data are retained. The form remains review-only/person-required and external submission remains OFF."
+  },
+  "checks": [
+    {
+      "command": "python -m pytest -q tests/unit/test_generic_html_adapter_355_contract.py tests/unit/test_generic_html_application_adapter.py",
+      "revision": "5da895f515d39ac8ee535070b563b12401799aad",
+      "result": "PASS",
+      "detail": "15 passed, 36 subtests passed in 0.94s."
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_generic_html_adapter_355_contract.py tests/unit/test_generic_html_application_adapter.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_adapter_inspection_failure_225.py tests/unit/test_fleet_t05_dispatch_identity.py tests/unit/test_fleet_t05_registry.py tests/unit/test_fleet_t07_b_provider_contracts.py",
+      "revision": "5da895f515d39ac8ee535070b563b12401799aad",
+      "result": "PASS",
+      "detail": "201 passed, 81 subtests passed in 4.16s; no live network, browser, or submission."
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_fleet_t05_provider_dispatch.py tests/unit/test_application_form_review_providers.py tests/unit/test_application_form_analysis.py tests/unit/test_application_form_review.py tests/unit/test_application_form_review_worker.py",
+      "revision": "5da895f515d39ac8ee535070b563b12401799aad",
+      "result": "PASS",
+      "detail": "49 passed, 42 subtests passed in 18.34s; SQLite synthetic fixtures, no browser launch or external submission."
+    },
+    {
+      "command": "python -m tools.verification.catalogue && python -m tools.verification.progress validate && python -m tools.verification.progress_dashboard --check && python -m tools.verification.agent_skills && python -m tools.ci.check_repository && git diff --check",
+      "revision": "5da895f515d39ac8ee535070b563b12401799aad",
+      "result": "PASS",
+      "detail": "Catalogue validation PASS; progress journal PASS; progress dashboard CURRENT; agent skill validation PASS; public repository policy PASS (0 errors); no whitespace errors."
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit 5da895f515d39ac8ee535070b563b12401799aad",
+      "revision": "5da895f515d39ac8ee535070b563b12401799aad",
+      "result": "PASS",
+      "detail": "PASS: no source-code changes in this commit. The evidence-only commit carries the required AI provenance trailers; its provenance result is recorded in the PR validation summary."
+    },
+    {
+      "command": "docker run --rm -v <fresh-temp-clone>:/repo -w /repo ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git . --log-opts=origin/main..HEAD --redact --no-banner --report-format json --report-path /tmp/gitleaks-report.json --gitleaks-ignore-path .gitleaksignore",
+      "revision": "<evidence-branch>",
+      "result": "RECORDED_IN_PR_VALIDATION_SUMMARY",
+      "detail": "Pinned gitleaks v8.30.1 image is the only permitted local gitleaks route, run on a fresh temporary clone of the branch (or CI fallback). Docker Desktop must not be started; if the daemon is unavailable locally, this stays NOT_RUN locally and CI is the fallback. Result is recorded in the draft PR validation summary."
+    }
+  ],
+  "validation": {
+    "environment": "Windows, Python 3.12.10, pytest 9.2.0; repository checks on exact base 5da895f515d39ac8ee535070b563b12401799aad.",
+    "live_check_script": "In-worktree Python using urllib HTTPS GET with redirects disabled, ssl.create_default_context(), honest User-Agent, 10-second timeout, 524,288-byte read cap, Accept-Encoding: identity, no cookies/auth, and services.applications.form_review_providers.normalize_application_route/analyze_application_form; only aggregate counts and response SHA-256 digests printed and recorded.",
+    "exact_source_unchanged": true,
+    "evidence_only_commit": true
+  },
+  "limitations": [
+    "Generic HTML remains metadata-only for one bounded static HTML form; browser DOM inspection, autofill, document upload, live form interaction, mock fixture upload, and submission remain unsupported and declared false.",
+    "The live check demonstrates route normalization and presence of a bounded static form with 6 review-required metadata entries on a real employer's public application page; it does not prove any browser-rendered behavior, JavaScript-only controls, file-upload submission, or application processing.",
+    "The observed adapter report marked 0 of 6 fields required (the page's client-side required-field presentation was not interpreted by the static parser) and classified all 6 as UNKNOWN_QUESTION, consistent with Generic HTML's review-only contract.",
+    "The page may include form-submission spam/CAPTCHA protection; none was interacted with, bypassed, or evaluated. Only the public page GET was performed.",
+    "Prior evidence docs remain unchanged; canonical acceptance matrices and issue state were not modified by this evidence-only slice, and independent non-author review on this draft head remains pending.",
+    "Full unit/integration suites, full browser suite, PostgreSQL/Redis, Compose/E2E, web build, and hosted CI were NOT_RUN locally by this worker."
+  ],
+  "not_run": [
+    "Any form fill, upload, CAPTCHA interaction, click, submission, confirmation, or external application submission: OFF; no credentials or personal data used.",
+    "Full tests/unit, full browser suite, integration with PostgreSQL/Redis, Docker Compose/E2E, web build, and hosted CI checks.",
+    "Local Docker gitleaks if Docker daemon is unavailable without starting Docker Desktop; CI fallback where applicable.",
+    "Independent non-author review of the exact PR head and canonical acceptance-matrix reconciliation/promotion."
+  ],
+  "policy": {
+    "external_submission": "OFF",
+    "live_form_interaction": "OFF",
+    "bounded_live_read_only_validation": "PERFORMED_ON_REAL_EMPLOYER_PUBLIC_PAGE_NO_CREDENTIALS_NO_BROWSER",
+    "anti_bot_or_access_control_circumvention": false,
+    "captcha_interaction": false,
+    "secrets_or_settings_changed": false,
+    "force_push_used": false,
+    "paid_services_or_accounts_used": false,
+    "raw_live_content_retained": false
+  },
+  "safety": {
+    "external_application_submission": "OFF",
+    "personal_data": "NOT_USED; no raw field values, identifiers, prompts, or page content retained",
+    "secret_or_settings_changes": "NONE",
+    "ci_or_workflow_changes": "NONE"
+  }
+}

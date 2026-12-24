@@ -5,11 +5,14 @@ from pathlib import Path
 
 import pytest
 
+from packages.persistence.store import Store
 from services.company_discovery.capabilities import company_source_capabilities
+from services.discovery.sources.collect import configure_source
 from services.discovery.sources.contract import SourceCapability
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.registry import (
     DEFAULT_SOURCE_ADAPTER_REGISTRY,
+    SourceAdapterRegistry,
     source_adapter,
 )
 
@@ -181,3 +184,28 @@ def test_document_records_blocker_and_reevaluation_condition():
     assert "HiringCafe blocked evaluation — MJ-REQ-017.S04" in area
     assert "tests/fixtures/hiringcafe_source_assessment.json" in area
     assert "tests/unit/test_hiringcafe_source.py" in area
+
+
+@pytest.mark.parametrize("provider", ("hiringcafe", "hiring_cafe"))
+def test_deployment_extension_cannot_register_hiringcafe(provider):
+    calls = []
+
+    def factory(source, **kwargs):
+        calls.append(source)
+        return object()
+
+    with pytest.raises(ValueError, match="^SOURCE_ADAPTER_ID_RESERVED$"):
+        SourceAdapterRegistry([(provider, factory)])
+    assert calls == []
+
+
+@pytest.mark.parametrize("provider", ("hiringcafe", "hiring_cafe"))
+def test_configure_source_refuses_hiringcafe_without_persisting(tmp_path, provider):
+    store = Store(f"sqlite:///{(tmp_path / 'sources.db').as_posix()}")
+    store.migrate()
+    try:
+        with pytest.raises(SourceError, match="^SOURCE_UNSUPPORTED$"):
+            configure_source(store, "default", provider=provider)
+        assert store.count("job_sources") == 0
+    finally:
+        store.engine.dispose()

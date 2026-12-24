@@ -392,4 +392,43 @@ describe('job comparison workspace', () => {
     expect(html).toContain('Read-only comparison');
     expect(html).not.toMatch(/\b(Recalculate|Generate|Reject|Exclude|Submit|Apply now)\b/i);
   });
+
+  it('renders signed feedback and preferred-skill deductions that reconcile with the saved score', () => {
+    const reconciled: JobComparisonResponse = {
+      ...response,
+      jobs: [
+        {
+          ...response.jobs[0],
+          match_score: 55.37,
+          scoring_contributions: [
+            { dimension: 'skills', weight: 100, raw_score: 66.67, weighted_contribution: 66.67,
+              explanation: 'Deterministic skill coverage baseline before deductions.',
+              provenance: { source: 'LEGACY_MATCH_BASELINE' } },
+            { dimension: 'feedback_preference_salary', weight: 15, raw_score: 0,
+              weighted_contribution: -8.3,
+              explanation: 'Reviewed salary feedback preference reduced the score.',
+              provenance: { source: 'FEEDBACK_PREFERENCE_SALARY_FIT',
+                evidence_ref: 'match:fit_factors/salary' } },
+            { dimension: 'preferred_skill_deduction_kubernetes', weight: 3, raw_score: 0,
+              weighted_contribution: -3,
+              explanation: 'Preferred skill explicitly denied in approved profile evidence: Kubernetes (-3 points).',
+              provenance: { source: 'EXPLICIT_APPROVED_DENIAL',
+                evidence_ref: 'preferred_skill_denial:KUBERNETES' } },
+          ],
+        },
+        response.jobs[1],
+      ],
+    };
+    const html = renderToStaticMarkup(<JobComparisonWorkspaceView
+      {...viewProps({ response: reconciled })} />);
+    expect(html).toContain('55.37');
+    expect(html).toContain('66.67');
+    expect(html).toContain('-8.3');
+    expect(html).toContain('-3');
+    expect(html).toContain('feedback_preference_salary');
+    expect(html).toContain('preferred_skill_deduction_kubernetes');
+    expect(html).toContain('Contribution reconciliation for');
+    expect(html).toContain('Contribution total:');
+    expect(html).toContain('reconciled');
+  });
 });

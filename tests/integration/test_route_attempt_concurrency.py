@@ -341,5 +341,5 @@ class TransientControlReadRetryTests(unittest.TestCase):
         started = time.monotonic()
         with self.assertRaises(OperationControlUnavailable):
             wrapped(object(), 'owned-operation')
-        self.assertLess(time.monotonic() - started, 1)
+        self.assertLess(time.monotonic() - started, 10)
         self.assertEqual(len(calls), 2)

@@ -19,6 +19,8 @@ from services.career_profile.profile_access import TASK_PATHS
 
 MAX_DIAGNOSTIC_WORKER_CALLS = 5
 MAX_CONCURRENT_DIAGNOSTIC_WORKERS = 2
+# Worker spawn/import/store setup is bounded separately from diagnostic execution.
+MAX_DIAGNOSTIC_STARTUP_MS = 10_000
 _DIAGNOSTIC_WORKER_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_DIAGNOSTIC_WORKERS)
 
 
@@ -115,6 +117,7 @@ def _diagnostic_worker(connection, store_url: str, registry_factory,
         )
         contract = (request.collection_contract.to_contract()
                     if request.collection_contract is not None else None)
+        connection.send({"type": "worker_ready"})
         result = runtime.diagnose_slice(
             [call.model_dump(mode="python") for call in request.calls],
             max_attempts=request.max_attempts,
@@ -135,7 +138,8 @@ def _diagnostic_worker(connection, store_url: str, registry_factory,
         connection.close()
 
 
-def _read_started_runs(connection, started_runs, *, wait_seconds: float) -> dict[str, Any] | None:
+def _read_started_runs(connection, started_runs, *, wait_seconds: float,
+                       worker_ready: dict[str, float] | None = None) -> dict[str, Any] | None:
     result = None
     deadline = time.monotonic() + max(0.0, wait_seconds)
     while connection.poll(max(0.0, deadline - time.monotonic())):
@@ -151,6 +155,9 @@ def _read_started_runs(connection, started_runs, *, wait_seconds: float) -> dict
                 "observed_at": time.monotonic(),
                 "pages_consumed": 0,
             })
+        elif message.get("type") == "worker_ready":
+            if worker_ready is not None:
+                worker_ready.setdefault("at", time.monotonic())
         elif message.get("type") == "page_consumed":
             started = next((item for item in reversed(started_runs)
                             if item["run_id"] == message.get("run_id")), None)
@@ -270,9 +277,9 @@ def create_agent_diagnostics_router(store, *, registry_factory=None) -> APIRoute
             daemon=True,
         )
         started_runs: list[dict[str, Any]] = []
-        total_deadline = time.monotonic() + (
-            request.max_attempts * request.max_duration_ms / 1000
-        )
+        worker_ready: dict[str, float] = {}
+        startup_deadline = time.monotonic() + MAX_DIAGNOSTIC_STARTUP_MS / 1000
+        total_deadline = None
         attempt_deadline = None
         if not _DIAGNOSTIC_WORKER_SLOTS.acquire(blocking=False):
             raise HTTPException(status_code=429, detail="DIAGNOSTIC_CAPACITY_EXHAUSTED")
@@ -281,7 +288,7 @@ def create_agent_diagnostics_router(store, *, registry_factory=None) -> APIRoute
             child_connection.close()
             result = None
             while worker.is_alive() and result is None:
-                deadline = total_deadline
+                deadline = startup_deadline if total_deadline is None else total_deadline
                 if attempt_deadline is not None:
                     deadline = min(deadline, attempt_deadline)
                 remaining = deadline - time.monotonic()
@@ -290,12 +297,20 @@ def create_agent_diagnostics_router(store, *, registry_factory=None) -> APIRoute
                 previous_run_count = len(started_runs)
                 result = _read_started_runs(
                     parent_connection, started_runs, wait_seconds=min(.05, remaining),
+                    worker_ready=worker_ready,
                 )
+                if "at" in worker_ready and total_deadline is None:
+                    total_deadline = worker_ready["at"] + (
+                        request.max_attempts * request.max_duration_ms / 1000
+                    )
                 if len(started_runs) > previous_run_count:
                     attempt_deadline = (started_runs[-1]["observed_at"]
                                         + request.max_duration_ms / 1000)
             if result is None:
-                result = _read_started_runs(parent_connection, started_runs, wait_seconds=0)
+                result = _read_started_runs(
+                    parent_connection, started_runs, wait_seconds=0,
+                    worker_ready=worker_ready,
+                )
             if result is not None:
                 worker.join(timeout=.25)
                 if worker.is_alive():

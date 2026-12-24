@@ -15,6 +15,10 @@ import {
   saveDynamicApplicationFormDeviceDraft,
   parseDynamicApplicationFormDraft,
 } from './dynamic-application-form-connected';
+import {
+  DynamicApplicationForm,
+  type DynamicApplicationField,
+} from './dynamic-application-form';
 
 function memoryStorage(): Storage {
   const values = new Map<string, string>();
@@ -125,6 +129,119 @@ describe('connected dynamic application review scope and recovery', () => {
       expect(container.querySelector('[aria-label="Save reviewed answers on this device"]')).toBeNull();
       expect(container.querySelector('button')?.textContent).toContain('Retry loading current fields');
       expect(client.load).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => { root.unmount(); });
+      container.remove();
+    }
+  });
+
+  it('revalidates the current fingerprint before saving a reviewed local draft', async () => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    const fingerprint = 'f'.repeat(64);
+    const ready = {
+      profile_id: 'profile-a', application_id: 'application-a', fingerprint, status: 'READY' as const,
+      fields: [{ id: 'note', label: 'Additional note', kind: 'text' as const,
+        required: false, supported: true }],
+    };
+    const load = vi.fn().mockResolvedValue(ready);
+    const client = { load } as unknown as DynamicApplicationFieldsClient;
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(<DynamicApplicationFormConnected profileId="profile-a" applicationId="application-a"
+          provider="mock-ats" client={client} />);
+      });
+      const button = [...container.querySelectorAll('button')]
+        .find(candidate => candidate.textContent === 'Continue') as HTMLButtonElement;
+      expect(button.disabled).toBe(false);
+      await act(async () => { button.click(); });
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(load.mock.calls[1][3]).toBe(fingerprint);
+      expect(container.textContent).toContain('Reviewed answers are saved in this browser tab');
+      expect([...Array(window.sessionStorage.length).keys()].map(index => window.sessionStorage.key(index)))
+        .toContain(dynamicApplicationFormDraftStorageKey('profile-a', 'application-a', fingerprint));
+    } finally {
+      await act(async () => { root.unmount(); });
+      container.remove();
+    }
+  });
+
+  it('refuses to save a draft when fingerprint revalidation returns a different form', async () => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    const fingerprint = 'f'.repeat(64);
+    const ready = {
+      profile_id: 'profile-a', application_id: 'application-a', fingerprint, status: 'READY' as const,
+      fields: [{ id: 'note', label: 'Additional note', kind: 'text' as const,
+        required: false, supported: true }],
+    };
+    const load = vi.fn().mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce({ ...ready, fingerprint: 'e'.repeat(64) });
+    const client = { load } as unknown as DynamicApplicationFieldsClient;
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(<DynamicApplicationFormConnected profileId="profile-a" applicationId="application-a"
+          provider="mock-ats" client={client} />);
+      });
+      const button = [...container.querySelectorAll('button')]
+        .find(candidate => candidate.textContent === 'Continue') as HTMLButtonElement;
+      await act(async () => { button.click(); });
+      expect(container.textContent).toContain('The application form changed after you reviewed it');
+      expect([...Array(window.sessionStorage.length).keys()]
+        .map(index => window.sessionStorage.key(index))
+        .filter(key => key?.startsWith('mjobs.dynamic-form.'))).toEqual([]);
+    } finally {
+      await act(async () => { root.unmount(); });
+      container.remove();
+    }
+  });
+
+  it('removes stale hidden restored answers from the reviewed Continue payload', async () => {
+    const fields: DynamicApplicationField[] = [
+      { id: 'employment-type', label: 'Employment type', kind: 'select', required: true,
+        supported: true, options: ['Employee', 'Contractor'] },
+      { id: 'employee-location', label: 'Employee work location', kind: 'select', required: true,
+        supported: true, visible_when: { field_id: 'employment-type', equals: 'Employee' },
+        options: ['Remote', 'On site'] },
+      { id: 'onsite-days', label: 'On-site days', kind: 'text', required: true,
+        supported: true, visible_when: { field_id: 'employee-location', equals: 'On site' } },
+    ];
+    const onContinue = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(<DynamicApplicationForm provider="mock-ats" profileId="profile-a"
+          applicationId="application-a" fields={fields}
+          restoredDraft={{ profile_id: 'profile-a', application_id: 'application-a',
+            answers: { 'employment-type': 'Contractor', 'employee-location': 'On site',
+              'onsite-days': '5' } }}
+          onContinue={onContinue} />);
+      });
+      expect(container.textContent).not.toContain('Employee work location');
+      expect(container.textContent).not.toContain('On-site days');
+      const review = container.querySelector(
+        '[aria-label="Review this answer for Employment type"]',
+      ) as HTMLInputElement;
+      await act(async () => { review.click(); });
+      const button = [...container.querySelectorAll('button')]
+        .find(candidate => candidate.textContent === 'Continue') as HTMLButtonElement;
+      expect(button.disabled).toBe(false);
+      await act(async () => { button.click(); });
+      expect(onContinue).toHaveBeenCalledWith({
+        profile_id: 'profile-a',
+        application_id: 'application-a',
+        answers: { 'employment-type': 'Contractor' },
+        reviewed_fields: ['employment-type'],
+        enabled_optional_sections: [],
+      });
     } finally {
       await act(async () => { root.unmount(); });
       container.remove();
