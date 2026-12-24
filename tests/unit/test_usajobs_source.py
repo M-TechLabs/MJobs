@@ -4,11 +4,13 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import threading
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
 import pytest
 
+from services.discovery.sources import http_client
 from services.discovery.sources import usajobs as source
 from services.discovery.sources.contract import CollectionStrategy, SourceCapability
 from services.discovery.sources.errors import SourceError
@@ -949,13 +951,17 @@ def test_real_request_path_reserves_both_starts_on_one_rate_schedule(payloads):
         sleeps.append(seconds)
         instant[0] += seconds
 
+    # Replace only the adapter and client view of `time`: patching the shared
+    # module would let any background thread's sleep advance this clock.
+    fake_time = SimpleNamespace(monotonic=lambda: instant[0], sleep=sleep)
+
     def respond(request):
         starts.append(instant[0])
         return response_for(request, payloads)
 
     adapter = source.USAJobs(clock=lambda: NOW, rate_limit=600)
-    with patch.object(source.time, "monotonic", side_effect=lambda: instant[0]), \
-            patch.object(source.time, "sleep", side_effect=sleep), \
+    with patch.object(source, "time", fake_time), \
+            patch.object(http_client, "time", fake_time), \
             patch("services.discovery.sources.http_client.SourceTransport",
                   side_effect=lambda _check: httpx.MockTransport(respond)):
         assert len(adapter.search().items) == 3

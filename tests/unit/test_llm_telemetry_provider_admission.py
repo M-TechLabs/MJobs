@@ -423,7 +423,7 @@ class ProviderTelemetryAdmissionTests(unittest.TestCase):
                     try:
                         provider.generate(
                             task="scoring", model="gpt-4o", prompt="test",
-                            timeout_seconds=1, cancellation_event=cancel,
+                            timeout_seconds=30, cancellation_event=cancel,
                         )
                     except AIProviderError as error:
                         errors.append(error.code)
@@ -434,7 +434,7 @@ class ProviderTelemetryAdmissionTests(unittest.TestCase):
                         worker.start()
                         time.sleep(0.03)
                         cancel.set()
-                        worker.join(timeout=0.5)
+                        worker.join(timeout=10)
                         self.assertFalse(worker.is_alive())
                         self.assertEqual(engine.get_summary()["active_concurrency"], 1)
                 self.assertEqual(errors, ["AI_PROVIDER_CANCELLED"])

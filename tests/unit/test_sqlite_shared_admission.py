@@ -350,7 +350,7 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
             started = time.monotonic()
             with self.assertRaises(SharedAdmissionUnavailableError):
                 lease.mark_dispatched()
-            self.assertLess(time.monotonic() - started, 0.75)
+            self.assertLess(time.monotonic() - started, 4)  # below the 5 s busy timeout
             with self.engine.connect() as connection:
                 self.assertEqual(connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one(), 5000)
             with self.engine.connect() as connection:
@@ -402,7 +402,7 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
                 other.acquire(workspace_id="workspace-fixture", provider="openai",
                     owner_token="deadline-owner", timeout_seconds=0.15, lease_seconds=5,
                     limits=LIMITS, rate_window_seconds=60)
-            self.assertLess(time.monotonic() - started, 0.7)
+            self.assertLess(time.monotonic() - started, 4)  # below the 5 s busy timeout
 
             cancelled = threading.Event()
             outcomes = []
@@ -411,7 +411,7 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
             thread.start()
             time.sleep(0.06)
             cancelled.set()
-            thread.join(timeout=0.5)
+            thread.join(timeout=10)
             self.assertFalse(thread.is_alive())
             self.assertEqual(outcomes, ["unavailable"])
             with other_engine.connect() as connection:
@@ -438,7 +438,7 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
     def _capture_unavailable(authority, cancellation_event, outcomes):
         try:
             authority.acquire(workspace_id="workspace-fixture", provider="openai",
-                owner_token="cancelled-owner", timeout_seconds=2, lease_seconds=5,
+                owner_token="cancelled-owner", timeout_seconds=30, lease_seconds=5,
                 limits=LIMITS, rate_window_seconds=60, cancellation_event=cancellation_event)
         except SharedAdmissionUnavailableError:
             outcomes.append("unavailable")

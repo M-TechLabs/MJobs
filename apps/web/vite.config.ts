@@ -4,6 +4,9 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   test: {
+    // Slow 2 vCPU runners exceed the 5 s default on mounted-application tests.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     coverage: {
       enabled: true,
       provider: 'v8',
