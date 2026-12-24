@@ -4,6 +4,9 @@ Date: 2026-12-24 UTC. Base: `origin/main` `754ee233da0a2d488998aff7064b097348d48
 Initial slice code/test head: `2cdc8f3adce2b102eb21a6c0d6aaa992d73b2dbd`.
 Initial evidence/PR head: `95bcab1e5ed0ce67cd00680e4950117f56bd443f`.
 Review follow-up code/test head: `1878bcc006fd4ddf126b54921906b740205ac9dd`.
+Hosted-lane fix code/test head: `4eff75beb34510e72e9c665adbc98f503e9656fc`.
+Base merged for the hosted-lane fix: `origin/main` `19b6206f463fd80886b2ba6f06b700511822893b`
+(merge commit `7ad1003f279b0b1d185ac92ebb49af2ab454c2ff`).
 MJ-REQ-231 / issue #232 remains **PARTIAL**; this is a `Refs #232` slice.
 
 ## Changes
@@ -26,9 +29,11 @@ MJ-REQ-231 / issue #232 remains **PARTIAL**; this is a `Refs #232` slice.
   head creates `ix_audit_events_action_entity_timestamp` on
   `audit_events(action, entity_id, timestamp)`, downgrade to the parent removes
   it, and re-upgrade restores it.
-- `tests/integration/test_company_source_view_scale_232_postgres.py`: opt-in
-  bounded PostgreSQL probe (`MJOBS_RUN_MJREQ231_TIMING=1`) using 400 companies,
-  2,000 company sources and about 58,400 audit rows, page size 40. It verifies
+- `tests/integration/test_company_source_view_scale_232_postgres.py`: bounded
+  PostgreSQL probe that runs whenever `MJOBS_TEST_POSTGRES_URL` is set
+  (including hosted PostgreSQL integration and merge-group lanes; the
+  `MJOBS_RUN_MJREQ231_TIMING` opt-in gate was removed in `4eff75beb`) using 400
+  companies, 2,000 company sources and about 58,400 audit rows, page size 40. It verifies
   small (40-source) versus large (2,000-source) page payload equality with
   `quality` excluded, bounded SQL rows (history `LIMIT 800`, latest availability
   `LIMIT 40`, every other SELECT returns at most 40 rows), the PostgreSQL plan
@@ -82,6 +87,52 @@ python -m pytest -q tests/unit/test_acceptance_company_source_pagination_232.py 
 ```
 
 Result: **302 passed, 407 subtests passed in 64.57s**.
+
+## Hosted-lane skip fix (merge-group run 51629411163)
+
+Merge-group job 159587093887 failed with `ValueError: Unexpected hosted skip:
+tests/integration/test_company_source_view_scale_232_postgres.py::CompanySourceViewScalePostgreSQLTests::test_bounded_page_work_and_audit_index_on_postgresql`.
+The probe was guarded by an opt-in environment variable that the hosted
+integration lane does not set, so it skipped even though PostgreSQL was
+available, and it had no reviewed hosted skip allowance. In code/test commit
+`4eff75beb34510e72e9c665adbc98f503e9656fc` (after merging `origin/main`
+`19b6206f463fd80886b2ba6f06b700511822893b`), the opt-in skip was removed so the
+test runs whenever `MJOBS_TEST_POSTGRES_URL` is available, including the hosted
+PostgreSQL integration and merge-group lanes. No entry was added to
+`tools/ci/hosted_skip_contract.json` and the verifier was not changed.
+
+The other new tests were checked the same way: the deterministic
+`test_audit_events_scan_index_migration_postgres.py` has only the same
+`POSTGRES_URL` guard and therefore runs in hosted PostgreSQL integration;
+`tests/integration/test_acceptance_company_source_pagination_232.py` and
+`tests/unit/test_acceptance_company_source_pagination_232.py` have no skip
+decorators. No new test skips are added in hosted lanes.
+
+Targeted verification on the merged tree (`4eff75beb`):
+
+- Disposable PostgreSQL guard run without the opt-in environment:
+
+```text
+python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 10 -- python -m pytest -q -s tests/integration/test_audit_events_scan_index_migration_postgres.py tests/integration/test_company_source_view_scale_232_postgres.py
+```
+
+Result: **2 passed in 12.03s**, followed by `Disposed PostgreSQL fixture
+mjobs-fixture-1806024e2f62`.
+
+- Targeted SQLite/new acceptance tests:
+
+```text
+python -m pytest -q tests/unit/test_acceptance_company_source_pagination_232.py tests/integration/test_acceptance_company_source_pagination_232.py tests/integration/test_company_source_view_scale_232.py tests/integration/test_audit_events_scan_index_migration.py tests/integration/test_company_source_view_pagination.py tests/integration/test_company_workspace.py tests/integration/test_company_source_view.py
+```
+
+Result: **68 passed, 4 skipped, 49 subtests passed in 44.79s**. The 4 skips are
+existing optional PostgreSQL subclasses in those pre-existing files, not new
+tests, and are not counted as passes.
+
+Validators on `4eff75beb`: catalogue PASS, progress validate PASS, dashboard
+CURRENT, check_repository PASS (0 errors), ownership index current, py_compile
+PASS, `git diff --check` PASS, and `commit_provenance` PASS for one source
+file. The hosted merge-group rerun is still pending.
 
 ## Commands and results on the exact code/test tree
 
@@ -141,11 +192,17 @@ Provenance results, attributed to the exact commits they covered:
   4-source PASS belongs to `2cdc8f3`, not to `95bcab1`).
 - `1878bcc006fd4ddf126b54921906b740205ac9dd`: `commit_provenance --commit HEAD`
   -> **PASS: provenance complete for 11 source files** (review follow-up).
+- `4a9d0596035a8c07df68c6f7f653f40950a40576`: `commit_provenance --commit HEAD`
+  -> **PASS: no source-code changes in this commit** (evidence/planning).
+- `b2617ded8da364b381169ab68345e0e6e176aa1e`: `commit_provenance --commit HEAD`
+  -> **PASS: no source-code changes in this commit** (planning-text correction).
+- `4eff75beb34510e72e9c665adbc98f503e9656fc`: `commit_provenance --commit HEAD`
+  -> **PASS: provenance complete for 1 source file** (hosted-lane test fix).
 
 ## Limitations and remaining gaps
 
 - Hosted CI on the PR head and independent non-author review are NOT_RUN here;
-  they are pending publication. No local gitleaks binary was run; the CI
+  the merge-group rerun after the hosted-lane skip fix is pending. No local gitleaks binary was run; the CI
   secret-scan job is the scanner for this change. No local Docker gitleaks run
   was performed.
 - Browser/Playwright checks and screenshots are NOT_RUN: no web files changed
