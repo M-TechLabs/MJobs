@@ -495,7 +495,6 @@ def materialize_reviewed_preview(
         "job_fingerprint": preview["job_fingerprint"],
         "style": preview["style"],
         "length": preview["length"],
-        "job_snapshot": job,
         "source_fact_fingerprints": preview["source_fact_fingerprints"],
     }
     claim_validation = validate_assertions(

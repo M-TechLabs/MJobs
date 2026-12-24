@@ -236,8 +236,9 @@ def _source_snapshot_digest(request):
 def _confirmation_record(request, website, confirmed_company_name):
     record = dict(method='USER_CONFIRMED_DOMAIN', company_id=request['company_id'],
         request_id=request['id'], reviewed_revision=request['revision'], website=website,
-        confirmed_company_name=confirmed_company_name,
         domain=normalize_domain(website), source_snapshot_sha256=_source_snapshot_digest(request))
+    if confirmed_company_name is not None:
+        record['confirmed_company_name'] = confirmed_company_name
     record['sha256'] = hashlib.sha256(json.dumps(record, sort_keys=True,
         ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
     return record

@@ -73,6 +73,12 @@ VERIFIED_NAME_CONFIRMATION_SOURCE = "USER_CONFIRMED_VERIFIED_DOMAIN"
 VERIFIED_NAME_CONFIRMATION_EVIDENCE = ["EXACT_CURRENT_COMPANY_NAME_CONFIRMED"]
 
 
+def exact_company_name_key(value):
+    """Compare exact company names without stripping legal suffixes."""
+    text = " ".join(str(value or "").split())[:200].casefold()
+    return re.sub(r"[^a-z0-9]+", " ", text).strip()
+
+
 def normalize_domain(value):
     """Return a normalized public-looking hostname without fetching it."""
     if not isinstance(value, str):
@@ -342,37 +348,22 @@ def _record_verified_company_name(connection, company_id, timestamp, confirmed_c
         m.companies.c.id == company_id)).scalar_one_or_none()
     if not isinstance(name, str) or not name or confirmed_company_name != name:
         return
+    display_name = " ".join(str(name).split())[:200]
     normalized = normalize_company_name(name)
     if not normalized:
         return
-    existing = connection.execute(select(m.company_aliases.c.verified).where(
+    existing = connection.execute(select(m.company_aliases.c.id).where(
         m.company_aliases.c.company_id == company_id,
         m.company_aliases.c.normalized_alias == normalized)).scalar_one_or_none()
-    if existing is True:
-        source = connection.execute(select(m.company_aliases.c.source).where(
-            m.company_aliases.c.company_id == company_id,
-            m.company_aliases.c.normalized_alias == normalized)).scalar_one_or_none()
-        if source == VERIFIED_NAME_CONFIRMATION_SOURCE:
-            return
-        connection.execute(m.company_aliases.update().where(
-            m.company_aliases.c.company_id == company_id,
-            m.company_aliases.c.normalized_alias == normalized).values(
-                alias_type="VERIFIED_NAME",
-                source=VERIFIED_NAME_CONFIRMATION_SOURCE,
-                evidence=VERIFIED_NAME_CONFIRMATION_EVIDENCE,
-            ))
-        return
     if existing is not None:
         connection.execute(m.company_aliases.update().where(
-            m.company_aliases.c.company_id == company_id,
-            m.company_aliases.c.normalized_alias == normalized).values(
-                alias_type="VERIFIED_NAME", verified=True,
+            m.company_aliases.c.id == existing).values(
+                alias=display_name, alias_type="VERIFIED_NAME", verified=True,
                 source=VERIFIED_NAME_CONFIRMATION_SOURCE,
-                evidence=VERIFIED_NAME_CONFIRMATION_EVIDENCE,
-            ))
+                evidence=VERIFIED_NAME_CONFIRMATION_EVIDENCE))
         return
     connection.execute(m.company_aliases.insert().values(
-        id=identity("company-verified-name", company_id, normalized), company_id=company_id, alias=" ".join(str(name).split())[:200],
+        id=identity("company-verified-name", company_id, normalized), company_id=company_id, alias=display_name,
         normalized_alias=normalized, alias_type="VERIFIED_NAME", confidence=1.0,
         verified=True, source=VERIFIED_NAME_CONFIRMATION_SOURCE,
         evidence=VERIFIED_NAME_CONFIRMATION_EVIDENCE, created_at=timestamp))

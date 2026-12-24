@@ -734,7 +734,18 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 if not path.is_relative_to(root) or hashlib.sha256(path.read_bytes()).hexdigest() != document["sha256"][extension]:
                     raise ValueError("Prepared document integrity failed")
                 files[(document["kind"], extension)] = path
-        if {document["kind"] for document in documents} != {"resume", "cover-letter"}:
+        document_kinds = {document["kind"] for document in documents}
+        if document_kinds == {"resume"}:
+            from services.documents.generate import COVER_LETTER_COMPANY_UNVERIFIED_CODE
+            from services.documents.history import application_omitted_documents
+            omitted = application_omitted_documents(store, application_id)
+            code = next((item["code"] for item in omitted
+                         if item.get("kind") == "cover-letter"
+                         and item.get("code") == COVER_LETTER_COMPANY_UNVERIFIED_CODE), None)
+            store.transition(application_id, [application["state"]], "REVIEW_REQUIRED",
+                             code or "PREPARED_DOCUMENT_SET_INCOMPLETE")
+            return store.application(application_id)
+        if document_kinds != {"resume", "cover-letter"}:
             raise ValueError("Prepared document set incomplete")
         try:
             for document in documents:

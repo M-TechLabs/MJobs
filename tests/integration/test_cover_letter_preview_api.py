@@ -280,6 +280,25 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         self.assertEqual(approval.status_code, 422, approval.text)
         self.assertEqual(approval.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
 
+    def test_suffix_only_rename_does_not_keep_verified_name(self):
+        company_id = self.job["company_id"]
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(m.companies.c.id == company_id)
+                               .values(name="Example Systems LLC"))
+        self.job = next(row for row in self.store.jobs("fixture")
+                        if row["id"] == self.job["id"])
+        from services.company_discovery.company_context import company_name_verified
+        with self.store.engine.connect() as connection:
+            self.assertFalse(company_name_verified(connection, company_id))
+        preview = self._request()
+        self.assertEqual(preview.status_code, 422, preview.text)
+        self.assertEqual(preview.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
+        application_id = prepare(self.store, self.job["id"], "fixture", self.root / "documents")
+        with self.store.engine.connect() as connection:
+            kinds = set(connection.execute(select(m.documents.c.kind).where(
+                m.documents.c.application_id == application_id)).scalars())
+        self.assertEqual(kinds, {"resume"})
+
     def test_stale_profile_or_job_snapshot_is_rejected_with_stable_conflict(self):
         before = self._write_counts()
         stale_profile = self._request(expected_profile_version="a" * 64)

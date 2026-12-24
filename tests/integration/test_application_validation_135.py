@@ -1,5 +1,6 @@
 """MJ-REQ-135: stored cover-letter validation before automatic mock use."""
 import hashlib
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -18,6 +19,8 @@ from services.documents.errors import PreparationError
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
+from services.applications.run_requests import queue_mock_run
+from workers.tasks import execute_operation
 
 
 class ApplicationValidationCoverLetterTests(unittest.TestCase):
@@ -113,6 +116,45 @@ class ApplicationValidationCoverLetterTests(unittest.TestCase):
                     m.documents.c.id == row["id"],
                 ).values(generation_context=context))
             self.assert_stopped_before_browser(origin, app_id, "UNSUPPORTED_CLAIM")
+
+    def test_unverified_resume_only_application_blocks_for_review_without_dead_letter(self):
+        with fixture_server() as origin:
+            discover(self.store, origin, "fixture")
+            job = next(row for row in self.store.jobs() if row["requisition"] == "B")
+            application_id = prepare(self.store, job["id"], "fixture", self.root)
+            with self.store.engine.connect() as connection:
+                kinds = set(connection.execute(select(m.documents.c.kind).where(
+                    m.documents.c.application_id == application_id)).scalars())
+            self.assertEqual(kinds, {"resume"})
+            queued = queue_mock_run(
+                self.store, "fixture", application_id,
+                submit=True, request_id="resume-only-review",
+            )
+            with patch.dict(os.environ, {
+                "MJOBS_DATABASE_URL": self.store.url,
+                "MJOBS_MOCK_ORIGIN": origin,
+                "MJOBS_OUTPUT_DIR": str(self.root),
+                "MJOBS_OPERATION_MODE": "FIXTURE",
+            }), patch("services.applications.mock_adapter.sync_playwright",
+                      side_effect=AssertionError("browser must not launch")) as browser:
+                result = execute_operation(queued["operation_id"])
+            browser.assert_not_called()
+            self.assertEqual(result["status"], "BLOCKED", result)
+            self.assertEqual(result["failure"]["category"], "DOCUMENT_ERROR")
+            application = self.store.application(application_id)
+            self.assertEqual(application["state"], "REVIEW_REQUIRED")
+            self.assertIn("COVER_LETTER_COMPANY_UNVERIFIED", application["trace"])
+            with self.store.engine.connect() as connection:
+                operation = dict(connection.execute(select(m.operations).where(
+                    m.operations.c.id == queued["operation_id"])).mappings().one())
+                attempts = connection.execute(select(func.count()).select_from(m.attempts).where(
+                    m.attempts.c.application_id == application_id)).scalar_one()
+            self.assertEqual(operation["state"], "BLOCKED")
+            self.assertEqual(attempts, 0)
+            self.assertEqual(httpx.get(origin + "/ats/receipts/" + application_id).json(),
+                             {"status": "not_found"})
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
 
 
 if __name__ == "__main__":

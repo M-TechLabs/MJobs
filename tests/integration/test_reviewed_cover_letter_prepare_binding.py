@@ -751,6 +751,8 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         self.assertEqual(saved_context["company_source_id"], source["id"])
         self.assertEqual(saved_context["id"], context["id"])
         self.assertEqual(saved_context["content_sha256"], context["content_sha256"])
+        self.assertEqual(snapshot["attributes"]["company_identity"], "VERIFIED")
+        self.assertNotIn("description", snapshot)
         saved_text = (self.output / self.application_id / rows[0]["files"]["txt"])
         self.assertIn(context["content"], saved_text.read_text(encoding="utf-8"))
 

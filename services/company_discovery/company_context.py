@@ -15,7 +15,9 @@ from sqlalchemy import func, select
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now, upsert
-from services.company_discovery.domains import VERIFIED_METHODS, normalize_domain
+from services.company_discovery.domains import (
+    VERIFIED_METHODS, exact_company_name_key, normalize_domain,
+)
 
 
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
@@ -278,18 +280,17 @@ def company_identity_verified(connection, job_id, company_id):
 
 def company_name_verified(connection, company_id):
     """True only when the current name was confirmed through domain verification."""
-    from services.normalization.jobs import normalize_company_name
     current = connection.execute(select(m.companies.c.name).where(
         m.companies.c.id == company_id)).scalar_one_or_none()
-    normalized = normalize_company_name(current)
-    if not normalized:
+    current_key = exact_company_name_key(current)
+    if not current_key:
         return False
-    verified = set(connection.execute(select(m.company_aliases.c.normalized_alias).where(
+    verified = set(connection.execute(select(m.company_aliases.c.alias).where(
         m.company_aliases.c.company_id == company_id,
         m.company_aliases.c.alias_type == "VERIFIED_NAME",
         m.company_aliases.c.source == "USER_CONFIRMED_VERIFIED_DOMAIN",
         m.company_aliases.c.verified.is_(True))).scalars())
-    return normalized in verified
+    return current_key in {exact_company_name_key(alias) for alias in verified}
 
 
 def approved_company_context_for_job(store_or_connection, job_id, company_id,
