@@ -45,7 +45,11 @@ _FOLDABLE_RUN = re.compile(r"[\x00-\u052f]+")
 # ranges because Python and browsers ship different Unicode versions.
 _QUESTION_QUOTES = re.compile(r"[\"'\xab\xbb\u2018-\u201f\u2039\u203a\u300c-\u300f\uff02\uff07]")
 _QUESTION_SPACE = "\t\n\v\f\r \x85\xa0\u1680" + "".join(map(chr, range(0x2000, 0x200B))) + "\u2028\u2029\u202f\u205f\u3000"
-_QUESTION_ENDING = ".?!\u2026\u3002\uff1f\uff01:*,;"
+_QUESTION_ENDING = ".?!\u2026\u3002\uff1f\uff01:,;"
+# A trailing "(required)" label is an instruction, not part of the question.
+_QUESTION_REQUIRED_SUFFIX = re.compile(
+    f"[{_QUESTION_SPACE}]*\\([{_QUESTION_SPACE}]*required"
+    f"[{_QUESTION_SPACE}]*\\)[{_QUESTION_SPACE}{_QUESTION_ENDING}]*\\Z")
 # A final dash is a label mark when spaced or long; "C-" keeps its hyphen.
 _QUESTION_LONG_DASHES = "\u2013\u2014\u2015"
 _QUESTION_DASHES = "-\u2010\u2011\u2012\u2212" + _QUESTION_LONG_DASHES
@@ -212,21 +216,28 @@ def normalize_question(value):
 
     Quotes and listed whitespace separate words. A comma, colon, semicolon or
     bracket does too unless it sits between digits, and a hyphen does between
-    letters. Sentence punctuation and label marks are dropped at the end. All
-    other characters stay, so "C ++", "C", "C-" and "$1,000" remain different.
-    No Unicode category is consulted; case and NFC are folded only below U+0530.
-    Keep this identical to the browser matcher.
+    letters. Sentence punctuation and label marks are dropped at the end, and a
+    trailing "(required)" label is removed. Only a separate star at the very
+    start or end is dropped, never one attached to a word. All other characters
+    stay, so "C ++", "C", "C*", "C-" and "$1,000" remain different. No Unicode
+    category is consulted; case and NFC are folded only below U+0530. Keep this
+    identical to the browser matcher.
     """
     folded = _FOLDABLE_RUN.sub(
         lambda run: unicodedata.normalize("NFC", run[0]).lower(), value)
     text = _QUESTION_QUOTES.sub(" ", folded.replace("\u266f", "#"))
+    text = _QUESTION_REQUIRED_SUFFIX.sub("", text)
     text = _LETTER_HYPHEN.sub(" ", _QUESTION_SEPARATOR.sub(" ", text))
+    text = _QUESTION_GAP.sub(" ", text).strip(" ")
+    if text.startswith("* "):
+        text = text[2:].strip(" ")
     end = len(text)
     while end:
         last = text[end - 1]
         if not (last in _QUESTION_SPACE or last in _QUESTION_ENDING
                 or last in _QUESTION_LONG_DASHES
-                or (last in _QUESTION_DASHES and end > 1 and text[end - 2] in _QUESTION_SPACE)):
+                or (last in _QUESTION_DASHES and end > 1 and text[end - 2] in _QUESTION_SPACE)
+                or (last == "*" and end > 1 and text[end - 2] in _QUESTION_SPACE)):
             break
         end -= 1
     return _QUESTION_GAP.sub(" ", text[:end]).strip(" ")

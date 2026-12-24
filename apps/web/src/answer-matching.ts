@@ -35,14 +35,18 @@ const isNegatedQuestion = (value:string) => questionNegation.test(value);
 // Fold case, spacing and label punctuation; keep everything else. Quotes and
 // listed whitespace separate words. A comma, colon, semicolon or bracket does
 // too unless it sits between digits, and a hyphen does between letters. Sentence
-// punctuation and label marks are dropped at the end. All other characters stay,
-// so "C ++", "C", "C-" and "$1,000" remain different. Letters and digits are
-// explicit ranges and case and NFC are folded only below U+0530, because Python
-// and browsers ship different Unicode versions. Identical to the backend.
+// punctuation and label marks are dropped at the end, and a trailing "(required)"
+// label is removed. Only a separate star at the very start or end is dropped,
+// never one attached to a word. All other characters stay, so "C ++", "C", "C*",
+// "C-" and "$1,000" remain different. Letters and digits are explicit ranges and
+// case and NFC are folded only below U+0530, because Python and browsers ship
+// different Unicode versions. Identical to the backend.
 const foldableRun = /[\x00-\u052f]+/gu;
 const questionQuotes = /["'\xab\xbb\u2018-\u201f\u2039\u203a\u300c-\u300f\uff02\uff07]/gu;
 const questionSpace = '\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000';
-const questionEnding = '.?!\u2026\u3002\uff1f\uff01:*,;';
+const questionEnding = '.?!\u2026\u3002\uff1f\uff01:,;';
+// A trailing "(required)" label is an instruction, not part of the question.
+const trailingRequired = new RegExp(`[${questionSpace}]*\\([${questionSpace}]*required[${questionSpace}]*\\)[${questionSpace}${questionEnding}]*$`,'u');
 // A final dash is a label mark when spaced or long; "C-" keeps its hyphen.
 const longDashes = '\u2013\u2014\u2015';
 const dashes = '-\u2010\u2011\u2012\u2212'+longDashes;
@@ -56,15 +60,19 @@ const questionGap = new RegExp(`[${questionSpace}]+`,'u');
 const isEnding = (text:string,end:number) => {
   const last=text[end-1];
   return questionSpace.includes(last)||questionEnding.includes(last)||longDashes.includes(last)||
-    (dashes.includes(last)&&end>1&&questionSpace.includes(text[end-2]));
+    (dashes.includes(last)&&end>1&&questionSpace.includes(text[end-2]))||
+    (last==='*'&&end>1&&questionSpace.includes(text[end-2]));
 };
 export const normalizeAnswerQuestion = (value:string) => {
   const text=value.replace(foldableRun,run=>run.normalize('NFC').toLowerCase())
     .replace(/\u266f/g,'#').replace(questionQuotes,' ')
+    .replace(trailingRequired,'')
     .replace(questionSeparator,' ').replace(letterHyphen,' ');
   let end=text.length;
   while(end&&isEnding(text,end))end--;
-  return text.slice(0,end).split(questionGap).filter(Boolean).join(' ');
+  let normalized=text.slice(0,end).split(questionGap).filter(Boolean).join(' ');
+  if(normalized.startsWith('* '))normalized=normalized.slice(2);
+  return normalized;
 };
 
 export const sameAnswerQuestion = (left:string,right:string) => {

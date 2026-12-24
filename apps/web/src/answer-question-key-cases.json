@@ -69,6 +69,22 @@
    "Country"
   ],
   [
+   "C*",
+   "C"
+  ],
+  [
+   "A*",
+   "A"
+  ],
+  [
+   "*Country",
+   "Country"
+  ],
+  [
+   "Country*",
+   "Country"
+  ],
+  [
    "Is a C- grade enough?",
    "Is a C grade enough?"
   ],
@@ -151,6 +167,10 @@
    "Country"
   ],
   [
+   "* Country",
+   "Country"
+  ],
+  [
    "Country:*",
    "country"
   ],
@@ -176,7 +196,11 @@
   ],
   [
    "Country (required):",
-   "country required"
+   "Country"
+  ],
+  [
+   "Country (required)",
+   "Country"
   ],
   [
    "Have you used (C)?",

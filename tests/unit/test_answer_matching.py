@@ -99,7 +99,7 @@ class AnswerMatchingTests(unittest.TestCase):
         whitespace.update(map(chr, range(0x2000, 0x200B)))
         quotes = set("\"'\xab\xbb\u2039\u203a\u300c\u300d\u300e\u300f\uff02\uff07")
         quotes.update(map(chr, range(0x2018, 0x2020)))
-        ending = set(".?!\u2026\u3002\uff1f\uff01:*,;\u2013\u2014\u2015")
+        ending = set(".?!\u2026\u3002\uff1f\uff01:,;\u2013\u2014\u2015")
         # Read as a space only in some positions; each rule keeps them elsewhere.
         # U+037E is canonically a semicolon, so NFC makes it one.
         separators = set(",:;()[]{}\u037e")
