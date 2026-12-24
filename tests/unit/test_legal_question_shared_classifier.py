@@ -56,6 +56,94 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                     "method": "EXACT_NORMALIZATION", "score": 1.0,
                 })
 
+    def test_base_main_sensitive_examples_stay_sensitive(self):
+        examples = (
+            "What is your race?",
+            "What is your ethnicity?",
+            "What are your ethnicities?",
+            "Are you ethnically diverse?",
+            "What is your ethnic background?",
+            "What is your gender?",
+            "What is your sex?",
+            "What is your sexual orientation?",
+            "Do you have a disability?",
+            "Are you a veteran?",
+            "Are you religious?",
+            "What are your religious beliefs?",
+            "What is your religion?",
+            "What is your date of birth?",
+            "What is your birth date?",
+            "What is your social security number?",
+            "What is your SSN?",
+            "What is your national id?",
+            "What is your national origin?",
+            "What is your age?",
+            "What is your marital status?",
+            "What is your citizenship?",
+            "Are you a citizen?",
+            "Are you authorized to work?",
+            "What is your work authorization?",
+            "Are you eligible to work?",
+            "What is your work eligibility?",
+            "Do you have the right to work?",
+            "Are you permitted to work?",
+            "Are you allowed to work?",
+            "Do you need a visa?",
+            "Do you require sponsorship?",
+            "Have you committed a criminal offense?",
+            "Have you been convicted?",
+            "Are you a felon?",
+            "Have you had a background check?",
+            "Have you undergone a background screening?",
+            "Are you legally authorized to work?",
+            "What are your salary expectations?",
+            "What is your salary range?",
+            "What is your desired compensation?",
+            "What are your compensation expectations?",
+            "Do you have a non-compete?",
+            "Do you have a conflict of interest?",
+            "What is the minimum age?",
+            "Are you 5 years old?",
+            "Are you over 18?",
+            "Are you at least eighteen?",
+            "Are you 18+?",
+            "Do you attest to the accuracy?",
+            "Do you certify you can lift 50 pounds?",
+            "The applicant certifies the statements.",
+            "Do you have a legal certificate?",
+            "Is this legal certification?",
+            "Is this under penalty of perjury?",
+            "Are your answers true and complete?",
+            "Is the information accurate and complete?",
+            "Have you been sworn in?",
+            "Did you sign an affidavit?",
+            "Do you confirm the information?",
+            "Do you acknowledge all the information?",
+        )
+        preferences = {
+            path.split(".", 1)[1]: (
+                "NOT_REQUIRED" if path.endswith("sponsorship_needs") else SECRET
+            )
+            for path in FIXTURE["preflight_classes"]
+        }
+        profile = {**PROFILE, "preferences": preferences}
+        for index, label in enumerate(examples):
+            with self.subTest(label=label):
+                self.assertTrue(is_sensitive_question(label), label)
+                self.assertTrue(is_review_sensitive_question(label), label)
+                self.assertIsNone(match_answer_question(label, label), label)
+                item = {
+                    "id": f"base-sensitive-{index}",
+                    "label": label,
+                    "required": True,
+                    "requirements": {"profile_paths": ["email"]},
+                }
+                result = build_preflight_result(
+                    profile, ROUTE, questionnaire(item), {"resume", "cover-letter"},
+                )
+                self.assertEqual(result["result"], "UNKNOWN", result)
+                self.assertEqual(result["mappings"], [])
+
     def test_preflight_legal_and_salary_classes_are_always_sensitive(self):
         for path, labels in FIXTURE["preflight_classes"].items():
             field = path.split(".", 1)[1]

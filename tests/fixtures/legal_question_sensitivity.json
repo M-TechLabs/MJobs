@@ -126,7 +126,19 @@
     "What is your blood pressure?",
     "current compensation?",
     "What is your current pay?",
-    "Will you be a minor?"
+    "Will you be a minor?",
+    "What are your religious beliefs?",
+    "Are you religious?",
+    "What are your ethnicities?",
+    "Are you ethnically diverse?",
+    "Do you certify you can lift 50 pounds?",
+    "The applicant certifies the statements.",
+    "Do you have a legal certificate?",
+    "Do you confirm the information?",
+    "Do you acknowledge all the information?",
+    "Are you 5 years old?",
+    "Are you over 18?",
+    "Are you at least eighteen?"
   ],
   "ordinary_questions": [
     "Do you have over 18 years of experience?",
