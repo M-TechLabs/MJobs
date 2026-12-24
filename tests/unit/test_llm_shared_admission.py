@@ -318,11 +318,12 @@ class SharedAdmissionTests(unittest.TestCase):
         self.assertIsNot(telemetry._DEFAULT_ENGINE_LOCK, previous_lock)
         self.assertEqual(pool.calls, [False])
 
-    def test_explicit_required_mode_rejects_process_local_spend_budgets(self):
+    def test_explicit_required_mode_enforces_task_budget_through_shared_ledger(self):
         directory = self._tempdir()
         url = "sqlite:///" + str(Path(directory) / "admission.sqlite3")
         store = Store(url)
         SQLAlchemySharedAdmissionAuthority.create_test_schema(store.engine)
+        from services.ai.shared_admission_store import _budget_holds, _budget_totals
         self.addCleanup(store.engine.dispose)
         with patch.dict(os.environ, {
             "MJOBS_AI_SHARED_ADMISSION_REQUIRED": "1",
@@ -330,9 +331,17 @@ class SharedAdmissionTests(unittest.TestCase):
             "MJOBS_AI_TASK_BUDGETS_USD": '{"scoring": 1}',
         }, clear=True):
             engine = self._track_engine(telemetry.get_default_telemetry_engine())
-            with self.assertRaises(AISharedAdmissionUnavailableError):
-                with engine.acquire_slot("openai-compatible", "scoring"):
-                    self.fail("a process-local spend ceiling cannot authorize shared admission")
+            with engine.acquire_slot("openai-compatible", "scoring", liability_usd=0.4):
+                with engine.shared_admission.engine.connect() as connection:
+                    held = connection.execute(select(_budget_totals.c.held_micros)).scalar_one()
+                    states = connection.execute(select(_budget_holds.c.state)).scalars().all()
+                self.assertEqual(held, 400_000)
+                self.assertEqual(states, ["held"])
+            with engine.shared_admission.engine.connect() as connection:
+                held = connection.execute(select(_budget_totals.c.held_micros)).scalar_one()
+                states = connection.execute(select(_budget_holds.c.state)).scalars().all()
+            self.assertEqual(held, 0)
+            self.assertEqual(states, ["refunded"])
 
     def test_independent_processes_contend_on_one_shared_fake_ledger(self):
         context = multiprocessing.get_context("spawn")
@@ -482,7 +491,7 @@ class SharedAdmissionTests(unittest.TestCase):
             shared_admission=FakeSharedAuthority(), task_budget_ceilings_usd={"scoring": 1.0},
         )
         with self.assertRaises(AISharedAdmissionUnavailableError):
-            with local_budget.acquire_slot("openai-compatible", "scoring"):
+            with local_budget.acquire_slot("openai-compatible", "scoring", liability_usd=0.1):
                 self.fail("a process-local spend ceiling cannot authorize shared admission")
 
     def test_crashed_owner_capacity_recovers_only_after_lease_expiry(self):

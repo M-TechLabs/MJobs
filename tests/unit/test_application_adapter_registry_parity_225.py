@@ -28,10 +28,13 @@ from tests.unit.test_application_adapter_contract import (
 STATIC_FORM_PROVIDERS = frozenset({
     "ashby",
     "breezy",
+    "dayforce",
     "greenhouse",
     "icims",
     "lever",
+    "oracle_taleo",
     "recruitee",
+    "successfactors",
     "workday",
 })
 DOM_ONLY_FORM_PROVIDERS = frozenset({"smartrecruiters", "teamtailor", "workable"})

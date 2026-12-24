@@ -1165,6 +1165,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_application_kit_manifest_router(store))
     from apps.api.application_attempt_history import create_application_attempt_history_router
     app.include_router(create_application_attempt_history_router(store))
+    from apps.api.application_auto_submit_rule import create_application_auto_submit_rule_router
+    app.include_router(create_application_auto_submit_rule_router(store))
     from apps.api.application_automation_modes import create_application_automation_modes_router
     app.include_router(create_application_automation_modes_router(store))
     app.include_router(create_automation_global_switches_router(store))
@@ -3339,7 +3341,11 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 store, profile_id, value.items, value.citations)
         except AnswerStoryCitationError as error:
             raise HTTPException(422, {"code": error.code}) from None
-        record = export_answers(store, application_id, output_dir, value.items)
+        record = export_answers(
+            store, application_id, output_dir, value.items,
+            require_profile_gate=lambda profile: require_profile_automation_switch(
+                profile, "document_generation_enabled"),
+        )
         record_answer_story_citations(
             store, application_id=application_id, document_id=record["id"],
             document_version=record["version"], citations=citations)

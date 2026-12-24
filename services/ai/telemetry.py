@@ -11,19 +11,40 @@ Acceptance criteria:
 from __future__ import annotations
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
-from math import isfinite
+import logging
+from math import ceil, isfinite
 import os
 import threading
 import time
 import re
 from uuid import uuid4
-from typing import Generator, Iterable, Literal, Mapping, TypedDict
+from typing import Callable, Generator, Iterable, Literal, Mapping, TypedDict
 
 from services.ai.shared_admission import (
-    AdmissionLimitScope, SharedAdmissionAuthority, SharedAdmissionLease,
-    SharedAdmissionRejected, SharedAdmissionUnavailableError,
+    MAX_BUDGET_MICROS, AdmissionBudget, AdmissionLimitScope, SharedAdmissionAuthority,
+    SharedAdmissionLease, SharedAdmissionRejected, SharedAdmissionUnavailableError,
+    SharedBudgetRejected,
 )
+
+
+_LOGGER = logging.getLogger("mjobs.ai.budget")
+_MAX_REPORTED_BILLED_COST_USD = 1_000_000.0
+_REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
+_ATTEMPT_FALLBACK_REASON: ContextVar[str | None] = ContextVar(
+    "mjobs_ai_attempt_fallback_reason", default=None
+)
+
+
+@contextmanager
+def fallback_attempt_context(reason: str | None = None) -> Generator[None, None, None]:
+    """Attach a bounded fallback reason to attempts recorded on this thread."""
+    token = _ATTEMPT_FALLBACK_REASON.set(reason)
+    try:
+        yield
+    finally:
+        _ATTEMPT_FALLBACK_REASON.reset(token)
 
 
 MODEL_PRICING_PER_MILLION: dict[str, tuple[float, float]] = {
@@ -67,6 +88,28 @@ def calculate_token_cost(
     if not isfinite(cost):
         return None
     return round(cost, 6)
+
+
+def estimate_attempt_liability_usd(
+    model: str | None,
+    prompt: str,
+    *,
+    provider: str | None = None,
+    max_output_tokens: int,
+) -> float | None:
+    """Conservative per-attempt cost upper bound for shared budget holds.
+
+    Prompt tokens are bounded by UTF-8 bytes plus protocol overhead, and the
+    completion bound comes from the provider request's output token cap. An
+    unpriced remote model returns None so callers fail closed under a budget.
+    """
+    if not isinstance(prompt, str) or type(max_output_tokens) is not int or max_output_tokens < 1:
+        return None
+    prompt_bound = len(prompt.encode("utf-8")) + 256
+    completion_bound = max_output_tokens + 256
+    return calculate_token_cost(
+        model, prompt_bound, completion_bound, provider=provider
+    )
 
 
 class AIBudgetExceededError(RuntimeError):
@@ -128,6 +171,15 @@ class AttemptRecord(TypedDict):
     estimated_cost: float | None
     usage_provenance: Literal["PROVIDER_REPORTED", "PARTIAL", "UNAVAILABLE", "NOT_SENT"]
     cost_provenance: Literal["PRICE_TABLE_ESTIMATE", "LOCAL_ZERO", "UNAVAILABLE", "NOT_SENT"]
+    actual_billed_cost_usd: float | None
+    actual_billed_cost_provenance: Literal[
+        "PROVIDER_REPORTED_USAGE_COST", "UNAVAILABLE", "NOT_SENT"
+    ]
+    provider_request_id: str | None
+    budget_settlement_status: Literal[
+        "NOT_APPLICABLE", "REFUNDED", "SETTLED", "UNCERTAIN", "OVER_LIABILITY"
+    ]
+    reserved_liability_usd: float | None
     request_sent: bool
     fallback_reason: str | None
     error_code: str | None
@@ -177,6 +229,10 @@ class AggregateTelemetryReport(TypedDict):
     total_completion_tokens: int
     total_tokens: int
     total_cost_usd: float
+    actual_billed_cost_usd: float | None
+    actual_billed_cost_provenance: Literal[
+        "PROVIDER_REPORTED_USAGE_COST", "UNAVAILABLE", "NO_RECORDED_PROVIDER_ATTEMPT"
+    ]
     unknown_usage_calls: int
     unknown_cost_calls: int
     budget_ceiling_usd: float | None
@@ -205,6 +261,7 @@ class LLMTelemetryEngine:
         shared_admission: SharedAdmissionAuthority | None = None,
         shared_admission_required: bool = False,
         workspace_id: str = "workspace",
+        budget_warning_listener: Callable[[Mapping[str, object]], None] | None = None,
     ) -> None:
         self.global_concurrency_limit = max(1, int(global_concurrency_limit))
         self.provider_concurrency_limits = {
@@ -232,6 +289,9 @@ class LLMTelemetryEngine:
         self.shared_admission = shared_admission
         self.shared_admission_required = shared_admission_required
         self.workspace_id = workspace_id.strip()
+        if budget_warning_listener is not None and not callable(budget_warning_listener):
+            raise ValueError("Invalid AI budget warning listener")
+        self.budget_warning_listener = budget_warning_listener
 
         self._lock = threading.Lock()
         self._active_global: int = 0
@@ -242,6 +302,7 @@ class LLMTelemetryEngine:
         self._provider_costs: dict[str, float] = {}
         self._unknown_cost_tasks: set[str] = set()
         self._unknown_cost_providers: set[str] = set()
+        self._warned_scopes: set[tuple[str, str, str]] = set()
 
     @staticmethod
     def _safe_dimension(value: str) -> str:
@@ -269,6 +330,113 @@ class LLMTelemetryEngine:
         return "unknown"
 
     @staticmethod
+    def _safe_request_id(value: str | None) -> str | None:
+        if not isinstance(value, str):
+            return None
+        normalized = value.strip()
+        return normalized if _REQUEST_ID.fullmatch(normalized) else None
+
+    def _has_configured_budgets(self) -> bool:
+        return bool(
+            self.budget_ceiling_usd is not None
+            or self.task_budget_ceilings_usd
+            or self.provider_budget_ceilings_usd
+        )
+
+    def _shared_budget_active(self) -> bool:
+        return self.shared_admission is not None and self._has_configured_budgets()
+
+    def _shared_budget_read_supported(self) -> bool:
+        return self.shared_admission is not None and callable(
+            getattr(self.shared_admission, "read_budget_totals", None)
+        )
+
+    @staticmethod
+    def _usd_to_micros(value: float) -> int:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("Invalid AI budget configuration")
+        amount = float(value)
+        if not isfinite(amount) or amount < 0:
+            raise ValueError("Invalid AI budget configuration")
+        micros = max(1, ceil(amount * 1_000_000))
+        if micros > MAX_BUDGET_MICROS:
+            raise ValueError("AI budget exceeds shared ledger limits")
+        return micros
+
+    def _build_shared_budget(
+        self, task_key: str, provider_key: str, liability_usd: float | None
+    ) -> AdmissionBudget | None:
+        workspace_ceiling = self.budget_ceiling_usd
+        provider_ceiling = self.provider_budget_ceilings_usd.get(provider_key)
+        task_ceiling = self.task_budget_ceilings_usd.get(task_key)
+        ceilings = [
+            value for value in (workspace_ceiling, provider_ceiling, task_ceiling)
+            if value is not None
+        ]
+        if not ceilings:
+            return None
+        try:
+            workspace_micros = (
+                self._usd_to_micros(workspace_ceiling)
+                if workspace_ceiling is not None else None
+            )
+            provider_micros = (
+                self._usd_to_micros(provider_ceiling)
+                if provider_ceiling is not None else None
+            )
+            task_micros = (
+                self._usd_to_micros(task_ceiling)
+                if task_ceiling is not None else None
+            )
+        except ValueError:
+            raise AIBudgetExceededError(
+                "AI shared budget configuration is not representable",
+                current_cost=0.0,
+                budget_limit=float(min(ceilings)),
+            ) from None
+        if liability_usd is None:
+            # Without a bounded per-attempt maximum, a shared ceiling cannot be
+            # safely reserved. Fail closed instead of treating it as zero.
+            raise AIBudgetExceededError(
+                "AI attempt maximum cost is unknown for shared budget",
+                current_cost=0.0,
+                budget_limit=float(min(ceilings)),
+            )
+        try:
+            liability_micros = self._usd_to_micros(liability_usd)
+        except ValueError:
+            raise AIBudgetExceededError(
+                "AI attempt maximum cost is invalid for shared budget",
+                current_cost=0.0,
+                budget_limit=float(min(ceilings)),
+            ) from None
+        return AdmissionBudget(
+            liability_micros=liability_micros,
+            workspace_ceiling_micros=workspace_micros,
+            provider_ceiling_micros=provider_micros,
+            task=task_key if task_micros is not None else None,
+            task_ceiling_micros=task_micros,
+        )
+
+    def _read_shared_budget_totals(
+        self, task_key: str | None, provider_key: str
+    ) -> dict[str, dict[str, object]] | None:
+        reader = getattr(self.shared_admission, "read_budget_totals", None)
+        if not callable(reader):
+            return None
+        try:
+            totals = reader(
+                workspace_id=self.workspace_id,
+                provider=provider_key,
+                task=task_key,
+            )
+        except Exception:
+            return None
+        if not isinstance(totals, dict):
+            return None
+        return totals
+
+    @staticmethod
     def _validated_budgets(values: Mapping[str, float]) -> dict[str, float]:
         result = {}
         for name, ceiling in values.items():
@@ -287,25 +455,55 @@ class LLMTelemetryEngine:
         return result
 
     def _check_budget(self, task: str, provider: str) -> None:
+        # With shared budgets the durable ledger is authoritative: it rejects
+        # unresolved uncertain/over_liability scopes on acquire, and an explicit
+        # operator disposition can then unblock without restarting this process.
+        shared_budget = self._shared_budget_active()
+        task_key = task.casefold().strip()
+        provider_key = provider.casefold().strip()
         for scope, ceiling, spent, uncertain in (
-            ("task", self.task_budget_ceilings_usd.get(task.casefold().strip()),
-             self._task_costs.get(task.casefold().strip(), 0.0), task.casefold().strip() in self._unknown_cost_tasks),
-            ("provider", self.provider_budget_ceilings_usd.get(provider.casefold().strip()),
-             self._provider_costs.get(provider.casefold().strip(), 0.0), provider.casefold().strip() in self._unknown_cost_providers),
+            ("task", self.task_budget_ceilings_usd.get(task_key),
+             self._task_costs.get(task_key, 0.0),
+             task_key in self._unknown_cost_tasks and not shared_budget),
+            ("provider", self.provider_budget_ceilings_usd.get(provider_key),
+             self._provider_costs.get(provider_key, 0.0),
+             provider_key in self._unknown_cost_providers and not shared_budget),
         ):
             if ceiling is not None and (spent >= ceiling or uncertain):
                 raise AIBudgetExceededError(f"AI {scope} budget exhausted", spent, ceiling)
 
     def budget_warning_triggered_for(self, *, task: str, provider: str) -> bool:
+        task_key = self._safe_dimension(str(task))
+        provider_key = self._safe_dimension(str(provider))
+        if self._shared_budget_active():
+            totals = self._read_shared_budget_totals(task_key, provider_key)
+            if totals is None:
+                # Fail closed: a warning gate cannot be proven untriggered.
+                return True
+            task_ceiling = self.task_budget_ceilings_usd.get(task_key)
+            provider_ceiling = self.provider_budget_ceilings_usd.get(provider_key)
+            task_totals = totals.get("task", {})
+            provider_totals = totals.get("provider", {})
+            if task_totals.get("blocked") or provider_totals.get("blocked"):
+                return True
+            task_spend = task_totals.get("committed_micros", 0) / 1_000_000
+            provider_spend = provider_totals.get("committed_micros", 0) / 1_000_000
+            return (
+                task_ceiling is not None
+                and task_spend >= task_ceiling * self.budget_warning_threshold
+            ) or (
+                provider_ceiling is not None
+                and provider_spend >= provider_ceiling * self.budget_warning_threshold
+            )
         with self._lock:
             return (
-                task.casefold().strip() in self.task_budget_ceilings_usd
-                and self._task_costs.get(task.casefold().strip(), 0.0)
-                    >= self.task_budget_ceilings_usd[task.casefold().strip()] * self.budget_warning_threshold
+                task_key in self.task_budget_ceilings_usd
+                and self._task_costs.get(task_key, 0.0)
+                    >= self.task_budget_ceilings_usd[task_key] * self.budget_warning_threshold
             ) or (
-                provider.casefold().strip() in self.provider_budget_ceilings_usd
-                and self._provider_costs.get(provider.casefold().strip(), 0.0)
-                    >= self.provider_budget_ceilings_usd[provider.casefold().strip()] * self.budget_warning_threshold
+                provider_key in self.provider_budget_ceilings_usd
+                and self._provider_costs.get(provider_key, 0.0)
+                    >= self.provider_budget_ceilings_usd[provider_key] * self.budget_warning_threshold
             )
 
     @contextmanager
@@ -316,6 +514,7 @@ class LLMTelemetryEngine:
         *,
         timeout_seconds: float = 5.0,
         cancellation_event: threading.Event | None = None,
+        liability_usd: float | None = None,
     ) -> Generator[None, None, None]:
         """Acquire a process-local slot subject to concurrency, budget and deadline gates.
 
@@ -327,14 +526,11 @@ class LLMTelemetryEngine:
         deadline = time.monotonic() + timeout_seconds
         if self.shared_admission_required and self.shared_admission is None:
             raise AISharedAdmissionUnavailableError()
-        if self.shared_admission is not None and (
-            self.budget_ceiling_usd is not None
-            or self.task_budget_ceilings_usd
-            or self.provider_budget_ceilings_usd
-        ):
-            # Spend is still recorded per engine; a shared slot is not a shared
-            # spend ledger, so local ceilings cannot authorize a cross-process call.
-            raise AISharedAdmissionUnavailableError()
+        task_key = self._safe_dimension(str(task))
+        provider_key = self._safe_dimension(str(provider))
+        shared_budget = None
+        if self.shared_admission is not None and self._has_configured_budgets():
+            shared_budget = self._build_shared_budget(task_key, provider_key, liability_usd)
 
         def check_cancellation() -> None:
             if cancellation_event is None:
@@ -400,6 +596,9 @@ class LLMTelemetryEngine:
                         if remaining <= 0:
                             break
                         try:
+                            acquire_kwargs = {}
+                            if shared_budget is not None:
+                                acquire_kwargs["budget"] = shared_budget
                             shared_lease = self.shared_admission.acquire(
                                 workspace_id=self.workspace_id,
                                 provider=p_norm,
@@ -423,8 +622,15 @@ class LLMTelemetryEngine:
                                 ),
                                 rate_window_seconds=self.rate_window_seconds,
                                 cancellation_event=cancellation_event,
+                                **acquire_kwargs,
                             )
                             self._rate_reservation.shared_lease = shared_lease
+                            self._rate_reservation.shared_dispatched = False
+                            self._rate_reservation.shared_settled = False
+                            self._rate_reservation.shared_budget_active = shared_budget is not None
+                            self._rate_reservation.shared_liability_micros = (
+                                shared_budget.liability_micros if shared_budget is not None else None
+                            )
                         except SharedAdmissionUnavailableError:
                             raise AISharedAdmissionUnavailableError() from None
                         except SharedAdmissionRejected as error:
@@ -433,6 +639,12 @@ class LLMTelemetryEngine:
                             raise AIConcurrencyLimitError(
                                 "Shared provider concurrency limit reached.", provider,
                                 error.current, error.limit,
+                            ) from None
+                        except SharedBudgetRejected as error:
+                            raise AIBudgetExceededError(
+                                "AI shared budget exhausted",
+                                current_cost=error.committed_micros / 1_000_000,
+                                budget_limit=error.ceiling_micros / 1_000_000,
                             ) from None
                         except Exception:
                             # Required shared admission can never degrade to local-only.
@@ -460,9 +672,11 @@ class LLMTelemetryEngine:
             )
         finally:
             if acquired:
-                if shared_lease is not None:
+                lease_to_release = getattr(self._rate_reservation, "shared_lease", None)
+                settled = getattr(self._rate_reservation, "shared_settled", False)
+                if lease_to_release is not None and not settled:
                     try:
-                        shared_lease.release()
+                        lease_to_release.release()
                     except Exception:
                         # A lost release is recovered by the authority's lease expiry.
                         # Do not hide a provider result or its original failure.
@@ -475,6 +689,10 @@ class LLMTelemetryEngine:
                     self._active_global = max(0, self._active_global - 1)
                     self._active_by_provider[p_norm] = max(0, self._active_by_provider.get(p_norm, 1) - 1)
                     self._rate_reservation.shared_lease = None
+                    self._rate_reservation.shared_dispatched = False
+                    self._rate_reservation.shared_settled = False
+                    self._rate_reservation.shared_budget_active = False
+                    self._rate_reservation.shared_liability_micros = None
 
     def mark_request_sent(self) -> None:
         """Commit an admitted rate reservation immediately before transport dispatch."""
@@ -488,6 +706,7 @@ class LLMTelemetryEngine:
             except Exception:
                 # Never dispatch when shared rate-token commit cannot be proven.
                 raise AISharedAdmissionUnavailableError() from None
+        self._rate_reservation.shared_dispatched = lease is not None
         with self._lock:
             now = time.monotonic()
             if now - self._rate_window_started >= self.rate_window_seconds:
@@ -499,7 +718,6 @@ class LLMTelemetryEngine:
             self._global_rate_count += 1
             self._provider_rate_counts[provider] = self._provider_rate_counts.get(provider, 0) + 1
             self._rate_reservation.pending = False
-            self._rate_reservation.shared_lease = None
 
     def record_attempt(
         self,
@@ -514,6 +732,8 @@ class LLMTelemetryEngine:
         request_sent: bool = True,
         fallback_reason: str | None = None,
         error_code: str | None = None,
+        billed_cost_usd: float | None = None,
+        provider_request_id: str | None = None,
     ) -> AttemptRecord:
         """Record an attempt with token, cost, and latency metrics without storing prompt PII."""
         p_tokens = (max(0, int(prompt_tokens)) if prompt_tokens is not None else None) if request_sent else 0
@@ -529,6 +749,25 @@ class LLMTelemetryEngine:
             "LOCAL_ZERO" if provider.casefold().strip() in {"ollama", "local"}
             else "PRICE_TABLE_ESTIMATE"
         )
+        if not request_sent:
+            billed_cost: float | None = 0.0
+            billed_provenance = "NOT_SENT"
+        elif (
+            not isinstance(billed_cost_usd, bool)
+            and isinstance(billed_cost_usd, (int, float))
+            and isfinite(float(billed_cost_usd))
+            and 0.0 <= float(billed_cost_usd) <= _MAX_REPORTED_BILLED_COST_USD
+        ):
+            billed_cost = round(float(billed_cost_usd), 6)
+            billed_provenance = "PROVIDER_REPORTED_USAGE_COST"
+        else:
+            # An estimate is never promoted to a provider-billed amount.
+            billed_cost = None
+            billed_provenance = "UNAVAILABLE"
+        resolved_fallback = (
+            fallback_reason if fallback_reason is not None
+            else _ATTEMPT_FALLBACK_REASON.get()
+        )
 
         record: AttemptRecord = {
             "attempt_id": "",
@@ -543,8 +782,13 @@ class LLMTelemetryEngine:
             "estimated_cost": cost,
             "usage_provenance": usage_provenance,
             "cost_provenance": cost_provenance,
+            "actual_billed_cost_usd": billed_cost,
+            "actual_billed_cost_provenance": billed_provenance,
+            "provider_request_id": self._safe_request_id(provider_request_id),
+            "budget_settlement_status": "NOT_APPLICABLE",
+            "reserved_liability_usd": None,
             "request_sent": request_sent,
-            "fallback_reason": self._safe_attempt_code(fallback_reason),
+            "fallback_reason": self._safe_attempt_code(resolved_fallback),
             "error_code": self._safe_attempt_code(error_code),
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         }
@@ -562,11 +806,186 @@ class LLMTelemetryEngine:
                 self._task_costs[task_key] = round(self._task_costs.get(task_key, 0.0) + cost, 6)
                 self._provider_costs[provider_key] = round(self._provider_costs.get(provider_key, 0.0) + cost, 6)
 
+        self._settle_shared_budget_record(record, cost, request_sent)
+
         # Call-scoped receipt listeners are isolated from aggregate engine state.
         from services.ai.usage_receipt import capture_attempt
         capture_attempt(record)
 
+        try:
+            self._emit_budget_warnings(record["task"], record["provider"])
+        except Exception:
+            # Warning delivery is advisory and must not replace the provider result.
+            pass
+
         return record
+
+    def _settle_shared_budget_record(
+        self, record: AttemptRecord, estimated_cost: float | None, request_sent: bool
+    ) -> None:
+        lease = getattr(self._rate_reservation, "shared_lease", None)
+        budget_active = getattr(self._rate_reservation, "shared_budget_active", False)
+        liability_micros = getattr(self._rate_reservation, "shared_liability_micros", None)
+        if not budget_active or lease is None or type(liability_micros) is not int:
+            record["budget_settlement_status"] = "NOT_APPLICABLE"
+            record["reserved_liability_usd"] = None
+            return
+        record["reserved_liability_usd"] = round(liability_micros / 1_000_000, 6)
+        if not getattr(self._rate_reservation, "shared_dispatched", False):
+            record["budget_settlement_status"] = "REFUNDED"
+            return
+        if not request_sent:
+            record["budget_settlement_status"] = "UNCERTAIN"
+            self._emit_settlement_warning(
+                "AI_BUDGET_UNCERTAIN", record, None, liability_micros)
+            return
+        if getattr(self._rate_reservation, "shared_settled", False):
+            return
+        billed = record.get("actual_billed_cost_usd")
+        amount = billed if billed is not None else estimated_cost
+        if amount is None:
+            # Unknown cost keeps the dispatched liability held and blocks the
+            # affected budget scope as uncertain; never treat it as zero.
+            record["budget_settlement_status"] = "UNCERTAIN"
+            self._emit_settlement_warning(
+                "AI_BUDGET_UNCERTAIN", record, None, liability_micros)
+            return
+        try:
+            micros = max(0, round(float(amount) * 1_000_000))
+        except Exception:
+            record["budget_settlement_status"] = "UNCERTAIN"
+            self._emit_settlement_warning(
+                "AI_BUDGET_UNCERTAIN", record, None, liability_micros)
+            return
+        over_liability = micros > liability_micros
+        if micros > MAX_BUDGET_MICROS:
+            # Not representable in the ledger; release marks the scope
+            # uncertain and the observed amount remains on the attempt record.
+            record["budget_settlement_status"] = "OVER_LIABILITY"
+            self._emit_settlement_warning(
+                "AI_BUDGET_OVER_LIABILITY", record, micros, liability_micros)
+            return
+        try:
+            lease.settle(micros)
+            self._rate_reservation.shared_settled = True
+        except Exception:
+            # A failed settlement leaves the ledger liability held; fail closed.
+            record["budget_settlement_status"] = "UNCERTAIN"
+            self._emit_settlement_warning(
+                "AI_BUDGET_UNCERTAIN", record, micros, liability_micros)
+            return
+        if over_liability:
+            record["budget_settlement_status"] = "OVER_LIABILITY"
+            self._emit_settlement_warning(
+                "AI_BUDGET_OVER_LIABILITY", record, micros, liability_micros)
+        else:
+            record["budget_settlement_status"] = "SETTLED"
+
+    def _emit_settlement_warning(
+        self,
+        event_name: str,
+        record: AttemptRecord,
+        observed_micros: int | None,
+        liability_micros: int,
+    ) -> None:
+        event: dict[str, object] = {
+            "event": event_name,
+            "scope": "attempt",
+            "task": record["task"],
+            "provider": record["provider"],
+            "reserved_liability_usd": round(liability_micros / 1_000_000, 6),
+        }
+        if observed_micros is not None:
+            event["observed_cost_usd"] = round(observed_micros / 1_000_000, 6)
+        listener = self.budget_warning_listener
+        if listener is not None:
+            try:
+                listener(event)
+            except Exception:
+                pass
+        elif observed_micros is not None:
+            _LOGGER.warning(
+                "%s task=%s provider=%s observed_cost_usd=%.6f reserved_liability_usd=%.6f",
+                event_name, record["task"], record["provider"],
+                observed_micros / 1_000_000, liability_micros / 1_000_000,
+            )
+        else:
+            _LOGGER.warning(
+                "%s task=%s provider=%s reserved_liability_usd=%.6f",
+                event_name, record["task"], record["provider"],
+                liability_micros / 1_000_000,
+            )
+
+    def _emit_budget_warnings(self, task_key: str, provider_key: str) -> None:
+        threshold = self.budget_warning_threshold
+        if (
+            isinstance(threshold, bool)
+            or not isinstance(threshold, (int, float))
+            or not isfinite(float(threshold))
+            or not 0 < float(threshold) < 1
+        ):
+            return
+        scopes: list[tuple[str, float]] = []
+        if self.budget_ceiling_usd is not None:
+            scopes.append(("workspace", self.budget_ceiling_usd))
+        if task_key in self.task_budget_ceilings_usd:
+            scopes.append(("task", self.task_budget_ceilings_usd[task_key]))
+        if provider_key in self.provider_budget_ceilings_usd:
+            scopes.append(("provider", self.provider_budget_ceilings_usd[provider_key]))
+        if not scopes:
+            return
+        blocked_scopes: dict[str, bool] = {}
+        if self._shared_budget_active():
+            totals = self._read_shared_budget_totals(task_key, provider_key)
+            if totals is None:
+                return
+            spends: dict[str, float] = {}
+            for scope, _ceiling in scopes:
+                scope_totals = totals.get(scope, {})
+                spends[scope] = scope_totals.get("committed_micros", 0) / 1_000_000
+                blocked_scopes[scope] = bool(scope_totals.get("blocked"))
+        else:
+            with self._lock:
+                spends = {
+                    "workspace": self._total_cost_usd,
+                    "task": self._task_costs.get(task_key, 0.0),
+                    "provider": self._provider_costs.get(provider_key, 0.0),
+                }
+        for scope, ceiling in scopes:
+            spend = spends.get(scope, 0.0)
+            blocked = blocked_scopes.get(scope, False)
+            if not blocked and spend < ceiling * threshold:
+                continue
+            marker = (
+                scope,
+                task_key if scope == "task" else "",
+                provider_key if scope == "provider" else "",
+            )
+            with self._lock:
+                if marker in self._warned_scopes:
+                    continue
+                self._warned_scopes.add(marker)
+            event = {
+                "event": "AI_BUDGET_WARNING",
+                "scope": scope,
+                "task": task_key,
+                "provider": provider_key,
+                "spend_usd": round(spend, 6),
+                "ceiling_usd": round(ceiling, 6),
+                "warning_threshold_ratio": round(float(threshold), 6),
+                "blocked": blocked,
+            }
+            listener = self.budget_warning_listener
+            if listener is not None:
+                try:
+                    listener(event)
+                except Exception:
+                    pass
+            else:
+                _LOGGER.warning(
+                    "AI_BUDGET_WARNING scope=%s task=%s provider=%s spend_usd=%.6f ceiling_usd=%.6f",
+                    scope, task_key, provider_key, spend, ceiling,
+                )
 
     def get_summary(self) -> AggregateTelemetryReport:
         """Generate privacy-preserving aggregate telemetry report."""
@@ -588,13 +1007,37 @@ class LLMTelemetryEngine:
         unknown_usage = sum(a["usage_provenance"] not in ("PROVIDER_REPORTED", "NOT_SENT") for a in attempts)
         unknown_cost = sum(a["estimated_cost"] is None for a in attempts)
         tot_tokens = tot_prompt + tot_comp
+        sent_attempts = [a for a in attempts if a["request_sent"]]
+        if not sent_attempts:
+            billed_total = None
+            billed_provenance = "NO_RECORDED_PROVIDER_ATTEMPT"
+        elif all(a.get("actual_billed_cost_usd") is not None for a in sent_attempts):
+            billed_total = round(
+                sum(float(a["actual_billed_cost_usd"]) for a in sent_attempts), 6
+            )
+            billed_provenance = "PROVIDER_REPORTED_USAGE_COST"
+        else:
+            billed_total = None
+            billed_provenance = "UNAVAILABLE"
 
         warning_triggered = False
         remaining_budget = None
         if self.budget_ceiling_usd is not None:
-            remaining_budget = max(0.0, self.budget_ceiling_usd - total_cost)
-            if total_cost >= (self.budget_ceiling_usd * self.budget_warning_threshold):
-                warning_triggered = True
+            budget_spend = total_cost
+            if self._shared_budget_active():
+                totals = self._read_shared_budget_totals(None, "general")
+                if totals is None:
+                    warning_triggered = True
+                    budget_spend = None
+                else:
+                    workspace_totals = totals.get("workspace", {})
+                    budget_spend = workspace_totals.get("committed_micros", 0) / 1_000_000
+                    if workspace_totals.get("blocked"):
+                        warning_triggered = True
+            if budget_spend is not None:
+                remaining_budget = max(0.0, self.budget_ceiling_usd - budget_spend)
+                if budget_spend >= (self.budget_ceiling_usd * self.budget_warning_threshold):
+                    warning_triggered = True
 
         # Group by provider
         by_provider: dict[str, ProviderTelemetryReport] = {}
@@ -693,6 +1136,40 @@ class LLMTelemetryEngine:
                     "budget_cost_status": "UNKNOWN" if t in unknown_tasks else "KNOWN",
                 }
 
+        if self._shared_budget_active():
+            for p, rep in by_provider.items():
+                ceiling = self.provider_budget_ceilings_usd.get(p)
+                if ceiling is None:
+                    continue
+                totals = self._read_shared_budget_totals(None, p)
+                if totals is None:
+                    rep["budget_warning_triggered"] = True
+                    rep["budget_cost_status"] = "UNKNOWN"
+                    continue
+                provider_totals = totals.get("provider", {})
+                spend = provider_totals.get("committed_micros", 0) / 1_000_000
+                blocked = bool(provider_totals.get("blocked"))
+                rep["budget_spend_usd"] = round(spend, 6)
+                rep["budget_warning_triggered"] = blocked or self._warning_for(spend, ceiling)
+                if blocked:
+                    rep["budget_cost_status"] = "UNKNOWN"
+            for t, ts in by_task.items():
+                ceiling = self.task_budget_ceilings_usd.get(t)
+                if ceiling is None:
+                    continue
+                totals = self._read_shared_budget_totals(t, "general")
+                if totals is None:
+                    ts["budget_warning_triggered"] = True
+                    ts["budget_cost_status"] = "UNKNOWN"
+                    continue
+                task_totals = totals.get("task", {})
+                spend = task_totals.get("committed_micros", 0) / 1_000_000
+                blocked = bool(task_totals.get("blocked"))
+                ts["budget_spend_usd"] = round(spend, 6)
+                ts["budget_warning_triggered"] = blocked or self._warning_for(spend, ceiling)
+                if blocked:
+                    ts["budget_cost_status"] = "UNKNOWN"
+
         return {
             "total_calls": total_calls,
             "successful_calls": successful,
@@ -703,6 +1180,8 @@ class LLMTelemetryEngine:
             "total_completion_tokens": tot_comp,
             "total_tokens": tot_tokens,
             "total_cost_usd": round(total_cost, 6),
+            "actual_billed_cost_usd": billed_total,
+            "actual_billed_cost_provenance": billed_provenance,
             "unknown_usage_calls": unknown_usage,
             "unknown_cost_calls": unknown_cost,
             "budget_ceiling_usd": self.budget_ceiling_usd,
@@ -786,7 +1265,11 @@ class LLMTelemetryEngine:
             or self.provider_budget_ceilings_usd
         )
         if shared_enabled and has_local_budgets:
-            enforcement_scope = "SHARED_ADMISSION_BLOCKS_LOCAL_BUDGETS"
+            enforcement_scope = (
+                "SHARED_ADMISSION_LEDGER_BUDGETS"
+                if self._shared_budget_read_supported()
+                else "SHARED_ADMISSION_BLOCKS_LOCAL_BUDGETS"
+            )
         elif shared_enabled:
             enforcement_scope = "SHARED_CONCURRENCY_AND_RATE_ONLY"
         else:
@@ -847,23 +1330,8 @@ def _budget_settings(name: str) -> dict[str, float]:
 
 def _validate_shared_admission_database_url(url: str) -> None:
     """Accept only durable database bindings supported by shared admission."""
-    from sqlalchemy.engine import make_url
-
-    try:
-        parsed = make_url(url)
-    except Exception:
-        raise ValueError("Invalid database URL for shared AI admission") from None
-    backend = parsed.get_backend_name()
-    if backend == "sqlite":
-        if (not parsed.database or parsed.database == ":memory:"
-                or parsed.query.get("mode") == "memory"
-                or parsed.database.startswith("file::memory:")):
-            raise ValueError("Shared AI admission requires a file-backed database")
-    elif backend == "postgresql":
-        if not parsed.host or not parsed.database:
-            raise ValueError("Shared AI admission requires a bound database")
-    else:
-        raise ValueError("Shared AI admission requires SQLite or PostgreSQL")
+    from services.ai.shared_admission_store import validate_shared_admission_database_url
+    validate_shared_admission_database_url(url)
 
 
 def _shared_admission_enabled() -> bool:

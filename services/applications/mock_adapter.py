@@ -961,6 +961,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             with sync_playwright() as playwright:
                 browser_profile = None
                 owned_session = None
+                profile_use = None
                 if application_context.browser_profile.scope == "OPERATION_EPHEMERAL_FIXTURE":
                     browser = playwright.chromium.launch(
                         headless=True, args=["--disable-gpu"],
@@ -988,9 +989,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 try:
                     if browser_profile is not None:
                         from services.applications.browser_profile_metadata import (
-                            record_browser_profile_auth_required, record_browser_profile_use,
+                            DeferredProfileUse,
                         )
-                        record_browser_profile_use(
+                        profile_use = DeferredProfileUse(
                             root, browser_profile, provider=route["provider"], site=client.origin)
                     record_execution_context_opened(store, attempt_id, application_id)
                     context.route("**/*", lambda route: route.continue_() if client.allowed(route.request.url) else route.abort())
@@ -1013,9 +1014,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     if auth_required_detected:
                         store.transition(application_id, ["FILLING"], "AUTH_REQUIRED",
                                          "AUTH_REQUIRED")
-                        if browser_profile is not None:
-                            record_browser_profile_auth_required(
-                                root, browser_profile, provider=route["provider"], site=client.origin)
+                        # Written with the use record, after the browser is gone.
+                        if profile_use is not None:
+                            profile_use.auth_required = True
                         return store.application(application_id)
                     if intervention_detected:
                         store.transition(application_id, ["FILLING"], "USER_INTERVENTION_REQUIRED", "CHALLENGE_DETECTED")
@@ -1243,7 +1244,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                                 raise
                             # The persistent context has exited. End the session:
                             # remove only ACEs absent from the pre-launch baseline.
-                            owned_session.end()
+                            session_ended = owned_session.end()
+                            if profile_use is not None:
+                                profile_use.write_after(session_ended)
                         else:
                             context.close()
                     finally:

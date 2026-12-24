@@ -36,12 +36,12 @@ def all_rows():
 def declaration_for(provider, monkeypatch):
     if provider == "dice":
         return dice.capabilities()
-    if provider == "browser":
+    if provider in {"browser", "accessibility"}:
         monkeypatch.setenv(
             "MJOBS_BROWSER_COLLECTION_ORIGINS",
             json.dumps({"fixture": "http://127.0.0.1:8765"}),
         )
-        return source_adapter({"provider": "browser", "tenant": "fixture"}).capabilities()
+        return source_adapter({"provider": provider, "tenant": "fixture"}).capabilities()
     if provider == "remoterocketship":
         return source_adapter({
             "provider": "remoterocketship", "tenant": "default",
@@ -53,6 +53,8 @@ def declaration_for(provider, monkeypatch):
         return source_adapter({"provider": "greenhouse", "tenant": "acme"}).capabilities()
     if provider == "lever":
         return source_adapter({"provider": "lever", "tenant": "global:acme"}).capabilities()
+    if provider in {"recruitee", "workable"}:
+        return source_adapter({"provider": provider, "tenant": "acme"}).capabilities()
     if provider == "testedrecruits":
         return source_adapter({
             "provider": "testedrecruits", "tenant": "7/acme-company",
