@@ -73,7 +73,7 @@ def _payload():
         }],
     }
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "export_type": "profile_backup",
         "profile_id": profile_id,
         "profile": profile,
@@ -131,6 +131,7 @@ def _payload():
             "provider": "fixture", "application_url": "https://jobs.example.test/apply/req-1",
             "created_at": "2026-10-11T12:00:00Z", "submitted_at": None,
         }],
+        "application_tracking": [],
         "application_route_choices": [],
         "attempts": [],
         "provider_credentials": [{"secret": "must never be copied"}],
@@ -151,7 +152,7 @@ def _versioned_fact_backup(fact_counts, *, fact_text="SQL"):
     contact = {"name": "Synthetic Bounds", "email": "bounds@example.invalid",
                "contact": ContactDetails().model_dump(), "preferences": preferences}
     payload = {
-        "schema_version": 1, "export_type": "profile_backup", "profile_id": profile_id,
+        "schema_version": 2, "export_type": "profile_backup", "profile_id": profile_id,
         "profile": {"id": profile_id, "name": contact["name"], "email": contact["email"],
                     "version": "v0"},
         "profile_versions": [], "facts": [],
@@ -159,7 +160,8 @@ def _versioned_fact_backup(fact_counts, *, fact_text="SQL"):
                      "ai_cost_policy": [], "answer_confidence_policy": []},
     }
     for section in (
-        "jobs", "application_routes", "job_matches", "applications", "application_route_choices",
+        "jobs", "application_routes", "job_matches", "applications", "application_tracking",
+        "application_route_choices",
         "documents", "attempts", "career_stories", "resume_workspace_revisions", "interview_prep_packs",
         "ai_evaluation_runs", "ai_job_evaluations", "ai_document_reviews", "source_candidates",
         "source_candidate_reviews", "resume_revisions", "uploaded_resumes",
@@ -417,6 +419,7 @@ class ProfileRestoreTests(unittest.TestCase):
         self.assertEqual(result["counts"], {
             "facts": 1, "answers": 1, "uploaded_files": 1,
             "generated_documents": 1, "jobs": 1, "applications": 1,
+            "application_tracking": 0,
             "search_profiles": 1, "ai_task_settings": 0,
             "company_discovery_history": 0,
             "resume_outcome_bindings": 0, "resume_outcome_events": 0,
@@ -607,7 +610,8 @@ class ProfileRestoreTests(unittest.TestCase):
 
     def test_rejects_unsupported_version_export_and_malformed_current_snapshot(self):
         for update in (
-            {"schema_version": 2},
+            {"schema_version": 1},
+            {"schema_version": 3},
             {"export_type": "database_dump"},
         ):
             payload = _payload()

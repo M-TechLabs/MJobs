@@ -12,7 +12,7 @@ import {
 } from './profile-restore';
 
 const backup = {
-  schema_version: 1,
+  schema_version: 2,
   export_type: 'profile_backup',
   profile_id: 'source-1',
   profile: { id: 'source-1', name: 'PRIVATE_SOURCE_NAME', email: 'private@example.test' },
@@ -38,9 +38,11 @@ describe('profile restore', () => {
     expect(malformed).toEqual({ ok: false, reason: 'invalid_json' });
     const tooLarge = await parseRestoreBackup(new Blob([' '.repeat(MAX_PROFILE_RESTORE_BYTES + 1)]));
     expect(tooLarge).toEqual({ ok: false, reason: 'file_too_large' });
-    const unsupported = await parseRestoreBackup(new Blob([JSON.stringify({ schema_version: 2, payload: 'PRIVATE' })]));
+    const unsupported = await parseRestoreBackup(new Blob([JSON.stringify({ schema_version: 1, payload: 'PRIVATE' })]));
+    const future = await parseRestoreBackup(new Blob([JSON.stringify({ schema_version: 3, payload: 'PRIVATE' })]));
     expect(unsupported).toEqual({ ok: false, reason: 'unsupported_format' });
-    expect(JSON.stringify([malformed, tooLarge, unsupported])).not.toContain('PRIVATE');
+    expect(future).toEqual({ ok: false, reason: 'unsupported_format' });
+    expect(JSON.stringify([malformed, tooLarge, unsupported, future])).not.toContain('PRIVATE');
   });
 
   it('previews only fixed summary fields and posts the backup to the preview route', async () => {
@@ -74,6 +76,7 @@ describe('profile restore', () => {
         'document_generation_context',
         'unsafe_application_routes',
         'route_choices_without_safe_routes',
+        'application_tracking_without_safe_applications',
         'generated_documents_without_verified_bytes', 'dependent_history_without_safe_routes',
       ],
     };
@@ -94,6 +97,7 @@ describe('profile restore', () => {
     expect(markup).toContain('Private document generation context');
     expect(markup).toContain('Application routes rejected because their URLs were unsafe');
     expect(markup).toContain('Route choices without a safe route');
+    expect(markup).toContain('Application tracking evidence without a safe restored application');
     expect(markup).toContain('Generated document records without verified file bytes');
     expect(markup).toContain('Dependent matches, documents, attempts and preparation history without safe routes');
     expect(await submitProfileRestore(request, backup, 'restore-metadata-only', projected.fingerprint, true))

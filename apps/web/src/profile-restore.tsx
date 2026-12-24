@@ -63,6 +63,7 @@ const OMITTED_SECTION_LABELS: Record<string, string> = {
   jobs_without_safe_routes: 'Jobs without a safe application route',
   applications_without_safe_routes: 'Applications without a safe route',
   route_choices_without_safe_routes: 'Route choices without a safe route',
+  application_tracking_without_safe_applications: 'Application tracking evidence without a safe restored application',
   generated_documents_without_verified_bytes: 'Generated document records without verified file bytes',
   ai_job_evaluation_history_without_safe_jobs: 'AI job evaluation history without a restored safe job',
 };
@@ -95,7 +96,7 @@ export async function parseRestoreBackup(file: Blob): Promise<RestoreBackupParse
   } catch {
     return { ok: false, reason: 'invalid_json' };
   }
-  if (!isRecord(parsed) || parsed.schema_version !== 1 ||
+  if (!isRecord(parsed) || parsed.schema_version !== 2 ||
       !['profile_backup', 'profile_json_export'].includes(String(parsed.export_type))) {
     return { ok: false, reason: 'unsupported_format' };
   }
