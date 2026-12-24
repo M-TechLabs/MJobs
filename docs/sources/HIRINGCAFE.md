@@ -45,6 +45,9 @@ fixtures are used for the contract tests.
 
 No `hiringcafe` source is registered in `DEFAULT_SOURCE_ADAPTER_REGISTRY`, and
 `source_adapter` rejects a HiringCafe source with `SOURCE_UNSUPPORTED`.
+The `hiringcafe` and `hiring_cafe` IDs are reserved, so a deployment extension
+registry that declares either one fails with `SOURCE_ADAPTER_ID_RESERVED`.
+Lifting the reservation is part of any permitted re-evaluation.
 Discovery, job detail, salary, remote metadata, application redirect, direct
 application, and application status are all unsupported and undeclared. The
 collection strategy is disabled; no collector enrollment, normalization, raw
