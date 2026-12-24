@@ -9,18 +9,45 @@ from sqlalchemy import select
 
 from packages.persistence import models as m
 from packages.persistence.store import now
+from services.applications.controlled_dry_run import ControlledDryRunError
 from services.applications.form_review_providers import (
     analyze_application_form,
     normalize_application_route,
 )
+from services.applications.form_ocr import (
+    FormOcrProcessCleanupUnproved,
+    execute_form_ocr,
+    local_form_ocr_capability,
+    validate_form_ocr_result,
+)
+from services.applications.form_source_precedence import (
+    MANUAL_REVIEW_REQUIRED,
+    OCR_FALLBACK_ELIGIBLE,
+    SOURCE_DATA_AVAILABLE,
+    derive_form_source_precedence,
+)
 from services.applications.rehearsal_store import require_application_unpaused
 from services.applications.workday_dynamic_review import validate_workday_dynamic_review
-from workers.operations import OperationCancelled, OperationTimedOut
+from workers.operations import (
+    OperationCancelled,
+    OperationControlUnavailable,
+    OperationTimedOut,
+)
 
 
 _KIND = "APPLICATION_FORM_REVIEW"
 _AUDIT_ACTION = "APPLICATION_FORM_REVIEW"
 _MAX_HTML_BYTES = 2 * 1024 * 1024
+# Static HTML review observes form metadata only. Rendered DOM and
+# accessibility trees have no trusted observer here. Local OCR capability is
+# attested only when the Linux image provides Tesseract, and OCR never runs
+# unless every structured source is explicitly observed absent.
+_DOM_SOURCE_AVAILABLE = None
+_ACCESSIBILITY_TREE_AVAILABLE = None
+_TRUSTED_SERVER_OCR_CAPABILITY = local_form_ocr_capability()
+_SOURCE_PRECEDENCE_CODES = {
+    MANUAL_REVIEW_REQUIRED, OCR_FALLBACK_ELIGIBLE, SOURCE_DATA_AVAILABLE,
+}
 _SHA256 = re.compile(r"[a-f0-9]{64}\Z")
 _SAFE_IDENTIFIER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:\-\[\]]{0,99}\Z")
 _CODE = re.compile(r"[A-Z][A-Z0-9_]{0,79}\Z")
@@ -104,10 +131,22 @@ def _existing_result(connection, application_id, operation_id, request_id,
                        for key in ("profile_id", "route_id", "provider"))):
             raise FormReviewError("FORM_REVIEW_IDEMPOTENCY_CONFLICT")
         analysis = _safe_report(payload["analysis"], provider=frozen.get("provider"))
+        source_precedence = payload.get("source_precedence", MANUAL_REVIEW_REQUIRED)
+        if (type(source_precedence) is not str
+                or source_precedence not in _SOURCE_PRECEDENCE_CODES):
+            raise FormReviewError("FORM_REVIEW_ANALYSIS_INVALID")
+        ocr = payload.get("ocr")
+        if ocr is not None:
+            try:
+                ocr = validate_form_ocr_result(ocr)
+            except ValueError:
+                raise FormReviewError("FORM_REVIEW_ANALYSIS_INVALID") from None
         return {
             "operation_id": operation_id,
             "status": analysis["status"],
             "analysis": analysis,
+            "source_precedence": source_precedence,
+            "ocr": ocr,
         }
     return None
 
@@ -266,12 +305,16 @@ def _validate_application(connection, operation, params, *, registry=None):
     return normalized
 
 
-def handle_form_review(store, operation, *, fetch_html, check, registry=None):
+def handle_form_review(store, operation, *, fetch_html, check, registry=None,
+                       ocr_image=None):
     """Analyze one frozen supported application route and persist a safe report.
 
     `fetch_html` must be the caller's bounded, read-only public request function.
     `check` is the operation cancellation/deadline checkpoint; its exceptions
     intentionally propagate to the existing worker executor.
+    `ocr_image` is an optional trusted server-rendered form image. Local OCR
+    runs only when source precedence is OCR_FALLBACK_ELIGIBLE; otherwise the
+    image is ignored without decoding or invoking any OCR tool.
     """
     params = _params(operation)
     operation_id = operation.get("id") if isinstance(operation, Mapping) else None
@@ -324,6 +367,62 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None):
         raise FormReviewError("FORM_REVIEW_ANALYSIS_FAILED") from None
     check()
 
+    source_precedence = derive_form_source_precedence(
+        analysis,
+        provider_id=params["provider"],
+        form_id=application_id,
+        observation_id=operation_id or params["input_fingerprint"],
+        dom_available=_DOM_SOURCE_AVAILABLE,
+        accessibility_available=_ACCESSIBILITY_TREE_AVAILABLE,
+        trusted_server_ocr_capability=_TRUSTED_SERVER_OCR_CAPABILITY,
+    )
+    if source_precedence not in _SOURCE_PRECEDENCE_CODES:
+        source_precedence = MANUAL_REVIEW_REQUIRED
+    ocr = None
+    if source_precedence == OCR_FALLBACK_ELIGIBLE and ocr_image is not None:
+        try:
+            ocr = execute_form_ocr(
+                ocr_image,
+                analysis=analysis,
+                provider_id=params["provider"],
+                form_id=application_id,
+                observation_id=operation_id or params["input_fingerprint"],
+                dom_available=_DOM_SOURCE_AVAILABLE,
+                accessibility_available=_ACCESSIBILITY_TREE_AVAILABLE,
+                trusted_server_ocr_capability=_TRUSTED_SERVER_OCR_CAPABILITY,
+                check=check,
+            )
+        except FormOcrProcessCleanupUnproved:
+            raise FormReviewError("FORM_REVIEW_PROCESS_CLEANUP_UNPROVED") from None
+        except (OperationCancelled, OperationControlUnavailable,
+                OperationTimedOut, ControlledDryRunError):
+            raise
+        except Exception:
+            raise FormReviewError("FORM_REVIEW_OCR_FAILED") from None
+        check()
+        try:
+            ocr = validate_form_ocr_result(ocr)
+        except ValueError:
+            raise FormReviewError("FORM_REVIEW_ANALYSIS_INVALID") from None
+    if not analysis["fields"]:
+        if analysis["status"] == "ANALYZED":
+            # An empty structured observation is not an analyzed form; keep
+            # review-only until structured fields or a trusted OCR fallback
+            # are actually available.
+            analysis = {
+                **analysis,
+                "status": "REVIEW_REQUIRED",
+                "reason": (
+                    "OCR_FALLBACK_REVIEW_REQUIRED"
+                    if ocr is not None
+                    else ("OCR_FALLBACK_NOT_INVOKED"
+                          if source_precedence == OCR_FALLBACK_ELIGIBLE
+                          else "NO_STRUCTURED_FORM_FIELDS")
+                ),
+            }
+        elif analysis["status"] == "REVIEW_REQUIRED" and analysis["reason"] is None:
+            analysis = {**analysis, "reason": "NO_STRUCTURED_FORM_FIELDS"}
+
     payload = {
         "operation_id": operation_id,
         "request_id": params["request_id"],
@@ -332,6 +431,8 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None):
         "route_id": params["route_id"],
         "provider": params["provider"],
         "analysis": analysis,
+        "source_precedence": source_precedence,
+        "ocr": ocr,
     }
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
@@ -350,4 +451,5 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None):
         _validate_application(connection, operation, params, registry=registry)
         store._audit(connection, application_id, _AUDIT_ACTION, payload)
     return {"operation_id": operation_id, "status": analysis["status"],
-            "analysis": analysis}
+            "analysis": analysis, "source_precedence": source_precedence,
+            "ocr": ocr}
