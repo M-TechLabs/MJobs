@@ -202,6 +202,57 @@ class MultipageApplicationStateTests(unittest.TestCase):
                 m.applications.c.id == "application")).mappings().one()
         self.assertEqual((application["state"], application["submitted_at"]), ("PREPARED", None))
 
+    def test_submit_page_is_a_reload_safe_stop_reachable_only_from_review(self):
+        answers = {"contact": {"city": "Tulsa"}}
+        self.transition("SAVE_PROGRESS", 0, "contact", page_order=["contact"], progress=answers)
+        with self.assertRaises(MultipageStateError):
+            self.transition("SUBMIT_PAGE", 1, "review", progress=answers)
+        with self.assertRaises(MultipageStateError):
+            self.transition("SUBMIT_PAGE", 1, "contact", progress=answers)
+        self.transition("REVIEW", 1, "contact", progress=answers)
+        with self.assertRaises(MultipageStateError) as changed:
+            self.transition("SUBMIT_PAGE", 2, "review", request_id="changed-answers",
+                            progress={"contact": {"city": "Norman"}})
+        self.assertEqual(changed.exception.code, "INVALID_PROGRESS")
+        with self.assertRaises(MultipageStateConflict):
+            self.transition("SUBMIT_PAGE", 1, "review", request_id="stale-review", progress=answers)
+
+        final = self.transition("SUBMIT_PAGE", 2, "review")
+        self.assertEqual((final["current_page_id"], final["status"], final["version"]),
+                         ("submit_page", "SUBMIT_PAGE", 3))
+        self.assertEqual(final["progress"], answers)
+        self.assertTrue(final["manual_intervention_required"])
+        self.assertEqual(load_multipage_state(self.store, "profile", "application"), final)
+
+        for action, extra in (("SAVE_PROGRESS", {}), ("REVIEW", {}), ("SUBMIT_PAGE", {}),
+                              ("NEXT", {"next_page_id": "contact"}),
+                              ("PREVIOUS", {"previous_page_id": "contact"})):
+            with self.subTest(action=action), self.assertRaises(MultipageStateError):
+                self.transition(action, 3, "submit_page", request_id=f"blocked-{action}", **extra)
+        self.assertEqual(load_multipage_state(self.store, "profile", "application"), final)
+
+        back = self.transition("PREVIOUS", 3, "submit_page", previous_page_id="review")
+        self.assertEqual((back["current_page_id"], back["status"], back["progress"]),
+                         ("review", "REVIEW", answers))
+        with self.store.engine.connect() as connection:
+            application = connection.execute(m.applications.select().where(
+                m.applications.c.id == "application")).mappings().one()
+        self.assertEqual((application["state"], application["submitted_at"]), ("PREPARED", None))
+
+    def test_stop_state_ids_cannot_be_application_pages(self):
+        for reserved in ("review", "submit_page"):
+            with self.subTest(reserved=reserved), self.assertRaises(MultipageStateError) as error:
+                self.transition("SAVE_PROGRESS", 0, "contact", page_order=["contact", reserved])
+            self.assertEqual(error.exception.code, "INVALID_PAGE_ORDER")
+
+    def test_workday_checkpoint_cannot_be_moved_to_a_generic_submit_page(self):
+        self.start_workday()
+        before = load_multipage_state(self.store, "profile", "application")
+        with self.assertRaises(MultipageStateError) as error:
+            self.transition("SUBMIT_PAGE", 1, "review")
+        self.assertEqual(error.exception.code, "WORKDAY_OBSERVATION_REQUIRED")
+        self.assertEqual(load_multipage_state(self.store, "profile", "application"), before)
+
     def test_other_profiles_cannot_read_or_update_application_page_state(self):
         with self.store.engine.begin() as connection:
             upsert(connection, m.profiles, {

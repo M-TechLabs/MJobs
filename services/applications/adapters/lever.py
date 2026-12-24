@@ -156,8 +156,13 @@ class LeverApplicationAdapter(GreenhouseApplicationAdapter):
             port = parsed.port
         except ValueError:
             return None
+        if not parsed.netloc.isascii():
+            return None
+        host = parsed.hostname or ""
+        if not host.isascii():
+            return None
         if (parsed.scheme.casefold() != "https"
-                or (parsed.hostname or "").casefold() not in _LEVER_HOSTS
+                or host.casefold() not in _LEVER_HOSTS
                 or parsed.username is not None or parsed.password is not None
                 or port is not None or parsed.fragment):
             return None
@@ -172,7 +177,7 @@ class LeverApplicationAdapter(GreenhouseApplicationAdapter):
         requisition = requisition.casefold()
         # Lever's global and EU hosts identify separate instances. Preserve
         # the allowlisted origin in review fingerprints and worker fetches.
-        host = parsed.hostname.casefold()
+        host = host.casefold()
         supplied_tenant = route.get("tenant")
         supplied_requisition = route.get("requisition")
         regional_tenant = ('eu' if host == 'jobs.eu.lever.co' else 'global') + ':' + tenant

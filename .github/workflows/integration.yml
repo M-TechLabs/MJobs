@@ -28,6 +28,10 @@ jobs:
     name: Scope / heavy jobs needed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     outputs:
       heavy: ${{ steps.scope.outputs.heavy }}
       local: ${{ steps.route.outputs.local }}
@@ -45,13 +49,16 @@ jobs:
         env:
           MJOBS_LOCAL_SWITCH: ${{ vars.MJOBS_INTEGRATION_RUNS_ON }}
           MJOBS_LOCAL_UNTIL: ${{ vars.MJOBS_LOCAL_DOCKER_UNTIL }}
+          GH_TOKEN: ${{ github.token }}
         run: python -m tools.ci.local_route
   shard:
     name: Integration / shard ${{ matrix.shard }}
     needs: changes
     if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')
-    # Owner decision 2026-12-23: PR runs may use the local Docker runners; merge groups stay hosted.
-    runs-on: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) && !inputs.postgres_template || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}
+    # PR runs may use the local Docker runners. Merge groups use them only when the changes job
+    # proves the group's queue is fork-free and no older live queue run routed local, and only for
+    # two shards so concurrent groups stay bounded.
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) && !inputs.postgres_template || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'merge_group' && (matrix.shard == 0 || matrix.shard == 1)) && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}
     timeout-minutes: 35
     strategy:
       fail-fast: false

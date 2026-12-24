@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "issue": 357,
+  "requirement_id": "MJ-REQ-122.L02",
+  "parent_requirement_id": "MJ-REQ-122",
+  "result": "PARTIAL",
+  "recorded_at_utc": "2026-12-24T03:55:00Z",
+  "branch": "MulattoTech/mj357-icims-control-review",
+  "base_sha": "b25defc9df647e168befbaf5b8b49bf1990691d6",
+  "source_commit": "17642d09d43d38343ed26f1e2da0c3394c4a8b94",
+  "source_tree": "798c7154c63722a1179306e9c16c1349e9269b93",
+  "scope": "Review-first iCIMS application adapter under MJ-REQ-122.L02: exact capability declaration, canonical HTTPS route normalization, bounded value-free static form metadata analysis, human-review predicate gating free-form and non-contact controls, 20 sanitized synthetic fixtures with exact golden reports, and offline contract coverage. Public mock fixture upload, document upload, live form interaction, submission, and confirmation remain unsupported and declared false; external submission remains OFF. No live provider request was made for this slice.",
+  "capabilities": {
+    "route_normalization": true,
+    "form_metadata_extraction": true,
+    "human_review_for_uncertainty": true,
+    "mock_fixture_upload": false,
+    "document_upload": false,
+    "live_form_interaction": false,
+    "submission": false
+  },
+  "acceptance": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior",
+      "status": "MET",
+      "evidence": "ICIMSApplicationAdapter.capabilities() returns only boolean flags for implemented behavior and the new suite pins the exact declaration while asserting fill, click, set_input_files, submit, autofill, confirmation, fixture upload, and DOM analysis entry points are absent. requires_human_review now rejects textareas, file inputs, hidden/submit controls, and unknown input types even when a visible or accessible prompt names a known contact field, so static metadata analysis cannot project such controls as ANALYZED."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests",
+      "status": "MET",
+      "evidence": "Added 20 sanitized synthetic HTML fixtures and exact golden reports under tests/fixtures/adapter_357/icims/, plus tests/unit/test_icims_adapter_357.py (8 tests, 66 subtests). Coverage includes standard and required contact forms, custom questions, custom and non-ASCII accessible prompts, known accessible prompts, textarea value privacy and self-closing raw-text rules, document/file controls, unsupported controls, credentials, sensitive identity fields, ambiguous identities, challenge markup, unsafe interactive controls, malformed markup, multiple forms, outside controls, no form, wrapped textarea, and embedded textarea markup. Existing iCIMS unit tests and shared adapter contract suites remain green."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe",
+      "status": "NOT_RUN",
+      "evidence": "No live iCIMS provider request was made for this slice; all coverage uses sanitized synthetic fixtures, offline network/browser sentinels, and deterministic local analysis. Prior ATS detection evidence is separate and does not establish live application-adapter behavior. No anti-bot or access-control circumvention was attempted."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence",
+      "status": "MET",
+      "evidence": "This evidence file records the tested revision/tree, capabilities, acceptance status, exact commands and results, fixture blob digests, limitations, and NOT_RUN checks. The iCIMS adapter module docstring records the implemented review-only surface and limitations."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported",
+      "status": "MET",
+      "evidence": "No circumvention code was added. Challenge markup, unsafe interactive controls, malformed markup, and unsupported controls fail closed with fixed reasons and no applicant values; no live request, browser interaction, credential handling, or submission path exists in this adapter slice."
+    }
+  ],
+  "implemented": [
+    "Added _supported_contact_control to ICIMSApplicationAdapter so only input and select controls with contact-appropriate input types can avoid review; textareas, file inputs, hidden/submit controls, and unknown input types require human review even when their visible label, aria-label, or placeholder is a known contact prompt.",
+    "Applied the control-type gate inside requires_human_review, which is also used by the shared value-free report projection, so non-contact fields receive a fixed review reason instead of ANALYZED.",
+    "Documented the implemented iCIMS route normalization, value-free form metadata extraction, human-review predicate, and unsupported live/upload/submission limitations in services/applications/adapters/icims.py.",
+    "Added 20 sanitized synthetic iCIMS fixtures, an exact expected_reports.json golden, and tests/unit/test_icims_adapter_357.py covering capability truthfulness, route normalization and rejection, deterministic value-free projections, prompt authority, control-type review gating, textarea privacy, self-closing markup failure handling, and malformed/oversized input handling.",
+    "Kept the shared registry, form_review_providers.py, other provider adapters, canonical acceptance matrices, and issue state unchanged."
+  ],
+  "deterministic_fixtures": [
+    {
+      "path": "tests/fixtures/adapter_357/icims/ambiguous_identity.html",
+      "sha256": "B388B469623922D0D9FCDA8B3A6A96B57C2A46872CDAAD01403C4E4D4860E326"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/challenge.html",
+      "sha256": "5D29409901C1D5529DB000C4BC5BC913857B0D9FF339CA5DBE2A885B7A7AD69E"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/credential.html",
+      "sha256": "5139C5E7883BF47A76BB0FDEE49326C497E728AE3504FC242117C13D9E0F04F3"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/custom_prompt_known_identifier.html",
+      "sha256": "34ABA075D48D2C550693E15DA358EFE7D190FF4D64BFD676B0CF4ADE5D18479D"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/custom_question.html",
+      "sha256": "A935467917AE23C6E9BABB105BC004D2E80ECA69EEE9806A1B8FEAE09B6409E7"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/documents.html",
+      "sha256": "9003301AAEDB795BB79F7A32620F6319F2E4287FFC1427CA834B7492A13EC725"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/expected_reports.json",
+      "sha256": "C87F8B441E5B7C3E392AC1FD835A04A0169CC2CDB6F21D9D9B49476A49B37AED"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/file_contact_prompt.html",
+      "sha256": "E6EA5819BB83DD0611BB71FE699D21F88A923F288697716D92F95A6A4B0F9839"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/known_accessible_prompt.html",
+      "sha256": "9FC1DCBD13A8CF1DDD759BDA0CC829EAC1D8728299EF3E30722D1CAC5CCE7979"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/malformed.html",
+      "sha256": "F65C3A83F73745CDFC3D7065A2DCFAAE39A7584C91B75AD6D1A341A87775FB21"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/multiple_forms.html",
+      "sha256": "7E86FCBB99F155AF3641E08953B03C1C8E752F74A4917E7008173379AD424DA4"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/no_form.html",
+      "sha256": "2211B3445BA8064E6497B50497C376F964D2FC21C0846DADDC2B86B98E5BD8AE"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/outside_control.html",
+      "sha256": "37E5FF4A3D1ACDF8EF96D1BAC7AE882624AEB46AF9E406D558D854BE83A0A209"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/required_contact.html",
+      "sha256": "6463B0C59CD11DA81C15C3E592C11ED755022055E7D8006D176D3C76AB0144BC"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/sensitive_identity.html",
+      "sha256": "29D07160C576DC51C9C264F651D19FA9973861E68FFA214A0562F335289BB005"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/standard_contact.html",
+      "sha256": "9BBCA9012D94F737A6499C803F2E8496B118A5FF300F8DCF5BD3752C93FB4917"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/textarea_known_prompt.html",
+      "sha256": "7DCF7B5E7B908DC64106562CF60BA67A813694E98783337BAFBA24C484D31B91"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/textarea_markup.html",
+      "sha256": "88024404C3AB31DD8A21AF260209F7DFDDE598C5B5ADD5D9460580220DE098CA"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/unsafe_interactive.html",
+      "sha256": "7CCD119EE809805193E05487DA1D87022E7BB3527444DDAF7C5DCDF6A53168DF"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/unsupported_controls.html",
+      "sha256": "CE220734418717BE259B0E1421FCD72425997A306EB23BAE74C3B2113B92ED7A"
+    },
+    {
+      "path": "tests/fixtures/adapter_357/icims/wrapped_textarea.html",
+      "sha256": "709AE125D93BD1CF18CFC9AA2335ECFD58E33CB68C530D5950106BC00326E6A0"
+    }
+  ],
+  "validation": [
+    {
+      "command": "python -m pytest -q tests/unit/test_icims_adapter_357.py tests/unit/test_icims_application_adapter.py tests/unit/test_icims_form_review.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_adapter_inspection_failure_225.py",
+      "revision": "17642d09d43d38343ed26f1e2da0c3394c4a8b94",
+      "result": "PASS",
+      "detail": "153 passed, 139 subtests passed in 5.84s. Offline unit coverage only."
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_application_form_review_worker.py tests/integration/test_application_form_review_flow.py tests/unit/test_ats_detection_provider_declarations_d12_d21.py tests/unit/test_ats_detection.py tests/unit/test_fleet_t05_registry.py",
+      "revision": "17642d09d43d38343ed26f1e2da0c3394c4a8b94",
+      "result": "PASS",
+      "detail": "93 passed, 183 subtests passed in 38.66s. SQLite/local coverage; no external fetch or live browser."
+    },
+    {
+      "command": "python -m tools.verification.catalogue && python -m tools.verification.progress validate && python -m tools.verification.progress_dashboard --check && python -m tools.ci.check_repository && python -m tools.ownership_index --check && git diff --check",
+      "revision": "17642d09d43d38343ed26f1e2da0c3394c4a8b94",
+      "result": "PASS",
+      "detail": "Catalogue PASS; progress journal PASS; dashboard CURRENT; public repository policy PASS (0 errors); ownership index current; whitespace check PASS."
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit HEAD",
+      "revision": "17642d09d43d38343ed26f1e2da0c3394c4a8b94",
+      "result": "PASS",
+      "detail": "Provenance complete for 22 source files."
+    },
+    {
+      "command": "bounded live read-only iCIMS validation",
+      "revision": "17642d09d43d38343ed26f1e2da0c3394c4a8b94",
+      "result": "NOT_RUN",
+      "detail": "No live provider request was made for this slice; all tests used sanitized synthetic fixtures and offline sentinels."
+    }
+  ],
+  "limitations": [
+    "iCIMS routes remain limited to canonical HTTPS careers-<tenant>.icims.com/jobs/<requisition>/<slug>/job shapes; custom or regional host variants remain unsupported.",
+    "Static metadata analysis accepts one bounded HTML form and does not launch a browser, compute rendered visibility, fetch remote pages, upload documents, fill controls, or submit applications.",
+    "Known required fields still require human review under the existing iCIMS required-field policy.",
+    "Mock fixture upload, public document upload, live form interaction, submission, and confirmation remain false/absent.",
+    "Full unit suite, web build, PostgreSQL/Redis integration, Compose/E2E, browser suites, hosted CI, independent review on the exact PR head, and live provider validation remain NOT_RUN.",
+    "Canonical acceptance matrices and issue #357 state were not changed by this slice."
+  ]
+}

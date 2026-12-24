@@ -1,7 +1,9 @@
 """Synthetic fail-closed contracts for MJ-REF-051."""
 from copy import deepcopy
 import hashlib
+import subprocess
 import unittest
+from unittest.mock import patch
 
 from services.documents.ats_resume_compatibility import (
     MAX_DOCUMENT_BYTES,
@@ -61,6 +63,9 @@ class AtsResumeCompatibility462Tests(unittest.TestCase):
         self.assertEqual(result["input_sha256_after"], digest)
         self.assertEqual(content, before)
         self.assertEqual([item["status"] for item in result["signals"]], ["OBSERVED", "OBSERVED"])
+        self.assertEqual(result["score"], 100)
+        self.assertEqual(result["score_kind"], "LOCAL_FORMAT_PARSE_COMPATIBILITY")
+        self.assertEqual(result["scoring_explanation"]["eligible_signal_ids"], ["format", "text"])
         self.assertTrue(all(item["evidence_refs"] and item["explanation"] for item in result["signals"]))
 
     def test_plausible_but_mismatched_evidence_hash_is_rejected(self):
@@ -118,7 +123,8 @@ class AtsResumeCompatibility462Tests(unittest.TestCase):
         self.assertEqual(vendor_signal["status"], "UNKNOWN")
         self.assertEqual(vendor_signal["applicability"], "UNKNOWN_PROVIDER_APPLICABILITY")
         self.assertIsNone(result["provider"])
-        self.assertIsNone(result["score"])
+        self.assertEqual(result["score"], 100)
+        self.assertEqual(result["scoring_explanation"]["excluded_unknown_signal_ids"], ["vendor-format"])
 
     def test_stale_profile_and_missing_authority_remain_unknown(self):
         stale = self.evaluate(expires_on="2026-12-13")
@@ -129,8 +135,12 @@ class AtsResumeCompatibility462Tests(unittest.TestCase):
             as_of="2026-12-14",
         )
         self.assertEqual(stale["reason"], "PROFILE_STALE")
+        self.assertIn("scoring_explanation", stale)
+        self.assertIsNone(stale["scoring_explanation"])
         self.assertEqual(missing["status"], "UNKNOWN")
         self.assertEqual(missing["reason"], "TRUSTED_PROFILE_AUTHORITY_MISSING")
+        self.assertIn("scoring_explanation", missing)
+        self.assertIsNone(missing["scoring_explanation"])
 
     def test_empty_profile_configuration_remains_unknown(self):
         record = profile()
@@ -167,6 +177,50 @@ class AtsResumeCompatibility462Tests(unittest.TestCase):
         self.assertEqual(oversized_doc["reason"], "DOCUMENT_SIZE_OUT_OF_BOUNDS")
         self.assertEqual(oversized_rules["reason"], "PROFILE_EVIDENCE_MISMATCH_OR_INVALID")
         self.assertEqual(oversized_source["reason"], "TRUSTED_PROFILE_RECORD_INVALID")
+
+    def test_parser_limit_refusal_is_not_observed_rather_than_ignored(self):
+        result = self.evaluate(b"x" * 300_001)
+        self.assertEqual(result["signals"][1]["status"], "NOT_OBSERVED")
+        self.assertEqual(result["signals"][1]["reason"], "LOCAL_TEXT_EXTRACTION_LIMIT_EXCEEDED")
+        self.assertEqual(result["score"], 50)
+
+    def test_unobservable_parser_withholds_score_instead_of_scoring_format_alone(self):
+        with patch("services.career_profile.extraction.extract_resume_text",
+                   side_effect=RuntimeError("synthetic parser outage")):
+            result = self.evaluate()
+        self.assertEqual(result["status"], "AVAILABLE")
+        self.assertEqual([item["status"] for item in result["signals"]], ["OBSERVED", "UNKNOWN"])
+        self.assertIsNone(result["score"])
+        self.assertIsNone(result["score_kind"])
+        self.assertIsNone(result["scoring_explanation"])
+
+    def test_parser_timeout_or_start_failure_is_unknown_and_withholds_score(self):
+        content = b"%PDF- synthetic resume bytes"
+        digest = hashlib.sha256(content).hexdigest()
+        outcomes = (
+            ("timeout", subprocess.TimeoutExpired("parser", 15)),
+            ("start_failure", OSError("synthetic launch failure")),
+        )
+        for label, outcome in outcomes:
+            with self.subTest(outcome=label), patch(
+                "services.career_profile.extraction._run_parser_process",
+                side_effect=outcome,
+            ):
+                result = evaluate_ats_resume_compatibility(
+                    content, "pdf", profile_id="generic-v1",
+                    registry_authority=RegistryAuthority(profile()),
+                    selected_document_sha256=digest, as_of="2026-12-14",
+                )
+            self.assertEqual(result["status"], "AVAILABLE")
+            self.assertEqual([item["status"] for item in result["signals"]],
+                             ["OBSERVED", "UNKNOWN"])
+            self.assertEqual(result["signals"][1]["reason"],
+                             "LOCAL_PARSER_OBSERVATION_UNKNOWN")
+            self.assertEqual(result["document_sha256"], digest)
+            self.assertEqual(result["input_sha256_after"], digest)
+            self.assertIsNone(result["score"])
+            self.assertIsNone(result["score_kind"])
+            self.assertIsNone(result["scoring_explanation"])
 
     def test_profile_records_are_not_mutated(self):
         selected = profile()

@@ -213,8 +213,14 @@ def _freshness_metrics(connection, job_id):
 def _refresh_match(connection, job, profile):
     if profile is None:
         return
-    from services.discovery.matching import build_explanation
-    explanation = build_explanation(job, profile)
+    from services.discovery.matching import score_ordinary_match
+    from services.matching.user_match_feedback import list_feedback_preferences_on
+    feedback_preferences = list_feedback_preferences_on(
+        connection, profile['id'],
+    )["items"]
+    explanation = score_ordinary_match(
+        job, profile, feedback_preferences=feedback_preferences,
+    )
     data = dict(id=identity(job['id'], profile['id'], profile['version']),
         job_id=job['id'], profile_id=profile['id'], profile_version=profile['version'], **explanation)
     values = select(*(literal(data[column.name], type_=column.type) for column in m.matches.c)).select_from(

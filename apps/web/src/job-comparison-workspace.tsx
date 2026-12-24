@@ -100,6 +100,11 @@ function isScore(value:unknown,nullable=false):value is number|null {
     ||(typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=100);
 }
 
+function isWeightedContribution(value:unknown):value is number|null {
+  return value===null
+    ||(typeof value==='number'&&Number.isFinite(value)&&value>=-100&&value<=100);
+}
+
 function invalidRequest():JobComparisonWorkspaceError {
   return new JobComparisonWorkspaceError('invalid_request');
 }
@@ -134,7 +139,7 @@ function normalizeProvenance(value:unknown):JobComparisonProvenance {
 
 function normalizeContribution(value:unknown):JobComparisonContribution {
   if(!isRecord(value)||!isText(value.dimension,100)||!isScore(value.weight)
-    ||!isScore(value.raw_score,true)||!isScore(value.weighted_contribution,true)
+    ||!isScore(value.raw_score,true)||!isWeightedContribution(value.weighted_contribution)
     ||(value.raw_score===null)!==(value.weighted_contribution===null)
     ||!isText(value.explanation,2000)) throw invalidResponse();
   const provenance=normalizeProvenance(value.provenance);
@@ -316,7 +321,12 @@ function ContributionRows({job}: {job:ComparedJob}) {
   if(job.scoring_contributions.length===0) {
     return <p>Contribution evidence: UNKNOWN for this job.</p>;
   }
-  return <table aria-label={`Saved score contributions for ${job.title??job.job_id}`}>
+  const total=Math.round(job.scoring_contributions.reduce(
+    (sum,row)=>sum+(row.weighted_contribution??0),0,
+  )*100)/100;
+  const difference=job.match_score===null?null:Math.round((job.match_score-total)*100)/100;
+  return <>
+  <table aria-label={`Saved score contributions for ${job.title??job.job_id}`}>
     <caption>Saved score contributions</caption>
     <thead><tr><th scope="col">Dimension</th><th scope="col">Weight</th>
       <th scope="col">Raw score</th><th scope="col">Contribution</th>
@@ -328,7 +338,13 @@ function ContributionRows({job}: {job:ComparedJob}) {
         {row.provenance.evidence_ref&&<> · evidence <code>{row.provenance.evidence_ref}</code></>}
       </td>
     </tr>)}</tbody>
-  </table>;
+  </table>
+  <p aria-label={`Contribution reconciliation for ${job.title??job.job_id}`}>
+    <strong>Contribution total:</strong> {scoreLabel(total)}
+    {' · '}<strong>Saved match score:</strong> {scoreLabel(job.match_score)}
+    {difference===null?'':difference===0?' · reconciled':` · difference ${difference}`}
+  </p>
+  </>;
 }
 
 function SharedRequirements({requirements,jobs}: {

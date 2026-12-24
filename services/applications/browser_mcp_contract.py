@@ -1,10 +1,10 @@
-"""Offline contract for a future least-privilege browser MCP integration.
+"""Offline contract for the optional least-privilege browser MCP integration.
 
 This module deliberately has no browser driver. It validates a small, closed
 tool request and returns a reviewable proposal. The optional local JSON-RPC
-transport lives in ``services.applications.browser_mcp_bridge``; execution,
-when ever implemented, must stay behind the existing owned browser operation
-boundary.
+transport lives in ``services.applications.browser_mcp_bridge`` and the owned
+headless local fixture runtime lives in
+``services.applications.browser_mcp_runtime``.
 """
 from __future__ import annotations
 
@@ -47,6 +47,8 @@ class BrowserMcpProposal:
     execution_available: bool = False
     value_sha256: str | None = None
     profile_scope: str | None = None
+    proposal_id: str | None = None
+    observation: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,7 +177,13 @@ def proposal_payload(proposal: BrowserMcpProposal) -> dict[str, Any]:
                 and (not isinstance(proposal.value_sha256, str)
                      or len(proposal.value_sha256) != 64))
             or (proposal.profile_scope is not None
-                and not isinstance(proposal.profile_scope, str))):
+                and not isinstance(proposal.profile_scope, str))
+            or (proposal.proposal_id is not None
+                and (not isinstance(proposal.proposal_id, str)
+                     or len(proposal.proposal_id) != 64
+                     or any(character not in "0123456789abcdef"
+                            for character in proposal.proposal_id)))
+            or (proposal.observation is not None and proposal.tool != "mjobs.read")):
         raise ValueError("BROWSER_MCP_PROPOSAL_INVALID")
     payload: dict[str, Any] = {
         "tool": proposal.tool,
@@ -187,7 +195,107 @@ def proposal_payload(proposal: BrowserMcpProposal) -> dict[str, Any]:
         payload["value_sha256"] = proposal.value_sha256
     if proposal.profile_scope is not None:
         payload["profile_scope"] = proposal.profile_scope
+    if proposal.proposal_id is not None:
+        payload["proposal_id"] = proposal.proposal_id
+    if proposal.observation is not None:
+        payload["observation"] = _observation_payload(proposal.observation)
     return payload
+
+
+_READ_OBSERVATION_FIELDS = frozenset({
+    "index", "tag", "name", "id", "input_type", "semantic_field_id",
+    "semantic_classification", "sensitivity", "offline_eligible", "ambiguous",
+    "review_reason",
+})
+_PAGE_PATH_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_-")
+
+
+def _bounded_optional_text(value: object, limit: int) -> bool:
+    return value is None or (isinstance(value, str) and len(value) <= limit
+                             and all(ord(character) >= 32 and ord(character) != 127
+                                     for character in value))
+
+
+def _valid_page_path(value: object) -> bool:
+    return (isinstance(value, str) and 1 <= len(value) <= 256
+            and value.startswith("/") and value != "/" and ".." not in value
+            and all(character in _PAGE_PATH_CHARACTERS for character in value))
+
+
+def _observation_payload(observation: object) -> dict[str, Any]:
+    """Validate a bounded, value-free read observation for transport."""
+    if not isinstance(observation, Mapping) or not isinstance(observation.get("kind"), str):
+        raise ValueError("BROWSER_MCP_PROPOSAL_INVALID")
+    kind = observation["kind"]
+    page_path = observation.get("page_path")
+    fixture_url = observation.get("fixture_url")
+    if (not _valid_page_path(page_path) or not isinstance(fixture_url, str)
+            or fixture_url != "fixture://mjobs" + page_path):
+        raise ValueError("BROWSER_MCP_PROPOSAL_INVALID")
+    if kind == "page_summary":
+        if set(observation) != {
+                "kind", "page_path", "fixture_url", "title", "form_count", "field_count"}:
+            raise ValueError("BROWSER_MCP_PROPOSAL_INVALID")
+        title = observation["title"]
+        form_count = observation["form_count"]
+        field_count = observation["field_count"]
+        if (not isinstance(title, str) or len(title) > 200
+                or any(ord(character) < 32 and character not in "\t" for character in title)
+                or type(form_count) is not int or not 0 <= form_count <= 101
+                or type(field_count) is not int or not 0 <= field_count <= 101):
+            raise ValueError("BROWSER_MCP_PROPOSAL_INVALID")
+        return {
+            "kind": "page_summary",
+            "page_path": page_path,
+            "fixture_url": fixture_url,
+            "title": title,
+            "form_count": form_count,
+            "field_count": field_count,
+        }
+    if kind == "form_structure":
+        if set(observation) != {
+                "kind", "page_path", "fixture_url", "status", "reason", "fields"}:
+            raise ValueError("BROWSER_MCP_PROPOSAL_INVALID")
+        status = observation["status"]
+        reason = observation["reason"]
+        fields = observation["fields"]
+        if (not isinstance(status, str) or status not in {"PASS", "UNKNOWN"}
+                or not _bounded_optional_text(reason, 64)
+                or not isinstance(fields, list) or len(fields) > 101):
+            raise ValueError("BROWSER_MCP_PROPOSAL_INVALID")
+        copied = []
+        for field in fields:
+            if not isinstance(field, Mapping):
+                raise ValueError("BROWSER_MCP_PROPOSAL_INVALID")
+            tag = field.get("tag")
+            classification = field.get("semantic_classification")
+            sensitivity = field.get("sensitivity")
+            if (not isinstance(field, Mapping) or set(field) != _READ_OBSERVATION_FIELDS
+                    or type(field["index"]) is not int or not 0 <= field["index"] <= 100
+                    or not isinstance(tag, str) or tag not in {"input", "select", "textarea"}
+                    or not _bounded_optional_text(field["name"], 200)
+                    or not _bounded_optional_text(field["id"], 200)
+                    or not _bounded_optional_text(field["input_type"], 64)
+                    or not _bounded_optional_text(field["semantic_field_id"], 64)
+                    or not (classification is None
+                            or (isinstance(classification, str)
+                                and classification in {"standard", "sensitive"}))
+                    or not isinstance(sensitivity, str)
+                    or sensitivity not in {"STANDARD", "SENSITIVE", "CREDENTIAL", "UNKNOWN"}
+                    or type(field["offline_eligible"]) is not bool
+                    or type(field["ambiguous"]) is not bool
+                    or not _bounded_optional_text(field["review_reason"], 64)):
+                raise ValueError("BROWSER_MCP_PROPOSAL_INVALID")
+            copied.append({key: field[key] for key in sorted(_READ_OBSERVATION_FIELDS)})
+        return {
+            "kind": "form_structure",
+            "page_path": page_path,
+            "fixture_url": fixture_url,
+            "status": status,
+            "reason": reason,
+            "fields": copied,
+        }
+    raise ValueError("BROWSER_MCP_PROPOSAL_INVALID")
 
 
 def validate_tool_call(tool: object, arguments: object, *, policy: BrowserMcpPolicy | None = None
