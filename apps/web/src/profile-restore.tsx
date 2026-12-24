@@ -38,6 +38,7 @@ const WARNING_LABELS: Record<string, string> = {
   GENERATED_DOCUMENTS_NOT_INCLUDED: 'Some generated document bytes are not included in this backup.',
   APPLICATION_HISTORY_PARTIALLY_RESTORED: 'Some history could not be restored because its safe links or document bytes were unavailable.',
   APPLICATION_STATES_REQUIRE_REVIEW: 'Imported applications are never replayed; active states require review and ambiguous submissions remain unconfirmed.',
+  APPLICATION_TRACKING_NOT_RESTORED: 'Application tracking evidence is not included in this older backup and was not restored.',
   CAREER_STORIES_REQUIRE_REVIEW: 'Imported career stories are pending review in the new profile.',
   SOURCE_CANDIDATES_DISABLED: 'Imported source candidates are disabled and require review before collection.',
   COMPANY_DISCOVERY_HISTORY_ARCHIVED: 'Company discovery records were recovered as read-only history.',
@@ -63,6 +64,7 @@ const OMITTED_SECTION_LABELS: Record<string, string> = {
   jobs_without_safe_routes: 'Jobs without a safe application route',
   applications_without_safe_routes: 'Applications without a safe route',
   route_choices_without_safe_routes: 'Route choices without a safe route',
+  application_tracking_evidence: 'Application tracking evidence (not recorded in older backups)',
   application_tracking_without_safe_applications: 'Application tracking evidence without a safe restored application',
   generated_documents_without_verified_bytes: 'Generated document records without verified file bytes',
   ai_job_evaluation_history_without_safe_jobs: 'AI job evaluation history without a restored safe job',
@@ -96,7 +98,7 @@ export async function parseRestoreBackup(file: Blob): Promise<RestoreBackupParse
   } catch {
     return { ok: false, reason: 'invalid_json' };
   }
-  if (!isRecord(parsed) || parsed.schema_version !== 2 ||
+  if (!isRecord(parsed) || (parsed.schema_version !== 1 && parsed.schema_version !== 2) ||
       !['profile_backup', 'profile_json_export'].includes(String(parsed.export_type))) {
     return { ok: false, reason: 'unsupported_format' };
   }

@@ -610,7 +610,7 @@ class ProfileRestoreTests(unittest.TestCase):
 
     def test_rejects_unsupported_version_export_and_malformed_current_snapshot(self):
         for update in (
-            {"schema_version": 1},
+            {"schema_version": 0},
             {"schema_version": 3},
             {"export_type": "database_dump"},
         ):

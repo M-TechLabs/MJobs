@@ -401,14 +401,17 @@ def _application_tracking(connection, profile_id, applications):
                         not isinstance(status, str) or status not in PIPELINE_STATUSES):
                     raise DataExportError("EXPORT_INVALID_DATA")
                 attribution = payload.get("attribution")
-                if attribution is not None and attribution not in TRACKING_ATTRIBUTIONS:
+                if attribution is not None and (
+                        not isinstance(attribution, str)
+                        or attribution not in TRACKING_ATTRIBUTIONS):
                     raise DataExportError("EXPORT_INVALID_DATA")
                 event["status"] = status
                 event["attribution"] = attribution
             elif action == "EXTERNAL_APPLICATION_REPORTED":
                 source = payload.get("source")
                 applied_at = payload.get("applied_at")
-                if (source not in EXTERNAL_REPORT_SOURCES
+                if (not isinstance(source, str)
+                        or source not in EXTERNAL_REPORT_SOURCES
                         or not isinstance(applied_at, str) or not applied_at
                         or len(applied_at) > 64):
                     raise DataExportError("EXPORT_INVALID_DATA")

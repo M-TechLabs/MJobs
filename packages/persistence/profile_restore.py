@@ -79,6 +79,10 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
         raise ProfileRestoreInvalidPlan("Restore plan is invalid")
     if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
         raise ProfileRestoreInvalidPlan("Restore request is invalid")
+    source_schema_version = plan.get("source_schema_version")
+    if (type(source_schema_version) is not int
+            or source_schema_version not in (1, 2)):
+        raise ProfileRestoreInvalidPlan("Restore schema version is invalid")
 
     source = plan["profile"]
     profile_id = source.get("id")
@@ -244,6 +248,12 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
         if not isinstance(rows, list) or len(rows) > maximum or any(not isinstance(row, dict) for row in rows):
             raise ProfileRestoreInvalidPlan("Restore history is invalid")
         normalized_history[name] = rows
+    if source_schema_version == 2 and "application_tracking" not in history:
+        raise ProfileRestoreInvalidPlan("Restore tracking evidence is required")
+    if (source_schema_version == 1
+            and normalized_history["application_tracking"]):
+        raise ProfileRestoreInvalidPlan("Legacy restore tracking evidence is invalid")
+    normalized_history["legacy_tracking_unavailable"] = source_schema_version == 1
     job_ids = {row.get("id") for row in normalized_history["jobs"]}
     company_ids = {row.get("id") for row in normalized_history["companies"]}
     route_ids = {row.get("id") for row in normalized_history["application_routes"]}
@@ -318,12 +328,14 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
             if ((status is not None
                  and (not isinstance(status, str) or status not in PIPELINE_STATUSES))
                     or (attribution is not None
-                        and attribution not in TRACKING_ATTRIBUTIONS)):
+                        and (not isinstance(attribution, str)
+                             or attribution not in TRACKING_ATTRIBUTIONS))):
                 raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
         else:
             source = row.get("source")
             applied_at = row.get("applied_at")
-            if (source not in EXTERNAL_REPORT_SOURCES
+            if (not isinstance(source, str)
+                    or source not in EXTERNAL_REPORT_SOURCES
                     or not isinstance(applied_at, str) or not applied_at
                     or len(applied_at) > 64):
                 raise ProfileRestoreInvalidPlan("Restore tracking evidence is invalid")
@@ -787,10 +799,14 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                                 "SUBMISSION_UNCONFIRMED", "APPLICATION_SUBMITTED"}
             terminal_states = {"FAILED", "CANCELLED", "REJECTED", "BLOCKED",
                                "DEAD_LETTERED", "DISCARDED", "UNKNOWN"}
+            legacy_tracking_unavailable = (
+                history.get("legacy_tracking_unavailable") is True)
             for row in history["applications"]:
                 state = row["state"]
                 submitted_at = row.get("submitted_at")
-                if state in ambiguous_states:
+                if legacy_tracking_unavailable:
+                    state, submitted_at = "SUBMISSION_UNCONFIRMED", None
+                elif state in ambiguous_states:
                     state, submitted_at = "SUBMISSION_UNCONFIRMED", None
                 elif state not in terminal_states and state != "REVIEW_REQUIRED":
                     state, submitted_at = "REVIEW_REQUIRED", None

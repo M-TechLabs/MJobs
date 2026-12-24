@@ -681,7 +681,8 @@ def _duplicate_submission_exists(connection, application: dict, job: dict) -> bo
                     or row["application_target"] == "EXTERNAL_REPORTED"
                     or row["application_submitted_at"] is not None):
                 return True
-        elif row["application_target"] == "EXTERNAL_REPORTED":
+        elif (row["application_target"] == "EXTERNAL_REPORTED"
+              or row["application_state"] == "SUBMISSION_UNCONFIRMED"):
             return True
         if has_applied_tracking_evidence(
                 connection, application["profile_id"], row["application_id"]):

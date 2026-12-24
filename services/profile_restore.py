@@ -31,6 +31,7 @@ MAX_IMPORTED_FILE_BYTES = 5 * 1024 * 1024
 
 SUPPORTED_EXPORT_TYPES = frozenset({"profile_backup", "profile_json_export"})
 SUPPORTED_BACKUP_SCHEMA_VERSION = 2
+LEGACY_BACKUP_SCHEMA_VERSION = 1
 OMITTED_SECTIONS = (
     "provider_credentials",
     "browser_state",
@@ -58,6 +59,8 @@ def _omitted_sections(payload, *, missing_resume_revision_uploads=False,
                       history_omitted_sections=()):
     """List intentional security exclusions and populated unsupported exports."""
     omitted = list(OMITTED_SECTIONS)
+    if payload.get("schema_version") == LEGACY_BACKUP_SCHEMA_VERSION:
+        omitted.append("application_tracking_evidence")
     settings = payload.get("settings") if isinstance(payload.get("settings"), dict) else {}
     if settings.get("ai_task_settings"):
         omitted.append("ai_task_provider_model")
@@ -206,7 +209,8 @@ def _optional_profile_scope(row, source_id):
 
 def _source_profile(payload):
     if (type(payload.get("schema_version")) is not int
-            or payload["schema_version"] != SUPPORTED_BACKUP_SCHEMA_VERSION):
+            or payload["schema_version"] not in {
+                LEGACY_BACKUP_SCHEMA_VERSION, SUPPORTED_BACKUP_SCHEMA_VERSION}):
         _fail("RESTORE_SCHEMA_UNSUPPORTED")
     if payload.get("export_type") not in SUPPORTED_EXPORT_TYPES:
         _fail("RESTORE_SCHEMA_UNSUPPORTED")
@@ -771,13 +775,16 @@ def _normalized_application_tracking(rows, apps, source_id):
                     not isinstance(status, str) or status not in PIPELINE_STATUSES):
                 _fail("RESTORE_TRACKING_INVALID")
             attribution = row.get("attribution")
-            if attribution is not None and attribution not in TRACKING_ATTRIBUTIONS:
+            if attribution is not None and (
+                    not isinstance(attribution, str)
+                    or attribution not in TRACKING_ATTRIBUTIONS):
                 _fail("RESTORE_TRACKING_INVALID")
             event["status"] = status
             event["attribution"] = attribution
         else:
             source = row.get("source")
-            if source not in EXTERNAL_REPORT_SOURCES:
+            if (not isinstance(source, str)
+                    or source not in EXTERNAL_REPORT_SOURCES):
                 _fail("RESTORE_TRACKING_INVALID")
             applied_at = _utc_timestamp(row.get("applied_at"))
             url = row.get("application_url")
@@ -798,16 +805,25 @@ def _restore_history(payload, source_id, versions, generated_documents):
     """Validate and retain the sanitized job/application/document graph only."""
     from services.data_export import _safe_url
 
-    if ("application_tracking" not in payload
-            or not isinstance(payload.get("application_tracking"), list)):
-        _fail("RESTORE_TRACKING_INVALID")
-    rows = {name: _history_rows(payload, name, source_id) for name in _HISTORY_FIELDS}
+    legacy_backup = payload.get("schema_version") == LEGACY_BACKUP_SCHEMA_VERSION
+    history_names = [
+        name for name in _HISTORY_FIELDS if name != "application_tracking"
+    ]
+    rows = {name: _history_rows(payload, name, source_id) for name in history_names}
     _validate_original_history_links(rows, versions)
-    source_tracking = _normalized_application_tracking(
-        rows["application_tracking"],
-        {row["id"] for row in rows["applications"]},
-        source_id,
-    )
+    if legacy_backup:
+        source_tracking = []
+    else:
+        if ("application_tracking" not in payload
+                or not isinstance(payload.get("application_tracking"), list)):
+            _fail("RESTORE_TRACKING_INVALID")
+        rows["application_tracking"] = _history_rows(
+            payload, "application_tracking", source_id)
+        source_tracking = _normalized_application_tracking(
+            rows["application_tracking"],
+            {row["id"] for row in rows["applications"]},
+            source_id,
+        )
     jobs_by_id = {}
     for row in rows["jobs"]:
         for field, maximum in (("company", 200), ("title", 500), ("description", 50_000),
@@ -1251,7 +1267,9 @@ def _validate_restored_capacity(payload, result):
         route_urls.setdefault(row["job_id"], []).append(row["url"])
     states = {}
     for source, row in zip(history["applications"], projected["applications"]):
-        if row["state"] in ambiguous_states:
+        if payload.get("schema_version") == LEGACY_BACKUP_SCHEMA_VERSION:
+            row["state"], row["submitted_at"] = "SUBMISSION_UNCONFIRMED", None
+        elif row["state"] in ambiguous_states:
             row["state"], row["submitted_at"] = "SUBMISSION_UNCONFIRMED", None
         elif row["state"] not in terminal_states and row["state"] != "REVIEW_REQUIRED":
             row["state"], row["submitted_at"] = "REVIEW_REQUIRED", None
@@ -1348,6 +1366,7 @@ def _validate_restored_capacity(payload, result):
 def _validated(payload):
     normalized, canonical = _normalize_payload(payload)
     source_id, source_profile, current_version, versions, contact, preferences = _source_profile(normalized)
+    source_schema_version = normalized["schema_version"]
     current_facts, facts_by_version, all_facts = _facts(normalized, source_id, current_version, versions)
     if len(current_facts) > 200:
         _fail("RESTORE_LIMIT_EXCEEDED")
@@ -1388,6 +1407,8 @@ def _validated(payload):
 
     fingerprint = hashlib.sha256(canonical).hexdigest()
     warnings = ["AUTOMATION_NOT_RESTORED"]
+    if source_schema_version == LEGACY_BACKUP_SCHEMA_VERSION:
+        warnings.append("APPLICATION_TRACKING_NOT_RESTORED")
     if current_facts:
         warnings.append("IMPORTED_FACTS_REQUIRE_REVIEW")
     if answers:
@@ -1432,6 +1453,7 @@ def _validated(payload):
     }
     result = {
         "fingerprint": fingerprint,
+        "source_schema_version": source_schema_version,
         "source_id": source_id,
         "source_profile": source_profile,
         "current_version": current_version,
@@ -1484,6 +1506,7 @@ def build_restore_plan(payload, new_profile_id: str) -> dict:
     }
     return {
         "fingerprint": result["fingerprint"],
+        "source_schema_version": result["source_schema_version"],
         "profile": profile,
         "uploaded_files": result["uploaded_files"],
         "generated_documents": result["generated_documents"],

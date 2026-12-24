@@ -323,13 +323,40 @@ class RestoredTrackingEvidenceTests(unittest.TestCase):
             "EXTERNAL_USER_REPORTED")
         self.assertEqual(export_profile_backup(self.store, "fixture"), backup)
 
-    def test_old_backups_and_missing_tracking_fail_closed(self):
+    def test_legacy_v1_backup_restores_without_tracking_evidence_and_stays_safe(self):
         old = copy.deepcopy(self.backup)
         old["schema_version"] = 1
-        with self.assertRaises(ProfileRestoreError) as caught:
-            preview_profile_restore(old)
-        self.assertEqual(caught.exception.code, "RESTORE_SCHEMA_UNSUPPORTED")
+        old.pop("application_tracking")
+        preview = preview_profile_restore(old)
+        self.assertEqual(preview["counts"]["application_tracking"], 0)
+        self.assertIn("APPLICATION_TRACKING_NOT_RESTORED", preview["warnings"])
+        self.assertIn("application_tracking_evidence", preview["omitted_sections"])
 
+        target = self._new_store("legacy-v1")
+        restored_profile = self._restore(
+            target, old, "legacy-v1-profile", "legacy-v1")
+        apps = self._restored_applications(target, restored_profile)
+        self.assertEqual(
+            {row["state"] for row in apps.values()}, {"SUBMISSION_UNCONFIRMED"})
+        self.assertEqual(apps["external-report"]["target"], "EXTERNAL_REPORTED")
+        self.assertEqual(read_application_tracking(
+            target, restored_profile, apps["applied-status"]["id"])["history"], [])
+        with target.engine.connect() as connection:
+            for key in ("applied-status", "external-report", "saved-status",
+                        "alias-route"):
+                app = apps[key]
+                job = dict(connection.execute(select(m.jobs).where(
+                    m.jobs.c.id == app["job_id"])).mappings().one())
+                self.assertTrue(
+                    _duplicate_submission_exists(connection, app, job), key)
+        recovered = export_profile_backup(target, restored_profile)
+        self.assertEqual(recovered["schema_version"], 2)
+        self.assertEqual(recovered["application_tracking"], [])
+        self.assertTrue(all(
+            row["state"] == "SUBMISSION_UNCONFIRMED"
+            for row in recovered["applications"]))
+
+    def test_unsupported_schema_and_missing_tracking_fail_closed(self):
         for version in (0, 3, True, "2"):
             payload = copy.deepcopy(self.backup)
             payload["schema_version"] = version
@@ -383,9 +410,17 @@ class RestoredTrackingEvidenceTests(unittest.TestCase):
         forged = copy.deepcopy(self.backup)
         forged["application_tracking"][status_index]["attribution"] = "ROBOT"
         mutations.append(forged)
+        for value in (["USER_REPORTED"], {"attribution": "USER_REPORTED"}):
+            forged = copy.deepcopy(self.backup)
+            forged["application_tracking"][status_index]["attribution"] = value
+            mutations.append(forged)
         forged = copy.deepcopy(self.backup)
         forged["application_tracking"][external_index]["source"] = "EMAIL"
         mutations.append(forged)
+        for value in (["MANUAL"], {"source": "MANUAL"}):
+            forged = copy.deepcopy(self.backup)
+            forged["application_tracking"][external_index]["source"] = value
+            mutations.append(forged)
         for value in ("2026-10-01T21:30:00", "2999-01-01T00:00:00Z", 123):
             forged = copy.deepcopy(self.backup)
             forged["application_tracking"][external_index]["applied_at"] = value
@@ -428,18 +463,23 @@ class RestoredTrackingEvidenceTests(unittest.TestCase):
         # The persistence restore path revalidates a caller-supplied plan.
         plan = build_restore_plan(self.backup, "forged-plan-target")
         target = self._new_store("forged-target")
-        for field, value in (
-                ("application_id", "missing-app"), ("status", "HIRED")):
+        for action, field, value in (
+                ("APPLICATION_PIPELINE_STATUS", "application_id", "missing-app"),
+                ("APPLICATION_PIPELINE_STATUS", "status", "HIRED"),
+                ("APPLICATION_PIPELINE_STATUS", "attribution", ["USER_REPORTED"]),
+                ("APPLICATION_PIPELINE_STATUS", "attribution", {"bad": 1}),
+                ("EXTERNAL_APPLICATION_REPORTED", "source", ["MANUAL"]),
+                ("EXTERNAL_APPLICATION_REPORTED", "source", {"bad": 1})):
             forged_plan = copy.deepcopy(plan)
             event = next(
                 row for row in forged_plan["history"]["application_tracking"]
-                if row["action"] == "APPLICATION_PIPELINE_STATUS")
+                if row["action"] == action)
             event[field] = value
-            with self.subTest(plan_field=field):
+            with self.subTest(plan_action=action, plan_field=field):
                 with self.assertRaises(PersistenceProfileRestoreError):
                     apply_profile_restore(
                         target, forged_plan, self.root / "forged-files",
-                        f"forged-plan-{field}")
+                        f"forged-plan-{action}-{field}")
         self.assertEqual(target.profiles(), [])
 
     def test_filtered_unsafe_application_drops_its_tracking_as_omitted_history(self):
