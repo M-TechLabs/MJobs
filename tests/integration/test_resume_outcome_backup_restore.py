@@ -17,9 +17,11 @@ from services.profile_restore import (
 )
 from services.tracking.resume_outcomes import (
     analyze_resume_outcomes,
+    correct_submitted_resume_version,
     read_resume_outcome_record,
     record_observed_outcome,
     report_submitted_resume_version,
+    retract_observed_outcome,
 )
 from tests.integration import test_document_generation_audit as fixture
 
@@ -222,6 +224,15 @@ class ResumeOutcomeBackupRestoreTests(unittest.TestCase):
             "2999-01-01T00:00:00+00:00")
         mutations.append(forged)
         forged = copy.deepcopy(backup)
+        forged["resume_outcome_bindings"][0]["applied_on"] = "2999-01-01"
+        mutations.append(forged)
+        forged = copy.deepcopy(backup)
+        forged["resume_outcome_bindings"][0]["applied_on"] = "not-a-day"
+        mutations.append(forged)
+        forged = copy.deepcopy(backup)
+        forged["resume_outcome_bindings"][0]["applied_on"] = None
+        mutations.append(forged)
+        forged = copy.deepcopy(backup)
         forged["resume_outcome_events"][0]["observed_at"] = (
             "2999-01-01T00:00:00+00:00")
         mutations.append(forged)
@@ -272,6 +283,99 @@ class ResumeOutcomeBackupRestoreTests(unittest.TestCase):
         self.assertEqual(len(backup["resume_outcome_bindings"]), 1)
         with self.assertRaises(ProfileRestoreError):
             preview_profile_restore(backup)
+
+    def test_retracted_outcomes_are_not_resurrected_by_backup_restore(self):
+        record = read_resume_outcome_record(self.store, "fixture", self.application_id)
+        retracted_id = next(event["event_id"] for event in record["events"]
+                            if event["kind"] == "OFFER")
+        retract_observed_outcome(
+            self.store, "fixture", self.application_id, retracted_id)
+        backup = export_profile_backup(
+            self.store, "fixture", output_dir=self.root)
+        self.assertEqual(len(backup["resume_outcome_events"]), 2)
+        self.assertNotIn(retracted_id, {
+            event["id"] for event in backup["resume_outcome_events"]})
+        source_analysis = analyze_resume_outcomes(
+            self.store, "fixture", "2026-11-01T00:00:00+00:00",
+            "2026-11-05T00:00:00+00:00")
+        self.assertEqual(source_analysis["totals"]["counts"]["offer"], 0)
+
+        restored_store, profile_id = self._restore(backup, "retracted")
+        with restored_store.engine.connect() as connection:
+            restored_application = connection.execute(select(
+                m.applications.c.id).where(
+                    m.applications.c.profile_id == profile_id)).scalar_one()
+        restored_analysis = analyze_resume_outcomes(
+            restored_store, profile_id, "2026-11-01T00:00:00+00:00",
+            "2026-11-05T00:00:00+00:00")
+        self.assertEqual(restored_analysis["totals"], source_analysis["totals"])
+        restored_record = read_resume_outcome_record(
+            restored_store, profile_id, restored_application)
+        self.assertEqual([event["kind"] for event in restored_record["events"]],
+                         ["RESPONSE", "SCREEN"])
+        with restored_store.engine.connect() as connection:
+            self.assertEqual(len(list(connection.execute(select(events)).mappings())), 2)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(len(list(connection.execute(select(events)).mappings())), 3)
+            self.assertIsNotNone(connection.execute(select(events.c.retracted_at).where(
+                events.c.id == retracted_id)).scalar_one())
+
+    def test_applied_on_day_and_analytics_window_survive_backup_restore(self):
+        corrected = correct_submitted_resume_version(
+            self.store, "fixture", self.application_id, applied_on="2026-11-03")
+        self.assertEqual(corrected["applied_on"], "2026-11-03")
+        self.assertEqual(corrected["reported_at"],
+                         "2026-11-01T10:00:00.000000+00:00")
+        backup = export_profile_backup(
+            self.store, "fixture", output_dir=self.root)
+        self.assertEqual(backup["resume_outcome_bindings"][0]["applied_on"], "2026-11-03")
+
+        restored_store, profile_id = self._restore(backup, "applied-on")
+        applications, _documents, binding_rows, _event_rows = self._restored_graph(
+            restored_store, profile_id)
+        self.assertEqual(len(binding_rows), 1)
+        self.assertEqual(binding_rows[0]["applied_on"], "2026-11-03")
+        self.assertEqual(binding_rows[0]["reported_at"], corrected["reported_at"])
+        restored_application = applications[0]["id"]
+        self.assertEqual(restored_application,
+                         binding_rows[0]["application_id"])
+        in_window = analyze_resume_outcomes(
+            restored_store, profile_id, "2026-11-03T00:00:00+00:00",
+            "2026-11-03T23:59:59+00:00")
+        self.assertEqual(in_window["sample_size"], 1)
+        self.assertEqual(in_window["totals"]["counts"]["screen"], 1)
+        outside_window = analyze_resume_outcomes(
+            restored_store, profile_id, "2026-11-01T00:00:00+00:00",
+            "2026-11-01T23:59:59+00:00")
+        self.assertEqual(outside_window["sample_size"], 0)
+
+    def test_schema2_backup_without_applied_on_restores_derived_day(self):
+        backup = export_profile_backup(
+            self.store, "fixture", output_dir=self.root)
+        self.assertEqual(backup["schema_version"], 2)
+        binding = backup["resume_outcome_bindings"][0]
+        reported_day = binding["reported_at"][:10]
+        self.assertEqual(reported_day, "2026-11-01")
+        binding.pop("applied_on")
+        self.assertNotIn("applied_on", binding)
+
+        preview = preview_profile_restore(backup)
+        self.assertEqual(preview["counts"]["resume_outcome_bindings"], 1)
+        restored_store, profile_id = self._restore(backup, "legacy-schema2")
+        applications, _documents, binding_rows, _event_rows = self._restored_graph(
+            restored_store, profile_id)
+        self.assertEqual(len(binding_rows), 1)
+        self.assertEqual(binding_rows[0]["applied_on"], reported_day)
+        self.assertEqual(binding_rows[0]["reported_at"],
+                         self.binding["reported_at"])
+        record = read_resume_outcome_record(
+            restored_store, profile_id, applications[0]["id"])
+        self.assertEqual(record["binding"]["applied_on"], reported_day)
+        analysis = analyze_resume_outcomes(
+            restored_store, profile_id, "2026-11-01T00:00:00+00:00",
+            "2026-11-05T00:00:00+00:00")
+        self.assertEqual(analysis["sample_size"], 1)
+        self.assertEqual(analysis["totals"]["counts"]["response"], 1)
 
 
 if __name__ == "__main__":
