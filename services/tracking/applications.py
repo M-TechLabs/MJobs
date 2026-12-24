@@ -14,14 +14,57 @@ PIPELINE_STATUSES = {
     "SAVED", "READY", "APPLIED", "RECRUITER_CONTACT", "INTERVIEW",
     "TECHNICAL_INTERVIEW", "FINAL_INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN",
 }
+APPLIED_PIPELINE_STATUSES = frozenset({
+    "APPLIED", "RECRUITER_CONTACT", "INTERVIEW", "TECHNICAL_INTERVIEW",
+    "FINAL_INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN",
+})
+TRACKING_EVIDENCE_ACTIONS = ("APPLICATION_PIPELINE_STATUS", "EXTERNAL_APPLICATION_REPORTED")
+TRACKING_ATTRIBUTIONS = frozenset({
+    "USER_REPORTED", "EXTERNAL_USER_REPORTED", "USER_REPORTED_EMAIL",
+})
+EXTERNAL_REPORT_SOURCES = frozenset({"MANUAL", "REFERRAL", "BROWSER", "OTHER"})
 ATTRIBUTION = "USER_REPORTED"
 ENTITY_PREFIX = "application-tracking"
 TRACKING_ACTIONS = ("APPLICATION_PIPELINE_STATUS", "APPLICATION_NOTE",
                     "EXTERNAL_APPLICATION_REPORTED")
+_EVIDENCE_HISTORY_BOUND = 1000
 
 
 def _entity(profile_id: str, application_id: str) -> str:
     return identity(ENTITY_PREFIX, profile_id, application_id)
+
+
+def has_applied_tracking_evidence(connection, profile_id: str,
+                                  application_id: str) -> bool:
+    """Return True when durable tracking proves a prior application report.
+
+    State is intentionally not inferred from silence. Malformed, unexpected or
+    excessive tracking history fails closed as applied so a duplicate
+    submission cannot use corrupt evidence as permission.
+    """
+    entity = _entity(profile_id, application_id)
+    rows = connection.execute(select(m.audit.c.action, m.audit.c.payload).where(
+        m.audit.c.entity_id == entity,
+        m.audit.c.action.in_(TRACKING_EVIDENCE_ACTIONS),
+    ).limit(_EVIDENCE_HISTORY_BOUND + 1)).mappings().all()
+    if len(rows) > _EVIDENCE_HISTORY_BOUND:
+        return True
+    for row in rows:
+        if row["action"] == "EXTERNAL_APPLICATION_REPORTED":
+            return True
+        if row["action"] != "APPLICATION_PIPELINE_STATUS":
+            return True
+        payload = row["payload"]
+        if not isinstance(payload, dict):
+            return True
+        status = payload.get("status")
+        if status is None:
+            continue
+        if not isinstance(status, str) or status not in PIPELINE_STATUSES:
+            return True
+        if status in APPLIED_PIPELINE_STATUSES:
+            return True
+    return False
 
 
 def _rows(store, entities):

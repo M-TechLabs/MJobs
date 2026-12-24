@@ -1,0 +1,35 @@
+{
+  "fixture_only": true,
+  "provider": "ziprecruiter",
+  "expected_registration": false,
+  "expected_error_code": "SOURCE_UNSUPPORTED",
+  "collection_strategy": "DISABLED",
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "policy": {
+    "max_retries": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "terms_effective_date": "August 11, 2026",
+    "scraping_prohibited": true,
+    "official_public_mcp_documented": true,
+    "direct_mcp_access_established": false,
+    "prior_mcp_initialize_http_status": 403,
+    "third_party_collection_grant_found": false
+  },
+  "policy_responses": {
+    "synthetic": true,
+    "terms_com_http_status": 403,
+    "terms_global_http_status": 200,
+    "robots_txt_http_status": 200,
+    "llms_txt_http_status": 200,
+    "partner_docs_http_status": 403
+  }
+}

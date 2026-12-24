@@ -8,6 +8,7 @@ import re
 import stat
 import tempfile
 from threading import Lock
+import unicodedata
 
 from sqlalchemy import func, select, text
 
@@ -38,6 +39,27 @@ _QUESTION_NEGATION = re.compile(
     re.IGNORECASE,
 )
 _FUZZY_FILLER_WORDS = frozenset({"a", "an", "the", "please"})
+_FOLDABLE_RUN = re.compile(r"[\x00-\u052f]+")
+# The only characters a question key may discard or read as a space are listed
+# here. Keep identical to the browser matcher. Letters and digits are explicit
+# ranges because Python and browsers ship different Unicode versions.
+_QUESTION_QUOTES = re.compile(r"[\"'\xab\xbb\u2018-\u201f\u2039\u203a\u300c-\u300f\uff02\uff07]")
+_QUESTION_SPACE = "\t\n\v\f\r \x85\xa0\u1680" + "".join(map(chr, range(0x2000, 0x200B))) + "\u2028\u2029\u202f\u205f\u3000"
+_QUESTION_ENDING = ".?!\u2026\u3002\uff1f\uff01:,;"
+# A trailing "(required)" label is an instruction, not part of the question.
+_QUESTION_REQUIRED_SUFFIX = re.compile(
+    f"[{_QUESTION_SPACE}]*\\([{_QUESTION_SPACE}]*required"
+    f"[{_QUESTION_SPACE}]*\\)[{_QUESTION_SPACE}{_QUESTION_ENDING}]*\\Z")
+# A final dash is a label mark when spaced or long; "C-" keeps its hyphen.
+_QUESTION_LONG_DASHES = "\u2013\u2014\u2015"
+_QUESTION_DASHES = "-\u2010\u2011\u2012\u2212" + _QUESTION_LONG_DASHES
+_DIGIT = r"[0-9\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\uff10-\uff19]"
+_LETTER = r"[a-z\xdf-\xf6\xf8-\u024f\u0386\u0388-\u03ce\u0400-\u0481\u048a-\u052f]"
+_SEPARATOR = r"[,:;()\[\]{}]"
+# A comma, colon, semicolon or bracket, unless it sits between two digits.
+_QUESTION_SEPARATOR = re.compile(f"(?<!{_DIGIT}){_SEPARATOR}|{_SEPARATOR}(?!{_DIGIT})")
+_LETTER_HYPHEN = re.compile(f"(?<={_LETTER})[-\u2010\u2011](?={_LETTER})")
+_QUESTION_GAP = re.compile(f"[{_QUESTION_SPACE}]+")
 
 _EXPORT_LOCKS_GUARD = Lock()
 _EXPORT_LOCKS = {}
@@ -190,50 +212,74 @@ def _answer_export_path(application_root, version, file_name):
 
 
 def normalize_question(value):
-    # Keep the ASCII token behavior identical to the browser matcher.
-    return " ".join(re.findall(r"[a-z0-9]+", value.lower()))
+    """Fold case, spacing and label punctuation; keep everything else.
+
+    Quotes and listed whitespace separate words. A comma, colon, semicolon or
+    bracket does too unless it sits between digits, and a hyphen does between
+    letters. Sentence punctuation and label marks are dropped at the end, and a
+    trailing "(required)" label is removed. Only a separate star at the very
+    start or end is dropped, never one attached to a word. All other characters
+    stay, so "C ++", "C", "C*", "C-" and "$1,000" remain different. No Unicode
+    category is consulted; case and NFC are folded only below U+0530. Keep this
+    identical to the browser matcher.
+    """
+    folded = _FOLDABLE_RUN.sub(
+        lambda run: unicodedata.normalize("NFC", run[0]).lower(), value)
+    text = _QUESTION_QUOTES.sub(" ", folded.replace("\u266f", "#"))
+    text = _QUESTION_REQUIRED_SUFFIX.sub("", text)
+    text = _LETTER_HYPHEN.sub(" ", _QUESTION_SEPARATOR.sub(" ", text))
+    end = len(text)
+    while end:
+        last = text[end - 1]
+        if not (last in _QUESTION_SPACE or last in _QUESTION_ENDING
+                or last in _QUESTION_LONG_DASHES
+                or (last in _QUESTION_DASHES and end > 1 and text[end - 2] in _QUESTION_SPACE)
+                or (last == "*" and end > 1 and text[end - 2] in _QUESTION_SPACE)):
+            break
+        end -= 1
+    normalized = _QUESTION_GAP.sub(" ", text[:end]).strip(" ")
+    if normalized.startswith("* "):
+        normalized = normalized[2:]
+    return normalized
 
 
 _SEMANTIC_QUESTION_REWRITES = (
     # Curate only this ordinary scheduling pair. Weekday availability and
     # sensitive/legal questions stay outside this equivalence.
-    (re.compile(r"\b(are you available (?:to work )?(?:on )?weekends|can you work (?:on )?weekends)\b",
-                re.IGNORECASE),
+    (re.compile(r"(?<![^ ])(are you available (?:to work )?(?:on )?weekends|can you work (?:on )?weekends)(?![^ ])"),
      "can you work weekends"),
     # Match only the direct relocation-preference pair, not travel or location
     # requirements, which may carry different constraints.
-    (re.compile(r"\b(?:are you open to relocation|are you willing to relocate)\b",
-                re.IGNORECASE), "are you willing to relocate"),
-    (re.compile(r"\b(coding|software development)\s+languages?\b", re.IGNORECASE),
+    (re.compile(r"(?<![^ ])(?:are you open to relocation|are you willing to relocate)(?![^ ])"), "are you willing to relocate"),
+    (re.compile(r"(?<![^ ])(coding|software development) +languages?(?![^ ])"),
      "programming languages"),
     # "Provider" and "platform" are interchangeable here only as part of the
     # ordinary cloud experience prompt. This bounded rewrite is not a general
     # semantic model; sensitive and legal prompts remain excluded separately.
-    (re.compile(r"\bcloud providers\b", re.IGNORECASE), "cloud platforms"),
+    (re.compile(r"(?<![^ ])cloud providers(?![^ ])"), "cloud platforms"),
     # Expand one standard IT operations acronym; do not equate adjacent fields
     # such as service desk or service delivery with service management.
-    (re.compile(r"\bitsm\b", re.IGNORECASE), "it service management"),
+    (re.compile(r"(?<![^ ])itsm(?![^ ])"), "it service management"),
     # Expand this specific business-software acronym without rewriting other
     # uses of CRM, such as customer-response management.
-    (re.compile(r"\bcrm\b", re.IGNORECASE), "customer relationship management"),
+    (re.compile(r"(?<![^ ])crm(?![^ ])"), "customer relationship management"),
     # Normalize the role label while preserving surrounding tense and intent;
     # current, targeted, and desired roles remain distinguishable by their words.
-    (re.compile(r"\bjob titles\b", re.IGNORECASE), "positions"),
-    (re.compile(r"\bjob title\b", re.IGNORECASE), "position"),
+    (re.compile(r"(?<![^ ])job titles(?![^ ])"), "positions"),
+    (re.compile(r"(?<![^ ])job title(?![^ ])"), "position"),
     # These whole degree-question forms ask whether the same credential was
     # completed. Pursuing or studying toward it is deliberately not equivalent.
-    (re.compile(r"\bhave you (?:earned|completed) (?:a|your) bachelor(?:'|\s)?s degree\b",
-                re.IGNORECASE), "have you earned a bachelors degree"),
+    (re.compile(r"(?<![^ ])have you (?:earned|completed) (?:a|your) bachelor(?:'| )?s degree(?![^ ])"), "have you earned a bachelors degree"),
     # Normalize only the skill-question stem; the skill and its context must
     # remain identical for experience wording to match prior use.
-    (re.compile(r"\bdo you have experience (?:with|using)\b", re.IGNORECASE),
+    (re.compile(r"(?<![^ ])do you have experience (?:with|using)(?![^ ])"),
      "have you used"),
-    (re.compile(r"\b(what|which)\b", re.IGNORECASE), "which"),
-    (re.compile(r"\bworked with\b", re.IGNORECASE), "used"),
+    (re.compile(r"(?<![^ ])(what|which)(?![^ ])"), "which"),
+    (re.compile(r"(?<![^ ])worked with(?![^ ])"), "used"),
     # "Tech stack" is a common shorthand for "technology stack". Keep this
     # as a whole-phrase rewrite so unrelated uses of "tech" or "stack" do
     # not become semantic matches.
-    (re.compile(r"\btech stack\b", re.IGNORECASE), "technology stack"),
+    (re.compile(r"(?<![^ ])tech stack(?![^ ])"), "technology stack"),
 )
 
 
@@ -311,8 +357,8 @@ def match_answer_question(question, saved_question, minimum_confidence=0.75):
         score = 0.95
         return {"method": "CURATED_SEMANTIC", "score": score} if score >= minimum_confidence else None
 
-    left = normalized.split()
-    right = saved_normalized.split()
+    left = normalized.split(" ")
+    right = saved_normalized.split(" ")
     # Fuzzy matching allows only no-meaning filler word differences; token
     # substitutions, insertions and deletions of anything else are rejected.
     left_core = _fuzzy_core_tokens(left)

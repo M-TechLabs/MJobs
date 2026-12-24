@@ -1,0 +1,123 @@
+{
+  "challenge.html": {
+    "fields": [],
+    "reason": "CHALLENGE_PROTECTED",
+    "status": "REVIEW_REQUIRED"
+  },
+  "custom_question.html": {
+    "fields": [
+      {
+        "id": "email",
+        "name": "email",
+        "required": false,
+        "review_reason": null,
+        "type": "email"
+      },
+      {
+        "id": "motivation",
+        "name": "motivation",
+        "required": false,
+        "review_reason": "UNKNOWN_QUESTION",
+        "type": "textarea"
+      }
+    ],
+    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "status": "REVIEW_REQUIRED"
+  },
+  "documents.html": {
+    "fields": [
+      {
+        "id": "resume",
+        "name": "resume",
+        "required": false,
+        "review_reason": "SENSITIVE_FIELD",
+        "type": "file"
+      },
+      {
+        "id": "cover",
+        "name": "cover_letter",
+        "required": false,
+        "review_reason": "SENSITIVE_FIELD",
+        "type": "file"
+      }
+    ],
+    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "status": "REVIEW_REQUIRED"
+  },
+  "malformed.html": {
+    "fields": [],
+    "reason": "MARKUP_PARSE_FAILED",
+    "status": "REVIEW_REQUIRED"
+  },
+  "no_form.html": {
+    "fields": [],
+    "reason": "NO_FORM",
+    "status": "REVIEW_REQUIRED"
+  },
+  "protected_field.html": {
+    "fields": [
+      {
+        "id": "password",
+        "name": "password",
+        "required": false,
+        "review_reason": "CREDENTIAL_FIELD",
+        "type": "password"
+      }
+    ],
+    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "status": "REVIEW_REQUIRED"
+  },
+  "required_contact.html": {
+    "fields": [
+      {
+        "id": "email",
+        "name": "email",
+        "required": true,
+        "review_reason": "REQUIRED_FIELD_REVIEW",
+        "type": "email"
+      }
+    ],
+    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "status": "REVIEW_REQUIRED"
+  },
+  "sensitive_identity.html": {
+    "fields": [
+      {
+        "id": "ssn",
+        "name": "ssn",
+        "required": false,
+        "review_reason": "SENSITIVE_FIELD",
+        "type": "text"
+      }
+    ],
+    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "status": "REVIEW_REQUIRED"
+  },
+  "standard_contact.html": {
+    "fields": [
+      {
+        "id": "candidate-name",
+        "name": "full_name",
+        "required": false,
+        "review_reason": null,
+        "type": "text"
+      },
+      {
+        "id": "candidate-email",
+        "name": "email",
+        "required": false,
+        "review_reason": null,
+        "type": "email"
+      },
+      {
+        "id": "candidate-phone",
+        "name": "phone",
+        "required": false,
+        "review_reason": null,
+        "type": "tel"
+      }
+    ],
+    "reason": null,
+    "status": "ANALYZED"
+  }
+}

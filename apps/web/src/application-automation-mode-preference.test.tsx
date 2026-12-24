@@ -55,7 +55,7 @@ describe('application automation mode preference', () => {
     const region = getByRole(container, 'region', {name: 'Application automation preference'});
     expect(getByText(region, 'No automation mode preference is saved.')).toBeTruthy();
     expect(region.textContent).toContain('EXTERNAL_SUBMISSION_DISABLED');
-    expect(region.textContent).toContain('Application actions use their own approval controls.');
+    expect(region.textContent).toContain('Application actions still use their own approval controls.');
     const select = getByLabelText(region, 'Preferred application mode') as HTMLSelectElement;
     expect(select.querySelector('option[value="AUTO_SUBMIT"]')?.hasAttribute('disabled')).toBe(true);
     const save = getByRole(region, 'button', {name: 'Save preference'}) as HTMLButtonElement;

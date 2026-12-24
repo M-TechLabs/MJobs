@@ -28,7 +28,10 @@ export type PrivateAudioStore = {
    * the expected version and never revives older bytes.
    */
   compensate(scope: PrivateAudioScope, expectedVersion: string, previous: PrivateAudioRecord | null, generation: number): Promise<CompensationOutcome>;
-  /** Deletes expired clips and clips whose session is no longer kept for this profile/job, then returns surviving metadata. */
+  /**
+   * Deletes expired clips and clips whose session is no longer kept for this profile/job, bumps each deleted
+   * session's consent generation in the same transaction, then returns surviving metadata.
+   */
   reconcile(profileId: string, jobId: string, keptSessionIds: ReadonlySet<string>, now: number): Promise<PrivateAudioMeta[]>;
 };
 
@@ -267,7 +270,7 @@ export function createPrivateAudioStore(
 
     async reconcile(profileId, jobId, keptSessionIds, now) {
       return withDatabase(factoryProvider(), async db => {
-        const {transaction, clips} = openTransaction(db, 'readwrite');
+        const {transaction, clips, bounds} = openTransaction(db, 'readwrite');
         const rows = await requestValue(clips.getAll());
         const survivors: PrivateAudioMeta[] = [];
         for (const row of rows) {
@@ -275,7 +278,13 @@ export function createPrivateAudioStore(
           const stored = rowOf(row);
           if (!stored || stored.profileId !== profileId || stored.jobId !== jobId) continue;
           const expired = stored.expiresAt !== null && Date.parse(stored.expiresAt) <= now;
-          if (expired || !keptSessionIds.has(stored.sessionId)) clips.delete(stored.key);
+          if (expired || !keptSessionIds.has(stored.sessionId)) {
+            clips.delete(stored.key);
+            // Expiry or session removal is also a consent boundary: bump the generation atomically so a late
+            // write authorized under the old generation cannot restore deleted bytes.
+            const generation = await readGeneration(bounds, stored);
+            bounds.put({key: boundaryKey(stored), generation: generation + 1});
+          }
           else survivors.push(metaOf(stored));
         }
         await transactionDone(transaction);

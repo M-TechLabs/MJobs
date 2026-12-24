@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import threading
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -13,6 +14,7 @@ from sqlalchemy import select
 from packages.persistence import models as m
 from packages.persistence.store import Store
 
+from services.discovery.sources import arbeitnow, http_client
 from services.discovery.sources.arbeitnow import (
     API_URL, LISTING_HOSTS, MAX_PAGE_ITEMS, MAX_RESPONSE_BYTES,
     Arbeitnow, company_identity,
@@ -544,10 +546,13 @@ def test_decode_time_is_charged_to_request_deadline(payload):
         return result
 
     adapter = adapter_for(payload, request_timeout=10)
-    with patch("services.discovery.sources.arbeitnow.time.monotonic", side_effect=lambda: instant[0]), \
+    fake_time = SimpleNamespace(monotonic=lambda: instant[0], sleep=lambda _seconds: None)
+    with patch.object(arbeitnow, "time", fake_time), \
+            patch.object(http_client, "time", fake_time), \
             patch("services.discovery.sources.arbeitnow.json.loads", side_effect=decode):
         with pytest.raises(SourceError, match="^SOURCE_TIME_LIMIT$"):
             adapter.search()
+    assert instant[0] == 11.0, "the limit must come after decoding, not before"
     assert adapter.health() == "SOURCE_TIME_LIMIT"
 
 
@@ -615,8 +620,7 @@ def test_rate_wait_respects_schedule_and_cancellation_without_wall_clock_sleep()
             raise stop
 
     adapter = Arbeitnow(rate_limit=600, check=check)
-    with patch("services.discovery.sources.arbeitnow.time.monotonic", side_effect=lambda: instant[0]), \
-            patch("services.discovery.sources.arbeitnow.time.sleep", side_effect=sleep):
+    with patch.object(arbeitnow, "time", SimpleNamespace(monotonic=lambda: instant[0], sleep=sleep)):
         adapter._wait_for_rate_limit()
         adapter._wait_for_rate_limit()
         assert instant[0] == pytest.approx(0.1)

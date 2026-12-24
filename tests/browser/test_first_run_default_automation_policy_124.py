@@ -25,6 +25,7 @@ from packages.persistence.store import Store
 from services.discovery.sources.collect import collect_source
 from services.discovery.matching import recalculate
 from services.documents.history import application_documents
+from services.matching.engine import format_match_score
 from services.documents.templates import BASE_TEMPLATE
 from workers.tasks import execute_operation
 
@@ -303,7 +304,7 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
                     card = page.locator(".job-grid .job-list .job-card").filter(
                         has_text="Synthetic Python Engineer")
                     expect(card).to_be_visible()
-                    expected_score = f"{int(float(score) + 0.5)}%"
+                    expected_score = format_match_score(score)
                     expect(card.locator(".job-ledger-grade .score")).to_contain_text(expected_score)
                     self.assertNotIn("Unscored", card.inner_text())
                     card.click()

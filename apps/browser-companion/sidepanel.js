@@ -395,7 +395,7 @@ function readCaptureForm() {
 
 function resetDraftReview(message = 'Match this page to a saved job to enable review.') {
   draftReviewResult.hidden = true;
-  for (const id of ['draft-review-before', 'draft-review-after', 'draft-review-facts']) byId(id).textContent = '';
+  for (const id of ['draft-review-before', 'draft-review-after', 'draft-review-diff', 'draft-review-facts']) byId(id).textContent = '';
   draftReviewButton.disabled = !(matchState === 'MATCH' && matchedJob && selectedProfileId());
   draftReviewStatus.textContent = message;
 }
@@ -1126,6 +1126,7 @@ async function reviewSavedDraft() {
     }
     byId('draft-review-before').textContent = reviewed.beforeText;
     byId('draft-review-after').textContent = reviewed.afterText;
+    byId('draft-review-diff').textContent = adapter.textDiff(reviewed.beforeText, reviewed.afterText);
     byId('draft-review-facts').textContent = `${reviewed.factEvidence.length} approved fact${reviewed.factEvidence.length === 1 ? '' : 's'} verified for revision ${reviewed.identity.artifactRevision}. Read-only: nothing was edited, saved or submitted.`;
     draftReviewResult.hidden = false;
     draftReviewButton.disabled = false;

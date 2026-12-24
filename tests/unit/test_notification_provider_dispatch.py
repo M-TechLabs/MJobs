@@ -130,7 +130,7 @@ def test_capabilities_use_actual_classes_without_constructing_or_reading_credent
 
 @pytest.mark.parametrize("provider", PROVIDERS)
 @pytest.mark.parametrize("command", [
-    ["run", "--once"], ["status"], ["health"], ["retry", "a" * 64],
+    ["run", "--once"], ["status"], ["health"], ["retry", "a" * 64], ["validate"],
 ])
 def test_disabled_cli_never_imports_providers_or_creates_journal(
         tmp_path, monkeypatch, capsys, provider, command):
@@ -140,6 +140,7 @@ def test_disabled_cli_never_imports_providers_or_creates_journal(
     guard_imports(monkeypatch)
     monkeypatch.setattr(cli, "create_provider", forbidden)
     monkeypatch.setattr(cli, "DeliveryJournal", forbidden)
+    monkeypatch.setattr(cli, "validate_provider", forbidden)
     assert cli.main(["--config", str(path), *command]) == 0
     assert json.loads(capsys.readouterr().out) == {"enabled": False, "result": "DISABLED"}
     assert not Path(data["state_path"]).exists()

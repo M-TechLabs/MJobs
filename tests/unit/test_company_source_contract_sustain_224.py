@@ -15,7 +15,7 @@ from services.discovery.sources.errors import SourceError
 COMPANY_ATS_PROVIDERS = frozenset({"greenhouse", "lever"})
 GLOBAL_SOURCE_PROVIDERS = frozenset({"remotive", "wwr", "remoteok", "arbeitnow", "usajobs", "yubhub"})
 PUBLIC_LISTING_PROVIDERS = frozenset({"testedrecruits"})
-BROWSER_SOURCE_PROVIDERS = frozenset({"browser"})
+BROWSER_SOURCE_PROVIDERS = frozenset({"browser", "accessibility"})
 SANDBOX_PREVIEW_SOURCE_PROVIDERS = frozenset({"remoterocketship"})
 
 
