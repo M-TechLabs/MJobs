@@ -28,7 +28,7 @@ from services.company_discovery.flywheel import directly_monitored, discover_com
 from services.company_discovery.resolution import resolve_company
 from services.company_discovery.domains import record_company_domain
 from services.discovery.lifecycle import capture_revision, observe_fixture_posting, resolve_lifecycle
-from services.discovery.matching import build_explanation
+from services.discovery.matching import score_ordinary_match
 from services.audit_history import record_job_discovered, record_match_scored
 
 MAX_MOCK_RESPONSE_BYTES = 2_000_000
@@ -305,6 +305,13 @@ def discover(store, mock_origin, profile_id, check=None, profile_version=None, *
             if import_guard is not None:
                 import_guard(connection)
             client.check()
+            from services.matching.user_match_feedback import (
+                list_feedback_preferences_on,
+            )
+            feedback_preferences = (
+                list_feedback_preferences_on(connection, profile_id)["items"]
+                if profile is not None else []
+            )
             for company_id, source in sources.items():
                 client.check()
                 upsert(connection, m.companies, {"id": company_id, "name": source["company"], "domain": source["domain"]})
@@ -383,7 +390,9 @@ def discover(store, mock_origin, profile_id, check=None, profile_version=None, *
                 observe_fixture_posting(connection, identity(source, row['source_job_id']))
                 resolve_lifecycle(connection, job_id)
                 if not capture_only:
-                    explanation = build_explanation(job, profile)
+                    explanation = score_ordinary_match(
+                        job, profile, feedback_preferences=feedback_preferences,
+                    )
                     had_profile_match = connection.execute(select(m.matches.c.id).where(
                         m.matches.c.job_id == job_id,
                         m.matches.c.profile_id == profile_id,

@@ -7,7 +7,7 @@ preempted. Retry delays and cancellation remain independent eligibility gates.
 """
 from datetime import datetime, timezone
 
-from services.discovery.matching import build_explanation
+from services.discovery.matching import score_ordinary_match
 from services.documents.tailor import target_fingerprint
 from services.matching.queue_priority import calculate_job_queue_priority
 
@@ -16,13 +16,15 @@ POLICY = "fresh-preparation-v1"
 AGING_SECONDS = 3600
 
 
-def admission_snapshot(job, profile, timestamp):
+def admission_snapshot(job, profile, timestamp, *, feedback_preferences=None):
     """Freeze the queue decision and its date evidence at admission.
 
     Provenance is additive to the v1 snapshot. Later job edits or passing time
     do not reinterpret this evidence; only waiting-time aging changes priority.
     """
-    explanation = build_explanation(job, profile)
+    explanation = score_ordinary_match(
+        job, profile, feedback_preferences=feedback_preferences,
+    )
     coverage = explanation["components"]["skill_evidence_coverage"]
     score = explanation["score"] if coverage["possible_weight"] > 0 else None
     priority = calculate_job_queue_priority(job, score, now=timestamp)
