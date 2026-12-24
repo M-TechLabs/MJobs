@@ -357,8 +357,13 @@ class WorkhorseFixtureAdmissionTests(unittest.TestCase):
     def test_only_explicit_disposable_ci_redis_is_admitted(self):
         self.assertEqual(admit_redis("redis://127.0.0.1:6379/0"),
                          "redis://127.0.0.1:6379/0")
+        self.assertEqual(admit_redis("redis://127.0.0.1:6379/1"),
+                         "redis://127.0.0.1:6379/1")
+        self.assertEqual(admit_redis("redis://127.0.0.1:6379/15"),
+                         "redis://127.0.0.1:6379/15")
         for target in (None, "", "redis://remote.invalid:6379/0",
-                       "redis://127.0.0.1:6379/1", "redis://127.0.0.1:6380/0",
+                       "redis://127.0.0.1:6379/16", "redis://127.0.0.1:6379/",
+                       "redis://127.0.0.1:6379/format", "redis://127.0.0.1:6380/0",
                        "redis://user:secret@127.0.0.1:6379/0",
                        "redis://127.0.0.1:6379/0?db=0",
                        "redis://127.0.0.1:6379/0#fragment"):

@@ -77,6 +77,44 @@ host does not establish employer or ATS authority. The exact public-access scope
 two-request limits, manual routes and qualification state are documented in
 docs/sources/USAJOBS.md.
 
+## HiringCafe blocked evaluation — MJ-REQ-017.S04
+
+No `hiringcafe` source is registered. HiringCafe publishes no documented public
+unauthenticated jobs API or feed for third-party collection; its Terms and
+Conditions (effective August 28, 2024) restrict material to personal use and
+prohibit republishing, reproducing/duplicating/copying, selling, or
+redistributing it. Its Privacy Policy describes public job-search tools inside
+HiringCafe's own Claude Connector and ChatGPT app, but the connector
+documentation page returned HTTP 403 Cloudflare challenge and no third-party
+collection grant was found. `https://hiringcafe.com/robots.txt` returned HTTP
+200 crawler guidance (not a collection contract); the terms page returned HTTP
+403 Cloudflare challenge. No retries, alternate headers, browser emulation,
+proxies, session state, or jobs/API endpoint requests were attempted, and code,
+fixtures, and tests make no network calls. All capabilities remain unsupported
+and undeclared. Deterministic contract fixtures live in
+`tests/fixtures/hiringcafe_source_assessment.json` and
+`tests/unit/test_hiringcafe_source.py`; the full blocker and re-evaluation
+condition are documented in `docs/sources/HIRINGCAFE.md` and
+`docs/evidence/2026-12-23-mj-req-017-s04-hiringcafe-evaluation.json`.
+
+## Remote Rocketship sandbox preview and terms boundary — MJ-REQ-017.S06
+
+The `remoterocketship` provider is registered only for the provider's documented
+no-key fictional sandbox preview (`sandbox_preview: true`), with MANUAL strategy
+and DISCOVERY only; credentials are rejected and `fetch()`/`normalize()` are
+unsupported. Live searches require the provider's documented Jobs API with a
+personal key tied to an active paid subscription. The provider's Terms of
+Service prohibit scraping the Platform, automated browser sessions, and request
+bursts that mimic scraping, limit response caching to 24 hours, and prohibit
+historical archiving, bulk exports, or resale of its dataset. No scraping,
+browser automation, paid credential path, or live collection is implemented.
+Live validation is NOT_RUN under the scoped evaluation because live provider
+calls stay off. Deterministic fixture/tests live in
+`tests/fixtures/remoterocketship_source_assessment.json` and
+`tests/unit/test_remoterocketship_source_evaluation.py`; full limits and the
+re-evaluation condition are in `docs/sources/REMOTEROCKETSHIP.md` and
+`docs/evidence/2026-12-23-mj-req-017-s06-remoterocketship-evaluation.json`.
+
 ## Explicit source controls during collection
 
 Configured Greenhouse/Lever collectors reject disabled linked company sources before

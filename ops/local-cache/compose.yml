@@ -1,0 +1,109 @@
+name: mjobs-local-cache
+
+# Two local cache services for the mtl-local runners:
+#   * docker-mirror: pull-through cache for Docker Hub (read-only to clients)
+#   * layer-cache: writable registry backend (host loopback only) plus a
+#     read-only nginx door attached to the runners' network.
+#
+# Storage lives under MJOBS_CACHE_ROOT (default E:/MJobs/local-cache) so it can
+# be placed on D:, E:, or an Unraid share, and sized with MJOBS_CACHE_SIZE_GB.
+# Nothing is published to the host, LAN or internet. The layer cache write door
+# is the backend registry on the private cache network only; the trusted
+# one-shot main publisher attaches to that network.
+
+services:
+  docker-mirror:
+    image: registry:3@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
+    container_name: mjobs-docker-mirror
+    restart: unless-stopped
+    command: ["/etc/distribution/config.yml"]
+    volumes:
+      - type: bind
+        source: ${MJOBS_CACHE_ROOT:-E:/MJobs/local-cache}/mirror
+        target: /var/lib/registry
+      - type: bind
+        source: ${MJOBS_CACHE_ROOT:-E:/MJobs/local-cache}/config/registry-mirror.yml
+        target: /etc/distribution/config.yml
+        read_only: true
+    networks:
+      runners:
+        aliases:
+          - mjobs-docker-mirror
+          - docker-mirror
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:5000/v2/"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  layer-cache-backend:
+    image: registry:3@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
+    container_name: mjobs-layer-cache-backend
+    restart: unless-stopped
+    command: ["/etc/distribution/config.yml"]
+    volumes:
+      - type: bind
+        source: ${MJOBS_CACHE_ROOT:-E:/MJobs/local-cache}/layers
+        target: /var/lib/registry
+      - type: bind
+        source: ${MJOBS_CACHE_ROOT:-E:/MJobs/local-cache}/config/registry-layer-cache.yml
+        target: /etc/distribution/config.yml
+        read_only: true
+    networks:
+      cache-internal:
+        aliases:
+          - mjobs-layer-cache-backend
+          - layer-cache-backend
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:5000/v2/"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  layer-cache-ro:
+    image: nginx:alpine@sha256:df221db836e1754089190208cee7eeda94f233197056426eda74a43ab1abeac2
+    container_name: mjobs-layer-cache
+    restart: unless-stopped
+    depends_on:
+      - layer-cache-backend
+    volumes:
+      - type: bind
+        source: ${MJOBS_CACHE_ROOT:-E:/MJobs/local-cache}/config/nginx-readonly.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+    networks:
+      runners:
+        aliases:
+          - mjobs-layer-cache
+          - layer-cache
+      cache-internal:
+        aliases:
+          - layer-cache-ro
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  runners:
+    name: ${MJOBS_RUNNERS_NETWORK:-mjobs-main-integration-runners}
+    external: true
+  cache-internal:
+    name: mjobs-local-cache-internal
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${MJOBS_CACHE_SUBNET:-172.16.250.0/24}

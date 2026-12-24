@@ -123,8 +123,13 @@ def score_job_match(
     *,
     weights: Mapping[DimensionName, float] | None = None,
     company_preferences: Mapping[str, str] | None = None,
+    feedback_preferences: Sequence[Mapping[str, Any]] | None = None,
 ) -> JobMatchResult:
-    """Compute transparent match score and categorization for a job and profile."""
+    """Compute transparent match score and categorization for a job and profile.
+
+    Reviewed feedback preferences add deterministic explicit scoring factors;
+    omitted/empty preferences preserve the existing result exactly.
+    """
     if not isinstance(job, Mapping):
         raise ValueError("Job must be a mapping")
     if not isinstance(profile, Mapping):
@@ -135,6 +140,7 @@ def score_job_match(
         profile,
         weights=weights,
         company_preferences=company_preferences,
+        feedback_preferences=feedback_preferences,
     )
 
     score = components_result["score"]
@@ -174,11 +180,15 @@ def batch_score_job_matches(
     *,
     weights: Mapping[DimensionName, float] | None = None,
     company_preferences: Mapping[str, str] | None = None,
+    feedback_preferences: Sequence[Mapping[str, Any]] | None = None,
     sort_descending: bool = True,
 ) -> list[JobMatchResult]:
     """Score a batch of jobs with deterministic, jitter-free sorting."""
     scored: list[JobMatchResult] = [
-        score_job_match(job, profile, weights=weights, company_preferences=company_preferences)
+        score_job_match(
+            job, profile, weights=weights, company_preferences=company_preferences,
+            feedback_preferences=feedback_preferences,
+        )
         for job in jobs
     ]
 

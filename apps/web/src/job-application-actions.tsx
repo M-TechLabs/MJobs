@@ -12,14 +12,60 @@ export type JobApplicationActionsProps = {
   routeReviewRequired: boolean;
   preservedRouteId: string | null;
   onPrepare: (routeMode: JobApplicationRouteMode, routeId?: string) => void;
+  onGenerateResume?: () => void;
+  onGenerateCoverLetter?: () => void;
+  documentShortcutsDisabled?: boolean;
 };
+
+export type JobActionJumpTarget = {
+  id: string;
+  label: string;
+};
+
+export function jumpToJobActionSection(sectionId: string): boolean {
+  if (typeof document === 'undefined') return false;
+  const target = document.getElementById(sectionId);
+  if (!target) return false;
+  const prefersReducedMotion = typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
+  }
+  if (typeof target.focus === 'function') {
+    target.focus({ preventScroll: true });
+  }
+  return true;
+}
+
+export function JobActionsQuickNav({
+  targets,
+  onJump = jumpToJobActionSection,
+}: {
+  targets: readonly JobActionJumpTarget[];
+  onJump?: (sectionId: string) => void;
+}) {
+  if (!targets.length) return null;
+  return <nav className="job-detail-quick-actions" aria-label="Job quick actions">
+    <span className="job-detail-quick-actions-label">Jump to</span>
+    <div className="job-detail-quick-actions-list">
+      {targets.map(target => (
+        <button key={target.id} type="button" className="job-detail-quick-action-btn"
+          onClick={() => onJump(target.id)}>{target.label}</button>
+      ))}
+    </div>
+  </nav>;
+}
 
 export function JobApplicationActions({
   disabled, directRouteAvailable, distinctRouteCount, routePreference,
   selectedRouteId, routeReviewRequired, preservedRouteId, onPrepare,
+  onGenerateResume, onGenerateCoverLetter, documentShortcutsDisabled = false,
 }: JobApplicationActionsProps) {
   const explicitRouteRequired = routePreference === 'USER_CHOICE';
-  return <section className="job-detail-section job-application-actions" aria-label="Application actions">
+  const hasDocumentShortcuts = Boolean(onGenerateResume || onGenerateCoverLetter);
+  return <section id="job-application-actions-section" tabIndex={-1}
+    className="job-detail-section job-application-actions job-action-anchor" aria-label="Application actions">
     <h3>Prepare and apply</h3>
     <p>Preparing creates a factual resume and cover letter for review. These actions never submit to an employer.</p>
     <div className="job-application-action-row">
@@ -35,6 +81,17 @@ export function JobApplicationActions({
       <button type="button" className="ui-button ui-button-secondary" disabled={disabled || explicitRouteRequired || routeReviewRequired || distinctRouteCount < 1}
         onClick={() => onPrepare('ALL_DISTINCT')}>Apply via Distinct Routes ({distinctRouteCount})</button>
     </div>
+    {hasDocumentShortcuts && <div className="job-application-doc-shortcuts" role="group" aria-label="Document generation actions">
+      <div className="job-application-action-row">
+        {onGenerateResume && <button type="button" className="ui-button ui-button-quiet"
+          disabled={documentShortcutsDisabled}
+          onClick={onGenerateResume}>Generate Resume</button>}
+        {onGenerateCoverLetter && <button type="button" className="ui-button ui-button-quiet"
+          disabled={documentShortcutsDisabled}
+          onClick={onGenerateCoverLetter}>Generate Cover Letter</button>}
+      </div>
+      <p className="muted">Opens the review-first resume PDF page-fit or read-only cover letter preview section above.</p>
+    </div>}
     <p className="muted">Distinct routes are resolved by employer and requisition; duplicate postings are prepared once.</p>
   </section>;
 }

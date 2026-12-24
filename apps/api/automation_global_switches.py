@@ -4,6 +4,7 @@ from sqlalchemy.orm.exc import NoResultFound
 
 from packages.domain.profile import AutomationGlobalSwitches
 from packages.persistence.store import ProfileVersionConflict
+from services.automation.default_policy import automation_policy_for_profile
 from services.automation.global_switches import GlobalAutomationSwitchDisabled, require_global_switch
 
 
@@ -79,6 +80,7 @@ def create_automation_global_switches_router(store) -> APIRouter:
             "profile_id": profile_id,
             "version": profile["version"],
             "switches": switches.model_dump(),
+            "automation_policy": automation_policy_for_profile(profile),
         }
 
     @router.put(path)
@@ -109,6 +111,13 @@ def create_automation_global_switches_router(store) -> APIRouter:
             "profile_id": profile_id,
             "version": version,
             "switches": value.switches.model_dump(),
+            "automation_policy": automation_policy_for_profile({
+                **profile,
+                "preferences": {
+                    **(profile.get("preferences") or {}),
+                    "automation_switches": value.switches.model_dump(),
+                },
+            }),
         }
 
     return router

@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-122.A10-GENERIC-HTML-ADAPTER-20261223",
+  "requirement_id": "MJ-REQ-122.A10",
+  "parent_requirement_id": "MJ-REQ-122",
+  "github_issue": 355,
+  "issue_title": "[MJ-REQ-122.A10] Application adapter: Generic HTML",
+  "recorded_at_utc": "2026-12-23T22:02:00Z",
+  "status": "PARTIAL",
+  "candidate_verdict": "ISSUE_ACCEPTANCE_LIST_DEMONSTRATED_ON_LOCAL_REVIEW_ONLY_BOUNDARY_PENDING_INDEPENDENT_REVIEW",
+  "scope": "Generic HTML is independently traceable as a review-only static-form adapter: strict HTTPS route normalization now applies the repository's raw route-identity checks before URL parsing (rejecting leading/trailing/internal whitespace, C0, and non-ASCII authority or path bytes while allowing Unicode tracking query text), bounded single-form metadata extraction returns value-free fields that never auto-analyze, and phone-like field identifiers are not persisted. Deterministic synthetic fixture/contract tests cover exact capabilities, custom prompts under known field names, route normalization, privacy, and offline network/browser sentinels. Autofill, document upload, live form interaction, mock fixture upload, and submission remain unsupported and declared false.",
+  "repository": "M-TechLabs/MJobs",
+  "source": {
+    "branch": "MulattoTech/r-355",
+    "base_commit": "7649414d9a07b9e12086d216a5ece16b1abd7bca",
+    "tested_commit": "36195ac473c13bdd9f52a64e30590bdae5aaec64",
+    "evidence_only_on_top": true,
+    "changed_files": [
+      "services/applications/adapters/generic_html.py",
+      "services/applications/form_review_providers.py",
+      "tests/fixtures/generic_html_application_form.html",
+      "tests/unit/test_generic_html_adapter_355_contract.py",
+      "docs/evidence/2026-12-23-mj-req-122-a10-generic-html-adapter.json"
+    ],
+    "source_sha256": {
+      "services/applications/adapters/generic_html.py": "90E3C68657215E4226CDBEDE24F497131A67E567DB180986A0AE9F02488BA5AC",
+      "services/applications/form_review_providers.py": "1681BC1E045D8C24770346D627A97A2E7AF0A4137F89C9EEF63231215AC02928",
+      "tests/fixtures/generic_html_application_form.html": "9BA955217C69DE9FDBC98082D581CA699171D3CD22374BFDC73645841893B5BE",
+      "tests/unit/test_generic_html_adapter_355_contract.py": "FC3308DCC57ECA9603E46C4895B36D655F4AC75794C5C73FF8E443EB7C1F5665",
+      "tests/unit/test_generic_html_application_adapter.py": "BC54C90C415C4EF93EC0EED1DC999DDD954641158EF33CB689F3ED8BC155EAFC"
+    }
+  },
+  "gap_closed": {
+    "route_identity": "generic_html is now included in form_review_providers._ASCII_ROUTE_PROVIDERS, and GenericHTMLApplicationAdapter.normalize_route independently checks raw URL whitespace/control bytes and ASCII authority/path bytes before urlsplit. Leading whitespace and non-ASCII path spellings that the URL parser could erase or re-encode are rejected; a Unicode tracking query remains accepted.",
+    "identifier_privacy": "GenericHTMLApplicationAdapter now rejects phone-like normalized field identifiers using the same pattern used by other review adapters, so such identifiers are returned as null with UNSAFE_IDENTIFIER instead of being persisted in a review receipt.",
+    "prompt_rules": "PR #1972 custom-prompt review rules were not weakened or modified. A generic HTML field with a known label, placeholder, or name plus a custom aria-label/placeholder remains REVIEW_REQUIRED with UNKNOWN_QUESTION, and no prompt text is serialized."
+  },
+  "checks": [
+    {
+      "command": "python -m pytest -q tests/unit/test_generic_html_adapter_355_contract.py",
+      "result": "PASS",
+      "tests": 5,
+      "subtests": 14,
+      "details": "Exact capability declaration and review-only actions; deterministic value-free synthetic fixture report; custom prompt/known-name review gate; raw route identity rejection; phone-like identifier rejection; offline network/browser sentinels."
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_generic_html_adapter_355_contract.py tests/unit/test_generic_html_application_adapter.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_adapter_inspection_failure_225.py tests/unit/test_fleet_t05_dispatch_identity.py tests/unit/test_fleet_t05_registry.py tests/unit/test_fleet_t07_b_provider_contracts.py",
+      "result": "PASS",
+      "tests": 198,
+      "subtests": 76,
+      "details": "Targeted adapter unit contracts only; no full unit or integration suite was run."
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_fleet_t05_provider_dispatch.py",
+      "result": "PASS",
+      "tests": 5,
+      "subtests": 6,
+      "details": "Targeted provider dispatch and durable generic HTML structural review flow on SQLite with synthetic markup and MockTransport/Fake clients; no browser launch or submission."
+    },
+    {
+      "command": "python -m tools.verification.catalogue && python -m tools.verification.progress validate && python -m tools.verification.commit_provenance --commit HEAD && git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "bounded_live_read_only_validation": {
+    "url": "https://httpbin.org/forms/post",
+    "method": "GET",
+    "status_code": 200,
+    "content_type": "text/html; charset=utf-8",
+    "bytes_read": 1397,
+    "limits": "15-second timeout, 250000-byte read cap, redirects not followed, no credentials/cookies, no browser or JavaScript, no form interaction, no submission, no raw body retained",
+    "projection": "analyze_application_form('generic_html', bounded_bytes, route_url=url) returned REVIEW_REQUIRED / FORM_REQUIRES_HUMAN_REVIEW with 12 value-free fields and no raw markup, values, or prompts in the report.",
+    "result": "PASS"
+  },
+  "limitations": [
+    "The adapter remains metadata-only for one bounded static HTML form; generic browser DOM inspection, autofill, document upload, live form interaction, and submission remain unsupported and declared false.",
+    "External application submission remains OFF; no anti-bot or access-control circumvention was added.",
+    "The live check used a public non-ATS test-form page and did not exercise a real employer application system.",
+    "Full unit/integration suites, PostgreSQL/Redis, Compose/E2E, browser suites, and hosted CI were NOT_RUN locally; canonical acceptance matrices and issue state are unchanged and the coordinator/integration owner retains closure and publication decisions.",
+    "Independent non-author review on this draft head remains pending."
+  ],
+  "safety": {
+    "external_application_submission": "OFF",
+    "personal_data": "NOT_USED; sanitized synthetic fixture only",
+    "secret_or_settings_changes": "NONE",
+    "ci_or_workflow_changes": "NONE"
+  }
+}

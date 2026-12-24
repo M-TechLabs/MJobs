@@ -1,8 +1,9 @@
 """Append-only, profile-scoped feedback for matched jobs.
 
 Feedback is stored as an audit event and may produce a deterministic preference
-proposal. This service never edits saved preferences, match scores, eligibility,
-or application state.
+proposal. Explicitly reviewed preferences may be consumed by deterministic
+match/saved-search scoring and advisory priority. This service never edits saved
+preferences, in-place match scores, eligibility, or application state.
 """
 from __future__ import annotations
 
@@ -208,7 +209,8 @@ def apply_feedback_preference(store, profile_id, feedback_id, dimension, directi
     This is separate from feedback capture: callers must supply the ID of an
     existing profile-owned feedback event, an allowed proposal dimension, and
     an explicit INCREASE/DECREASE choice. The immutable event can influence
-    advisory priority only; it never mutates profile filters or eligibility.
+    deterministic match/saved-search scoring and advisory priority when matches
+    are scored; it never mutates profile filters or eligibility.
     """
     profile_id = _required_identifier(profile_id, "profile_id")
     feedback_id = _required_identifier(feedback_id, "feedback_id")
@@ -305,20 +307,31 @@ def apply_feedback_preference(store, profile_id, feedback_id, dimension, directi
     }
 
 
-def list_feedback_preferences(store, profile_id: str) -> dict:
-    """Return profile-scoped reviewed preferences with latest values by dimension."""
+def list_feedback_preferences(store, profile_id: str, *, connection=None) -> dict:
+    """Return profile-scoped reviewed preferences with latest values by dimension.
+
+    An existing transaction/snapshot connection may be supplied so scoring
+    writers and read-only projections observe one consistent profile scope.
+    """
     profile_id = _required_identifier(profile_id, "profile_id")
-    with store.engine.connect() as connection:
-        exists = connection.execute(select(m.profiles.c.id).where(
-            m.profiles.c.id == profile_id)).scalar_one_or_none()
-        if exists is None:
-            raise LookupError("Preference profile not found")
-        rows = connection.execute(select(
-            m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
-        ).where(
-            m.audit.c.entity_id == profile_id,
-            m.audit.c.action == "MATCH_PREFERENCE_APPLIED",
-        ).order_by(m.audit.c.timestamp, m.audit.c.id)).mappings().all()
+    if connection is not None:
+        return list_feedback_preferences_on(connection, profile_id)
+    with store.engine.connect() as owned_connection:
+        return list_feedback_preferences_on(owned_connection, profile_id)
+
+
+def list_feedback_preferences_on(connection, profile_id: str) -> dict:
+    """Return profile-scoped reviewed preferences using one supplied connection."""
+    exists = connection.execute(select(m.profiles.c.id).where(
+        m.profiles.c.id == profile_id)).scalar_one_or_none()
+    if exists is None:
+        raise LookupError("Preference profile not found")
+    rows = connection.execute(select(
+        m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
+    ).where(
+        m.audit.c.entity_id == profile_id,
+        m.audit.c.action == "MATCH_PREFERENCE_APPLIED",
+    ).order_by(m.audit.c.timestamp, m.audit.c.id)).mappings().all()
 
     items = []
     for row in rows:

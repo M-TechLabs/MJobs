@@ -129,13 +129,13 @@ class CompanySourceViewPaginationTests(unittest.TestCase):
         enriched_context_ids = []
 
         from services.company_discovery import company_context as cc_mod
-        orig_contexts = cc_mod.list_company_contexts
+        orig_contexts = cc_mod.list_company_contexts_page
 
-        def tracked_contexts(store, source_id):
+        def tracked_contexts(store, source_id, **kwargs):
             enriched_context_ids.append(source_id)
-            return orig_contexts(store, source_id)
+            return orig_contexts(store, source_id, **kwargs)
 
-        with patch("services.company_discovery.company_context.list_company_contexts", side_effect=tracked_contexts):
+        with patch("services.company_discovery.company_context.list_company_contexts_page", side_effect=tracked_contexts):
             for page_index in range(3):
                 params = {"profile_id": "fixture", "limit": 2}
                 if cursor is not None:
