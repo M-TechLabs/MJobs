@@ -4,10 +4,12 @@ Status: **PARTIAL**. #108 stays open. Draft PR #1969 tracks this slice; it remai
 draft, is not ready for merge, and claims no acceptance promotion.
 
 Branch `MulattoTech/dsh-108` includes current `origin/main`
-`891919b41bd76d7ba988254e5332956ef25a5582` merged without rebase or force-push
-(merge `2a8183b39`). This follow-up addresses the independent review NO-GO at
-`2a8183b39`. The tested source is the commit that updates this file; the PR body
-names the pushed head.
+`d69867f0e78f5230c43e32532c6c1cd7e2717f75` merged without rebase or force-push
+(merge `f02dcdd75d4f9304ca604eea22837121fd8b7e3a`, preserving both the legal
+declaration and source-submission-policy profile preferences). The latest review
+NO-GO was at `1bfa08fd5fd2facfe7eeb9d09839b959e24ab539`. The tested source commit is
+`db6460ea125c933f60e214c9aaa28fc49f03c2f9`; this docs-only follow-up records that
+commit and its executed checks, and the PR body names the pushed head.
 
 ## What this slice does
 - Profile screen has optional text inputs for criminal history, minimum age, conflicts of interest,
@@ -27,17 +29,41 @@ names the pushed head.
   legal or salary class is sensitive everywhere.
 - Age, truthfulness-attestation and related legal wording is recognized when mismapped to ordinary
   fields or reused in saved answers/exports/story citations. Optional legal or sensitive questions
-  mismapped to an ordinary profile path (for example `email`, including visa, misdemeanor,
-  non-compete and minor wording) now fail closed to UNKNOWN with no mappings. Ordinary
-  numeric/confirmation questions ("over 18 years of experience", "Please confirm the information
-  in your profile is current") stay ordinary.
+  mismapped to an ordinary profile path (for example `email`, including visa, misdemeanor and
+  non-compete wording) fail closed to UNKNOWN with no mappings. Ordinary numeric/confirmation
+  questions ("over 18 years of experience", "Please confirm the information in your profile is
+  current") stay ordinary.
 - The shared age pattern accepts reached, turned and attained wording with or without
-  "the age of" in both Python and the browser. `tests/fixtures/legal_question_sensitivity.json`
-  is the shared test table consumed by both languages.
+  "the age of" in both Python and the browser. Minor wording is sensitive only in age context
+  (for example "Are you a minor?"), not in ordinary incident, bug or version wording.
+  Current salary/compensation/pay wording fails closed for applicant or ambiguous questions while
+  clear non-applicant pay-band and compensation-system questions stay ordinary.
+  `services/answers/legal_question_classifier.json` names one shared `token_class` used by both
+  languages before `experience`, so non-ASCII tokens such as "développement" classify identically.
+  `tests/fixtures/legal_question_sensitivity.json` is the shared test table consumed by both
+  languages.
 - Answer matching, export and story-citation review gates share the same recognition rules; no saved
   answer is suggested or reused for these legal/salary questions. External submission stays OFF.
 
-## Review follow-up (NO-GO at `2a8183b39`)
+## Review follow-up (NO-GO at `1bfa08fd5`)
+- Independent review found bare `minor` in shared sensitive terms marked ordinary questions such as
+  "Describe a minor production incident you resolved.", "How do you handle minor bugs during a
+  release?" and "Have you worked with minor version upgrades?" sensitive. Removed bare `minor` from
+  the shared terms and kept age-context minor patterns only.
+- Independent review found current pay/current compensation matching was too broad. Narrowed the
+  rule to applicant or ambiguous current salary/compensation/pay wording ("What is your current
+  salary?", "current compensation?", "What is your current pay?") while ordinary non-applicant
+  questions ("How do you ensure current pay bands are competitive?", "What current compensation
+  systems have you used?") stay ordinary; unclear applicant wording fails closed.
+- Independent review found Python `\w` (Unicode) and JavaScript `\w` (ASCII) disagreed on non-ASCII
+  words before experience, e.g. "Do you have 18+ years of développement experience?". Added one
+  shared `token_class` placeholder in the shared rules JSON compiled identically by both languages,
+  plus shared parity cases (ordinary non-ASCII experience wording in the shared fixture).
+- Merged current `origin/main` `d69867f0e78f5230c43e32532c6c1cd7e2717f75` into the branch without
+  rebase or force-push; resolved `apps/api/main.py` and `packages/persistence/store.py` by preserving
+  both sides' preference preservation behavior.
+
+## Prior review follow-up (NO-GO at `2a8183b39`)
 - Independent review found preflight-accepted work-authorization and salary wordings such as
   "Can you work in the United States?", "What is your salary?", "What is your desired salary?" and
   "What compensation are you targeting?" were not sensitive in Python and browser answer-reuse,
@@ -66,16 +92,17 @@ names the pushed head.
   numeric/confirmation/scheduling controls, in Python preflight/answer-reuse/export tests and web
   Vitest tests.
 
-## Executed locally (Windows, Python 3.12.10)
-- Targeted classifier and gate regression set on the source tree in this follow-up:
+## Executed locally on tested commit `db6460ea125c933f60e214c9aaa28fc49f03c2f9` (Windows, Python 3.12.10)
+- Targeted classifier, gate and merge-area Python set:
   `python -m pytest -q tests/unit/test_legal_question_shared_classifier.py
   tests/unit/test_answer_reuse_sensitive_boundary.py
   tests/integration/test_legal_question_categories_107.py
   tests/integration/test_answer_export_sensitive_boundary.py
   tests/integration/test_application_answer_story_citation_export.py
-  tests/unit/test_fleet_t13_answer_review.py`: 41 passed, 972 subtests.
-- Earlier targeted preflight/export/policy set on the same classifier code, before the final
-  regression-list additions: 50 passed, 268 subtests.
+  tests/unit/test_fleet_t13_answer_review.py
+  tests/integration/test_legal_declaration_profile_107.py
+  tests/unit/test_source_submission_policy_126.py
+  tests/integration/test_source_submission_policy_api_126.py`: 61 passed, 1099 subtests.
 - Web on the changed matcher/tests: `npx vitest run src/answer-matching.test.ts
   src/fleet_t13_answer_matching.test.ts src/application-answer-matching.test.tsx
   src/application-answer-matching-saved-prompts.test.tsx
@@ -83,8 +110,8 @@ names the pushed head.
   src/application-answer-matching-client.test.ts`: 6 files, 164 tests passed;
   `npm run build` (including `npm run typecheck`) passed; targeted eslint passed.
 - `tools.verification.catalogue`, `progress validate`, `progress_dashboard --check`, `py_compile`,
-  `git diff --check`: passed; commit provenance checked on the published commit.
-- NOT_RUN: full Python/web suites (CPU-constrained targeted run only), connected browser/Playwright,
+  `git diff --check`: passed; commit provenance checked on the published code commit.
+- NOT_RUN: full Python/web suites (CPU-constrained targeted runs only), connected browser/Playwright,
   PostgreSQL, Redis, Docker/containers, hosted CI, live ATS.
 
 ## Checklist
@@ -100,6 +127,8 @@ names the pushed head.
 - [x] Review NO-GO paraphrase bypasses fixed with fail-closed guards and regression tests.
 - [x] Shared legal/salary classifier and shared Python/browser test table added; optional sensitive
       mismappings fail closed; reached/turned/attained age parity fixed.
+- [x] Second review NO-GO fixes: age-context-only minor, context-aware current pay/compensation,
+      shared Unicode-safe experience token class with parity cases, and current main merged.
 - [ ] Connected browser run of the new inputs (save, reload, withdraw); API and component tests only.
 - [ ] Independent non-author review, hosted CI, integration.
 
@@ -113,3 +142,5 @@ suites, hosted CI, live ATS. External submission stays OFF.
 - There is no per-field "declared / not declared" indicator; the help text explains the rule.
 - Paraphrase recognition is bounded and conservative; some ordinary wording containing legal-category
   cues may require review, which is the preferred fail-closed behavior.
+- The current-pay and minor rules are bounded wording heuristics; ambiguous wording still fails
+  closed for review.
