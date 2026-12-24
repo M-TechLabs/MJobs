@@ -1,20 +1,22 @@
 {
   "schema_version": 1,
   "evidence_id": "MJ-REQ-135-PRE-SUBMIT-VALIDATION-E2E-20261224",
-  "review_round": 2,
-  "recorded_at_utc": "2026-12-24T14:49:12Z",
+  "review_round": 3,
+  "recorded_at_utc": "2026-12-24T21:26:57Z",
   "requirement_id": "MJ-REQ-135",
   "github_issue": 136,
   "issue_title": "[MJ-REQ-135] Application Validation",
   "status": "PARTIAL",
-  "scope": "One headless end-to-end mock ATS test covering all ten MJ-REQ-135 pre-submit checks, plus fail-closed fixes for the pre-submit gaps it exposed and the independent-review follow-up on the prior head 32044ae37: actual submitted review payload verification, non-vacuous sensitive-question coverage, confirmation-stage CAPTCHA/AUTH barrier handling including blocked-check timeout recovery, and browser-auth-required metadata recording.",
+  "scope": "One headless end-to-end mock ATS test covering all ten MJ-REQ-135 pre-submit checks, plus fail-closed fixes for the pre-submit gaps it exposed and the independent-review follow-ups: actual review and confirmation-submit payload verification, non-vacuous sensitive-question coverage, confirmation-stage CAPTCHA/AUTH barrier handling including blocked-check timeout recovery, browser-auth-required metadata recording after clean session end, and corrected requirement mapping.",
   "repository": "M-TechLabs/MJobs",
   "source": {
     "branch": "MulattoTech/finish-136-pre-submit-validation-e2e",
-    "base_commit": "b46cc934d137abbe1f9a6c3603146296a8ab1add",
-    "prior_reviewed_head": "32044ae3763cd07f7e66ac929db3cbf7dd67879b",
-    "tested_commit": "f0805b32942c4affbad52adbdcb5320fb042f567",
-    "tested_tree": "3e135ecb5e6de55a5581aa2dc7075549d61780a5",
+    "base_commit": "e43701332b6506afe2bdc98464add6cdb593ea3f",
+    "parent_commit": "e43701332b6506afe2bdc98464add6cdb593ea3f",
+    "main_merge_base": "1115d2d649c93a83d74003087395b7cb8b2f5d2d",
+    "prior_reviewed_head": "e43701332b6506afe2bdc98464add6cdb593ea3f",
+    "tested_commit": "bedab39e923e4108a50f77b1537fadb74710adf4",
+    "tested_tree": "e1f83fb026e49545d54911531420dc3f49568092",
     "evidence_only_on_top": true,
     "changed_paths": [
       "services/applications/mock_adapter.py",
@@ -26,9 +28,9 @@
       "tests/browser/test_mock_application_validation_135.py"
     ],
     "source_sha256": {
-      "services/applications/mock_adapter.py": "E63C41BF45770D038E7BCF8467E1F414C15E7E4094C85F742C44963A36A54896",
+      "services/applications/mock_adapter.py": "AA1CEDADA158CD9BF0A242DB8CD49F8575B4B3C87C1C243CE77D0988DAB785A9",
       "services/applications/preflight.py": "E22936336AD2AC14CA489628D4ACB51BFFE06D3B08B67F13848B93943F504AF9",
-      "tests/browser/test_mock_application_validation_135.py": "67AE9F5068D9A18AC5AF86C49A8B70F83094515F75E77A99226DC80AD2215457",
+      "tests/browser/test_mock_application_validation_135.py": "5C4664182DF6E71DA2EB32B31E33734A02090A4BF747405BC06374A9E386F347",
       "tests/integration/test_ambiguous_submission_145.py": "98F70E64F661E3D399B076A7872DA4A1E49445FD9913BF1F4A9A1F3F5DBE6279"
     }
   },
@@ -41,49 +43,57 @@
   },
   "gaps_exposed_and_fixed": [
     {
+      "check": "confirmation-stage submit payload",
+      "observation": "On prior reviewed head e43701332, page-script tampering with the confirmation answer or application_id on the Submit mock application click reached the mock ATS POST /ats/submit/{requisition} (submit request count 1) instead of being blocked before server delivery.",
+      "fix": "mock_adapter now verifies the actual bounded form-urlencoded submit payload in the guarded browser route and requires exact application_id, approved fixture answer and confirmed consent before forwarding; mismatches receive a local 400, raise ApplicationValidationError before recording APPLICATION_SUBMITTED, and fail closed as SUBMISSION_UNCONFIRMED with no server submit request.",
+      "verified": "The E2E test covers separate submit-click tampering of answer and application_id: each observes ApplicationValidationError, SUBMISSION_UNCONFIRMED, review=1, submit=0, receipt not_found, attempt SUBMISSION_UNCONFIRMED, and no APPLICATION_SUBMITTED audit."
+    },
+    {
       "check": "no CAPTCHA",
       "observation": "On base cfaa53fdd, a CAPTCHA marker injected into the review/confirmation response (data-sitekey) was ignored and the flow reached CONFIRMED with review=1, submit=1. On the prior reviewed head 32044ae37, a confirmation-stage CAPTCHA marker blocking the confirm checkbox could surface as a REVIEW_REQUIRED Locator.check timeout instead of USER_INTERVENTION_REQUIRED.",
-      "fix": "mock_adapter now classifies auth and CAPTCHA/intervention barriers using the shared selector contract on initial, review, and confirmation stages, checks before confirmation actions, and classifies a barrier observed during browser failure instead of only REVIEW_REQUIRED. Blocked check timeouts with a recognized barrier return USER_INTERVENTION_REQUIRED cleanly.",
+      "fix": "mock_adapter classifies auth and CAPTCHA/intervention barriers using the shared selector contract on initial, review, and confirmation stages, checks before confirmation actions, and classifies a barrier observed during browser failure instead of only REVIEW_REQUIRED. Blocked check timeouts with a recognized barrier return USER_INTERVENTION_REQUIRED cleanly.",
       "verified": "The E2E test observes USER_INTERVENTION_REQUIRED with trace CAPTCHA_REQUIRED, attempt USER_INTERVENTION_REQUIRED, review=1, submit=0, no receipt, and no SUBMITTING audit for response-stage marker, dynamic confirmation marker, CAPTCHA-only page, and blocked-check timeout cases."
     },
     {
       "check": "correct identity and correct contact information",
       "observation": "On base cfaa53fdd, page-script changes to the rendered Name and Email values after autofill were not detected and the flow reached CONFIRMED. On the prior reviewed head 32044ae37, an injected page script changing Name and Email on the Review click bypassed the pre-click readback and produced a review POST with changed identity and CONFIRMED with receipt.",
-      "fix": "mock_adapter now reads back rendered Name and Email before the review POST and also verifies the actual browser multipart review payload (exact name, email, country, remote, reviewed consent, and resume/cover PDF sizes and sha256 hashes) inside the guarded browser route before the request can reach the mock ATS. A mismatch fails closed before any review POST reaches the server.",
+      "fix": "mock_adapter reads back rendered Name and Email before the review POST and verifies the actual browser multipart review payload (exact name, email, country, remote, reviewed consent, and resume/cover PDF sizes and sha256 hashes) inside the guarded browser route before the request can reach the mock ATS. A mismatch fails closed before any review POST reaches the server.",
       "verified": "The E2E test observes REVIEW_REQUIRED with ApplicationValidationError, review=0, submit=0, no receipt, and no SUBMITTING audit for both post-autofill mutation and submit-click mutation cases."
     },
     {
       "check": "no unexpected sensitive question",
       "observation": "Review found check #8 answer_review assertion vacuous because baseline preflight has no answer_review rows.",
-      "fix": "The E2E test now explicitly injects a required sensitive question into mock ATS metadata and asserts fail-closed preflight UNKNOWN.",
+      "fix": "The E2E test explicitly injects a required sensitive question into mock ATS metadata and asserts fail-closed preflight UNKNOWN.",
       "verified": "The sensitive-question scenario observes UNKNOWN with reason UNEXPECTED_SENSITIVE_REQUIRED_QUESTION, browser_opened=false, attempts=[], review=0, submit=0, no receipt, and no authorization decision."
     },
     {
       "check": "review/confirmation AUTH barriers",
-      "observation": "Review found review/confirmation AUTH barriers skipped record_browser_profile_auth_required.",
-      "fix": "The shared barrier-stop helper now records browser profile auth-required metadata for AUTH barriers on initial, review, confirmation and browser-failure paths when a persistent profile is present.",
-      "verified": "The confirmation AUTH scenario observes AUTH_REQUIRED, trace AUTH_REQUIRED, attempt AUTH_REQUIRED, review=1, submit=0, no receipt, no SUBMITTING audit, and exactly one record_browser_profile_auth_required call."
+      "observation": "Review found review/confirmation AUTH barriers skipped record_browser_profile_auth_required; the merged known-edge note also claimed the browser-failure path could not write AUTH metadata after the session closed.",
+      "fix": "The shared barrier-stop helper sets DeferredProfileUse.auth_required for AUTH barriers on initial, review, confirmation and browser-failure paths; write_after records use and auth-required metadata after a clean owned session end. Regression coverage now includes the blocked-check browser-failure timeout path.",
+      "verified": "Both confirmation AUTH scenarios observe AUTH_REQUIRED, trace AUTH_REQUIRED, attempt AUTH_REQUIRED, no receipt, no SUBMITTING audit, and exactly one record_browser_profile_auth_required call after clean session end."
     }
   ],
   "ten_pre_submit_checks": {
-    "required_fields_complete": "Preflight PASS with missing=[], all required fixture question mappings present, review/submit requests contain all required fields, and the actual guarded review payload is verified before reaching the mock ATS.",
+    "required_fields_complete": "Preflight PASS with missing=[], all required fixture question mappings present, review/submit requests contain all required fields, and the actual guarded review and confirmation-submit payloads are verified before reaching the mock ATS.",
     "correct_identity": "Submitted multipart Name equals the prepared profile snapshot name, pre-click readback is exact, and both post-autofill and submit-click mutations are blocked before any review POST reaches the server.",
     "correct_contact_information": "Submitted multipart Email equals the prepared profile snapshot email, pre-click readback is exact, and both post-autofill and submit-click mutations are blocked before any review POST reaches the server.",
     "correct_resume": "RESUME_VALIDATED_BEFORE_USE audit matches the persisted document id and sha256; guarded review payload resume PDF bytes hash matches the persisted resume PDF and start with %PDF-.",
     "correct_cover_letter": "COVER_LETTER_VALIDATED_BEFORE_USE audit matches the persisted document id and sha256; guarded review payload cover-letter PDF bytes hash matches the persisted cover-letter PDF and start with %PDF-.",
     "known_questions_resolved": "Preflight mappings resolve country, remote, fixture_question, and application-id; actual guarded review/submit payload values equal the approved synthetic answers and application id.",
-    "no_mandatory_field_errors": "APPLICATION_FORM_CLASSIFICATION_RECEIPT result PASS exists; review and submit responses are HTTP 200 and request counts are review=1, submit=1.",
+    "no_mandatory_field_errors": "APPLICATION_FORM_CLASSIFICATION_RECEIPT result PASS exists; review and submit responses are HTTP 200 and request counts are review=1, submit=1. Guarded submit payload verification requires exact application_id, approved fixture answer and confirmed consent before server delivery.",
     "no_unexpected_sensitive_question": "Baseline preflight has no answer_review rows and no unexpected-sensitive-question stop; an injected required sensitive question fails closed UNKNOWN before browser launch with no attempts or requests.",
     "no_CAPTCHA": "Happy path has no intervention; injected confirmation-stage CAPTCHA markers stop as USER_INTERVENTION_REQUIRED/CAPTCHA_REQUIRED with zero submit clicks even when the marker blocks the confirm checkbox action, and no blocked check timeout escapes as REVIEW_REQUIRED.",
-    "automation_policy_permits_submission": "Captured authorize_submission decision is allowed with external_submissions_enabled=false; one SUBMITTING audit is bound to the attempt and confirmation succeeds."
+    "automation_policy_permits_submission": "Captured authorize_submission decision is allowed with external_submissions_enabled=false; one SUBMITTING audit is bound to the attempt and confirmation succeeds; tampered submit payloads are blocked before server delivery with no APPLICATION_SUBMITTED audit."
   },
+  "requirement_mapping_note": "Issue #136 maps to MJ-REQ-135 (Application Validation); MJ-REQ-136 maps to issue #137. Merge commit e43701332 incorrectly carried the trailer Requirement: MJ-REQ-136; source commit bedab39e923e4108a50f77b1537fadb74710adf4 records the correction in its commit message and Requirement trailer.",
   "executed_checks": [
     {
-      "command": "python -m pytest -q tests/browser/test_mock_application_validation_135.py tests/browser/test_mock_application.py tests/integration/test_application_preflight.py tests/integration/test_application_validation_135.py tests/integration/test_ambiguous_submission_145.py tests/integration/test_application_supporting_documents.py tests/browser/test_mock_answer_bindings.py tests/integration/test_mock_dynamic_review.py tests/browser/test_mj_req_140_form_classification.py tests/unit/test_mock_dynamic_review.py -p no:cacheprovider",
+      "command": "python -m pytest -q tests/browser/test_mock_application_validation_135.py tests/browser/test_mock_application.py tests/integration/test_application_preflight.py tests/integration/test_application_validation_135.py tests/integration/test_ambiguous_submission_145.py tests/integration/test_application_supporting_documents.py tests/integration/test_mock_adapter_profile_metadata_order.py tests/unit/test_browser_profile_metadata.py tests/browser/test_mock_answer_bindings.py -p no:cacheprovider",
       "result": "PASS",
-      "tests": 86,
-      "subtests": 113,
-      "details": "Runs on the exact tested tree 3e135ecb5e6de55a5581aa2dc7075549d61780a5; includes the extended E2E mock validation test and adjacent mock/browser/preflight tests."
+      "tests": 102,
+      "skips": 2,
+      "subtests": 9,
+      "details": "Runs on the exact tested tree e1f83fb026e49545d54911531420dc3f49568092; includes the extended E2E mock validation test with submit-payload tamper regressions. The 2 skips are POSIX-only metadata cases (POSIX FIFO fixture and POSIX metadata file mode) and are not claimed as passed."
     },
     {
       "command": "python -m tools.verification.catalogue && python -m tools.verification.progress validate && python -m tools.verification.progress_dashboard --check && python -m tools.ci.check_repository && python -m py_compile services/applications/mock_adapter.py tests/browser/test_mock_application_validation_135.py && git diff --check",
@@ -93,7 +103,7 @@
     {
       "command": "python -m tools.verification.commit_provenance --commit HEAD",
       "result": "PASS",
-      "details": "Provenance complete for 2 source files on source commit f0805b32942c4affbad52adbdcb5320fb042f567."
+      "details": "Provenance complete for 2 source files on source commit bedab39e923e4108a50f77b1537fadb74710adf4."
     }
   ],
   "not_run_or_limited": {
@@ -109,6 +119,7 @@
   "limitations": [
     "MJ-REQ-135 and issue #136 remain PARTIAL; this record verifies only the bounded local headless mock ATS pre-submit validation slice and the gaps fixed above.",
     "Live provider/native ATS behavior, hosted CI / required, independent non-author review, PostgreSQL concurrency and full repository suites are not claimed.",
+    "The two POSIX-only browser-profile metadata tests in the targeted set were skipped on Windows and are not claimed as passed.",
     "Canonical acceptance matrices and single-writer planning files were not changed; coordinator/integration owner retains acceptance, PR arming/merge, and issue closure."
   ],
   "safety": {
