@@ -9,6 +9,7 @@ human review.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from html.parser import HTMLParser
 import re
 from urllib.parse import parse_qsl, urlsplit
 
@@ -24,6 +25,13 @@ _ROUTE_QUERY_KEYS = frozenset({
     "company", "companyid", "id", "job", "jobid", "posting", "requisition",
     "tenant", "url",
 })
+_UNSUPPORTED_RAW_TEXT_TAGS = frozenset({
+    "title", "xmp", "iframe", "noembed", "noframes", "plaintext",
+})
+_CONTACT_INPUT_TYPES = {
+    "text", "email", "tel", "url", "number", "date", "datetime-local", "time",
+    "month", "week", "search", "checkbox", "radio",
+}
 _KNOWN_FIELDS = frozenset({
     "address", "city", "country", "cover letter", "cv", "email", "email address",
     "family name", "first name", "full name", "github", "github profile",
@@ -32,6 +40,88 @@ _KNOWN_FIELDS = frozenset({
     "phone number", "portfolio", "postal code", "preferred name", "resume",
     "state", "surname", "website", "zip code",
 })
+
+
+class _UnsupportedRawTextGuard(HTMLParser):
+    """Detect raw-text containers the shared static parser does not isolate."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.unsupported = False
+        self.form_depth = 0
+        self.title_depth = 0
+
+    def _form_start(self, tag):
+        if tag == "form":
+            self.form_depth += 1
+            return True
+        return False
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.casefold()
+        if self.title_depth:
+            # Markup nested inside a document title would be parsed as live
+            # controls or labels by the shared parser.
+            self.unsupported = True
+            return
+        if self._form_start(tag):
+            return
+        if tag == "title":
+            if self.form_depth:
+                self.unsupported = True
+            else:
+                self.title_depth += 1
+            return
+        if tag in _UNSUPPORTED_RAW_TEXT_TAGS:
+            self.unsupported = True
+
+    def handle_startendtag(self, tag, attrs):
+        tag = tag.casefold()
+        if self.title_depth or tag in _UNSUPPORTED_RAW_TEXT_TAGS:
+            self.unsupported = True
+            return
+        if tag == "form":
+            # HTML ignores the self-closing slash on a non-void form element.
+            self.form_depth += 1
+            return
+
+    def handle_endtag(self, tag):
+        tag = tag.casefold()
+        if tag == "form" and self.form_depth:
+            self.form_depth -= 1
+        elif tag == "title" and self.title_depth:
+            self.title_depth -= 1
+
+
+def _has_unsupported_raw_text(markup: str) -> bool:
+    guard = _UnsupportedRawTextGuard()
+    try:
+        guard.feed(markup)
+        guard.close()
+    except Exception:
+        return True
+    return guard.unsupported
+
+
+def _supported_contact_control(field) -> bool:
+    """Reject free-form and non-contact controls for review-free handling."""
+    if not isinstance(field, Mapping):
+        return False
+    tag = field.get("tag")
+    if tag is None:
+        return True
+    if not isinstance(tag, str):
+        return False
+    normalized_tag = tag.casefold()
+    if normalized_tag not in {"input", "select"}:
+        return False
+    input_type = field.get("input_type")
+    if normalized_tag == "select":
+        return input_type is None
+    if input_type is None:
+        return True
+    return (isinstance(input_type, str)
+            and input_type.casefold() in _CONTACT_INPUT_TYPES)
 
 
 def _normalized_prompt(value) -> str:
@@ -166,7 +256,8 @@ class JobviteApplicationAdapter:
             if (not isinstance(field, Mapping)
                     or field.get("ambiguous") is not False
                     or field.get("sensitivity") != "STANDARD"
-                    or not _known_contact_field(field)):
+                    or not _known_contact_field(field)
+                    or not _supported_contact_control(field)):
                 return True
         return False
 
@@ -186,6 +277,11 @@ class JobviteApplicationAdapter:
                 return {"status": "REVIEW_REQUIRED", "reason": "HTML_TOO_LARGE", "fields": []}
         else:
             return {"status": "REVIEW_REQUIRED", "reason": "ANALYSIS_FAILED", "fields": []}
+        if _has_unsupported_raw_text(markup):
+            # The shared static parser does not isolate every HTML raw-text or
+            # RCDATA container. Fail closed rather than parse embedded content
+            # as live controls or labels.
+            return {"status": "REVIEW_REQUIRED", "reason": "MARKUP_PARSE_FAILED", "fields": []}
         try:
             analysis = analyze_lever_markup(markup)
             report = _contact_provider_report(analysis, type(self))

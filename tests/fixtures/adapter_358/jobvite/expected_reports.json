@@ -59,5 +59,15 @@
     "status": "REVIEW_REQUIRED",
     "reason": "NO_FORM",
     "fields": []
+  },
+  "unsupported_controls.html": {
+    "status": "REVIEW_REQUIRED",
+    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "fields": [
+      {"id": "email-note", "name": "email", "type": "textarea", "required": false, "review_reason": "UNKNOWN_QUESTION"},
+      {"id": "email-file", "name": "email_file", "type": "file", "required": false, "review_reason": "UNKNOWN_QUESTION"},
+      {"id": "email-hidden", "name": "email_hidden", "type": "other", "required": false, "review_reason": "UNSUPPORTED_FIELD_TYPE"},
+      {"id": "email-range", "name": "email_range", "type": "other", "required": false, "review_reason": "UNSUPPORTED_FIELD_TYPE"}
+    ]
   }
 }

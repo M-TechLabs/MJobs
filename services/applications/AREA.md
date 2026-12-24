@@ -135,8 +135,10 @@ document upload, mock fixture upload, live form interaction, and submission are
 false and no action entry points exist. Required, credential, sensitive,
 ambiguous, challenge-protected, and custom-prompt fields remain in review; every
 non-empty label, aria-label, and placeholder must normalize to a known contact
-prompt. No network fetch, browser interaction, or external submission is
-implemented. Bounded live read-only validation was NOT_PERFORMED_SITE_RULES:
+prompt. Free-form textareas and non-contact or unsupported input controls remain
+in review even with known contact prompts, and markup with unsupported raw-text
+containers fails closed. No network fetch, browser interaction, or external
+submission is implemented. Bounded live read-only validation was NOT_PERFORMED_SITE_RULES:
 the merged terms/robots review
 (`docs/evidence/2026-12-24-mj-req-122-l03-jobvite-live-read.json`) refused any
 automated read because Jobvite's terms bar scraping and robots.txt was

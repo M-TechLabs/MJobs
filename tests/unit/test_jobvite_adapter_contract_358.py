@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from services.applications.adapters.jobvite import JobviteApplicationAdapter
+from services.applications.adapters.lever_markup import analyze_lever_markup
 from services.applications.form_review_providers import (
     analyze_application_form,
     normalize_application_route,
@@ -307,6 +308,152 @@ class JobviteApplicationAdapterTests(unittest.TestCase):
         self.assertEqual(bad_bytes, {
             "status": "REVIEW_REQUIRED", "reason": "ANALYSIS_FAILED", "fields": [],
         })
+
+    def test_free_form_and_unsupported_controls_require_review_with_known_prompts(self):
+        markers = (
+            "PRIVATE-JOBVITE-ANSWER",
+            "PRIVATE-JOBVITE-TEXTAREA-LABEL",
+        )
+        blocked = (
+            '<form><label for="email">Email</label>'
+            '<textarea id="email" name="email">PRIVATE-JOBVITE-ANSWER</textarea></form>',
+            '<form><label>Email'
+            '<textarea name="note">PRIVATE-JOBVITE-ANSWER</textarea></label></form>',
+            '<form><textarea id="note" name="note" aria-label="Email">'
+            'PRIVATE-JOBVITE-ANSWER</textarea></form>',
+            '<form><textarea id="note" name="note" placeholder="Email">'
+            'PRIVATE-JOBVITE-ANSWER</textarea></form>',
+            '<form><textarea id="email" name="email">'
+            'PRIVATE-JOBVITE-ANSWER</textarea></form>',
+            '<form><label for="email">Email</label>'
+            '<input id="email" name="email" type="file" '
+            'aria-label="Email"></form>',
+            '<form><label for="email">Email</label>'
+            '<input id="email" name="email" type="hidden" '
+            'aria-label="Email"></form>',
+            '<form><label for="email">Email</label>'
+            '<input id="email" name="email" type="submit" '
+            'aria-label="Email"></form>',
+            '<form><label for="email">Email</label>'
+            '<input id="email" name="email" type="range" '
+            'aria-label="Email"></form>',
+        )
+        first_offline, second_offline, browser_offline = _offline()
+        with first_offline, second_offline, browser_offline:
+            for markup in blocked:
+                with self.subTest(markup=markup):
+                    analysis = analyze_lever_markup(markup)
+                    self.assertEqual(analysis["status"], "PASS")
+                    self.assertTrue(self.adapter.requires_human_review(analysis))
+                    report = analyze_application_form(
+                        "jobvite", markup, route_url=ROUTE,
+                    )
+                    self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                    self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                    self.assertIsNotNone(report["fields"][0]["review_reason"])
+                    serialized = json.dumps(report)
+                    for marker in markers:
+                        self.assertNotIn(marker, serialized)
+
+            allowed = analyze_lever_markup(
+                '<form><label for="email">Email</label>'
+                '<input id="email" name="email" type="email">'
+                '<label for="country">Country</label>'
+                '<select id="country" name="country">'
+                '<option>United States</option></select></form>'
+            )
+            self.assertFalse(self.adapter.requires_human_review(allowed))
+
+    def test_textarea_raw_content_and_self_closing_markup_never_leak_or_flip_review(self):
+        payloads = (
+            '<form><label for="motivation">Why do you want to work here?</label>'
+            '<textarea id="motivation" name="motivation">'
+            '<input id="PRIVATE-JOBVITE-ANSWER" name="email" type="email" '
+            'aria-label="Email"></textarea></form>',
+            '<form><label>Email<textarea id="email" name="email">'
+            'PRIVATE-JOBVITE-ANSWER</textarea></label></form>',
+            '<form><label>Email<textarea id="email" name="email"/>'
+            'PRIVATE-JOBVITE-ANSWER</textarea></label></form>',
+            '<form><textarea name="note"/>'
+            '<input id="PRIVATE-JOBVITE-ANSWER" name="email" type="email" '
+            'aria-label="Email"></textarea><label for="email">Email</label>'
+            '<input id="email" name="email" type="email"></form>',
+        )
+        first_offline, second_offline, browser_offline = _offline()
+        with first_offline, second_offline, browser_offline:
+            for markup in payloads:
+                with self.subTest(markup=markup):
+                    first = analyze_application_form(
+                        "jobvite", markup, route_url=ROUTE,
+                    )
+                    second = analyze_application_form(
+                        "jobvite", markup, route_url=ROUTE,
+                    )
+                    self.assertEqual(first, second)
+                    self.assertEqual(first["status"], "REVIEW_REQUIRED")
+                    serialized = json.dumps(first, sort_keys=True)
+                    self.assertNotIn("PRIVATE-JOBVITE-ANSWER", serialized)
+                    for field in first["fields"]:
+                        self.assertNotIn("PRIVATE-JOBVITE-ANSWER", json.dumps(field))
+                        self.assertFalse(str(field["id"]).startswith("PRIVATE"))
+
+            self.assertEqual(
+                [
+                    field["name"] for field in analyze_application_form(
+                        "jobvite", payloads[0], route_url=ROUTE,
+                    )["fields"]
+                ],
+                ["motivation"],
+            )
+            for markup in (
+                '<form><textarea name="email"/>PRIVATE-JOBVITE-ANSWER</form>',
+                '<form><textarea name="email" />PRIVATE-JOBVITE-ANSWER</form>',
+                '<form><label>Email<textarea name="email"/>'
+                'PRIVATE-JOBVITE-ANSWER</label></form>',
+            ):
+                with self.subTest(unclosed=markup):
+                    report = analyze_application_form(
+                        "jobvite", markup, route_url=ROUTE,
+                    )
+                    self.assertEqual(report, {
+                        "status": "REVIEW_REQUIRED",
+                        "reason": "MARKUP_PARSE_FAILED",
+                        "fields": [],
+                    })
+                    self.assertNotIn("PRIVATE-JOBVITE-ANSWER", json.dumps(report))
+
+    def test_uncovered_raw_text_elements_fail_closed_without_leaking_values(self):
+        raw_tags = ("title", "xmp", "iframe", "noembed", "noframes", "plaintext")
+        first_offline, second_offline, browser_offline = _offline()
+        with first_offline, second_offline, browser_offline:
+            for tag in raw_tags:
+                payloads = (
+                    f'<form><{tag}><input id="PRIVATE-JOBVITE-ANSWER" '
+                    f'name="email" type="email" aria-label="Email"></{tag}></form>',
+                    f'<form><label>Email<{tag}>PRIVATE-JOBVITE-ANSWER'
+                    f'</{tag}></label></form>',
+                    f'<form><{tag}/>PRIVATE-JOBVITE-ANSWER</{tag}>'
+                    '<label for="email">Email</label>'
+                    '<input id="email" name="email" type="email"></form>',
+                )
+                for markup in payloads:
+                    with self.subTest(tag=tag, markup=markup):
+                        first = analyze_application_form(
+                            "jobvite", markup, route_url=ROUTE,
+                        )
+                        second = analyze_application_form(
+                            "jobvite", markup, route_url=ROUTE,
+                        )
+                        self.assertEqual(first, second)
+                        self.assertEqual(first, {
+                            "status": "REVIEW_REQUIRED",
+                            "reason": "MARKUP_PARSE_FAILED",
+                            "fields": [],
+                        })
+                        self.assertNotIn(
+                            "PRIVATE-JOBVITE-ANSWER",
+                            json.dumps(first, sort_keys=True),
+                        )
 
     def test_review_predicate_requires_review_for_uncertain_or_missing_analysis(self):
         self.assertTrue(self.adapter.requires_human_review(None))
