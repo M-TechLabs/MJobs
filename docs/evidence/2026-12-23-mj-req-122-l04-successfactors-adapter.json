@@ -5,15 +5,15 @@
   "parent_requirement_id": "MJ-REQ-122",
   "github_issue": 359,
   "issue_title": "[MJ-REQ-122.L04] Later application adapter: SuccessFactors",
-  "recorded_at_utc": "2026-12-23T22:25:24Z",
+  "recorded_at_utc": "2026-12-24T20:07:46Z",
   "status": "PARTIAL",
-  "candidate_verdict": "REVIEW_ONLY_ROUTE_AND_STATIC_FORM_CONTRACT_DEMONSTRATED_LOCALLY_LIVE_READ_ONLY_VALIDATION_NOT_RUN",
-  "scope": "SuccessFactors is independently traceable as a review-first application adapter: strict public route normalization on https://<label>.successfactors.<com|eu|de>/career?company=<company> with an optional numeric career_job_req_id requisition, value-free static markup form metadata extraction through the shared analyzer, embedded-challenge refusal, and human-review gating for required, unknown, custom, sensitive, credential, and ambiguous controls. Every non-empty label, aria-label, and placeholder must normalize to a known contact prompt. Document upload, mock fixture upload, live form interaction, and submission remain unsupported and declared false. External submission and all live provider calls were kept OFF for this dispatch; deterministic fixtures and offline sentinels are used.",
+  "candidate_verdict": "REVIEW_ONLY_ROUTE_AND_STATIC_FORM_CONTRACT_DEMONSTRATED_LOCALLY_LIVE_READ_ONLY_NOT_PERFORMED_SITE_RULES",
+  "scope": "SuccessFactors is independently traceable as a review-first application adapter: strict public route normalization on https://<label>.successfactors.<com|eu|de>/career?company=<company> with an optional numeric career_job_req_id requisition, value-free static markup form metadata extraction through the shared analyzer, embedded-challenge refusal, and human-review gating for required, unknown, custom, sensitive, credential, and ambiguous controls. Every non-empty label, aria-label, and placeholder must normalize to a known contact prompt. Document upload, mock fixture upload, live form interaction, and submission remain unsupported and declared false. Deterministic fixtures and offline sentinels are used. Origin/main after PR #2052 (3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b) contains the merged robots/terms review record docs/evidence/2026-12-24-mj-req-122-l04-successfactors-live-read.json, which decided NOT_FETCHED (NOT_PERFORMED_SITE_RULES) because sap.com robots.txt disallows all paths for generic clients and no applicable visitor terms were read; no tenant host was contacted, and this adapter adds no automated access that those rules forbid. The branch merged current origin/main at 3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b, retained successfactors alongside generic_html, oracle_taleo, and dayforce in the registry, dispatch, and contract matrices.",
   "repository": "M-TechLabs/MJobs",
   "source": {
     "branch": "MulattoTech/r-359",
-    "base_commit": "8243e089bdd0d0c4d71b99a94151d1685f0eed4e",
-    "tested_commit": "bf7d8deb7234e06e6ae818e69c22e3a25b683ca3",
+    "base_commit": "3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b",
+    "tested_commit": "5c76ef74fc2563f6c91100b7fab2a8fb773931b0",
     "evidence_only_on_top": true,
     "slice_changed_files": [
       "docs/OWNERSHIP_INDEX.json",
@@ -40,27 +40,27 @@
       "tests/unit/test_successfactors_adapter_contract_359.py"
     ],
     "source_sha256": {
-      "docs/OWNERSHIP_INDEX.json": "38CC6B5676139E639E85E26FEB81C892A41B418517CB2B97C3AAEE56C713E64D",
-      "services/applications/AREA.md": "6982EE542A79D116DA0AAEBF7B9DEF886310496B5A4DBCBB577B6AC551289C98",
+      "docs/OWNERSHIP_INDEX.json": "A06E276DB029EFD4E069AFF7C734D1FE594488F6B30215718672AB7FDB0DA5A3",
+      "services/applications/AREA.md": "306A6CA614F9755CED546E5E7D3F87A185954FC0D6F935F95A7EDBC66030FE9C",
       "services/applications/adapters/successfactors.py": "0A00EF0573594069196B7B13A2B72CD32670628B421D6C34CE599B2CFA694AF6",
-      "services/applications/form_review_providers.py": "D1A4EC46A430348A8C89AE49BBD81EDD12BC52AC7DE8D14CF54CDD80FF369762",
-      "services/applications/provider_registry.py": "449DE27DA38D22799D493259A389A05E114C6AF09E7AD32E9551AAF8992464C5",
+      "services/applications/form_review_providers.py": "E81FD45EEB032707407CA7D2441D4604C9E7A2D37FACA7E71330E85AE026E94B",
+      "services/applications/provider_registry.py": "F678BCF7C4BD0E4A7E5D3CF59D3FB2EA4F9364CAA37C62C100FEE6F1957D2C8F",
       "tests/fixtures/adapter_359/successfactors/challenge.html": "1100888CD4364A2B3ECC3EA6782860465B8F9CEA28A4A500B50727B633357359",
       "tests/fixtures/adapter_359/successfactors/custom_question.html": "763B05809B53A4E5990190C8F4B1A40ECAC92D01791B72CFEA6255018D9C3CCA",
       "tests/fixtures/adapter_359/successfactors/documents.html": "D25D49A3278E4DAC0C929902BD5A79B44BE124D6DB8401C67C34C1F60AEA0EEC",
-      "tests/fixtures/adapter_359/successfactors/expected_reports.json": "1FE3FB3BCEBF3F670534B79297B0D181D7B397429FB4D9F85FECA47A53B8DB0F",
+      "tests/fixtures/adapter_359/successfactors/expected_reports.json": "89A7349E793B67A34C49B50B18F28C7D280EA1149E483165F1B91A7D2FDF0F1B",
       "tests/fixtures/adapter_359/successfactors/malformed.html": "A95733B75EC239CF787323E65E9AAFA944AAFA2074CAD47AA4FD9384FCA26420",
       "tests/fixtures/adapter_359/successfactors/no_form.html": "B27FDFDC8FF7E513EA6AA1E3AE316C62C0D6F9256C16CC638D56192E52F44FF5",
       "tests/fixtures/adapter_359/successfactors/protected_field.html": "AA27F4184D2758629A4E580106FEB25A960A8998A50281A95099472E10E7CDA8",
       "tests/fixtures/adapter_359/successfactors/required_contact.html": "AE31347207911729256BF6B3E2AF78815CB80E006D91ACD3F4620C91ED7D28CA",
       "tests/fixtures/adapter_359/successfactors/sensitive_identity.html": "DA990DFABEF894F28E5B84D4C22FCD3D52797E127D306FF3F8468113D4EE30C4",
       "tests/fixtures/adapter_359/successfactors/standard_contact.html": "C6925A95202803824688D19F7A1E6907E1387894F516156E520D4E1044D00994",
-      "tests/unit/test_application_adapter_contract.py": "902663945DEBCC8C4216593BE0FBFD877D07BDD28E6EDFD5DC75F1BE19619960",
-      "tests/unit/test_application_adapter_contract_matrix_225.py": "9DA298973F698E833E733BE0EC11F5A933E69BF51B33DF3C228999EF599B7E12",
-      "tests/unit/test_application_adapter_contract_sustain_225.py": "A4B02F81BF63F7405855ED088285EFEFABE42E6D82AF23AAF25EBBB3EEB7DB5D",
-      "tests/unit/test_application_adapter_registry_parity_225.py": "1C5F717EABA451475232E6E63B023B4D8E4403CCD942FCACFF2F9F6B1DD1C4D6",
-      "tests/unit/test_extension_point_contracts.py": "258833E5A083032C4B1D3DF358EC9DBC5358C42681AA6EFE80A6D176958B3E1B",
-      "tests/unit/test_fleet_t05_registry.py": "7153DFE877895B7D540508550B5FD25E9B238B731070B93D4AEE98BB0A1FE164",
+      "tests/unit/test_application_adapter_contract.py": "76315D92171D565DFA7AB87B6DE264464B1353E35F4B32E911BE23B0A426964E",
+      "tests/unit/test_application_adapter_contract_matrix_225.py": "232FA16F1F84C050BA9F4D686B4D0B4D5D0D48DF8557183BA65F98E896187DC9",
+      "tests/unit/test_application_adapter_contract_sustain_225.py": "E3F8B0BD45AA36D2EC90F966E0AB257E55569E758D93062CE088F86D7E73C3F5",
+      "tests/unit/test_application_adapter_registry_parity_225.py": "B4F6AC8DF5B81BE9AD47CBA7A034910B76FEA0A4A49C7CD746670B66D4C3C705",
+      "tests/unit/test_extension_point_contracts.py": "91BC5C52DE31213578C52304BE58006B41113F7398E76DB61965613778985488",
+      "tests/unit/test_fleet_t05_registry.py": "16083989DC5DE8EC22585F8188657A3F009490CC42BD05110FC9B69738593C64",
       "tests/unit/test_successfactors_adapter_contract_359.py": "6F5D140163594CD749C0C86B7ADD3B1459C47820B296D8C67C22EA9913E9483E"
     }
   },
@@ -89,17 +89,17 @@
       "evidence": [
         "tests/fixtures/adapter_359/successfactors/ contains nine synthetic HTML fixtures (standard contact, custom question, required contact, protected password field, sensitive identity, documents, embedded challenge, malformed markup, no form) and expected_reports.json pinning exact value-free reports.",
         "tests/unit/test_successfactors_adapter_contract_359.py adds offline contract tests for route normalization rejection shapes, metadata consistency, prompt authority, ambiguous controls, malformed/oversized/non-UTF-8 inputs, fixture report determinism, private marker suppression, and network/browser sentinels.",
-        "Existing registry-wide contracts were updated to register SuccessFactors: test_application_adapter_contract.py, test_application_adapter_contract_sustain_225.py, test_application_adapter_contract_matrix_225.py, test_application_adapter_registry_parity_225.py, test_fleet_t05_registry.py, and test_extension_point_contracts.py.",
-        "Focused adapter/contract suite passed: 226 passed, 111 subtests passed.",
-        "Broader affected adapter, form-review, detection, and route unit suite passed: 819 passed, 1212 subtests passed.",
-        "Affected integration suites (application adapter context, adapter contract gap, application knowledge, ATS knowledge handoff, fleet provider dispatch, BambooHR adapter, fleet provider identity) passed: 55 passed, 13 subtests passed."
+        "Existing registry-wide contracts were updated to register SuccessFactors alongside dayforce and oracle_taleo: test_application_adapter_contract.py, test_application_adapter_contract_sustain_225.py, test_application_adapter_contract_matrix_225.py, test_application_adapter_registry_parity_225.py, test_fleet_t05_registry.py, and test_extension_point_contracts.py.",
+        "Focused SuccessFactors and registry contract suite passed on the merged head: 244 passed, 183 subtests passed.",
+        "Targeted application knowledge and fleet provider dispatch integration suites passed on the merged head: 27 passed, 11 subtests passed."
       ]
     },
     {
       "criterion": "Perform bounded live read-only validation where appropriate and safe.",
       "result": "NOT_RUN",
       "evidence": [
-        "No live network request to SuccessFactors was made. This dispatch explicitly required external submission and live provider calls to stay OFF and to use fixtures and mocks only.",
+        "Bounded live read-only validation outcome is NOT_PERFORMED_SITE_RULES in docs/evidence/2026-12-24-mj-req-122-l04-successfactors-live-read.json (merged via PR #2052 at 3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b): sap.com robots.txt declares User-agent * Disallow: /, no SAP page was fetched, no tenant host was contacted, and no applicable visitor terms were found or read.",
+        "No automated live read was made because sap.com robots rules disallow generic automated access and the site terms position is unknown; no live SuccessFactors tenant, posting, form, upload, submission, or confirmation was inspected. This criterion remains not fulfilled and overall status stays PARTIAL.",
         "Offline tests patch socket.create_connection, socket.socket, and subprocess.Popen to raise AssertionError, demonstrating route normalization and form analysis perform no network or browser access."
       ]
     },
@@ -107,7 +107,7 @@
       "criterion": "Record limitations and last-tested evidence.",
       "result": "PASS",
       "evidence": [
-        "This evidence record binds the exact tested commit, source hashes, executed commands/results, limitations, and remaining NOT_RUN item.",
+        "This evidence record binds the exact tested implementation commit 5c76ef74fc2563f6c91100b7fab2a8fb773931b0, source hashes, executed commands/results, limitations, and remaining NOT_RUN item.",
         "services/applications/AREA.md records the SuccessFactors review-only boundary under MJ-REQ-122.L04 and docs/OWNERSHIP_INDEX.json was regenerated and checked current.",
         "No canonical acceptance matrix, planning index, progress dashboard, issue state, setting, or ruleset was modified."
       ]
@@ -124,28 +124,26 @@
   ],
   "bounded_live_read_only_validation": {
     "executed": false,
-    "result": "NOT_RUN",
-    "reason": "Dispatch constraint: external submission and any live provider calls stay OFF; fixtures and mocks only.",
+    "result": "NOT_PERFORMED_SITE_RULES",
+    "decision": "NOT_FETCHED",
+    "record": "docs/evidence/2026-12-24-mj-req-122-l04-successfactors-live-read.json",
+    "record_merged_on_main": "3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b",
+    "reason": "Site rules refusal recorded on main before this merge: sap.com robots.txt declares User-agent * Disallow: /, so no SAP page was fetched and no tenant host was contacted; no applicable visitor terms could be read, leaving the site terms position unknown. This PR adds no network fetch or automated access.",
     "not_run": [
-      "Bounded live host reachability or public posting inspection was not attempted.",
+      "Bounded live host reachability or public posting inspection was not attempted because sap.com robots.txt disallows all paths for generic clients and no applicable visitor terms were found.",
       "Live form fill, upload, submission, or confirmation was not attempted and remains unsupported."
     ]
   },
   "checks": [
     {
-      "command": "python -m pytest -q tests/unit/test_successfactors_adapter_contract_359.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_fleet_t05_registry.py tests/unit/test_extension_point_contracts.py tests/unit/test_application_form_review_providers.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_adapter_capability_225.py",
+      "command": "python -m pytest -q tests/unit/test_successfactors_adapter_contract_359.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_extension_point_contracts.py tests/unit/test_fleet_t05_registry.py tests/unit/test_application_form_review_providers.py",
       "result": "PASS",
-      "summary": "226 passed, 111 subtests passed in 8.01s"
+      "summary": "244 passed, 183 subtests passed"
     },
     {
-      "command": "python -m pytest -q <53 affected tests/unit files: *adapter*, *form_review*, *ats_detection*, *fleet_t05*, *fleet_t07*, *fleet_t08*, *application_form_input_security*, *extension_point_contracts*>",
+      "command": "python -m pytest -q tests/integration/test_application_knowledge.py tests/integration/test_ats_knowledge_handoff_085.py tests/integration/test_fleet_t05_provider_dispatch.py",
       "result": "PASS",
-      "summary": "819 passed, 1212 subtests passed in 55.67s"
-    },
-    {
-      "command": "python -m pytest -q tests/integration/test_application_adapter_context_122.py tests/integration/test_application_adapter_ordinary_context_122.py tests/integration/test_adapter_contract_gap_225.py tests/integration/test_application_knowledge.py tests/integration/test_ats_knowledge_handoff_085.py tests/integration/test_fleet_t05_provider_dispatch.py tests/integration/test_bamboohr_adapter_354.py tests/integration/test_fleet_t08_provider_identity.py",
-      "result": "PASS",
-      "summary": "55 passed, 13 subtests passed in 88.41s"
+      "summary": "27 passed, 11 subtests passed"
     },
     {
       "command": "python -m tools.ownership_index --write && python -m tools.ownership_index --check",
@@ -178,9 +176,9 @@
       "summary": "no whitespace errors"
     },
     {
-      "command": "python -m tools.verification.commit_provenance --commit bf7d8deb7234e06e6ae818e69c22e3a25b683ca3",
+      "command": "python -m tools.verification.commit_provenance --commit 5c76ef74fc2563f6c91100b7fab2a8fb773931b0",
       "result": "PASS",
-      "summary": "PASS: provenance complete for 19 source files"
+      "summary": "PASS: provenance complete for 8 source files"
     }
   ],
   "limits": [
@@ -188,10 +186,11 @@
     "Legacy /careersection/ paths, branded or custom career domains, and tenant-specific alternate paths are not accepted by route normalization; those remain detection-only until observed safely.",
     "The adapter is review-first static markup analysis only: there are no fill, upload, validation, submit, or confirmation methods; capabilities document_upload, mock_fixture_upload, live_form_interaction, and submission are false.",
     "Static markup analysis cannot establish rendered visibility or interactivity. Required contact fields, credentials, sensitive identity fields, custom prompts, ambiguous identities, malformed markup, and challenge-protected forms stay in REVIEW_REQUIRED; every non-empty label, aria-label, and placeholder must normalize to a known contact prompt.",
-    "No live SuccessFactors page, tenant, posting, form, upload, submission, or confirmation was inspected. The issue acceptance item for bounded live read-only validation remains NOT_RUN due to the dispatch network ban, so this record is PARTIAL.",
-    "The adapter remains compatible with PR #1990 (open) review-first knowledge resolution: route_normalization is true, submission/document_upload/live_form_interaction are false, autofill is absent/false, human_review_for_uncertainty is true, and normalize_route returns a canonical mapping.",
-    "Full tests/unit, browser tests, PostgreSQL/Redis integration, web build, hosted CI, independent non-author review, and publication remain NOT_RUN or pending in this local slice; PR #1990 and the parallel Jobvite #358 worktree were left untouched.",
-    "Shared-file edits are limited to services/applications/provider_registry.py (one builtin entry), services/applications/form_review_providers.py (ASCII route provider entry and dispatch branch), services/applications/AREA.md (new section), docs/OWNERSHIP_INDEX.json (regenerated), and registry contract test provider lists."
+    "No live SuccessFactors tenant, posting, form, upload, submission, or confirmation was inspected. Bounded live read-only validation was NOT_PERFORMED_SITE_RULES per docs/evidence/2026-12-24-mj-req-122-l04-successfactors-live-read.json because sap.com robots.txt disallows all paths for generic clients and no applicable visitor terms could be read; no automated access was performed and this record stays PARTIAL.",
+    "Review-first knowledge resolution merged via PR #1990 at b1ab9da6468c22c921dc48e6df03b6e6f2a479c9 is preserved: route_normalization is true, submission/document_upload/live_form_interaction are false, autofill is absent/false, human_review_for_uncertainty is true, and normalize_route returns a canonical mapping.",
+    "Full tests/unit, browser tests, PostgreSQL/Redis integration, web build, hosted CI, independent non-author review, and publication remain NOT_RUN or pending in this local slice.",
+    "Shared-file edits are limited to services/applications/provider_registry.py (successfactors built-in entry alongside existing providers), services/applications/form_review_providers.py (ASCII route provider entry and dispatch branch alongside generic_html, oracle_taleo, and dayforce), services/applications/AREA.md (new section with site-rules note), docs/OWNERSHIP_INDEX.json (regenerated), and registry contract test provider lists.",
+    "This branch merged origin/main 3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b after PR #2052 merged the SuccessFactors live-read refusal record and the Taleo/Dayforce adapters; conflicts were resolved to keep successfactors alongside generic_html, oracle_taleo, and dayforce in registry, dispatch, and contract matrices."
   ],
   "controls": [
     "All new tests use synthetic fixture markup and in-process calls only.",
