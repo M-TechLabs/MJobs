@@ -42,6 +42,15 @@ def _defer_automatic_gc():
         (gc.enable if enabled else gc.disable)()
 
 
+# The limit on a real cancellation commit. A slow hosted runner has taken 0.42 s
+# with no reader at all, so it sits above that and below both the reader hold
+# (a commit blocked by one still breaks it) and the product's 1 s watcher wait
+# (past which the timing guard's negative control would trip another assertion).
+# The primary proof is the untimed "no premature read" assertion.
+READER_HOLD_SECONDS = 1.0
+COMMIT_LIMIT_SECONDS = .7
+
+
 class CancellationTimingFixtureTests(unittest.TestCase):
     def test_automatic_gc_state_is_restored_after_success_and_abort(self):
         previous = gc.isenabled()
@@ -212,7 +221,7 @@ class OperationCancellationCommitTests(unittest.TestCase):
                     if wait_for_commit_entry:
                         # The negative control must overlap the real commit even
                         # when genuine audit/SQL preparation outlasts the trap.
-                        awakened = commit_or_writer_finished.wait(2)
+                        awakened = commit_or_writer_finished.wait(10)
                         if not awakened or not actual_commit_entered.is_set():
                             reason = ("NEGATIVE_CONTROL_COMMIT_ENTRY_TIMEOUT" if not awakened
                                       else "NEGATIVE_CONTROL_WRITER_EXITED_BEFORE_COMMIT")
@@ -220,13 +229,13 @@ class OperationCancellationCommitTests(unittest.TestCase):
                             record_phase(reason)
                             return
                         record_phase("negative_control_commit_observed")
-                    writer_finished.wait(.5)
+                    writer_finished.wait(READER_HOLD_SECONDS)
                 finally:
                     record_phase("premature_read_released")
 
         def check():
             watcher_ready.set()
-            if not release_watcher.wait(2):
+            if not release_watcher.wait(10):
                 watcher_errors.append("WATCHER_ADMISSION_TIMEOUT")
                 return
             if abort_watcher.is_set():
@@ -257,7 +266,7 @@ class OperationCancellationCommitTests(unittest.TestCase):
                 if cancellation_audit:
                     record_phase("watcher_release")
                     release_watcher.set()
-                    if not poll_entered.wait(2):
+                    if not poll_entered.wait(10):
                         raise AssertionError(f"Owned watcher never entered its control check; errors={watcher_errors}")
                     record_phase("poll_acknowledged")
                     if rollback:
@@ -323,9 +332,9 @@ class OperationCancellationCommitTests(unittest.TestCase):
                 record_phase("watcher_start_enter")
                 watcher.start()
                 record_phase("watcher_start_exit")
-                self.assertTrue(watcher_ready.wait(2), "Owned watcher was not ready")
-                # Keep real wall time and the unchanged 350ms assertion. Only
-                # unrelated automatic cyclic GC is deferred for this interval.
+                self.assertTrue(watcher_ready.wait(10), "Owned watcher was not ready")
+                # Keep real wall time. Only unrelated automatic cyclic GC is
+                # deferred for this interval.
                 with _defer_automatic_gc():
                     request_started = time.monotonic()
                     if rollback:
@@ -343,7 +352,7 @@ class OperationCancellationCommitTests(unittest.TestCase):
                     elapsed = time.monotonic() - request_started
                     record_phase("measurement_exit")
                     writer_finished.set()
-                watcher.join(2)
+                watcher.join(10)
         finally:
             abort_watcher.set()
             release_watcher.set()
@@ -351,7 +360,7 @@ class OperationCancellationCommitTests(unittest.TestCase):
             if wait_for_commit_entry:
                 commit_or_writer_finished.set()
             if watcher.ident is not None:
-                watcher.join(2)
+                watcher.join(10)
             event.remove(self.store.engine, "after_cursor_execute", observe_read)
             operations.unregister_operation_cancellation(identifier, local)
             recording = False
@@ -391,7 +400,7 @@ class OperationCancellationCommitTests(unittest.TestCase):
         )
         if not rollback:
             self.assertLess(
-                elapsed, .35,
+                elapsed, COMMIT_LIMIT_SECONDS,
                 f"Local polling delayed durable cancellation; phases=[{phase_details}]",
             )
         self.assertEqual(wait_results, [not rollback],
@@ -409,7 +418,7 @@ class OperationCancellationCommitTests(unittest.TestCase):
         original_commit = self.store.engine.dialect.do_commit
 
         def slow_commit(connection):
-            time.sleep(.4)
+            time.sleep(COMMIT_LIMIT_SECONDS + .05)
             return original_commit(connection)
 
         with patch.object(self.store.engine.dialect, "do_commit", new=slow_commit):
