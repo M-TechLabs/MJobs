@@ -27,6 +27,7 @@ from services.documents.history import application_documents
 from services.documents.tailor import target_fingerprint
 from services.career_profile.story_bank import create_story, review_story
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ApiQueueTests(unittest.TestCase):
@@ -334,6 +335,7 @@ class ApiQueueTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE))
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             prepare(self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
 
         with TestClient(create_app(
@@ -388,6 +390,7 @@ class ApiQueueTests(unittest.TestCase):
         self.store.save_profile(PROFILE)
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         with patch.dict("os.environ", MJOBS_DATABASE_URL=self.store.url,
                         MJOBS_MOCK_ORIGIN="http://mock:8090", MJOBS_OUTPUT_DIR=str(self.root),
                         MJOBS_REDIS_URL="redis://127.0.0.1:1/0", MJOBS_OPERATION_MODE="PERSONAL"):
@@ -417,6 +420,7 @@ class ApiQueueTests(unittest.TestCase):
         with fixture_server() as origin, TestClient(create_app(self.store, origin, self.root, operation_mode="FIXTURE")) as client:
             client.put("/profiles", json=PROFILE).raise_for_status()
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             job = self.store.jobs()[0]
             response = client.post("/applications", json={"profile_id": "fixture", "job_id": job["id"]})
             self.assertEqual(response.status_code, 202)
@@ -477,6 +481,7 @@ class ApiQueueTests(unittest.TestCase):
                 self.store, origin, self.root, operation_mode="FIXTURE")) as client:
             client.put("/profiles", json=PROFILE).raise_for_status()
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             job = self.store.jobs()[0]
             story = create_story(self.store, "fixture", {
                 "kind": "ACCOMPLISHMENT",

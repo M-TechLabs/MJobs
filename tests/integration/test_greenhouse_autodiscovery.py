@@ -244,6 +244,7 @@ class GreenhouseAutodiscoveryTests(unittest.TestCase):
         from tests.integration.test_remotive import RAW_REMOTIVE_PAYLOAD
         with self.store.engine.begin() as connection:
             connection.execute(m.company_domains.delete())
+            connection.execute(m.company_aliases.delete())
             connection.execute(m.companies.delete())
         self._activate_aggregator_verification_v2()
         source_id = configure_source(self.store, 'default', provider='remotive')

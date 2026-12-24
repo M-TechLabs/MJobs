@@ -15,6 +15,7 @@ from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 from workers.tasks import execute_operation
 
 
@@ -29,6 +30,9 @@ class ApplicationFormReviewFlowTests(unittest.TestCase):
         with fixture_server(close_connections=True) as origin:
             discover(self.store, origin, "fixture")
             job = next(row for row in self.store.jobs("fixture") if row["requisition"] == "B")
+            # The review flow expects a generated cover letter, which requires
+            # verified company identity.
+            verify_job_company(self.store, job)
             self.application_id = prepare(self.store, job["id"], "fixture", self.root)
         application = self.store.application(self.application_id)
         self.route_url = "https://boards.greenhouse.io/example/jobs/12345"

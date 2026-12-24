@@ -20,6 +20,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, identity
 from services.discovery.pipeline import discover
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 from workers.tasks import execute_operation
 
 
@@ -42,6 +43,7 @@ class DocumentLanguageEndToEndTests(unittest.TestCase):
         }
         self.store.save_profile(profile)
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         self.job_id = next(
             row["id"] for row in self.store.jobs("fixture")
             if row.get("requisition") == "B"

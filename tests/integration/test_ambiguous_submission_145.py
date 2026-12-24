@@ -20,6 +20,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.mock_admission_review_fixture import _CONFIRMATION, _PRE_REVIEW
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 def _structural_controls(rows):
@@ -182,6 +183,7 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
         self.fixture = fixture_server()
         self.origin = self.fixture.__enter__()
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         self.job = next(job for job in self.store.jobs("fixture") if job["requisition"] == "B")
         self.app_id = prepare(self.store, self.job["id"], "fixture", self.root)
 

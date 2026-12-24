@@ -31,6 +31,7 @@ _ERROR_STATUS = {
     "COVER_LETTER_OPTIONS_INVALID": 422,
     "COVER_LETTER_JOB_CONTEXT_MISSING": 422,
     "COVER_LETTER_RELEVANT_FACTS_MISSING": 422,
+    "COVER_LETTER_COMPANY_UNVERIFIED": 422,
 }
 
 
@@ -69,6 +70,12 @@ def _job(store, job_id: str) -> dict:
     return dict(row)
 
 
+def _company_identity_verified(store, job: dict) -> bool:
+    from services.company_discovery.company_context import company_identity_verified
+    with store.engine.connect() as connection:
+        return company_identity_verified(connection, job.get("id"), job.get("company_id"))
+
+
 def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRouter:
     """Build a preview exclusively from current local saved snapshots."""
     router = APIRouter()
@@ -86,6 +93,7 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
                 expected_profile_version=request.expected_profile_version,
                 expected_job_fingerprint=request.expected_job_fingerprint,
                 approved_company_context=company_context,
+                company_identity_verified=_company_identity_verified(store, job),
                 style=request.style,
                 length=request.length,
             )
@@ -140,6 +148,7 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
                 expected_profile_version=request.expected_profile_version,
                 expected_job_fingerprint=request.expected_job_fingerprint,
                 approved_company_context=company_context,
+                company_identity_verified=_company_identity_verified(store, job),
                 style=request.style,
                 length=request.length,
             )

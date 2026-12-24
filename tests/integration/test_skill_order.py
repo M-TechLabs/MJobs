@@ -14,6 +14,7 @@ from services.documents.comparison import compare_resumes,ComparisonUnavailable
 from tests.integration import test_document_provenance as fixtures
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class SkillOrderIntegrationTests(unittest.TestCase):
@@ -29,6 +30,7 @@ class SkillOrderIntegrationTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE,facts=facts))
         with fixture_server() as origin:
             discover(self.store,origin,'fixture')
+            verify_discovered_jobs(self.store)
         job=self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id==job['id']).values(skills=['Python']))
@@ -68,6 +70,7 @@ class SkillOrderIntegrationTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE,facts=facts))
         with fixture_server() as origin:
             discover(self.store,origin,'fixture')
+            verify_discovered_jobs(self.store)
         job=self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id==job['id']).values(skills=['Python']))
@@ -100,6 +103,7 @@ class SkillOrderIntegrationTests(unittest.TestCase):
         description=f'Responsibilities:\n- {duty}\nRequirements:\n- Five years of experience.'
         with fixture_server() as origin:
             discover(self.store,origin,'fixture')
+            verify_discovered_jobs(self.store)
         job=self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id==job['id']).values(
@@ -143,7 +147,7 @@ class SkillOrderIntegrationTests(unittest.TestCase):
             dict(PROFILE['facts'][0],id='uncertain',text='Linux',confidence=70)]
         self.store.save_profile(dict(PROFILE,facts=facts))
         with fixture_server() as origin,TestClient(create_app(self.store,origin,self.root,operation_mode='FIXTURE')) as client:
-            discover(self.store,origin,'fixture');job=self.store.jobs()[0]
+            discover(self.store,origin,'fixture');verify_discovered_jobs(self.store);job=self.store.jobs()[0]
             with self.store.engine.begin() as c:c.execute(update(m.jobs).where(m.jobs.c.id==job['id']).values(skills=['Python']))
             app=prepare(self.store,job['id'],'fixture',self.root)
             original=application_documents(self.store,app)
@@ -189,6 +193,7 @@ class SkillOrderIntegrationTests(unittest.TestCase):
         from alembic.config import Config
         with fixture_server() as origin:
             discover(self.store,origin,'fixture')
+            verify_discovered_jobs(self.store)
             app=prepare(self.store,self.store.jobs()[0]['id'],'fixture',self.root,tailor_resume=True)
         before=application_documents(self.store,app)
         config=Config('alembic.ini');config.set_main_option('sqlalchemy.url',self.store.url.replace('%','%%'))

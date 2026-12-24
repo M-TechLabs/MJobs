@@ -18,6 +18,7 @@ from services.documents.generate import prepare
 from tests.integration import test_user_read_models as read_models
 from tests.integration.test_spine import PROFILE
 from packages.persistence.store import Store
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class DocumentProvenanceTests(unittest.TestCase):
@@ -43,6 +44,7 @@ class DocumentProvenanceTests(unittest.TestCase):
         version = self.store.save_profile(profile)
         with fixture_server() as origin, TestClient(create_app(self.store, origin, self.root, operation_mode='FIXTURE')) as client:
             discover(self.store, origin, 'fixture')
+            verify_discovered_jobs(self.store)
             job = self.store.jobs()[0]
             with patch('services.documents.generate.now', return_value='2026-10-04T12:00:00+00:00'):
                 app_id = prepare(self.store, job['id'], 'fixture', self.root)
@@ -97,6 +99,7 @@ class DocumentProvenanceTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE, facts=[spanish_fact]))
         with fixture_server() as origin:
             discover(self.store, origin, 'fixture')
+            verify_discovered_jobs(self.store)
             job = self.store.jobs()[0]
             app_id = prepare(self.store, job['id'], 'fixture', self.root,
                              source_language='es-MX')
@@ -124,6 +127,7 @@ class DocumentProvenanceTests(unittest.TestCase):
         import os
         with fixture_server() as origin:
             discover(self.store, origin, 'fixture')
+            verify_discovered_jobs(self.store)
             app_id = prepare(self.store, self.store.jobs()[0]['id'], 'fixture', self.root)
         files = {str(p):p.read_bytes() for p in (self.root/app_id).rglob('*') if p.is_file()}
         config = Config('alembic.ini')

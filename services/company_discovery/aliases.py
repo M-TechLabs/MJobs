@@ -17,7 +17,7 @@ def normalize_alias(value):
 
 
 def record_company_alias(store, company_id, alias, alias_type="SOURCE", source="", evidence=None, verified=False,
-                         confidence=0.55):
+                         confidence=0.55, confirmed_company_name=None):
     name = str(alias or "").strip()
     normalized = normalize_alias(name)
     alias_type = str(alias_type or "").upper()
@@ -35,6 +35,12 @@ def record_company_alias(store, company_id, alias, alias_type="SOURCE", source="
         "evidence": list(evidence or []), "created_at": datetime.now(timezone.utc).isoformat(),
     }
     with store.engine.begin() as connection:
+        company_name = connection.execute(select(m.companies.c.name).where(
+            m.companies.c.id == company_id)).scalar_one_or_none()
+        if (verified and isinstance(company_name, str)
+                and normalize_alias(company_name) == normalized
+                and (confirmed_company_name != company_name or name != company_name)):
+            raise ValueError("COMPANY_ALIAS_NAME_CONFIRMATION_REQUIRED")
         existing = connection.execute(select(m.company_aliases).where(
             m.company_aliases.c.company_id == company_id,
             m.company_aliases.c.normalized_alias == normalized,

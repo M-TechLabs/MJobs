@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-192-DOCUMENT-WORKER-PDF-20261224",
+  "requirement_id": "MJ-REQ-192",
+  "github_issue": 193,
+  "issue_title": "[MJ-REQ-192] Job Actions",
+  "recorded_at_utc": "2026-12-24T00:57:30Z",
+  "status": "PARTIAL",
+  "candidate_verdict": "UNMOCKED_DOCUMENT_WORKER_PDF_PATH_DEMONSTRATED_ON_LOCAL_EXACT_HEAD_PENDING_HOSTED_AND_INDEPENDENT_REVIEW",
+  "scope": "Exercised the real unmocked document generation worker path for MJ-REQ-192: POST /applications in a guarded disposable local Compose fixture (PostgreSQL, Redis, API, five queue workers including mjobs-document, mock fixture source) queues a durable PREPARE operation; the Redis/RQ document worker renders synthetic resume and cover-letter PDF/DOCX/TXT artifacts; the API serves every artifact with manifest SHA-256 parity and parsed PDF/DOCX content containing only approved synthetic facts. cli.mock_e2e now performs and asserts this document-worker proof during the existing Compose mock end-to-end check, so the same check runs locally and in the hosted connected-acceptance mock E2E step. External submission remains OFF; no live provider, employer, or external network was used.",
+  "gap_closed": {
+    "audit_gap": "Closure audit issue #193 remaining: unmocked end-to-end document generation worker execution (POST /applications with Redis/worker PDF render) was NOT_RUN.",
+    "demonstrated": [
+      "POST /applications returned HTTP 202 with a durable PREPARE operation id and application id.",
+      "The PREPARE operation was claimed and completed by the background worker queue (attempt_count 1, started_at and completed_at set) rather than rendered inline by the API request.",
+      "The application reached PREPARED with exactly one resume and one cover-letter generated document, each with rendered PDF, DOCX and TXT files and manifest SHA-256 digests.",
+      "All six artifact downloads returned HTTP 200; downloaded byte SHA-256 values matched the persisted manifest; PDFs began with %PDF- and parsed to one page; DOCX ZIP headers and paragraphs parsed; PDF/DOCX/TXT text contained the approved synthetic facts Python and SQL and not the unapproved sentinel AWS Lambda.",
+      "Repeating the same POST /applications payload returned the same operation id and application id, and document ids were unchanged after the repeated operation completed.",
+      "External submission stayed OFF (health external_submission_enabled false; no application attempt or real submission occurred during the document proof)."
+    ],
+    "defects_found": "None. The unmocked document-generation worker path rendered and served the generated PDF/DOCX/TXT artifacts successfully on the tested revision; the missing item was the repeatable assertion and exact-revision evidence."
+  },
+  "repository": "M-TechLabs/MJobs",
+  "source": {
+    "branch": "MulattoTech/r-193",
+    "base_commit": "c5bf45f221422129391decd976b843bbe36d02b1",
+    "tested_commit": "f02e7d65dfcb1acc4f4462ce406c8168b4f52196",
+    "evidence_only_on_top": true,
+    "slice_changed_files": [
+      "cli/mock_e2e.py",
+      "tests/unit/test_mock_e2e_documents_193.py"
+    ],
+    "source_sha256": {
+      "cli/mock_e2e.py": "8076A12D5A3AB0FB56AE7704D1EB32AEEA83C4937ABA9645D898A33CD0FDC646",
+      "tests/unit/test_mock_e2e_documents_193.py": "1584278903794E76989E60AC640C358CC2C8C7F31A8ADD3188DA6D9F2287CB8F"
+    },
+    "evidence_file": "docs/evidence/2026-12-24-mj-req-192-document-worker-pdf.json"
+  },
+  "executed_checks": [
+    {
+      "command": "python -m pytest -q tests/unit/test_mock_e2e_documents_193.py",
+      "result": "PASS",
+      "tests": 7,
+      "details": "Covers PDF/DOCX/TXT hash and parse proof, missing approved fact, unapproved sentinel, missing format, missing document kind, tampered bytes, and foreign application ownership."
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_mock_e2e_documents_193.py tests/unit/test_dev_compose_smoke.py",
+      "result": "PASS",
+      "tests": 25,
+      "subtests": 16
+    },
+    {
+      "command": "python -m tools.verification.catalogue && python -m tools.verification.progress validate && python -m tools.verification.progress_dashboard --check && python -m tools.ci.check_repository && git diff --check",
+      "result": "PASS",
+      "details": "Catalogue PASS; progress validate PASS; progress dashboard CURRENT; public repository policy PASS (0 errors); git diff --check clean."
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --build --ttl-minutes 60 --port 18793 -- python -m cli.mock_e2e --api http://127.0.0.1:18793 --evidence outputs/mj-req-192-worker-pdf.json",
+      "result": "PASS",
+      "exit_status": 0,
+      "fixture_project": "mjobs-fixture-1bfa8ad944e7",
+      "fixture_image_id": "sha256:cbbfcc9911a69a706a67638f926bebdc3b6e54233e34e7196849288cd5d4aa6f",
+      "cleanup": "Disposed fixture mjobs-fixture-1bfa8ad944e7 (verified guarded removal before the runner exited).",
+      "observed": {
+        "result": "PASS",
+        "timestamp": "2026-12-24T00:56:58.320477+00:00",
+        "profile_id": "e2e-fictional-5db283e0f038",
+        "application_id": "6c610d6cf474a49fdab8b2f30f283991dfd383996185e7dcaa74d42effbd2779",
+        "canonical_jobs": 2,
+        "preparation_operation": {
+          "id": "40860aa9b8a460e43f342ca7826bfcddda5690cd2d984bb127a6016bc75d2944",
+          "kind": "PREPARE",
+          "state": "COMPLETED",
+          "attempt_count": 1,
+          "started_at": "2026-12-24T00:56:47.353057+00:00",
+          "completed_at": "2026-12-24T00:56:48.052313+00:00"
+        },
+        "documents": [
+          {
+            "id": "e83afd68d43f96c4160cfc088c3c95cd82a897a11caaec9379a04aec354de5f3",
+            "kind": "cover-letter",
+            "version": 1,
+            "files": {
+              "docx": "a175e95022a75dd8789fe2b4269ac56ef7f60171dd67d66fda9448eef4d82b40/1/cover-letter.docx",
+              "pdf": "a175e95022a75dd8789fe2b4269ac56ef7f60171dd67d66fda9448eef4d82b40/1/cover-letter.pdf",
+              "txt": "a175e95022a75dd8789fe2b4269ac56ef7f60171dd67d66fda9448eef4d82b40/1/cover-letter.txt"
+            },
+            "sha256": {
+              "docx": "048cffb049d5a429df46bceec5808fd005e0696c684a2812bad9d1d455e2fac6",
+              "pdf": "1c78511b30e8f068f446c536893cad10fafc2592e06b9e2963e1fa3c03f98755",
+              "txt": "65e061adc6592e3fe582945d9a5fca5f728001a35cd27551a576565a8e18a134"
+            },
+            "bytes": {
+              "docx": 36836,
+              "pdf": 22885,
+              "txt": 370
+            },
+            "pdf_pages": 1
+          },
+          {
+            "id": "eef5398e18533dbde0ed64f1cae9ca90ae7674b4239b38867d546e1e45d6cba8",
+            "kind": "resume",
+            "version": 1,
+            "files": {
+              "docx": "a175e95022a75dd8789fe2b4269ac56ef7f60171dd67d66fda9448eef4d82b40/1/resume.docx",
+              "pdf": "a175e95022a75dd8789fe2b4269ac56ef7f60171dd67d66fda9448eef4d82b40/1/resume.pdf",
+              "txt": "a175e95022a75dd8789fe2b4269ac56ef7f60171dd67d66fda9448eef4d82b40/1/resume.txt"
+            },
+            "sha256": {
+              "docx": "b3213e4cf14751fcf1eb98a972f26dade57c42f9f09c06b7838ed1c1c1975f31",
+              "pdf": "2b0422d7d7fa578dc36cc1ed72811c6ab2c54928029c45518fac2c31fbef8be8",
+              "txt": "39f4e196e3fcfdc4cd5c782e3649fce90330ad3f31f3fd4be0d7d524b8bfa27f"
+            },
+            "bytes": {
+              "docx": 36695,
+              "pdf": 43399,
+              "txt": 49
+            },
+            "pdf_pages": 1
+          }
+        ],
+        "confirmation_submission_count": 1,
+        "external_submission_enabled": false
+      }
+    }
+  ],
+  "supplementary_local_observation": {
+    "revision": "c5bf45f221422129391decd976b843bbe36d02b1",
+    "note": "Not part of the committed repeatable checks: an unmocked local Chromium (headless) click-through against a guarded fixture built from the base revision opened the synthetic Data Engineer job, waited for the resume alignment preview, clicked Prepare Application, and observed one real POST /applications carrying request_id, expected_profile_version and expected_job_fingerprint. The application reached PREPARED, the UI rendered two PDF download links, both downloaded PDFs matched their manifest SHA-256 values (1 page each), and zero non-fixture external requests were recorded. The web/API/worker code is unchanged by the tested commit.",
+    "result": "PASS"
+  },
+  "limitations": [
+    "MJ-REQ-192 remains PARTIAL overall: this slice closes only the previously NOT_RUN unmocked document-generation worker/PDF-render proof. Full browser regression, live acceptance evidence, exact-head hosted CI / required, and independent non-author review remain NOT_RUN or pending.",
+    "The fixture run used synthetic fictional profile data and the owned mock ATS only; no live provider, employer site, or external application submission was used.",
+    "Canonical acceptance matrices and single-writer planning files (planning/IMPLEMENTATION_STATE.json, planning/PR_QUEUE.json) were not changed; coordinator/integration owner retains acceptance and closure updates.",
+    "The local Docker fixture run was bounded by tools.dev_fixture_guard with a 60-minute TTL on a unique project and was removed on exit; no unguarded Compose stack was left running."
+  ],
+  "safety": {
+    "external_application_submission": "OFF",
+    "live_providers_or_network": "NONE",
+    "personal_data": "NOT_USED; explicit fictional fixture profile only",
+    "secret_or_settings_changes": "NONE",
+    "ci_or_workflow_changes": "NONE",
+    "docker_fixture_cleanup": "VERIFIED by tools.dev_fixture_guard"
+  }
+}

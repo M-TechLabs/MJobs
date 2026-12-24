@@ -23,6 +23,7 @@ from services.documents.errors import PreparationError
 from services.documents.generate import prepare
 from services.documents.history import application_documents
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 
 SOURCE = "Managed 40 Linux servers in 2020-2022."
 PROPOSAL = "Maintained 40 Linux servers during 2020-2022."
@@ -86,6 +87,7 @@ class AIResumeTests(unittest.TestCase):
                 "tenant": "ai-resume", "requisition": "AI-RESUME",
                 "url": "https://jobs.example.test/ai-resume",
             })
+        verify_job_company(self.store, self.store.job("ai-resume-job"))
         self.provider = FixtureProvider()
         self.request_number = 0
 

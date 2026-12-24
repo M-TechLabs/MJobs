@@ -265,3 +265,23 @@ def application_documents(store, application_id, output_dir=None):
                     receipts=receipts.get(row['id'], []),
                 )
         return rows
+
+
+def application_omitted_documents(store, application_id):
+    """Documents deliberately not produced by the newest preparation, with reasons.
+
+    Read from the persisted DOCUMENTS_PREPARED audit event so the reason survives
+    reloads and is visible to any client that reads the saved application.
+    """
+    from packages.persistence import models as m
+    from sqlalchemy import select
+    with store.engine.connect() as connection:
+        payload = connection.execute(select(m.audit.c.payload).where(
+            m.audit.c.entity_id == application_id,
+            m.audit.c.action == "DOCUMENTS_PREPARED",
+        ).order_by(m.audit.c.timestamp.desc())).scalars().first()
+    omitted = payload.get("omitted_documents") if isinstance(payload, dict) else None
+    if not isinstance(omitted, list):
+        return []
+    return [{"kind": str(item.get("kind")), "code": str(item.get("code")),
+             "reason": str(item.get("reason"))} for item in omitted if isinstance(item, dict)]

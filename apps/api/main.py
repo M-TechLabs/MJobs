@@ -423,6 +423,9 @@ class ResumeExtractionQueueInput(BaseModel):
 class ApplicationInput(DiscoveryBaseInput):
     job_id: str = Field(min_length=64, max_length=64)
     campaign_id: str | None = Field(default=None, min_length=1, max_length=128)
+    campaign_configuration_version: str | None = Field(
+        default=None, pattern=r"^sha256:[0-9a-f]{64}$",
+    )
     route_mode: Literal["DEFAULT", "THIS_ROUTE", "EMPLOYER_SITE", "ALL_DISTINCT"] = "DEFAULT"
     route_id: str | None = Field(default=None, min_length=1, max_length=128)
     tailor_resume: bool = Field(default=True, strict=True)
@@ -450,6 +453,8 @@ class ApplicationInput(DiscoveryBaseInput):
 
     @model_validator(mode='after')
     def selected_facts_require_tailoring_and_snapshot(self):
+        if self.campaign_configuration_version is not None and self.campaign_id is None:
+            raise ValueError('A campaign policy version requires a campaign')
         if self.tailor_fact_ids is not None and (not self.tailor_resume or not self.expected_profile_version):
             raise ValueError('Explicit resume facts require tailoring and the observed profile version')
         if self.tailor_fact_rewrites is not None and (
@@ -814,6 +819,7 @@ class DiscoveryRequestRevisionInput(BaseModel):
 class DiscoveryRequestReviewInput(DiscoveryRequestRevisionInput):
     website: str = Field(min_length=1, max_length=2000)
     confirm_company_identity: bool = False
+    confirmed_company_name: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class CompanyMonitoringInput(BaseModel):
@@ -1202,6 +1208,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_manual_auth_router(store, mock_origin, output_dir, operation_mode))
     from apps.api.fixture_company_monitoring import create_fixture_company_monitoring_router
     app.include_router(create_fixture_company_monitoring_router(store, mock_origin, operation_mode))
+    from apps.api.fixture_company_identity import create_fixture_company_identity_router
+    app.include_router(create_fixture_company_identity_router(store, operation_mode))
     from apps.api.company_discovery_activity import create_company_discovery_activity_router
     app.include_router(create_company_discovery_activity_router(store))
     from apps.api.company_discovery_queue import create_company_discovery_queue_router
@@ -2125,6 +2133,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.company_discovery.requests import approve_discovery_request
         if operation_mode != 'PERSONAL':
             raise HTTPException(409, 'Company website review requires a personal workspace')
+        if value.confirm_company_identity and not value.confirmed_company_name:
+            raise HTTPException(409, 'DISCOVERY_IDENTITY_NAME_CONFIRMATION_REQUIRED')
         with store.engine.connect() as connection:
             request_profile = connection.execute(select(
                 m.company_discovery_requests.c.profile_id,
@@ -3085,12 +3095,31 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             if any(story["profile_version"] != profile["version"]
                    for story in selection["stories"]):
                 raise HTTPException(409, {"code": "STORY_SELECTION_CONTEXT_STALE"})
+        campaign_configuration_version = None
         with store.engine.connect() as connection:
             connection.execute(select(m.jobs.c.id).where(m.jobs.c.id == value.job_id)).one()
             try:
                 require_route_review(connection, value.job_id, value.route_mode, value.route_id)
             except ValueError as error:
                 raise HTTPException(409, str(error)) from error
+            if value.campaign_id is not None:
+                from services.applications.campaign_policy import (
+                    CampaignPolicyError, document_policy_for_campaign,
+                )
+                try:
+                    campaign_policy = document_policy_for_campaign(
+                        connection, value.campaign_id, value.profile_id,
+                        user_requested=True,
+                    )
+                except CampaignPolicyError as error:
+                    raise HTTPException(409, {"code": str(error)}) from None
+                if (value.campaign_configuration_version is not None
+                        and value.campaign_configuration_version
+                        != campaign_policy["configuration_version"]):
+                    raise HTTPException(
+                        409, {"code": "APPLICATION_CAMPAIGN_POLICY_CHANGED"},
+                    )
+                campaign_configuration_version = campaign_policy["configuration_version"]
         route_preference = (profile.get("preferences") or {}).get(
             "application_route_preference", "PREFER_VERIFIED")
         if route_preference == "USER_CHOICE" and value.route_mode != "THIS_ROUTE":
@@ -3108,7 +3137,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         priority = admission_snapshot(job, profile, now())
         operation = queued("PREPARE", value.profile_id, {
             "job_id": value.job_id, "profile_version": profile["version"], "request_id": value.request_id,
-            **({"campaign_id": value.campaign_id} if value.campaign_id is not None else {}),
+            **({"campaign_id": value.campaign_id,
+                "campaign_configuration_version": campaign_configuration_version}
+               if value.campaign_id is not None else {}),
             **({'ai_evaluation_run_id': value.ai_evaluation_run_id} if value.ai_evaluation_run_id else {}),
             "route_mode": value.route_mode, "route_id": value.route_id,
             "tailor_resume": value.tailor_resume,
@@ -3218,7 +3249,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         application = store.application(application_id)
         if application["profile_id"] != profile_id:
             raise NoResultFound("Application is not owned by this profile")
-        return {"documents": application_documents(store, application_id, output_dir)}
+        from services.documents.history import application_omitted_documents
+        return {"documents": application_documents(store, application_id, output_dir),
+                "omitted_documents": application_omitted_documents(store, application_id)}
 
     @app.get("/profiles/{profile_id}/applications/{application_id}/answers")
     def application_answer_bank(profile_id: str, application_id: str):

@@ -46,6 +46,7 @@ from services.applications.attempt_history import read_attempt_history
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 from workers.dispatch import dispatch_pending
 from tests.integration import rq_workhorse_fixture as workhorse_fixture
 
@@ -1100,6 +1101,7 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
               patch("fixtures.mock_server.create_mock_app", return_value=app), fixture_server() as origin):
             self.store.save_profile(dict(PROFILE))
             discover(self.store, origin, PROFILE["id"])
+            verify_discovered_jobs(self.store)
             application = prepare(self.store, self.store.jobs(PROFILE["id"])[0]["id"],
                                   PROFILE["id"], self.root)
             endpoint = f"/profiles/{PROFILE['id']}/applications/{application}/mock-run"
@@ -1424,6 +1426,7 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
             # public mock-run API and executed solely by real RQ workhorses.
             self.store.save_profile(dict(PROFILE))
             discover(self.store, origin, PROFILE["id"])
+            verify_discovered_jobs(self.store)
             application = prepare(self.store, self.store.jobs(PROFILE["id"])[0]["id"],
                                   PROFILE["id"], self.root)
             endpoint = f"/profiles/{PROFILE['id']}/applications/{application}"

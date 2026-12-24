@@ -948,7 +948,9 @@ def execute_operation(operation_id, *, registry_module=None,
                         resume_story_ids=operation['params'].get('resume_story_ids'),
                         resume_story_job_fingerprint=operation['params'].get(
                             'resume_story_job_fingerprint'),
-                        campaign_id=operation['params'].get('campaign_id'))
+                        campaign_id=operation['params'].get('campaign_id'),
+                        campaign_configuration_version=operation['params'].get(
+                            'campaign_configuration_version'))
             elif operation['kind'] == AI_EVALUATION_KIND:
                 durable_ai_result = evaluate_for_operation(store, operation, check)
             elif operation["kind"] == COMPARISON_KIND:
