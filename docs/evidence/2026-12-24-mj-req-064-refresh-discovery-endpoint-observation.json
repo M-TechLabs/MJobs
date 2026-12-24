@@ -7,9 +7,9 @@
   "source": {
     "branch": "MulattoTech/r-65",
     "base_sha": "64aa8f6f30a697969a78efa10113a1502f9c16d5",
-    "implementation_commit": "da56aceb8d2e5e75a2496a8f784e161dc1c505f1",
-    "tested_head": "da56aceb8d2e5e75a2496a8f784e161dc1c505f1",
-    "tested_tree": "9a261ed9fbba4fa12d88c159d9ed3fa900dc8699"
+    "implementation_commit": "1a8962d79a11464fe7680fbfbfdc2eae2acde6de",
+    "tested_head": "1a8962d79a11464fe7680fbfbfdc2eae2acde6de",
+    "tested_tree": "91688c555548ee00ab61ca49a1c00769f2feb165"
   },
   "criteria": [
     {
@@ -26,7 +26,7 @@
     },
     {
       "status": "PASS",
-      "scope": "Discovery readback enforces exact operation and source binding: the top-level receipt operation_id must equal the observation operation_id; the operation must be COMPANY_DISCOVER for the same company and profile with a candidate matching the source origin; its OPERATION_ATTEMPT_STARTED timestamp must equal last_attempt_at and the receipt must fall within the attempt/completion window; monitoring_source_id when present must equal the company_source_id; and discovery_request_id when present must match the request's company, profile and operation. Substituted same-company/profile operations, foreign monitoring sources, stale/future operation timestamps and missing requests are rejected. An explicit null or non-object observation is rejected rather than treated as absent, and non-string operation_id values are rejected before any SQL query with a controlled ValueError."
+      "scope": "Discovery readback enforces exact operation and source binding: the top-level receipt operation_id must equal the observation operation_id; the operation must be COMPANY_DISCOVER for the same company and profile with a candidate matching the source origin; the receipt must fall at or after both the operation's last_attempt_at and the matching OPERATION_ATTEMPT_STARTED audit timestamp and at or before completed_at, treating the two claim-path clocks as independent lower bounds rather than requiring equality; monitoring_source_id when present must equal the company_source_id; and discovery_request_id when present must match the request's company, profile and operation. Substituted same-company/profile operations, foreign monitoring sources, stale/future operation timestamps and missing requests are rejected. An explicit null or non-object observation is rejected rather than treated as absent, and non-string operation_id values are rejected before any SQL query with a controlled ValueError. A real enqueue/claim/execute_operation COMPANY_DISCOVER test proves the real claim clocks pass readback."
     },
     {
       "status": "PASS",
@@ -39,16 +39,24 @@
   ],
   "validation": {
     "focused_command": "python -m pytest -q -p no:cacheprovider tests/integration/test_company_source_endpoint_observation_064.py tests/unit/test_ats_verified_fetch_observations_064.py tests/integration/test_company_source_fetch_observation_064.py tests/unit/test_ats_detection_signals_064.py tests/integration/test_ats_detection_flywheel_signals_064.py tests/integration/test_company_refresh_receipts.py tests/integration/test_company_source_verification_82.py",
-    "focused_result": "PASS: 91 passed, 9 skipped, 325 subtests passed on tested tree 9a261ed9fbba4fa12d88c159d9ed3fa900dc8699",
+    "focused_result": "PASS: 92 passed, 9 skipped, 325 subtests passed on tested tree 91688c555548ee00ab61ca49a1c00769f2feb165",
     "combined_regression_command": "python -m pytest -q -p no:cacheprovider tests/integration/test_company_source_endpoint_observation_064.py tests/unit/test_ats_verified_fetch_observations_064.py tests/integration/test_company_source_fetch_observation_064.py tests/unit/test_ats_detection_signals_064.py tests/integration/test_ats_detection_flywheel_signals_064.py tests/integration/test_company_refresh_receipts.py tests/integration/test_company_source_verification_82.py tests/integration/test_company_discovery.py tests/integration/test_company_source_monitoring.py tests/integration/test_company_source_view.py tests/integration/test_public_company_discovery.py tests/integration/test_verified_domain_feed_lineage_079.py tests/integration/test_ats_migration_retention.py tests/unit/test_company_source_choice_019.py tests/unit/test_public_company_client.py tests/integration/test_operation_retries.py tests/integration/test_fixture_monitoring_worker_recovery.py tests/integration/test_aggregator_bootstrap_worker.py",
-    "combined_regression_result": "PASS: 278 passed, 42 skipped, 378 subtests passed on tested tree 9a261ed9fbba4fa12d88c159d9ed3fa900dc8699"
+    "combined_regression_result": "PASS: 279 passed, 42 skipped, 378 subtests passed on tested tree 91688c555548ee00ab61ca49a1c00769f2feb165"
   },
-  "review_correction": {
-    "reviewed_head": "416441985d5aae089e1bff5d5fcf88755f1db0e3",
-    "finding": "Prior readback accepted a substituted existing same-company/profile COMPANY_DISCOVER operation_id, did not check monitoring_source_id against the source, returned None for an explicit null observation, and let a non-string operation_id escape as a SQLAlchemy error. The earlier evidence claim of strict operation/source binding was broader than the implementation supported.",
-    "correction_commit": "da56aceb8d2e5e75a2496a8f784e161dc1c505f1",
-    "corrected_claim": "The discovery readback now requires exact receipt/operation/source binding as listed in the criteria above, validates operation_id type before database access, distinguishes a missing observation key from an explicit null observation, and has synthetic regression tests for substituted same-company/profile operations, foreign monitoring_source_id, stale/future timestamps, missing discovery request linkage, explicit null/non-object observations, and non-string operation_id values."
-  },
+  "review_corrections": [
+    {
+      "reviewed_head": "416441985d5aae089e1bff5d5fcf88755f1db0e3",
+      "finding": "Prior readback accepted a substituted existing same-company/profile COMPANY_DISCOVER operation_id, did not check monitoring_source_id against the source, returned None for an explicit null observation, and let a non-string operation_id escape as a SQLAlchemy error. The earlier evidence claim of strict operation/source binding was broader than the implementation supported.",
+      "correction_commit": "da56aceb8d2e5e75a2496a8f784e161dc1c505f1",
+      "corrected_claim": "The discovery readback requires exact receipt/operation/source binding as listed in the criteria above, validates operation_id type before database access, distinguishes a missing observation key from an explicit null observation, and has synthetic regression tests for substituted same-company/profile operations, foreign monitoring_source_id, stale/future timestamps, missing discovery request linkage, explicit null/non-object observations, and non-string operation_id values."
+    },
+    {
+      "reviewed_head": "c213a291e62bb2a2b7a73830b2c606ebb01965ff",
+      "finding": "Readback required OPERATION_ATTEMPT_STARTED timestamp to equal operations.last_attempt_at, but the real claim path takes two separate now() calls, so a real execute_operation COMPANY_DISCOVER failed readback; the prior tests used only synthetic operation rows.",
+      "correction_commit": "1a8962d79a11464fe7680fbfbfdc2eae2acde6de",
+      "corrected_claim": "Readback no longer relies on equal claim clocks: it requires the receipt event to fall at or after both last_attempt_at and the matching attempt-start audit timestamp and at or before completed_at, and a synthetic test exercises the real enqueue/claim/execute_operation COMPANY_DISCOVER path to verify readback succeeds."
+    }
+  ],
   "repository_checks": {
     "catalogue": "PASS",
     "progress_validate": "PASS",
@@ -64,5 +72,5 @@
     "Live provider and installed-deployment evidence: NOT_RUN; only synthetic in-process fixtures were used.",
     "Local gitleaks binary: NOT_RUN by safety policy; secret scanning remains the CI secret-scan job."
   ],
-  "recorded_at_utc": "2026-12-24T00:47:00Z"
+  "recorded_at_utc": "2026-12-24T01:18:00Z"
 }
