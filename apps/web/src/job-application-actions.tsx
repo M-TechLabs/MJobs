@@ -3,6 +3,12 @@ import type { ApplicationRoutePreferenceValue } from './application-route-prefer
 
 export type JobApplicationRouteMode = 'DEFAULT' | 'EMPLOYER_SITE' | 'THIS_ROUTE' | 'ALL_DISTINCT';
 
+export type PreparationCampaignOption = {
+  id: string;
+  name: string;
+  documentPolicyLabel: string;
+};
+
 export type JobApplicationActionsProps = {
   disabled: boolean;
   directRouteAvailable: boolean;
@@ -12,6 +18,9 @@ export type JobApplicationActionsProps = {
   routeReviewRequired: boolean;
   preservedRouteId: string | null;
   onPrepare: (routeMode: JobApplicationRouteMode, routeId?: string) => void;
+  campaigns?: PreparationCampaignOption[];
+  selectedCampaignId?: string;
+  onSelectCampaign?: (campaignId: string) => void;
   onGenerateResume?: () => void;
   onGenerateCoverLetter?: () => void;
   documentShortcutsDisabled?: boolean;
@@ -60,6 +69,7 @@ export function JobActionsQuickNav({
 export function JobApplicationActions({
   disabled, directRouteAvailable, distinctRouteCount, routePreference,
   selectedRouteId, routeReviewRequired, preservedRouteId, onPrepare,
+  campaigns = [], selectedCampaignId = '', onSelectCampaign,
   onGenerateResume, onGenerateCoverLetter, documentShortcutsDisabled = false,
 }: JobApplicationActionsProps) {
   const explicitRouteRequired = routePreference === 'USER_CHOICE';
@@ -68,6 +78,23 @@ export function JobApplicationActions({
     className="job-detail-section job-application-actions job-action-anchor" aria-label="Application actions">
     <h3>Prepare and apply</h3>
     <p>Preparing creates a factual resume and cover letter for review. These actions never submit to an employer.</p>
+    {campaigns.length > 0 && onSelectCampaign && <div className="job-application-campaign-selector">
+      <label>
+        Campaign policy for document preparation
+        <select
+          aria-label="Campaign policy for document preparation"
+          value={selectedCampaignId}
+          disabled={disabled}
+          onChange={event => onSelectCampaign(event.currentTarget.value)}
+        >
+          <option value="">No campaign (global policy)</option>
+          {campaigns.map(campaign => <option key={campaign.id} value={campaign.id}>
+            {campaign.name}: {campaign.documentPolicyLabel}
+          </option>)}
+        </select>
+      </label>
+      <p className="muted">A linked campaign pins its saved configuration version for this request. Global safety limits, review and submission-off rules still apply.</p>
+    </div>}
     <div className="job-application-action-row">
       <button type="button" className="ui-button ui-button-primary" disabled={disabled || (explicitRouteRequired && !selectedRouteId) || routeReviewRequired}
         onClick={() => explicitRouteRequired
