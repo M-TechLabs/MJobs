@@ -4,11 +4,11 @@
   "requirement_id": "MJ-REQ-122.A03",
   "parent_requirement_id": "MJ-REQ-122",
   "result": "PARTIAL",
-  "recorded_at_utc": "2026-12-24T00:13:18Z",
+  "recorded_at_utc": "2026-12-24T00:17:28Z",
   "branch": "MulattoTech/dsh-348-gitleaks-clean",
   "base_sha": "7bae7457ab1732f949973dc68f0306feb50549a5",
-  "source_commit": "15981a9b70c967c609b3741ea1708ace99c15649",
-  "source_tree": "f2c511c28a1cd21d36969dea1955844ec6409a0b",
+  "source_commit": "fbcbb2b28eb58c3860015dfc63815e4731003585",
+  "source_tree": "7865fc3a528ca8b4b0915be3996719e96245d1f0",
   "scope": "Review-first Ashby application adapter under MJ-REQ-122: strict public route normalization, value-free static and loaded-DOM form metadata review, loopback-only fixture upload boundary, deterministic fixtures and offline contract tests, and one bounded read-only public-page validation. Public autofill, public document upload, live form interaction, submission, and confirmation remain unsupported and are declared false.",
   "capabilities": {
     "route_normalization": true,
@@ -71,26 +71,32 @@
   },
   "validation": [
     {
-      "command": "python -m pytest -q tests/unit/test_lever_markup.py tests/unit/test_ashby_application_adapter.py tests/unit/test_ashby_detection_contract_320.py tests/unit/test_application_form_review_providers.py",
-      "revision": "15981a9b70c967c609b3741ea1708ace99c15649",
+      "command": "python -m pytest -q tests/unit/test_lever_markup.py tests/unit/test_ashby_application_adapter.py tests/unit/test_ashby_detection_contract_320.py tests/unit/test_application_form_review_providers.py tests/unit/test_lever_application_adapter.py tests/unit/test_icims_application_adapter.py tests/unit/test_icims_form_review.py tests/unit/test_breezy_application_adapter.py tests/unit/test_fleet_t06_breezy_projection.py",
+      "revision": "fbcbb2b28eb58c3860015dfc63815e4731003585",
       "result": "PASS",
-      "detail": "47 passed, 57 subtests passed in 1.58s. Python 3.12.10, pytest 9.2.0."
+      "detail": "95 passed, 198 subtests passed in 4.22s. Python 3.12.10, pytest 9.2.0."
     },
     {
       "command": "python -m pytest -q tests/integration/test_ashby_owned_dry_run_225.py -k \"native_route_and_capabilities or mock_server_ashby_fixture_form\"",
-      "revision": "15981a9b70c967c609b3741ea1708ace99c15649",
+      "revision": "fbcbb2b28eb58c3860015dfc63815e4731003585",
       "result": "PASS",
-      "detail": "2 passed, 11 deselected in 1.60s. Light integration contract checks only; Playwright-backed Ashby dry-run cases were not run."
+      "detail": "2 passed, 11 deselected in 2.00s. Light integration contract checks only; Playwright-backed Ashby dry-run cases were not run."
     },
     {
-      "command": "python -m pytest -q tests/unit/test_icims_application_adapter.py tests/unit/test_icims_form_review.py tests/unit/test_breezy_application_adapter.py tests/unit/test_fleet_t06_breezy_projection.py tests/unit/test_lever_application_adapter.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_adapter_capability_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_adapter_inspection_failure_225.py",
-      "revision": "15981a9b70c967c609b3741ea1708ace99c15649",
+      "command": "python -m pytest -q tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_adapter_capability_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_adapter_inspection_failure_225.py",
+      "revision": "fbcbb2b28eb58c3860015dfc63815e4731003585",
       "result": "PASS",
-      "detail": "151 passed, 146 subtests passed in 4.86s. Shared parser consumers and adapter contract checks."
+      "detail": "135 passed, 42 subtests passed in 3.27s. Adapter contract and safety checks."
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_reconcile_planning.py tests/unit/test_ownership_index.py",
+      "revision": "fbcbb2b28eb58c3860015dfc63815e4731003585",
+      "result": "PASS",
+      "detail": "12 passed in 0.68s. Planning and ownership index checks."
     },
     {
       "command": "git diff --check",
-      "revision": "15981a9b70c967c609b3741ea1708ace99c15649",
+      "revision": "fbcbb2b28eb58c3860015dfc63815e4731003585",
       "result": "PASS"
     }
   ],
@@ -166,9 +172,9 @@
     "pushed_or_pr_opened": true
   },
   "source_sha256": {
-    "services/applications/adapters/ashby.py": "230f4aaeac7c8c760b7570e1750cb68ebeb292ae59685ec1fca9de2d389b9eb0",
+    "services/applications/adapters/ashby.py": "43b9910af45bae4037065b3f063515720ad8528a5e6bc9cec29e6bd6bfda1f27",
     "services/applications/adapters/lever_markup.py": "98f58b7f49b9761e2a9683df4bf8d6320925d438eecb96bfebd2fc882ce5a7ba",
-    "tests/unit/test_ashby_application_adapter.py": "4b32226e4f4ff16cc2c706fc9243aafca8fb39acee1e24dd20f4b2d4280e5e5b",
+    "tests/unit/test_ashby_application_adapter.py": "adf8e8640184de1fba961b5a9ef8e52fc550aabae4ddf1b06a59fa2771895824",
     "tests/unit/test_lever_markup.py": "7c1dc63dd567c02f86c8802bcfcd6f088cb09e941507ed9a5f4a102eeb5895cf"
   }
 }
