@@ -1,31 +1,31 @@
-# Builds the runner image's download-cache layer from origin/main only.
-#   pwsh -File build-cache-image.ps1 -Base mtl-local-runner:ubuntu-2404-6 -Tag mtl-local-runner:ubuntu-2404-7
-param([Parameter(Mandatory)][string]$Base, [Parameter(Mandatory)][string]$Tag)
+# Builds the runner dependency layer (preinstalled locked packages, download caches and action
+# archives) from origin/main only. The driver, recipe, lock files and action pins are all read
+# from origin/main, and an existing tag is refused by the driver. Build under a new tag:
+#   pwsh -File build-cache-image.ps1 -Base mtl-local-runner:ubuntu-2404-8 -Tag mtl-local-runner:ubuntu-2404-9
+param(
+    [Parameter(Mandatory)][string]$Base,
+    [Parameter(Mandatory)][string]$Tag
+)
 $ErrorActionPreference = 'Stop'
 $repo = (git -C $PSScriptRoot rev-parse --show-toplevel)
+if ($LASTEXITCODE -ne 0) { throw 'Could not locate the repository root.' }
 git -C $repo fetch -q origin main
 if ($LASTEXITCODE -ne 0) { throw 'Could not fetch origin/main.' }
 
-$context = Join-Path ([IO.Path]::GetTempPath()) "mtl-cache-$([guid]::NewGuid().ToString('N'))"
-$inputs = Join-Path $context 'inputs'
-New-Item -ItemType Directory -Path $inputs | Out-Null
+$context = Join-Path ([IO.Path]::GetTempPath()) "mtl-runner-driver-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path $context | Out-Null
 try {
-    $archive = Join-Path $context 'main.tar'
-    git -C $repo archive --output $archive origin/main requirements.lock requirements.txt `
-        .github/test-requirements.txt .github/docs-requirements.txt apps/web/package.json apps/web/package-lock.json
-    if ($LASTEXITCODE -ne 0) { throw 'git archive failed.' }
-    Push-Location $inputs   # a relative path: GNU tar reads "C:" as a remote host
-    try { tar -xf ../main.tar; if ($LASTEXITCODE -ne 0) { throw 'Could not unpack the inputs.' } }
+    $archive = Join-Path $context 'driver.tar'
+    git -C $repo archive --output $archive origin/main tools/ci/runner_image.py
+    if ($LASTEXITCODE -ne 0) { throw 'Could not extract the origin/main runner image driver.' }
+    Push-Location $context
+    try {
+        tar -xf driver.tar
+        if ($LASTEXITCODE -ne 0) { throw 'Could not unpack the origin/main runner image driver.' }
+    }
     finally { Pop-Location }
-    $pins = git -C $repo grep -h -o -E 'uses: [^ /]+/[^ /@]+(/[^ @]+)?@[0-9a-f]{40}' origin/main -- .github/workflows
-    $actions = $pins | ForEach-Object {
-        $name, $sha = ($_ -replace '^uses: ', '') -split '@'
-        "$(($name -split '/')[0..1] -join '/') $sha"
-    } | Sort-Object -Unique
-    [IO.File]::WriteAllText((Join-Path $inputs 'actions.txt'), ($actions -join "`n") + "`n")
-    # Inputs come from origin/main; the recipe is this checkout's Dockerfile.cache.
-    $dockerfile = Join-Path $PSScriptRoot 'image/Dockerfile.cache'
-    docker build --build-arg "BASE=$Base" -t $Tag -f $dockerfile $context
-    if ($LASTEXITCODE -ne 0) { throw 'docker build failed.' }
+    $driver = Join-Path $context 'tools/ci/runner_image.py'
+    & python $driver build --repo $repo --base $Base --tag $Tag
+    if ($LASTEXITCODE -ne 0) { throw 'Runner image build failed.' }
 }
 finally { Remove-Item -Recurse -Force $context }

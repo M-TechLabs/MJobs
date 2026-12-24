@@ -49,6 +49,18 @@ describe('application adapter knowledge', () => {
     expect(html).not.toContain('did not choose a provider or adapter');
   });
 
+  it('surfaces a recognized adapter that cannot list saved-page fields as manual', () => {
+    const html = renderToStaticMarkup(<ApplicationAdapterKnowledgePanel knowledge={{
+      provider: 'bamboohr', tenant_identifier: 'acme', basis: 'ROUTE',
+      adapter_status: 'REVIEW_REQUIRED', adapter_key: 'bamboohr',
+      saved_page_field_review: false, external_submission_enabled: false,
+    }} />);
+
+    expect(html).toContain('cannot list its form fields from a saved page');
+    expect(html).toContain('Complete the form manually');
+    expect(html).not.toContain('available for review-first checks');
+  });
+
   it('does not choose among ambiguous ATS discovery candidates', () => {
     const html = renderToStaticMarkup(<ApplicationAdapterKnowledgePanel knowledge={{
       provider: null, tenant_identifier: null, basis: 'AMBIGUOUS',

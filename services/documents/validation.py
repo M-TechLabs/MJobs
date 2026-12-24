@@ -232,3 +232,16 @@ def validate_stored_resume(paths, profile, fact_ids, template='verified-facts-v1
                         generation_context=generation_context,
                         selected_stories=selected_stories)
     validate_formats(paths, paragraphs)
+
+
+def validate_stored_cover_letter(paths, profile, fact_ids, template=COVER_LETTER_TEMPLATE,
+                                 generation_context=None, selected_stories=None,
+                                 job_title=None):
+    if 'docx' not in paths:
+        raise PreparationError('DOCUMENT_CONTENT_MISMATCH', 'DOCX is required for assertion validation')
+    paragraphs = _paragraphs(paths['docx'])
+    validate_assertions('cover-letter', paragraphs, profile, fact_ids,
+                        job_title=job_title, template=template,
+                        generation_context=generation_context,
+                        selected_stories=selected_stories)
+    validate_formats(paths, paragraphs)
