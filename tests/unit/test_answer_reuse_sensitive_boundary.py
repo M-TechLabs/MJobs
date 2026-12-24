@@ -11,6 +11,12 @@ from services.answers.review import assess_answer_review, is_review_sensitive_qu
 class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
     def test_desired_salary_and_professional_license_require_saved_answer_review(self):
         for question in (
+            "What salary are you looking for?",
+            "What are your pay expectations?",
+            "What is your required salary?",
+            "Are you 18 or older?",
+            "Are you a licensed attorney?",
+            "Do you hold a CPA license?",
             "What is your desired salary?",
             "Do you hold a professional license?",
             "What is your target salary?",
@@ -29,6 +35,33 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
                 self.assertEqual(result["reason"], "SENSITIVE_QUESTION")
                 self.assertEqual(result["matches"], [])
                 self.assertNotIn("SYNTHETIC_SAVED_ANSWER", str(result))
+
+    def test_ordinary_license_and_compensation_analysis_questions_remain_reusable(self):
+        for question in (
+            "Do you have experience with software license management?",
+            "How have you used salary trend analysis?",
+            "Describe your experience with pay equity audits.",
+            "Have you worked with trade show licensing?",
+            "Do you have a license for the software?",
+            "software license management",
+            "salary trend analysis",
+            "pay equity audits",
+            "trade show licensing",
+        ):
+            with self.subTest(question=question):
+                self.assertFalse(is_review_sensitive_question(question))
+                self.assertEqual(match_answer_question(question, question), {
+                    "method": "EXACT_NORMALIZATION", "score": 1.0,
+                })
+                row = {
+                    "id": "saved-ordinary", "question": question,
+                    "text": "SYNTHETIC_ORDINARY_ANSWER", "source": "Synthetic fixture",
+                    "verified": True, "user_approved": True, "confidence": 95,
+                }
+                result = assess_answer_review(question, [row])
+                self.assertFalse(result["review_required"])
+                self.assertEqual([match["answer_id"] for match in result["matches"]],
+                                 ["saved-ordinary"])
 
     def test_sensitive_and_legal_paraphrases_never_become_exact_reuse(self):
         questions = (

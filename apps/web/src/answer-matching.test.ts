@@ -36,8 +36,14 @@ describe('application answer question matching',()=>{
       {tier_thresholds:{UNKNOWN:0}})).toBe(false);
   });
 
-  it('treats desired salary and professional license questions as sensitive',()=>{
+  it('treats reported salary, age, and license questions as sensitive',()=>{
     for(const question of [
+      'What salary are you looking for?',
+      'What are your pay expectations?',
+      'What is your required salary?',
+      'Are you 18 or older?',
+      'Are you a licensed attorney?',
+      'Do you hold a CPA license?',
       'What is your desired salary?',
       'What is your target salary?',
       'Do you hold a professional license?',
@@ -50,7 +56,15 @@ describe('application answer question matching',()=>{
     for(const question of [
       'Do you have experience with software license management?',
       'Do you have a software license management background?',
+      'How have you used salary trend analysis?',
+      'Describe your experience with pay equity audits.',
+      'Have you worked with trade show licensing?',
+      'Do you have a license for the software?',
       'How have you used salary benchmarking reports in workforce analytics?',
+      'software license management',
+      'salary trend analysis',
+      'pay equity audits',
+      'trade show licensing',
     ]) {
       expect(isSensitiveAnswerQuestion(question)).toBe(false);
     }

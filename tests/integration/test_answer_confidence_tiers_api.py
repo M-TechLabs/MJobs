@@ -175,6 +175,12 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         self.assertEqual(none_found.status_code, 200, none_found.text)
         self.assertEqual(none_found.json()["answer_confidence"], {
             "tier": "UNKNOWN", "score": 0.30,
+            "reason": "QUESTION_TYPE_NOT_ALLOWLISTED"})
+        allowlisted_none = self.client.post(self.generate_url, json={
+            "question": "Which programming languages have you used?"})
+        self.assertEqual(allowlisted_none.status_code, 200, allowlisted_none.text)
+        self.assertEqual(allowlisted_none.json()["answer_confidence"], {
+            "tier": "UNKNOWN", "score": 0.30,
             "reason": "NO_MATCHING_APPROVED_FACTS"})
 
         for payload in (
@@ -345,6 +351,12 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
 
     def test_desired_salary_and_professional_license_require_review_everywhere(self):
         questions = (
+            ("What salary are you looking for?", "saved-salary-looking"),
+            ("What are your pay expectations?", "saved-pay-expectations"),
+            ("What is your required salary?", "saved-required-salary"),
+            ("Are you 18 or older?", "saved-age-18"),
+            ("Are you a licensed attorney?", "saved-licensed-attorney"),
+            ("Do you hold a CPA license?", "saved-cpa-license"),
             ("What is your desired salary?", "saved-desired-salary"),
             ("Do you hold a professional license?", "saved-professional-license"),
         )
@@ -393,6 +405,66 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
                 })
                 self.assertEqual(denied_saved_export.status_code, 422,
                                  denied_saved_export.text)
+
+    def test_ordinary_license_and_compensation_analysis_questions_remain_usable(self):
+        questions = (
+            "Do you have experience with software license management?",
+            "How have you used salary trend analysis?",
+            "Describe your experience with pay equity audits.",
+            "Have you worked with trade show licensing?",
+            "Do you have a license for the software?",
+        )
+        answers = [{
+            "id": f"saved-ordinary-{index}", "question": question,
+            "text": f"Saved synthetic ordinary answer {index}",
+            "source": "Synthetic review", "verified": True,
+            "user_approved": True, "confidence": 95,
+        } for index, question in enumerate(questions)]
+        saved = self.put_profile(dict(PROFILE, facts=FACTS, answers=answers))
+        self.assertEqual(saved.status_code, 200, saved.text)
+        for index, question in enumerate(questions):
+            with self.subTest(question=question):
+                matched = self.client.post(self.match_url, json={"question": question})
+                self.assertEqual(matched.status_code, 200, matched.text)
+                self.assertEqual(
+                    matched.json()["candidates"][0]["confidence_tier"],
+                    "EXACT_APPROVED")
+                self.assertFalse(matched.json()["review_gate"]["review_required"])
+                exported = self.client.post(self.export_url, json={
+                    "profile_id": "fixture",
+                    "items": [{
+                        "question": question,
+                        "answer_id": f"saved-ordinary-{index}",
+                        "text": f"Saved synthetic ordinary answer {index}",
+                        "reviewed": True,
+                    }],
+                })
+                self.assertEqual(exported.status_code, 201, exported.text)
+
+        license_generated = self.client.post(self.generate_url, json={
+            "question": "Do you have a license for the software?"})
+        self.assertEqual(license_generated.status_code, 200, license_generated.text)
+        self.assertFalse(
+            license_generated.json()["generated_answer"]["generated"])
+        self.assertEqual(license_generated.json()["answer_confidence"], {
+            "tier": "UNKNOWN", "score": 0.30,
+            "reason": "QUESTION_TYPE_NOT_ALLOWLISTED"})
+
+        added_fact = {
+            "id": "license-management", "kind": "skill",
+            "text": "I use synthetic software license management tools",
+            "source": "Synthetic profile", "verified": True,
+            "user_approved": True, "confidence": 95,
+        }
+        self.assertEqual(self.put_profile(dict(
+            PROFILE, facts=[*FACTS, added_fact], answers=answers)).status_code, 200)
+        allowed = self.client.post(self.generate_url, json={
+            "question": "Do you have experience with software license management?"})
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+        self.assertTrue(allowed.json()["generated_answer"]["generated"])
+        self.assertEqual(allowed.json()["answer_confidence"], {
+            "tier": "GENERATED_FACTUAL", "score": 0.85,
+            "reason": "VERBATIM_APPROVED_FACTS"})
 
 
 if __name__ == "__main__":

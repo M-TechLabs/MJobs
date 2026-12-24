@@ -33,27 +33,63 @@ from services.documents.private_storage import (
 )
 
 
+_SENSITIVE_SALARY_PATTERN = (
+    r"(?:expected|desired|target|current|required|requested|anticipated|preferred|"
+    r"minimum|maximum|base|annual|hourly|starting|asking|offered)\s+"
+    r"(?:(?:annual|hourly|base|total|monthly|gross|net)\s+)?"
+    r"(?:salary|pay|compensation|wage|rate)\b"
+    r"(?!\s*(?:trend|equity|benchmark|analysis|audit|survey|data|report))|"
+    r"(?:salary|pay|compensation|wage)\s+"
+    r"(?:expectation\w*|requirements?|range|desired|expected|requested|preferred|target)\b"
+    r"(?!\s*(?:trend|equity|benchmark|analysis|audit|survey|data|report))|"
+    r"(?:salary|pay|compensation|wage)\s+(?:are|is|would|will|do|did)\s+you\s+"
+    r"(?:currently\s+)?(?:looking\s+for|seeking|expecting|expect|desiring|desire|"
+    r"wanting|want|requiring|require|needing|need|requesting|request|anticipating|"
+    r"anticipate|considering|consider|asking(?:\s+for)?|hoping\s+for|preferring|prefer|"
+    r"liking|like)\b|"
+    r"(?:looking\s+for|seeking|expecting|expect|desiring|desire|wanting|want|"
+    r"requiring|require|needing|need|requesting|request|anticipating|anticipate|"
+    r"preferring|prefer)\s+(?:in\s+terms\s+of\s+|as\s+)?(?:a\s+|your\s+)?"
+    r"(?:salary|pay|compensation|wage|hourly\s+rate)\b"
+    r"(?!\s*(?:trend|equity|benchmark|analysis|audit|survey|data|report|course|training|negotiat))|"
+    r"how\s+much\s+(?:do\s+you\s+(?:currently\s+)?(?:earn|make|expect|require|need|want)|"
+    r"are\s+you\s+(?:looking\s+for|seeking|expecting)|"
+    r"(?:salary|pay|compensation|wage)\s+do\s+you\s+(?:expect|require|need|want))\b"
+)
+_SENSITIVE_LICENSE_PATTERN = (
+    r"(?:professional|occupational|state|government|federal|driver'?s?|law|legal|"
+    r"medical|nursing|teaching|engineering|architect(?:ure)?|accounting|cpa|attorney|"
+    r"bar|real\s+estate|insurance|financial|securities|pilot|pharmacist|dental)\b"
+    r"(?:\s+[\w-]+){0,3}\s+licens(?:e|es|ure|ed)\b|"
+    r"(?:are|were)\s+you\s+(?:currently\s+)?(?:a\s+|an\s+)?(?:[\w-]+\s+){0,3}"
+    r"licens(?:ed|ure)\b(?!\s+to\s+(?:use|run|access|install|deploy|operate)\b)|"
+    r"(?:do|does|did|will|would|can)\s+you\s+(?:currently\s+)?"
+    r"(?:hold|possess|obtain|maintain|have|need|require)\s+"
+    r"(?!.*\b(?:software|product|application|open[ -]?source|trade\s+show)\b)"
+    r"(?:a\s+|an\s+|any\s+|your\s+)?(?:[\w'-]+\s+){0,3}licens(?:e|es|ure)\b"
+    r"(?!\s+(?:for\b|management\b|compliance\b|plate\b|agreement\b|terms?\b|fees?\b|"
+    r"keys?\b|to\s+(?:use|run|access|install|deploy|operate)\b))|"
+    r"licens(?:e|es|ure)\s+(?:do|did)\s+you\s+(?:currently\s+)?"
+    r"(?:hold|have|possess|need|require)\b|"
+    r"licens(?:e|es|ure)\s+to\s+(?:practice|work\s+as|provide|perform|operate|teach|drive|sell)\b"
+)
+_SENSITIVE_AGE_PATTERN = (
+    r"(?:at least |over |under )?\d{1,3}\s*(?:\+\s*)?years?\s*(?:of age|old|or older)|"
+    r"\+\s*years?\b(?!\s+(?:experience|of\s+(?:[\w.+#/-]+\s+)*experience)\b)|"
+    r"\d{1,3}\s*(?:or\s+(?:older|younger)|and\s+(?:older|over))\b|"
+    r"\b(?:older|younger)\s+than\s+\d{1,3}\b|"
+    r"\b(?:at least|over|under)\s+\d{1,3}\b"
+    r"(?!\s*(?:years?|servers?|months?|days?|hours?|minutes?|projects?|people|percent|%|\.\d))"
+)
 _SENSITIVE_TERMS = re.compile(
-    r"\b(race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|"
+    r"\b(?:race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|"
     r"date of birth|birth date|age|marital|citizenship|citizen|authoriz\w*|work authorization|"
     r"eligible to work|work eligibility|right to work|"
     r"visa|sponsorship|criminal|convict\w*|felon\w*|background check|legally authorized|"
-    r"salary expectation\w*|salary range|desired compensation|compensation expectation\w*|"
-    r"(?:expected|desired|target|current|minimum|base|annual)\s+(?:salary|compensation|pay)|"
-    r"salary\s+(?:expectation\w*|requirements?|desired|expected|requested)|"
-    r"salary\s+(?:do|would|will)\s+you\s+(?:expect|desire|want|require|need)|"
-    r"compensation\s+(?:expectation\w*|requirements?|desired|expected)|"
-    r"compensation\s+(?:do|would|will)\s+you\s+(?:expect|desire|want|require|need)|"
-    r"(?:professional|occupational|trade)(?:\s+[\w-]+){0,3}\s+licens(?:e|es|ure|ed|ing)?|"
-    r"licens(?:e|es|ure)\s+(?:to\s+)?(?:practice|work|provide|perform|operate|teach|drive|sell)|"
-    r"(?:are|were)\s+you\s+licens(?:ed|ure)|"
-    r"licens(?:e|es|ure)\s+(?:do|did)\s+you\s+(?:hold|have|possess|need|require)|"
-    r"(?:do|does|did|will|would|can)\s+you\s+(?:currently\s+)?"
-    r"(?:hold|have|possess|obtain|maintain|need|require)\s+(?:a\s+|an\s+|any\s+)?"
-    r"(?:professional\s+|occupational\s+|trade\s+|state\s+|government\s+|driver'?s?\s+|"
-    r"medical\s+|nursing\s+|teaching\s+|engineering\s+|legal\s+|financial\s+|insurance\s+|"
-    r"real\s+estate\s+|pilot\s+)?licens(?:e|es|ure)|"
-    r"non[ -]?compete|conflict\w* of interest|minimum age|attest\w*|certif\w* under penalty)\b", re.IGNORECASE)
+    + _SENSITIVE_SALARY_PATTERN + r"|" + _SENSITIVE_LICENSE_PATTERN + r"|"
+    + _SENSITIVE_AGE_PATTERN + r"|"
+    r"non[ -]?compete|conflict\w* of interest|minimum age|attest\w*|"
+    r"certif\w* under penalty)\b", re.IGNORECASE)
 # Keep the existing guard independent so "not unable" still differs from "unable".
 _ABILITY_NEGATION = re.compile(r"\b(?:unable|incapable|lack(?:s|ed|ing)?)\b", re.IGNORECASE)
 _QUESTION_NEGATION = re.compile(

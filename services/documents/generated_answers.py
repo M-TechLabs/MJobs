@@ -12,6 +12,7 @@ import re
 from services.documents.answer_confidence import (
     apply_tier_threshold,
     generated_factual_confidence,
+    is_generated_factual_question_allowed,
     unknown_confidence,
 )
 
@@ -132,6 +133,8 @@ def propose_generated_factual_answer(question, profile_facts, policy=None,
         return _proposal(unknown_confidence("QUESTION_MISSING"))
     if is_review_sensitive_question(question):
         return _proposal(unknown_confidence("SENSITIVE_QUESTION"))
+    if not is_generated_factual_question_allowed(question):
+        return _proposal(unknown_confidence("QUESTION_TYPE_NOT_ALLOWLISTED"))
     if not isinstance(profile_facts, (list, tuple)):
         return _proposal(unknown_confidence("EVIDENCE_MISSING"))
 
