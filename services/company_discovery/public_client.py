@@ -126,10 +126,22 @@ class _PinnedPublicTransport(httpx.BaseTransport):
         self._policy = client._policy
         self._lock = threading.Lock()
         self._active = set()
+        self._resolved = False
         self.last_response = None
 
     def status_error(self, response):
         return _CapturedResponse(response)
+
+    def check(self):
+        """Preserve caller cancellation; arm the request deadline after DNS.
+
+        The resolver owns its absolute DNS deadline and reports DNS_TIMEOUT.
+        Keeping the shared watcher on cancellation only until resolution returns
+        prevents a racing SOURCE_TIME_LIMIT from replacing that typed failure.
+        """
+        self._client._check()
+        if self._resolved and time.monotonic() >= self._deadline:
+            raise PublicFetchError("FETCH_DEADLINE")
 
     def _track(self, item):
         self._client._track(item)
@@ -161,6 +173,7 @@ class _PinnedPublicTransport(httpx.BaseTransport):
         client._check()
         addresses = client._resolve(
             host, port, timeout=max(0.01, deadline - time.monotonic()))[:1]
+        self._resolved = True
         for family, sockaddr in addresses:
             client._check()
             remaining = deadline - time.monotonic()
@@ -430,7 +443,7 @@ class PublicCompanyClient:
         deadline = min(deadline, time.monotonic() + self._request_timeout)
         transport = _PinnedPublicTransport(self, value, host, port, deadline)
         source_client = SourceHttpClient(
-            check=self._check,
+            check=transport.check,
             transport=transport,
             request_timeout=self._source_request_timeout(),
             rate_limit=self._source_rate_limit(),
@@ -450,7 +463,6 @@ class PublicCompanyClient:
                 source_client.get_bytes(
                     url,
                     poll_interval=DNS_POLL_INTERVAL,
-                    absolute_deadline=deadline,
                     redirect_error_code="SOURCE_REDIRECT_BLOCKED",
                 )
         except _CapturedResponse as captured:

@@ -10,6 +10,7 @@ from unittest.mock import patch
 import httpx
 
 from services.company_discovery import public_client
+from services.company_discovery.dns_resolver import ResolverFailure
 from services.company_discovery.public_client import (
     ACCEPT,
     MAX_RESPONSE_BYTES,
@@ -167,7 +168,7 @@ class PublicCompanySharedHttpTests(unittest.TestCase):
             self.assertEqual(len(instances), 1)
             config = instances[0]["kwargs"]
             self.assertIsNotNone(config["transport"])
-            self.assertEqual(config["check"], client._check)
+            self.assertIs(config["check"].__self__, config["transport"])
             self.assertIsInstance(config["request_timeout"], int)
             self.assertEqual(config["request_timeout"], 10)
             self.assertIsInstance(config["rate_limit"], int)
@@ -187,7 +188,7 @@ class PublicCompanySharedHttpTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             called_url, call_kwargs = calls[0]
             self.assertEqual(called_url, client.website)
-            self.assertEqual(call_kwargs["absolute_deadline"], deadline)
+            self.assertNotIn("absolute_deadline", call_kwargs)
             self.assertEqual(call_kwargs["redirect_error_code"], "SOURCE_REDIRECT_BLOCKED")
             self.assertEqual(call_kwargs["poll_interval"], public_client.DNS_POLL_INTERVAL)
 
@@ -349,6 +350,31 @@ class PublicCompanySharedHttpTests(unittest.TestCase):
             self.assertIs(caught.exception, stop)
             self.assertEqual(instances, [])
             self.assertEqual(client._sockets, set())
+        finally:
+            client.close()
+
+    def test_dns_timeout_is_not_overridden_by_shared_client_deadline_watcher(self):
+        client = PublicCompanyClient("https://example.test/jobs")
+
+        def delayed_timeout(*_args, **_kwargs):
+            # Let the shared cancellation watcher observe the request deadline
+            # while the resolver still owns the lookup and its typed timeout.
+            time.sleep(0.16)
+            raise PublicFetchError("DNS_TIMEOUT") from ResolverFailure("DNS_TIMEOUT")
+
+        try:
+            with patch.object(client, "_resolve", side_effect=delayed_timeout), \
+                    patch.object(client, "_wait"):
+                with self.assertRaises(PublicFetchError) as caught:
+                    client._request_once(client.website, time.monotonic() + 0.05)
+            self.assertEqual(caught.exception.code, "DNS_TIMEOUT")
+            self.assertEqual(str(caught.exception), "DNS_TIMEOUT")
+            self.assertIsInstance(caught.exception.__cause__, ResolverFailure)
+            self.assertEqual(client._sockets, set())
+            self.assertFalse(any(
+                thread.name == "mjobs-public-fetch-cancellation"
+                for thread in threading.enumerate()
+            ))
         finally:
             client.close()
 
