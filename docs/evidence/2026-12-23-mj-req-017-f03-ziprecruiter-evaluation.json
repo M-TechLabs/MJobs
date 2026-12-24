@@ -187,6 +187,7 @@
   "verification": {
     "focused_command": "python -m pytest -q tests/unit/test_ziprecruiter_source.py tests/unit/test_company_source_capabilities.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py",
     "focused_result": "PASS: 45 passed, 65 subtests passed",
+    "tested_revision": "fddcf34b1f8d46917322031cf75b4dcf10e38aef",
     "policy_check": "python -m tools.ci.check_repository -> PASS",
     "live_source": "BLOCKED: Terms prohibit scraping and unauthorized automated access; robots.txt is deny-by-default except llms.txt; documented MCP endpoint rejected prior bounded initialize probe HTTP 403; zero live jobs/API requests in this evaluation"
   },
