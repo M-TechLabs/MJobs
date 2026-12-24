@@ -1,0 +1,241 @@
+{
+  "schema_version": 1,
+  "issue": 347,
+  "requirement_id": "MJ-REQ-122.A02",
+  "parent_requirement_id": "MJ-REQ-122",
+  "result": "PARTIAL",
+  "recorded_at_utc": "2026-12-23T23:01:45Z",
+  "branch": "MulattoTech/r-347",
+  "base_sha": "1aba285ceaa76e02e59a55256296c8d2dea2e36e",
+  "source_commit": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+  "source_tree": "97f50e8ba0b102fa849a3618a2d1a93e183f21b9",
+  "scope": "Review-first Lever application adapter under MJ-REQ-122.A02: exact capability declaration, strict public route normalization on allow-listed Lever global/EU hosts, value-free static and loaded-DOM form metadata review, loopback-only fixture upload boundary, deterministic synthetic fixtures and offline contract tests, and sanitized last-tested evidence. Public autofill, public document upload, live form interaction, submission, and confirmation remain unsupported and declared false; external submission remains OFF. Live provider calls were kept OFF for this task (fixtures and mocks only). Review follow-up: HTML self-closing syntax is no longer treated as an end tag for non-void elements, so self-closing textarea/raw-text/label/form markup keeps raw text out of labels and unclosed elements fail closed.",
+  "capabilities": {
+    "route_normalization": true,
+    "form_metadata_extraction": true,
+    "human_review_for_uncertainty": true,
+    "mock_fixture_upload": true,
+    "document_upload": false,
+    "live_form_interaction": false,
+    "submission": false
+  },
+  "acceptance": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior",
+      "status": "MET",
+      "evidence": "LeverApplicationAdapter.capabilities() returns only boolean flags for implemented behavior; the new suite pins the exact declaration, asserts each advertised entry point is callable, and asserts fill, click, set_input_files, submit, autofill, and confirmation remain absent and undeclared. The module docstrings in lever.py and lever_markup.py document the implemented surface and limitations."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests",
+      "status": "MET",
+      "evidence": "Added 17 sanitized synthetic HTML fixtures and exact sorted golden reports under tests/fixtures/adapter_347/lever/ and tests/unit/test_lever_adapter_347.py (9 tests, 66 subtests). Coverage includes standard contact fields, known accessible prompts, custom questions, custom prompts over known identifiers, sensitive identity, credentials, documents, file/label confusion, wrapped and markup-bearing textareas, self-closing textarea leakage/PASS regressions, self-closing raw-text/label/form and void-input handling, challenge markup, unsafe interactive controls, ambiguous identities, no form, multiple forms, outside controls, and malformed markup. Existing Lever unit, markup, provider, durable form-review integration, and synthetic Chromium adapter tests remain green."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe",
+      "status": "NOT_RUN",
+      "evidence": "The dispatched task explicitly keeps external submission and live provider calls OFF (fixtures and mocks only). No live provider request was made for this slice. Prior separate detection evidence at docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json recorded one bounded read-only GET to the public Lever jobs host and is not an application-adapter validation. No anti-bot or access-control circumvention was attempted."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence",
+      "status": "MET",
+      "evidence": "This evidence file records the tested revision/tree, capabilities, acceptance status, exact commands/results, fixture and source digests, limitations, and NOT_RUN checks. Module docstrings record the same implemented surface and limitations."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported",
+      "status": "MET",
+      "evidence": "No circumvention code was added. Challenge markup and non-native interactive widget fixtures fail closed with CHALLENGE_PROTECTED or UNSUPPORTED_INTERACTIVE_CONTROL and no fields; no live provider call or browser interaction was performed."
+    }
+  ],
+  "implemented": [
+    "Treated HTML textarea content as a raw control value in the shared static markup parser: pre-filled answers are no longer appended to label metadata, markup inside textarea content is no longer parsed as phantom controls, and unclosed textarea markup fails closed with MARKUP_PARSE_FAILED.",
+    "Honored HTML self-closing rules: self-closing non-void elements (textarea, label, form, script/style/noscript/template) remain open until their real end tag so values cannot leak into labels and unclosed markup fails closed; self-closing void inputs stay valid.",
+    "Hardened Lever requires_human_review with a Lever-specific control-type gate so free-form textareas, file inputs, hidden inputs, submit controls, unknown input types, and non-select/input tags require human review even when a visible or accessible prompt is a known contact prompt. Inputs without tag metadata keep existing legacy name/id behavior.",
+    "Documented the Lever adapter implemented surface and limitations in services/applications/adapters/lever.py and lever_markup.py.",
+    "Added deterministic fixtures, exact golden reports, and offline contract tests covering capability truthfulness, route normalization/rejection, value-free reports, prompt authority, textarea privacy, self-closing raw-text/void handling, unsupported control review, and public-origin fixture upload rejection without network or browser access.",
+    "Kept shared adapter registry, form_review_providers.py, contract-matrix tests, AREA.md, and OWNERSHIP_INDEX.json unchanged."
+  ],
+  "deterministic_fixtures": [
+    {
+      "path": "tests/fixtures/adapter_347/lever/ambiguous_identity.html",
+      "sha256": "8A406F024816822E29A5365CA677CD30C3589779B8ED2E5676F9D1822D075CE6"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/challenge.html",
+      "sha256": "1901070316D6829FB7940A49DD9974C339695F62BDA83C131E7EF6C97DAC3405"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/credential.html",
+      "sha256": "AF9DB3E442FFC26447FA1A5C9E6D701FE48CA67CD4AA3028D2515AA9AE1A435B"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/custom_prompt_known_identifier.html",
+      "sha256": "D3F9ED7AE34616D65F8959AF08C851BC8BD7110F37F17616EF14E2BD0ECCE8E6"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/custom_question.html",
+      "sha256": "73142F08F3F7EFAF1B04180EAE8E0ABCAFDA4BD5832A2B250A6B4A5204CC0A6F"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/documents.html",
+      "sha256": "4396C94B1B319CB3497AF56C585F88F80881AB417CA7EA2446DD0624F3E75729"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/expected_reports.json",
+      "sha256": "1D1647B55919DF33010E7CE38981AF825AE382E9B0375DD09F95DF8DE8999068"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/file_contact_prompt.html",
+      "sha256": "49B13A9B6653CF72BDAC0FA7E1B29E8712EE221E82FFC58BEE75DC0142F12845"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/known_accessible_prompt.html",
+      "sha256": "9DB03D2FCB32D4C38C51E46E69BFA3609F02860E3FE21E81EFFCB1C449C73ADB"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/malformed.html",
+      "sha256": "E4CAA7B1E01C9D7E1DA684F4A364E18B478DD1DDDE87261FC838004846F88161"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/multiple_forms.html",
+      "sha256": "1F2898109371CD652D4485C3DA22E13766A826F8EE5108C25C629600A8902249"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/no_form.html",
+      "sha256": "71191B1947147BFDC027AD6C9598AA2174C97F2C6A2530EDD500FA23EFA1CAD2"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/outside_control.html",
+      "sha256": "6C56FE88860E2D692D6623AC7027D4338FDBB623D48B4B2984EF0E9CAA151830"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/sensitive_identity.html",
+      "sha256": "26E04473AA20A49A46DC8E090F535CA69F1F754F6D127EF0A1E56F1FBDCF8162"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/standard_contact.html",
+      "sha256": "4E310B00E01DA2E457F9D98C047CB699670CB0503B630B7FB62AFCDFCA3A1494"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/textarea_markup.html",
+      "sha256": "2172833822B3E9855B1558E3091AE8272FE3BE9EB4541BE580F7F0E070E2024F"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/unsafe_interactive.html",
+      "sha256": "46AA9B1390CDB33C369038059E4E31916305E978C0FE3D5096CE7C14AE48C289"
+    },
+    {
+      "path": "tests/fixtures/adapter_347/lever/wrapped_textarea.html",
+      "sha256": "44BD9A2AB309C8BD1888C01721CA96077784C2BB370A8FADFE69703B99CCC2AE"
+    }
+  ],
+  "validation": [
+    {
+      "command": "python -m pytest -q tests/unit/test_lever_adapter_347.py tests/unit/test_lever_application_adapter.py tests/unit/test_lever_markup.py tests/unit/test_application_form_review_providers.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_adapter_capability_225.py tests/unit/test_greenhouse_lever_detection_declarations.py tests/unit/test_lever_detection_contract_319.py",
+      "revision": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+      "result": "PASS",
+      "detail": "189 passed, 159 subtests passed in 4.84s. Python 3.12.10, pytest 9.2.0; offline only."
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_ashby_application_adapter.py tests/unit/test_ashby_detection_contract_320.py tests/unit/test_icims_application_adapter.py tests/unit/test_icims_form_review.py tests/unit/test_breezy_application_adapter.py tests/unit/test_fleet_t05_breezy_dispatch.py tests/unit/test_fleet_t06_breezy_adversarial.py tests/unit/test_fleet_t06_breezy_projection.py tests/unit/test_workable_adapter_contract_350.py tests/unit/test_workable_application_adapter.py tests/unit/test_workable_detection_contract_322.py tests/unit/test_workday_forms.py",
+      "revision": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+      "result": "PASS",
+      "detail": "105 passed, 216 subtests passed in 5.83s. Adjacent providers that reuse the shared Lever markup parser or contact helper."
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_lever_form_review_flow.py tests/integration/test_lever_form_review_security.py",
+      "revision": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+      "result": "PASS",
+      "detail": "13 passed, 9 skipped (PostgreSQL opt-in tests NOT_RUN), 15 subtests passed in 23.23s. SQLite/FastAPI TestClient only; external fetch mocked."
+    },
+    {
+      "command": "python -m pytest -q tests/browser/test_lever_application_adapter.py",
+      "revision": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+      "result": "PASS",
+      "detail": "2 passed, 6 subtests passed in 1.42s. Local synthetic Chromium fixture page only, all external requests blocked."
+    },
+    {
+      "command": "python -m tools.ci.check_repository",
+      "revision": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+      "result": "PASS",
+      "detail": "Public repository policy: PASS (0 errors)."
+    },
+    {
+      "command": "python -m tools.ownership_index --check",
+      "revision": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+      "result": "PASS",
+      "detail": "Ownership index current: docs/OWNERSHIP_INDEX.json (no AREA.md changed)."
+    },
+    {
+      "command": "python -m tools.verification.catalogue",
+      "revision": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+      "result": "PASS",
+      "detail": "Catalogue validation: PASS."
+    },
+    {
+      "command": "python -m tools.verification.progress validate",
+      "revision": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+      "result": "PASS",
+      "detail": "Progress journal validation: PASS."
+    },
+    {
+      "command": "python -m tools.verification.progress_dashboard --check",
+      "revision": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+      "result": "PASS",
+      "detail": "Progress dashboard: CURRENT."
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit HEAD",
+      "revision": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+      "result": "PASS",
+      "detail": "Provenance complete for 2 source files (prior commit complete for 20 source files)."
+    },
+    {
+      "command": "gitleaks git . --log-opts=origin/main..HEAD --redact --no-banner --report-format json --report-path <temp> --gitleaks-ignore-path .gitleaksignore",
+      "revision": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+      "result": "PASS",
+      "detail": "gitleaks 8.30.1 Windows x64 (SHA-256 verified from release checksums): 2 commits scanned, no leaks found."
+    },
+    {
+      "command": "git diff --check",
+      "revision": "fe66e87b3c7a3efa7fab6e6550c723f1dbf94034",
+      "result": "PASS",
+      "detail": "No whitespace errors."
+    }
+  ],
+  "not_run": [
+    "Live Lever provider requests, live rendered page inspection, public form fill, public upload, and real submission: OFF by dispatched task instruction and repository policy.",
+    "tests/browser/test_lever_form_review.py and owned-fixture Chromium flows: apps/web/dist was not built for this slice.",
+    "Full tests/unit, full browser suite, PostgreSQL/Redis integration (9 opt-in Lever PostgreSQL tests skipped), Docker Compose, web build, and hosted CI checks.",
+    "Independent non-author review of this exact head and parent/issue acceptance promotion: not performed by this worker."
+  ],
+  "limitations": [
+    "The Lever adapter is review-first only: public autofill, public document upload, live form interaction, submission, and confirmation are unsupported and declared false. External submission remains OFF.",
+    "mock_fixture_upload is inherited from GreenhouseApplicationAdapter and accepts only loopback HTTP fixture origins; public Lever origins fail closed before page inspection with GREENHOUSE_FIXTURE_ORIGIN_REQUIRED.",
+    "Static HTML analysis is local and value-free; loaded-DOM analysis and native validity checks inherit the shared Greenhouse implementation and are proven only with synthetic loopback or in-process pages.",
+    "Owned-fixture fill/upload and fictional confirmation remain in the separate controlled loopback fixture execution boundary (documented in docs/evidence/2026-12-13-verified-lever-controlled-adapter.json); this adapter slice adds no public action surface.",
+    "Bounded live read-only adapter validation was NOT_RUN because the dispatched task kept live provider calls OFF; prior detection live GET evidence does not prove current live application-form metadata extraction.",
+    "Canonical acceptance matrices, planning indexes, AREA.md, and OWNERSHIP_INDEX.json were not edited; issue #347 and parent MJ-REQ-122 remain OPEN/PARTIAL."
+  ],
+  "policy": {
+    "external_submission": "OFF",
+    "live_provider_calls": "NOT_RUN_BY_TASK_INSTRUCTION",
+    "hosted_validation": "NOT_RUN_BY_USER_POLICY",
+    "secrets_or_settings_changed": false,
+    "anti_bot_or_access_control_circumvention": false,
+    "shared_adapter_registry_modified": false
+  },
+  "source_sha256": [
+    {
+      "path": "services/applications/adapters/lever.py",
+      "sha256": "FAD30B61E440BC57E78D9404B5DA9A2E2E375CF6E1F603F7B0A699F96284913E"
+    },
+    {
+      "path": "services/applications/adapters/lever_markup.py",
+      "sha256": "68E849CD7EEA8E778D9C2F747E7A6670B94F15FE14771B3E8393EE1D8EE6E602"
+    },
+    {
+      "path": "tests/unit/test_lever_adapter_347.py",
+      "sha256": "E69305ADF5DFDCDEB5497FC0BC7A3991DA50B37BA4D1CA73FDECD2525603C091"
+    }
+  ]
+}
