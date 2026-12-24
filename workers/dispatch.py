@@ -10,6 +10,7 @@ from packages.domain.operation_types import validate_operation_type
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.audit_history import record_application_preparation_event
+from services.automation.queue_pause import filter_paused_queue_rows
 from workers.operations import (
     QUEUES,
     fence_saved_search_admission,
@@ -127,6 +128,7 @@ def _pending_operations(connection):
         statement.order_by(priority, m.operations.c.updated_at, m.operations.c.id),
     ).mappings())
     rows = [row for row in rows if not is_inert_lever_operation(connection, row)]
+    rows = filter_paused_queue_rows(connection, rows)
     from services.matching.preparation_priority import scheduling_key
     timestamp = now()
     preparations = iter(sorted((row for row in rows if row["kind"] == "PREPARE"),

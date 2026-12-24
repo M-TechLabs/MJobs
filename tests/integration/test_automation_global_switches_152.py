@@ -91,10 +91,15 @@ class AutomationGlobalSwitchesApiTests(unittest.TestCase):
 
     def test_switches_save_with_profile_version_and_survive_legacy_profile_update(self):
         before = self._switch_read()
+        before_profile_version = self.store.profile(self.profile_id)["version"]
         updated = {**DEFAULT_SWITCHES, "discovery_enabled": False}
         saved = self._save_switches(updated)
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertNotEqual(saved.json()["version"], before["version"])
+        self.assertEqual(
+            self.store.profile(self.profile_id)["version"],
+            before_profile_version,
+        )
         self.assertEqual(self._switch_read()["switches"], updated)
 
         legacy_payload = self._profile_payload()

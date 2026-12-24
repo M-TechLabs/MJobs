@@ -12,6 +12,7 @@ from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeoutError
 
 from services.discovery.pause import discovery_pause_reason
+from services.automation.queue_pause import QUEUE_PAUSE_KINDS, queue_pause_reason
 from packages.domain.operation_types import validate_operation_type
 from packages.persistence import models as m
 from packages.persistence.store import now, identity
@@ -284,6 +285,10 @@ def claim(store, operation_id, *, _return_diagnostic_refusal=False):
         if kind == "DISCOVER" and discovery_pause_reason(
                 store, connection, kind, row["entity_id"], row["params"]) is not None:
             # A paused saved search, source or profile stays queued without an attempt.
+            return None
+        if kind in QUEUE_PAUSE_KINDS and queue_pause_reason(
+                store, connection, kind, row["entity_id"], row["params"]) is not None:
+            # A paused preparation or AI queue stays queued without an attempt.
             return None
         from workers.browser_quiet_hours import should_defer_browser_diagnostic
         if should_defer_browser_diagnostic(row):

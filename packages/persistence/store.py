@@ -212,7 +212,8 @@ class Store:
             raise WorkspaceModeError("WORKSPACE_MODE_MISMATCH",
                 f"Database is bound to {row}; requested {mode}. Use a separate Compose project")
 
-    def save_profile(self, profile, expected_version=None, require_expected_version=False):
+    def save_profile(self, profile, expected_version=None, require_expected_version=False,
+                     expected_automation_version=None):
         if not all(isinstance(profile.get(field), str) and profile[field].strip() for field in ("id", "name", "email")):
             raise ValueError("Profile identity/contact fields are required")
         if not isinstance(profile.get("facts"), list) or len(profile["facts"]) > 200:
@@ -306,6 +307,22 @@ class Store:
                 ).values(version=current))
                 if claimed.rowcount != 1:
                     raise ProfileVersionConflict("Profile changed while this save was being prepared; reload before saving")
+                if expected_automation_version is not None:
+                    from services.automation.global_switches import automation_switches_version
+                    contact = connection.execute(select(m.profile_versions.c.contact).where(
+                        m.profile_versions.c.id == identity(profile["id"], current),
+                    )).scalar_one_or_none()
+                    preferences = contact.get("preferences") if isinstance(contact, dict) else {}
+                    current_switches = (
+                        preferences.get("automation_switches")
+                        if isinstance(preferences, dict) else {}
+                    )
+                    if automation_switches_version(
+                            profile["id"], current, current_switches,
+                    ) != expected_automation_version:
+                        raise ProfileVersionConflict(
+                            "Automation switches changed; reload before saving",
+                        )
             profile_row = {"id": profile["id"], "name": profile["name"], "email": profile["email"], "version": version}
             if current is None:
                 # Absence was observed before this transaction. Another creator
@@ -325,7 +342,8 @@ class Store:
                 raise ValueError("Duplicate approved answer identity")
             upsert(connection, m.profile_versions, {"id": identity(profile["id"], version), "profile_id": profile["id"], "version": version,
                    "contact": {"name": profile["name"], "email": profile["email"],
-                               "contact": profile['contact'], "preferences": profile['preferences']}, "answers": answers})
+                               "contact": profile['contact'], "preferences": profile['preferences']}, "answers": answers},
+                   replace=True)
             # A queued Lever intent is bound to an exact profile version and
             # independent opt-in. Invalidate old intent rows in the same commit
             # as any profile change; no worker consumes the ledger yet.
@@ -371,9 +389,11 @@ class Store:
         answers = [{key: row.get(key) for key in answer_fields}
                    for row in profile.get('answers', [])]
         answers.sort(key=lambda row: row['id'])
+        preferences = dict(profile.get('preferences') or {})
+        preferences.pop('automation_switches', None)
         return {'name': profile['name'], 'email': profile['email'],
                 'contact': profile.get('contact'),
-                'preferences': profile.get('preferences'),
+                'preferences': preferences,
                 'facts': facts, 'answers': answers}
 
     @staticmethod
