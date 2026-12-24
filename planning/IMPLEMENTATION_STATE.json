@@ -4367,12 +4367,60 @@
         "git_commit": "c2b4f366f37537c94cca28451f0e9e474e5335a8",
         "evidence_path": "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
       }
+    },
+    {
+      "milestone_id": "20261224-mj-req-148-channel-review-fixes",
+      "timestamp": "2026-12-24T21:17:53Z",
+      "current_phase": "MJ_REQ_148_CHANNEL_REVIEW_FIXES_VERIFIED_PARTIAL",
+      "requirements": [
+        "MJ-REQ-148"
+      ],
+      "acceptance": "PARTIAL for MJ-REQ-148 / issue #149 in draft PR #1966. Both review findings are fixed with regression tests; bulk ALL_DISTINCT fan-out, frontend channel-policy/separate-channel UI, PostgreSQL migration runtime, Redis, browser E2E, live providers and full suites remain open or NOT_RUN.",
+      "source_commit": "b11ff84f85de67452732e896e2301a21e1493aef",
+      "evidence_paths": [
+        "docs/evidence/2026-12-24-mj-req-148-channel-review-fixes.md"
+      ],
+      "completed_steps": [
+        "Fixed external capture to raise ExternalCaptureConflict for an unmatched route when multiple saved channel applications exist, removing the legacy-ID fallback that attached reports to the legacy primary.",
+        "Removed the per-job row limit in daily review inbox application attention loading so every channel application across matched jobs contributes blockers.",
+        "Added regression tests for both review findings and recorded the MJ-REQ-148 draft PR slice in PR_QUEUE and this journal."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-24-mj-req-148-channel-review-fixes.md"
+      ],
+      "files_modified": [
+        "apps/api/daily_review_inbox_routes.py",
+        "services/applications/external_capture.py",
+        "tests/integration/test_daily_review_inbox_routes_461.py",
+        "tests/integration/test_distinct_application_channels_148.py",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json"
+      ],
+      "tests_completed": [
+        "Targeted headless pytest (tests/integration/test_distinct_application_channels_148.py, tests/integration/test_daily_review_inbox_routes_461.py, tests/integration/test_external_application_capture.py, tests/unit/test_daily_review_inbox.py): 38 passed.",
+        "git diff --check and commit provenance PASS on source commit b11ff84f85de67452732e896e2301a21e1493aef."
+      ],
+      "tests_remaining": [
+        "PostgreSQL migration execution, Redis, browser/Chromium E2E, live providers and full unit/integration/hosted suites are NOT_RUN.",
+        "Independent review and hosted CI / required are pending for the new PR head."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "MJ-REQ-148 remains PARTIAL: bulk ALL_DISTINCT preparation does not fan out separate applications and no frontend channel-policy control or separate-channel UI exists.",
+        "External submission remains OFF; restore still resets application_channel_policy to SINGLE_APPLICATION and marks restored applications review-required."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "b11ff84f85de67452732e896e2301a21e1493aef",
+        "evidence_path": "docs/evidence/2026-12-24-mj-req-148-channel-review-fixes.md"
+      }
     }
   ],
-  "current_phase": "LOCAL_ACCEPTANCE_RECONCILED",
+  "current_phase": "MJ_REQ_148_CHANNEL_REVIEW_FIXES_VERIFIED_PARTIAL",
   "last_safe_checkpoint": {
-    "git_commit": "c2b4f366f37537c94cca28451f0e9e474e5335a8",
-    "evidence_path": "docs/evidence/2026-12-20-mj-req-108-local-acceptance.json"
+    "git_commit": "b11ff84f85de67452732e896e2301a21e1493aef",
+    "evidence_path": "docs/evidence/2026-12-24-mj-req-148-channel-review-fixes.md"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",
@@ -6548,7 +6596,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-21T18:54:50Z",
+  "updated_at": "2026-12-24T21:17:53Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [
