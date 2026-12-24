@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "github_issue": 357,
+  "requirement_id": "MJ-REQ-122.L02",
+  "adapter": "icims",
+  "recorded_at_utc": "2026-12-24T09:56:23Z",
+  "authorization": "Owner-approved bounded unauthenticated read-only check of one public posting per site, only where site rules allow it",
+  "client_user_agent": "MJobs-ReadOnlyCheck/1.0",
+  "posting_host": "careers-*.icims.com",
+  "rule_basis": {
+    "test_applied": "Fetch only if robots.txt explicitly allows the path and no published term plausibly restricts a visitor's automated read",
+    "robots": [
+      {
+        "url": "https://www.icims.com/robots.txt",
+        "checked_at_utc": "2026-12-24T09:52:52Z",
+        "result": "Vendor site allows /; no tenant host was contacted"
+      }
+    ],
+    "terms": [
+      {
+        "url": "https://www.icims.com/legal/terms-of-use/",
+        "checked_at_utc": "2026-12-24T09:53:21Z",
+        "stated_date": "Last modified 1 April 2024",
+        "result": "Prohibits automated access",
+        "quote": "Use any robot, spider or other automatic device, process, or means to access the Website for any purpose"
+      }
+    ],
+    "decision": "NOT_FETCHED",
+    "reason": "The website terms of use bar any automatic device from accessing the site for any purpose; their reach over hosted career portals is at least unclear."
+  },
+  "outcome": "NOT_PERFORMED_SITE_RULES",
+  "live_check": null,
+  "adapter_source": {
+    "pull_request": 2042,
+    "state_at_check": "open",
+    "pr_head": "52eb8dbbdee543ddce13bc5cf4da6ae2edfbffca"
+  },
+  "issue_criteria": {
+    "declared_capabilities": "an earlier version is on main; unmerged PR #2042 changes it",
+    "deterministic_fixtures_and_tests": "an earlier version is on main; unmerged PR #2042 changes it; not re-run for this record",
+    "bounded_live_read_only_validation": "NOT_PERFORMED: whether 'where appropriate and safe' is satisfied by this refusal is the integration owner's decision",
+    "limitations_and_last_tested_evidence": "recorded here",
+    "no_circumvention": "held: no challenge, login or access control was bypassed",
+    "all_met": false
+  },
+  "limitations": [
+    "No posting was requested, so nothing about the adapter's live behaviour is proven.",
+    "Terms were checked by keyword search and reading the relevant sections; this is not a legal review.",
+    "The vendor's robots.txt and terms page were each retrieved once with curl in order to read the rule, although the terms themselves restrict automated access."
+  ]
+}

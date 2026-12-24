@@ -229,6 +229,8 @@ class TeamtailorApplicationAdapterTests(unittest.TestCase):
                     async def evaluate(inner_self, script, arg=None, timeout=None):
                         evaluations.append((selector, "bounded", arg, timeout))
                         return [{
+                            "tag": "input", "input_type": "email",
+                            "name": "email", "id": None,
                             "user_visible": True,
                             "user_editable": True,
                             "paint_styles": [{
@@ -304,7 +306,16 @@ class TeamtailorApplicationAdapterTests(unittest.TestCase):
                         return int(self.selector == "input, select, textarea")
 
                     def evaluate(self, script, arg=None, *, timeout=None):
-                        return [state]
+                        field = analysis["fields"][0]
+                        field_type = field.get("input_type")
+                        return [{
+                            "tag": field["tag"],
+                            "input_type": (field_type.casefold()
+                                           if isinstance(field_type, str) else None),
+                            "name": field.get("name"),
+                            "id": field.get("id"),
+                            **state,
+                        }]
 
                 class Page:
                     def locator(self, selector):
@@ -390,6 +401,8 @@ class TeamtailorApplicationAdapterTests(unittest.TestCase):
                     {"contain": "none", **style} for style in paint_styles
                 ]
                 state = {
+                    "tag": "input", "input_type": "email",
+                    "name": "email", "id": None,
                     "user_visible": True,
                     "user_editable": True,
                     "paint_styles": paint_styles,

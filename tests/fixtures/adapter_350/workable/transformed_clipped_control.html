@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><title>Workable transformed clipped control fixture</title>
+  <style>
+    #clip {
+      overflow: hidden; width: 120px; height: 40px;
+      transform: scale(0.5); transform-origin: top left;
+    }
+    #email { margin-left: 20px; width: 110px; height: 30px; }
+  </style>
+</head>
+<body>
+  <form id="workable-application" method="post" action="/ats/native/workable/A">
+    <div id="clip">
+      <input id="email" name="email" type="email" aria-label="Email address"
+             value="private-workable-350@example.invalid">
+    </div>
+  </form>
+</body>
+</html>

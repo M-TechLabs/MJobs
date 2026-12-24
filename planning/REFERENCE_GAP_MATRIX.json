@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-24T01:46:25Z",
+  "generated_at": "2026-12-24T12:46:39Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -170,7 +170,8 @@
       "evidence": [
         "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
         "docs/evidence/2026-12-13-mj-ref-015-shared-admission.json",
-        "docs/evidence/2026-12-13-mj-ref-015-budget-settings-visibility.json"
+        "docs/evidence/2026-12-13-mj-ref-015-budget-settings-visibility.json",
+        "docs/evidence/2026-12-22-mj-ref-015-main-reverification.json"
       ]
     },
     "MJ-REF-016": {
@@ -206,9 +207,10 @@
     "MJ-REF-021": {
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json"
+        "docs/evidence/2026-12-22-mj-ref-021-ui-workspace-evidence.json",
+        "docs/evidence/2026-12-24-mj-ref-021-company-workspace-acceptance.json"
       ],
-      "note": "Protected PR #1508 adds source-scoped append-only restoration of a company context revision. Broader company intelligence and advisor workflow acceptance remains open."
+      "note": "All five functional criteria are met by merged PRs #1156/#1210/#1806/#1911/#2032 and executed local targeted checks on current origin/main ebc5f98ac282849cf04cdb13198861c9dbb7a55c (includes merged PRs #2042/#2044): clean npm ci lockfile build (Vite 8.4.4), 58 integration tests with 12 subtests, 29 focused Vitest tests, 3 connected headless Chromium browser witnesses, and a headless synthetic local throwaway loopback instance run (/health 200, /__deployment at the exact commit, built SPA served, revisions and restore verified). Reference matrix and docs/FEATURE_COMPLETENESS.md are updated with this evidence; overall remains PARTIAL because real live-deployment acceptance and a PostgreSQL/Redis connected workspace run are NOT_RUN and require an authorized deployed exact-revision stack."
     },
     "MJ-REF-022": {
       "result": "NOT_RUN",

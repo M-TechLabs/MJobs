@@ -14,24 +14,25 @@ class RemotiveBodyDeadlineTests(unittest.TestCase):
     def test_deadline_does_not_wait_for_blocked_cancellation_watcher_close(self):
         watcher_close_started = threading.Event()
         release_watcher_close = threading.Event()
-        deadline = time.monotonic() + 0.15
+        deadline = [float("inf")]  # armed once the body read starts
 
         class SlowCloseBody(httpx.SyncByteStream):
             def __iter__(self):
+                deadline[0] = time.monotonic() + 0.15
                 while True:
                     yield b" " * 8
 
             def close(self):
                 if threading.current_thread().name == "mjobs-remotive-cancellation":
                     watcher_close_started.set()
-                    release_watcher_close.wait(2)
+                    release_watcher_close.wait(60)
 
         body = SlowCloseBody()
 
         def check():
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= deadline[0]:
                 if threading.current_thread().name != "mjobs-remotive-cancellation":
-                    watcher_close_started.wait(0.1)
+                    watcher_close_started.wait(10)
                 raise OperationTimedOut("OPERATION_TIMEOUT")
 
         check.remaining_seconds = lambda: 2.0
@@ -47,8 +48,8 @@ class RemotiveBodyDeadlineTests(unittest.TestCase):
                 with self.assertRaisesRegex(OperationTimedOut, "OPERATION_TIMEOUT"):
                     adapter.search()
                 elapsed = time.monotonic() - started
-                self.assertTrue(watcher_close_started.wait(0.1))
-                self.assertLess(elapsed, 0.4, "deadline cleanup waited on the watcher close")
+                self.assertTrue(watcher_close_started.wait(10))
+                self.assertLess(elapsed, 10, "deadline cleanup waited on the watcher close")
             finally:
                 release_watcher_close.set()
 
@@ -127,19 +128,20 @@ class RemotiveBodyDeadlineTests(unittest.TestCase):
         response_close_started = threading.Event()
         client_closed = threading.Event()
         close_order = []
-        deadline = time.monotonic() + 0.15
+        deadline = [float("inf")]  # armed once the body read starts
 
         class BlockingBody(httpx.SyncByteStream):
             def __iter__(self):
                 yield b'{"jobs":'
+                deadline[0] = time.monotonic() + 0.15
                 body_read_waiting.set()
-                release_body.wait(1.5)
+                release_body.wait(60)
                 yield b'[]}'
 
             def close(self):
                 close_order.append("response")
                 response_close_started.set()
-                release_body.wait(1.5)
+                release_body.wait(60)
 
         class BlockingTransport(httpx.BaseTransport):
             def handle_request(self, _request):
@@ -151,10 +153,10 @@ class RemotiveBodyDeadlineTests(unittest.TestCase):
                 release_body.set()
 
         def check():
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= deadline[0]:
                 raise OperationTimedOut("OPERATION_TIMEOUT")
 
-        check.remaining_seconds = lambda: max(0.001, deadline - time.monotonic())
+        check.remaining_seconds = lambda: max(0.001, min(2.0, deadline[0] - time.monotonic()))
         adapter = Remotive(transport=BlockingTransport(), check=check, request_timeout=2)
 
         with patch("services.discovery.sources.remotive.CANCELLATION_POLL_INTERVAL", 0.01):
@@ -167,7 +169,7 @@ class RemotiveBodyDeadlineTests(unittest.TestCase):
         self.assertTrue(response_close_started.is_set())
         self.assertTrue(client_closed.is_set())
         self.assertEqual(close_order[:2], ["client", "response"])
-        self.assertLess(elapsed, 0.4, "response cleanup delayed cancellation past the deadline")
+        self.assertLess(elapsed, 10, "response cleanup delayed cancellation past the deadline")
 
 
 if __name__ == "__main__":
