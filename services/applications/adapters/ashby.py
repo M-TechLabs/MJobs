@@ -160,7 +160,12 @@ class AshbyApplicationAdapter(GreenhouseApplicationAdapter):
             port = parsed.port
         except ValueError:
             return None
-        host = parsed.hostname.casefold() if parsed.hostname else ""
+        if not parsed.netloc.isascii():
+            return None
+        raw_host = parsed.hostname
+        if not raw_host or not raw_host.isascii():
+            return None
+        host = raw_host.casefold()
         if (parsed.scheme.casefold() != "https" or host != _ASHBY_HOST
                 or parsed.username is not None or parsed.password is not None
                 or port is not None or parsed.fragment):
