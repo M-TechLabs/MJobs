@@ -7,9 +7,9 @@
   "source": {
     "branch": "MulattoTech/r-65",
     "base_sha": "64aa8f6f30a697969a78efa10113a1502f9c16d5",
-    "implementation_commit": "1a8962d79a11464fe7680fbfbfdc2eae2acde6de",
-    "tested_head": "1a8962d79a11464fe7680fbfbfdc2eae2acde6de",
-    "tested_tree": "91688c555548ee00ab61ca49a1c00769f2feb165"
+    "implementation_commit": "73333c41199eaa1f55fe7c5c60fa3e3e790eff33",
+    "tested_head": "73333c41199eaa1f55fe7c5c60fa3e3e790eff33",
+    "tested_tree": "30d4ca4e0df84b8c1f2fccb97ad1cd95fb910a39"
   },
   "criteria": [
     {
@@ -26,7 +26,7 @@
     },
     {
       "status": "PASS",
-      "scope": "Discovery readback enforces exact operation and source binding: the top-level receipt operation_id must equal the observation operation_id; the operation must be COMPANY_DISCOVER for the same company and profile with a candidate matching the source origin; the receipt must fall at or after both the operation's last_attempt_at and the matching OPERATION_ATTEMPT_STARTED audit timestamp and at or before completed_at, treating the two claim-path clocks as independent lower bounds rather than requiring equality; monitoring_source_id when present must equal the company_source_id; and discovery_request_id when present must match the request's company, profile and operation. Substituted same-company/profile operations, foreign monitoring sources, stale/future operation timestamps and missing requests are rejected. An explicit null or non-object observation is rejected rather than treated as absent, and non-string operation_id values are rejected before any SQL query with a controlled ValueError. A real enqueue/claim/execute_operation COMPANY_DISCOVER test proves the real claim clocks pass readback."
+      "scope": "Discovery readback enforces exact operation and source binding without time-window inference: the top-level receipt operation_id must equal the observation operation_id; the operation must be COMPANY_DISCOVER for the same company and profile with a candidate matching the source origin; and the operation itself must have appended an operation-owned COMPANY_SOURCE_ENDPOINT_BOUND audit link whose deterministic id binds company_source_id, operation_id and the canonical SHA-256 digest of the full discovery receipt payload, with exact version/operation/source/company/profile/receipt_sha256 link fields. Readback recomputes the receipt digest and requires that exact link, so rewriting both operation_id fields to another same-company/profile operation with an overlapping window is rejected, as is a missing link. Monitoring_source_id when present must equal the company_source_id, and discovery_request_id when present must match the request's company, profile and operation. An explicit null or non-object observation is rejected rather than treated as absent, and non-string operation_id values are rejected before any SQL query with a controlled ValueError. A real enqueue/claim/execute_operation COMPANY_DISCOVER test verifies the worker path writes and reads the immutable link."
     },
     {
       "status": "PASS",
@@ -39,9 +39,9 @@
   ],
   "validation": {
     "focused_command": "python -m pytest -q -p no:cacheprovider tests/integration/test_company_source_endpoint_observation_064.py tests/unit/test_ats_verified_fetch_observations_064.py tests/integration/test_company_source_fetch_observation_064.py tests/unit/test_ats_detection_signals_064.py tests/integration/test_ats_detection_flywheel_signals_064.py tests/integration/test_company_refresh_receipts.py tests/integration/test_company_source_verification_82.py",
-    "focused_result": "PASS: 92 passed, 9 skipped, 325 subtests passed on tested tree 91688c555548ee00ab61ca49a1c00769f2feb165",
+    "focused_result": "PASS: 93 passed, 9 skipped, 323 subtests passed on tested tree 30d4ca4e0df84b8c1f2fccb97ad1cd95fb910a39",
     "combined_regression_command": "python -m pytest -q -p no:cacheprovider tests/integration/test_company_source_endpoint_observation_064.py tests/unit/test_ats_verified_fetch_observations_064.py tests/integration/test_company_source_fetch_observation_064.py tests/unit/test_ats_detection_signals_064.py tests/integration/test_ats_detection_flywheel_signals_064.py tests/integration/test_company_refresh_receipts.py tests/integration/test_company_source_verification_82.py tests/integration/test_company_discovery.py tests/integration/test_company_source_monitoring.py tests/integration/test_company_source_view.py tests/integration/test_public_company_discovery.py tests/integration/test_verified_domain_feed_lineage_079.py tests/integration/test_ats_migration_retention.py tests/unit/test_company_source_choice_019.py tests/unit/test_public_company_client.py tests/integration/test_operation_retries.py tests/integration/test_fixture_monitoring_worker_recovery.py tests/integration/test_aggregator_bootstrap_worker.py",
-    "combined_regression_result": "PASS: 279 passed, 42 skipped, 378 subtests passed on tested tree 91688c555548ee00ab61ca49a1c00769f2feb165"
+    "combined_regression_result": "PASS: 280 passed, 42 skipped, 376 subtests passed on tested tree 30d4ca4e0df84b8c1f2fccb97ad1cd95fb910a39"
   },
   "review_corrections": [
     {
@@ -55,6 +55,12 @@
       "finding": "Readback required OPERATION_ATTEMPT_STARTED timestamp to equal operations.last_attempt_at, but the real claim path takes two separate now() calls, so a real execute_operation COMPANY_DISCOVER failed readback; the prior tests used only synthetic operation rows.",
       "correction_commit": "1a8962d79a11464fe7680fbfbfdc2eae2acde6de",
       "corrected_claim": "Readback no longer relies on equal claim clocks: it requires the receipt event to fall at or after both last_attempt_at and the matching attempt-start audit timestamp and at or before completed_at, and a synthetic test exercises the real enqueue/claim/execute_operation COMPANY_DISCOVER path to verify readback succeeds."
+    },
+    {
+      "reviewed_head": "faf8cd4b97a73ef74a17f973edb60d5c8de746",
+      "finding": "Rewriting both operation_id fields to another same-company/profile operation with an overlapping time window still passed readback because operation binding was inferred from timestamps.",
+      "correction_commit": "73333c41199eaa1f55fe7c5c60fa3e3e790eff33",
+      "corrected_claim": "Timestamp-window inference was removed. The discovery operation now appends a deterministic operation-owned COMPANY_SOURCE_ENDPOINT_BOUND audit link containing the canonical SHA-256 digest of the full receipt payload and exact operation/source/company/profile bindings; readback requires that exact immutable link and digest. Regression tests rewrite both operation_id fields to a same-company/profile operation with an overlapping window and assert rejection, and assert rejection when the binding link is missing."
     }
   ],
   "repository_checks": {
@@ -72,5 +78,5 @@
     "Live provider and installed-deployment evidence: NOT_RUN; only synthetic in-process fixtures were used.",
     "Local gitleaks binary: NOT_RUN by safety policy; secret scanning remains the CI secret-scan job."
   ],
-  "recorded_at_utc": "2026-12-24T01:18:00Z"
+  "recorded_at_utc": "2026-12-24T01:36:00Z"
 }
