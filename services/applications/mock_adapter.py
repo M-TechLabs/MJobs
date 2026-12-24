@@ -1005,6 +1005,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         profile_use = None
         review_payload_error = None
         submit_payload_error = None
+        unexpected_post_error = None
         browser_events = []
         browser_failure_handled = False
         active_step = None
@@ -1181,7 +1182,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     record_execution_context_opened(store, attempt_id, application_id)
 
                     def guarded_route(browser_route):
-                        nonlocal review_payload_error, submit_payload_error
+                        nonlocal review_payload_error, submit_payload_error, unexpected_post_error
                         request = browser_route.request
                         if not client.allowed(request.url):
                             browser_route.abort()
@@ -1197,12 +1198,17 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                                         status=400, content_type="text/html",
                                         body='<p role="alert">Validation failed</p>')
                                     return
-                            elif (request_path
-                                  == f"/ats/submit/{route['requisition']}"
-                                  and not _submit_payload_matches(
-                                      request, application_id, answer)):
-                                submit_payload_error = (
-                                    "Mock submitted payload validation failed")
+                            elif request_path == f"/ats/submit/{route['requisition']}":
+                                if not _submit_payload_matches(
+                                        request, application_id, answer):
+                                    submit_payload_error = (
+                                        "Mock submitted payload validation failed")
+                                    browser_route.fulfill(
+                                        status=400, content_type="text/html",
+                                        body='<p role="alert">Validation failed</p>')
+                                    return
+                            else:
+                                unexpected_post_error = "Mock unrecognized POST blocked"
                                 browser_route.fulfill(
                                     status=400, content_type="text/html",
                                     body='<p role="alert">Validation failed</p>')
@@ -1372,6 +1378,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     check()
                     if review_payload_error is not None:
                         raise ApplicationValidationError(review_payload_error)
+                    if unexpected_post_error is not None:
+                        raise ApplicationValidationError(unexpected_post_error)
                     barrier = _page_barrier(page)
                     if barrier is not None:
                         return _stop_for_detected_barrier(
@@ -1448,6 +1456,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     check()
                     if submit_payload_error is not None:
                         raise ApplicationValidationError(submit_payload_error)
+                    if unexpected_post_error is not None:
+                        raise ApplicationValidationError(unexpected_post_error)
                     record_mock_application_submitted(store, application_id)
                     finish_step("COMPLETED")
                     start_step("VERIFY_CONFIRMATION")

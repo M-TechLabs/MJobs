@@ -85,6 +85,28 @@ class _ObservedContext:
                 route.fulfill(response=response,
                               body=response.text().replace("</form>", injected + "</form>"))
                 return
+            if (self._recorder.mutation in {
+                    "review_action_trailing_slash", "review_action_encoded",
+                }
+                    and request.method == "GET" and "/ats/apply/" in request.url):
+                response = route.fetch()
+                action = ("/ats/review/B/"
+                          if self._recorder.mutation == "review_action_trailing_slash"
+                          else "/ats/%72eview/B")
+                route.fulfill(response=response, body=response.text().replace(
+                    'action="/ats/review/B"', f'action="{action}"'))
+                return
+            if (self._recorder.mutation in {
+                    "submit_action_trailing_slash", "submit_action_encoded",
+                }
+                    and request.method == "POST" and "/ats/review/" in request.url):
+                response = route.fetch()
+                action = ("/ats/submit/B/"
+                          if self._recorder.mutation == "submit_action_trailing_slash"
+                          else "/ats/%73ubmit/B")
+                route.fulfill(response=response, body=response.text().replace(
+                    'action="/ats/submit/B"', f'action="{action}"'))
+                return
             if (self._recorder.mutation == "confirmation_captcha"
                     and request.method == "POST" and "/ats/review/" in request.url):
                 response = route.fetch()
@@ -599,6 +621,38 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                                  "SUBMISSION_UNCONFIRMED")
                 self.assertEqual(
                     self._audits(tampered, "APPLICATION_SUBMITTED"), [])
+
+        # Non-canonical form actions must be rejected before server delivery.
+        for mutation in ("review_action_trailing_slash", "review_action_encoded"):
+            with self.subTest(mutation=mutation):
+                blocked_action = self._run_flow(mutation=mutation)
+                self.assertIsInstance(
+                    blocked_action["error"], ApplicationValidationError)
+                self.assertEqual(
+                    blocked_action["application"]["state"], "REVIEW_REQUIRED")
+                self.assertEqual(
+                    blocked_action["request_counts"], {"review": 0, "submit": 0})
+                self.assertEqual(
+                    blocked_action["receipt"], {"status": "not_found"})
+                self.assertEqual(
+                    blocked_action["attempts"][0]["state"], "REVIEW_REQUIRED")
+                self.assertEqual(
+                    self._audits(blocked_action, "SUBMITTING"), [])
+        for mutation in ("submit_action_trailing_slash", "submit_action_encoded"):
+            with self.subTest(mutation=mutation):
+                blocked_action = self._run_flow(mutation=mutation)
+                self.assertIsInstance(
+                    blocked_action["error"], ApplicationValidationError)
+                self.assertEqual(
+                    blocked_action["application"]["state"], "SUBMISSION_UNCONFIRMED")
+                self.assertEqual(
+                    blocked_action["request_counts"], {"review": 1, "submit": 0})
+                self.assertEqual(
+                    blocked_action["receipt"], {"status": "not_found"})
+                self.assertEqual(
+                    blocked_action["attempts"][0]["state"], "SUBMISSION_UNCONFIRMED")
+                self.assertEqual(
+                    self._audits(blocked_action, "APPLICATION_SUBMITTED"), [])
 
 
 if __name__ == "__main__":
