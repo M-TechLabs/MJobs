@@ -24,16 +24,23 @@ LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
 # Only these complete reviewed manual workflows may use their dedicated runner groups.
 # An edit to any of these workflows needs a fresh review and a replacement of its pin.
 PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
-# Owner decisions 2026-12-23: only these jobs may run on the org's local runners, never for a fork
-# pull request. The changes job reports whether the runner host is available and, for an integration
-# merge group, that its queue entry binds this run's merge commit to a fork-free commit range on
-# main and that no older active merge-group run still holds a live merge queue entry after routing
-# shards to a local runner; without that the job is GitHub-hosted. At most two integration shards
-# per merge group take the large local pool, and at most one live local wave runs at a time, so
-# queues stay inside the merge-queue timeout. See docs/runbooks/LOCAL_RUNNERS.md.
+# Owner decisions 2026-12-23 and 2026-12-24: only these jobs may run on the org's local runners,
+# never for a fork pull request. The changes job reports whether the runner host is available and,
+# for a merge group, that its queue entry binds this run's merge commit to a fork-free commit range
+# on main; the integration Docker pool also requires that no older active merge-group run still
+# holds a live merge queue entry after routing shards to a local runner. Without that the job is
+# GitHub-hosted. The required aggregate may wait on the light local pool for same-repository PRs
+# and fork-free merge groups so a hosted runner is not occupied while it polls sibling gates. At
+# most two integration shards per merge group take the large local pool, and at most one live local
+# wave runs at a time, so queues stay inside the merge-queue timeout. See
+# docs/runbooks/LOCAL_RUNNERS.md.
 ROUTED_RUNS_ON = (
     "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
     "needs.changes.outputs.local == 'true' && "
+    """fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}""")
+REQUIRED_RUNS_ON = (
+    "${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository "
+    "|| github.event_name == 'merge_group') && needs.changes.outputs.local == 'true' && "
     """fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}""")
 # Manual dispatch is local only for main's own workflow file; template proof runs stay hosted.
 ROUTED_DOCKER_RUNS_ON = (
@@ -45,6 +52,7 @@ ROUTED_DOCKER_RUNS_ON = (
     "&& needs.changes.outputs.local == 'true' && "
     """fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}""")
 ROUTED_JOBS = {**{('ci.yml', job): ROUTED_RUNS_ON for job in ('python', 'web', 'repository')},
+               ('ci.yml', 'required'): REQUIRED_RUNS_ON,
                ('integration.yml', 'shard'): ROUTED_DOCKER_RUNS_ON}
 LOCAL_RUNNER_WORKFLOW_HASHES = {
     'b1-local-shard-qualification.yml': '8afadf69da3ba2edbcbe196a90ab499c75adec58f2ced40aa391825f24215bf4',

@@ -7,7 +7,8 @@ import pytest
 import yaml
 
 from tools.ci import changed_scope, sibling_gates
-from tools.ci.check_repository import ROUTED_DOCKER_RUNS_ON, ROUTED_JOBS, ROUTED_RUNS_ON
+from tools.ci.check_repository import (
+    REQUIRED_RUNS_ON, ROUTED_DOCKER_RUNS_ON, ROUTED_JOBS, ROUTED_RUNS_ON)
 from tools.ci import local_route
 from tools.ci.local_route import local_available
 
@@ -58,6 +59,9 @@ def test_scope_fails_safe():
 def test_sibling_verdicts():
     ok = {name: 'SUCCESS' for name in sibling_gates.SIBLING_GATES}
     assert sibling_gates.evaluate(ok) == 'pass'
+    assert sibling_gates.evaluate({}) == 'fail'
+    assert sibling_gates.evaluate({'Security / secret scan': 'SUCCESS'}) == 'fail'
+    assert sibling_gates.evaluate({**ok, 'Unexpected check': 'SUCCESS'}) == 'fail'
     heavy = 'Integration / PostgreSQL and Redis'
     # A skip is legitimate only for heavy gates on a documentation-only exact head.
     assert sibling_gates.evaluate({**ok, heavy: 'SKIPPED'}, docs_only=True) == 'pass'
@@ -67,7 +71,8 @@ def test_sibling_verdicts():
         assert sibling_gates.evaluate({**ok, gate: 'SKIPPED'}, docs_only=True) == 'fail'
     assert sibling_gates.evaluate({**ok, 'Security / secret scan': 'MISSING'}) == 'wait'
     assert sibling_gates.evaluate({**ok, 'Security / secret scan': 'PENDING'}) == 'wait'
-    for bad in ('FAILURE', 'CANCELLED', 'TIMED_OUT', 'NEUTRAL'):
+    for bad in ('FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STALE',
+                'STARTUP_FAILURE', 'NEUTRAL', 'UNKNOWN', 'QUEUED', 'success', '', None):
         assert sibling_gates.evaluate({**ok, 'Security / secret scan': bad}) == 'fail'
 
 
@@ -137,6 +142,79 @@ def test_sibling_lookup_errors(monkeypatch):
     monkeypatch.setattr(sibling_gates, 'retrieve_checks', boom(IncompleteRead(b'')))
     assert sibling_gates.main(['--sha', sha, '--heavy', 'true']) == 1
     assert len(calls) == sibling_gates.MAX_TRANSIENT_RETRIES + 1
+
+
+def test_sibling_main_treats_missing_and_pending_as_wait_until_success_or_deadline(monkeypatch, capsys):
+    sha = 'a' * 40
+    now = [0.0]
+    sleeps = []
+    real_assess = sibling_gates.assess_checks
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(sibling_gates.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(sibling_gates.time, 'sleep', sleep)
+    monkeypatch.setattr(sibling_gates, 'retrieve_checks', lambda *args, **kwargs: [])
+    pending = {name: 'SUCCESS' for name in sibling_gates.SIBLING_GATES}
+    pending['Security / secret scan'] = 'PENDING'
+    monkeypatch.setattr(sibling_gates, 'assess_checks', lambda *args, **kwargs: pending)
+    assert sibling_gates.main(['--sha', sha, '--heavy', 'true', '--timeout-seconds', '5',
+                               '--poll-seconds', '5']) == 1
+    assert len(sleeps) == 1
+    assert 'deadline exhausted' in capsys.readouterr().err
+
+    now[0] = 0.0
+    sleeps.clear()
+    monkeypatch.setattr(sibling_gates, 'retrieve_checks', lambda *args, **kwargs: [])
+    # Real assess_checks maps an empty check list to MISSING for every sibling gate.
+    monkeypatch.setattr(sibling_gates, 'assess_checks', real_assess)
+    assert sibling_gates.main(['--sha', sha, '--heavy', 'true', '--timeout-seconds', '5',
+                               '--poll-seconds', '5']) == 1
+    assert len(sleeps) == 1
+    assert 'deadline exhausted' in capsys.readouterr().err
+
+    now[0] = 0.0
+    sleeps.clear()
+    ok = {name: 'SUCCESS' for name in sibling_gates.SIBLING_GATES}
+    replies = iter([pending, ok])
+    monkeypatch.setattr(sibling_gates, 'assess_checks', lambda *args, **kwargs: next(replies))
+    assert sibling_gates.main(['--sha', sha, '--heavy', 'true', '--timeout-seconds', '10',
+                               '--poll-seconds', '5']) == 0
+    assert len(sleeps) == 1
+    output = capsys.readouterr().out
+    assert 'PENDING' in output and 'Every sibling hosted gate succeeded' in output
+
+
+def test_sibling_main_fails_closed_on_zero_timeout_and_invalid_lookups(monkeypatch, capsys):
+    sha = 'a' * 40
+    called = []
+    monkeypatch.setattr(sibling_gates, 'retrieve_checks',
+                        lambda *args, **kwargs: called.append(1) or [])
+    assert sibling_gates.main(['--sha', sha, '--heavy', 'true', '--timeout-seconds', '0']) == 1
+    assert called == []
+    assert 'deadline exhausted' in capsys.readouterr().err
+    for error in (ValueError('invalid response'), sibling_gates.LookupDeadlineExceeded()):
+        def boom(*args, _error=error, **kwargs):
+            raise _error
+        monkeypatch.setattr(sibling_gates, 'retrieve_checks', boom)
+        assert sibling_gates.main(['--sha', sha, '--heavy', 'true']) == 1
+
+
+def test_sibling_main_only_accepts_heavy_skips_for_pull_requests(monkeypatch, capsys):
+    sha = 'a' * 40
+    status = {name: ('SKIPPED' if name in sibling_gates.HEAVY_GATES else 'SUCCESS')
+              for name in sibling_gates.SIBLING_GATES}
+    monkeypatch.setattr(sibling_gates, 'retrieve_checks', lambda *args, **kwargs: [])
+    monkeypatch.setattr(sibling_gates, 'assess_checks', lambda *args, **kwargs: status)
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'merge_group')
+    assert sibling_gates.main(['--sha', sha, '--heavy', 'true']) == 1
+    assert sibling_gates.main(['--sha', sha, '--heavy', 'false']) == 1
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'pull_request')
+    assert sibling_gates.main(['--sha', sha, '--heavy', 'false']) == 0
+    status['Integration / PostgreSQL and Redis'] = 'FAILURE'
+    assert sibling_gates.main(['--sha', sha, '--heavy', 'false']) == 1
 
 
 def _workflows():
@@ -308,7 +386,8 @@ def test_only_light_ci_jobs_and_integration_shards_are_routed():
     jobs = _routed_jobs()
     found = {(name, job_id): job for name, job_id, job in jobs}
     assert set(found) == set(ROUTED_JOBS) == {
-        ('ci.yml', 'python'), ('ci.yml', 'web'), ('ci.yml', 'repository'), ('integration.yml', 'shard')}
+        ('ci.yml', 'python'), ('ci.yml', 'web'), ('ci.yml', 'repository'),
+        ('ci.yml', 'required'), ('integration.yml', 'shard')}
     for key, job in found.items():
         assert job['runs-on'] == ROUTED_JOBS[key]
         assert 'changes' in job['needs']
@@ -363,10 +442,12 @@ def test_changes_job_publishes_the_availability_answer():
     job = dict(_workflows())['ci.yml']['jobs']['changes']
     assert job['runs-on'] == 'ubuntu-24.04'
     assert job['outputs']['local'] == '${{ steps.route.outputs.local }}'
+    assert job['permissions'] == {'contents': 'read', 'pull-requests': 'read'}
     step = next(step for step in job['steps'] if step.get('id') == 'route')
-    assert step['run'] == 'python -m tools.ci.local_route'
+    assert step['run'] == 'python -m tools.ci.local_route --light-pool'
     assert step['env'] == {'MJOBS_LOCAL_SWITCH': '${{ vars.MJOBS_PYTHON_RUNS_ON }}',
-                           'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_UNTIL }}'}
+                           'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_UNTIL }}',
+                           'GH_TOKEN': '${{ github.token }}'}
 
 
 @pytest.mark.parametrize('until', ['', '0', 'soon', '-1', ' 1', str(NOW), str(NOW - 1), str(NOW + 3601), '²'])
@@ -416,12 +497,20 @@ def test_unset_or_unknown_variable_stays_hosted(variable):
         assert _runner_labels(ROUTED_RUNS_ON, event=event, variable=variable) == {'ubuntu-24.04'}
 
 
-def test_required_gate_is_hosted_and_outlasts_the_queue_wait():
+def test_required_gate_routes_only_same_repo_or_fork_free_and_outlasts_the_queue_wait():
     job = dict(_workflows())['ci.yml']['jobs']['required']
     assert job['name'] == 'CI / required'
-    assert job['runs-on'] == 'ubuntu-24.04'
+    assert job['runs-on'] == REQUIRED_RUNS_ON
     assert job['timeout-minutes'] == '115'
     assert '--timeout-seconds 6600' in job['steps'][-1]['run']
+    assert _runner_labels(REQUIRED_RUNS_ON, event='pull_request', variable='mtl-local') == LOCAL_LABELS
+    assert _runner_labels(REQUIRED_RUNS_ON, event='merge_group', variable='mtl-local') == LOCAL_LABELS
+    assert _runner_labels(REQUIRED_RUNS_ON, event='pull_request', fork=True,
+                          variable='mtl-local') == {'ubuntu-24.04'}
+    assert _runner_labels(REQUIRED_RUNS_ON, event='pull_request') == {'ubuntu-24.04'}
+    assert _runner_labels(REQUIRED_RUNS_ON, event='merge_group') == {'ubuntu-24.04'}
+    for event in ('push', 'schedule', 'workflow_dispatch'):
+        assert _runner_labels(REQUIRED_RUNS_ON, event=event, variable='mtl-local') == {'ubuntu-24.04'}
 
 
 def test_exact_head_labels_and_inventory():
@@ -455,7 +544,8 @@ def test_exact_head_labels_and_inventory():
             assert queue_heavy
             assert _condition(job.get('if', 'True'), event='merge_group', heavy=queue_heavy if name == 'ci.yml' and job_id in {'python', 'web'} else False), name
             assert _runner_labels(job['runs-on'], event='merge_group') <= {'ubuntu-24.04', 'windows-latest'}
-            assert _runner_labels(job['runs-on'], event='pull_request', fork=True) <= {'ubuntu-24.04', 'windows-latest'}
+            assert _runner_labels(job['runs-on'], event='pull_request', fork=True,
+                                  variable='mtl-local') <= {'ubuntu-24.04', 'windows-latest'}
         assert 'github.run_id' in doc['concurrency']['group']
         assert not _condition(doc['concurrency']['cancel-in-progress'][3:-2], event='merge_group')
 
@@ -514,6 +604,37 @@ def test_heavy_aggregate_shell_requires_success_unless_pr_scope_exception():
             env = dict(os.environ, RESULT=result, HEAVY=heavy, DRAFT=draft)
             run = subprocess.run([bash, '-c', script], env=env, capture_output=True, text=True, check=False)
             assert run.returncode == expected, (name, result, heavy, draft, run.stdout)
+
+
+def test_required_fast_gate_shell_fails_closed_for_non_success_and_bad_skips():
+    import json
+    import os
+    import re
+    import sys
+    docs = dict(_workflows())
+    steps = docs['ci.yml']['jobs']['required']['steps']
+    script_step = next(step for step in steps if 'fast_gate_skip_allowed' in step.get('run', ''))
+    match = re.search(r"python - <<'PY'\n(.*?)\nPY", script_step['run'], re.S)
+    assert match
+    code = match.group(1)
+
+    def run(results, *, draft=False, heavy=True):
+        env = dict(os.environ, RESULTS=json.dumps(results), IS_DRAFT=str(draft).lower(),
+                   HEAVY=str(heavy).lower())
+        return subprocess.run([sys.executable, '-c', code], cwd=ROOT, env=env,
+                              capture_output=True, text=True, check=False)
+
+    ok = {name: {'result': 'success'} for name in ('changes', 'python', 'web', 'repository')}
+    assert run(ok).returncode == 0
+    for name, result in (('python', 'failure'), ('web', 'cancelled'), ('repository', 'skipped'),
+                         ('changes', 'skipped'), ('python', 'timed_out'), ('web', 'neutral')):
+        assert run({**ok, name: {'result': result}}).returncode != 0, (name, result)
+    assert run({**ok, 'python': {'result': 'skipped'}}, draft=True, heavy=True).returncode == 0
+    assert run({**ok, 'web': {'result': 'skipped'}}, draft=False, heavy=False).returncode == 0
+    assert run({**ok, 'python': {'result': 'skipped'}}, draft=False, heavy=True).returncode != 0
+    assert run({**ok, 'repository': {'result': 'skipped'}}, draft=True, heavy=False).returncode != 0
+    assert run({**ok, 'changes': {'result': 'skipped'}}, draft=True, heavy=False).returncode != 0
+    assert run({key: value for key, value in ok.items() if key != 'web'}).returncode != 0
 
 
 def test_web_caps_vitest_workers_only_on_the_local_runner():
@@ -907,7 +1028,7 @@ def _route_env(monkeypatch, *, number=100, sha=RUN, run_id='42'):
     monkeypatch.setenv('MJOBS_LOCAL_UNTIL', str(int(time.time()) + 900))
 
 
-def _route(monkeypatch, capsys, *, queue_reply, runs_reply, jobs=None, on_main=True):
+def _route(monkeypatch, capsys, *, queue_reply, runs_reply, jobs=None, on_main=True, args=()):
     requested = []
     _route_env(monkeypatch)
     monkeypatch.setattr(local_route, 'fetch_queue', lambda: queue_reply)
@@ -929,7 +1050,7 @@ def _route(monkeypatch, capsys, *, queue_reply, runs_reply, jobs=None, on_main=T
         return jobs
 
     monkeypatch.setattr(local_route, 'fetch_run_jobs', lookup)
-    assert local_route.main() == 0
+    assert local_route.main(list(args)) == 0
     return capsys.readouterr().out.strip(), calls, requested
 
 
@@ -967,6 +1088,44 @@ def test_route_checks_queue_live_older_routing_for_merge_groups(
     output, _, _ = _route(monkeypatch, capsys, queue_reply=queue_reply, runs_reply=runs_reply,
                           jobs=jobs, on_main=on_main)
     assert output == expected
+
+
+@pytest.mark.parametrize('queue_reply,on_main,expected', [
+    (OK_QUEUE, True, 'local=true'),
+    (LIVE_QUEUE, True, 'local=true'),
+    (_queue(_entry(100, head=RUN, base=BASE, fork=True)), True, 'local=false'),
+    (_queue(_entry(100, head=RUN, base=BASE, head_repository=False)), True, 'local=false'),
+    (_queue(_entry(100, head=RUN, base=BASE)), False, 'local=false'),
+    (None, True, 'local=false'),
+    ({'errors': [{'message': 'partial'}]}, True, 'local=false'),
+])
+def test_light_pool_merge_group_needs_only_the_fork_free_queue_proof(
+        monkeypatch, capsys, queue_reply, on_main, expected):
+    output, calls, requested = _route(
+        monkeypatch, capsys, queue_reply=queue_reply, runs_reply=None, on_main=on_main,
+        args=('--light-pool',))
+    assert output == expected
+    # The light route never lists integration runs or inspects their jobs.
+    assert calls == [] and requested == []
+
+
+def test_light_pool_merge_group_still_rejects_malformed_ref_and_missing_sha(monkeypatch, capsys):
+    output, calls, requested = _route(
+        monkeypatch, capsys, queue_reply=OK_QUEUE, runs_reply=None, args=('--light-pool',))
+    assert output == 'local=true' and calls == [] and requested == []
+    _route_env(monkeypatch)
+    monkeypatch.setenv('GITHUB_REF', 'refs/heads/main')
+    monkeypatch.setattr(local_route, 'fetch_queue', lambda: calls.append(1))
+    monkeypatch.setattr(local_route, 'fetch_active_merge_group_runs', lambda *a: calls.append(1))
+    monkeypatch.setattr(local_route, 'fetch_run_jobs', lambda *a: calls.append(1))
+    assert local_route.main(['--light-pool']) == 0
+    assert capsys.readouterr().out.strip() == 'local=false'
+    assert calls == []
+    _route_env(monkeypatch)
+    monkeypatch.setenv('GITHUB_SHA', '')
+    assert local_route.main(['--light-pool']) == 0
+    assert capsys.readouterr().out.strip() == 'local=false'
+    assert calls == []
 
 
 def test_route_uses_oldest_live_enqueue_time_for_the_run_listing(monkeypatch, capsys):

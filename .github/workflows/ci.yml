@@ -17,6 +17,9 @@ jobs:
     name: Scope / heavy jobs needed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       heavy: ${{ steps.scope.outputs.heavy }}
       local: ${{ steps.route.outputs.local }}
@@ -32,7 +35,8 @@ jobs:
         env:
           MJOBS_LOCAL_SWITCH: ${{ vars.MJOBS_PYTHON_RUNS_ON }}
           MJOBS_LOCAL_UNTIL: ${{ vars.MJOBS_LOCAL_UNTIL }}
-        run: python -m tools.ci.local_route
+          GH_TOKEN: ${{ github.token }}
+        run: python -m tools.ci.local_route --light-pool
   python:
     name: Python / unit and integrity
     needs: changes
@@ -198,10 +202,12 @@ jobs:
     # gates succeeded and every sibling hosted gate for the exact head succeeded
     # or was explicitly deferred on a PR (pre-GO or documentation-only).
     # Merge groups require full execution and never accept heavy deferral.
+    # Same-repository PRs and fork-free merge groups may wait on the local light
+    # pool; fork PRs and every unverified event stay on a GitHub-hosted runner.
     name: CI / required
     needs: [changes, python, web, repository]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'merge_group') && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     # The merge queue waits 120 minutes for checks.
     timeout-minutes: 115
     permissions:
