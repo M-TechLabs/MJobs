@@ -1,11 +1,8 @@
 """MJ-REQ-231: bounded company-source page work on disposable PostgreSQL.
 
-Opt-in probe for a disposable loopback PostgreSQL fixture:
-
-    MJOBS_RUN_MJREQ231_TIMING=1 python -m pytest -q -s \
-        tests/integration/test_company_source_view_scale_232_postgres.py
-
-Run it through ``python -m tools.dev_fixture_guard run --profile postgres -- ...``.
+Runs whenever MJOBS_TEST_POSTGRES_URL points at a disposable loopback
+PostgreSQL database, including the hosted PostgreSQL integration lane. Locally,
+run it through ``python -m tools.dev_fixture_guard run --profile postgres -- ...``.
 This is deliberately a modest single-process fixture (400 companies, 2,000
 sources, about 58,000 audit rows), not a benchmark and not the full
 hundreds-of-thousands target. Elapsed times are printed as observations only.
@@ -37,7 +34,6 @@ from tests.integration.test_lever_form_review_flow import _disposable_postgres_u
 from tests.integration.test_spine import PROFILE
 
 POSTGRES_URL = os.environ.get("MJOBS_TEST_POSTGRES_URL")
-RUN_SCALE = os.environ.get("MJOBS_RUN_MJREQ231_TIMING") == "1"
 COMPANIES = 400
 SOURCES_PER_COMPANY = 5
 TOTAL_SOURCES = COMPANIES * SOURCES_PER_COMPANY
@@ -95,7 +91,6 @@ def _seed(store, company_numbers):
 
 
 @unittest.skipUnless(POSTGRES_URL, "Set MJOBS_TEST_POSTGRES_URL to a disposable loopback mjobs_test database")
-@unittest.skipUnless(RUN_SCALE, "Set MJOBS_RUN_MJREQ231_TIMING=1 for the bounded PostgreSQL scale probe")
 class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
     def setUp(self):
         url = _disposable_postgres_url(POSTGRES_URL)
