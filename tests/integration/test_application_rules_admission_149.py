@@ -105,7 +105,7 @@ class RulesAdmissionTests(unittest.TestCase):
         self.assertEqual(decision, baseline)
         self.assertEqual(self._state()[0], "READY_TO_SUBMIT")
 
-    def test_profile_rules_apply_without_env_and_override_env(self):
+    def test_profile_rules_apply_without_env_and_only_tighten_env(self):
         baseline = self._authorize()
         self.assertEqual(baseline.reasons, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
         deny = [{"id": "never", "field": "match_score", "op": "gte", "value": 101}]
@@ -115,16 +115,16 @@ class RulesAdmissionTests(unittest.TestCase):
         denied = self._authorize()
         self.assertEqual(denied.reasons[0], rg.RULES_DENIED)
         self.assertEqual(self._state(), before)
-        # Profile rules take precedence over deployment env rules.
+        # Passing profile rules add no permission and cannot lift a deployment denial.
         self._set_profile_rules({"enabled": True, "rules": allow})
-        profile_baseline = self._authorize()
-        self.assertEqual(profile_baseline, baseline)
+        self.assertEqual(self._authorize(), baseline)
         env_deny = {rg.ENABLED_SETTING_NAME: "true",
                     rg.RULES_SETTING_NAME: json.dumps(deny)}
-        self.assertEqual(self._authorize(env_deny), baseline)
-        # A saved but disabled ruleset overrides deployment env rules too.
-        self._set_profile_rules({"enabled": False, "rules": deny})
-        self.assertEqual(self._authorize(env_deny), baseline)
+        self.assertEqual(self._authorize(env_deny).reasons[0], rg.RULES_DENIED)
+        # Neither can a saved but disabled or an empty profile ruleset.
+        for settings in ({"enabled": False, "rules": allow}, {"enabled": False, "rules": []}):
+            self._set_profile_rules(settings)
+            self.assertEqual(self._authorize(env_deny).reasons[0], rg.RULES_DENIED)
 
 
 if __name__ == "__main__":

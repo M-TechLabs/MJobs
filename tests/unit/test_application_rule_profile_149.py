@@ -126,23 +126,18 @@ class RuleGateProfilePrecedenceTests(unittest.TestCase):
         with self.store.engine.connect() as connection:
             return rg.evaluate_job_rules(connection, profile_id, JOB, MATCH, environ)
 
-    def test_resolution_precedence_and_sources(self):
+    def test_resolution_layers_and_sources(self):
+        allow, deny = validate_rules(ALLOW), validate_rules(DENY)
         enabled = profile_with(True, ALLOW)
-        self.assertEqual(rg.resolve_rules(ENV_DENY, enabled),
-                         (validate_rules(ALLOW), rg.SOURCE_PROFILE))
-        self.assertEqual(rg.load_rules(ENV_DENY, profile=enabled), validate_rules(ALLOW))
-
-        disabled_saved = profile_with(False, DENY)
-        self.assertEqual(rg.resolve_rules(ENV_DENY, disabled_saved), (None, rg.SOURCE_NONE))
-        self.assertIsNone(rg.load_rules(ENV_DENY, profile=disabled_saved))
-
-        default_profile = profile_with(False, [])
-        self.assertEqual(rg.resolve_rules(ENV_DENY, default_profile),
-                         (validate_rules(DENY), rg.SOURCE_DEPLOYMENT))
-        self.assertEqual(rg.resolve_rules({}, default_profile), (None, rg.SOURCE_NONE))
-        self.assertEqual(rg.resolve_rules({}, {"preferences": {}}), (None, rg.SOURCE_NONE))
-        self.assertEqual(rg.resolve_rules(ENV_DENY, None),
-                         (validate_rules(DENY), rg.SOURCE_DEPLOYMENT))
+        self.assertEqual(rg.resolve_rules({}, enabled), ((allow,), rg.SOURCE_PROFILE))
+        self.assertEqual(rg.resolve_rules(ENV_DENY, enabled), ((deny, allow), rg.SOURCE_BOTH))
+        for saved in (profile_with(False, ALLOW), profile_with(False, []),
+                      {"preferences": {}}, None):
+            with self.subTest(saved=saved):
+                self.assertEqual(rg.resolve_rules(ENV_DENY, saved),
+                                 ((deny,), rg.SOURCE_DEPLOYMENT))
+                self.assertEqual(rg.resolve_rules({}, saved), ((), rg.SOURCE_NONE))
+                self.assertIsNone(rg.load_rules({}, profile=saved))
 
     def test_status_reports_effective_rules_and_invalid_configuration(self):
         enabled = profile_with(True, [
@@ -183,10 +178,33 @@ class RuleGateProfilePrecedenceTests(unittest.TestCase):
         self.assertFalse(self.evaluate("rules-profile", ENV_ALLOW).allowed)
         self.assertTrue(self.evaluate("default-profile", ENV_ALLOW).allowed)
 
-    def test_saved_but_disabled_profile_rules_override_deployment_env(self):
-        self.save_profile("disabled-profile", False, DENY)
-        self.assertIsNone(self.evaluate("disabled-profile", ENV_ALLOW))
-        self.assertIsNone(self.evaluate("disabled-profile", ENV_DENY))
+    def test_saved_profile_rules_cannot_disable_or_loosen_deployment_rules(self):
+        self.save_profile("disabled-profile", False, ALLOW)
+        self.save_profile("empty-profile", False, [])
+        # Same id as the deployment rule, but a weaker threshold.
+        self.save_profile("looser-profile", True, [
+            {"id": DENY[0]["id"], "field": "match_score", "op": "gte", "value": 0},
+        ])
+        for profile_id in ("disabled-profile", "empty-profile", "looser-profile"):
+            with self.subTest(profile=profile_id):
+                decision = self.evaluate(profile_id, ENV_DENY)
+                self.assertFalse(decision.allowed)
+                self.assertEqual(decision.reasons[0], rg.RULES_DENIED)
+
+    def test_saved_profile_rules_tighten_deployment_rules(self):
+        self.save_profile("tighter-profile", True, DENY)
+        self.assertTrue(self.evaluate("absent-profile", ENV_ALLOW).allowed)
+        self.assertFalse(self.evaluate("tighter-profile", ENV_ALLOW).allowed)
+        both = self.evaluate("tighter-profile", ENV_DENY)
+        self.assertFalse(both.allowed)
+        self.assertEqual(len(both.reasons), len(set(both.reasons)))
+
+    def test_invalid_deployment_rules_fail_closed_despite_saved_rules(self):
+        self.save_profile("saved-profile", True, ALLOW)
+        broken = {**ENV_ALLOW, rg.RULES_SETTING_NAME: "{not json"}
+        decision = self.evaluate("saved-profile", broken)
+        self.assertEqual((decision.allowed, decision.reasons),
+                         (False, (rg.RULES_UNAVAILABLE,)))
 
     def test_corrupt_stored_profile_rules_fail_closed(self):
         self.save_profile("corrupt-profile")

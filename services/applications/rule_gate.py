@@ -7,6 +7,10 @@ other gate (match/confidence, limits, intent, route, manual confirmation and the
 OFF external-submission policy) still applies after it. Missing facts, an
 unreadable fact source, invalid configuration, or any error all deny.
 
+Deployment rules are a floor. Rules saved on a profile are an additional layer
+that must also pass, so they can tighten but never replace, loosen or disable
+the deployment rules.
+
 Facts come only from already-persisted job, match and company-preference rows;
 nothing is fetched or inferred.
 """
@@ -34,9 +38,9 @@ RULES_DENIED = "APPLICATION_RULES_DENIED"
 RULES_UNAVAILABLE = "APPLICATION_RULES_UNAVAILABLE"
 SOURCE_PROFILE = "PROFILE"
 SOURCE_DEPLOYMENT = "DEPLOYMENT"
+SOURCE_BOTH = "DEPLOYMENT_AND_PROFILE"
 SOURCE_NONE = "NONE"
 SOURCE_INVALID = "INVALID"
-_UNSET = object()
 
 _DISCLOSED_SALARY_SOURCES = frozenset({"EMPLOYER_PROVIDED", "SOURCE_PROVIDED"})
 _CLEARANCE_REQUIRED_LEVELS = frozenset({
@@ -46,37 +50,29 @@ _REMOTE_TYPES = {"REMOTE_WORLDWIDE": True, "REMOTE_US": True, "REMOTE_COUNTRY": 
 
 
 def _profile_rules(profile):
-    """Return (selection, source); ``_UNSET`` selection means legacy env fallback."""
+    """Return the saved, enabled profile rules, or ``None`` when there are none."""
     if not isinstance(profile, dict):
-        return _UNSET, None
+        return None
     preferences = profile.get("preferences")
     if preferences is None:
-        return _UNSET, None
+        return None
     if not isinstance(preferences, dict):
         raise RuleConfigurationError("APPLICATION_RULES_PROFILE_INVALID")
     if "application_rules" not in preferences:
-        return _UNSET, None
+        return None
     try:
         settings = ApplicationRuleSettings.model_validate(preferences["application_rules"])
     except Exception as error:
         raise RuleConfigurationError("APPLICATION_RULES_PROFILE_INVALID") from error
-    if settings.enabled:
-        return validate_rules(settings.rules), SOURCE_PROFILE
-    if settings.rules:
-        # Explicitly saved but disabled; do not silently reactivate deployment rules.
-        return None, SOURCE_NONE
-    return _UNSET, None
+    return validate_rules(settings.rules) if settings.enabled else None
 
 
-def resolve_rules(environ=None, profile=None):
-    """Resolve effective rules and their source; raises on invalid configuration."""
-    selection, source = _profile_rules(profile)
-    if selection is not _UNSET:
-        return selection, source
+def _deployment_rules(environ):
+    """Return the deployment rules, or ``None`` when the deployment has none."""
     environment = os.environ if environ is None else environ
     enabled = environment.get(ENABLED_SETTING_NAME)
     if enabled in (None, "", "false"):
-        return None, SOURCE_NONE
+        return None
     if enabled != "true":
         raise RuleConfigurationError(f"{ENABLED_SETTING_NAME}_INVALID")
     raw = environment.get(RULES_SETTING_NAME)
@@ -86,26 +82,40 @@ def resolve_rules(environ=None, profile=None):
         parsed = json.loads(raw)
     except ValueError as error:
         raise RuleConfigurationError(f"{RULES_SETTING_NAME}_INVALID") from error
-    return validate_rules(parsed), SOURCE_DEPLOYMENT
+    return validate_rules(parsed)
+
+
+def resolve_rules(environ=None, profile=None):
+    """Return ``(layers, source)``; every layer must pass. Raises on bad config.
+
+    Layers stay separate (deployment first) because rule ids are only unique
+    within one layer, and so that neither layer can override the other.
+    """
+    deployment = _deployment_rules(environ)
+    saved = _profile_rules(profile)
+    layers = tuple(rules for rules in (deployment, saved) if rules is not None)
+    if deployment is not None:
+        source = SOURCE_DEPLOYMENT if saved is None else SOURCE_BOTH
+    else:
+        source = SOURCE_NONE if saved is None else SOURCE_PROFILE
+    return layers, source
 
 
 def load_rules(environ=None, profile=None):
-    """Return validated rules, or ``None`` when disabled. Raises on bad config."""
-    rules, _source = resolve_rules(environ, profile)
-    return rules
+    """Return the validated rule layers, or ``None`` when no rules apply."""
+    layers, _source = resolve_rules(environ, profile)
+    return layers or None
 
 
 def rule_configuration_status(profile, environ=None) -> dict:
     """Describe effective configuration without granting any permission."""
     try:
-        rules, source = resolve_rules(environ, profile)
+        layers, source = resolve_rules(environ, profile)
     except Exception:
         return {"active": True, "source": SOURCE_INVALID, "rules": [],
                 "code": RULES_UNAVAILABLE}
-    if rules is None:
-        return {"active": False, "source": source, "rules": []}
-    return {"active": True, "source": source,
-            "rules": [dict(rule) for rule in normalized_rules(rules)]}
+    return {"active": bool(layers), "source": source,
+            "rules": [dict(rule) for rules in layers for rule in normalized_rules(rules)]}
 
 
 def _clearance_required(value):
@@ -194,13 +204,16 @@ def evaluate_job_rules(connection, profile_id: str, job: dict, match: dict,
                        environ=None) -> Decision | None:
     """Evaluate a review-only candidate before an application exists."""
     try:
-        rules = load_rules(environ, profile=_profile_rule_input(connection, profile_id))
-        if rules is None:
+        layers = load_rules(environ, profile=_profile_rule_input(connection, profile_id))
+        if layers is None:
             return None
-        decision = evaluate_rules(rules, build_job_rule_facts(connection, profile_id, job, match))
+        facts = build_job_rule_facts(connection, profile_id, job, match)
+        failed = [outcome for rules in layers
+                  for outcome in evaluate_rules(rules, facts).failed]
     except Exception:  # fail closed on any configuration, fact-source or engine error
         return Decision(False, (RULES_UNAVAILABLE,))
-    if decision.allowed:
+    if not failed:
         return Decision(True, ())
-    return Decision(False, (RULES_DENIED, *(
-        f"APPLICATION_RULE_{o.rule_id}_{o.reason}" for o in decision.failed)))
+    # Both layers may hold the same rule id; report each reason code once.
+    return Decision(False, (RULES_DENIED, *dict.fromkeys(
+        f"APPLICATION_RULE_{o.rule_id}_{o.reason}" for o in failed)))

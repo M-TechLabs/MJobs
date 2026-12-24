@@ -6,8 +6,10 @@ from copy import deepcopy
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from apps.api.main import create_app
+from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import rule_gate as rg
 from tests.integration.test_spine import PROFILE
@@ -134,6 +136,35 @@ class ApplicationRulesApiTests(unittest.TestCase):
         self.assertEqual(self._read().json()["application_rules"],
                          {"enabled": True, "rules": NORMALIZED_RULES})
 
+    def test_changed_rules_revoke_pending_lever_intent_but_identical_save_does_not(self):
+        settings = {"enabled": True, "rules": ISSUE_RULES}
+        version = self._put(settings).json()["version"]
+        # Only this isolated fixture seeds an orphan pending ledger row.
+        with self.store.engine.connect() as connection:
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            connection.commit()
+            with connection.begin():
+                connection.execute(m.lever_bootstrap_pending_intents.insert().values(
+                    id="intent", request_id="request", request_revision=1,
+                    operation_id="operation", operation_attempt=1,
+                    profile_id=self.profile_id, profile_version=version,
+                    source_id="source", source_sha256="a" * 64,
+                    binding_sha256="b" * 64, intent={"authority": "PENDING_ONLY"},
+                    state="PENDING", created_at="2026-12-23T00:00:00Z"))
+            connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+            connection.commit()
+
+        def intent_state():
+            with self.store.engine.connect() as connection:
+                return connection.execute(select(
+                    m.lever_bootstrap_pending_intents.c.state)).scalar_one()
+
+        self.assertEqual(self._put(settings).json()["version"], version)
+        self.assertEqual(intent_state(), "PENDING")
+        changed = self._put({"enabled": False, "rules": ISSUE_RULES})
+        self.assertNotEqual(changed.json()["version"], version)
+        self.assertEqual(intent_state(), "REVOKED")
+
     def test_invalid_rules_stale_version_and_unknown_profile_are_rejected(self):
         before = self._read().json()
         invalid_settings = [
@@ -191,7 +222,7 @@ class ApplicationRulesApiTests(unittest.TestCase):
         self.assertEqual(missing.status_code, 404, missing.text)
         self.assertEqual(missing.json()["detail"]["code"], "PROFILE_NOT_FOUND")
 
-    def test_saved_disabled_ruleset_reports_none_and_overrides_deployment_env(self):
+    def test_saved_disabled_ruleset_is_off_but_never_disables_deployment_rules(self):
         saved = self._put({"enabled": False, "rules": ISSUE_RULES})
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(saved.json()["application_rules"],
@@ -202,8 +233,8 @@ class ApplicationRulesApiTests(unittest.TestCase):
         legacy = self._put({"enabled": False, "rules": []})
         self.assertEqual(legacy.status_code, 200, legacy.text)
         self.assertEqual(legacy.json()["effective"]["source"], "NONE")
-        # With deployment rules configured, a legacy empty/disabled profile
-        # still inherits that deployment gate.
+        # With deployment rules configured, neither an empty nor a saved-but-
+        # disabled profile rule set switches the deployment gate off.
         os.environ[rg.ENABLED_SETTING_NAME] = "true"
         os.environ[rg.RULES_SETTING_NAME] = '[{"id":"ok","field":"match_score","op":"gte","value":0}]'
         try:
@@ -213,6 +244,12 @@ class ApplicationRulesApiTests(unittest.TestCase):
                 "rules": [{"id": "ok", "field": "match_score", "op": "gte",
                            "value": 0, "allow_unknown": False}],
             })
+            disabled = self._put({"enabled": False, "rules": ISSUE_RULES})
+            self.assertEqual(disabled.json()["effective"]["source"], "DEPLOYMENT")
+            tightened = self._put({"enabled": True, "rules": ISSUE_RULES}).json()["effective"]
+            self.assertEqual(tightened["source"], "DEPLOYMENT_AND_PROFILE")
+            self.assertEqual([rule["id"] for rule in tightened["rules"]],
+                             ["ok", *(rule["id"] for rule in ISSUE_RULES)])
         finally:
             os.environ.pop(rg.ENABLED_SETTING_NAME, None)
             os.environ.pop(rg.RULES_SETTING_NAME, None)
