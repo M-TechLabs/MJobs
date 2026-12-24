@@ -42,7 +42,9 @@ _CATEGORY_PATTERNS = (
     ("veteran_status", re.compile(
         r"\b(?:veteran|military service|served in the armed forces)\b", re.IGNORECASE)),
     ("other_voluntary_demographics", re.compile(
-        r"\b(?:age|date of birth|birth date|marital status|national origin|"
+        r"\b(?:(?:your|my|his|her|their|applicant'?s?)\s+age|"
+        r"age\s+(?:requirement|limit|restriction)|"
+        r"date of birth|birth date|marital status|national origin|"
         r"voluntary demographics?|demographic information)\b", re.IGNORECASE)),
 )
 

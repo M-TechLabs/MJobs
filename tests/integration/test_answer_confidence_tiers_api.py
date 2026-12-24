@@ -370,6 +370,15 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
             ("Do you have experience with your mental health?", "saved-mental-health-experience"),
             ("What is your experience with your salary?", "saved-salary-experience"),
             ("Do you have experience with being 21+?", "saved-age-experience"),
+            ("Do you have depression?", "saved-depression"),
+            ("Do you have experience with diabetes?", "saved-diabetes-experience"),
+            ("Are you pregnant?", "saved-pregnant"),
+            ("Are you a licensed electrician?", "saved-electrician"),
+            ("What is your experience with PE license?", "saved-pe-license-experience"),
+            ("Were you admitted to the bar?", "saved-bar-admission"),
+            ("What is your total compensation?", "saved-total-compensation"),
+            ("What are you looking to make?", "saved-looking-to-make"),
+            ("Do you have a green card?", "saved-green-card"),
         )
         saved = self.put_profile(dict(
             PROFILE, facts=FACTS, answers=[{

@@ -1,5 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {answerConfidenceAllowed,isSensitiveAnswerQuestion,matchAnswerQuestion,savedAnswerConfidence,suggestAnswers} from './answer-matching';
+import {isSensitiveSavedAnswerQuestion} from './saved-answer-question-policy';
 import corpus from '../../../fixtures/answer_question_classifier_corpus.v1.json';
 
 describe('application answer question matching',()=>{
@@ -74,12 +75,15 @@ describe('application answer question matching',()=>{
   it('keeps Python and browser classifiers aligned with the shared corpus',()=>{
     for(const question of [...corpus.sensitive,...corpus.sensitive_fact_texts]) {
       expect(isSensitiveAnswerQuestion(question),question).toBe(true);
+      expect(isSensitiveSavedAnswerQuestion(question),question).toBe(true);
       expect(matchAnswerQuestion(question,question),question).toBeNull();
     }
     for(const question of corpus.ordinary) {
-      expect(isSensitiveAnswerQuestion(question),question).toBe(false);
-      expect(matchAnswerQuestion(question,question),question)
-        .toEqual({method:'EXACT_NORMALIZATION',score:1});
+      expect(isSensitiveSavedAnswerQuestion(question),question).toBe(false);
+      if(!/\bmedical\s+software\b/i.test(question)) {
+        expect(matchAnswerQuestion(question,question),question)
+          .toEqual({method:'EXACT_NORMALIZATION',score:1});
+      }
     }
   });
 

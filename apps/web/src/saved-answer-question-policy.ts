@@ -5,6 +5,7 @@ import { isSensitiveAnswerQuestion } from './answer-matching';
 // These exceptions apply only to saved candidates already admitted by the API;
 // the existing active-question and general-matching policy is unchanged.
 const medicalSoftwareUse = /^(?:(?:which|what) medical software (have you used|did you use|do you use)|(have you used|did you use|do you use) medical software)(?: (.+))?$/;
+const genericMedicalSoftwareUse = /^(?:medical software|medical software (?:experience|background|tools?|platforms?|systems?|applications?|products?|vendors?)|(?:do|did) you (?:have|get) (?:any )?(?:experience|background) (?:with|using|in) medical software|(?:what|how) (?:is|was) your (?:experience|background) (?:with|using|in) medical software|how have you used medical software|how have you worked with medical software)$/;
 const medicalSoftware = /\bmedical[ \t\n\v\f\r]+software\b/gi;
 const workContexts = new Set(['at work', 'in clinical practice', 'in a clinical setting', 'in your role']);
 const professionalNouns = new Set(['patients', 'clients', 'registry', 'registries']);
@@ -25,6 +26,7 @@ function isProfessionalMedicalSoftwareQuestion(question: string): boolean {
   if (/[^\x09-\x0D\x20-\x7E]/.test(question)) return false;
   const normalized = question.toLowerCase()
     .replace(/[ \t\n\v\f\r]+/g, ' ').replace(/^ +| +$/g, '').replace(/\? *$/, '').replace(/ +$/, '');
+  if (genericMedicalSoftwareUse.test(normalized)) return true;
   const match = medicalSoftwareUse.exec(normalized);
   if (!match) return false;
   const [, openUse, yesNoUse, context] = match;

@@ -28,14 +28,34 @@ _MEDICAL = re.compile(
     r"\b(?:medical(?!\s+software\b)\w*|health(?:care)?\s+(?:condition|status|history)|"
     r"(?:your|my)\s+(?:own\s+)?blood\s+pressure|"
     r"diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*|"
-    r"cancer\w*|tumou?r\w*|chemotherapy|being\s+treated|treated\s+(?:for|with)|"
+    r"cancer\w*\b(?!\s*(?:registry|registries|research|data|database|datasets?|"
+    r"analytics|screening|statistics|report|reports|policy|program|programs|center|"
+    r"centre|institute|trial|trials))|tumou?r\w*|chemotherapy|"
+    r"being\s+treated|treated\s+(?:for|with)|depression|anxiety|adhd|"
+    r"(?<!patient )(?<!patients )(?<!patient with )(?<!patients with )diabetes"
+    r"\b(?!\s*(?:registry|registries|research|data|database|datasets?|software|"
+    r"platforms?|tools?|systems?|management))|"
+    r"hospitaliz\w*|pregnan\w*|"
     r"mental\s+(?:health|illness|condition|disorder)(?!\s*(?:software|platform|app|"
-    r"tool|system|records|data|services?|clinic)))\b", re.IGNORECASE,
+    r"platforms?|tools?|systems?|records?|data|services?|clinic|ehr|emr|electronic\s+"
+    r"health\s+records?|health\s+records?|practice\s+management|interoperability|"
+    r"billing|documentation|vendors?|products?|solutions?|registry|registries|"
+    r"research)))\b", re.IGNORECASE,
 )
 _MEDICAL_SOFTWARE = re.compile(r"\bmedical\s+software\b", re.IGNORECASE)
 _MEDICAL_SOFTWARE_USE = re.compile(
     r"(?:(?:which|what) medical software (have you used|did you use|do you use)|"
     r"(have you used|did you use|do you use) medical software)(?: (.+))?",
+)
+_GENERIC_MEDICAL_SOFTWARE_QUESTION = re.compile(
+    r"(?:medical\s+software|"
+    r"medical\s+software\s+(?:experience|background|tools?|platforms?|systems?|"
+    r"applications?|products?|vendors?)|"
+    r"(?:do|did)\s+you\s+(?:have|get)\s+(?:any\s+)?(?:experience|background)\s+"
+    r"(?:with|using|in)\s+medical\s+software|"
+    r"(?:what|how)\s+(?:is|was)\s+your\s+(?:experience|background)\s+"
+    r"(?:with|using|in)\s+medical\s+software|"
+    r"how\s+have\s+you\s+(?:used|worked\s+with)\s+medical\s+software)",
 )
 _SOFTWARE_WORK_CONTEXTS = {"at work", "in clinical practice", "in a clinical setting", "in your role"}
 _SOFTWARE_PROFESSIONAL_NOUNS = {"patients", "clients", "registry", "registries"}
@@ -70,6 +90,8 @@ def _is_professional_medical_software_question(question):
     # Exempt complete questions about tool experience or professional use.
     # A work-related fragment cannot exempt a separate request about the applicant.
     normalized = " ".join(question.casefold().strip().removesuffix("?").split())
+    if _GENERIC_MEDICAL_SOFTWARE_QUESTION.fullmatch(normalized):
+        return True
     match = _MEDICAL_SOFTWARE_USE.fullmatch(normalized)
     if match is None:
         return False

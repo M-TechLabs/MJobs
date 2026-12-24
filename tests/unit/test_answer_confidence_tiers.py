@@ -1,4 +1,6 @@
 """MJ-REQ-105 confidence tiers, thresholds, and generated-factual producer."""
+import json
+from pathlib import Path
 import unittest
 
 from services.documents.answer_confidence import (
@@ -18,6 +20,11 @@ from services.documents.answers import (
 )
 from services.documents.generated_answers import propose_generated_factual_answer
 from services.answers.review import is_review_sensitive_question
+
+
+CORPUS = json.loads(
+    (Path(__file__).resolve().parents[2] / "fixtures" /
+     "answer_question_classifier_corpus.v1.json").read_text(encoding="utf-8"))
 
 
 QUESTION = "Which tools do you use for deployments?"
@@ -272,6 +279,26 @@ class GeneratedFactualTierTests(unittest.TestCase):
                 self.assertEqual(proposal["answer_confidence"], {
                     "tier": "UNKNOWN", "score": 0.30,
                     "reason": "SENSITIVE_EVIDENCE"})
+
+    def test_shared_corpus_sensitive_topics_never_produce_generated_factual_answers(self):
+        policy = validate_answer_confidence_policy({
+            "minimum_saved_answer_confidence": 80,
+            "minimum_question_match_confidence": 0.75,
+        })
+        for question in CORPUS["sensitive"]:
+            with self.subTest(question=question):
+                self.assertUnknown("SENSITIVE_QUESTION", generated_factual_confidence(
+                    question, RESPONSE, ["terraform", "ansible"], FACTS))
+                proposal = propose_generated_factual_answer(question, FACTS, policy)
+                self.assertFalse(proposal["generated"])
+                self.assertIsNone(proposal["text"])
+                self.assertEqual(proposal["answer_confidence"]["reason"],
+                                 "SENSITIVE_QUESTION")
+        for text in CORPUS["sensitive_fact_texts"]:
+            with self.subTest(fact_text=text):
+                rows = [fact("sensitive-fact", text)]
+                self.assertUnknown("SENSITIVE_EVIDENCE", generated_factual_confidence(
+                    QUESTION, text, ["sensitive-fact"], rows))
 
 
 class GeneratedFactualProducerTests(unittest.TestCase):

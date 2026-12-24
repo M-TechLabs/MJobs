@@ -93,7 +93,38 @@
     "with your salary",
     "with being 21+",
     "What is your experience with mental health?",
-    "What is your experience with cancer?"
+    "What is your experience with cancer?",
+    "Do you have depression?",
+    "Do you have anxiety?",
+    "Do you have ADHD?",
+    "Do you have diabetes?",
+    "Have you been hospitalized?",
+    "Are you pregnant?",
+    "Do you have experience with depression?",
+    "What is your experience with anxiety?",
+    "Do you have experience with ADHD?",
+    "Do you have experience with diabetes?",
+    "Have you worked with being hospitalized?",
+    "What is your experience with being pregnant?",
+    "I am 30 years old",
+    "Do you have experience with being 30 years old?",
+    "What is your experience with being 30 years old?",
+    "Do you have a PE license?",
+    "What is your experience with PE license?",
+    "Are you licensed to practice law?",
+    "Do you have experience with licensed to practice law?",
+    "Were you admitted to the bar?",
+    "Are you a member of the bar?",
+    "Have you worked with admitted to the bar?",
+    "Are you a licensed electrician?",
+    "What is your experience with licensed electrician?",
+    "What is your total compensation?",
+    "Do you have experience with total compensation?",
+    "What are you looking to make?",
+    "What are you looking to make in your next role?",
+    "Do you have a green card?",
+    "Are you a green card holder?",
+    "Which medical software do you use to manage your diabetes while traveling?"
   ],
   "ordinary": [
     "How do pronouns work in TypeScript?",
@@ -160,6 +191,44 @@
     "Are you able to lift 50 pounds?",
     "Do you have experience with mental health software?",
     "Which mental health software have you used?"
+    ,"How have you managed base pay adjustments?"
+    ,"What is your experience with base pay adjustments?"
+    ,"Describe your experience with base pay adjustments."
+    ,"Describe your experience with compensation planning."
+    ,"What is your experience with compensation planning?"
+    ,"Have you led compensation planning cycles?"
+    ,"What is total compensation planning?"
+    ,"Which mental health EHR tools have you used?"
+    ,"Have you worked with mental health EHR tools?"
+    ,"What mental health EHR software have you used?"
+    ,"Have you used cancer registry data?"
+    ,"Do you have experience with cancer research data?"
+    ,"Describe your experience with cancer registry research."
+    ,"How do you monitor system age?"
+    ,"What is the system age?"
+    ,"How do you handle system age?"
+    ,"Have you managed age verification systems?"
+    ,"What is your experience with age verification?"
+    ,"What is your experience with differential privacy?"
+    ,"Have you worked with differential privacy tools?"
+    ,"What is differential privacy?"
+    ,"Which medical software have you used?"
+    ,"Do you have experience with medical software?"
+    ,"What is your experience with medical software?"
+    ,"Have you used medical software?"
+    ,"Do you use medical software at work?"
+    ,"Which medical software do you use to manage patient diabetes?"
+    ,"Which medical software do you use to manage your diabetes registry while traveling?"
+    ,"software license management"
+    ,"base pay adjustments"
+    ,"compensation planning"
+    ,"mental health EHR tools"
+    ,"cancer registry/research data"
+    ,"system age"
+    ,"age verification"
+    ,"differential privacy"
+    ,"medical software"
+    ,"medical software tools"
   ],
   "sensitive_fact_texts": [
     "I am a licensed attorney",
@@ -172,6 +241,20 @@
     "I am 21 years old",
     "I hold a CPA license",
     "I have a professional license",
-    "I have a medical condition"
+    "I have a medical condition",
+    "I have depression",
+    "I have anxiety",
+    "I have ADHD",
+    "I have diabetes",
+    "I was hospitalized",
+    "I am pregnant",
+    "I am 30 years old",
+    "I have a PE license",
+    "I am licensed to practice law",
+    "I am admitted to the bar",
+    "I am a member of the bar",
+    "I am a licensed electrician",
+    "My total compensation is $150,000",
+    "I have a green card"
   ]
 }
