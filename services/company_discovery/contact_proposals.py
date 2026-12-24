@@ -78,6 +78,17 @@ def _unreviewed_handoff(scope, item):
     }
 
 
+def validate_contact_scope(profile_id, company_id, company_purpose, job_id, job_role):
+    """Validate and return an exact profile/company/job proposal scope."""
+    return {
+        "profile_id": _text(profile_id, "CONTACT_SCOPE_PROFILE_REQUIRED", maximum=128),
+        "company_id": _text(company_id, "CONTACT_SCOPE_COMPANY_REQUIRED", maximum=128),
+        "company_purpose": _text(company_purpose, "CONTACT_SCOPE_PURPOSE_REQUIRED", maximum=200),
+        "job_id": _text(job_id, "CONTACT_SCOPE_JOB_REQUIRED", maximum=128),
+        "job_role": _text(job_role, "CONTACT_SCOPE_ROLE_REQUIRED", maximum=200),
+    }
+
+
 def build_contact_proposals(*, profile_id, company_id, company_purpose, job_id, job_role, evidence,
                             other_request_names=()):
     """Return scoped proposals and an explicit later-CRM review handoff.
@@ -89,13 +100,7 @@ def build_contact_proposals(*, profile_id, company_id, company_purpose, job_id, 
     ``other_request_names`` carries exact names already proposed for the same
     profile and job by other requests; a differing name there is a conflict too.
     """
-    scope = {
-        "profile_id": _text(profile_id, "CONTACT_SCOPE_PROFILE_REQUIRED", maximum=128),
-        "company_id": _text(company_id, "CONTACT_SCOPE_COMPANY_REQUIRED", maximum=128),
-        "company_purpose": _text(company_purpose, "CONTACT_SCOPE_PURPOSE_REQUIRED", maximum=200),
-        "job_id": _text(job_id, "CONTACT_SCOPE_JOB_REQUIRED", maximum=128),
-        "job_role": _text(job_role, "CONTACT_SCOPE_ROLE_REQUIRED", maximum=200),
-    }
+    scope = validate_contact_scope(profile_id, company_id, company_purpose, job_id, job_role)
     if not isinstance(evidence, (list, tuple)) or len(evidence) > MAX_EVIDENCE_ITEMS:
         raise ValueError("CONTACT_EVIDENCE_LIMIT")
 
@@ -256,6 +261,18 @@ def _other_request_rows(connection, scope, request_id):
     ).order_by(m.contact_proposals.c.created_at, m.contact_proposals.c.id)).mappings())
 
 
+def existing_contact_proposal_rows(store, profile_id, request_id, *, connection=None):
+    """Stored rows for one idempotency request ID in stable order."""
+    statement = select(m.contact_proposals).where(
+        m.contact_proposals.c.profile_id == profile_id,
+        m.contact_proposals.c.request_id == request_id,
+    ).order_by(m.contact_proposals.c.created_at, m.contact_proposals.c.id)
+    if connection is not None:
+        return list(connection.execute(statement).mappings())
+    with store.engine.connect() as active:
+        return list(active.execute(statement).mappings())
+
+
 def _flag_other_request_conflicts(connection, rows, timestamp):
     """Move still-awaiting proposals from other requests into review after a new conflict."""
     for row in rows:
@@ -264,6 +281,7 @@ def _flag_other_request_conflicts(connection, rows, timestamp):
         proposal = json.loads(row["proposal_json"])
         if "CONFLICTING_IDENTITIES" not in proposal["review_reasons"]:
             proposal["review_reasons"].append("CONFLICTING_IDENTITIES")
+        _set_conflict_uncertainty(proposal, True)
         proposal["disposition"] = "REVIEW_REQUIRED"
         proposal["crm_handoff"] = None
         connection.execute(m.contact_proposals.update().where(
@@ -278,52 +296,54 @@ def _flag_other_request_conflicts(connection, rows, timestamp):
         ))
 
 
-def create_contact_proposals(store, profile_id, value):
-    """Persist evidence-bound proposals and return exact profile-scoped readback."""
-    if not isinstance(value, dict):
-        raise ValueError("CONTACT_PROPOSAL_REQUEST_INVALID")
-    allowed = {"company_id", "company_purpose", "job_id", "job_role", "evidence", "request_id"}
-    if set(value) - allowed:
-        raise ValueError("CONTACT_PROPOSAL_REQUEST_INVALID")
-    request_id = _request_id(value.get("request_id"))
-    store.profile(profile_id)
-    scope = {
-        "profile_id": profile_id,
-        "company_id": value.get("company_id"),
-        "company_purpose": value.get("company_purpose"),
-        "job_id": value.get("job_id"),
-        "job_role": value.get("job_role"),
-    }
-    evidence = value.get("evidence")
-    built = build_contact_proposals(**scope, evidence=evidence)
+def _set_conflict_uncertainty(proposal, conflicting):
+    """Keep an optional public-source uncertainty record aligned with review reasons."""
+    uncertainty = proposal.get("uncertainty")
+    if not isinstance(uncertainty, dict):
+        return
+    reasons = [reason for reason in uncertainty.get("reasons", [])
+               if reason != "IDENTITY_CONFLICT"]
+    if conflicting:
+        reasons.append("IDENTITY_CONFLICT")
+        level = "HIGH"
+    elif not reasons:
+        level = "LOW"
+    elif reasons == ["ROLE_EVIDENCE_INDIRECT"]:
+        level = "MEDIUM"
+    else:
+        level = "HIGH"
+    uncertainty["reasons"] = reasons
+    uncertainty["level"] = level
+
+
+def persist_contact_proposals(store, profile_id, *, scope, request_id, evidence_record,
+                              build_proposals, existing_matches=None):
+    """Persist one idempotent proposal request with cross-request conflict checks."""
+    def _matches_existing(row):
+        if any(row[key] != scope[key]
+               for key in ("company_id", "company_purpose", "job_id", "job_role")):
+            return False
+        if existing_matches is not None:
+            return bool(existing_matches(row))
+        return row["evidence_json"] == evidence_record
+
     timestamp = now()
     expires = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
-    evidence_json = json.dumps(evidence, sort_keys=True, ensure_ascii=False,
-                               separators=(",", ":"))
-
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         connection.execute(select(m.profiles.c.id).where(
             m.profiles.c.id == profile_id).with_for_update()).one()
-        existing = list(connection.execute(select(m.contact_proposals).where(
-            m.contact_proposals.c.profile_id == profile_id,
-            m.contact_proposals.c.request_id == request_id,
-        ).order_by(m.contact_proposals.c.created_at, m.contact_proposals.c.id)).mappings())
+        existing = existing_contact_proposal_rows(
+            store, profile_id, request_id, connection=connection)
         if existing:
-            if any(row["evidence_json"] != evidence_json
-                   or row["company_id"] != scope["company_id"]
-                   or row["company_purpose"] != scope["company_purpose"]
-                   or row["job_id"] != scope["job_id"]
-                   or row["job_role"] != scope["job_role"]
-                   for row in existing):
+            if not all(_matches_existing(row) for row in existing):
                 raise ContactProposalConflict(
                     "Contact proposal request ID was reused for different evidence")
         else:
             others = _other_request_rows(connection, scope, request_id)
             other_names = [_proposal_name(row) for row in others]
-            built = build_contact_proposals(**scope, evidence=evidence,
-                                            other_request_names=other_names)
+            built = build_proposals(other_names)
             if any("CONFLICTING_IDENTITIES" in p["review_reasons"] for p in built["proposals"]):
                 _flag_other_request_conflicts(connection, others, timestamp)
             for index, proposal in enumerate(built["proposals"]):
@@ -336,7 +356,7 @@ def create_contact_proposals(store, profile_id, value):
                     job_id=scope["job_id"],
                     job_role=scope["job_role"],
                     request_id=request_id,
-                    evidence_json=evidence_json,
+                    evidence_json=evidence_record,
                     proposal_json=json.dumps(proposal, sort_keys=True, ensure_ascii=False,
                                              separators=(",", ":")),
                     disposition=proposal["disposition"],
@@ -350,6 +370,35 @@ def create_contact_proposals(store, profile_id, value):
                                   company_id=scope["company_id"],
                                   job_id=scope["job_id"],
                                   request_id=request_id)
+
+
+def create_contact_proposals(store, profile_id, value):
+    """Persist evidence-bound proposals and return exact profile-scoped readback."""
+    if not isinstance(value, dict):
+        raise ValueError("CONTACT_PROPOSAL_REQUEST_INVALID")
+    allowed = {"company_id", "company_purpose", "job_id", "job_role", "evidence", "request_id"}
+    if set(value) - allowed:
+        raise ValueError("CONTACT_PROPOSAL_REQUEST_INVALID")
+    request_id = _request_id(value.get("request_id"))
+    store.profile(profile_id)
+    scope = validate_contact_scope(
+        profile_id, value.get("company_id"), value.get("company_purpose"),
+        value.get("job_id"), value.get("job_role"))
+    evidence = value.get("evidence")
+    if not isinstance(evidence, (list, tuple)) or len(evidence) > MAX_EVIDENCE_ITEMS:
+        raise ValueError("CONTACT_EVIDENCE_LIMIT")
+    build_contact_proposals(**scope, evidence=evidence)
+    evidence_json = json.dumps(evidence, sort_keys=True, ensure_ascii=False,
+                               separators=(",", ":"))
+
+    def build(other_request_names):
+        return build_contact_proposals(**scope, evidence=evidence,
+                                       other_request_names=other_request_names)
+
+    return persist_contact_proposals(
+        store, profile_id, scope=scope, request_id=request_id,
+        evidence_record=evidence_json, build_proposals=build,
+        existing_matches=lambda row: row["evidence_json"] == evidence_json)
 
 
 def list_contact_proposals(store, profile_id, *, company_id=None, job_id=None,
@@ -520,6 +569,7 @@ def _release_resolved_conflicts(connection, scope, timestamp):
                 or "CONFLICTING_IDENTITIES" not in proposal["review_reasons"]):
             continue
         proposal["review_reasons"].remove("CONFLICTING_IDENTITIES")
+        _set_conflict_uncertainty(proposal, False)
         if not proposal["review_reasons"]:
             proposal["disposition"] = "AWAITING_USER_REVIEW"
             proposal["crm_handoff"] = _unreviewed_handoff(proposal["scope"], proposal)

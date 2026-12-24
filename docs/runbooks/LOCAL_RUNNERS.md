@@ -23,12 +23,14 @@ A job takes local labels only when all of these hold; anything else is GitHub-ho
   from `GITHUB_REF` among the entries with `headCommit` equal to `GITHUB_SHA`, walked the
   `baseCommit` range to verify every included pull request is same-repository and the remaining
   base commit is on `main` via the compare API, saw no fork pull request in the queue, listed
-  merge-group integration runs created since the oldest live queue entry in one unfiltered,
-  bounded paginated listing (rejecting incomplete, duplicate or malformed snapshots, and treating
-  every non-completed status including `action_required` as active), confirmed no older active
+  `ci.yml` merge-group runs created since the oldest live queue entry in one unfiltered, bounded
+  paginated listing (rejecting incomplete, duplicate or malformed snapshots, and treating every
+  non-completed status including `action_required` as active), confirmed no older active
   merge-group integration run both holds a live merge queue entry and routed shards to a local
   runner, and the shard is one of the first two (`matrix.shard` 0 or 1). Older completed, dead or
   GitHub-hosted runs do not block; an undecided or unreadable older run keeps every shard hosted.
+  Integration shards are called by `ci.yml`, so their check names are caller-prefixed
+  (`Integration worker / Integration / shard N`); the routing check matches that prefix.
   Any lookup, permission, pagination or shape failure keeps every shard hosted.
 
 | Job | Label | Switch | Heartbeat |
@@ -57,7 +59,9 @@ A manual integration run is local only when dispatched from `main`; other branch
 
 Only the two local integration shards per merge group take `mtl-local-large`; the other shards are
 GitHub-hosted in the same run. The setup step and the aggregate still run hosted, so the single
-`CI / required` gate keeps the same names, dependencies and pass conditions.
+`CI / required` gate keeps its exact name, now reading the called workers' needed results
+explicitly instead of polling check runs from a runner. Sibling checks appear as
+`<caller> / <called>` names.
 
 Only a merge group with no older active merge-group integration run that still holds a live merge
 queue entry after routing local shards may route local shards; later merge groups route fully hosted

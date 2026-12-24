@@ -40,9 +40,10 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    Only the integration owner closes an issue, and only with complete acceptance
    evidence. Project board meaning: draft PR = In Progress; ready PR = In Review;
    merged but not yet proven = Verification; closed with evidence = Done.
-6. **GitHub Actions and the merge gate.** Actions is enabled. The gating workflows
-   (CI, Integration, Disposable Compose, Dependencies, Secret scan) keep `merge_group`
-   triggers, and **CI / required** aggregates them. The ruleset was switched on
+6. **GitHub Actions and the merge gate.** Actions is enabled. The `ci.yml` gating
+   workflow keeps `pull_request` and `merge_group` triggers and calls Integration,
+   Disposable Compose, Dependencies and Secret scan as `workflow_call` workers;
+   **CI / required** evaluates their needed results fail-closed. The ruleset was switched on
    2026-12-18: **CI / required** is the single required status and the owner-operated
    **MJobs / local change validation** status is retired as the required gate. GitHub
    merge queue is enabled (see the live merge gate below).
@@ -162,12 +163,21 @@ The repository ruleset was switched on 2026-12-18. This section describes the li
   audit GO, this is **light readiness only**, not proof of integration or acceptance.
   Only CI-fast (including Python/unit, Web/build, Repository and its aggregate),
   secret scan and dependency review allocate runners. Existing draft/docs-only
-  scoping within those light workflows remains. Heavy workflow records may appear
-  as SKIPPED; they are not PASS and are not left pending indefinitely.
-  After GO, integration and Compose aggregates enforce their original draft/docs-only
-  exceptions. On **every merge_group**, including docs-only groups, Python, Web,
-  integration shards, Compose, dependencies and secret scan must actually succeed;
-  a missing, failed, cancelled or skipped heavy gate fails the queue aggregate.
+  scoping within those light workflows remains. Heavy workflow calls are skipped
+  before GO and appear as SKIPPED; they are not PASS and are not left pending
+  indefinitely. After GO, integration and Compose calls enforce their original
+  draft/docs-only exceptions. On **every merge_group**, including docs-only groups,
+  Python, Web, integration shards, Compose, dependencies and secret scan must
+  actually succeed; a missing, failed, cancelled, timed out or skipped gate fails
+  the queue aggregate. The workers run inside the `ci.yml` dependency graph, so
+  their check names appear as `<caller> / <called>`; **CI / required** reads the
+  needed job results explicitly and never polls check runs from a runner while
+  waiting. Labeled/unlabeled PR events do not rerun dependency review or secret
+  scan; their light calls are deliberately skipped on those events, while the
+  head's non-label run owns those scans. `CI / required` accepts such a skipped
+  light call only after one read-only exact-head check-run lookup proves the new
+  `<caller> / <called>` light check runs already succeeded for that exact head;
+  failed, cancelled, pending, missing or unreadable prior scans fail closed.
 - **Merge queue:** the active `MJobs verified pull-request integration` ruleset enables
   the `ALLGREEN` merge queue. It requires **CI / required**, allows up to five entries
   to build and merge, and starts a group after one entry or a one-minute wait. Queue
@@ -217,9 +227,10 @@ The documentation verification comment is manual-only, preventing CI-fast comple
 from triggering a fourth pre-GO family. The first-pass DeepSeek run cannot establish
 the initial GO; independent review must happen separately before the coordinator labels.
 
-Each PR workflow cancels superseded work for the same PR. Non-PR validation groups
-include the unique run ID, with cancellation disabled, so even pending merge-group
-runs cannot supersede each other through a shared concurrency group.
+The `ci.yml` PR run cancels superseded work for the same PR. Called workers retain
+their per-family concurrency groups, and non-PR validation groups include the unique
+run ID, with cancellation disabled, so even pending merge-group runs cannot supersede
+each other through a shared concurrency group.
 
 This item68 change overlaps PR #1906's item6 trusted-gate workflow edits. The
 integration owner must reconcile or supersede duplicate gating before either merges;
