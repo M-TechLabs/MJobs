@@ -93,12 +93,15 @@ class WorkableApplicationAdapterBrowserTests(unittest.TestCase):
                 serialized = json.dumps(analysis, sort_keys=True)
                 for marker in PRIVATE_MARKERS:
                     self.assertNotIn(marker, serialized)
-                if fixture_name == "challenge_iframe":
+                allowed_prefixes = {
+                    "challenge_iframe": ("https://challenges.cloudflare.com/",),
+                    "challenge_iframe_title": ("https://widgets.example.invalid/",),
+                }.get(fixture_name)
+                if allowed_prefixes is not None:
                     # The embedded challenge iframe attempt is aborted locally
                     # by page.route and never reaches the network.
                     self.assertTrue(all(
-                        url.startswith("https://challenges.cloudflare.com/")
-                        for url in self.requests
+                        url.startswith(allowed_prefixes) for url in self.requests
                     ), self.requests)
                 else:
                     self.assertEqual(self.requests, [], fixture_name)
@@ -123,6 +126,48 @@ class WorkableApplicationAdapterBrowserTests(unittest.TestCase):
         self.assertIs(clipped["fields"][0].get("visible"), False)
         self.assertTrue(adapter.requires_human_review(clipped))
         self.assertEqual(self.requests, [])
+
+    def test_aria_readonly_variants_fail_closed_case_insensitively(self):
+        adapter = WorkableApplicationAdapter()
+        self.page.set_content(
+            (FIXTURE_DIR / "aria_readonly_variants.html").read_text(
+                encoding="utf-8",
+            ),
+        )
+        analysis = adapter.analyze_page(self.page)
+        self.assertEqual(
+            _summary(analysis, adapter), EXPECTED["aria_readonly_variants"],
+        )
+        fields = {field["name"]: field for field in analysis["fields"]}
+        for name in (
+            "email_upper", "email_mixed", "email_spaced",
+            "email_one", "email_ancestor",
+        ):
+            with self.subTest(name=name):
+                self.assertIs(fields[name]["editable"], False)
+        self.assertIs(fields["email_writable"]["editable"], True)
+        self.assertTrue(adapter.requires_human_review(analysis))
+        self.assertEqual(self.requests, [])
+
+    def test_challenge_iframe_title_only_fails_closed(self):
+        adapter = WorkableApplicationAdapter()
+        self.requests.clear()
+        self.page.set_content(
+            (FIXTURE_DIR / "challenge_iframe_title.html").read_text(
+                encoding="utf-8",
+            ),
+        )
+        analysis = adapter.analyze_page(self.page)
+        self.assertEqual(analysis, {
+            "status": "UNKNOWN",
+            "reason": "CHALLENGE_PROTECTED_FORM",
+            "fields": [],
+        })
+        self.assertTrue(adapter.requires_human_review(analysis))
+        self.assertTrue(all(
+            url.startswith("https://widgets.example.invalid/")
+            for url in self.requests
+        ), self.requests)
 
     def test_challenge_detection_precedes_metadata_read(self):
         adapter = WorkableApplicationAdapter()

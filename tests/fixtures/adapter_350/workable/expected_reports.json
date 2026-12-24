@@ -15,6 +15,67 @@
     "requires_human_review": true,
     "status": "PASS"
   },
+  "aria_readonly_variants": {
+    "fields": [
+      {
+        "editable": false,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email_upper",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      },
+      {
+        "editable": false,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email_mixed",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      },
+      {
+        "editable": false,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email_spaced",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      },
+      {
+        "editable": false,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email_one",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      },
+      {
+        "editable": false,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email_ancestor",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      },
+      {
+        "editable": true,
+        "input_type": "email",
+        "interactive": true,
+        "name": "email_writable",
+        "sensitivity": "STANDARD",
+        "tag": "input",
+        "visible": true
+      }
+    ],
+    "reason": null,
+    "requires_human_review": true,
+    "status": "PASS"
+  },
   "challenge_class": {
     "fields": [],
     "reason": "CHALLENGE_PROTECTED_FORM",
@@ -28,6 +89,12 @@
     "status": "UNKNOWN"
   },
   "challenge_iframe": {
+    "fields": [],
+    "reason": "CHALLENGE_PROTECTED_FORM",
+    "requires_human_review": true,
+    "status": "UNKNOWN"
+  },
+  "challenge_iframe_title": {
     "fields": [],
     "reason": "CHALLENGE_PROTECTED_FORM",
     "requires_human_review": true,

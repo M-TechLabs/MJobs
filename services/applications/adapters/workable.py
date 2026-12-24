@@ -30,7 +30,7 @@ _CHALLENGE_MARKERS = re.compile(
 )
 _CHALLENGE_SELECTOR = (
     'iframe[src*="captcha" i], iframe[title*="captcha" i], '
-    'iframe[src*="challenge" i], '
+    'iframe[src*="challenge" i], iframe[title*="challenge" i], '
     '[class*="captcha" i], [id*="captcha" i], [name*="captcha" i], '
     'iframe[src*="turnstile" i], iframe[src*="challenges.cloudflare.com" i], '
     '[class*="turnstile" i], [id*="turnstile" i], '
@@ -131,7 +131,14 @@ _CONTROL_INTERACTIVITY_SCRIPT = r"""nodes => nodes.map(node => {
     'text', 'email', 'tel', 'url', 'search', 'number', 'date',
     'datetime-local', 'time', 'month', 'week', 'checkbox', 'radio', 'password'
   ]);
-  const ariaReadonly = node.closest('[aria-readonly="true"]') !== null;
+  let ariaReadonly = false;
+  for (let current = node; current; current = current.parentElement) {
+    const value = current.getAttribute('aria-readonly');
+    if (value !== null && String(value).trim().toLowerCase() !== 'false') {
+      ariaReadonly = true;
+      break;
+    }
+  }
   const inert = node.closest('[inert]') !== null;
   const interactive = !inert && (tag === 'select' || tag === 'textarea'
     || (tag === 'input' && interactiveTypes.has(inputType)));

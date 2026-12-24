@@ -171,6 +171,7 @@ class WorkableAdapterContract350Tests(unittest.TestCase):
             'iframe[src*="captcha" i]',
             'iframe[title*="captcha" i]',
             'iframe[src*="challenge" i]',
+            'iframe[title*="challenge" i]',
             '[name*="captcha" i]',
             '[data-cf-chl]',
             '[class*="challenge" i]',
@@ -182,7 +183,8 @@ class WorkableAdapterContract350Tests(unittest.TestCase):
 
     def test_control_script_fails_closed_for_aria_readonly_and_transformed_clipping(self):
         script = workable._CONTROL_INTERACTIVITY_SCRIPT
-        self.assertIn("closest('[aria-readonly=\"true\"]')", script)
+        self.assertIn("getAttribute('aria-readonly')", script)
+        self.assertIn("String(value).trim().toLowerCase() !== 'false'", script)
         self.assertIn("const editable = !inert && !ariaReadonly", script)
         self.assertIn("hasNonIdentityTransform", script)
         self.assertIn("transformedClip", script)
