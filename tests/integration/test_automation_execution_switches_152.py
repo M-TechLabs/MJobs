@@ -314,6 +314,7 @@ class QueuedCompanyMonitoringSwitchTests(unittest.TestCase):
             )).mappings().one()
         self.assertEqual(operation["kind"], "COMPANY_DISCOVER")
         self.assertIsNone(operation["params"].get("profile_id"))
+        self.assertEqual(operation["params"].get("profile_ids"), ["fixture"])
         return operation_id
 
     def assert_automatic_rediscovery_fails_closed(self, operation_id):
@@ -333,16 +334,49 @@ class QueuedCompanyMonitoringSwitchTests(unittest.TestCase):
         self.assertEqual(operation["state"], "BLOCKED")
         self.assertEqual(operation["error"], "AUTOMATION_COMPANY_DISCOVERY_DISABLED")
 
-    def test_automatic_rediscovery_without_profile_binding_fails_closed_before_egress(self):
+    def test_automatic_rediscovery_runs_with_company_discovery_switch_on(self):
         operation_id = self.queued_automatic_rediscovery()
+        self.fixture.pages["/careers"] = (
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+        )
 
-        self.assert_automatic_rediscovery_fails_closed(operation_id)
+        with patch.dict(os.environ, self.fixture.env), patch.object(
+            PublicCompanyClient, "_request_once", side_effect=self.fixture.fetch,
+        ) as fetch:
+            result = execute_operation(operation_id)
 
-    def test_automatic_rediscovery_without_profile_binding_fails_closed_when_switch_is_off(self):
+        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertTrue(fetch.called)
+
+    def test_automatic_rediscovery_blocks_when_company_discovery_switch_is_off(self):
         operation_id = self.queued_automatic_rediscovery()
         save_switches(self.store, company_discovery_enabled=False)
 
         self.assert_automatic_rediscovery_fails_closed(operation_id)
+
+    def test_unattributed_company_discovery_fails_closed_before_egress(self):
+        save_switches(self.store, company_discovery_enabled=True)
+        operation_id = enqueue_operation(
+            self.store, "COMPANY_DISCOVER", "company-unattributed", {
+                "candidate": {
+                    "company_name": "Unattributed Employer",
+                    "company_website": "https://employer.example/careers",
+                },
+                "fetch_mode": "PUBLIC_HTTPS",
+                "trigger_reason": "KNOWN_SOURCE_BROKEN",
+                "profile_id": None,
+            },
+        )
+
+        with patch.dict(os.environ, self.fixture.env), patch.object(
+            PublicCompanyClient, "_request_once",
+            side_effect=AssertionError("unattributed discovery must not fetch"),
+        ) as fetch:
+            result = execute_operation(operation_id)
+
+        self.assertEqual(result["status"], "BLOCKED", result)
+        self.assertEqual(result["error_category"], "AUTOMATION_COMPANY_DISCOVERY_DISABLED")
+        fetch.assert_not_called()
 
 
 if __name__ == "__main__":

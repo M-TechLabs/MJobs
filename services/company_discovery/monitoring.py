@@ -432,13 +432,19 @@ def _enqueue(connection, source, monitor, profiles, at, manual):
     return dict(source_id=source['id'], operation_id=operation_id)
 
 
-def _enqueue_rediscovery(connection, source, monitor, request_id, profile_id=None):
+def _enqueue_rediscovery(connection, source, monitor, request_id, profile_id=None,
+                         profile_ids=None):
     """Queue one identity-checked public rediscovery without replacing the reviewed source."""
     _validate(connection, source, monitor)
     candidate = dict(company_name='Stored employer', company_website=source['career_url'])
     params = dict(candidate=candidate, fetch_mode='PUBLIC_HTTPS', monitoring_source_id=source['id'],
         monitoring_revision=monitor['revision'], trigger_reason='KNOWN_SOURCE_BROKEN',
         request_id=request_id, profile_id=profile_id)
+    if profile_ids is not None:
+        params['profile_ids'] = sorted({
+            profile_id for profile_id in profile_ids
+            if isinstance(profile_id, str) and profile_id
+        })
     if profile_id is not None:
         params['monitoring_snapshot'] = _snapshot(source)
         task_key = identity('manual-monitor-rediscovery-v1', source['id'], profile_id, request_id)
@@ -1394,6 +1400,10 @@ def refresh_company_source(store, operation, check=None):
         return _verify_company_source(store, operation, check)
     source_id = operation['entity_id']
     params = operation['params']
+    profiles = [
+        profile_id for profile_id in params.get('profile_ids', ())
+        if isinstance(profile_id, str) and profile_id
+    ]
     source = None
     imported = False
     import_attempted = False
@@ -1566,7 +1576,10 @@ def refresh_company_source(store, operation, check=None):
                     rediscovery_due = structural or (retryable and failures == MAX_RETRYABLE_SOURCE_FAILURES)
                     if rediscovery_due:
                         try:
-                            rediscovery = _enqueue_rediscovery(c, current_source, current, operation['id'])
+                            rediscovery = _enqueue_rediscovery(
+                                c, current_source, current, operation['id'],
+                                profile_ids=profiles,
+                            )
                         except (ValueError, PublicFetchError):
                             state = 'BLOCKED'
                     stamp = now()

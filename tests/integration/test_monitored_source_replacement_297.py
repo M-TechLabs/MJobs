@@ -29,15 +29,6 @@ from workers.tasks import execute_operation
 from cli.company_source_migration import main as migration_cli_main
 
 
-def bind_rediscovery_profile(store, operation_id, profile_id="fixture"):
-    with store.engine.begin() as connection:
-        params = connection.execute(select(m.operations.c.params).where(
-            m.operations.c.id == operation_id)).scalar_one()
-        connection.execute(update(m.operations).where(
-            m.operations.c.id == operation_id).values(
-                params={**params, "profile_id": profile_id}))
-
-
 class MonitoredSourceReplacementTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -168,9 +159,7 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         self.assertEqual(sibling_result["status"], "COMPLETED", sibling_result)
         self.assertEqual(self._monitor(self.store, self.sibling_source["id"])["status"], "HEALTHY")
         self.assertEqual(self.store.count("canonical_jobs"), 1)
-        rediscovery_id = monitor["rediscovery_operation_id"]
-        bind_rediscovery_profile(self.store, rediscovery_id)
-        return rediscovery_id
+        return monitor["rediscovery_operation_id"]
 
     def test_manual_rediscovery_is_source_bound_and_replay_safe(self):
         source_id = self.primary_source["id"]
@@ -612,7 +601,6 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         self.assertEqual(monitor["status"], "REDISCOVERY_REQUIRED")
         rediscovery_id = monitor["rediscovery_operation_id"]
         self.assertIsNotNone(rediscovery_id)
-        bind_rediscovery_profile(self.store, rediscovery_id)
         rediscovery_op = self._operation(self.store, rediscovery_id)
         self.assertEqual(rediscovery_op["kind"], "COMPANY_DISCOVER")
         self.assertEqual(rediscovery_op["entity_id"], self.primary_company)
@@ -800,7 +788,6 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         self.assertEqual(monitor["status"], "REDISCOVERY_REQUIRED")
         rediscovery_id = monitor["rediscovery_operation_id"]
         self.assertIsNotNone(rediscovery_id)
-        bind_rediscovery_profile(self.store, rediscovery_id)
         rediscovery_op = self._operation(self.store, rediscovery_id)
         self.assertEqual(rediscovery_op["kind"], "COMPANY_DISCOVER")
         self.assertEqual(rediscovery_op["entity_id"], self.primary_company)
@@ -986,7 +973,6 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         self.assertEqual(monitor["revision"], original_monitor["revision"])
         rediscovery_id = monitor["rediscovery_operation_id"]
         self.assertIsNotNone(rediscovery_id)
-        bind_rediscovery_profile(self.store, rediscovery_id)
 
         rediscovery = self._run_with_fetch(
             rediscovery_id, self._v2_rediscovery_fetch(changed_careers_html))

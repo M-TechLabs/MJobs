@@ -27,15 +27,6 @@ from workers.tasks import execute_operation
 FROZEN_NOW = datetime(2027, 1, 1, 0, 0, tzinfo=timezone.utc)
 
 
-def bind_rediscovery_profile(store, operation_id, profile_id="fixture"):
-    with store.engine.begin() as connection:
-        params = connection.execute(select(m.operations.c.params).where(
-            m.operations.c.id == operation_id)).scalar_one()
-        connection.execute(update(m.operations).where(
-            m.operations.c.id == operation_id).values(
-                params={**params, "profile_id": profile_id}))
-
-
 class _FrozenDateTime(datetime):
     @classmethod
     def now(cls, tz=None):
@@ -145,7 +136,6 @@ class MonitoredSourceStrategyFallbackTests(unittest.TestCase):
         self.assertEqual(monitor["last_error"], "MONITOR_FEED_CHANGED")
         rediscovery_id = monitor["rediscovery_operation_id"]
         self.assertIsNotNone(rediscovery_id)
-        bind_rediscovery_profile(self.store, rediscovery_id)
 
         # Discovery has plausible declarations, but neither endpoint yields a stable supported mechanism.
         rediscovery = self._run(rediscovery_id, fetch)
@@ -273,7 +263,6 @@ class MonitoredSourceStrategyFallbackTests(unittest.TestCase):
         self.assertEqual(monitor["last_error"], "MONITOR_FEED_CHANGED")
         rediscovery_id = monitor["rediscovery_operation_id"]
         self.assertIsNotNone(rediscovery_id)
-        bind_rediscovery_profile(self.store, rediscovery_id)
 
         # Monitored rediscovery must not fall back to PUBLIC_HTML after an advertised feed returns 404.
         rediscovery = self._run(rediscovery_id, fetch)

@@ -70,8 +70,17 @@ def _operation_profile_ids(operation: dict) -> list[str]:
                 profile_ids.add(profile_id)
         return sorted(profile_ids)
     if kind == "COMPANY_DISCOVER":
+        profile_ids = set()
         profile_id = params.get("profile_id")
-        return [profile_id] if isinstance(profile_id, str) and profile_id else []
+        if isinstance(profile_id, str) and profile_id:
+            profile_ids.add(profile_id)
+        listed = params.get("profile_ids")
+        if isinstance(listed, list):
+            profile_ids.update(
+                profile_id for profile_id in listed
+                if isinstance(profile_id, str) and profile_id
+            )
+        return sorted(profile_ids)
     return []
 
 
