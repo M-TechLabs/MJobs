@@ -35,11 +35,34 @@ _KNOWN_FIELDS = {
     "postal code", "preferred name", "resume", "state", "surname", "website", "zip code",
 }
 _CHALLENGE = re.compile(r"\b(captcha|recaptcha|hcaptcha|turnstile|challenge|verification)\b", re.I)
+_PROMPT_KEYS = ("labels", "aria_label", "placeholder")
 
 
 def _normalized_metadata(value) -> str:
     """Normalize analyzer metadata without reading DOM control values."""
     return re.sub(r"[^a-z0-9]+", " ", value.casefold()).strip() if isinstance(value, str) else ""
+
+
+def _prompt_signals(field: Mapping) -> list:
+    """Collect every non-empty accessible prompt signal for one field."""
+    signals = []
+    for key in _PROMPT_KEYS:
+        value = field.get(key)
+        if isinstance(value, str):
+            values = [value]
+        elif isinstance(value, list):
+            values = value
+        elif value is None:
+            values = ()
+        else:
+            values = [value]
+        for item in values:
+            if isinstance(item, str):
+                if item.strip():
+                    signals.append(item)
+            elif item is not None:
+                signals.append(item)
+    return signals
 
 
 class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
@@ -199,7 +222,12 @@ class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
             port = parsed.port
         except ValueError:
             return None
-        host = parsed.hostname.casefold() if parsed.hostname else ""
+        if not parsed.netloc.isascii():
+            return None
+        raw_host = parsed.hostname
+        if not raw_host or not raw_host.isascii():
+            return None
+        host = raw_host.casefold()
         suffix = ".recruitee.com"
         if (parsed.scheme.casefold() != "https" or not host.endswith(suffix)
                 or parsed.username is not None or parsed.password is not None
@@ -249,7 +277,12 @@ class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
 
     @staticmethod
     def requires_human_review(analysis) -> bool:
-        """Require review for unknown, sensitive, ambiguous, custom or challenge fields."""
+        """Require review for unknown, sensitive, ambiguous, custom or challenge fields.
+
+        Every non-empty accessible prompt signal (visible label, aria-label or
+        placeholder) is authoritative over familiar names and ids, so a custom
+        prompt cannot be bypassed by a known field name.
+        """
         if (not isinstance(analysis, Mapping) or analysis.get("status") != "PASS"
                 or not isinstance(analysis.get("fields"), list) or not analysis["fields"]):
             return True
@@ -267,15 +300,14 @@ class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
             texts = [value for value in texts if value]
             if any(_CHALLENGE.search(value) for value in texts):
                 return True
-            labels = field.get("labels")
-            prompts = [_normalized_metadata(value) for value in labels
-                       if isinstance(value, str)] if isinstance(labels, list) else []
-            prompts = [value for value in prompts if value]
-            if prompts:
-                if not all(value in _KNOWN_FIELDS for value in prompts):
-                    return True
+            signals = _prompt_signals(field)
+            if signals:
+                for signal in signals:
+                    if (not isinstance(signal, str) or not signal.isascii()
+                            or _normalized_metadata(signal) not in _KNOWN_FIELDS):
+                        return True
             elif field.get("tag") == "textarea" or not any(
-                    value in _KNOWN_FIELDS for key in ("name", "id", "placeholder", "aria_label")
-                    for value in [_normalized_metadata(field.get(key))] if value):
+                    _normalized_metadata(field.get(key)) in _KNOWN_FIELDS
+                    for key in ("name", "id")):
                 return True
         return False

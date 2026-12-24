@@ -97,6 +97,27 @@ class CompanySubmissionWindowTests(unittest.TestCase):
                     sha256={"txt": ("a" if kind == "resume" else "b") * 64},
                     template="fixture", created_at=EVALUATED_AT.isoformat(),
                 ))
+            documents = [dict(row) for row in connection.execute(select(m.documents).where(
+                m.documents.c.application_id == application_id,
+                m.documents.c.version == 1,
+            ).order_by(m.documents.c.id)).mappings()]
+            connection.execute(m.audit.insert().values(
+                id=f"company-window-document-validation-{suffix}",
+                entity_id=application_id, action="DOCUMENTS_VALIDATED",
+                timestamp=(EVALUATED_AT - timedelta(days=9)).isoformat(),
+                payload={
+                    "validator": "fixture",
+                    "profile_version": self.profile_version,
+                    "documents": [{
+                        "id": document["id"],
+                        "fact_ids": document["fact_ids"],
+                        "sha256": document["sha256"],
+                        "claim_validation": (
+                            document.get("generation_context") or {}).get(
+                                "claim_validation"),
+                    } for document in documents],
+                },
+            ))
         return self.store.application(application_id)
 
     def _prior(self, state, submitted_at):

@@ -753,15 +753,16 @@
     },
     {
       "requirement_id": "MJ-REQ-054",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-29-mock-spine.md",
         "docs/evidence/2026-10-01-company-discovery-core.json",
         "docs/evidence/2026-10-03-public-company-discovery.json",
         "docs/evidence/2026-10-03-company-discovery-requests.json",
-        "docs/evidence/2026-12-16-mj-req-054-enrolled-source-cadence.json"
+        "docs/evidence/2026-12-16-mj-req-054-enrolled-source-cadence.json",
+        "docs/evidence/2026-12-21-mj-ref-045-prerequisite-reconciliation.json"
       ],
-      "note": "Configured-source unseen/high-match intake and rescoring now persist coalesced requests with jobs/matches. Verified domain proof queues bounded public discovery; unknown origins need explicit review. Protected PR 1648 (merge 7baa1e53) verifies that an already-enrolled synthetic employer source keeps its monitoring cadence across a Store reopen, makes no fetch before next_due, and persists one new canonical posting on the due tick; this is bounded SQLite/in-process evidence only. Original acquisition, unmonitored employer identity, native ATS collection, live collection and broader monitoring remain incomplete.",
+      "note": "PR #1867 is merged and closes #55. Its exact-head local acceptance maps the #55 automatic-discovery attempt criterion to the aggregator/native acquisition and restart tests; safe review/refusal outcomes remain for unsupported or ambiguous cases. Universal ATS coverage, exhaustive discovery from every evidence producer, PostgreSQL and live-provider behavior are not claimed.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -4486,9 +4487,11 @@
       "requirement_id": "MJ-REQ-122.A02",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-10-11-connected-feature-batch.json"
+        "docs/evidence/2026-10-11-connected-feature-batch.json",
+        "docs/evidence/2026-12-23-mj-req-122-a02-lever-adapter.json",
+        "docs/evidence/2026-12-24-mj-req-122-a02-lever-live-readonly.json"
       ],
-      "note": "Bounded implementation is integrated locally; broader requirement remains PARTIAL. See connected feature batch evidence.",
+      "note": "Review-first Lever application adapter is integrated (PR #2001 merged at 2ae6f35d8). Exact capability declaration, deterministic fixtures/contract tests, limitations, and bounded unauthenticated read-only validation are recorded; live public Lever pages exceeded the bounded static markup cap and failed closed with REVIEW_REQUIRED/MARKUP_LIMIT_EXCEEDED and no fields. No values, cookies, credentials, browser interaction, challenge bypass, upload, or external submission. Child acceptance criteria have evidence; result remains PARTIAL pending independent review and integration-owner acceptance within parent MJ-REQ-122.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"

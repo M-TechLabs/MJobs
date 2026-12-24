@@ -11,6 +11,7 @@ from uuid import uuid4
 from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeoutError
 
+from services.discovery.pause import discovery_pause_reason
 from packages.domain.operation_types import validate_operation_type
 from packages.persistence import models as m
 from packages.persistence.store import now, identity
@@ -279,6 +280,10 @@ def claim(store, operation_id, *, _return_diagnostic_refusal=False):
                 or (row["next_attempt_at"] and row["next_attempt_at"] > now())):
             return None
         if kind in NON_RETRYABLE_KINDS and (row["attempt_count"] != 0 or row["retry_count"] != 0):
+            return None
+        if kind == "DISCOVER" and discovery_pause_reason(
+                store, connection, kind, row["entity_id"], row["params"]) is not None:
+            # A paused saved search, source or profile stays queued without an attempt.
             return None
         from workers.browser_quiet_hours import should_defer_browser_diagnostic
         if should_defer_browser_diagnostic(row):

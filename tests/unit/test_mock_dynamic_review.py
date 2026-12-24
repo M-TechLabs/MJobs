@@ -288,11 +288,12 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         with patch("builtins.open", side_effect=fake_open), patch.object(
                 browser_diag, "_cgroup_shm_free_mib", lambda: -1):
             snapshot = browser_diag._cgroup_snapshot()
+            # Inside the patch: containers expose a real pids.current, hosted VMs do not.
+            self.assertEqual(browser_diag._cgroup_scalar("/sys/fs/cgroup/pids.current", maximum=100000), -1)
         self.assertEqual(snapshot, {
             "pids_current": -1, "pids_events_max": -1, "memory_events_max": -1,
             "memory_events_oom_kill": -1, "shm_free_mib": -1,
         })
-        self.assertEqual(browser_diag._cgroup_scalar("/sys/fs/cgroup/pids.current", maximum=100000), -1)
         initial = {"pids_current": 5, "pids_events_max": 1, "memory_events_max": 2,
                    "memory_events_oom_kill": 0, "shm_free_mib": 90}
         middle = {"pids_current": 9, "pids_events_max": 2, "memory_events_max": 5,

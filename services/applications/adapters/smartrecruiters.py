@@ -4,6 +4,22 @@ Only canonical public job routes are recognized. Form inspection returns the
 shared value-free metadata contract; uncertain forms and challenge-protected
 pages stop for manual review. Fill, document selection and receipt inspection
 are limited to explicitly owned loopback fixtures; external submission is off.
+
+Implemented surface: exact HTTPS job-route normalization on
+jobs.smartrecruiters.com, allowlisted-origin loaded-DOM inspection through the
+shared value-free form analyzer, fixed challenge-marker refusal, and a
+human-review predicate that accepts only known standard contact controls.
+Unknown, custom, sensitive, credential, ambiguous, malformed, or
+challenge-protected forms always stop for human review; no control values or
+applicant values are returned.
+
+Limitations: static HTML analysis is deliberately unavailable
+(DOM_INSPECTION_REQUIRED) because SmartRecruiters forms require computed DOM
+context and challenge observations. Public autofill, document upload on public
+pages, live form interaction, submission, and public confirmation are
+unsupported and declared false. This module performs no network request,
+browser navigation, credential handling, or anti-bot/access-control
+circumvention.
 """
 from __future__ import annotations
 
@@ -63,6 +79,92 @@ def _require_owned_fixture(page):
             or not _OWNED_FIXTURE_PATH.fullmatch(parsed.path)):
         raise ValueError("SMARTRECRUITERS_OWNED_FIXTURE_REQUIRED")
 
+_KNOWN_CONTACT_FIELDS = frozenset({
+    "address", "city", "country", "cover letter", "cv", "email", "email address",
+    "family name", "first name", "full name", "github", "github profile", "given name",
+    "last name", "linkedin", "linkedin profile", "linkedin url", "location", "mobile",
+    "mobile phone", "name", "personal website", "phone", "phone number", "phone type",
+    "portfolio", "postal code", "preferred name", "resume", "state", "surname",
+    "website", "zip code",
+})
+_SAFE_INPUT_TYPES = frozenset({
+    "text", "email", "tel", "url", "number", "date", "datetime-local", "time",
+    "month", "week", "search", "checkbox", "radio",
+})
+
+
+def _known_contact_field(field: Mapping) -> bool:
+    """Accept only recognizable standard contact controls for unattended review."""
+    tag = field.get("tag")
+    if not isinstance(tag, str):
+        return False
+    normalized_tag = tag.casefold()
+    input_type = field.get("input_type")
+    if normalized_tag == "input":
+        if (not isinstance(input_type, str)
+                or input_type.casefold() not in _SAFE_INPUT_TYPES):
+            return False
+    elif normalized_tag == "select":
+        if input_type is not None:
+            return False
+    else:
+        # Free-form text areas and unknown controls always need a person.
+        return False
+
+    labels = field.get("labels")
+    visible_labels = []
+    if isinstance(labels, list):
+        if any(isinstance(label, str) and not label.isascii() for label in labels):
+            return False
+        visible_labels = [
+            re.sub(r"[^a-z0-9]+", " ", label.casefold()).strip()
+            for label in labels if isinstance(label, str) and label.strip()
+        ]
+    if visible_labels:
+        return all(label in _KNOWN_CONTACT_FIELDS for label in visible_labels)
+    for key in ("name", "id", "placeholder"):
+        values = field.get(key)
+        if isinstance(values, str):
+            values = [values]
+        if isinstance(values, list) and any(
+                isinstance(value, str) and not value.isascii() for value in values):
+            return False
+    aria_label = field.get("aria_label")
+    if isinstance(aria_label, str) and aria_label.strip():
+        if not aria_label.isascii():
+            return False
+        normalized_aria = re.sub(r"[^a-z0-9]+", " ", aria_label.casefold()).strip()
+        return normalized_aria in _KNOWN_CONTACT_FIELDS
+    if isinstance(aria_label, list):
+        aria_labels = [
+            item for item in aria_label if isinstance(item, str) and item.strip()
+        ]
+        if len(aria_labels) != len(aria_label) or any(
+                not item.isascii() for item in aria_labels):
+            return False
+        if aria_labels:
+            return all(
+                re.sub(r"[^a-z0-9]+", " ", item.casefold()).strip()
+                in _KNOWN_CONTACT_FIELDS
+                for item in aria_labels
+            )
+    elif aria_label is not None and not isinstance(aria_label, str):
+        return False
+    for key in ("name", "id", "placeholder"):
+        values = field.get(key)
+        if isinstance(values, str):
+            values = [values]
+        if not isinstance(values, list):
+            continue
+        for value in values:
+            if isinstance(value, str):
+                if not value.isascii():
+                    return False
+                normalized = re.sub(r"[^a-z0-9]+", " ", value.casefold()).strip()
+                if normalized in _KNOWN_CONTACT_FIELDS:
+                    return True
+    return False
+
 
 class SmartRecruitersApplicationAdapter:
     """Recognize SmartRecruiters job routes and inspect forms without acting."""
@@ -93,7 +195,9 @@ class SmartRecruitersApplicationAdapter:
             return None
         if not isinstance(url, str) or not url or len(url) > 2048:
             return None
-        if any(ord(character) <= 0x20 or ord(character) == 0x7f for character in url):
+        if ("\\" in url
+                or any(ord(character) <= 0x20 or ord(character) == 0x7f
+                       for character in url)):
             return None
         try:
             parsed = urlsplit(url)
@@ -141,7 +245,16 @@ class SmartRecruitersApplicationAdapter:
         if check is not None:
             check()
         try:
-            parsed = urlsplit(page.url)
+            raw_url = page.url
+        except AttributeError:
+            return self._unknown("UNTRUSTED_FORM_ORIGIN")
+        if (not isinstance(raw_url, str) or not raw_url or not raw_url.isascii()
+                or "\\" in raw_url
+                or any(ord(character) <= 0x20 or ord(character) == 0x7f
+                       for character in raw_url)):
+            return self._unknown("UNTRUSTED_FORM_ORIGIN")
+        try:
+            parsed = urlsplit(raw_url)
             port = parsed.port
         except (AttributeError, TypeError, ValueError):
             return self._unknown("UNTRUSTED_FORM_ORIGIN")
@@ -287,7 +400,7 @@ class SmartRecruitersApplicationAdapter:
 
     @staticmethod
     def requires_human_review(analysis) -> bool:
-        """Fail closed for malformed, uncertain, ambiguous, or sensitive fields."""
+        """Fail closed for malformed, uncertain, ambiguous, sensitive, or custom fields."""
         if (not isinstance(analysis, Mapping) or analysis.get("status") != "PASS"
                 or not isinstance(analysis.get("fields"), list)
                 or not analysis["fields"]):
@@ -296,5 +409,6 @@ class SmartRecruitersApplicationAdapter:
             not isinstance(field, Mapping)
             or field.get("ambiguous") is not False
             or field.get("sensitivity") != "STANDARD"
+            or not _known_contact_field(field)
             for field in analysis["fields"]
         )

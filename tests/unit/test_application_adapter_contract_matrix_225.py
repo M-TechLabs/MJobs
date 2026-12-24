@@ -6,9 +6,10 @@ registered application adapters using only local, synthetic fixtures:
 * ATS detection and route normalization boundaries for every adapter.
 * Exact, value-free static form/question review outcomes for five controlled
   fixture forms across every adapter.
-* The native validation stage for the four adapters that implement
-  ``validate_page`` (Greenhouse, Lever, Ashby, Recruitee), driven through an
-  in-process synthetic DOM facade without a Playwright runtime or network.
+* The native validation stage for the seven owned-fixture adapters that
+  implement ``validate_page`` (Ashby, Breezy, Greenhouse, Lever, Recruitee,
+  SmartRecruiters, Workable), driven through an in-process synthetic DOM facade
+  without a Playwright runtime or network.
 * The fixture upload and native confirmation boundaries for every adapter,
   including the exact owned-fixture provider allowlist.
 
@@ -53,7 +54,10 @@ from workers.operations import OperationCancelled, OperationTimedOut
 
 
 FIXTURE_PROVIDERS = frozenset({"ashby", "greenhouse", "lever"})
-VALIDATION_PROVIDERS = frozenset({"ashby", "greenhouse", "lever", "recruitee"})
+VALIDATION_PROVIDERS = frozenset({
+    "ashby", "breezy", "greenhouse", "lever", "recruitee", "smartrecruiters",
+    "workable",
+})
 # Providers that advertise owned-fixture upload. Recruitee, Workable,
 # SmartRecruiters, and Breezy are reachable only at the adapter boundary; the
 # native owned-ATS fixture allowlist remains FIXTURE_PROVIDERS.
@@ -493,7 +497,7 @@ def test_seven_stage_contract_matrix_accounts_for_every_registered_adapter():
         "field_fill": FIXTURE_PROVIDERS | {"recruitee", "workable", "smartrecruiters", "breezy"},
         "upload": set(UPLOAD_PROVIDERS),
         "question_handling": registered,
-        "validation": set(VALIDATION_PROVIDERS) | {"workable", "smartrecruiters", "breezy"},
+        "validation": set(VALIDATION_PROVIDERS),
         "confirmation": FIXTURE_PROVIDERS | {"recruitee", "workable", "smartrecruiters", "breezy"},
     }
     assert set(stage_providers) == {
@@ -595,18 +599,52 @@ class _SyntheticLocator:
     def first(self):
         return self
 
+    def locator(self, selector: str) -> "_SyntheticLocator":
+        return _SyntheticLocator(self._page, selector)
+
     def count(self) -> int:
         self._page.reads.append(("count", self._selector))
         if self._selector == "form":
             return self._page.form_count
+        if any(tag in self._selector for tag in ("input", "select", "textarea")):
+            return len(self._page.controls)
         return self._page.challenge_count
 
     def evaluate(self, script: str, *args, **kwargs):
         if "willValidate" in script:
             self._page.reads.append(("evaluate", "validity"))
+            if ".every(" in script:
+                return all(
+                    not item.get("validates", True) or item.get("valid") is True
+                    for item in self._page.validity
+                )
             return list(self._page.validity)
+        if "getBoundingClientRect" in script or "hit_test_visible" in script:
+            self._page.reads.append(("evaluate", "interactivity"))
+            return [{
+                "tag": control.get("tag"),
+                "input_type": control.get("input_type"),
+                "name": control.get("name"),
+                "id": control.get("id"),
+                "visible": True,
+                "editable": True,
+                "interactive": True,
+                "user_visible": True,
+                "hit_test_visible": True,
+                "user_editable": True,
+                "clip_geometry_transformed": False,
+                "paint_styles": [{
+                    "clip_path": "none", "clip": "auto",
+                    "contain": "none", "opacity": "1",
+                }],
+                "control_rect": {"left": 0, "top": 0, "right": 10, "bottom": 10},
+                "overflow_clip_regions": [],
+            } for control in self._page.controls]
         self._page.reads.append(("evaluate", "metadata"))
         return list(self._page.controls)
+
+    def evaluate_all(self, script: str, *args, **kwargs):
+        return self.evaluate(script, *args, **kwargs)
 
     def _forbidden(self, *args, **kwargs):
         raise AssertionError("adapter attempted a mutating browser action")
@@ -617,12 +655,14 @@ class _SyntheticLocator:
 class _SyntheticFormPage:
     """Minimal controlled page metadata consumed by the shared DOM analyzer."""
 
-    def __init__(self, controls, validity, *, form_count=1, challenge_count=0):
+    def __init__(self, controls, validity, *, form_count=1, challenge_count=0, url=None):
         self.controls = list(controls)
         self.validity = list(validity)
         self.form_count = form_count
         self.challenge_count = challenge_count
         self.reads = []
+        if url is not None:
+            self.url = url
 
     def locator(self, selector: str) -> _SyntheticLocator:
         return _SyntheticLocator(self, selector)
@@ -694,6 +734,30 @@ VALIDATION_EXPECTED = {
             "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
         }),
     },
+    "workable": {
+        "custom_question": (True, {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        }),
+        "documents": (True, {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        }),
+    },
+    "smartrecruiters": {
+        "custom_question": (True, {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        }),
+        "documents": (True, {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        }),
+    },
+    "breezy": {
+        "custom_question": (True, {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        }),
+        "documents": (True, {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        }),
+    },
 }
 
 
@@ -708,6 +772,7 @@ def test_synthetic_validation_stage_proves_contract_for_implemented_adapters(pro
         # check without reading or returning applicant values.
         page = _SyntheticFormPage(
             _contact_controls(), [{"validates": True, "valid": True}],
+            url=f"http://127.0.0.1:8090/ats/native/{provider}/A",
         )
         analysis = adapter.analyze_page(page)
         assert analysis["status"] == "PASS"
@@ -719,6 +784,7 @@ def test_synthetic_validation_stage_proves_contract_for_implemented_adapters(pro
         # Native constraint failures block the stage while preserving output.
         invalid = _SyntheticFormPage(
             _contact_controls(), [{"validates": True, "valid": False}],
+            url=f"http://127.0.0.1:8090/ats/native/{provider}/A",
         )
         invalid_analysis = adapter.analyze_page(invalid)
         assert adapter.validate_page(invalid, invalid_analysis) == {
@@ -728,6 +794,7 @@ def test_synthetic_validation_stage_proves_contract_for_implemented_adapters(pro
         # A controlled DOM change invalidates the previously reviewed analysis.
         changed = _SyntheticFormPage(
             _contact_controls(), [{"validates": True, "valid": True}],
+            url=f"http://127.0.0.1:8090/ats/native/{provider}/A",
         )
         previous = adapter.analyze_page(changed)
         changed.controls.append(
@@ -746,7 +813,10 @@ def test_synthetic_validation_stage_proves_contract_for_implemented_adapters(pro
             ("documents", _document_controls(), []),
         ):
             expected_review, expected_validation = VALIDATION_EXPECTED[provider][fixture_name]
-            fixture = _SyntheticFormPage(controls, validity)
+            fixture = _SyntheticFormPage(
+                controls, validity,
+                url=f"http://127.0.0.1:8090/ats/native/{provider}/A",
+            )
             fixture_analysis = adapter.analyze_page(fixture)
             assert fixture_analysis["status"] == "PASS"
             assert adapter.requires_human_review(fixture_analysis) is expected_review, (
@@ -787,7 +857,7 @@ def test_validation_stage_surface_matrix_is_complete_and_fail_closed():
     assert workday.validate_page(_ForbiddenFixtureInput()) == {
         "status": "UNKNOWN", "reason": "WORKDAY_DOM_INSPECTION_UNAVAILABLE",
     }
-    for provider in set(providers()) - VALIDATION_PROVIDERS - {"workday", "workable", "smartrecruiters", "breezy"}:
+    for provider in set(providers()) - VALIDATION_PROVIDERS - {"workday"}:
         adapter = get_provider(provider)
         assert adapter is not None
         assert callable(getattr(adapter, "validate_page", None)) is False, provider

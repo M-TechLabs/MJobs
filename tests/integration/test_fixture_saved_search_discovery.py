@@ -71,8 +71,7 @@ class FixtureSavedSearchDiscoveryTests(unittest.TestCase):
                 store.engine.dispose()
 
     def test_search_invalidated_after_queue_blocks_before_capture(self):
-        for invalidation, error in (("disabled", "FIXTURE_SEARCH_DISABLED"),
-                                    ("deleted", "FIXTURE_SEARCH_NOT_FOUND"),
+        for invalidation, error in (("deleted", "FIXTURE_SEARCH_NOT_FOUND"),
                                     ("scoped", "FIXTURE_SEARCH_SOURCE_SCOPE"),
                                     ("descriptors", "FIXTURE_SEARCH_DESCRIPTORS_UNSUPPORTED")):
             with self.subTest(invalidation=invalidation), tempfile.TemporaryDirectory(
@@ -97,8 +96,6 @@ class FixtureSavedSearchDiscoveryTests(unittest.TestCase):
                     if invalidation == "deleted":
                         with store.engine.begin() as connection:
                             connection.execute(m.search_profiles.delete().where(m.search_profiles.c.id == "selected"))
-                    elif invalidation == "disabled":
-                        save_search_profile(store, {**search, "enabled": False})
                     elif invalidation == "scoped":
                         source_id = configure_source(store, "incompatible-fixture-board")
                         save_search_profile(store, {**search, "source_ids": [source_id]})
@@ -123,6 +120,77 @@ class FixtureSavedSearchDiscoveryTests(unittest.TestCase):
                     self.assertEqual(store.count("job_postings"), 0)
                 finally:
                     store.engine.dispose()
+
+    def test_paused_saved_search_defers_queued_discovery_until_resumed(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-fixture-search-pause-") as directory:
+            root = Path(directory)
+            store = Store(f"sqlite:///{(root / 'fixture.db').as_posix()}")
+            try:
+                store.migrate()
+                store.bind_workspace_mode("FIXTURE")
+                store.save_profile(dict(PROFILE))
+                save_search_profile(store, {
+                    "id": "selected", "profile_id": "fixture", "name": "Selected",
+                    "include_titles": ["Python Developer"], "enabled": True,
+                })
+                with fixture_server() as origin:
+                    app = create_app(
+                        store, origin, root, "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+                    )
+                    with TestClient(app) as client:
+                        queued = client.post("/discovery", json={
+                            "profile_id": "fixture", "search_profile_id": "selected",
+                            "request_id": "fixture-search-pause-resume",
+                        })
+                        self.assertEqual(queued.status_code, 202, queued.text)
+                        operation_id = queued.json()["operation_id"]
+                        paused = client.put("/search-profiles", json={
+                            "id": "selected", "profile_id": "fixture",
+                            "name": "Selected", "enabled": False,
+                        })
+                        self.assertEqual(paused.status_code, 200, paused.text)
+                    environment = {
+                        "MJOBS_DATABASE_URL": store.url, "MJOBS_MOCK_ORIGIN": origin,
+                        "MJOBS_OUTPUT_DIR": str(root), "MJOBS_OPERATION_MODE": "FIXTURE",
+                    }
+                    with patch.dict(os.environ, environment):
+                        result = execute_operation(operation_id)
+                    self.assertEqual(result["status"], "PAUSED", result)
+                    self.assertEqual(result["error"], "SAVED_SEARCH_PAUSED")
+                    reopened = Store(store.url)
+                    try:
+                        with reopened.engine.connect() as connection:
+                            operation = connection.execute(select(m.operations).where(
+                                m.operations.c.id == operation_id)).mappings().one()
+                            search = connection.execute(select(m.search_profiles).where(
+                                m.search_profiles.c.id == "selected")).mappings().one()
+                        self.assertEqual(
+                            (operation["state"], operation["attempt_count"]), ("QUEUED", 0),
+                        )
+                        self.assertFalse(search["enabled"])
+                        self.assertEqual(reopened.count("job_postings"), 0)
+                    finally:
+                        reopened.engine.dispose()
+                    with TestClient(app) as client:
+                        resumed = client.put("/search-profiles", json={
+                            "id": "selected", "profile_id": "fixture",
+                            "name": "Selected", "enabled": True,
+                        })
+                        self.assertEqual(resumed.status_code, 200, resumed.text)
+                    with patch.dict(os.environ, environment):
+                        result = execute_operation(operation_id)
+                    self.assertEqual(result["status"], "COMPLETED", result)
+                    with store.engine.connect() as connection:
+                        operation = connection.execute(select(m.operations).where(
+                            m.operations.c.id == operation_id)).mappings().one()
+                    self.assertEqual(
+                        (operation["state"], operation["attempt_count"]), ("COMPLETED", 1),
+                    )
+                    history = list_search_history(store, "fixture")["runs"]
+                    self.assertEqual(len(history), 1)
+                    self.assertEqual(history[0]["results"], 4)
+            finally:
+                store.engine.dispose()
 
     def test_invalid_selected_search_never_queues(self):
         with tempfile.TemporaryDirectory(prefix="mjobs-fixture-search-validation-") as directory:

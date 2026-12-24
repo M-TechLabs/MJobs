@@ -3,7 +3,10 @@ import unittest
 from unittest.mock import patch
 
 from services.applications.adapters.recruitee import RecruiteeApplicationAdapter
-from services.applications.form_review_providers import analyze_application_form
+from services.applications.form_review_providers import (
+    analyze_application_form,
+    normalize_application_route,
+)
 from workers.operations import (
     OperationCancelled, OperationControlUnavailable, OperationTimedOut,
 )
@@ -41,6 +44,14 @@ class RecruiteeApplicationAdapterTests(unittest.TestCase):
         for route in invalid:
             with self.subTest(route=route):
                 self.assertIsNone(self.adapter.normalize_route(route))
+        for url in (
+                "https://stra\u00dfe.recruitee.com/o/job",
+                "https://\u017ftrasse.recruitee.com/o/job"):
+            with self.subTest(unicode_authority=url):
+                self.assertIsNone(self.adapter.normalize_route({
+                    "provider": "recruitee", "url": url,
+                }))
+                self.assertIsNone(normalize_application_route("recruitee", url))
 
     def test_rejects_conflicting_route_metadata(self):
         url = "https://example.recruitee.com/o/software-engineer"

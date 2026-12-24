@@ -1,0 +1,135 @@
+{
+  "fixture_route": "https://example.recruitee.com/o/software-engineer",
+  "capabilities": {
+    "route_normalization": true,
+    "form_metadata_extraction": true,
+    "human_review_for_uncertainty": true,
+    "mock_fixture_field_fill": true,
+    "mock_fixture_confirmation": true,
+    "mock_fixture_upload": true,
+    "document_upload": false,
+    "live_form_interaction": false,
+    "submission": false
+  },
+  "reports": {
+    "ambiguous_identity.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+      "fields": [
+        {"id": "dup", "name": "email", "type": "email", "required": false, "review_reason": "AMBIGUOUS_FIELD"},
+        {"id": "dup", "name": "other", "type": "text", "required": false, "review_reason": "AMBIGUOUS_FIELD"}
+      ]
+    },
+    "challenge.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "CHALLENGE_PROTECTED",
+      "fields": []
+    },
+    "conflicting_prompt_signals.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+      "fields": [
+        {"id": "email", "name": "email", "type": "email", "required": false, "review_reason": "UNKNOWN_QUESTION"}
+      ]
+    },
+    "credential.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+      "fields": [
+        {"id": "password", "name": "password", "type": "password", "required": false, "review_reason": "CREDENTIAL_FIELD"}
+      ]
+    },
+    "custom_aria_prompt_known_name.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+      "fields": [
+        {"id": "email", "name": "email", "type": "email", "required": false, "review_reason": "UNKNOWN_QUESTION"}
+      ]
+    },
+    "custom_placeholder_prompt_known_name.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+      "fields": [
+        {"id": "email", "name": "email", "type": "email", "required": false, "review_reason": "UNKNOWN_QUESTION"}
+      ]
+    },
+    "custom_prompt_known_name.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+      "fields": [
+        {"id": "email", "name": "email", "type": "email", "required": false, "review_reason": "UNKNOWN_QUESTION"}
+      ]
+    },
+    "custom_question.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+      "fields": [
+        {"id": "question_1", "name": "question_1", "type": "textarea", "required": true, "review_reason": "UNKNOWN_QUESTION"}
+      ]
+    },
+    "documents.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+      "fields": [
+        {"id": "resume", "name": "resume", "type": "file", "required": false, "review_reason": "SENSITIVE_FIELD"},
+        {"id": "cover_letter", "name": "cover_letter", "type": "file", "required": false, "review_reason": "SENSITIVE_FIELD"}
+      ]
+    },
+    "interactive_widget.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "UNSUPPORTED_INTERACTIVE_CONTROL",
+      "fields": []
+    },
+    "malformed.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "MARKUP_PARSE_FAILED",
+      "fields": []
+    },
+    "multiple_forms.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "AMBIGUOUS_FORM",
+      "fields": []
+    },
+    "no_form.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "NO_FORM",
+      "fields": []
+    },
+    "non_ascii_prompt.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+      "fields": [
+        {"id": "first_name", "name": "first_name", "type": "text", "required": false, "review_reason": "UNKNOWN_QUESTION"}
+      ]
+    },
+    "outside_control.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "AMBIGUOUS_FORM",
+      "fields": []
+    },
+    "sensitive_identity.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+      "fields": [
+        {"id": "ssn", "name": "ssn", "type": "text", "required": false, "review_reason": "SENSITIVE_FIELD"}
+      ]
+    },
+    "standard_contact.html": {
+      "status": "ANALYZED",
+      "reason": null,
+      "fields": [
+        {"id": "first_name", "name": "first_name", "type": "text", "required": true, "review_reason": null},
+        {"id": "last_name", "name": "last_name", "type": "text", "required": true, "review_reason": null},
+        {"id": "email", "name": "email", "type": "email", "required": true, "review_reason": null},
+        {"id": "phone", "name": "phone", "type": "tel", "required": false, "review_reason": null}
+      ]
+    },
+    "unsafe_identifier.html": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+      "fields": [
+        {"id": "unsafe", "name": null, "type": "email", "required": false, "review_reason": "UNSAFE_IDENTIFIER"}
+      ]
+    }
+  }
+}

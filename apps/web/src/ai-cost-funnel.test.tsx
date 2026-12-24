@@ -173,6 +173,16 @@ describe('AIEvaluationUsageSummary', () => {
     expect(html).toContain('Estimated cost: unavailable');
   });
 
+  it('does not show zero attempts for unrecorded calls', () => {
+    const html = renderToStaticMarkup(<AIEvaluationUsageSummary usage={{
+      coverage: 'COMPLETED_EVALUATION_ATTEMPTS_ONLY', unrecorded_calls: true,
+      attempt_count: 0, fallback_attempt_count: 0,
+      token_provenance: 'INCOMPLETE', cost_provenance: 'INCOMPLETE',
+    }} />);
+    expect(html).toContain('attempts: unavailable');
+    expect(html).toContain('Fallback attempts: unavailable');
+  });
+
   it('keeps usage with out-of-scope coverage unavailable', () => {
     const html = renderToStaticMarkup(<AIEvaluationUsageSummary usage={{
       coverage: 'WORKER_GLOBAL', attempt_count: 3, fallback_attempt_count: 1,
