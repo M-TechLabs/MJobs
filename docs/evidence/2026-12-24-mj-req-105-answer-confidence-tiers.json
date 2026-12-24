@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-105-ANSWER-CONFIDENCE-TIERS-LOCAL-20261224",
+  "recorded_at_utc": "2026-12-24T00:35:05Z",
+  "result": "PARTIAL",
+  "issue": 106,
+  "requirement_id": "MJ-REQ-105",
+  "base_main": "64aa8f6f30a697969a78efa10113a1502f9c16d5",
+  "tested_commit": "7082c4bb96e8f2bde2fa76dc1f990385b5204b30",
+  "tested_tree": "c79b29fc188c2f9e015155e519d3fe73746ffbc1",
+  "source_blobs": {
+    "apps/api/application_answer_matching.py": "c972675db337cb291440cdeb5c3c094acb77a0d1",
+    "apps/api/main.py": "5f0672fa4bf78decb684b4de104df2a77f30d6c6",
+    "apps/web/src/answer-matching.ts": "7b626574b89384140525173c2e7f84105521bd69",
+    "apps/web/src/application-answer-matching-client.ts": "828b57c5d94aede55cbf8e6fea9dd9047b3e0dda",
+    "apps/web/src/application-answer-matching.tsx": "7ee764fddc99adcda4e9b93873a499a8fdf08760",
+    "apps/web/src/document-history.tsx": "b1575007716a55c1f5fb7e0eecf5d2e1239777a3",
+    "apps/web/src/main.tsx": "e5fc5d0f6a7c3d7184d3492de195b751ad4fa9cb",
+    "migrations/versions/20261224aa01_answer_confidence_tier_thresholds.py": "e2bf6086732a2facec4182341d8592245e6b1094",
+    "packages/persistence/models.py": "27b9b456ed24c23f8d5362005f204b5ff30e2bbe",
+    "packages/persistence/profile_restore.py": "6c0aace8150000024a00d4baa824513d05b62807",
+    "services/answers/review.py": "fca822a869f89f422163737d0abd40242b7f43f6",
+    "services/data_export.py": "7ba72e8af910811f3cbe620c7b875a94bc71bff1",
+    "services/documents/answer_confidence.py": "8731c6b84228d378feb8490c788b58e1c547e8e6",
+    "services/documents/answers.py": "f832dea37578f30e5d2d25d68ddf803cb76725bb",
+    "services/documents/generated_answers.py": "c078c958a5d1db7c586dae88c53bc113892b0b49"
+  },
+  "checklist": {
+    "exact_approved_1_00": "DONE: identical trimmed question text keeps 1.00 EXACT_APPROVED with IDENTICAL_QUESTION reason",
+    "normalized_approved_0_99": "DONE: case, spacing, or sentence punctuation variant scores 0.99 NORMALIZED_APPROVED with CASE_SPACING_OR_PUNCTUATION_VARIANT; symbols such as C++/C# and non-ASCII letters no longer collide; Python and browser matchers agree",
+    "strong_semantic_0_95": "UNCHANGED: curated rewrites remain 0.95 STRONG_SEMANTIC with CURATED_PARAPHRASE",
+    "generated_factual_0_85": "DONE: deterministic producer services/documents/generated_answers.py composes review-only responses only from cited verified approved facts and calls generated_factual_confidence; POST /profiles/{profile_id}/applications/{application_id}/answers/generate-factual exposes it; export accepts generated_fact_ids and revalidates against current profile facts before recording GENERATED_FACTUAL 0.85 in the manifest",
+    "unknown_0_30": "DONE: match response answer_confidence, generated proposals, and export manifest report UNKNOWN 0.30 with reason codes (for example UNKNOWN_ANSWER, NO_ELIGIBLE_SAVED_ANSWER, NO_SAVED_ANSWER_EVIDENCE, NO_MATCHING_APPROVED_FACTS, CONFIGURED_TIER_THRESHOLD_NOT_MET, SENSITIVE_QUESTION)",
+    "configurable_thresholds_per_tier": "DONE: profile policy tier_thresholds covers EXACT_APPROVED, NORMALIZED_APPROVED, STRONG_SEMANTIC, FUZZY_APPROVED, GENERATED_FACTUAL, and UNKNOWN; persisted in profile_answer_confidence_policies.tier_thresholds (migration 20261224aa01), exposed in GET/PUT API and UI, round-trips profile backup/restore, defaults preserve legacy behavior, and raised thresholds fail closed in matching, preflight, export, and generation; UNKNOWN stays review-only",
+    "connected_browser_workflow": "NOT_RUN: isolated Playwright browser tests were not executed; full web component test suite ran",
+    "postgresql": "NOT_RUN: migration and persistence checks ran on SQLite only",
+    "hosted_ci_and_independent_audit": "NOT_RUN"
+  },
+  "checks": [
+    {
+      "command": "python -m pytest -q -p no:cacheprovider <focused answer confidence, matching, preflight, export, restore, migration files>",
+      "result": "PASS",
+      "observed": "157 passed, 407 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q -p no:cacheprovider <broad affected answer, preflight, export, restore, mock-binding, migration and database constraint files>",
+      "result": "PASS",
+      "observed": "289 passed, 6 skipped, 547 subtests passed (skips are existing PostgreSQL-guarded cases)"
+    },
+    {
+      "command": "cd apps/web; node node_modules/vitest/vitest.mjs run",
+      "result": "PASS",
+      "observed": "257 test files, 2725 tests passed; existing shared node_modules reused through a temporary junction, then removed"
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS",
+      "observed": "tsc --noEmit and vite production build passed"
+    },
+    {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check",
+      "result": "PASS",
+      "observed": "catalogue PASS, progress PASS, dashboard CURRENT, diff check clean"
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit 7082c4bb96e8f2bde2fa76dc1f990385b5204b30",
+      "result": "PASS",
+      "observed": "provenance complete for 21 source files"
+    }
+  ],
+  "behavior_changes": [
+    "A case, spacing, or punctuation variant now scores 0.99 instead of 1.0, so a stored 100% question-match minimum accepts identical text only.",
+    "Questions that differ only by dropped symbols or non-ASCII letters, such as C++ and C#, no longer match at all.",
+    "Match candidates gained confidence_tier and confidence_reason; the match response gained answer_confidence; export manifest items gained confidence_tier, confidence_tier_score, confidence_reason, and generated_fact_ids for generated factual exports.",
+    "A generated factual export requires reviewed=true, no answer_id, matching verbatim approved fact texts, and current approved facts; sensitive/legal questions remain blocked from reuse and the producer.",
+    "GET /profiles/{profile_id}/application-answer-confidence-thresholds now includes tier_thresholds; legacy two-field PUT requests remain accepted and receive default tier thresholds.",
+    "A new migration adds nullable profile_answer_confidence_policies.tier_thresholds; legacy rows without it read as defaults and backup export omits the key when absent."
+  ],
+  "limitations": [
+    "The generated factual producer is deterministic extractive composition of cited approved fact texts; it does not paraphrase or judge whether an approved fact answers the question, and every proposal remains review-only.",
+    "The generated factual proposal has an API producer and export consumer but is not wired into the web answer-draft UI this slice.",
+    "UNKNOWN is always review-only regardless of its configured display threshold.",
+    "The migration upgraded a fresh SQLite database in the migration graph test; PostgreSQL migration execution, isolated Chromium browser tests, hosted CI and independent non-author exact-head review are NOT_RUN.",
+    "Issue #106 / MJ-REQ-105 stays OPEN/PARTIAL pending those gates; no canonical acceptance matrix entry was promoted."
+  ],
+  "external_application_submission": "OFF"
+}
