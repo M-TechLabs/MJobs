@@ -685,6 +685,8 @@ class ApplicationFormReviewFlowTests(unittest.TestCase):
         self.assertEqual(latest.status_code, 200, latest.text)
         self.assertEqual(exact.json()["source_precedence"], SOURCE_DATA_AVAILABLE)
         self.assertEqual(latest.json()["source_precedence"], SOURCE_DATA_AVAILABLE)
+        self.assertIsNone(exact.json()["ocr"])
+        self.assertIsNone(latest.json()["ocr"])
         self.assertEqual(latest.json()["analysis"]["status"], "ANALYZED")
         self.assertEqual(latest.json()["analysis"]["fields"][0]["name"], "email")
         with self.store.engine.connect() as connection:
@@ -775,6 +777,7 @@ class ApplicationFormReviewFlowTests(unittest.TestCase):
         idle = self.client.get(path + "/latest")
         self.assertEqual(idle.status_code, 200, idle.text)
         self.assertIsNone(idle.json()["source_precedence"])
+        self.assertIsNone(idle.json()["ocr"])
 
         request_id = "source-precedence-legacy"
         self._complete_review(request_id, "legacy_field")
@@ -792,6 +795,7 @@ class ApplicationFormReviewFlowTests(unittest.TestCase):
         historical = self.client.get(f"{path}/{request_id}")
         self.assertEqual(historical.status_code, 200, historical.text)
         self.assertEqual(historical.json()["source_precedence"], MANUAL_REVIEW_REQUIRED)
+        self.assertIsNone(historical.json()["ocr"])
         self.assertEqual(historical.json()["analysis"]["fields"][0]["name"], "legacy_field")
 
         route_id = self.store.application(self.application_id)["route_id"]
@@ -804,6 +808,124 @@ class ApplicationFormReviewFlowTests(unittest.TestCase):
         self.assertEqual(stale.status_code, 200, stale.text)
         self.assertEqual(stale.json()["state"], "UNKNOWN")
         self.assertIsNone(stale.json()["source_precedence"])
+        self.assertIsNone(stale.json()["ocr"])
+
+    def test_connected_review_persists_safe_ocr_fallback_record_and_readback(self):
+        from fixtures.form_scans import custom_rendered_form
+        from services.applications import form_ocr
+        from services.applications.form_source_precedence import OCR_FALLBACK_ELIGIBLE
+        from workers.application_form_review import handle_form_review as original_handle
+
+        path = f"/profiles/fixture/applications/{self.application_id}/form-reviews"
+        request_id = "ocr-fallback-connected"
+        queued = self.client.post(path, json={"request_id": request_id})
+        self.assertEqual(queued.status_code, 202, queued.text)
+        operation_id = queued.json()["operation_id"]
+        html = b"<form><canvas>PRIVATE_CUSTOM_TEXT</canvas></form>"
+        header = "\t".join(form_ocr._TSV_HEADER)
+        tsv = (
+            header + "\n"
+            "5\t1\t1\t1\t1\t1\t0\t0\t1\t1\t96\tEmail\n"
+            "5\t1\t1\t1\t1\t2\t0\t0\t1\t1\t95\taddress\n"
+        )
+        image = custom_rendered_form()
+        tool_calls = []
+
+        def tool(executable, args, timeout, check=None):
+            tool_calls.append(args)
+            Path(args[1] + ".tsv").write_text(tsv, encoding="utf-8")
+
+        def handle_with_image(store, operation, **kwargs):
+            return original_handle(store, operation, ocr_image=image, **kwargs)
+
+        class FakeResponse:
+            headers = {"content-type": "text/html; charset=utf-8"}
+            content = html
+
+        class FakePublicClient:
+            def __init__(self, website, check=None, total_timeout=None):
+                self.website = website
+                self.check = check
+
+            def get(self, url):
+                self.check()
+                if url != self.website:
+                    raise AssertionError("Worker requested a different URL")
+                response = FakeResponse()
+                response.url = url
+                return response
+
+            def allowed(self, url):
+                return url == self.website
+
+            def close(self):
+                pass
+
+        empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+        with patch.dict("os.environ", {
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_DATABASE_URL": self.database_url,
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+            "MJOBS_OUTPUT_DIR": str(self.root / "documents"),
+        }), (
+            patch("workers.tasks.PublicCompanyClient", FakePublicClient)
+        ), (
+            patch("workers.tasks.handle_form_review", side_effect=handle_with_image)
+        ), (
+            patch("workers.application_form_review.analyze_application_form",
+                  return_value=empty_analysis)
+        ), (
+            patch("workers.application_form_review._DOM_SOURCE_AVAILABLE", "ABSENT")
+        ), (
+            patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE", "ABSENT")
+        ), (
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True)
+        ), (
+            patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True)
+        ), (
+            patch("services.applications.form_ocr.shutil.which",
+                  side_effect=lambda name: "/fake/" + name)
+        ), (
+            patch("services.applications.form_ocr._run_tool", side_effect=tool)
+        ):
+            result = execute_operation(operation_id)
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(len(tool_calls), 1)
+        exact = self.client.get(f"{path}/{request_id}")
+        latest = self.client.get(path + "/latest")
+        self.assertEqual(exact.status_code, 200, exact.text)
+        self.assertEqual(latest.status_code, 200, latest.text)
+        payload = exact.json()
+        self.assertEqual(payload["state"], "COMPLETED")
+        self.assertEqual(payload["source_precedence"], OCR_FALLBACK_ELIGIBLE)
+        self.assertEqual(payload["analysis"], {
+            "status": "REVIEW_REQUIRED",
+            "reason": "OCR_FALLBACK_REVIEW_REQUIRED",
+            "fields": [],
+        })
+        self.assertEqual(payload["ocr"]["reason"], "OCR_TEXT_REVIEW_REQUIRED")
+        self.assertTrue(payload["ocr"]["invoked"])
+        self.assertEqual(
+            payload["ocr"]["lines"],
+            [{"text": "Email address", "confidence": 95}],
+        )
+        self.assertEqual(latest.json(), payload)
+        for text in (exact.text, latest.text):
+            self.assertNotIn("PRIVATE_CUSTOM_TEXT", text)
+            self.assertNotIn("mjobs-form-ocr-", text)
+        with self.store.engine.connect() as connection:
+            receipt = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == "APPLICATION_FORM_REVIEW",
+            )).scalar_one()
+            attempts = connection.execute(select(m.attempts.c.id).where(
+                m.attempts.c.application_id == self.application_id,
+            )).all()
+        self.assertEqual(receipt["ocr"], payload["ocr"])
+        self.assertEqual(receipt["analysis"], payload["analysis"])
+        self.assertEqual(attempts, [])
 
 
 if __name__ == "__main__":
