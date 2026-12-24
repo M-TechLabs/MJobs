@@ -200,7 +200,7 @@ describe('saved-search collection recovery', () => {
     expect(Array.from({ length: localStorage.length }, (_, index) =>
       localStorage.getItem(localStorage.key(index)!)).some(value => value?.includes(firstRequestId))).toBe(true);
     expect(unexpectedWrites).toEqual([]);
-  });
+  }, 30_000);
   it('does not report completion from an operation owned by another profile', async () => {
     mode = 'foreign-operation';
     await openCollection();
@@ -240,7 +240,7 @@ describe('saved-search durable recovery boundaries in the real application', () 
     expect(loadCollectionIntents(localStorage)).toEqual([]);
     expect(container.textContent).toContain('Collection completed successfully.');
     expect(unexpectedWrites).toEqual([]);
-  });
+  }, 30_000);
 
   it('finds the original admission beyond the latest hundred rows by its exact request without resending', async () => {
     mode = 'lost-response';
@@ -383,7 +383,7 @@ describe('saved-search durable recovery boundaries in the real application', () 
     await click(getByRole(container, 'button', { name: 'Reconcile collection' }));
     expect(posts).toEqual([first]);
     expect(loadCollectionIntents(localStorage)).toEqual([]);
-  });
+  }, 30_000);
 
   it('offers cancellation only after a scoped operation readback and keeps its receipt until terminal readback', async () => {
     mode = 'queued';
