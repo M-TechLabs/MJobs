@@ -3500,7 +3500,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-063-performance-learning-history",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-233 authored scope verified in protected PR #1302. Evidence docs/evidence/2026-12-13-mj-req-233-source-rate-bounds.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-234 bounded scope verified in protected PR #1344. Requirement advances to PARTIAL. Evidence docs/evidence/2026-12-13-verified-source-counts-and-pooling.json.\n\n2026-12-13 protected PR #1407. The Jobs view retains one cursor page, preserves compact explicit selections across pages, and retries the failed navigation destination. A single visible job can start a comparison selection. Large datasets in other views and sustained scale remain unverified. Evidence docs/evidence/2026-12-13-protected-local-workflow-evidence.json.\n\n2026-12-14. Protected PR #1436. Four earlier pagination assertions still expected accumulated pages. The regression now exercises the protected bounded page replacement behavior, exact failed-cursor retry, selection continuity and stale response rejection. The production pagination code is unchanged. Sustained performance and pagination in other views remain unverified. Evidence docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json.",
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-233 authored scope verified in protected PR #1302. Evidence docs/evidence/2026-12-13-mj-req-233-source-rate-bounds.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-234 bounded scope verified in protected PR #1344. Requirement advances to PARTIAL. Evidence docs/evidence/2026-12-13-verified-source-counts-and-pooling.json.\n\n2026-12-13 protected PR #1407. The Jobs view retains one cursor page, preserves compact explicit selections across pages, and retries the failed navigation destination. A single visible job can start a comparison selection. Large datasets in other views and sustained scale remain unverified. Evidence docs/evidence/2026-12-13-protected-local-workflow-evidence.json.\n\n2026-12-14. Protected PR #1436. Four earlier pagination assertions still expected accumulated pages. The regression now exercises the protected bounded page replacement behavior, exact failed-cursor retry, selection continuity and stale response rejection. The production pagination code is unchanged. Sustained performance and pagination in other views remain unverified. Evidence docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json.\n\n2026-12-24: Draft PR #2066 (Refs #232) advances MJ-REQ-231; issue stays OPEN/PARTIAL. Initial code/test commit 2cdc8f3adce2b102eb21a6c0d6aaa992d73b2dbd bounded legacy /company-sources/view to 100 rows with truncation metadata and added PostgreSQL audit-index migration and 2,000-source bounded-page probe tests. Review follow-up code/test commit 1878bcc006fd4ddf126b54921906b740205ac9dd makes every acceptance CLI/fixture caller paginate the view (public employer, employer baseline/observe, containment, monitoring, monitoring stack) and fail closed on truncation, missing cursor, duplicates or inconsistent pages, with >100-source unit and real-API SQLite tests. Evidence: docs/evidence/2026-12-24-mj-req-231-postgres-and-legacy-bound.md. Focused exact-tree checks on 1878bcc: 302 passed and 407 subtests (acceptance unit/integration selection); disposable PostgreSQL guard 2 passed; catalogue/progress/dashboard/check_repository/ownership/provenance/diff PASS. Hosted CI, independent exact-head review, full target volumes, browser memory, company workspace source listing and /company-sources registry pagination remain NOT_RUN or open; no migration added; canonical acceptance matrices unchanged.",
       "slice_history": [
         {
           "issue_number": 235,
@@ -3527,6 +3527,24 @@
           "scope": "Ordinary RemoteOK source reads now use the shared bounded client and retain existing observable deadlines, pacing, error categories and fresh response semantics. Broader adapter parity remains open.",
           "validation": [
             "docs/evidence/2026-12-14-mj-req-234-remoteok-shared-client.json"
+          ]
+        },
+        {
+          "name": "Company-source pagination evidence and acceptance caller pagination",
+          "issue": 232,
+          "requirement_id": "MJ-REQ-231",
+          "status": "DRAFT_PARTIAL",
+          "source_commit": "1878bcc006fd4ddf126b54921906b740205ac9dd",
+          "initial_source_commit": "2cdc8f3adce2b102eb21a6c0d6aaa992d73b2dbd",
+          "pr_number": 2066,
+          "pr_url": "https://github.com/MulattoTech/MJobs/pull/2066",
+          "evidence_path": "docs/evidence/2026-12-24-mj-req-231-postgres-and-legacy-bound.md",
+          "recorded_at_utc": "2026-12-24T11:07:56Z",
+          "validation": "PASS: targeted acceptance unit/integration 302 passed and 407 subtests on 1878bcc; disposable PostgreSQL guard 2 passed (audit-index migration and 2,000-source bounded-page probe); catalogue, progress, dashboard, check_repository, ownership index, commit provenance and git diff --check passed.",
+          "limitations": [
+            "Issue #232 / MJ-REQ-231 remains OPEN/PARTIAL; no canonical acceptance promotion.",
+            "Company workspace source listing and GET /company-sources registry remain unpaginated; legacy /company-sources/view requests with <=100 rows still omit pagination metadata.",
+            "Full target volumes, sustained load, browser memory, hosted CI, independent review and local gitleaks remain NOT_RUN or pending; no migration was added."
           ]
         }
       ]

@@ -1,7 +1,9 @@
 # MJ-REQ-231 / #232: bounded legacy company-source view and PostgreSQL verification
 
 Date: 2026-12-24 UTC. Base: `origin/main` `754ee233da0a2d488998aff7064b097348d48b6d`.
-Code/test head: `2cdc8f3adce2b102eb21a6c0d6aaa992d73b2dbd`.
+Initial slice code/test head: `2cdc8f3adce2b102eb21a6c0d6aaa992d73b2dbd`.
+Initial evidence/PR head: `95bcab1e5ed0ce67cd00680e4950117f56bd443f`.
+Review follow-up code/test head: `1878bcc006fd4ddf126b54921906b740205ac9dd`.
 MJ-REQ-231 / issue #232 remains **PARTIAL**; this is a `Refs #232` slice.
 
 ## Changes
@@ -40,6 +42,47 @@ MJ-REQ-231 / issue #232 remains **PARTIAL**; this is a `Refs #232` slice.
   #2019 adds `20261224aa01`; adding another migration on the same parent would
   create a migration-head conflict.
 
+## Review follow-up (NO-GO on 95bcab1e5)
+
+The independent review found that acceptance CLI/fixture callers still called
+`/company-sources/view` without pagination and could silently use only the
+first 100 sources. The follow-up code/test commit
+`1878bcc006fd4ddf126b54921906b740205ac9dd` addresses that:
+
+- Added `cli/company_source_pages.py` (`read_company_source_pages`) to fetch
+  the paginated envelope (`company_sources`, `total_count`, `limit`,
+  `has_more`, `next_cursor`) with `limit=100` and cursor continuation until
+  `has_more` is false. It fails closed on legacy/missing pagination fields,
+  `has_more` without a cursor, unexpected cursors, cursor cycles, duplicate
+  IDs, changing `total_count`, a short final page, wrong `limit` echo and
+  over-budget totals (default budget 10,000 rows).
+- Wired every direct caller through it: `_sources` in
+  `cli/acceptance_public_employer.py`; `_sources` used by both baseline and
+  observation in `cli/acceptance_employer.py`; `_read_company_source_view` used
+  by `capture_stripe_domain` in `cli/acceptance_containment.py`;
+  `_company_source_rows` used by `_select` in `cli/acceptance_monitoring.py`;
+  and `fetch_company_source_view` used by `view()` in
+  `fixtures/company_monitoring_stack.py`.
+- Added 16 unit tests in
+  `tests/unit/test_acceptance_company_source_pagination_232.py` covering more
+  than 100 sources for the shared helper and each caller, plus the fail-closed
+  matrix, and a real SQLite API integration test in
+  `tests/integration/test_acceptance_company_source_pagination_232.py` with 105
+  sources across all five callers. Updated existing unit-test transport stubs
+  to return the paginated envelope.
+- Planning records were updated in `planning/PR_QUEUE.json` (MJ-PR-063) and
+  `planning/IMPLEMENTATION_STATE.json` (partial capability entry plus
+  `updated_at`); canonical acceptance matrices remain unchanged.
+
+Combined targeted acceptance test run on code/test tree
+`1878bcc006fd4ddf126b54921906b740205ac9dd`:
+
+```text
+python -m pytest -q tests/unit/test_acceptance_company_source_pagination_232.py tests/unit/test_acceptance_monitoring.py tests/unit/test_acceptance_containment.py tests/unit/test_acceptance_public_source.py tests/unit/test_company_monitoring_stack.py tests/unit/test_acceptance_employer_verification_opt_in.py tests/integration/test_acceptance_company_source_pagination_232.py tests/integration/test_acceptance_public_employer.py tests/integration/test_acceptance_monitoring_read_consistency.py tests/unit/test_acceptance_public_employer_shortlist.py
+```
+
+Result: **302 passed, 407 subtests passed in 64.57s**.
+
 ## Commands and results on the exact code/test tree
 
 Targeted SQLite tests:
@@ -77,7 +120,7 @@ with the leading `action` and `entity_id` conditions, then applied the
 PostgreSQL migration test and the bounded legacy response check passed in the
 same run.
 
-Repository checks (final tree):
+Repository checks and provenance attribution:
 
 ```text
 python -m tools.verification.catalogue                 -> PASS
@@ -85,10 +128,19 @@ python -m tools.verification.progress validate         -> PASS
 python -m tools.verification.progress_dashboard --check -> CURRENT
 python -m tools.ci.check_repository                    -> PASS (0 errors)
 python -m tools.ownership_index --check                -> current
-python -m tools.verification.commit_provenance --commit HEAD -> PASS (4 source files)
 python -m py_compile <edited and new Python files>     -> PASS
 git diff --check                                       -> PASS
 ```
+
+Provenance results, attributed to the exact commits they covered:
+
+- `2cdc8f3adce2b102eb21a6c0d6aaa992d73b2dbd`: `commit_provenance --commit HEAD`
+  -> **PASS: provenance complete for 4 source files** (initial code/tests).
+- `95bcab1e5ed0ce67cd00680e4950117f56bd443f`: `commit_provenance --commit HEAD`
+  -> **PASS: no source-code changes in this commit** (evidence-only commit; the
+  4-source PASS belongs to `2cdc8f3`, not to `95bcab1`).
+- `1878bcc006fd4ddf126b54921906b740205ac9dd`: `commit_provenance --commit HEAD`
+  -> **PASS: provenance complete for 11 source files** (review follow-up).
 
 ## Limitations and remaining gaps
 
@@ -114,8 +166,8 @@ git diff --check                                       -> PASS
   metadata appears only when truncation occurs (101 or more sources). Callers
   should send `limit`/`cursor` explicitly to page large datasets.
 - Full local suites, full integration/browser/Redis runs, and the other stated
-  volumes remain NOT_RUN. Canonical planning and acceptance matrices were not
-  modified; MJ-REQ-231 remains PARTIAL.
+  volumes remain NOT_RUN. Canonical acceptance matrices were not modified;
+  MJ-REQ-231 remains PARTIAL.
 
 No live credentials, external submissions, paid services, owner decisions,
 settings/secrets/rulesets changes, force-pushes or deletes were used. No files
