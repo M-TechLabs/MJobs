@@ -25,7 +25,7 @@ from services.discovery.sources.contract import (
     SourceCompany, SourceItem,
 )
 from services.discovery.sources.errors import SourceError
-from services.discovery.sources.http_client import SourceHttpClient
+from services.discovery.sources.http_client import RateGate, SourceHttpClient
 from services.discovery.sources.structured_text import structured_text
 
 API_URL = "https://api.yubhub.co/search?q=Backend+Engineer&perPage=10&country=US&arrangement=remote"
@@ -187,9 +187,8 @@ class YubHub:
         self.rate_limit = rate_limit
         self.concurrency = concurrency
         self._request_slots = threading.BoundedSemaphore(concurrency)
-        self._rate_lock = threading.Lock()
+        self._rate_gate = RateGate()
         self._status_lock = threading.Lock()
-        self._last_request = None
         self.status = "NOT_CHECKED"
 
     def capabilities(self):
@@ -206,18 +205,8 @@ class YubHub:
             self.status = status
 
     def _wait_for_rate_limit(self):
-        interval = 60.0 / self.rate_limit
-        with self._rate_lock:
-            current = time.monotonic()
-            scheduled = (current if self._last_request is None else
-                         max(current, self._last_request + interval))
-            self._last_request = scheduled
-        while True:
-            self.check()
-            delay = scheduled - time.monotonic()
-            if delay <= 0:
-                return
-            time.sleep(min(delay, POLL_INTERVAL))
+        self._rate_gate.wait(self.rate_limit, check=self.check,
+                             poll_interval=POLL_INTERVAL)
 
     def _new_http_client(self, max_response_bytes, *, pool=False, check=None):
         return SourceHttpClient(

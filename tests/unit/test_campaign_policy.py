@@ -27,14 +27,20 @@ class CampaignPolicyTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE))
         self.save_campaign()
 
-    def save_campaign(self, *, enabled=True, mode="APPROVED_PROFILE_ONLY", company_limit=2):
+    def save_campaign(self, *, enabled=True, mode="APPROVED_PROFILE_ONLY",
+                      hourly_limit=None, daily_limit=None, company_limit=2):
+        limits = {"company": company_limit}
+        if hourly_limit is not None:
+            limits["hourly"] = hourly_limit
+        if daily_limit is not None:
+            limits["daily"] = daily_limit
         save_search_profile(self.store, {
             "id": "campaign-policy", "profile_id": "fixture", "name": "Policy campaign",
             "enabled": enabled, "source_ids": [],
             "include_titles": ["Systems Engineer"],
             "campaign_configuration": {
                 "document_policy": {"mode": mode},
-                "limits": {"company": company_limit},
+                "limits": limits,
             },
         })
         return get_search_profile(self.store, "campaign-policy")
@@ -81,6 +87,47 @@ class CampaignPolicyTests(unittest.TestCase):
         ).company_limit, 0)
         self.assertFalse(global_policy.external_submissions_enabled)
 
+    def test_campaign_hourly_and_daily_caps_never_raise_global_caps_and_validate(self):
+        global_policy = Policy(
+            external_submissions_enabled=False,
+            hourly_limit=7, daily_limit=9, company_limit=5,
+        )
+        effective = effective_submission_policy(
+            global_policy, {"hourly": 2, "daily": 3, "company": 4},
+        )
+        self.assertEqual(
+            (effective.hourly_limit, effective.daily_limit, effective.company_limit),
+            (2, 3, 4),
+        )
+        self.assertFalse(effective.external_submissions_enabled)
+        stricter = effective_submission_policy(
+            Policy(
+                external_submissions_enabled=False,
+                hourly_limit=1, daily_limit=2, company_limit=1,
+            ),
+            {"hourly": 5, "daily": 6, "company": 2},
+        )
+        self.assertEqual(
+            (stricter.hourly_limit, stricter.daily_limit, stricter.company_limit),
+            (1, 2, 1),
+        )
+        zero = effective_submission_policy(
+            Policy(
+                external_submissions_enabled=False,
+                hourly_limit=0, daily_limit=0, company_limit=0,
+            ),
+            {"hourly": 5, "daily": 6, "company": 2},
+        )
+        self.assertEqual(
+            (zero.hourly_limit, zero.daily_limit, zero.company_limit),
+            (0, 0, 0),
+        )
+        for invalid in (
+                None, [], {"hourly": 0}, {"hourly": 101}, {"daily": True},
+                {"daily": "1"}, {"company": -1}, {"unknown": 1}):
+            with self.subTest(limits=invalid), self.assertRaises(CampaignPolicyError):
+                effective_submission_policy(global_policy, invalid)
+
     def test_unlinked_application_keeps_global_policy_unchanged(self):
         global_policy = configured_submission_policy({})
         with self.store.engine.connect() as connection:
@@ -91,6 +138,7 @@ class CampaignPolicyTests(unittest.TestCase):
         self.assertEqual(effective, global_policy)
 
     def test_submission_policy_uses_preparation_receipt_and_fails_closed_when_changed(self):
+        self.save_campaign(hourly_limit=4, daily_limit=6, company_limit=2)
         campaign = get_search_profile(self.store, "campaign-policy")
         version = campaign["criteria"]["campaign_configuration"]["configuration_version"]
         with self.store.engine.begin() as connection:
@@ -103,9 +151,14 @@ class CampaignPolicyTests(unittest.TestCase):
                 }},
             ))
         application = {"id": "application-policy", "profile_id": "fixture"}
-        global_policy = Policy(external_submissions_enabled=False, company_limit=5)
+        global_policy = Policy(
+            external_submissions_enabled=False,
+            hourly_limit=9, daily_limit=12, company_limit=5,
+        )
         with self.store.engine.connect() as connection:
             effective = submission_policy_for_application(connection, application, global_policy)
+        self.assertEqual(effective.hourly_limit, 4)
+        self.assertEqual(effective.daily_limit, 6)
         self.assertEqual(effective.company_limit, 2)
         self.assertFalse(effective.external_submissions_enabled)
 
