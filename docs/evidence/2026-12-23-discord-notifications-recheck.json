@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-204.N03",
+  "parent_requirement": "MJ-REQ-204",
+  "issue": "https://github.com/M-TechLabs/MJobs/issues/364",
+  "recorded_at_utc": "2026-12-23T22:20:17Z",
+  "source": {
+    "repository": "M-TechLabs/MJobs",
+    "tested_sha": "b048446360c96d814ef571630f9d13938641418a",
+    "tested_tree": "43565d341bd56ae306ac141e6161041dd635a7ab",
+    "base_commit": "7649414d9a07b9e12086d216a5ece16b1abd7bca",
+    "branch": "MulattoTech/r-364",
+    "scope": "Provider privacy hardening and deterministic tests were verified at this exact source revision. The follow-up commit on this branch changes only documentation, evidence, area contract and ownership index files; it does not change provider source or tests."
+  },
+  "acceptance": {
+    "result": "PARTIAL",
+    "criteria": [
+      {
+        "criterion": "Declare exact capabilities supported rather than implying unsupported behavior.",
+        "result": "PASS",
+        "evidence": "python -m cli.notifications capabilities exits 0 and reports the Discord descriptor: server execution, operator-managed webhook token env/file authentication, generic text, bounded request, no redirects, server acknowledgement only, mentions disabled, read-only webhook validation, and exact unsupported surfaces including device receipts, exactly-once delivery, attachments, embeds, mentions, thread routing, email, direct application submission, historical event streams, channel follower webhooks, message readback/edit/delete and webhook metadata mutation."
+      },
+      {
+        "criterion": "Add deterministic fixtures/contract tests.",
+        "result": "PASS",
+        "evidence": "1214 notification unit tests passed with 1 POSIX-only skip and 9 subtests; 245 notification integration tests passed with 3 skips (2 PostgreSQL-only, 1 opt-in local ntfy smoke) and 5 subtests. All Discord HTTP behavior used synthetic credentials with mock or owned-loopback transports. New deterministic tests cover disabled-by-default configuration, webhook secret handling only through env/file selectors, direct invalid webhook ID rejection before credential or route construction, config repr omission, and CLI status/capabilities/validate non-export."
+      },
+      {
+        "criterion": "Perform bounded live read-only validation where appropriate and safe.",
+        "result": "NOT_RUN",
+        "evidence": "The bounded read-only Get Webhook with Token surface is implemented in DiscordProvider.validate, validate_provider and the explicit CLI validate command, with fixed discord.com route, GET only, no journal or application database writes, bounded timeout and sanitized output, and is covered by deterministic mock and owned-loopback wire tests. Live validation was NOT_RUN because no notification configuration or Discord credential was available and the task scope kept external provider network calls OFF. No external Discord GET or POST was made."
+      },
+      {
+        "criterion": "Record limitations and last-tested evidence.",
+        "result": "PASS",
+        "evidence": "This record is bound to tested_sha and tested_tree; docs/NOTIFICATIONS.md documents provider behavior, read-only validation availability, limitations, and this latest evidence record while retaining the historical 2026-12-06 record."
+      },
+      {
+        "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
+        "result": "PASS",
+        "evidence": "No circumvention was added or exercised. No external Discord network request was made."
+      }
+    ],
+    "parent_requirement": "MJ-REQ-204 remains unchanged and is not accepted by this child verification."
+  },
+  "local_validation": [
+    {
+      "command": "python -m pytest -q -rs <all 33 tests/unit files matching notification|discord|slack|ntfy|email|webhook_private>",
+      "result": "PASS",
+      "summary": "1214 passed, 1 skipped, 9 subtests passed in 17.76s on tested_sha b048446360c96d814ef571630f9d13938641418a.",
+      "skips": "Actual POSIX owner/mode enforcement in tests/unit/test_notification_credential_stability.py is unavailable on Windows; synthetic metadata cases executed separately."
+    },
+    {
+      "command": "python -m pytest -q -rs <all 22 tests/integration files matching notification|discord|slack|ntfy|email>",
+      "result": "PARTIAL",
+      "summary": "245 passed, 3 skipped, 5 subtests passed in 65.73s on tested_sha b048446360c96d814ef571630f9d13938641418a.",
+      "skips": "Two PostgreSQL-only parameterizations in tests/integration/test_notification_delivery.py skipped because MJOBS_TEST_POSTGRES_URL was absent; one opt-in local ntfy smoke in tests/integration/test_ntfy_live.py was not enabled."
+    },
+    {
+      "command": "python -m cli.notifications capabilities",
+      "result": "PASS",
+      "summary": "Exit 0; Discord descriptor contains exact supported guarantees and unsupported surfaces, including read_only_webhook_validation."
+    }
+  ],
+  "planning_validation": [
+    {
+      "command": "python tools/ownership_index.py --write / python -m tools.ownership_index --check",
+      "result": "PASS",
+      "summary": "Ownership index regenerated after adding services/notifications/AREA.md; freshness check passed."
+    },
+    {
+      "command": "python -m tools.ci.check_repository",
+      "result": "PASS",
+      "summary": "Public repository policy check passed with 0 errors."
+    },
+    {
+      "command": "python -m tools.verification.catalogue",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress validate",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.progress_dashboard --check",
+      "result": "PASS: dashboard current."
+    }
+  ],
+  "live_validation": {
+    "discord_get_webhook_with_token": "NOT_RUN: no selected notification configuration or Discord token was available and task scope kept live provider network calls OFF.",
+    "discord_webhook_post": "NOT_RUN: external Discord message publication remained off.",
+    "provider_delivery_or_recipient_receipt": "NOT_RUN"
+  },
+  "limitations": [
+    "Discord's read-only webhook metadata operation requires an operator-managed webhook token; no credential was supplied for this run and no external Discord request was made.",
+    "Two PostgreSQL-only notification integration parameterizations were skipped; SQLite-backed integration cases passed.",
+    "One POSIX-only credential mode unit check was skipped on Windows; Windows and synthetic metadata cases executed.",
+    "One opt-in local ntfy smoke was not enabled; it is unrelated to Discord delivery.",
+    "No real Discord delivery, recipient receipt, device delivery, exactly-once delivery, deployment, hosted exact-head check, or parent MJ-REQ-204 acceptance is claimed.",
+    "MJ-REQ-204.N03 remains PARTIAL because its bounded live read-only validation criterion is NOT_RUN."
+  ]
+}
