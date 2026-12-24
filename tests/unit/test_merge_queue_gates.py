@@ -272,7 +272,7 @@ MAIN_INTEGRATION_REF = 'M-TechLabs/MJobs/.github/workflows/integration.yml@refs/
 
 
 def _runner_labels(runner, *, event, fork=False, variable='', until=str(NOW + 900), template=False,
-                   ref='refs/heads/main', workflow_ref=MAIN_INTEGRATION_REF):
+                   ref='refs/heads/main', workflow_ref=MAIN_INTEGRATION_REF, shard=0):
     """Offline expression oracle for event-specific runner isolation assertions."""
     import json
     if not runner.startswith('${{'):
@@ -286,6 +286,7 @@ def _runner_labels(runner, *, event, fork=False, variable='', until=str(NOW + 90
         'github.ref': repr(ref),
         'github.workflow_ref': repr(workflow_ref),
         'needs.changes.outputs.local': repr('true' if local_available(variable, until, NOW) else 'false'),
+        'matrix.shard': repr(shard),
     }
     for token, value in values.items():
         expression = expression.replace(token, value)
@@ -319,19 +320,29 @@ def test_integration_changes_job_uses_its_own_switch_and_heartbeat():
     assert job['outputs']['local'] == '${{ steps.route.outputs.local }}'
     step = next(step for step in job['steps'] if step.get('id') == 'route')
     assert step['env'] == {'MJOBS_LOCAL_SWITCH': '${{ vars.MJOBS_INTEGRATION_RUNS_ON }}',
-                           'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_DOCKER_UNTIL }}'}
+                           'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_DOCKER_UNTIL }}',
+                           'GH_TOKEN': '${{ github.token }}'}
+    assert job['permissions'] == {'actions': 'read', 'contents': 'read', 'pull-requests': 'read'}
 
 
 @pytest.mark.parametrize('event,fork,template,local', [
     ('pull_request', False, False, True), ('pull_request', True, False, False),
     ('workflow_dispatch', False, False, True), ('workflow_dispatch', False, True, False),
-    ('merge_group', False, False, False), ('schedule', False, False, False),
+    ('schedule', False, False, False),
 ])
 def test_integration_shard_routing(event, fork, template, local):
     labels = _runner_labels(ROUTED_DOCKER_RUNS_ON, event=event, fork=fork, template=template,
                             variable='mtl-local')
     assert labels == ({'self-hosted', 'linux', 'x64', 'mtl-local-large'} if local else {'ubuntu-24.04'})
     assert _runner_labels(ROUTED_DOCKER_RUNS_ON, event=event, fork=fork, template=template) == {'ubuntu-24.04'}
+
+
+@pytest.mark.parametrize('shard,local', [(0, True), (1, True), (2, False), (7, False)])
+def test_merge_group_takes_the_large_pool_for_only_two_shards(shard, local):
+    labels = _runner_labels(ROUTED_DOCKER_RUNS_ON, event='merge_group', variable='mtl-local', shard=shard)
+    assert labels == ({'self-hosted', 'linux', 'x64', 'mtl-local-large'} if local else {'ubuntu-24.04'})
+    # The heartbeat or queue answer falling back keeps every merge-group shard hosted.
+    assert _runner_labels(ROUTED_DOCKER_RUNS_ON, event='merge_group', shard=shard) == {'ubuntu-24.04'}
 
 
 @pytest.mark.parametrize('ref,workflow_ref', [
@@ -363,7 +374,16 @@ def test_missing_expired_or_implausible_heartbeat_stays_hosted(until):
     assert _runner_labels(ROUTED_RUNS_ON, event='pull_request', variable='mtl-local', until=until) == {'ubuntu-24.04'}
 
 
+def _clear_route_environment(monkeypatch):
+    """Drop ambient GitHub runner variables so route tests decide their own event."""
+    for name in ('GITHUB_EVENT_NAME', 'GITHUB_REF', 'GITHUB_SHA', 'GITHUB_RUN_ID',
+                 'GITHUB_REPOSITORY', 'GH_TOKEN', 'GITHUB_OUTPUT'):
+        monkeypatch.delenv(name, raising=False)
+
+
 def test_route_writes_the_job_output(tmp_path, monkeypatch):
+    _clear_route_environment(monkeypatch)
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'pull_request')
     output = tmp_path / 'out'
     monkeypatch.setenv('GITHUB_OUTPUT', str(output))
     monkeypatch.setenv('MJOBS_LOCAL_SWITCH', 'mtl-local')
@@ -501,3 +521,306 @@ def test_web_caps_vitest_workers_only_on_the_local_runner():
     cap = next(i for i, step in enumerate(steps) if 'VITEST_MAX_WORKERS=2' in step.get('run', ''))
     assert steps[cap]['if'] == "runner.environment == 'self-hosted'"
     assert cap < next(i for i, step in enumerate(steps) if step.get('run') == 'npm test --prefix apps/web')
+
+
+BASE = '0' * 40
+H1 = '1' * 40
+H2 = '2' * 40
+RUN = '4' * 40
+STALE = '5' * 40
+
+
+def _entry(number, *, head=None, base=None, fork=False, head_repository=True):
+    pull = {'number': number, 'isCrossRepository': fork}
+    if head_repository:
+        pull['headRepository'] = {'isFork': fork}
+    return {
+        'pullRequest': pull,
+        'headCommit': {'oid': head} if head is not None else None,
+        'baseCommit': {'oid': base} if base is not None else None,
+    }
+
+
+def _queue(*nodes, more=False):
+    return {'data': {'repository': {'mergeQueue': {'entries': {
+        'pageInfo': {'hasNextPage': more}, 'nodes': list(nodes)}}}}}
+
+
+def _runs(*items):
+    return {'workflow_runs': [
+        {'id': run_id, 'event': 'merge_group', 'status': status} for run_id, status in items
+    ]}
+
+
+def _group_ref(number):
+    return f'refs/heads/gh-readonly-queue/main/pr-{number}-' + 'a' * 40
+
+
+def _on_base(oid):
+    return oid == BASE
+
+
+@pytest.mark.parametrize('ref,expected', [
+    (_group_ref(1993), 1993),
+    ('refs/heads/gh-readonly-queue/release/main/pr-7-' + 'b' * 40, 7),
+    ('refs/heads/main', None),
+    ('refs/pull/1993/merge', None),
+    ('refs/heads/gh-readonly-queue/main/pr-0-' + 'a' * 40, None),
+    ('refs/heads/gh-readonly-queue/main/pr-1993-' + 'A' * 40, None),
+    ('refs/heads/gh-readonly-queue/main/pr-1993-' + 'a' * 39, None),
+    ('', None),
+    (None, None),
+])
+def test_only_merge_group_refs_name_a_group_pr(ref, expected):
+    assert local_route.group_pr_number(ref) == expected
+
+
+OK_QUEUE = _queue(_entry(100, head=RUN, base=BASE))
+
+
+@pytest.mark.parametrize('reply,group,sha,on_main,allowed', [
+    (OK_QUEUE, 100, RUN, _on_base, True),
+    (OK_QUEUE, 999, RUN, _on_base, False),
+    (OK_QUEUE, 100, H1, _on_base, False),  # entry headCommit must equal this run SHA
+    (_queue(_entry(100, head=RUN, base=BASE), _entry(101)), 100, RUN, _on_base, True),
+    (_queue(_entry(100, head=RUN, base=BASE), _entry(101, head=None, base=BASE)), 100, RUN, _on_base, True),
+    (_queue(_entry(100), _entry(200, head=RUN, base=BASE)), 200, RUN, _on_base, True),
+    (_queue(_entry(100, head=RUN, base=BASE, fork=True)), 100, RUN, _on_base, False),
+    (_queue(_entry(100, head=RUN, base=BASE, head_repository=False)), 100, RUN, _on_base, False),
+    (_queue(_entry(100, head=RUN, base=None)), 100, RUN, _on_base, False),
+    (_queue(_entry(100, head=RUN, base=RUN)), 100, RUN, _on_base, False),
+    (_queue(_entry(100, head=RUN, base=RUN), _entry(101, head=RUN, base=BASE)), 100, RUN, _on_base, False),
+    (_queue(_entry(100, head=RUN, base=BASE), more=True), 100, RUN, _on_base, False),
+    (_queue(), 100, RUN, _on_base, False),
+    (None, 100, RUN, _on_base, False),
+    ({**OK_QUEUE, 'errors': [{'message': 'partial'}]}, 100, RUN, _on_base, False),
+    ({'data': {'repository': {'mergeQueue': None}}}, 100, RUN, _on_base, False),
+    ({'data': None}, 100, RUN, _on_base, False),
+    (OK_QUEUE, 100, 'a' * 39, _on_base, False),
+])
+def test_queue_entry_binds_the_run_merge_commit(reply, group, sha, on_main, allowed):
+    assert local_route.queue_run_is_fork_free(reply, group, sha, on_main) is allowed
+
+
+def test_commit_range_walks_every_included_queue_entry_to_main():
+    reply = _queue(
+        _entry(100, head=H1, base=BASE),
+        _entry(200, head=RUN, base=H1),
+    )
+    seen = []
+
+    def on_main(oid):
+        seen.append(oid)
+        return oid == BASE
+
+    assert local_route.queue_run_is_fork_free(reply, 200, RUN, on_main) is True
+    assert seen == [BASE]
+    assert local_route.queue_run_is_fork_free(reply, 200, RUN, lambda oid: False) is False
+
+
+def test_commit_range_rejects_a_cycle_or_unverifiable_stale_base():
+    cycle = _queue(_entry(100, head=H1, base=H2), _entry(200, head=H2, base=H1))
+    assert local_route.queue_run_is_fork_free(cycle, 200, H2, lambda oid: True) is False
+    stale = _queue(_entry(100, head=RUN, base=STALE))
+    assert local_route.queue_run_is_fork_free(stale, 100, RUN, lambda oid: oid == STALE) is True
+    assert local_route.queue_run_is_fork_free(stale, 100, RUN, lambda oid: False) is False
+
+
+@pytest.mark.parametrize('reply,current,oldest', [
+    (_runs((42, 'in_progress')), 42, True),
+    (_runs((42, 'queued')), 42, True),
+    (_runs((41, 'in_progress'), (42, 'queued')), 42, False),
+    (_runs((41, 'completed'), (42, 'in_progress')), 42, True),
+    (_runs((41, 'completed')), 42, False),
+    (_runs((42, 'completed')), 42, False),
+    (_runs(), 42, False),
+    (None, 42, False),
+    ({'workflow_runs': [{'id': 42, 'event': 'pull_request', 'status': 'in_progress'}]}, 42, False),
+    ({'workflow_runs': [{'id': 42, 'event': 'merge_group', 'status': 'weird'}]}, 42, False),
+    (_runs((42, 'in_progress')), None, False),
+])
+def test_only_the_oldest_active_merge_group_may_take_local_shards(reply, current, oldest):
+    assert local_route.is_oldest_active_merge_group(reply, current) is oldest
+
+
+def _route_env(monkeypatch, *, number=100, sha=RUN, run_id='42'):
+    _clear_route_environment(monkeypatch)
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'merge_group')
+    monkeypatch.setenv('GITHUB_REF', _group_ref(number))
+    monkeypatch.setenv('GITHUB_SHA', sha)
+    monkeypatch.setenv('GITHUB_RUN_ID', run_id)
+    monkeypatch.setenv('MJOBS_LOCAL_SWITCH', 'mtl-local')
+    monkeypatch.setenv('MJOBS_LOCAL_UNTIL', str(int(time.time()) + 900))
+
+
+@pytest.mark.parametrize('queue_reply,active_reply,on_main,expected', [
+    (OK_QUEUE, _runs((42, 'in_progress')), True, 'local=true'),
+    (OK_QUEUE, _runs((41, 'in_progress'), (42, 'queued')), True, 'local=false'),
+    (OK_QUEUE, _runs((41, 'completed'), (42, 'in_progress')), True, 'local=true'),
+    (OK_QUEUE, None, True, 'local=false'),
+    (None, _runs((42, 'in_progress')), True, 'local=false'),
+    (OK_QUEUE, _runs((42, 'in_progress')), False, 'local=false'),
+    (_queue(_entry(100, head=RUN, base=BASE, fork=True)), _runs((42, 'in_progress')), True, 'local=false'),
+])
+def test_route_checks_queue_and_oldest_active_run_for_merge_groups(
+        monkeypatch, capsys, queue_reply, active_reply, on_main, expected):
+    _route_env(monkeypatch)
+    monkeypatch.setattr(local_route, 'fetch_queue', lambda: queue_reply)
+    monkeypatch.setattr(local_route, 'fetch_active_merge_group_runs', lambda: active_reply)
+    monkeypatch.setattr(local_route, 'commit_on_main', lambda oid: on_main and oid == BASE)
+    assert local_route.main() == 0
+    assert capsys.readouterr().out.strip() == expected
+
+
+def test_route_skips_all_lookups_for_pull_requests(monkeypatch, capsys):
+    _clear_route_environment(monkeypatch)
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'pull_request')
+    monkeypatch.setenv('GITHUB_REF', 'refs/pull/123/merge')
+    monkeypatch.setenv('MJOBS_LOCAL_SWITCH', 'mtl-local')
+    monkeypatch.setenv('MJOBS_LOCAL_UNTIL', str(int(time.time()) + 900))
+
+    def fail():
+        raise AssertionError('pull requests must not read the merge queue')
+
+    monkeypatch.setattr(local_route, 'fetch_queue', fail)
+    monkeypatch.setattr(local_route, 'fetch_active_merge_group_runs', fail)
+    assert local_route.main() == 0
+    assert capsys.readouterr().out.strip() == 'local=true'
+
+
+def test_route_keeps_a_malformed_merge_group_ref_hosted(monkeypatch, capsys):
+    _route_env(monkeypatch)
+    monkeypatch.setenv('GITHUB_REF', 'refs/heads/main')
+    calls = []
+    monkeypatch.setattr(local_route, 'fetch_queue', lambda: calls.append(1))
+    monkeypatch.setattr(local_route, 'fetch_active_merge_group_runs', lambda: calls.append(1))
+    assert local_route.main() == 0
+    assert capsys.readouterr().out.strip() == 'local=false'
+    assert calls == []
+
+
+def test_route_keeps_a_missing_run_id_hosted(monkeypatch, capsys):
+    _route_env(monkeypatch)
+    monkeypatch.setenv('GITHUB_RUN_ID', '')
+    monkeypatch.setattr(local_route, 'fetch_queue', lambda: OK_QUEUE)
+    monkeypatch.setattr(local_route, 'commit_on_main', _on_base)
+    calls = []
+    monkeypatch.setattr(local_route, 'fetch_active_merge_group_runs', lambda: calls.append(1))
+    assert local_route.main() == 0
+    assert capsys.readouterr().out.strip() == 'local=false'
+    assert calls == []
+
+
+def test_fetch_queue_requires_token_and_repository(monkeypatch):
+    monkeypatch.delenv('GH_TOKEN', raising=False)
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'M-TechLabs/MJobs')
+    assert local_route.fetch_queue() is None
+    monkeypatch.setenv('GH_TOKEN', 'synthetic-token')
+    monkeypatch.setenv('GITHUB_REPOSITORY', '')
+    assert local_route.fetch_queue() is None
+
+
+def test_transport_failures_are_hosted(monkeypatch):
+    from http.client import IncompleteRead
+
+    monkeypatch.setenv('GH_TOKEN', 'synthetic-token')
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'M-TechLabs/MJobs')
+
+    def fail(*args, **kwargs):
+        raise IncompleteRead(b'')
+
+    monkeypatch.setattr(local_route.urllib.request, 'urlopen', fail)
+    assert local_route.fetch_queue() is None
+    assert local_route.commit_on_main(BASE) is False
+    assert local_route.fetch_active_merge_group_runs() is None
+
+
+class _Reply:
+    def __init__(self, payload):
+        import json
+        self.body = json.dumps(payload).encode('utf-8')
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def test_fetch_queue_posts_the_queue_query_with_the_workflow_token(monkeypatch):
+    import json
+
+    captured = {}
+
+    def fake_urlopen(request, timeout):
+        captured['url'] = request.full_url
+        captured['auth'] = request.get_header('Authorization')
+        captured['body'] = json.loads(request.data.decode('utf-8'))
+        captured['timeout'] = timeout
+        return _Reply(OK_QUEUE)
+
+    monkeypatch.setattr(local_route.urllib.request, 'urlopen', fake_urlopen)
+    monkeypatch.setenv('GH_TOKEN', 'synthetic-token')
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'M-TechLabs/MJobs')
+    monkeypatch.setenv('GITHUB_GRAPHQL_URL', 'https://api.github.example/graphql')
+    reply = local_route.fetch_queue()
+    assert reply == OK_QUEUE
+    assert captured == {
+        'url': 'https://api.github.example/graphql',
+        'auth': 'Bearer synthetic-token',
+        'body': {'query': local_route.QUEUE_QUERY,
+                 'variables': {'owner': 'M-TechLabs', 'name': 'MJobs'}},
+        'timeout': 20,
+    }
+    assert 'headCommit{oid}' in local_route.QUEUE_QUERY
+    assert 'baseCommit{oid}' in local_route.QUEUE_QUERY
+
+
+@pytest.mark.parametrize('payload,allowed', [
+    ({'status': 'identical', 'behind_by': 0}, True),
+    ({'status': 'ahead', 'behind_by': 0, 'ahead_by': 2}, True),
+    ({'status': 'behind', 'behind_by': 2}, False),
+    ({'status': 'diverged', 'behind_by': 0}, False),
+    ({'status': 'ahead', 'behind_by': 1}, False),
+    (None, False),
+])
+def test_commit_on_main_requires_verified_main_ancestry(monkeypatch, payload, allowed):
+    captured = {}
+
+    def fake_urlopen(request, timeout):
+        captured['url'] = request.full_url
+        captured['auth'] = request.get_header('Authorization')
+        return _Reply(payload)
+
+    monkeypatch.setattr(local_route.urllib.request, 'urlopen', fake_urlopen)
+    monkeypatch.setenv('GH_TOKEN', 'synthetic-token')
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'M-TechLabs/MJobs')
+    monkeypatch.setenv('GITHUB_API_URL', 'https://api.github.example')
+    assert local_route.commit_on_main(BASE) is allowed
+    assert captured == {
+        'url': f'https://api.github.example/repos/M-TechLabs/MJobs/compare/{BASE}...main',
+        'auth': 'Bearer synthetic-token',
+    }
+
+
+def test_fetch_active_merge_group_runs_uses_the_workflow_runs_endpoint(monkeypatch):
+    captured = {}
+
+    def fake_urlopen(request, timeout):
+        captured['url'] = request.full_url
+        captured['auth'] = request.get_header('Authorization')
+        return _Reply(_runs((42, 'in_progress')))
+
+    monkeypatch.setattr(local_route.urllib.request, 'urlopen', fake_urlopen)
+    monkeypatch.setenv('GH_TOKEN', 'synthetic-token')
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'M-TechLabs/MJobs')
+    monkeypatch.setenv('GITHUB_API_URL', 'https://api.github.example')
+    assert local_route.fetch_active_merge_group_runs() == _runs((42, 'in_progress'))
+    assert captured == {
+        'url': 'https://api.github.example/repos/M-TechLabs/MJobs/actions/workflows/'
+               'integration.yml/runs?event=merge_group&per_page=50',
+        'auth': 'Bearer synthetic-token',
+    }
