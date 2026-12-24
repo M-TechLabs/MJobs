@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-19T23:23:43Z",
+  "generated_at": "2026-12-24T01:46:25Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -438,8 +438,11 @@
       ]
     },
     "MJ-REF-059": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-24-mj-ref-059-interview-feedback-history.json"
+      ],
+      "note": "All three acceptance criteria are exercised by merged PRs #1757/#1921 and local focused Vitest, mounted Chromium browser, build and lint checks on main 9f2fdf5fa; overall remains PARTIAL because prerequisite MJ-REF-058 is PARTIAL and issue #469 is open. Hosted/live acceptance is not claimed."
     }
   },
   "commercial_features": {
