@@ -15,10 +15,11 @@ concurrency:
 jobs:
   changes:
     name: Scope / heavy jobs needed
-    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.scope.outputs.heavy }}
+      local: ${{ steps.route.outputs.local }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -26,11 +27,18 @@ jobs:
           fetch-depth: 2
       - id: scope
         run: python -m tools.ci.changed_scope
+      # The watchdog on the runner host keeps MJOBS_LOCAL_UNTIL ahead of the clock.
+      - id: route
+        env:
+          MJOBS_LOCAL_SWITCH: ${{ vars.MJOBS_PYTHON_RUNS_ON }}
+          MJOBS_LOCAL_UNTIL: ${{ vars.MJOBS_LOCAL_UNTIL }}
+        run: python -m tools.ci.local_route
   python:
     name: Python / unit and integrity
     needs: changes
     if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
-    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
+    # Owner decision 2026-12-23: light jobs may run on the local runners.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -39,7 +47,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-          cache: pip
+          cache: ${{ runner.environment == 'github-hosted' && 'pip' || '' }}
           cache-dependency-path: |
             requirements.lock
             requirements.txt
@@ -99,7 +107,7 @@ jobs:
     name: Web / Vitest and production build
     needs: changes
     if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
-    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -108,7 +116,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
-          cache: npm
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci --prefix apps/web --no-audit --no-fund
       - name: Lint frontend source policy
@@ -121,6 +129,10 @@ jobs:
         run: npm run typecheck --prefix apps/web
       - name: Test trusted automated-review policy and rejection cases
         run: node --test tests/ci/verified_review.test.cjs
+      # Vitest sizes its workers from every core Docker reports, not the runner's two.
+      - name: Cap Vitest workers on the local runner
+        if: runner.environment == 'self-hosted'
+        run: echo 'VITEST_MAX_WORKERS=2' >> "$GITHUB_ENV"
       - name: Test frontend with scoped V8 coverage
         run: npm test --prefix apps/web
       - name: Enforce frontend coverage floor
@@ -137,7 +149,8 @@ jobs:
       - run: npm run build --prefix apps/web
   repository:
     name: Repository / policy and docs
-    runs-on: ${{ vars.MJOBS_LINUX_RUNS_ON == 'mtl-local' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
+    needs: changes
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -170,7 +183,8 @@ jobs:
     needs: [changes, python, web, repository]
     if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    # The merge queue waits 120 minutes for checks.
+    timeout-minutes: 115
     permissions:
       contents: read
       checks: read
@@ -209,4 +223,4 @@ jobs:
       - name: Require sibling hosted gates (integration, Compose, dependencies, secret scan)
         # Pull-request and merge-queue runs only; post-merge main CI and security checks are verified by the deployment gate.
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group'
-        run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --heavy "${{ github.event_name == 'merge_group' && 'true' || steps.scope.outputs.heavy }}" --defer-heavy "$DEFER_HEAVY" --timeout-seconds 4200
+        run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --heavy "${{ github.event_name == 'merge_group' && 'true' || steps.scope.outputs.heavy }}" --defer-heavy "$DEFER_HEAVY" --timeout-seconds 6600

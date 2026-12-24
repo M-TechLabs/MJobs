@@ -76,6 +76,33 @@ class ICIMSApplicationAdapterTests(unittest.TestCase):
             "provider": "icims", "url": self.route, "requisition": "54321",
         }))
 
+    def test_custom_accessible_prompts_require_human_review(self):
+        base = {
+            "tag": "input", "input_type": "email", "sensitivity": "STANDARD",
+            "ambiguous": False, "id": "email", "name": "email", "labels": ["Email"],
+        }
+        blocked = (
+            {**base, "aria_label": "Why do you want to work here?"},
+            {**base, "placeholder": "Why do you want to work here?"},
+            {**base, "labels": [], "placeholder": "Why do you want to work here?"},
+            {**base, "labels": [], "aria_label": "هذا سؤال مخصص"},
+        )
+        for field in blocked:
+            with self.subTest(field=field):
+                self.assertTrue(self.adapter.requires_human_review({
+                    "status": "PASS", "fields": [field],
+                }))
+        allowed = (
+            {**base, "placeholder": "Email", "aria_label": "Email address"},
+            {**base, "labels": [], "placeholder": "Email"},
+            {**base, "labels": [], "aria_label": "Email address"},
+        )
+        for field in allowed:
+            with self.subTest(field=field):
+                self.assertFalse(self.adapter.requires_human_review({
+                    "status": "PASS", "fields": [field],
+                }))
+
 
 if __name__ == "__main__":
     unittest.main()

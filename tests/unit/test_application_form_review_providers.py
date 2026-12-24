@@ -329,6 +329,36 @@ class ApplicationFormReviewProvidersTests(unittest.TestCase):
         self.assertEqual(report["fields"][0]["review_reason"], "UNKNOWN_QUESTION")
         self.assertNotIn("Describe your availability", json.dumps(report))
 
+    def test_lever_known_label_cannot_override_custom_accessible_prompts(self):
+        blocked = (
+            '<form><label for="email">Email</label>'
+            '<input id="email" name="email" type="email" '
+            'aria-label="Why do you want to work here?"></form>',
+            '<form><label>Email'
+            '<input name="email" type="email" '
+            'placeholder="Why do you want to work here?"></label></form>',
+            '<form><label for="email">Email</label>'
+            '<input id="email" name="email" type="email" placeholder="Email" '
+            'aria-label="Why do you want to work here?"></form>',
+        )
+        for markup in blocked:
+            with self.subTest(markup=markup):
+                report = analyze_application_form(
+                    "lever", markup, route_url=self.lever_route,
+                )
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["fields"][0]["review_reason"], "UNKNOWN_QUESTION")
+                self.assertNotIn("Why do you want to work here?", json.dumps(report))
+        allowed = analyze_application_form(
+            "lever",
+            '<form><label for="email">Email</label>'
+            '<input id="email" name="email" type="email" placeholder="Email" '
+            'aria-label="Email address"></form>',
+            route_url=self.lever_route,
+        )
+        self.assertEqual(allowed["status"], "ANALYZED")
+        self.assertIsNone(allowed["fields"][0]["review_reason"])
+
     def test_lever_challenge_and_non_native_interactive_widgets_fail_closed(self):
         challenge = analyze_application_form(
             "lever", '<form><div class="cf-turnstile">PRIVATE_CHALLENGE</div>'

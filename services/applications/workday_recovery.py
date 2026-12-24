@@ -20,7 +20,7 @@ from services.applications.multipage_state import (
 )
 
 
-_ACTIONS = {"INITIALIZE", "NEXT", "PREVIOUS", "REFRESH", "RESUME"}
+_ACTIONS = {"INITIALIZE", "SAVE_PROGRESS", "NEXT", "PREVIOUS", "REFRESH", "RESUME"}
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
@@ -68,7 +68,8 @@ def reconcile_workday_checkpoint(store, profile_id: str, application_id: str, *,
                                  current_observation: dict,
                                  previous_observation: dict | None = None,
                                  operation_mode: str,
-                                 gate_signals: dict | None = None) -> dict:
+                                 gate_signals: dict | None = None,
+                                 progress: dict | None = None) -> dict:
     """Use current durable state, never a caller-provided snapshot, for recovery.
 
     A lost response is reconciled by reading state and resuming at its version.
@@ -94,13 +95,14 @@ def reconcile_workday_checkpoint(store, profile_id: str, application_id: str, *,
             raise MultipageStateError("INVALID_TRANSITION", "A checkpoint can only be initialized once")
         result = initialize_workday_multipage_state(
             store, profile_id, application_id, current_observation, request_id=request_id,
+            progress=progress,
         )
     elif expected_version == 0:
         result = {"decision": "MANUAL_REVIEW", "reason": "WORKDAY_STATE_NOT_INITIALIZED", "state": None}
     else:
         result = transition_workday_multipage_state(
             store, profile_id, application_id, prior, previous_observation,
-            current_observation, action, request_id=request_id,
+            current_observation, action, request_id=request_id, progress=progress,
         )
     return {**result, **_gate_fields(result, current_observation, gate_signals),
             "execute": False, "manual_intervention_required": True}

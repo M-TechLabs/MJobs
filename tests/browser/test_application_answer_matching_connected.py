@@ -51,7 +51,7 @@ class ConnectedApplicationAnswerMatchingBrowserTests(unittest.TestCase):
                 },
                 {
                     "id": "cloud-fuzzy",
-                    "question": "Which public cloud platforms have you used?",
+                    "question": "Which cloud platforms have you used, please?",
                     "text": "Synthetic exact candidate answer.",
                     "source": "Synthetic fuzzy profile evidence",
                     "verified": True,

@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "task_id": "MJ-REQ-192",
+  "objective": "Job Actions UI slice for issue #193: quick navigation, review-first document shortcuts, route browser proof, and committed before/after evidence",
+  "owner": "Claude claude-haiku-5-5 task_8a9514fbe79e",
+  "branch": "MulattoTech/finish-193-job-actions",
+  "head_sha": "6152bab0acacf3b64d0cbce7c21974ef3e8c360e",
+  "routing_state": "PARTIALLY_BLOCKED",
+  "next_action": "Coordinator or integration owner: apply audit-go:6152bab0a or mark ready to trigger full hosted checks on this exact head, then require CI / required green; single-writer update of planning/IMPLEMENTATION_STATE.json and planning/PR_QUEUE.json; keep Refs #193 only and MJ-REQ-192 PARTIAL until formal acceptance",
+  "created_at": "2026-12-23T13:15:37+00:00",
+  "requirements": [
+    "MJ-REQ-192"
+  ],
+  "tests": [
+    {
+      "command": "Owner-reported at source 147c39e59 (not rerun by this worker): npm typecheck, lint, production build; Vitest 4 files 44 tests; connected browser tests/browser/test_job_actions_193.py 4 passed, 19 subtests",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "Independent DeepSeek exact-head audit of 6152bab0a on an exact-head export: catalogue PASS, progress validate PASS, progress_dashboard --check CURRENT, git diff --check clean, commit_provenance PASS for 6152bab0a and 147c39e59",
+      "result": "PASS"
+    },
+    {
+      "command": "Five source_sha256 entries match raw LF git blob bytes at 147c39e59; 16 PNG captures and contrast-audit.json recomputed by the audit",
+      "result": "PASS"
+    },
+    {
+      "command": "Hosted CI - fast on 6152bab0a (run 51175156252): Repository policy and scope succeeded; Python unit and Web Vitest/build skipped under draft",
+      "result": "PASS"
+    },
+    {
+      "command": "Full hosted required checks on 6152bab0a (Python unit, Web build, Integration shards, Compose, Connected and Scoring acceptance, Seven task settings, secret scan, dependency review, DeepSeek first pass)",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "Full hosted checks need PR ready for review or an audit-go:6152bab0a label on a non-draft PR; that is a coordinator action",
+    "Single-writer planning files planning/IMPLEMENTATION_STATE.json and planning/PR_QUEUE.json are not updated here",
+    "MJ-REQ-192 stays PARTIAL; no formal acceptance is claimed"
+  ],
+  "transfer_history": []
+}

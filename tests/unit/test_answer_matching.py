@@ -1,4 +1,8 @@
 """Local, bounded question matching for reusable application answers."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
 import unittest
 
 from services.documents import answers
@@ -25,26 +29,84 @@ class AnswerMatchingTests(unittest.TestCase):
                 self.assertIsNone(match(opposite, question.replace(positive, "not " + negative)))
 
     def test_neutral_place_name_does_not_signal_a_lack_of_experience(self):
-        self.assertIsNotNone(self.matcher()(
-            "Have you supported clients in Lackawanna County offices?",
-            "Have you supported clients in county offices?",
-        ))
+        question = "Have you supported clients in Lackawanna County offices?"
+        self.assertEqual(self.matcher()(question, question.upper()), {
+            "method": "EXACT_NORMALIZATION", "score": 1.0,
+        })
+        self.assertEqual(self.matcher()(
+            "What cloud providers have you used in Lackawanna County?",
+            "Which cloud platforms have you worked with in Lackawanna County?",
+        ), {"method": "CURATED_SEMANTIC", "score": 0.95})
 
     def test_exact_normalization_matches_only_case_and_punctuation_variants(self):
         result = self.matcher()("How many years of experience?", "HOW MANY YEARS OF EXPERIENCE!")
 
         self.assertEqual(result, {"method": "EXACT_NORMALIZATION", "score": 1.0})
 
-    def test_fuzzy_method_captures_small_edits_with_a_bounded_score(self):
-        result = self.matcher()(
-            "How many years of professional experience have you had?",
-            "How many years of professional experience do you have?",
+    def test_fuzzy_matching_allows_only_filler_word_differences(self):
+        cases = (
+            (
+                "How many years of professional experience have you had?",
+                "How many years of professional experience have you had, please?",
+                0.9,
+            ),
+            (
+                "Please describe the tools and skills that you use.",
+                "Describe tools and skills that you use.",
+                0.778,
+            ),
+            (
+                "Have you used a Python framework?",
+                "Have you used Python framework?",
+                0.833,
+            ),
+            (
+                "Please describe the tools and skills that you have used in the "
+                "modern web production environments.",
+                "Describe tools and skills that you have used in modern web "
+                "production environments.",
+                0.813,
+            ),
         )
+        for question, saved_question, score in cases:
+            with self.subTest(question=question):
+                self.assertEqual(self.matcher()(question, saved_question), {
+                    "method": "FUZZY", "score": score,
+                })
 
-        self.assertIsNotNone(result)
-        self.assertEqual(result["method"], "FUZZY")
-        self.assertGreaterEqual(result["score"], 0.75)
-        self.assertLess(result["score"], 0.95)
+    def test_fuzzy_matching_rejects_non_filler_token_changes(self):
+        cases = (
+            ("What is your current job title?", "What is your desired job title?"),
+            ("Are you available to work weekends?",
+             "Are you available to work weekdays?"),
+            ("Have you used Python in production?",
+             "Have you used Java in production?"),
+            ("Do you have experience with Python in production?",
+             "Do you have experience with Java in production?"),
+            ("Do you have experience with cats and dogs?",
+             "Do you have experience with cats or dogs?"),
+            ("Have you delivered projects before launch?",
+             "Have you delivered projects after launch?"),
+            ("Did you migrate from SQLite?",
+             "Did you migrate to SQLite?"),
+            ("Can you work onsite five days a week?",
+             "Must you work onsite five days a week?"),
+            ("Have you tested all modules in production?",
+             "Have you tested some modules in production?"),
+            ("Have you not used Python in production?",
+             "Have you never used Python in production?"),
+            ("Are you available to work weekends and holidays?",
+             "Are you available to work weekends?"),
+            ("How many years of professional experience have you had?",
+             "How many years of professional experience do you have?"),
+            ("Have you supported clients in Lackawanna County offices?",
+             "Have you supported clients in county offices?"),
+        )
+        matcher = self.matcher()
+        for question, saved_question in cases:
+            with self.subTest(question=question, saved_question=saved_question):
+                self.assertIsNone(matcher(question, saved_question))
+                self.assertIsNone(matcher(saved_question, question))
 
     def test_fuzzy_matching_rejects_opposite_positive_and_not_polarity(self):
         self.assertIsNone(self.matcher()(
@@ -67,20 +129,40 @@ class AnswerMatchingTests(unittest.TestCase):
         ))
 
     def test_configured_match_confidence_threshold_filters_fuzzy_matches(self):
-        question = "How many years of professional experience have you had?"
-        saved_question = "How many years of professional experience do you have?"
+        question = "Please describe the tools and skills that you use."
+        saved_question = "Describe tools and skills that you use."
 
         self.assertIsNone(self.matcher()(question, saved_question, minimum_confidence=0.80))
         self.assertEqual(self.matcher()(question, saved_question, minimum_confidence=0.75)["score"], 0.778)
 
     def test_match_threshold_boundary_uses_the_visible_rounded_score(self):
         result = self.matcher()(
-            "How many years of professional experience have you had?",
-            "How many years of professional experience do you have?",
+            "Please describe the tools and skills that you use.",
+            "Describe tools and skills that you use.",
             minimum_confidence=0.778,
         )
 
         self.assertEqual(result, {"method": "FUZZY", "score": 0.778})
+
+    def test_half_up_rounding_matches_the_browser_at_threshold_boundary(self):
+        question = (
+            "Please describe the tools and skills that you have used in the modern "
+            "web production environments."
+        )
+        saved_question = (
+            "Describe tools and skills that you have used in modern web "
+            "production environments."
+        )
+
+        self.assertEqual(self.matcher()(question, saved_question), {
+            "method": "FUZZY", "score": 0.813,
+        })
+        self.assertEqual(self.matcher()(
+            question, saved_question, minimum_confidence=0.813,
+        ), {"method": "FUZZY", "score": 0.813})
+        self.assertIsNone(self.matcher()(
+            question, saved_question, minimum_confidence=0.814,
+        ))
 
     def test_curated_semantic_synonyms_are_distinct_from_fuzzy_matching(self):
         result = self.matcher()(
@@ -89,6 +171,106 @@ class AnswerMatchingTests(unittest.TestCase):
         )
 
         self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
+
+    def test_semantic_matching_normalizes_punctuation_before_curated_rewrites(self):
+        cases = (
+            ("Have you completed your bachelor\u2019s degree?",
+             "Have you earned a bachelor's degree?"),
+            ("Have you completed your bachelor\u2019s degree?",
+             "Have you earned a bachelor\u2019s degree?"),
+            ("What tech-stack have you worked with?",
+             "Which technology stack have you used?"),
+            ("What job-title do you currently have?",
+             "What position do you currently have?"),
+            ("Do you have experience, with Python in production?",
+             "Have you used Python in production?"),
+            ("Do you have experience, using Python in production?",
+             "Have you used Python in production?"),
+        )
+        for question, saved_question in cases:
+            with self.subTest(question=question):
+                self.assertEqual(self.matcher()(question, saved_question), {
+                    "method": "CURATED_SEMANTIC", "score": 0.95,
+                })
+
+    def test_python_and_browser_matchers_agree_across_languages(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node unavailable for cross-language matcher parity")
+        root = Path(__file__).resolve().parents[2]
+        matcher_path = root / "apps" / "web" / "src" / "answer-matching.ts"
+        cases = [
+            ["Have you completed your bachelor\u2019s degree?",
+             "Have you earned a bachelor's degree?"],
+            ["Have you completed your bachelor\u2019s degree?",
+             "Have you earned a bachelor\u2019s degree?"],
+            ["What tech-stack have you worked with?",
+             "Which technology stack have you used?"],
+            ["What job-title do you currently have?",
+             "What position do you currently have?"],
+            ["Do you have experience, with Python in production?",
+             "Have you used Python in production?"],
+            ["Do you have experience, using Python in production?",
+             "Have you used Python in production?"],
+            ["Are you available to work on weekends?", "Can you work weekends?"],
+            ["Are you open to relocation?", "Are you willing to relocate?"],
+            ["What CRM systems have you used?",
+             "Which customer relationship management systems have you used?"],
+            ["Which job titles have you held?", "Which positions have you held?"],
+            ["What is your current job title?", "What is your desired job title?"],
+            ["Are you available to work weekends?",
+             "Are you available to work weekdays?"],
+            ["Have you used Python in production?",
+             "Have you used Java in production?"],
+            ["Do you have experience with Python in production?",
+             "Do you have experience with Java in production?"],
+            ["Do you have experience with cats and dogs?",
+             "Do you have experience with cats or dogs?"],
+            ["Have you delivered projects before launch?",
+             "Have you delivered projects after launch?"],
+            ["Did you migrate from SQLite?", "Did you migrate to SQLite?"],
+            ["Can you work onsite five days a week?",
+             "Must you work onsite five days a week?"],
+            ["Have you tested all modules in production?",
+             "Have you tested some modules in production?"],
+            ["Have you not used Python in production?",
+             "Have you never used Python in production?"],
+            ["Are you available to work weekends and holidays?",
+             "Are you available to work weekends?"],
+            ["How many years of professional experience have you had?",
+             "How many years of professional experience do you have?"],
+            ["Have you supported clients in Lackawanna County offices?",
+             "Have you supported clients in county offices?"],
+            ["How many years of professional experience have you had?",
+             "How many years of professional experience have you had, please?"],
+            ["Please describe the tools and skills that you use.",
+             "Describe tools and skills that you use."],
+            ["Have you used a Python framework?",
+             "Have you used Python framework?"],
+            ["Please describe the tools and skills that you have used in the modern "
+             "web production environments.",
+             "Describe tools and skills that you have used in modern web "
+             "production environments."],
+            ["How many years of experience?", "HOW MANY YEARS OF EXPERIENCE!"],
+            ["Are you legally authorized for employment in the United States?",
+             "Are you authorized to work in the US?"],
+        ]
+        script = (
+            "import fs from 'node:fs';\n"
+            f"import {{matchAnswerQuestion}} from {json.dumps(matcher_path.as_uri())};\n"
+            "const cases = JSON.parse(fs.readFileSync(0, 'utf8'));\n"
+            "console.log(JSON.stringify(cases.map(([q, s]) => matchAnswerQuestion(q, s))));\n"
+        )
+        result = subprocess.run(
+            [node, "--no-warnings", "--experimental-strip-types",
+             "--input-type=module", "-e", script],
+            cwd=root, input=json.dumps(cases), capture_output=True,
+            text=True, encoding="utf-8", timeout=30, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        browser_results = json.loads(result.stdout)
+        backend_results = [self.matcher()(question, saved) for question, saved in cases]
+        self.assertEqual(backend_results, browser_results)
 
     def test_cloud_provider_and_platform_wording_is_a_curated_ordinary_match(self):
         result = self.matcher()(
@@ -99,12 +281,17 @@ class AnswerMatchingTests(unittest.TestCase):
         self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
 
     def test_weekend_availability_wording_is_a_curated_ordinary_match(self):
-        result = self.matcher()(
+        for question in (
             "Are you available to work weekends?",
-            "Can you work on weekends?",
-        )
-
-        self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
+            "Are you available on weekends?",
+            "Are you available to work on weekends?",
+            "Are you available weekends?",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self.matcher()(
+                    question, "Can you work on weekends?"), {
+                        "method": "CURATED_SEMANTIC", "score": 0.95,
+                    })
 
     def test_weekend_availability_does_not_match_weekday_availability(self):
         self.assertIsNone(self.matcher()(
@@ -138,6 +325,22 @@ class AnswerMatchingTests(unittest.TestCase):
 
         self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
 
+    def test_technology_stack_shorthand_is_a_curated_ordinary_match(self):
+        result = self.matcher()(
+            "What tech stack have you worked with?",
+            "Which technology stack have you used?",
+        )
+
+        self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
+
+    def test_technology_stack_rewrite_does_not_match_a_different_topic(self):
+        result = self.matcher()(
+            "What tech stack have you worked with?",
+            "Which software license stack have you used?",
+        )
+
+        self.assertIsNone(result)
+
     def test_itsm_does_not_expand_to_the_near_miss_service_desk_term(self):
         result = self.matcher()(
             "Which ITSM tools have you used?",
@@ -145,6 +348,101 @@ class AnswerMatchingTests(unittest.TestCase):
         )
 
         self.assertIsNone(result)
+
+    def test_crm_acronym_and_expansion_are_a_curated_ordinary_match(self):
+        result = self.matcher()(
+            "What CRM systems have you used?",
+            "Which customer relationship management systems have you used?",
+        )
+
+        self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
+
+    def test_crm_does_not_expand_to_a_different_phrase(self):
+        result = self.matcher()(
+            "What CRM systems have you used?",
+            "Which customer response management systems have you used?",
+        )
+
+        self.assertIsNone(result)
+
+    def test_held_job_title_and_position_wording_are_curated_equivalents(self):
+        for question, saved_question in (
+            ("Which job titles have you held?", "Which positions have you held?"),
+            ("What job title do you currently have?", "What position do you currently have?"),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self.matcher()(question, saved_question), {
+                    "method": "CURATED_SEMANTIC", "score": 0.95,
+                })
+
+    def test_job_title_equivalence_does_not_match_a_desired_position(self):
+        result = self.matcher()(
+            "Which job titles are you targeting?",
+            "Which positions have you held?",
+        )
+
+        self.assertIsNone(result)
+
+    def test_completed_bachelors_degree_wording_is_a_curated_equivalent(self):
+        result = self.matcher()(
+            "Have you completed your bachelor's degree?",
+            "Have you earned a bachelor's degree?",
+        )
+
+        self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
+
+    def test_bachelors_degree_equivalence_does_not_include_in_progress_study(self):
+        result = self.matcher()(
+            "Have you completed your bachelor's degree?",
+            "Are you currently pursuing a bachelor's degree?",
+        )
+
+        self.assertIsNone(result)
+
+    def test_skill_use_and_experience_stems_are_curated_equivalents(self):
+        for saved_question in (
+            "Do you have experience with Python in production?",
+            "Do you have experience using Python in production?",
+        ):
+            with self.subTest(saved_question=saved_question):
+                self.assertEqual(self.matcher()(
+                    "Have you used Python in production?", saved_question), {
+                        "method": "CURATED_SEMANTIC", "score": 0.95,
+                    })
+
+    def test_skill_experience_equivalence_requires_the_same_skill_and_context(self):
+        matcher = self.matcher()
+        question = "Have you used Python in production?"
+        for different in (
+            "Do you have experience with Linux in production?",
+            "Do you have experience with Python in testing?",
+            "Do you have experience teaching Python in production?",
+        ):
+            with self.subTest(different=different):
+                self.assertIsNone(matcher(question, different))
+
+    def test_skill_experience_equivalence_respects_negation(self):
+        matcher = self.matcher()
+        self.assertIsNone(matcher(
+            "Have you used Python in production?",
+            "Do you have no experience with Python in production?",
+        ))
+
+    def test_relocation_preference_paraphrases_are_curated_equivalents(self):
+        self.assertEqual(self.matcher()(
+            "Are you open to relocation?",
+            "Are you willing to relocate?",
+        ), {"method": "CURATED_SEMANTIC", "score": 0.95})
+
+    def test_relocation_preference_does_not_match_travel_or_location_questions(self):
+        matcher = self.matcher()
+        question = "Are you open to relocation?"
+        for different in (
+            "Are you willing to travel?",
+            "Are you willing to work in the office?",
+        ):
+            with self.subTest(different=different):
+                self.assertIsNone(matcher(question, different))
 
     def test_unrelated_near_miss_does_not_match(self):
         result = self.matcher()(

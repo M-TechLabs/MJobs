@@ -19,6 +19,8 @@ _MAX_URL_LENGTH = 2048
 _MAX_CONTROLS = 100
 _MAX_HTML_BYTES = 2 * 1024 * 1024
 _SAFE_IDENTIFIER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:\-\[\]]{0,99}\Z")
+_PHONE_LIKE = re.compile(r"\+?\d[\d .()\-]{6,}\d\Z")
+_RAW_ROUTE_IDENTITY = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*)([^?#]*)")
 _SAFE_FIELD_TYPES = {
     "text", "email", "tel", "url", "number", "date", "datetime-local",
     "time", "month", "week", "search", "password", "checkbox", "radio",
@@ -29,6 +31,16 @@ _SAFE_FIELD_TYPES = {
 def _plain_host(host: str) -> bool:
     """Reject host spellings that need URL decoding or are otherwise ambiguous."""
     return bool(re.fullmatch(r"[A-Za-z0-9.-]+", host)) and ".." not in host
+
+
+def _safe_identifier(value):
+    if not isinstance(value, str):
+        return None
+    normalized = " ".join(value.split())
+    if (not _SAFE_IDENTIFIER.fullmatch(normalized)
+            or _PHONE_LIKE.fullmatch(normalized)):
+        return None
+    return normalized
 
 
 class GenericHTMLApplicationAdapter:
@@ -55,7 +67,12 @@ class GenericHTMLApplicationAdapter:
                 or route["provider"].casefold() != self.provider):
             return None
         url = route.get("url")
-        if not isinstance(url, str) or not url or len(url) > _MAX_URL_LENGTH:
+        if (not isinstance(url, str) or not url or len(url) > _MAX_URL_LENGTH
+                or any(char.isspace() or ord(char) < 32 for char in url)):
+            return None
+        raw_identity = _RAW_ROUTE_IDENTITY.match(url)
+        if (raw_identity is None
+                or any(not part.isascii() for part in raw_identity.groups())):
             return None
         try:
             parsed = urlsplit(url)
@@ -65,8 +82,7 @@ class GenericHTMLApplicationAdapter:
         host = parsed.hostname
         if (parsed.scheme.casefold() != "https" or not host or not _plain_host(host)
                 or parsed.username is not None or parsed.password is not None
-                or port not in (None, 443) or parsed.fragment
-                or any(ord(char) < 32 for char in url)):
+                or port not in (None, 443) or parsed.fragment):
             return None
         # Reject path spellings that an HTTP client or intermediary may normalize
         # differently, including literal traversal and Windows-style separators.
@@ -107,9 +123,8 @@ class GenericHTMLApplicationAdapter:
             if not isinstance(field, Mapping):
                 return {"status": "UNKNOWN", "reason": "CONTROL_METADATA_INVALID", "fields": []}
             raw_id, raw_name = field.get("id"), field.get("name")
-            safe_id = raw_id if isinstance(raw_id, str) and _SAFE_IDENTIFIER.fullmatch(raw_id) else None
-            safe_name = (raw_name if isinstance(raw_name, str)
-                         and _SAFE_IDENTIFIER.fullmatch(raw_name) else None)
+            safe_id = _safe_identifier(raw_id)
+            safe_name = _safe_identifier(raw_name)
             raw_type = field.get("input_type") or field.get("tag")
             normalized_type = raw_type.casefold() if isinstance(raw_type, str) else "other"
             if normalized_type not in _SAFE_FIELD_TYPES:

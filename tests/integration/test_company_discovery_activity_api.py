@@ -628,6 +628,57 @@ class CompanyDiscoveryActivityApiTests(unittest.TestCase):
         self.assertNotIn("private.invalid", completed.text)
         self.assertNotIn("PRIVATE", completed.text)
 
+    def test_adp_recruiting_detection_is_traceable_in_activity_and_attempt_details(self):
+        source = configure_source(self.store, "adp-activity-discovery")
+
+        def response(request):
+            if request.url.path.endswith("/jobs"):
+                return httpx.Response(200, json={"jobs": [RAW]})
+            return httpx.Response(200, json={"name": "Example Public Employer"})
+
+        collect_source(
+            self.store, source, "fixture", transport=httpx.MockTransport(response),
+        )
+        with self.store.engine.begin() as connection:
+            request = dict(connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.profile_id == "fixture"
+            )).mappings().one())
+            connection.execute(m.operations.insert().values(
+                id="company-adp-attempt", kind="COMPANY_DISCOVER",
+                entity_id=request["company_id"],
+                params={"profile_id": "fixture"},
+                state="DEAD_LETTERED", error="COMPANY_OFFICIAL_WEBSITE_NOT_FOUND",
+                updated_at="2026-10-08T10:10:00+00:00", attempt_count=1,
+                last_attempt_at="2026-10-08T10:09:00+00:00",
+            ))
+            connection.execute(update(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == request["id"]
+            ).values(operation_id="company-adp-attempt"))
+            connection.execute(m.audit.insert().values(
+                id="company-adp-ats-review", entity_id=request["company_id"],
+                action="COMPANY_ATS_DETECTION_REVIEW",
+                timestamp="2026-10-08T10:08:00+00:00",
+                payload={"status": "MATCH", "provider": "adp_recruiting",
+                         "confidence": 0.94, "evidence": ["HOSTNAME", "URL_STRUCTURE"],
+                         "application_supported": False},
+            ))
+
+        response = self.client.get("/profiles/fixture/company-discovery/activity")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        events = response.json()["events"]
+        detected = [event for event in events
+                    if event["event_type"] == "COMPANY_ATS_DETECTED"]
+        self.assertEqual([event["summary"] for event in detected],
+                         ["Detected ADP Recruiting"])
+        attempt = next(event for event in events
+                       if event["event_type"] == "COMPANY_DISCOVERY_ATTEMPT")
+        self.assertEqual(attempt["details"]["ats_provider"], "ADP Recruiting")
+        self.assertEqual(attempt["details"]["confidence"], 0.94)
+        self.assertEqual(attempt["details"]["confidence_basis"], "ATS detection")
+        self.assertIn("ATS detected", attempt["details"]["evidence"])
+        self.assertNotIn("HOSTNAME", response.text)
+
 
 if __name__ == "__main__":
     unittest.main()
