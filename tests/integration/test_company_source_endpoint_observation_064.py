@@ -39,6 +39,7 @@ from services.discovery.search_profiles import save_search_profile
 from tests.integration.test_spine import PROFILE
 from workers.operations import company_refresh_saved
 from workers.tasks import execute_operation
+from workers.dispatch import enqueue_operation
 
 
 class _RefreshFixtureClient:
@@ -347,6 +348,9 @@ class CompanySourceDiscoveryEndpointObservation064Tests(unittest.TestCase):
         def get(self, url):
             self.urls.append(url)
             return self.pages[url]
+
+        def close(self):
+            return None
 
     def _page(self, url, text, content_type="text/html"):
         return SimpleNamespace(
@@ -703,6 +707,50 @@ class CompanySourceDiscoveryEndpointObservation064Tests(unittest.TestCase):
         self.assertNotIn("ats_endpoint_observation", receipt)
         self.assertIsNone(read_discovery_endpoint_observation(
             self.store, result["company_source_id"]))
+
+    def test_real_claim_path_discovery_readback_does_not_require_equal_claim_clocks(self):
+        origin, career_url, feed_url, pages = self._workable_pages()
+        company_id = identity("https://apply.workable.com/acme")
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies,
+                   dict(id=company_id, name="Workable Employer", domain=""))
+        operation_id = enqueue_operation(self.store, "COMPANY_DISCOVER", company_id, {
+            "candidate": {"company_name": "Workable Employer",
+                          "company_website": "https://apply.workable.com/acme"},
+            "fetch_mode": "FIXTURE",
+            "trigger_reason": "USER_ADDED_COMPANY",
+            "profile_id": "fixture",
+            "profile_version": self.store.profile("fixture")["version"],
+        })
+
+        def make_client(*args, **kwargs):
+            return self._FixtureTransport(pages)
+
+        env = dict(MJOBS_DATABASE_URL=self.store.url,
+                   MJOBS_OPERATION_MODE="FIXTURE",
+                   MJOBS_MOCK_ORIGIN=origin,
+                   MJOBS_OUTPUT_DIR=str(self.root / "out"))
+        with patch.dict(os.environ, env), patch(
+                "workers.tasks.MockClient", side_effect=make_client):
+            result = execute_operation(operation_id)
+        self.assertEqual(result["status"], "COMPLETED", result)
+        with self.store.engine.connect() as connection:
+            source = connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == company_id)).mappings().one()
+            operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+            attempts = [dict(row) for row in connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == operation_id,
+                m.audit.c.action == "OPERATION_ATTEMPT_STARTED")).mappings()]
+        self.assertIsNotNone(operation["last_attempt_at"])
+        self.assertIsNotNone(operation["completed_at"])
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(attempts[0]["payload"]["attempt_count"], 1)
+        observation = read_discovery_endpoint_observation(self.store, source["id"])
+        self.assertIsNotNone(observation)
+        self.assertEqual(observation["operation_id"], operation_id)
+        self.assertEqual(observation["role"], ROLE_DISCOVERY_JOB_FEED)
+        self.assertEqual(observation["provider"], "workable")
 
 
 if __name__ == "__main__":

@@ -1268,7 +1268,7 @@ def read_discovery_endpoint_observation(store, company_source_id):
             and row['payload'].get('attempt_count') == operation.get('attempt_count')
         ]
         attempt_started = instant(attempts[0]['timestamp']) if len(attempts) == 1 else None
-        if (attempt_started is None or attempt_started != attempt_instant
+        if (attempt_started is None or attempt_instant > event_instant
                 or event_instant < attempt_started
                 or event_instant > completed_instant):
             raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
