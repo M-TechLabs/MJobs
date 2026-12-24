@@ -1,9 +1,11 @@
 """Read-only MJ-REQ-294 deliverable map check; never acceptance or merge authority.
 
 The reviewed manifest maps each numbered deliverable to canonical requirements,
-source paths and tests. Dispositions are derived from the canonical capability
-matrix on every run, so the map cannot carry its own stale status. Tests are
-located, not executed.
+source paths, tests and known open gaps. Dispositions are derived from the
+canonical capability matrix on every run. A deliverable is PASS only when every
+mapped requirement is PASS with a tracked evidence file, at least one test is
+mapped and no open gap is recorded. Every non-PASS requirement must be mapped or
+excluded with a reason. Tests and evidence are located, not executed or read.
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ MATRIX = "planning/CAPABILITY_MATRIX.json"
 SPEC = "docs/spec/source/MJobs_Startup_Prompt.original.md"
 UMBRELLA = "MJ-REQ-294"
 RESULTS = ("PASS", "PARTIAL", "NOT_RUN")
-FIELDS = {"number", "title", "requirements", "paths", "tests"}
+FIELDS = {"number", "title", "requirements", "paths", "tests", "open_gaps"}
 
 
 def required_titles(spec: str) -> list[str]:
@@ -45,23 +47,39 @@ def _inside(root: Path, relative: str) -> Path | None:
     return root / path
 
 
+def _has_evidence(root: Path, row: dict) -> bool:
+    for entry in row.get("evidence") or []:
+        if isinstance(entry, str) and entry and not any(char.isspace() for char in entry):
+            target = _inside(root, entry)
+            if target is not None and target.is_file():
+                return True
+    return False
+
+
 def assess(root: Path, manifest: dict, titles: list[str], matrix: dict) -> dict:
     """Validate the manifest and derive each deliverable's disposition."""
     if (not isinstance(manifest, dict) or manifest.get("schema_version") != 1
             or manifest.get("requirement") != UMBRELLA or manifest.get("issue") != 295
             or not isinstance(manifest.get("deliverables"), list)):
         raise ValueError("Invalid deliverable manifest identity")
+    excluded = manifest.get("excluded_requirements")
+    if not isinstance(excluded, dict):
+        raise ValueError("excluded_requirements must map requirement IDs to reasons")
     results = {}
+    evidenced = set()
     for row in matrix["requirements"]:
         if row["result"] not in RESULTS:
             raise ValueError(f"Unknown canonical result for {row['requirement_id']}")
         results[row["requirement_id"]] = row["result"]
+        if _has_evidence(root, row):
+            evidenced.add(row["requirement_id"])
     rows = manifest["deliverables"]
     if len(rows) != len(titles):
         raise ValueError(f"Expected {len(titles)} deliverables, found {len(rows)}")
 
     errors: list[str] = []
     deliverables = []
+    mapped: set[str] = set()
     for number, (title, row) in enumerate(zip(titles, rows), start=1):
         label = f"deliverable {number}"
         if not isinstance(row, dict) or set(row) != FIELDS:
@@ -70,10 +88,13 @@ def assess(root: Path, manifest: dict, titles: list[str], matrix: dict) -> dict:
         if row["number"] != number or row["title"] != title:
             errors.append(f"{label}: number or title differs from the specification")
         requirements, paths, tests = row["requirements"], row["paths"], row["tests"]
+        gaps = row["open_gaps"]
         if not (_strings(requirements) and requirements and _strings(paths) and paths
-                and _strings(tests)):
-            errors.append(f"{label}: requirements, paths and tests must be unique strings")
+                and _strings(tests) and _strings(gaps)):
+            errors.append(f"{label}: requirements, paths, tests and open_gaps "
+                          "must be unique strings")
             continue
+        mapped.update(requirements)
         unknown = [item for item in requirements if item not in results or item == UMBRELLA]
         errors.extend(f"{label}: unusable requirement {item}" for item in unknown)
         for item in paths:
@@ -87,14 +108,33 @@ def assess(root: Path, manifest: dict, titles: list[str], matrix: dict) -> dict:
                 errors.append(f"{label}: missing test {item}")
         if unknown:
             continue
-        found = {results[item] for item in requirements}
-        disposition = found.pop() if len(found) == 1 else "PARTIAL"
+        unproven = [item for item in requirements
+                    if results[item] == "PASS" and item not in evidenced]
+        if not gaps:
+            if not tests:
+                errors.append(f"{label}: no test is mapped and no open gap is recorded")
+            errors.extend(f"{label}: {item} is PASS without an evidence file"
+                          for item in unproven)
+        blocking = [f"{item}:{results[item]}" for item in requirements
+                    if results[item] != "PASS"]
+        blocking += [f"{item}:NO_EVIDENCE" for item in unproven]
+        if not blocking and tests and not gaps:
+            disposition = "PASS"
+        elif all(results[item] == "NOT_RUN" for item in requirements):
+            disposition = "NOT_RUN"
+        else:
+            disposition = "PARTIAL"
         deliverables.append({
             "number": number, "title": title, "disposition": disposition,
-            "blocking": [f"{item}:{results[item]}" for item in requirements
-                         if results[item] != "PASS"],
-            "has_tests": bool(tests),
+            "blocking": blocking, "open_gaps": gaps, "has_tests": bool(tests),
         })
+    for item, reason in excluded.items():
+        if item not in results or item in mapped or not (isinstance(reason, str) and reason.strip()):
+            errors.append(f"excluded {item}: must be an unmapped requirement with a reason")
+    errors.extend(f"{item}: {result} but neither mapped nor excluded"
+                  for item, result in results.items()
+                  if result != "PASS" and item != UMBRELLA
+                  and item not in mapped and item not in excluded)
     counts = Counter(item["disposition"] for item in deliverables)
     return {
         "requirement": UMBRELLA,
@@ -120,7 +160,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="print the full report as JSON")
     parser.add_argument("--require-complete", action="store_true",
-                        help="exit 2 unless every deliverable's requirements are PASS")
+                        help="exit 2 unless every deliverable is PASS")
     args = parser.parse_args(argv)
     try:
         report = load(root)
@@ -131,11 +171,11 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         print(json.dumps(report, indent=2))
     else:
         counts = ", ".join(f"{key}={value}" for key, value in report["counts"].items())
-        print(f"MJ-REQ-294 deliverables: {counts} (canonical results; tests not executed)")
+        print(f"MJ-REQ-294 deliverables: {counts} (tests not executed)")
         for item in report["deliverables"]:
-            if item["blocking"]:
+            if item["disposition"] != "PASS":
                 print(f"  {item['number']:>2} {item['disposition']:<7} {item['title']}: "
-                      f"{', '.join(item['blocking'])}")
+                      f"{', '.join(item['blocking'] + item['open_gaps'])}")
         for error in report["errors"]:
             print(f"ERROR {error}")
     if not report["valid"]:

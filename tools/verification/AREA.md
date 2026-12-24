@@ -46,7 +46,8 @@ and `python -m tools.verification.host_safety`.
 
 `deliverables` checks the MJ-REQ-294 map in
 `planning/acceptance/MJ-REQ-294-deliverables.json` against the specification's
-numbered list, tracked paths and tests, and derives each deliverable's disposition
-from the canonical capability matrix. It executes no product tests and changes no
-record. Run `python -m tools.verification.deliverables`; `--require-complete`
-exits 2 while any mapped requirement is not PASS.
+numbered list and derives each disposition. PASS needs every mapped requirement
+PASS with an evidence file, a mapped test and no recorded open gap. Every non-PASS
+requirement must be mapped or excluded with a reason. It executes no product tests
+and changes no record. Run `python -m tools.verification.deliverables`;
+`--require-complete` exits 2 while any deliverable is not PASS.
