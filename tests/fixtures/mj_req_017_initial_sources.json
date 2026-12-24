@@ -3,7 +3,7 @@
   "requirement_id": "MJ-REQ-017",
   "parent_issue": 18,
   "baseline_commit": "b25defc9df647e168befbaf5b8b49bf1990691d6",
-  "observed_utc": "2026-12-24T03:45:00Z",
+  "observed_utc": "2026-12-24T16:15:00Z",
   "required_initial_providers": [
     {
       "provider": "dice",
@@ -231,6 +231,32 @@
       "strategy": "API",
       "features": ["APPLICATION_REDIRECT", "DISCOVERY", "JOB_DETAIL", "REMOTE_METADATA", "SALARY"],
       "evidence": ["tests/unit/test_lever_source.py"],
+      "pending_prs": []
+    },
+    {
+      "provider": "recruitee",
+      "disposition": "SUPPORTED_EMPLOYER_BOARD",
+      "registered": true,
+      "strategy": "API",
+      "features": ["APPLICATION_REDIRECT", "DISCOVERY", "JOB_DETAIL", "REMOTE_METADATA", "SALARY"],
+      "evidence": [
+        "services/discovery/sources/recruitee.py",
+        "tests/unit/test_workable_recruitee_ats_collectors.py",
+        "docs/evidence/2026-12-24-mj-req-070-more-vendor-endpoints.json"
+      ],
+      "pending_prs": []
+    },
+    {
+      "provider": "workable",
+      "disposition": "SUPPORTED_EMPLOYER_BOARD",
+      "registered": true,
+      "strategy": "API",
+      "features": ["APPLICATION_REDIRECT", "DISCOVERY", "JOB_DETAIL", "REMOTE_METADATA", "SALARY"],
+      "evidence": [
+        "services/discovery/sources/workable.py",
+        "tests/unit/test_workable_recruitee_ats_collectors.py",
+        "docs/evidence/2026-12-24-mj-req-070-more-vendor-endpoints.json"
+      ],
       "pending_prs": []
     }
   ],

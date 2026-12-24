@@ -54,12 +54,12 @@ def _timestamp(value):
 
 
 def _salary_number(value):
-    if type(value) in (int, float) and math.isfinite(value) and 0 <= value < 1e9:
-        return value
+    if type(value) in (int, float):
+        return value if 0 <= value < 1e9 and math.isfinite(value) else None
     if isinstance(value, str) and re.fullmatch(r"[0-9][0-9,]*(?:\.[0-9]+)?\Z", value.strip()):
         try:
             number = float(value.replace(",", ""))
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
         return number if math.isfinite(number) and 0 <= number < 1e9 else None
     return None

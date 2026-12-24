@@ -28,11 +28,10 @@ SHARED_ATS_HOSTS = frozenset({
     "boards.greenhouse.io", "boards-api.greenhouse.io", "job-boards.greenhouse.io",
     "jobs.lever.co", "api.lever.co", "jobs.eu.lever.co", "api.eu.lever.co",
     "jobs.ashbyhq.com", "api.ashbyhq.com",
-    "apply.workable.com", "jobs.workable.com", "www.workable.com",
 })
 SHARED_ATS_SUFFIXES = frozenset({
     "myworkdayjobs.com", "workdayjobs.com", "icims.com", "smartrecruiters.com",
-    "applytojob.com", "workable.com", "recruitee.com",
+    "applytojob.com",
 })
 VERIFIED_METHODS = {
     "FIRST_PARTY_JOB_LINK", "VERIFIED_EXISTING_DOMAIN", "ATS_COMPANY_METADATA",

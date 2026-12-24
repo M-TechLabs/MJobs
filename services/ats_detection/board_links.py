@@ -6,6 +6,7 @@ from bs4 import BeautifulSoup
 
 _WORKABLE_TENANT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z")
 _WORKABLE_RESERVED = frozenset({"apply", "jobs", "www", "api", "j"})
+_WORKABLE_SHORTCODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{4,39}\Z")
 _RECRUITEE_TENANT = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\Z")
 _RECRUITEE_RESERVED = frozenset({
     "www", "api", "app", "docs", "help", "status", "blog", "legal", "trust",
@@ -59,7 +60,9 @@ def workable_board_tenants(page_url, html, *, tags=('a', 'iframe', 'script')):
         if host == 'apply.workable.com':
             if len(parts) == 1:
                 candidate = parts[0]
-            elif len(parts) == 3 and parts[1] == 'j':
+            elif (len(parts) in (3, 4) and parts[1] == 'j'
+                  and _WORKABLE_SHORTCODE.fullmatch(parts[2])
+                  and (len(parts) == 3 or parts[3] == 'apply')):
                 candidate = parts[0]
             else:
                 continue
@@ -95,8 +98,12 @@ def recruitee_board_tenants(page_url, html, *, tags=('a', 'iframe', 'script')):
         if '.' in tenant or not tenant:
             continue
         parts = [part for part in parsed.path.split('/') if part]
-        if parts and not (len(parts) == 2 and parts[0] == 'o'
-                          and _RECRUITEE_SLUG.fullmatch(parts[1])):
+        job_route = (len(parts) == 2 and parts[0] == 'o'
+                     and _RECRUITEE_SLUG.fullmatch(parts[1]))
+        apply_route = (len(parts) == 4 and parts[0] == 'o'
+                       and _RECRUITEE_SLUG.fullmatch(parts[1])
+                       and parts[2:] == ['c', 'new'])
+        if parts and not (job_route or apply_route):
             continue
         tenants.add(recruitee_tenant_identity(tenant))
     return tenants

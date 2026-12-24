@@ -46,7 +46,7 @@ class CompanySourceCapabilityTests(unittest.TestCase):
         providers = set(DEFAULT_SOURCE_ADAPTER_REGISTRY.providers())
         self.assertEqual(providers, {
             "greenhouse", "lever", "remotive", "remoteok", "wwr", "arbeitnow", "usajobs", "testedrecruits",
-            "yubhub", "browser", "remoterocketship",
+            "yubhub", "recruitee", "workable", "browser", "remoterocketship",
         })
         # The explicit Remote Rocketship preview never becomes a linked collector.
         for provider in sorted(providers - {"remoterocketship"}):

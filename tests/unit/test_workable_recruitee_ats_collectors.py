@@ -13,6 +13,7 @@ from packages.persistence.store import Store
 from services.ats_detection.board_links import (
     recruitee_board_tenants, workable_board_tenants,
 )
+from services.ai.prompt_provenance import capture_parser, resolve_provenance
 from services.ats_detection.detector import detect_ats
 from services.company_discovery.ats_enrollment import _endpoint
 from services.company_discovery.ats_provider_contracts import (
@@ -26,6 +27,8 @@ from services.discovery.sources.errors import SourceError
 from services.discovery.sources.collect import collect_source, configure_source
 from services.discovery.sources.recruitee import Recruitee, endpoint as recruitee_endpoint
 from services.discovery.sources.workable import Workable, endpoint as workable_endpoint
+from services.discovery.sources.workable import _salary_number as workable_salary_number
+from services.discovery.sources.recruitee import _salary_number as recruitee_salary_number
 from tests.integration.test_spine import PROFILE
 
 
@@ -45,6 +48,14 @@ def test_board_links_extract_exact_workable_and_recruitee_tenants():
     assert recruitee_board_tenants(
         "https://careers.acme.example/jobs",
         '<a href="https://Acme.recruitee.com/o/platform-engineer">Jobs</a>',
+    ) == {"acme"}
+    assert workable_board_tenants(
+        "https://careers.acme.example/jobs",
+        '<a href="https://apply.workable.com/acme/j/ABC123/apply">Apply</a>',
+    ) == {"acme"}
+    assert recruitee_board_tenants(
+        "https://careers.acme.example/jobs",
+        '<a href="https://acme.recruitee.com/o/platform-engineer/c/new">Apply</a>',
     ) == {"acme"}
 
     for html in (
@@ -85,6 +96,40 @@ def test_endpoint_builders_and_tenant_validation():
                               ("recruitee", "a.b"), ("recruitee", "www")):
         with pytest.raises(PublicFetchError):
             _endpoint(invalid, provider)
+
+
+@pytest.mark.parametrize("salary_number", [
+    workable_salary_number, recruitee_salary_number,
+])
+def test_salary_number_handles_huge_json_integers_and_strings_without_overflow(
+        salary_number):
+    assert salary_number(10 ** 10000) is None
+    assert salary_number("9" * 10000) is None
+    assert salary_number(70000) == 70000
+    assert salary_number("70000") == 70000.0
+
+
+def test_workable_and_recruitee_normalize_ignore_oversized_salary_ints():
+    workable = _fixture("workable/account.json")["jobs"][0]
+    workable["salary"] = {"min": 10 ** 10000, "max": 10 ** 10000, "currency": "GBP"}
+    assert Workable("acme").normalize(workable)["attributes"]["salary_min"] is None
+    recruitee = _fixture("recruitee/offers.json")["offers"][0]
+    recruitee["salary"] = {"min": 10 ** 10000, "max": 10 ** 10000, "currency": "GBP"}
+    assert Recruitee("acme").normalize(recruitee)["attributes"]["salary_min"] is None
+
+
+def test_provenance_covers_workable_and_recruitee_parser_definitions():
+    for adapter in (Workable("acme"), Recruitee("acme")):
+        snapshot = capture_parser(adapter)
+        provider_module = type(adapter).__module__
+        resolved = resolve_provenance(snapshot)
+        assert resolved["definitions"][0]["entrypoint"] == (
+            provider_module + "." + type(adapter).__name__ + ".normalize")
+        helper_modules = [helper["module"] for helper in resolved["helpers"]]
+        assert helper_modules[:2] == [
+            provider_module, "services.discovery.sources.greenhouse"]
+        assert "services.discovery.search_semantics" in helper_modules
+        assert "PRIVATE" not in json.dumps(resolved)
 
 
 @pytest.mark.parametrize("provider,tenant,fixture_name,raw_key", [
