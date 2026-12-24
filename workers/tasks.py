@@ -57,6 +57,10 @@ from services.ai.durable_evaluation import (
 )
 from services.ai.providers import AIProviderError, AIProviderDisabled
 from services.ai.structured_output import StructuredOutputError
+from services.automation.global_switches import (
+    GlobalAutomationSwitchDisabled,
+    require_operation_global_switches,
+)
 from services.discovery.search_history import record_search_history
 from services.discovery.search_history_events import build_search_history_record
 from services.discovery.search_profiles import FixtureSearchUnavailable
@@ -625,6 +629,8 @@ def execute_operation(operation_id, *, registry_module=None,
         prepared_application_id = None
         try:
             deadline = time.monotonic() + timeout()
+            if operation["kind"] != "COMPANY_DISCOVER":
+                require_operation_global_switches(store, operation)
 
             def remaining_seconds():
                 if time.monotonic() >= deadline:
@@ -872,6 +878,7 @@ def execute_operation(operation_id, *, registry_module=None,
                 # Presence selects this restricted path even for malformed
                 # markers. An unverified aggregator hint must never fall through
                 # to a broader company-discovery handler.
+                require_operation_global_switches(store, operation)
                 from services.company_discovery.aggregator_bootstrap import bootstrap_schemas
                 params = operation["params"]
                 try:
@@ -894,6 +901,7 @@ def execute_operation(operation_id, *, registry_module=None,
                 # marker. It may never fall through to broad company discovery.
                 if operation_mode != "FIXTURE":
                     raise FixtureOperationDisabled()
+                require_operation_global_switches(store, operation)
                 from services.company_discovery.fixture_monitoring import refresh_fixture_source
                 result = refresh_fixture_source(store, origin, operation, check=check)
             elif operation["kind"] == "COMPANY_DISCOVER":
@@ -923,6 +931,7 @@ def execute_operation(operation_id, *, registry_module=None,
                         if params.get("discovery_request_id"):
                             return authorize_discovery_request(store, operation)
                     check()
+                require_operation_global_switches(store, operation)
                 if operation_mode == "PERSONAL" or fixture_native:
                     # The existing request guard above revalidates native proof
                     # before client creation, on every read and at enrollment.
@@ -1085,6 +1094,8 @@ def execute_operation(operation_id, *, registry_module=None,
                 state, pause_rescheduled = "QUEUED", True
             else:
                 state = "BLOCKED"
+        except GlobalAutomationSwitchDisabled as failure:
+            state, error = "BLOCKED", failure.code
         except OperationTimedOut:
             state, error = "FAILED", "OPERATION_TIMEOUT"
             if collection_budget is not None:

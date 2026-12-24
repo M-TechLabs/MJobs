@@ -181,6 +181,11 @@ def schedule_fixture_sources(store, origin, at=None):
             continue
         with store.engine.begin() as connection:
             _begin(connection)
+            fixture_profile = initial['source_snapshot'].get('fixture', {}).get('profile_id')
+            if (isinstance(fixture_profile, str) and fixture_profile
+                    and not company_discovery_profile_on(store, connection, fixture_profile)):
+                skipped.append(dict(source_id=initial['source_id'], reason='AUTOMATION_COMPANY_DISCOVERY_DISABLED'))
+                continue
             # Profile -> source -> monitor -> operation is the import lock order.
             try:
                 _validate(connection, origin, initial, lock=True)
@@ -190,10 +195,6 @@ def schedule_fixture_sources(store, origin, at=None):
                 skipped.append(dict(source_id=initial['source_id'], reason=str(error)))
                 continue
             if monitor['status'] == 'BLOCKED':
-                continue
-            fixture_profile = monitor['source_snapshot'].get('fixture', {}).get('profile_id')
-            if not company_discovery_profile_on(store, connection, fixture_profile):
-                skipped.append(dict(source_id=initial['source_id'], reason='AUTOMATION_COMPANY_DISCOVERY_DISABLED'))
                 continue
             previous = _row(connection, m.operations, monitor['operation_id']) if monitor['operation_id'] else None
             if previous and previous['state'] in ACTIVE:
