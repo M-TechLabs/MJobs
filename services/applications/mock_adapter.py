@@ -181,6 +181,39 @@ def _review_payload_matches(request, profile, answer, upload_snapshots):
     return True
 
 
+_MAX_SUBMIT_REQUEST_BYTES = 64 * 1024
+
+
+def _submit_payload_matches(request, application_id, answer):
+    """Verify the actual confirmation-submit payload before server delivery."""
+    content_type = request.headers.get("content-type", "")
+    body = request.post_data_buffer
+    if (not isinstance(content_type, str)
+            or content_type.split(";", 1)[0].strip().lower()
+            != "application/x-www-form-urlencoded"
+            or not isinstance(body, (bytes, bytearray))
+            or not body or len(body) > _MAX_SUBMIT_REQUEST_BYTES):
+        return False
+    try:
+        fields = parse_qs(
+            body.decode("utf-8"), keep_blank_values=True,
+            strict_parsing=True, max_num_fields=10)
+    except (UnicodeDecodeError, ValueError):
+        return False
+    expected = {
+        "application_id": application_id,
+        "answer": answer.get("fixture_question"),
+    }
+    if (set(fields) != {"application_id", "answer", "confirmed"}
+            or any(not isinstance(value, str) or fields.get(key) != [value]
+                   for key, value in expected.items())
+            or not isinstance(fields.get("confirmed"), list)
+            or len(fields["confirmed"]) != 1
+            or not fields["confirmed"][0]):
+        return False
+    return True
+
+
 def _prepared_identity_matches(page, profile):
     """Read back rendered identity/contact values against the prepared snapshot."""
     try:
@@ -971,6 +1004,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         browser_profile = None
         profile_use = None
         review_payload_error = None
+        submit_payload_error = None
         browser_events = []
         browser_failure_handled = False
         active_step = None
@@ -1147,22 +1181,32 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     record_execution_context_opened(store, attempt_id, application_id)
 
                     def guarded_route(browser_route):
-                        nonlocal review_payload_error
+                        nonlocal review_payload_error, submit_payload_error
                         request = browser_route.request
                         if not client.allowed(request.url):
                             browser_route.abort()
                             return
-                        if (request.method == "POST"
-                                and urlsplit(request.url).path
-                                == f"/ats/review/{route['requisition']}"
-                                and not _review_payload_matches(
-                                    request, profile, answer, upload_snapshots)):
-                            review_payload_error = (
-                                "Mock submitted payload validation failed")
-                            browser_route.fulfill(
-                                status=400, content_type="text/html",
-                                body='<p role="alert">Validation failed</p>')
-                            return
+                        if request.method == "POST":
+                            request_path = urlsplit(request.url).path
+                            if request_path == f"/ats/review/{route['requisition']}":
+                                if not _review_payload_matches(
+                                        request, profile, answer, upload_snapshots):
+                                    review_payload_error = (
+                                        "Mock submitted payload validation failed")
+                                    browser_route.fulfill(
+                                        status=400, content_type="text/html",
+                                        body='<p role="alert">Validation failed</p>')
+                                    return
+                            elif (request_path
+                                  == f"/ats/submit/{route['requisition']}"
+                                  and not _submit_payload_matches(
+                                      request, application_id, answer)):
+                                submit_payload_error = (
+                                    "Mock submitted payload validation failed")
+                                browser_route.fulfill(
+                                    status=400, content_type="text/html",
+                                    body='<p role="alert">Validation failed</p>')
+                                return
                         browser_route.continue_()
 
                     context.route("**/*", guarded_route)
@@ -1401,6 +1445,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     page.get_by_role("button", name="Submit mock application", exact=True).click()
+                    check()
+                    if submit_payload_error is not None:
+                        raise ApplicationValidationError(submit_payload_error)
                     record_mock_application_submitted(store, application_id)
                     finish_step("COMPLETED")
                     start_step("VERIFY_CONFIRMATION")

@@ -108,6 +108,24 @@ class _ObservedContext:
                     "<h1>Review mock application</h1>",
                     "<h1>Review mock application</h1>" + marker))
                 return
+            if (self._recorder.mutation in {
+                    "submit_tamper_answer", "submit_tamper_application_id",
+                }
+                    and request.method == "POST" and "/ats/review/" in request.url):
+                response = route.fetch()
+                field = ("answer" if self._recorder.mutation == "submit_tamper_answer"
+                         else "application_id")
+                value = ("Tampered answer" if field == "answer"
+                         else "tampered-application-id")
+                script = f"""<script>
+                document.addEventListener("click", (event) => {{
+                  if (event.target.closest("button[type=submit]")) {{
+                    document.querySelector('[name="{field}"]').value = "{value}";
+                  }}
+                }}, true);
+                </script>"""
+                route.fulfill(response=response, body=response.text() + script)
+                return
             if (self._recorder.mutation == "confirmation_captcha_page"
                     and request.method == "POST" and "/ats/review/" in request.url):
                 response = route.fetch()
@@ -125,6 +143,21 @@ class _ObservedContext:
                     document.body.insertAdjacentHTML("afterbegin",
                       '<div data-sitekey="synthetic-fixture-captcha">' +
                       'Manual challenge required</div>');
+                  }
+                }, 250);
+                </script>"""
+                route.fulfill(response=response, body=response.text() + script)
+                return
+            if (self._recorder.mutation == "confirmation_auth_blocked_check"
+                    and request.method == "POST" and "/ats/review/" in request.url):
+                response = route.fetch()
+                script = """<script>
+                const authConfirmFixture = document.querySelector('[name="confirmed"]');
+                authConfirmFixture.style.pointerEvents = "none";
+                setTimeout(() => {
+                  if (!document.querySelector('[data-auth-required]')) {
+                    document.body.insertAdjacentHTML("afterbegin",
+                      '<h1 data-auth-required="true">Sign in required</h1>');
                   }
                 }, 250);
                 </script>"""
@@ -503,6 +536,16 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         self.assertEqual(blocked_check["attempts"][0]["state"],
                          "USER_INTERVENTION_REQUIRED")
         self.assertEqual(self._audits(blocked_check, "SUBMITTING"), [])
+        auth_blocked = self._run_flow(
+            mutation="confirmation_auth_blocked_check", remaining_seconds=5)
+        self.assertIsNone(auth_blocked["error"])
+        self.assertEqual(auth_blocked["application"]["state"], "AUTH_REQUIRED")
+        self.assertEqual(auth_blocked["application"]["trace"][-1], "AUTH_REQUIRED")
+        self.assertEqual(auth_blocked["request_counts"], {"review": 1, "submit": 0})
+        self.assertEqual(auth_blocked["receipt"], {"status": "not_found"})
+        self.assertEqual(auth_blocked["attempts"][0]["state"], "AUTH_REQUIRED")
+        self.assertEqual(len(auth_blocked["auth_required_calls"]), 1)
+        self.assertEqual(self._audits(auth_blocked, "SUBMITTING"), [])
         confirmation_auth = self._run_flow(mutation="confirmation_auth")
         self.assertEqual(confirmation_auth["application"]["state"],
                          "AUTH_REQUIRED")
@@ -541,6 +584,21 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         self.assertEqual(click_mutated["receipt"], {"status": "not_found"})
         self.assertEqual(click_mutated["attempts"][0]["state"], "REVIEW_REQUIRED")
         self.assertEqual(self._audits(click_mutated, "SUBMITTING"), [])
+
+        # Submit-stage answer/application_id tampering must never reach the server.
+        for mutation in ("submit_tamper_answer", "submit_tamper_application_id"):
+            with self.subTest(mutation=mutation):
+                tampered = self._run_flow(mutation=mutation)
+                self.assertIsInstance(tampered["error"], ApplicationValidationError)
+                self.assertEqual(tampered["application"]["state"],
+                                 "SUBMISSION_UNCONFIRMED")
+                self.assertEqual(tampered["request_counts"],
+                                 {"review": 1, "submit": 0})
+                self.assertEqual(tampered["receipt"], {"status": "not_found"})
+                self.assertEqual(tampered["attempts"][0]["state"],
+                                 "SUBMISSION_UNCONFIRMED")
+                self.assertEqual(
+                    self._audits(tampered, "APPLICATION_SUBMITTED"), [])
 
 
 if __name__ == "__main__":
