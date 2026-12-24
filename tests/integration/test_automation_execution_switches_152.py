@@ -98,7 +98,7 @@ class QueuedAiExecutionSwitchTests(unittest.TestCase):
             "fixture", {"job_scoring": {"provider": "ollama", "model": "fixture"}},
         )
 
-    def test_queued_ai_evaluation_blocks_when_ai_processing_turns_off(self):
+    def test_queued_ai_evaluation_pauses_when_ai_processing_turns_off(self):
         queued = self.client.post(
             "/profiles/fixture/ai-cost-plan/evaluate/queued",
             json={"request_id": "automation-ai-intent-0001"},
@@ -117,14 +117,15 @@ class QueuedAiExecutionSwitchTests(unittest.TestCase):
         ):
             result = execute_operation(operation_id)
 
-        self.assertEqual(result["status"], "BLOCKED", result)
-        self.assertEqual(result["error_category"], "AUTOMATION_AI_PROCESSING_DISABLED")
+        # The durable per-queue pause gate leaves AI work queued and resumable
+        # while still refusing any provider work after the switch turns OFF.
+        self.assertEqual(result["status"], "PAUSED", result)
+        self.assertEqual(result["error"], "AUTOMATION_AI_PROCESSING_DISABLED")
         with self.store.engine.connect() as connection:
             row = connection.execute(select(m.operations).where(
                 m.operations.c.id == operation_id,
             )).mappings().one()
-        self.assertEqual((row["state"], row["error"]),
-                         ("BLOCKED", "AUTOMATION_AI_PROCESSING_DISABLED"))
+        self.assertEqual(row["state"], "QUEUED")
         self.assertEqual(self.store.ai_evaluation_history("fixture"), [])
 
 
@@ -168,31 +169,36 @@ class QueuedPrepareExecutionSwitchTests(unittest.TestCase):
         }):
             return execute_operation(operation_id)
 
-    def assert_blocked_without_documents(self, result, expected_code):
-        self.assertEqual(result["status"], "BLOCKED", result)
-        self.assertEqual(result["error_category"], expected_code)
+    def assert_paused_without_documents(self, operation_id, result, expected_code):
+        self.assertEqual(result["status"], "PAUSED", result)
+        self.assertEqual(result["error"], expected_code)
         self.assertEqual(self.store.count("applications"), 0)
         self.assertEqual(self.store.count("documents"), 0)
         self.assertEqual(list(self.root.glob("*/resume.pdf")), [])
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one()
+        self.assertEqual(row["state"], "QUEUED")
 
-    def test_queued_prepare_blocks_when_application_prep_turns_off(self):
+    def test_queued_prepare_pauses_when_application_prep_turns_off(self):
         operation_id = self.queue_prepare("automation-prep-intent-0001")
         put_switches(self.client, application_prep_enabled=False)
 
         result = self.run_worker(operation_id)
 
-        self.assert_blocked_without_documents(
-            result, "AUTOMATION_APPLICATION_PREP_DISABLED",
+        self.assert_paused_without_documents(
+            operation_id, result, "AUTOMATION_APPLICATION_PREP_DISABLED",
         )
 
-    def test_queued_prepare_blocks_when_document_generation_turns_off(self):
+    def test_queued_prepare_pauses_when_document_generation_turns_off(self):
         operation_id = self.queue_prepare("automation-prep-intent-0002")
         put_switches(self.client, document_generation_enabled=False)
 
         result = self.run_worker(operation_id)
 
-        self.assert_blocked_without_documents(
-            result, "AUTOMATION_DOCUMENT_GENERATION_DISABLED",
+        self.assert_paused_without_documents(
+            operation_id, result, "AUTOMATION_DOCUMENT_GENERATION_DISABLED",
         )
 
 
