@@ -129,10 +129,16 @@ def test_integration_inline_reconcile_checks_policy_and_candidate_inventory(tmp_
 
 
 def test_current_workflows_cannot_activate_mixed_local_fallback():
+    routed = {
+        ('ci.yml', 'python'), ('ci.yml', 'web'), ('ci.yml', 'repository'),
+        ('integration.yml', 'shard'),
+    }
     for name in ('ci.yml', 'integration.yml', 'connected-acceptance.yml'):
         doc = yaml.load((ROOT / '.github/workflows' / name).read_text('utf-8'), Loader=yaml.BaseLoader)
         for job_id, job in doc['jobs'].items():
-            if job_id in {'changes', 'repository', 'required'} or name == 'connected-acceptance.yml':
+            if (name, job_id) in routed:
+                assert 'needs.changes.outputs.local' in job['runs-on']
+            else:
                 assert job['runs-on'] == 'ubuntu-24.04'
         assert {'trusted_base_sha', 'audit_go_head_sha', 'pr_number'} <= doc['on']['workflow_dispatch']['inputs'].keys()
         assert not any('pr_fallback_watch' in step.get('run', '')

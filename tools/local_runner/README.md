@@ -1,9 +1,19 @@
 # Local PR checks and hosted fallback
 
-B3 composed with item6 implements opt-in heavy-job routing in `ci.yml` and `integration.yml`; job IDs and
-check names, including `CI / required`, are unchanged. No settings, approvals,
-secrets, pool provisioning, merge actions or external submissions are changed.
-Only CI `python`/`web` and integration `shard` may route local; their job conditions and runner predicates require the direct `audit-go:<head SHA>` GitHub label. Enforcement uses item6 trusted-policy pinned to the PR or merge-group base, with isolated candidate data; protected-main dispatch preflight validates the authoritative PR/base/head/GO before selecting policy.
+B3 composed with item6 keeps trusted-policy enforcement, exact-head audit gating,
+dispatch admission and the bounded fallback controller in `ci.yml`,
+`integration.yml` and `connected-acceptance.yml`; job IDs and check names,
+including `CI / required`, are unchanged. No settings, approvals, secrets, pool
+provisioning, merge actions or external submissions are changed.
+After merging current main, job runner selection follows main's owner-decided
+heartbeat routing: CI `python`/`web`/`repository` may use `mtl-local` and
+integration `shard` may use `mtl-local-large` only for same-repository pull
+requests while `needs.changes.outputs.local` is true; forks and merge groups
+stay hosted. Enforcement uses item6 trusted-policy pinned to the PR or
+merge-group base, with isolated candidate data; the availability heartbeat
+runs the pinned `tools/ci/local_route.py` from `trusted-policy`, and
+protected-main dispatch preflight validates the authoritative PR/base/head/GO
+before selecting policy.
 
 B1 owns `infra/local-runner/pool/` and ephemeral runner qualification.
 
@@ -11,8 +21,8 @@ B1 owns `infra/local-runner/pool/` and ephemeral runner qualification.
 
 | Case | Runner / behavior |
 | --- | --- |
-| Default, either enable variable absent/false | Hosted `ubuntu-latest` |
-| Same-repository non-fork PR heavy jobs, exact-head GO and qualified pool plus both enable variables true | `self-hosted,linux,x64,mjobs-local-pr` |
+| Default, local heartbeat absent/false | Hosted `ubuntu-24.04` |
+| Same-repository non-fork PR: CI light jobs (`python`/`web`/`repository`) / integration `shard` while the corresponding local heartbeat is true | `self-hosted,linux,x64,mtl-local` / `self-hosted,linux,x64,mtl-local-large` |
 | Scope, policy, required aggregates and sibling gates | Always hosted with trusted base enforcement |
 | `merge_group`, regardless of enable variables or PR origin | Hosted; controller refuses replacement |
 | Fork PR, main push, schedule, normal manual dispatch | Hosted |
@@ -22,14 +32,16 @@ B1 owns `infra/local-runner/pool/` and ephemeral runner qualification.
 | Changed PR head/base/merge source, missing original source metadata | Refuse before cancellation |
 | Cancellation pending, raced runner pickup, ambiguous dispatch | Stop; operator recovery required |
 
-Pool qualification additionally requires `MJOBS_LOCAL_PR_POOL_QUALIFIED=true`; this is an operator attestation after actual qualification, not proof supplied by a label. No variable is set by this change.
-
-Enable variables are `MJOBS_LOCAL_PR_ENABLED` and
-`MJOBS_LOCAL_PR_FALLBACK_ENABLED`; this change does **not** set either. Setting
-either false sends future ordinary jobs to hosted runners. The fallback variable
-also disables controller writes even when `--apply` is passed. The Python CLI
-without `--apply` is observe-only. An operator must qualify B1's single-job,
-ephemeral, isolated pool before enabling local routing. A runner label is not
+The fallback controller retains its historical `self-hosted,linux,x64,mjobs-local-pr`
+target labels and is not wired to main's `mtl-local`/`mtl-local-large` labels;
+it remains opt-in, disabled and fail-closed. Its controller switches are
+`MJOBS_LOCAL_PR_FALLBACK_ENABLED` (writes also require `--apply`) and the
+`local-pr-fallback-watch.yml` gate variable `MJOBS_LOCAL_PR_ENABLED`; this
+change does **not** set either. Setting the fallback variable false disables
+controller writes. The Python CLI without `--apply` is observe-only. Main's
+heartbeat routing uses `MJOBS_PYTHON_RUNS_ON`, `MJOBS_INTEGRATION_RUNS_ON`,
+`MJOBS_LOCAL_UNTIL` and `MJOBS_LOCAL_DOCKER_UNTIL`, maintained by the runner
+host watchdog. A runner label is not
 proof of ephemerality; workflow YAML cannot provision or prove ephemeral runners.
 Outside-contributor approval must stay ON. There is no `pull_request_target`.
 Merge groups can include maintainer-enqueued fork PRs, and their event payload
@@ -39,7 +51,7 @@ same-repository-only groups. Their existing triggers and required checks remain.
 
 ## Mixed-run refusal: fallback remains disabled
 
-The composed hosted scope/policy/required jobs make the existing whole-run `unstarted()` predicate false, including when heavy jobs queue after scope completes. Automatic fallback is therefore NOT OPERATIONAL in this composition. Keep routing/fallback disabled and qualification unset. Do not ignore hosted jobs or replay a partially executed run. A future heavy-only protocol requires separate review; this composition preserves safe refusal.
+The composed hosted scope/policy/required jobs make the existing whole-run `unstarted()` predicate false, including when heavy jobs queue after scope completes. Automatic fallback is therefore NOT OPERATIONAL in this composition. Keep the fallback disabled and its qualification unset; main's heartbeat routing remains governed by its own watchdog and rollback controls. Do not ignore hosted jobs or replay a partially executed run. A future heavy-only protocol requires separate review; this composition preserves safe refusal.
 
 ## API contract and source identity
 

@@ -14,7 +14,7 @@ from fixtures.browser_ports import bound_browser_socket
 from fixtures.mock_server import fixture_server
 from playwright.sync_api import expect, sync_playwright
 import uvicorn
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -51,6 +51,11 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                 discover(store, fixture_origin, "fixture")
                 job = next(row for row in store.jobs("fixture") if row["requisition"] == "B")
                 application_id = prepare(store, job["id"], "fixture", root / "outputs")
+            # Outcomes are recorded only for real applications. Mark this synthetic one REAL;
+            # nothing is submitted, and the mounted API still performs the recording.
+            with store.engine.begin() as connection:
+                connection.execute(update(m.applications).where(
+                    m.applications.c.id == application_id).values(target="REAL"))
             with store.engine.connect() as connection:
                 resume = connection.execute(select(m.documents).where(
                     m.documents.c.application_id == application_id,
@@ -184,9 +189,10 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                     expect(cells).to_have_count(6)
                     expect(cells.nth(0)).to_have_text(str(resume["version"]))
                     expect(cells.nth(1)).to_have_text("1")
-                    expect(cells.nth(2)).to_have_text("1 / 0 unknown · 100.0%")
+                    expect(cells.nth(2)).to_have_text("1 observed · 0 unknown · rate withheld")
                     for index in (3, 4, 5):
-                        expect(cells.nth(index)).to_have_text("0 / 1 unknown · 0.0%")
+                        expect(cells.nth(index)).to_have_text(
+                            "0 observed · 1 unknown · rate withheld")
                     expect(analytics).to_contain_text("All comparisons are observational")
                     expect(analytics).to_contain_text(
                         "does not verify employer receipt or submission")

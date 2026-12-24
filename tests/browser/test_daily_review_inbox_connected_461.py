@@ -1,6 +1,8 @@
 """Mounted browser proof for the profile-scoped daily review inbox (#461)."""
-from datetime import datetime, time as datetime_time, timedelta, timezone
 from contextlib import ExitStack
+from datetime import datetime, time as datetime_time, timedelta, timezone
+import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -24,6 +26,158 @@ from tests.integration.test_spine import PROFILE
 ROOT = Path(__file__).resolve().parents[2]
 ZONE = "UTC"
 NOW = datetime.now(timezone.utc)
+
+_CONTRAST_AND_LAYOUT_SCRIPT = """() => {
+  function parseColor(value) {
+    const match = value && value.match(/rgba?\\((\\d+(?:\\.\\d+)?),\\s*(\\d+(?:\\.\\d+)?),\\s*(\\d+(?:\\.\\d+)?)(?:,\\s*(\\d+(?:\\.\\d+)?))?\\)/);
+    if (!match) return null;
+    return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] === undefined ? 1 : Number(match[4])];
+  }
+  function blend(fg, bg) {
+    const a = fg[3] + bg[3] * (1 - fg[3]);
+    if (a === 0) return [255, 255, 255, 1];
+    return [
+      (fg[0] * fg[3] + bg[0] * bg[3] * (1 - fg[3])) / a,
+      (fg[1] * fg[3] + bg[1] * bg[3] * (1 - fg[3])) / a,
+      (fg[2] * fg[3] + bg[2] * bg[3] * (1 - fg[3])) / a,
+      a,
+    ];
+  }
+  function effectiveBg(el) {
+    const layers = [];
+    for (let cur = el; cur; cur = cur.parentElement) {
+      const c = parseColor(getComputedStyle(cur).backgroundColor);
+      if (c && c[3] > 0) {
+        layers.push(c);
+        if (c[3] >= 0.999) break;
+      }
+    }
+    let acc = [255, 255, 255, 1];
+    for (let i = layers.length - 1; i >= 0; i--) acc = blend(layers[i], acc);
+    return acc;
+  }
+  function luminance(rgb) {
+    const ch = rgb.slice(0, 3).map(v => {
+      const s = v / 255;
+      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+  }
+  function ratio(a, b) {
+    const l1 = luminance(a), l2 = luminance(b);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+  const region = document.querySelector('section[aria-label="Daily matched jobs inbox"]');
+  if (!region) return { error: 'Missing inbox region' };
+  const violations = [];
+  let checked = 0;
+  let minRatio = Infinity;
+  const walker = document.createTreeWalker(region, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    if (!node.nodeValue || !node.nodeValue.trim()) continue;
+    const el = node.parentElement;
+    if (!el) continue;
+    const style = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0 ||
+        rect.width === 0 || rect.height === 0) continue;
+    const fgRaw = parseColor(style.color);
+    if (!fgRaw) continue;
+    const bg = effectiveBg(el);
+    const fg = fgRaw[3] < 1 ? blend(fgRaw, bg) : fgRaw;
+    const r = ratio(fg, bg);
+    const fontSize = parseFloat(style.fontSize) || 16;
+    const fontWeight = parseInt(style.fontWeight, 10) || 400;
+    const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
+    const required = isLarge ? 3.0 : 4.5;
+    checked += 1;
+    if (r < minRatio) minRatio = r;
+    if (r < required) {
+      violations.push({
+        text: node.nodeValue.trim().slice(0, 60),
+        tag: el.tagName,
+        className: el.className,
+        ratio: Number(r.toFixed(2)),
+        required,
+        fg: style.color,
+        bg: `rgb(${Math.round(bg[0])}, ${Math.round(bg[1])}, ${Math.round(bg[2])})`,
+        fontSize,
+        fontWeight,
+      });
+    }
+  }
+  const h1s = [...document.querySelectorAll('h1')].map(el => el.textContent.trim());
+  const h2s = [...region.querySelectorAll('h2')].map(el => el.textContent.trim());
+  const h3s = [...region.querySelectorAll('h3')].map(el => el.textContent.trim());
+  const h4s = [...region.querySelectorAll('h4')].map(el => el.textContent.trim());
+  const buttons = [...region.querySelectorAll('button')].map(el => {
+    const rect = el.getBoundingClientRect();
+    return {
+      text: el.textContent.trim(),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      visible: rect.width > 0 && rect.height > 0,
+    };
+  });
+  const unsafeSubmitButtons = buttons.filter(b => /\\b(submit|apply|send application)\\b/i.test(b.text));
+  const links = [...region.querySelectorAll('a')].map(a => ({
+    text: a.textContent.trim(),
+    href: a.getAttribute('href'),
+    rel: a.getAttribute('rel'),
+    target: a.getAttribute('target'),
+  }));
+  const regionRect = region.getBoundingClientRect();
+  return {
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+    overflow: document.documentElement.scrollWidth > window.innerWidth,
+    inboxRightOverflow: regionRect.right > window.innerWidth + 1,
+    checkedTextNodes: checked,
+    minContrastRatio: checked ? Number(minRatio.toFixed(2)) : null,
+    contrastViolationCount: violations.length,
+    contrastViolations: violations,
+    h1Count: h1s.length,
+    h1s,
+    h2s,
+    h3s,
+    h4s,
+    buttons,
+    unsafeSubmitButtons,
+    links,
+    articleCount: region.querySelectorAll('article').length,
+    hasFeedbackBanner: Boolean(region.querySelector('.daily-inbox-feedback')),
+  };
+}"""
+
+_ACTIVE_ARTICLE_SCRIPT = """() => {
+  const el = document.activeElement;
+  const article = el && el.closest('article');
+  return {
+    tag: el ? el.tagName : null,
+    text: el ? el.textContent.trim() : null,
+    article: article ? article.getAttribute('aria-label') : null,
+  };
+}"""
+
+_FOCUS_STATE_SCRIPT = """() => {
+  const el = document.activeElement;
+  if (!el) return null;
+  const s = getComputedStyle(el);
+  return {
+    tag: el.tagName,
+    id: el.id || '',
+    role: el.getAttribute('role') || '',
+    className: typeof el.className === 'string' ? el.className : '',
+    text: (el.textContent || '').trim().slice(0, 60),
+    ariaLabel: el.getAttribute('aria-label') || '',
+    outlineStyle: s.outlineStyle,
+    outlineWidth: parseFloat(s.outlineWidth) || 0,
+    outlineColor: s.outlineColor,
+    boxShadow: s.boxShadow,
+    focusVisible: el.matches(':focus-visible'),
+  };
+}"""
 
 
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
@@ -231,6 +385,548 @@ class DailyReviewInboxConnectedBrowserTests(unittest.TestCase):
                 self.assertEqual(self._application_operation_state(reopened), before)
             finally:
                 reopened.engine.dispose()
+
+    def test_desktop_mobile_wcag_aa_keyboard_and_screenshots(self):
+        capture_root = os.environ.get("MJOBS_CAPTURE_SCREENSHOTS_DIR")
+        capture_dir = Path(capture_root) if capture_root else None
+        if capture_dir is not None:
+            capture_dir.mkdir(parents=True, exist_ok=True)
+        tz_name = "America/Chicago"
+        tz = ZoneInfo(tz_name)
+        now = datetime.now(timezone.utc)
+        local_now = now.astimezone(tz)
+        day = local_now.date().isoformat()
+        day_start = datetime.combine(local_now.date(), datetime_time.min, tzinfo=tz).astimezone(timezone.utc)
+        elapsed = max(30, int((now - day_start).total_seconds()))
+        event_base = day_start + timedelta(seconds=min(60, elapsed // 4))
+        match_time = event_base.isoformat()
+        prior_match_time = (day_start - timedelta(days=1)).isoformat()
+        prior_rev_time = (day_start - timedelta(days=1, hours=1)).isoformat()
+        material_rev_time = (event_base + timedelta(seconds=4)).isoformat()
+        attention_start = event_base + timedelta(seconds=8)
+
+        profile_id = "morgan-example"
+        new_match_job_id = "ui-inbox-new-match-job"
+        material_job_id = "ui-inbox-material-change-job"
+        attention_job_id = "ui-inbox-attention-job"
+
+        with tempfile.TemporaryDirectory(prefix="mjobs-review-inbox-ui-461-") as directory, ExitStack() as resources:
+            root = Path(directory)
+            database = root / "daily-review-inbox-ui.sqlite"
+            store = Store(f"sqlite:///{database.as_posix()}")
+            resources.callback(store.engine.dispose)
+            store.migrate()
+            store.bind_workspace_mode("FIXTURE")
+            store.save_profile({
+                **PROFILE,
+                "id": profile_id,
+                "name": "Morgan Example",
+                "email": "morgan@example.invalid",
+            })
+            store.save_profile({
+                **PROFILE,
+                "id": "other-profile",
+                "name": "Other Example",
+                "email": "other@example.invalid",
+            })
+            profile = store.profile(profile_id)
+            with store.engine.begin() as connection:
+                connection.execute(m.companies.insert(), [
+                    {"id": "co-northstar", "name": "Northstar Metrics", "domain": "example.invalid",
+                     "parent_company_id": None, "relationship_type": None},
+                    {"id": "co-cedar", "name": "Cedar Labs", "domain": "example.invalid",
+                     "parent_company_id": None, "relationship_type": None},
+                    {"id": "co-harbor", "name": "Harborlight Systems", "domain": "example.invalid",
+                     "parent_company_id": None, "relationship_type": None},
+                ])
+                for job_id, company_id, title, score, rationale, missing in (
+                    (new_match_job_id, "co-northstar", "Senior Platform Engineer", 86,
+                     ["Python and distributed systems match approved profile evidence",
+                      "Remote preference matches listing metadata"],
+                     ["Compensation band not listed in source posting"]),
+                    (material_job_id, "co-cedar", "Staff Reliability Engineer", 81,
+                     ["Observability and incident response match approved evidence"],
+                     ["On-call rotation cadence unverified"]),
+                    (attention_job_id, "co-harbor", "Systems Integration Engineer", 78,
+                     ["API integration experience matches approved evidence"],
+                     ["Manual CAPTCHA verification recorded on draft attempt"]),
+                ):
+                    connection.execute(m.jobs.insert(), {
+                        "id": job_id, "company_id": company_id,
+                        "requisition": f"{job_id}-req", "title": title,
+                        "description": f"Synthetic sanitized description for {title}.",
+                        "skills": ["Python"], "location": "Remote", "remote_type": "REMOTE",
+                        "attributes": {},
+                    })
+                    connection.execute(m.routes.insert(), {
+                        "id": f"{job_id}-route", "job_id": job_id, "company_id": company_id,
+                        "provider": "fixture", "tenant": "fixture",
+                        "requisition": f"{job_id}-req",
+                        "url": f"https://jobs.example.invalid/{job_id}",
+                    })
+                    connection.execute(m.matches.insert(), {
+                        "id": f"{job_id}-match", "job_id": job_id, "profile_id": profile_id,
+                        "profile_version": profile["version"], "score": score,
+                        "missing": missing, "components": {"matched": rationale},
+                    })
+                # Two postings for the same canonical job: one with URL, one with null URL.
+                connection.execute(m.postings.insert(), [
+                    {
+                        "id": f"{new_match_job_id}-posting-1", "job_id": new_match_job_id,
+                        "source": "Example Career Board",
+                        "source_job_id": "ns-101",
+                        "source_url": f"https://jobs.example.invalid/{new_match_job_id}",
+                        "application_url": f"https://jobs.example.invalid/{new_match_job_id}",
+                        "raw": {"posted_at": day}, "fetched_at": match_time,
+                    },
+                    {
+                        "id": f"{new_match_job_id}-posting-2", "job_id": new_match_job_id,
+                        "source": "Manual capture",
+                        "source_job_id": "ns-101-dup",
+                        "source_url": "",
+                        "application_url": "",
+                        "raw": {"posted_at": day}, "fetched_at": match_time,
+                    },
+                    {
+                        "id": f"{material_job_id}-posting-1", "job_id": material_job_id,
+                        "source": "Cedar Careers",
+                        "source_job_id": "cl-204",
+                        "source_url": f"https://jobs.example.invalid/{material_job_id}",
+                        "application_url": f"https://jobs.example.invalid/{material_job_id}",
+                        "raw": {"posted_at": day}, "fetched_at": material_rev_time,
+                    },
+                    {
+                        "id": f"{attention_job_id}-posting-1", "job_id": attention_job_id,
+                        "source": "Harborlight Careers",
+                        "source_job_id": "hl-309",
+                        "source_url": f"https://jobs.example.invalid/{attention_job_id}",
+                        "application_url": f"https://jobs.example.invalid/{attention_job_id}",
+                        "raw": {"posted_at": day}, "fetched_at": match_time,
+                    },
+                ])
+                connection.execute(m.audit.insert(), [
+                    {
+                        "id": identity("profile-audit", "MATCH_SCORED", profile_id,
+                                       new_match_job_id, profile["version"]),
+                        "entity_id": profile_id, "action": "MATCH_SCORED",
+                        "payload": {"job_id": new_match_job_id, "profile_version": profile["version"]},
+                        "timestamp": match_time,
+                    },
+                    {
+                        "id": identity("profile-audit", "MATCH_SCORED", profile_id,
+                                       material_job_id, profile["version"]),
+                        "entity_id": profile_id, "action": "MATCH_SCORED",
+                        "payload": {"job_id": material_job_id, "profile_version": profile["version"]},
+                        "timestamp": prior_match_time,
+                    },
+                    {
+                        "id": identity("profile-audit", "MATCH_SCORED", profile_id,
+                                       attention_job_id, profile["version"]),
+                        "entity_id": profile_id, "action": "MATCH_SCORED",
+                        "payload": {"job_id": attention_job_id, "profile_version": profile["version"]},
+                        "timestamp": prior_match_time,
+                    },
+                ])
+                connection.execute(m.job_description_revisions.insert(), [
+                    {
+                        "id": identity("job-description", material_job_id, 1),
+                        "job_id": material_job_id, "sequence": 1, "candidate_id": None,
+                        "description_hash": "1" * 64, "material_hash": "1" * 64,
+                        "description": "Initial synthetic reliability description.",
+                        "salary": {}, "location": "Remote", "remote_policy": {},
+                        "observed_at": None, "recorded_at": prior_rev_time,
+                    },
+                    {
+                        "id": identity("job-description", material_job_id, 2),
+                        "job_id": material_job_id, "sequence": 2, "candidate_id": None,
+                        "description_hash": "2" * 64, "material_hash": "2" * 64,
+                        "description": "Updated synthetic reliability description with scope change.",
+                        "salary": {"min": 150000, "max": 180000, "currency": "USD"},
+                        "location": "Remote", "remote_policy": {},
+                        "observed_at": None, "recorded_at": material_rev_time,
+                    },
+                ])
+                connection.execute(m.applications.insert(), {
+                    "id": "ui-inbox-attention-app", "job_id": attention_job_id,
+                    "route_id": f"{attention_job_id}-route", "profile_id": profile_id,
+                    "profile_version": profile["version"], "state": "DRAFT",
+                    "target": "MOCK", "fact_ids": [], "trace": [],
+                    "document_version": 1, "confirmation": None,
+                    "created_at": prior_match_time, "submitted_at": None,
+                })
+
+            from unittest.mock import patch
+            for offset, (next_state, next_step) in enumerate((
+                ("PREPARED", "PREPARE"),
+                ("QUEUED", "QUEUE"),
+                ("STARTED", "START"),
+                ("FILLING", "NAVIGATE"),
+                ("USER_INTERVENTION_REQUIRED", "CAPTCHA_REQUIRED"),
+            )):
+                current = store.application("ui-inbox-attention-app")
+                occurred_at = attention_start + timedelta(seconds=offset)
+                with patch("packages.persistence.store.now", return_value=occurred_at):
+                    store.transition("ui-inbox-attention-app", [current["state"]], next_state, next_step)
+
+            before = self._application_operation_state(store)
+            app = create_app(store, "http://127.0.0.1:1", root,
+                             "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
+            sock = bound_browser_socket()
+            resources.callback(sock.close)
+            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            server = uvicorn.Server(uvicorn.Config(app, log_level="error", timeout_graceful_shutdown=3))
+            thread = threading.Thread(
+                target=run_owned_browser_server, args=(server,), kwargs={"sockets": [sock]}, daemon=True,
+            )
+
+            def stop_server():
+                server.should_exit = True
+                if thread.ident is not None:
+                    thread.join(timeout=10)
+                    self.assertFalse(thread.is_alive(), "Isolated daily review inbox UI API did not stop")
+
+            resources.callback(stop_server)
+            external_requests = []
+            unexpected_writes = []
+            decision_writes = []
+            thread.start()
+            deadline = time.monotonic() + 10
+            while not server.started:
+                if not thread.is_alive() or time.monotonic() > deadline:
+                    self.fail("Isolated daily review inbox UI API did not start")
+                time.sleep(0.02)
+
+            audit_report = {"origin": origin, "profile_id": profile_id, "timezone": tz_name,
+                            "day": day, "states": {}, "keyboard": {}, "focus_after_decision": {}}
+            expected_decision_paths = {
+                f"/profiles/{profile_id}/daily-review-inbox/{job_id}/decision"
+                for job_id in (new_match_job_id, material_job_id, attention_job_id)
+            }
+
+            with sync_playwright() as playwright, ExitStack() as browser_resources:
+                browser = playwright.chromium.launch(headless=True)
+                browser_resources.callback(browser.close)
+                context = browser.new_context(
+                    viewport={"width": 1440, "height": 900},
+                    service_workers="block",
+                    timezone_id=tz_name,
+                )
+                browser_resources.callback(context.close)
+
+                def local_only(route):
+                    request = route.request
+                    if urlsplit(request.url).netloc != urlsplit(origin).netloc:
+                        external_requests.append((request.method, request.url))
+                        route.abort()
+                        return
+                    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+                        path = urlsplit(request.url).path
+                        if request.method != "PUT" or path not in expected_decision_paths:
+                            unexpected_writes.append((request.method, path))
+                            route.abort()
+                            return
+                        decision_writes.append((request.method, path))
+                    route.continue_()
+
+                context.route("**/*", local_only)
+                page = context.new_page()
+                page.set_default_timeout(10000)
+                page.clock.install(time=now)
+                page_errors = []
+                console_errors = []
+                page.on("pageerror", lambda error: page_errors.append(str(error)))
+                # The injected 500 below is expected; any other console error still fails the test.
+                page.on("console", lambda msg: console_errors.append(msg.text)
+                        if msg.type == "error" and not msg.text.startswith("Failed to load resource: the server responded with a status of 500") else None)
+
+                page.goto(origin, wait_until="domcontentloaded")
+                page.evaluate(
+                    "([pid]) => { localStorage.setItem('mjobs-profile', pid); localStorage.setItem('mjobs-theme', 'light'); }",
+                    [profile_id],
+                )
+                page.reload(wait_until="domcontentloaded")
+                expect(page.get_by_label("Active profile", exact=True)).to_have_value(profile_id)
+                # Verify skip link is the first Tab stop from document start and focuses #main-content.
+                page.keyboard.press("Tab")
+                skip_focus = page.evaluate(_FOCUS_STATE_SCRIPT)
+                audit_report["keyboard"]["firstTabStop"] = skip_focus
+                self.assertEqual(skip_focus["text"], "Skip to main content")
+                page.keyboard.press("Enter")
+                after_skip = page.evaluate(_FOCUS_STATE_SCRIPT)
+                audit_report["keyboard"]["afterSkipEnter"] = after_skip
+                self.assertEqual(after_skip["id"], "main-content")
+
+                dismiss_setup = page.get_by_role("button", name="Set up later", exact=True)
+                if dismiss_setup.is_visible():
+                    dismiss_setup.click()
+                page.get_by_role("button", name="Review Queue", exact=False).click()
+                inbox = page.get_by_role("region", name="Daily matched jobs inbox", exact=True)
+                expect(inbox.get_by_role("article")).to_have_count(3)
+                expect(inbox).to_contain_text("3 items")
+                expect(inbox).to_contain_text("1 new match, 1 material change, 1 needs attention")
+                expect(inbox).to_contain_text("Reviewing this inbox never submits an application.")
+
+                # Verify canonical job deduplication and null source URL safe rendering.
+                new_match_article = inbox.get_by_role(
+                    "article", name="Senior Platform Engineer at Northstar Metrics", exact=True,
+                )
+                expect(new_match_article).to_have_count(1)
+                expect(new_match_article.get_by_role("link", name="Example Career Board")).to_have_attribute(
+                    "rel", "noopener noreferrer",
+                )
+                expect(new_match_article.get_by_text("Manual capture")).to_be_visible()
+                expect(new_match_article.get_by_role("link", name="Manual capture")).to_have_count(0)
+
+                for state_name, width, height, theme in (
+                    ("light-desktop", 1440, 900, "light"),
+                    ("dark-desktop", 1440, 900, "dark"),
+                    ("light-mobile", 390, 844, "light"),
+                    ("dark-mobile", 390, 844, "dark"),
+                ):
+                    with self.subTest(state=state_name):
+                        page.set_viewport_size({"width": width, "height": height})
+                        page.evaluate("t => document.documentElement.setAttribute('data-theme', t)", theme)
+                        page.wait_for_timeout(120)
+                        metrics = page.evaluate(_CONTRAST_AND_LAYOUT_SCRIPT)
+                        audit_report["states"][state_name] = metrics
+                        self.assertFalse(metrics["overflow"], f"{state_name} overflow: {metrics}")
+                        self.assertFalse(metrics["inboxRightOverflow"], f"{state_name} inbox right overflow: {metrics}")
+                        self.assertEqual(metrics["h1Count"], 1, f"{state_name} h1: {metrics['h1s']}")
+                        self.assertEqual(metrics["h2s"], ["Daily matched jobs"])
+                        self.assertEqual(len(metrics["h3s"]), 3)
+                        self.assertEqual(metrics["articleCount"], 3)
+                        self.assertEqual(metrics["unsafeSubmitButtons"], [])
+                        self.assertEqual(
+                            metrics["contrastViolationCount"], 0,
+                            f"{state_name} WCAG AA violations: {metrics['contrastViolations']}",
+                        )
+                        if width <= 780:
+                            for btn in metrics["buttons"]:
+                                if btn["visible"]:
+                                    self.assertGreaterEqual(
+                                        btn["height"], 44,
+                                        f"{state_name} touch target too small: {btn}",
+                                    )
+                        if capture_dir is not None:
+                            self._scroll_into_view_below_topbar(inbox)
+                            page.wait_for_timeout(80)
+                            page.screenshot(path=str(capture_dir / f"{state_name}.png"), full_page=False)
+
+                # Reset to light desktop for keyboard navigation and activation checks inside the inbox.
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.evaluate("() => { document.documentElement.setAttribute('data-theme', 'light'); }")
+
+                # Verify Tab order and visible focus rings inside the inbox.
+                refresh_btn = inbox.get_by_role("button", name="Refresh daily inbox", exact=True)
+                refresh_btn.focus()
+                expect(refresh_btn).to_be_focused()
+                refresh_focus = page.evaluate(_FOCUS_STATE_SCRIPT)
+                self.assertTrue(
+                    refresh_focus["focusVisible"] or refresh_focus["outlineWidth"] > 0,
+                    f"Refresh button missing visible focus: {refresh_focus}",
+                )
+                page.keyboard.press("Tab")
+                reviewed_focus = page.evaluate(_FOCUS_STATE_SCRIPT)
+                audit_report["keyboard"]["firstActionButton"] = reviewed_focus
+                self.assertEqual(reviewed_focus["text"], "Mark reviewed")
+                self.assertTrue(
+                    reviewed_focus["focusVisible"] and reviewed_focus["outlineWidth"] > 0,
+                    f"Mark reviewed missing visible focus: {reviewed_focus}",
+                )
+                page.keyboard.press("Tab")
+                snooze_focus = page.evaluate(_FOCUS_STATE_SCRIPT)
+                self.assertEqual(snooze_focus["text"], "Snooze")
+                self.assertTrue(
+                    snooze_focus["focusVisible"] and snooze_focus["outlineWidth"] > 0,
+                    f"Snooze missing visible focus: {snooze_focus}",
+                )
+                page.keyboard.press("Tab")
+                link_focus = page.evaluate(_FOCUS_STATE_SCRIPT)
+                audit_report["keyboard"]["sourceLink"] = link_focus
+                self.assertEqual(link_focus["tag"], "A")
+                self.assertEqual(link_focus["text"], "Harborlight Careers")
+                self.assertTrue(
+                    link_focus["focusVisible"] and link_focus["outlineWidth"] > 0,
+                    f"Source link missing visible focus: {link_focus}",
+                )
+
+                # A rejected save must keep keyboard focus on the acted control and keep the item visible.
+                failed_once = {"used": False}
+                review_path = f"/profiles/{profile_id}/daily-review-inbox/{new_match_job_id}/decision"
+
+                def reject_first_review_save(route):
+                    if not failed_once["used"]:
+                        failed_once["used"] = True
+                        route.fulfill(status=500, content_type="application/json",
+                                      body='{"detail":"Synthetic save failure."}')
+                    else:
+                        route.fallback()
+
+                page.route(f"**{review_path}", reject_first_review_save)
+                new_match_article.get_by_role("button", name="Mark reviewed", exact=True).focus()
+                page.keyboard.press("Enter")
+                failed_alert = inbox.get_by_role("alert")
+                expect(failed_alert).to_contain_text("The review choice could not be saved. Try again.")
+                self.assertTrue(failed_once["used"])
+                focus_after_failed_save = page.evaluate(_ACTIVE_ARTICLE_SCRIPT)
+                self.assertEqual(focus_after_failed_save["tag"], "BUTTON", focus_after_failed_save)
+                self.assertEqual(focus_after_failed_save["text"], "Mark reviewed", focus_after_failed_save)
+                self.assertEqual(focus_after_failed_save["article"], "Senior Platform Engineer at Northstar Metrics",
+                                 focus_after_failed_save)
+                expect(inbox.get_by_role("article")).to_have_count(3)
+                page.unroute(f"**{review_path}")
+
+                # Activate Mark reviewed with keyboard Enter on the NEW_MATCH item; the retry must succeed.
+                new_match_article.get_by_role("button", name="Mark reviewed", exact=True).focus()
+                with page.expect_response(lambda response:
+                        urlsplit(response.url).path == f"/profiles/{profile_id}/daily-review-inbox/{new_match_job_id}/decision"
+                        and response.request.method == "PUT") as review_resp:
+                    page.keyboard.press("Enter")
+                self.assertEqual(review_resp.value.status, 200, review_resp.value.text())
+                feedback = inbox.locator(".daily-inbox-feedback")
+                expect(feedback).to_be_visible()
+                expect(feedback).to_have_attribute("role", "status")
+                expect(feedback).to_have_attribute("aria-live", "polite")
+                expect(feedback).to_contain_text("Marked Senior Platform Engineer as reviewed.")
+                expect(inbox.get_by_role("article")).to_have_count(2)
+                expect(inbox).to_contain_text("2 items")
+                expect(inbox).to_contain_text("1 material change, 1 needs attention")
+                audit_report["focus_after_decision"]["afterMarkReviewedEnter"] = page.evaluate(_FOCUS_STATE_SCRIPT)
+                focus_after_review = page.evaluate(_ACTIVE_ARTICLE_SCRIPT)
+                self.assertEqual(focus_after_review["tag"], "BUTTON", focus_after_review)
+                self.assertIn(focus_after_review["text"], ("Mark reviewed", "Snooze"), focus_after_review)
+                self.assertIsNotNone(focus_after_review["article"], focus_after_review)
+                self.assertNotEqual(focus_after_review["article"], "Senior Platform Engineer at Northstar Metrics",
+                                    focus_after_review)
+
+                for state_name, theme in (("feedback-light-desktop", "light"), ("feedback-dark-desktop", "dark")):
+                    with self.subTest(state=state_name):
+                        page.evaluate("t => document.documentElement.setAttribute('data-theme', t)", theme)
+                        page.wait_for_timeout(120)
+                        metrics = page.evaluate(_CONTRAST_AND_LAYOUT_SCRIPT)
+                        audit_report["states"][state_name] = metrics
+                        self.assertTrue(metrics["hasFeedbackBanner"])
+                        self.assertEqual(
+                            metrics["contrastViolationCount"], 0,
+                            f"{state_name} WCAG AA violations: {metrics['contrastViolations']}",
+                        )
+                        if capture_dir is not None:
+                            self._scroll_into_view_below_topbar(inbox)
+                            page.wait_for_timeout(80)
+                            page.screenshot(path=str(capture_dir / f"{state_name}.png"), full_page=False)
+
+                # Activate Snooze with keyboard Space on the MATERIAL_CHANGE item.
+                page.evaluate("() => document.documentElement.setAttribute('data-theme', 'light')")
+                material_article = inbox.get_by_role(
+                    "article", name="Staff Reliability Engineer at Cedar Labs", exact=True,
+                )
+                material_article.get_by_role("button", name="Snooze", exact=True).focus()
+                with page.expect_response(lambda response:
+                        urlsplit(response.url).path == f"/profiles/{profile_id}/daily-review-inbox/{material_job_id}/decision"
+                        and response.request.method == "PUT") as snooze_resp:
+                    page.keyboard.press("Space")
+                self.assertEqual(snooze_resp.value.status, 200, snooze_resp.value.text())
+                expect(feedback).to_contain_text("Snoozed Staff Reliability Engineer until the next local review day.")
+                expect(inbox.get_by_role("article")).to_have_count(1)
+                expect(inbox).to_contain_text("1 item")
+                audit_report["focus_after_decision"]["afterSnoozeSpace"] = page.evaluate(_FOCUS_STATE_SCRIPT)
+                focus_after_snooze = page.evaluate(_ACTIVE_ARTICLE_SCRIPT)
+                self.assertEqual(focus_after_snooze["tag"], "BUTTON", focus_after_snooze)
+                self.assertEqual(focus_after_snooze["text"], "Mark reviewed", focus_after_snooze)
+                self.assertEqual(focus_after_snooze["article"], "Systems Integration Engineer at Harborlight Systems",
+                                 focus_after_snooze)
+
+                # Reload and confirm persistence of both decisions (only ATTENTION remains).
+                page.reload(wait_until="domcontentloaded")
+                dismiss_setup = page.get_by_role("button", name="Set up later", exact=True)
+                if dismiss_setup.is_visible():
+                    dismiss_setup.click()
+                page.get_by_role("button", name="Review Queue", exact=False).click()
+                reloaded_inbox = page.get_by_role("region", name="Daily matched jobs inbox", exact=True)
+                expect(reloaded_inbox.get_by_role("article")).to_have_count(1)
+                attention_article = reloaded_inbox.get_by_role(
+                    "article", name="Systems Integration Engineer at Harborlight Systems", exact=True,
+                )
+                expect(attention_article).to_be_visible()
+
+                # Review the final item and verify deterministic empty state survives reload.
+                with page.expect_response(lambda response:
+                        urlsplit(response.url).path == f"/profiles/{profile_id}/daily-review-inbox/{attention_job_id}/decision"
+                        and response.request.method == "PUT") as final_resp:
+                    attention_article.get_by_role("button", name="Mark reviewed", exact=True).click()
+                self.assertEqual(final_resp.value.status, 200, final_resp.value.text())
+                expect(reloaded_inbox).to_contain_text("No new matched jobs or review items in this daily window.")
+                expect(reloaded_inbox).to_contain_text("0 items")
+                empty_metrics = page.evaluate(_CONTRAST_AND_LAYOUT_SCRIPT)
+                audit_report["states"]["empty-light-desktop"] = empty_metrics
+                self.assertEqual(
+                    empty_metrics["contrastViolationCount"], 0,
+                    f"empty-light-desktop WCAG AA violations: {empty_metrics['contrastViolations']}",
+                )
+                if capture_dir is not None:
+                    self._scroll_into_view_below_topbar(reloaded_inbox)
+                    page.wait_for_timeout(80)
+                    page.screenshot(path=str(capture_dir / "empty-light-desktop.png"), full_page=False)
+
+                page.reload(wait_until="domcontentloaded")
+                dismiss_setup = page.get_by_role("button", name="Set up later", exact=True)
+                if dismiss_setup.is_visible():
+                    dismiss_setup.click()
+                page.get_by_role("button", name="Review Queue", exact=False).click()
+                empty_reloaded = page.get_by_role("region", name="Daily matched jobs inbox", exact=True)
+                expect(empty_reloaded).to_contain_text("No new matched jobs or review items in this daily window.")
+                expect(empty_reloaded.get_by_role("article")).to_have_count(0)
+
+                # Foreign profile remains empty.
+                page.get_by_label("Active profile", exact=True).select_option("other-profile")
+                foreign_inbox = page.get_by_role("region", name="Daily matched jobs inbox", exact=True)
+                expect(foreign_inbox).to_contain_text("No new matched jobs or review items in this daily window.")
+                expect(foreign_inbox.get_by_role("article")).to_have_count(0)
+
+                audit_report["page_errors"] = page_errors
+                audit_report["console_errors"] = console_errors
+                audit_report["blocked_external"] = external_requests
+                audit_report["unexpected_writes"] = unexpected_writes
+                audit_report["decision_writes"] = decision_writes
+                if capture_dir is not None:
+                    (capture_dir / "audit.json").write_text(
+                        json.dumps(audit_report, indent=2) + "\n", encoding="utf-8",
+                    )
+
+                self.assertEqual(external_requests, [])
+                self.assertEqual(unexpected_writes, [])
+                self.assertEqual(page_errors, [])
+                self.assertEqual(console_errors, [])
+                self.assertEqual(decision_writes, [
+                    ("PUT", f"/profiles/{profile_id}/daily-review-inbox/{new_match_job_id}/decision"),
+                    ("PUT", f"/profiles/{profile_id}/daily-review-inbox/{material_job_id}/decision"),
+                    ("PUT", f"/profiles/{profile_id}/daily-review-inbox/{attention_job_id}/decision"),
+                ])
+
+            resources.close()
+
+            reopened = Store(f"sqlite:///{database.as_posix()}")
+            try:
+                decisions = read_review_decisions(
+                    reopened, profile_id, [new_match_job_id, material_job_id, attention_job_id],
+                )
+                self.assertEqual(decisions[new_match_job_id]["status"], "REVIEWED")
+                self.assertEqual(decisions[material_job_id]["status"], "SNOOZED")
+                self.assertEqual(decisions[attention_job_id]["status"], "REVIEWED")
+                self.assertEqual(self._application_operation_state(reopened), before)
+            finally:
+                reopened.engine.dispose()
+
+    @staticmethod
+    def _scroll_into_view_below_topbar(locator):
+        locator.evaluate("""el => {
+          const bar = document.querySelector('.app-topbar');
+          const barStyle = bar ? getComputedStyle(bar) : null;
+          const offset = bar && (barStyle.position === 'sticky' || barStyle.position === 'fixed')
+            ? bar.getBoundingClientRect().height + 12 : 12;
+          const top = el.getBoundingClientRect().top + window.scrollY - offset;
+          window.scrollTo(0, Math.max(0, top));
+        }""")
 
     @staticmethod
     def _application_operation_state(store):

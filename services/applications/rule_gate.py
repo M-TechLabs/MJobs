@@ -13,6 +13,7 @@ nothing is fetched or inferred.
 from __future__ import annotations
 
 import json
+import math
 import os
 
 from sqlalchemy import select
@@ -69,7 +70,12 @@ def _clearance_required(value):
 
 
 def _number(value):
-    return value if (isinstance(value, (int, float)) and not isinstance(value, bool)) else None
+    if not (isinstance(value, (int, float)) and not isinstance(value, bool)):
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except (OverflowError, TypeError, ValueError):
+        return None
 
 
 def build_rule_facts(connection, application: dict, job: dict, match: dict) -> dict:

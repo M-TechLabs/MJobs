@@ -5,6 +5,7 @@ from collections.abc import Mapping
 import re
 from urllib.parse import urlsplit
 
+from services.applications.adapters.contact_prompts import prompt_signals_known
 from services.applications.adapters.lever_markup import analyze_lever_markup
 from services.applications.form_review_providers import _contact_provider_report
 
@@ -24,6 +25,42 @@ _KNOWN_FIELDS = frozenset({
 
 def _normalized_prompt(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", value.casefold()).strip()
+
+
+def _known_contact_field(field) -> bool:
+    """Require every visible or accessible prompt to name a known contact field."""
+    if not isinstance(field, Mapping):
+        return False
+    labels = field.get("labels")
+    has_visible_label = (
+        (isinstance(labels, str) and bool(labels.strip()))
+        or (isinstance(labels, list) and any(
+            isinstance(label, str) and label.strip() for label in labels))
+    )
+    if has_visible_label:
+        # Visible labels cannot override custom aria-label or placeholder prompts.
+        return prompt_signals_known(field, _KNOWN_FIELDS) is True
+    tag = field.get("tag")
+    if isinstance(tag, str) and tag.casefold() == "textarea":
+        return False
+    prompt_state = prompt_signals_known(
+        field, _KNOWN_FIELDS, ("aria_label", "placeholder")
+    )
+    if prompt_state is not None:
+        return prompt_state
+    for key in ("name", "id"):
+        values = field.get(key)
+        if isinstance(values, str):
+            values = [values]
+        if not isinstance(values, list):
+            continue
+        if any(isinstance(value, str) and not value.isascii() for value in values):
+            return False
+        for value in values:
+            if (isinstance(value, str)
+                    and _normalized_prompt(value) in _KNOWN_FIELDS):
+                return True
+    return False
 
 
 class ICIMSApplicationAdapter:
@@ -94,21 +131,10 @@ class ICIMSApplicationAdapter:
                 or not analysis["fields"]):
             return True
         for field in analysis["fields"]:
-            if (not isinstance(field, Mapping) or field.get("ambiguous") is not False
-                    or field.get("sensitivity") != "STANDARD"):
-                return True
-            labels = field.get("labels")
-            if isinstance(labels, list) and labels:
-                visible = [label for label in labels if isinstance(label, str) and label.strip()]
-                if not visible or any(not label.isascii()
-                                      or _normalized_prompt(label) not in _KNOWN_FIELDS
-                                      for label in visible):
-                    return True
-            elif (field.get("tag") == "textarea" or not any(
-                    isinstance(field.get(key), str)
-                    and field.get(key).isascii()
-                    and _normalized_prompt(field[key]) in _KNOWN_FIELDS
-                    for key in ("name", "id", "placeholder", "aria_label"))):
+            if (not isinstance(field, Mapping)
+                    or field.get("ambiguous") is not False
+                    or field.get("sensitivity") != "STANDARD"
+                    or not _known_contact_field(field)):
                 return True
         return False
 

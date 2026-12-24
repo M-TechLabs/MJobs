@@ -6,7 +6,11 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
-from tools.ci.check_repository import check_workflows
+from tools.ci.check_repository import (
+    ROUTED_DOCKER_RUNS_ON,
+    ROUTED_RUNS_ON,
+    check_workflows,
+)
 from tools.local_runner.pr_fallback_watch import LABELS, Refused, pages, replace, target
 
 REPO = "owner/repo"
@@ -122,7 +126,7 @@ def test_composed_mixed_run_refuses_without_writes(scope_status, workflow):
     api = Fake()
     root = Path(__file__).resolve().parents[2]
     doc = yaml.load((root / ".github/workflows" / workflow).read_text(), Loader=yaml.BaseLoader)
-    light = [job for key, job in doc["jobs"].items() if key in {"changes", "repository", "required"}]
+    light = [job for key, job in doc["jobs"].items() if key in {"changes", "required"}]
     assert all(job["runs-on"] == "ubuntu-24.04" for job in light)
     api.jobs = [dict(JOB, id=i, name=job["name"], labels=[job["runs-on"]], status=scope_status)
                 for i, job in enumerate(light, 1)] + [deepcopy(JOB)]
@@ -304,32 +308,28 @@ def test_every_job_requires_nonfork_pr_before_local_routing(workflow):
         (root / ".github/workflows" / workflow).read_text(), Loader=yaml.BaseLoader
     )
     assert "merge_group" in doc["on"]  # Queue checks still run, on hosted runners.
+    routed_jobs = (
+        {"python", "web", "repository"} if workflow == "ci.yml" else {"shard"}
+    )
     for job_id, job in doc["jobs"].items():
-        if job_id not in ({"python", "web"} if workflow == "ci.yml" else {"shard"}):
+        if job_id not in routed_jobs:
             assert job["runs-on"] == "ubuntu-24.04"
             continue
         route = job["runs-on"]
-        predicate, runners = route.split(' && \'["self-hosted"', 1)
-        assert "merge_group" not in predicate
-        assert "||" not in predicate  # No alternative can bypass the PR/fork guards.
-        assert "github.event_name == 'pull_request'" in predicate
-        assert (
-            "github.event.pull_request.head.repo.full_name == github.repository"
-            in predicate
-        )
-        assert "github.event.pull_request.head.repo.fork == false" in predicate
-        assert "inputs.force_hosted != true" in predicate
-        assert "vars.MJOBS_LOCAL_PR_ENABLED == 'true'" in predicate
-        assert "vars.MJOBS_LOCAL_PR_POOL_QUALIFIED == 'true'" in predicate
-        exact_go = "contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))"
-        assert exact_go in predicate
-        # Pre-GO CI-fast jobs stay on hosted runners (main policy); only the routed runner needs GO.
-        assert "vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true'" in predicate
-        assert "|| '[\"ubuntu-24.04\"]'" in runners
+        assert route == (ROUTED_RUNS_ON if workflow == "ci.yml" else ROUTED_DOCKER_RUNS_ON)
+        assert "merge_group" not in route
+        assert "github.event.pull_request.head.repo.full_name == github.repository" in route
+        assert "needs.changes.outputs.local == 'true'" in route
+        assert "|| 'ubuntu-24.04' }}" in route
+    changes = doc["jobs"]["changes"]
+    assert changes["outputs"]["local"] == "${{ steps.route.outputs.local }}"
+    route_step = next(step for step in changes["steps"] if step.get("id") == "route")
+    assert route_step["working-directory"] == "trusted-policy"
+    assert route_step["run"] == "python -m tools.ci.local_route"
 
 
 @pytest.mark.parametrize("workflow", ["ci.yml", "integration.yml"])
-@pytest.mark.parametrize("mutation", ["merge_group", "fork", "repository"])
+@pytest.mark.parametrize("mutation", ["merge_group", "repository", "heartbeat"])
 def test_policy_rejects_queue_or_fork_local_routing(tmp_path, workflow, mutation):
     root = Path(__file__).resolve().parents[2]
     source = (root / ".github/workflows" / workflow).read_text()
@@ -338,11 +338,11 @@ def test_policy_rejects_queue_or_fork_local_routing(tmp_path, workflow, mutation
             "github.event_name == 'pull_request'",
             "(github.event_name == 'merge_group' || github.event_name == 'pull_request')",
         ),
-        "fork": ("github.event.pull_request.head.repo.fork == false", "true"),
         "repository": (
             "github.event.pull_request.head.repo.full_name == github.repository",
             "true",
         ),
+        "heartbeat": ("needs.changes.outputs.local == 'true'", "needs.changes.outputs.local != 'false'"),
     }[mutation]
     assert before in source
     source = "\n".join(
@@ -374,7 +374,7 @@ def test_policy_rejects_weakened_routing(tmp_path, mutation):
     source = (root / ".github/workflows/ci.yml").read_text()
     if mutation == "fork_guard":
         source = source.replace(
-            "github.event.pull_request.head.repo.fork == false", "true"
+            "github.event.pull_request.head.repo.full_name == github.repository", "true"
         )
     if mutation == "first_guard":
         source = source.replace(

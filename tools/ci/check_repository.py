@@ -26,6 +26,22 @@ LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
 # Only these complete reviewed manual workflows may use their dedicated runner groups.
 # An edit to any of these workflows needs a fresh review and a replacement of its pin.
 PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
+# Owner decisions 2026-12-23: only these jobs may run on the org's local runners, never for a fork
+# pull request; merge groups stay hosted. The changes job reports whether the runner host is
+# available; without that the job is GitHub-hosted. See docs/runbooks/LOCAL_RUNNERS.md.
+ROUTED_RUNS_ON = (
+    "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
+    "needs.changes.outputs.local == 'true' && "
+    """fromJSON('["self-hosted","linux","x64","mtl-local"]') || 'ubuntu-24.04' }}""")
+# Manual dispatch is local only for main's own workflow file; template proof runs stay hosted.
+ROUTED_DOCKER_RUNS_ON = (
+    "${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' "
+    "&& github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) "
+    "&& !inputs.postgres_template || github.event_name == 'pull_request' "
+    "&& github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.local == 'true' && "
+    """fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}""")
+ROUTED_JOBS = {**{('ci.yml', job): ROUTED_RUNS_ON for job in ('python', 'web', 'repository')},
+               ('integration.yml', 'shard'): ROUTED_DOCKER_RUNS_ON}
 LOCAL_RUNNER_WORKFLOW_HASHES = {
     'b1-local-shard-qualification.yml': '8afadf69da3ba2edbcbe196a90ab499c75adec58f2ced40aa391825f24215bf4',
     'local-runner-pilot.yml': '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd',
@@ -33,8 +49,7 @@ LOCAL_RUNNER_WORKFLOW_HASHES = {
     'local-runner-main-integration.yml': '72617a2aa1b3c7d4a92388d5cd7ff32592953544b56b0a93f2e3f8ba6cbb682b',
 }
 
-# B3 routing is intentionally separate from B1's reviewed pool workflow pins.
-LOCAL_PR_ROUTE = '${{ fromJSON(vars.MJOBS_LOCAL_PR_POOL_QUALIFIED == \'true\' && vars.MJOBS_LOCAL_PR_ENABLED == \'true\' && vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == \'true\' && inputs.force_hosted != true && (github.event_name == \'pull_request\' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && contains(github.event.pull_request.labels.*.name, format(\'audit-go:{0}\', github.event.pull_request.head.sha))) && \'["self-hosted","linux","x64","mjobs-local-pr"]\' || \'["ubuntu-24.04"]\') }}'
+# B3 dispatch hardening is intentionally separate from B1's reviewed pool workflow pins.
 LOCAL_PR_CHECKOUT = '${{ inputs.expected_source_sha || github.sha }}'
 LOCAL_PR_GUARD = '''if [ "$FORCE_HOSTED" = true ]; then
   [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
@@ -155,10 +170,11 @@ def check_workflows(root: Path) -> list[str]:
             errors.append(f'{path.name}: default token permissions must be contents: read')
         for name, job in doc.get('jobs', {}).items():
             runner = job.get('runs-on')
-            local_pr = ((path.name == 'ci.yml' and name in {'python', 'web'}) or (path.name == 'integration.yml' and name == 'shard')) and runner == LOCAL_PR_ROUTE
+            routed = (path.name, name) in ROUTED_JOBS and runner == ROUTED_JOBS[(path.name, name)]
             if path.name in {'ci.yml', 'integration.yml'}:
                 errors.extend(check_local_pr_job(path.name, job, doc))
-            if not exact_local_runner and not local_pr and (not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
+            if not exact_local_runner and not routed and (
+                    not isinstance(runner, str) or runner not in PUBLIC_HOSTED_RUNNERS):
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
             if not str(job.get('timeout-minutes', '')).isdigit():
                 errors.append(f'{path.name}/{name}: explicit timeout required')
@@ -552,14 +568,32 @@ def check_trusted_enforcement(root: Path) -> list[str]:
             errors.append(f'{name}: audit GO must come from the exact-head event expression')
         if outputs.get('heavy') != "${{ github.event_name == 'merge_group' && 'true' || steps.scope.outputs.heavy }}":
             errors.append(f'{name}: merge groups must always require heavy work')
+        if name in ('ci.yml', 'integration.yml') and outputs.get('local') != '${{ steps.route.outputs.local }}':
+            errors.append(f'{name}: local availability must come from the trusted route step')
         steps = changes['steps']
         trusted = [step for step in steps if step.get('with', {}).get('path') == 'trusted-policy']
         expected = {'persist-credentials': 'false', 'ref': TRUSTED_POLICY_REF, 'path': 'trusted-policy'}
         if len(trusted) != 1 or trusted[0].get('with') != expected:
             errors.append(f'{name}: scope must checkout pinned trusted base policy')
         runs = [step for step in steps if 'run' in step and step.get('id') != 'dispatch' and step.get('run', '').strip() != LOCAL_PR_GUARD]
-        if len(runs) != 1 or runs[0].get('working-directory') != 'candidate' or runs[0]['run'] != 'python -I ../trusted-policy/tools/ci/changed_scope.py':
+        scope = [step for step in runs if step.get('id') == 'scope']
+        route = [step for step in runs if step.get('id') == 'route']
+        routed_workflow = name in ('ci.yml', 'integration.yml')
+        if (len(runs) != (2 if routed_workflow else 1) or len(scope) != 1
+                or scope[0].get('working-directory') != 'candidate'
+                or scope[0]['run'] != 'python -I ../trusted-policy/tools/ci/changed_scope.py'):
             errors.append(f'{name}: scope must execute isolated trusted script over candidate diff')
+        if routed_workflow:
+            route_env = ({'MJOBS_LOCAL_SWITCH': '${{ vars.MJOBS_PYTHON_RUNS_ON }}',
+                          'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_UNTIL }}'} if name == 'ci.yml' else
+                         {'MJOBS_LOCAL_SWITCH': '${{ vars.MJOBS_INTEGRATION_RUNS_ON }}',
+                          'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_DOCKER_UNTIL }}'})
+            if (len(route) != 1 or route[0].get('working-directory') != 'trusted-policy'
+                    or route[0].get('run') != 'python -m tools.ci.local_route'
+                    or route[0].get('env') != route_env):
+                errors.append(f'{name}: local availability heartbeat must execute trusted policy script')
+        elif route:
+            errors.append(f'{name}: unexpected local route step in un-routed workflow')
         bootstrap = [step for step in steps if step.get('with', {}).get('path') == 'dispatch-bootstrap']
         guard = [step for step in steps if step.get('id') == 'dispatch']
         if (len(bootstrap) != 1 or bootstrap[0].get('with') !=

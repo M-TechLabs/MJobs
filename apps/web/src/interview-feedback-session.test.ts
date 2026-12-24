@@ -96,6 +96,50 @@ describe('session interview feedback adapter', () => {
     expect(serialized).not.toContain('onboarding process');
   });
 
+  it('uses exact local WebVTT response cues for timed pace and filler evidence', () => {
+    const current = session();
+    current.responses[0] = {...current.responses[0], text: `Um, ${current.responses[0].text}`};
+    const first = current.responses[0].text;
+    const second = current.responses[1].text;
+    const result = evaluateSessionInterviewFeedback(current, {
+      quality: 'HIGH',
+      webVtt: `WEBVTT\n\n00:00:00.000 --> 00:00:12.000\n${first}\n\n00:00:12.000 --> 00:00:24.000\n${second}`,
+    });
+    expect(result.observations).toContainEqual(expect.objectContaining({
+      kind: 'PACE', status: 'AVAILABLE', unit: 'WORDS_PER_MINUTE', value: 63,
+      segmentIds: ['response:q1', 'response:q2'],
+      timings: [
+        {segmentId: 'response:q1', startMs: 0, endMs: 12_000},
+        {segmentId: 'response:q2', startMs: 12_000, endMs: 24_000},
+      ],
+    }));
+    expect(result.observations).toContainEqual(expect.objectContaining({
+      kind: 'FILLER', status: 'AVAILABLE', value: 1, segmentIds: ['response:q1'],
+    }));
+    expect(result.observations.some(row => row.kind === 'RUBRIC_LEXICAL_EVIDENCE' && row.segmentIds.includes('response:q1'))).toBe(true);
+    expect(JSON.stringify(result)).not.toContain(first);
+  });
+
+  it('keeps content feedback while low-quality transcript evidence gates delivery metrics', () => {
+    const current = session();
+    const result = evaluateSessionInterviewFeedback(current, {
+      quality: 'LOW',
+      webVtt: `WEBVTT\n\n00:00:00.000 --> 00:00:12.000\n${current.responses[0].text}`,
+    });
+    expect(result.observations).toEqual(expect.arrayContaining([
+      expect.objectContaining({kind: 'PACE', status: 'UNAVAILABLE', uncertainty: 'Transcript quality is not marked high.'}),
+      expect.objectContaining({kind: 'FILLER', status: 'UNAVAILABLE', uncertainty: 'Transcript quality is not marked high.'}),
+      expect.objectContaining({kind: 'RUBRIC_LEXICAL_EVIDENCE', status: 'OBSERVED', criterionId: 'structure:answer-1'}),
+    ]));
+  });
+
+  it('rejects high-quality transcript evidence that does not exactly bind to every saved response', () => {
+    const current = session();
+    expect(() => evaluateSessionInterviewFeedback(current, {
+      quality: 'HIGH', webVtt: `WEBVTT\n\n00:00:00.000 --> 00:00:12.000\nA partial answer.\n\n00:00:12.000 --> 00:00:24.000\n${current.responses[1].text}`,
+    })).toThrow(/cue text must exactly match each saved response/);
+  });
+
   it('keeps delivery feedback unavailable when no responses were saved', () => {
     const empty = session({responses: []});
     expect(sessionFeedbackSegments(empty)).toEqual([]);
