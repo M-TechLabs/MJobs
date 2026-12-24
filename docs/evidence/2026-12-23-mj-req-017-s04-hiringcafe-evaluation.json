@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-017.S04",
+  "parent_requirement": "MJ-REQ-017",
+  "issue": 305,
+  "provider": "hiringcafe",
+  "recorded_at_utc": "2026-12-23T22:34:29Z",
+  "result": "BLOCKED",
+  "scope": "Global job-source adapter evaluation for HiringCafe under MJ-REQ-017.S04; no adapter is registered because the Terms and Conditions restrict material to personal use and prohibit copying and redistribution, and no permitted public API or feed contract was found.",
+  "adapter": {
+    "registered": false,
+    "enabled": false,
+    "collection_strategy": "DISABLED",
+    "health_state": "DISABLED",
+    "normalization_state": "NOT_IMPLEMENTED",
+    "raw_provenance_state": "NOT_COLLECTED"
+  },
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "assessment": "No first-party documented public unauthenticated outbound HiringCafe jobs API or feed contract for third-party collection was found. The HiringCafe Terms and Conditions, effective August 28, 2024, allow access for the user's own personal use and prohibit republishing material, selling/renting/sub-licensing material, reproducing/duplicating/copying material, and redistributing content. robots.txt returned HTTP 200 crawler guidance and sitemaps but is not a collection contract or permission grant. The Privacy Policy (last updated November 13, 2026) describes public job-search tools inside HiringCafe's own Claude Connector and ChatGPT app, including a HiringCafe-operated MCP endpoint, but documents no public outbound developer API or feed and no third-party collection/redistribution grant; the connector documentation URL returned HTTP 403 Cloudflare challenge. The terms page returned HTTP 403 Cloudflare challenge, with the quoted text confirmed from the publicly indexed excerpt. No jobs/API endpoint was requested, no live provider calls were made by code or tests, and no scraping, retry, alternate header, browser emulation, proxy, or access-control bypass was attempted.",
+  "policy_findings": {
+    "terms_url": "https://hiringcafe.com/terms-and-conditions",
+    "terms_effective_date": "August 28, 2024",
+    "personal_use_only": true,
+    "license_quote": "You may access this from HiringCafe for your own personal use subjected to restrictions set in these terms and conditions.",
+    "prohibited_actions": [
+      "Republish material from HiringCafe",
+      "Sell, rent, or sub-license material from HiringCafe",
+      "Reproduce, duplicate, or copy material from HiringCafe",
+      "Redistribute content from HiringCafe"
+    ],
+    "terms_direct_fetch_http_status": 403,
+    "terms_text_source": "publicly indexed excerpt of the terms page",
+    "robots_url": "https://hiringcafe.com/robots.txt",
+    "robots_txt_http_status": 200,
+    "robots_txt_grants_collection_rights": false,
+    "robots_txt_notes": "Crawler guidance allows some public paths and lists sitemaps while disallowing search query URLs and several other paths; it is not a jobs API/feed contract or a permission grant.",
+    "privacy_policy_url": "https://hiringcafe.com/private-policy",
+    "privacy_policy_http_status": 200,
+    "privacy_policy_last_updated": "November 13, 2026",
+    "consumer_assistant_integrations": [
+      "HiringCafe Job Search Claude Connector",
+      "HiringCafe Job Search app for ChatGPT"
+    ],
+    "connector_documentation_url": "https://hiringcafe.com/documentation/hiringcafe-claude-connector",
+    "connector_documentation_http_status": 403,
+    "third_party_collection_grant_found": false,
+    "official_public_api_or_feed_contract_found": false
+  },
+  "policy_review": {
+    "performed_at_utc": "2026-12-23T22:34:29Z",
+    "method": "Read-only review of public policy pages via agent web fetch and search; no runtime adapter, collector, or live jobs/API request.",
+    "authentication": "none",
+    "follow_redirects": false,
+    "failure_retry_count": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "live_provider_job_requests": 0,
+    "request_count": 6,
+    "requests": [
+      {
+        "url": "https://hiringcafe.com/robots.txt",
+        "http_status": 200
+      },
+      {
+        "url": "https://hiringcafe.com/private-policy",
+        "http_status": 200
+      },
+      {
+        "url": "https://hiringcafe.com/terms-and-conditions",
+        "http_status": 403,
+        "blocked_by": "Cloudflare challenge (Just a moment...)"
+      },
+      {
+        "url": "https://hiringcafe.com/documentation/hiringcafe-claude-connector",
+        "http_status": 403,
+        "blocked_by": "Cloudflare challenge (Just a moment...)"
+      },
+      {
+        "url": "https://hiringcafe.com/about",
+        "http_status": 403,
+        "blocked_by": "Cloudflare challenge (Just a moment...)"
+      },
+      {
+        "url": "https://hiringcafe.com/",
+        "http_status": 403,
+        "blocked_by": "Cloudflare challenge (Just a moment...)"
+      }
+    ],
+    "terms_text_confirmation": "The terms text was confirmed from the publicly indexed excerpt of https://hiringcafe.com/terms-and-conditions; the direct fetch returned HTTP 403 and was not bypassed."
+  },
+  "evidence": [
+    {
+      "title": "HiringCafe Terms and Conditions",
+      "url": "https://hiringcafe.com/terms-and-conditions",
+      "finding": "Effective August 28, 2024. The terms allow access for the user's own personal use and prohibit republishing, selling/renting/sub-licensing, reproducing/duplicating/copying, and redistributing material from HiringCafe. The direct page fetch returned HTTP 403 Cloudflare challenge; the text was confirmed from the publicly indexed excerpt without bypassing the challenge."
+    },
+    {
+      "title": "HiringCafe robots.txt",
+      "url": "https://hiringcafe.com/robots.txt",
+      "finding": "Returned HTTP 200 crawler guidance with some allowed public paths and sitemaps, plus disallowed search query paths and several other paths. Crawler guidance is not a developer API/feed contract, collection permission, or redistribution license; no sitemap or job URL was fetched."
+    },
+    {
+      "title": "HiringCafe Privacy Policy",
+      "url": "https://hiringcafe.com/private-policy",
+      "finding": "Last updated November 13, 2026; returned HTTP 200. Describes public job-search tools in the HiringCafe Job Search Claude Connector and HiringCafe Job Search app for ChatGPT, including a HiringCafe-operated MCP endpoint, but does not document a public outbound developer API or feed or grant third-party collection/redistribution rights."
+    },
+    {
+      "title": "HiringCafe Claude Connector documentation",
+      "url": "https://hiringcafe.com/documentation/hiringcafe-claude-connector",
+      "finding": "Returned HTTP 403 Cloudflare challenge. The connector documentation could not be read directly; no retry, alternate headers, browser emulation, proxy, or session state was used, and no connector or MCP endpoint was called."
+    },
+    {
+      "title": "MJ-REQ-017.S04 issue #305",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/305",
+      "finding": "Child requirement acceptance requires exact capability declarations, deterministic fixtures/contract tests, safe bounded live read-only validation where appropriate, recorded limitations and evidence, and no anti-bot or access-control circumvention."
+    },
+    {
+      "title": "MJ-REQ-017 parent issue #18",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/18",
+      "finding": "Parent requirement prioritizes useful global job sources and explicitly forbids implementing unsupported anti-bot workarounds merely to claim source coverage."
+    }
+  ],
+  "criteria": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior.",
+      "status": "PASS",
+      "evidence": "No hiringcafe adapter is registered. All seven source capabilities are false, the collection strategy is DISABLED, and source_adapter rejects the provider with SOURCE_UNSUPPORTED."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests.",
+      "status": "PASS",
+      "evidence": "tests/fixtures/hiringcafe_source_assessment.json and tests/unit/test_hiringcafe_source.py verify the unregistered provider refusal, disabled capabilities, policy review limits, and absence of collection authority using synthetic metadata only."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe.",
+      "status": "PASS",
+      "evidence": "Read-only review of public policy pages: robots.txt and private-policy returned HTTP 200; terms, connector documentation, about, and home returned HTTP 403 Cloudflare challenge. Zero live jobs/API requests; no retries, alternate headers, browser emulation, proxy, session state, or circumvention; code and tests make no network calls."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence.",
+      "status": "PASS",
+      "evidence": "docs/sources/HIRINGCAFE.md and this evidence record document the blocker, capability state, limits, and re-evaluation condition."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
+      "status": "PASS",
+      "evidence": "No retry, alternate headers, browser emulation, proxy, cookie/session state, challenge bypass, scraping, or jobs/API endpoint request was attempted, and no adapter or collection path was added."
+    }
+  ],
+  "verification": {
+    "focused_command": "python -m pytest -q tests/unit/test_hiringcafe_source.py tests/unit/test_company_source_capabilities.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py",
+    "focused_result": "PASS: 45 passed, 65 subtests passed",
+    "policy_check": "python -m tools.ci.check_repository -> PASS",
+    "live_source": "BLOCKED: terms restrict material to personal use and prohibit copying/redistribution; no permitted public API/feed contract; zero live jobs/API requests; public policy pages reviewed read-only without circumvention"
+  },
+  "limitations": [
+    "No HiringCafe jobs can be collected, normalized, or persisted while the Terms and Conditions limit material to personal use and prohibit copying and redistribution, and no documented permitted public API/feed or third-party collection grant exists.",
+    "robots.txt allows some public paths and publishes sitemaps, but crawler guidance is not provider authorization or a jobs API/feed contract; no sitemap or listing URL was fetched.",
+    "HiringCafe's Claude Connector and ChatGPT app are consumer assistant integrations described in its Privacy Policy; their documentation returned HTTP 403 Cloudflare challenge, and no third-party developer API, connector access grant, or collection/redistribution license was verified.",
+    "The terms page direct fetch returned HTTP 403 Cloudflare challenge; the quoted terms text is from the publicly indexed excerpt of the same page, and no bypass was attempted.",
+    "No live job data was retrieved, retained, normalized, or persisted; implementation, fixtures, and tests make no network calls, and all capabilities remain unsupported and undeclared.",
+    "Re-evaluate only if HiringCafe publishes first-party documentation for a public jobs API or feed with permitted automated collection terms and applicable request limits, or grants express written permission."
+  ]
+}
