@@ -8,7 +8,9 @@ from sqlalchemy.exc import NoResultFound
 
 from services.tracking.resume_outcomes import (
     ResumeOutcomeConflict,
+    ResumeOutcomeNotReal,
     analyze_resume_outcomes,
+    read_resume_outcome_record,
     record_observed_outcome,
     report_submitted_resume_version,
 )
@@ -35,6 +37,8 @@ def _raise_service_error(error: Exception):
         raise HTTPException(409, {"code": "RESUME_OUTCOME_CONFLICT"}) from None
     if isinstance(error, (NoResultFound, LookupError)):
         raise HTTPException(404, {"code": "RESUME_OUTCOME_NOT_FOUND"}) from None
+    if isinstance(error, ResumeOutcomeNotReal):
+        raise HTTPException(422, {"code": "RESUME_OUTCOME_NOT_REAL"}) from None
     if isinstance(error, ValueError):
         raise HTTPException(422, {"code": "RESUME_OUTCOME_INVALID"}) from None
     raise error
@@ -42,6 +46,14 @@ def _raise_service_error(error: Exception):
 
 def create_resume_outcomes_router(store) -> APIRouter:
     router = APIRouter()
+
+    @router.get("/profiles/{profile_id}/applications/{application_id}/resume-outcomes")
+    def read_record(profile_id: str, application_id: str):
+        """Read back the user's reports for one application."""
+        try:
+            return read_resume_outcome_record(store, profile_id, application_id)
+        except (NoResultFound, LookupError, ValueError) as error:
+            _raise_service_error(error)
 
     @router.post("/profiles/{profile_id}/applications/{application_id}/resume-outcomes/binding")
     def report_version(profile_id: str, application_id: str, value: ResumeVersionReportInput):

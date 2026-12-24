@@ -206,6 +206,32 @@ class FormClassificationReceiptTests(unittest.TestCase):
                                      application_id=other_application_id, route_id=other_route_id))
         self.assertEqual(self.receipts(), [])
 
+    def test_unresolved_required_question_in_preflight_never_mints_pass_receipt(self):
+        questionnaire = self.questionnaire()
+        fingerprint = questionnaire_fingerprint(questionnaire)
+        self.persist_preflight(fingerprint)
+        with self.store.engine.begin() as connection:
+            row = dict(connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == self.application["id"],
+                m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+            ).order_by(
+                m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)
+            ).mappings().one())
+            payload = {
+                **row["payload"],
+                "result": "PASS",
+                "missing": [{"question_id": "remote", "question": "Remote work"}],
+                "answer_review": [{
+                    "question_id": "remote", "fingerprint": "0" * 64,
+                    "reason": "UNKNOWN_ANSWER", "review_required": True,
+                }],
+            }
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == row["id"]).values(payload=payload))
+        attempt_id = self.reserve_attempt("form-classification-unresolved")
+        self.assertFalse(self.record(attempt_id, fingerprint))
+        self.assertEqual(self.receipts(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

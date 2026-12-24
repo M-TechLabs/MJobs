@@ -356,10 +356,12 @@ export function GeneratedCompanyContextPanel({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [reviewing, setReviewing] = useState('');
+  const [restoring, setRestoring] = useState('');
   const [error, setError] = useState('');
   const [acknowledged, setAcknowledged] = useState<Record<string, boolean>>({});
   const sequence = useRef(0);
   const refreshRequest = useRef<{key: string; id: string} | null>(null);
+  const restoreRequestIds = useRef(new Map<string, string>());
   const sourceUrl = safeSourceUrl(source.career_url);
   const basePath = generatedBasePath(profileId, source.id);
 
@@ -370,9 +372,11 @@ export function GeneratedCompanyContextPanel({
     setLoading(true);
     setRefreshing(false);
     setReviewing('');
+    setRestoring('');
     setError('');
     setAcknowledged({});
     refreshRequest.current = null;
+    restoreRequestIds.current.clear();
     void (async () => {
       try {
         const version = await readActiveProfileVersion(profileId);
@@ -391,7 +395,7 @@ export function GeneratedCompanyContextPanel({
   }, [profileId, source.id]);
 
   async function reloadContext() {
-    if (busy || loading || refreshing || reviewing) return;
+    if (busy || loading || refreshing || reviewing || restoring) return;
     const expected = ++sequence.current;
     setLoading(true);
     setError('');
@@ -410,7 +414,7 @@ export function GeneratedCompanyContextPanel({
   }
 
   async function refreshContext() {
-    if (busy || loading || refreshing || reviewing || !sourceUrl) return;
+    if (busy || loading || refreshing || reviewing || restoring || !sourceUrl) return;
     const expected = ++sequence.current;
     setRefreshing(true);
     setError('');
@@ -459,7 +463,7 @@ export function GeneratedCompanyContextPanel({
   async function reviewRevision(
     revision: GeneratedCompanyContextRevision, approved: boolean,
   ) {
-    if (busy || loading || refreshing || reviewing) return;
+    if (busy || loading || refreshing || reviewing || restoring) return;
     if (approved && !acknowledged[revision.id]) return;
     if (!profileVersion) {
       setError('The active profile version has not been read back. Reload generated context first.');
@@ -496,14 +500,70 @@ export function GeneratedCompanyContextPanel({
     }
   }
 
+  async function restoreRevision(revision: GeneratedCompanyContextRevision) {
+    if (busy || loading || refreshing || reviewing || restoring) return;
+    if (!profileVersion) {
+      setError('The active profile version has not been read back. Reload generated context first.');
+      return;
+    }
+    let restoreRequestId = restoreRequestIds.current.get(revision.id);
+    if (!restoreRequestId) {
+      restoreRequestId = crypto.randomUUID();
+      restoreRequestIds.current.set(revision.id, restoreRequestId);
+    }
+    const expected = ++sequence.current;
+    setRestoring(revision.id);
+    setError('');
+    try {
+      const created = parseRevision(await api<unknown>(
+        `${basePath}/${encodeURIComponent(revision.id)}/restore`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            expected_profile_version: profileVersion,
+            request_id: restoreRequestId,
+          }),
+        },
+      ), profileId, source.id);
+      if (sequence.current !== expected) return;
+      if (created.review_state !== 'PENDING'
+          || created.revision <= revision.revision) {
+        throw new Error('The restored generated context did not return a new pending proposal.');
+      }
+      setRevisions(items => [created, ...items.filter(item => item.id !== created.id)]
+        .sort((left, right) => right.revision - left.revision));
+      try {
+        const readback = await readGeneratedContextList(profileId, source.id, profileVersion);
+        if (sequence.current === expected) {
+          setRevisions(readback);
+          restoreRequestIds.current.delete(revision.id);
+        }
+      } catch {
+        if (sequence.current === expected) {
+          setError('The restored revision was saved, but its readback could not be confirmed. Reload before reviewing.');
+        }
+      }
+    } catch (reason) {
+      if (sequence.current === expected) setError(errorMessage(reason));
+    } finally {
+      if (sequence.current === expected) setRestoring('');
+    }
+  }
+
+  const latestRevision = revisions.reduce(
+    (maximum, item) => Math.max(maximum, item.revision), 0,
+  );
+
   return <section className="generated-company-context"
     aria-label={`Generated company context for ${source.company_name}`}>
     <h4>Generated company context</h4>
     <p className="muted">
       Generated proposals are source-grounded and stored separately from user-provided
       context. They stay unapproved until you explicitly review them. Failed refreshes
-      leave existing approved revisions visible and unchanged. Refreshing runs only when
-      you choose it.
+      leave existing approved revisions visible and unchanged. Restoring an earlier
+      revision creates a new pending proposal from its saved source snapshot without
+      fetching the source, and it must be reviewed again. Refreshing runs only when you
+      choose it.
     </p>
     {loading ? <p role="status">Loading generated company context…</p> : <>
       {profileVersion && <p className="muted">
@@ -518,13 +578,13 @@ export function GeneratedCompanyContextPanel({
       </p>}
       <div className="company-generated-toolbar">
         <Button type="button" variant="secondary" size="small"
-          disabled={busy || loading || refreshing || reviewing !== '' || !sourceUrl}
+          disabled={busy || loading || refreshing || reviewing !== '' || restoring !== '' || !sourceUrl}
           loading={refreshing}
           onClick={() => void refreshContext()}>
           {refreshing ? 'Refreshing generated context…' : 'Refresh generated context'}
         </Button>
         <Button type="button" variant="secondary" size="small"
-          disabled={busy || loading || refreshing || reviewing !== ''}
+          disabled={busy || loading || refreshing || reviewing !== '' || restoring !== ''}
           onClick={() => void reloadContext()}>
           Reload generated context
         </Button>
@@ -552,6 +612,10 @@ export function GeneratedCompanyContextPanel({
           const integrityMismatch = revision.content_integrity === 'MISMATCH'
             || revision.source_snapshot_integrity === 'MISMATCH';
           const employerStatement = revision.source_snapshot.employer_statement;
+          const canRestore = revision.revision < latestRevision
+            && revision.profile_current !== false
+            && revision.identity_status === 'VERIFIED'
+            && !integrityMismatch;
           return <li key={revision.id} data-generated-revision={revision.revision} className="company-generated-revision">
             <div className="company-generated-revision-head">
               <strong>Generated revision {revision.revision}</strong>
@@ -643,10 +707,21 @@ export function GeneratedCompanyContextPanel({
             {revision.review_state === 'REJECTED' && <p role="status">
               Rejected; retained in history but not approved.
             </p>}
+            {revision.revision < latestRevision && (
+              <div className="company-context-actions">
+                <Button type="button" variant="secondary" size="small"
+                  disabled={busy || loading || refreshing || reviewing !== ''
+                    || restoring !== '' || !canRestore}
+                  loading={restoring === revision.id}
+                  onClick={() => void restoreRevision(revision)}>
+                  Restore revision {revision.revision} as new proposal
+                </Button>
+              </div>
+            )}
             {revision.review_state === 'PENDING' && <div className="company-generated-review">
               <label className="company-source-checkbox-label">
                 <input type="checkbox" checked={!!acknowledged[revision.id]}
-                  disabled={busy || reviewing !== '' || integrityMismatch}
+                  disabled={busy || reviewing !== '' || restoring !== '' || integrityMismatch}
                   onChange={event => setAcknowledged(current => ({
                     ...current, [revision.id]: event.target.checked,
                   }))}/>
@@ -654,13 +729,13 @@ export function GeneratedCompanyContextPanel({
               </label>
               <div className="company-context-actions">
                 <Button type="button" variant="secondary" size="small"
-                  disabled={busy || reviewing !== '' || !acknowledged[revision.id]
+                  disabled={busy || reviewing !== '' || restoring !== '' || !acknowledged[revision.id]
                     || revision.identity_status !== 'VERIFIED' || integrityMismatch}
                   onClick={() => void reviewRevision(revision, true)}>
                   Approve generated context
                 </Button>
                 <Button type="button" variant="secondary" size="small"
-                  disabled={busy || reviewing !== ''}
+                  disabled={busy || reviewing !== '' || restoring !== ''}
                   onClick={() => void reviewRevision(revision, false)}>
                   Reject proposal
                 </Button>

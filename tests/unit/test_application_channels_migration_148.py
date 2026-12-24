@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
 
-PARENT_REVISION = "20261221cp01"
+PARENT_REVISION = "20261222au01"
 TARGET_REVISION = "20261223ac01"
 
 

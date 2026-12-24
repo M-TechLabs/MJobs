@@ -59,9 +59,17 @@ class RuleEngineTests(unittest.TestCase):
     def test_malformed_facts_fail_closed_not_coerced(self):
         for patch in ({"match_score": "99"}, {"match_score": True}, {"remote": "true"},
                       {"remote": 1}, {"experience_level": "senior"},
-                      {"match_score": float("nan")}, {"salary": "120000"}):
+                      {"match_score": float("nan")}, {"match_score": float("inf")},
+                      {"match_score": 10 ** 400}, {"salary": "120000"}):
             with self.subTest(patch):
                 self.assertFalse(evaluate_rules(ISSUE_RULES, {**GOOD, **patch}).allowed)
+
+    def test_non_finite_configuration_values_are_rejected_not_crashed(self):
+        for value in (10 ** 400, float("nan"), float("inf")):
+            rules = [{"id": "a", "field": "match_score", "op": "gte", "value": value}]
+            with self.subTest(value=repr(value)), self.assertRaises(
+                    RuleConfigurationError):
+                evaluate_rules(rules, GOOD)
 
     def test_no_short_circuit_reports_all_failures(self):
         self.assertEqual(len(failed({**GOOD, "remote": False, "match_score": 1})), 2)

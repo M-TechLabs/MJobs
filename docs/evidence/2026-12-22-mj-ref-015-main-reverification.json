@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-22T21:11:16Z",
+  "issue": 385,
+  "reference_gap_id": "MJ-REF-015",
+  "result": "PARTIAL",
+  "tested_revision": "76d927eb3d792ecc97b15ebdc501daddd99067ba",
+  "tested_tree": "b560c1dd82d74c5d060205849e010218dfbd136b",
+  "environment": "Windows local worktree; synthetic fixtures, mocked transports and temporary SQLite only",
+  "supersedes": {
+    "revision": "07fc4f18fc5f650a9bfe9ddbd188d6433ce413a2",
+    "record": "docs/evidence/2026-12-20-mj-ref-015-local-completion.json",
+    "note": "That unpublished record reported PASS for all five criteria. It was not carried over: the runtime limits below were not considered in it."
+  },
+  "runs": [
+    {
+      "kind": "telemetry unit and integration",
+      "command": "python -m pytest -q tests/unit/test_llm_telemetry.py tests/unit/test_llm_telemetry_provider_admission.py tests/unit/test_llm_telemetry_admission_safety.py tests/unit/test_llm_provider_usage_failures.py tests/unit/test_llm_shared_admission.py tests/integration/test_llm_telemetry_integration.py",
+      "passed": 67,
+      "subtests_passed": 77,
+      "failures": 0,
+      "skips": 0
+    },
+    {
+      "kind": "profile-scoped aggregate API",
+      "command": "python -m pytest -q tests/integration/test_ai_usage_aggregate_385.py",
+      "passed": 6,
+      "failures": 0,
+      "skips": 0
+    },
+    {
+      "kind": "SQLite shared admission and shared budget ledger",
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_sqlite_shared_budget_admission.py tests/unit/test_sqlite_shared_admission.py tests/unit/test_sqlite_shared_admission_legacy_schema.py tests/integration/test_shared_ai_admission_connected.py tests/integration/test_shared_ai_admission_migration.py",
+      "passed": 35,
+      "subtests_passed": 11,
+      "failures": 0,
+      "skips": 0
+    }
+  ],
+  "runtime_probes": [
+    {
+      "check": "In one process, set MJOBS_AI_TASK_BUDGETS_USD to 0.01 for job_scoring, record a 0.25 USD estimate, request admission, call the registered after-fork reset, request admission again.",
+      "observed": "Warning flag true; admission stopped before the reset and admitted after it. Installed rq 3.1.0 Worker.execute_job forks a work horse per job. A real fork was not executed on Windows."
+    },
+    {
+      "check": "Search compose*.yml and .env.example for MJOBS_AI_TASK_BUDGETS, PROVIDER_BUDGETS, RATE, SHARED and BUDGET settings and for env_file.",
+      "observed": "No matches. The shipped Compose stack passes none of these settings to the API or AI worker containers."
+    }
+  ],
+  "criteria": [
+    {
+      "criterion": "Record provider/model, attempts/fallbacks, latency, prompt/output token counts when available, and estimated/actual cost provenance.",
+      "status": "PARTIAL",
+      "tests": [
+        "tests/unit/test_llm_telemetry.py::test_record_attempt_and_fallback_chain",
+        "tests/unit/test_llm_telemetry.py::test_missing_usage_and_unknown_price_are_explicit",
+        "tests/unit/test_llm_telemetry.py::test_not_sent_attempt_has_known_zero_usage_and_cost",
+        "tests/unit/test_llm_provider_usage_failures.py::test_invalid_content_preserves_reported_usage_and_cost"
+      ],
+      "supported": "Attempt records hold provider, model, status, latency, token counts, usage provenance and cost provenance. Cost is a price-table estimate, local zero, unavailable or not sent. Completed durable evaluations persist the receipt.",
+      "missing": "No code path records provider-billed (actual) cost. No runtime caller sets a fallback reason, and task routing selects one provider with no fallback chain. Attempts for candidates that do not complete are not persisted. No listed test asserts the recorded latency value or the PRICE_TABLE_ESTIMATE and LOCAL_ZERO labels."
+    },
+    {
+      "criterion": "Add global and per-provider concurrency/rate caps.",
+      "status": "PASS",
+      "tests": [
+        "tests/unit/test_llm_telemetry.py::test_concurrency_limits_enforced",
+        "tests/unit/test_llm_telemetry.py::test_global_cap_blocks_another_provider_while_active",
+        "tests/unit/test_llm_telemetry_provider_admission.py::test_rate_cap_is_applied_before_provider_transport_and_window_resets",
+        "tests/unit/test_llm_telemetry_provider_admission.py::test_global_rate_cap_allows_independent_provider_until_global_limit",
+        "tests/unit/test_llm_shared_admission.py::test_workspace_global_concurrency_blocks_different_providers",
+        "tests/unit/test_llm_shared_admission.py::test_two_engines_share_provider_concurrency_scope",
+        "tests/unit/test_llm_shared_admission.py::test_explicit_default_engines_share_file_database_concurrency_and_rate"
+      ],
+      "supported": "Global and per-provider concurrency and rate caps exist and block before transport. Opt-in shared admission enforces them across processes.",
+      "limits": "The default engine has a fixed global concurrency of 8 and no environment setting for per-provider concurrency. Per-provider rate settings cover openai-compatible and azure-openai only. Without shared admission, rate windows reset in each forked job. Compose passes none of these settings."
+    },
+    {
+      "criterion": "Expose aggregate cost/usage analytics without logging prompt PII.",
+      "status": "PASS",
+      "tests": [
+        "tests/integration/test_ai_usage_aggregate_385.py",
+        "tests/unit/test_llm_telemetry.py::test_attempt_telemetry_discards_free_form_prompt_text",
+        "tests/integration/test_llm_telemetry_integration.py::test_privacy_guarantee_no_pii_in_telemetry"
+      ],
+      "supported": "The profile aggregate API summarizes the newest completed evaluation receipts, reports incomplete usage as unknown, and returns fixed metadata only.",
+      "limits": "Covers completed evaluations only. The React settings component tests and browser proof were not run on this revision."
+    },
+    {
+      "criterion": "Allow configurable budget warnings/stops by task/provider.",
+      "status": "PARTIAL",
+      "tests": [
+        "tests/unit/test_llm_telemetry_provider_admission.py::test_task_provider_budget_warning_independence_and_unknown_cost_stop",
+        "tests/unit/test_llm_telemetry_provider_admission.py::test_exhausted_task_budget_stops_real_provider_call_before_transport",
+        "tests/unit/test_llm_telemetry_provider_admission.py::test_overlapping_admitted_calls_can_overshoot_until_spend_is_recorded",
+        "tests/unit/test_llm_shared_admission.py::test_explicit_required_mode_rejects_process_local_spend_budgets"
+      ],
+      "supported": "Task and provider ceilings and a warning threshold are read from environment settings and stop calls within one process. services/ai/providers/AREA.md states they are process-local estimates.",
+      "missing": "Spend is not shared or durable, so it resets in each forked RQ job. The shared budget ledger is never given a budget or a settlement by the telemetry engine, and shared admission combined with local budgets refuses the call. No runtime consumer delivers a crossed warning; the API shows configured gates only. Compose passes none of the settings."
+    },
+    {
+      "criterion": "Tests cover fallback chains, missing provider usage metadata, and concurrent caps.",
+      "status": "PASS",
+      "tests": [
+        "tests/unit/test_llm_telemetry.py::test_record_attempt_and_fallback_chain",
+        "tests/unit/test_llm_telemetry_provider_admission.py::test_missing_usage_is_unknown_and_failure_is_recorded",
+        "tests/integration/test_ai_usage_aggregate_385.py::test_unknown_usage_is_not_reported_as_zero",
+        "tests/integration/test_llm_telemetry_integration.py::test_multithreaded_concurrency_and_cost_accounting"
+      ],
+      "supported": "All three named cases have passing coverage.",
+      "limits": "The fallback chain is exercised at the telemetry record level, not through provider routing."
+    }
+  ],
+  "pr_1795_open_points": {
+    "actual_provider_cost_provenance": "NOT_VERIFIED: not implemented; only estimates, local zero, unavailable and not sent are recorded.",
+    "shared_budget_settlement": "PARTIAL: the SQLite ledger tests cover hold, refund and settlement, but no runtime caller uses it.",
+    "runtime_recovery": "PARTIAL: lease expiry and reopen are covered on SQLite; reconciliation of a held liability after a crashed dispatched worker is not implemented in the runtime path."
+  },
+  "not_run": [
+    "PostgreSQL and Redis fixtures",
+    "Chromium and web component tests",
+    "web build, full unit suite, Compose",
+    "live provider calls and billing reconciliation"
+  ],
+  "remaining": "Criteria 1 and 4 are PARTIAL, so MJ-REF-015 stays PARTIAL and issue 385 stays open."
+}

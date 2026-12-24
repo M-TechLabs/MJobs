@@ -14,7 +14,7 @@ from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.audit_history import record_job_discovered, record_match_scored
 from services.discovery.lifecycle import capture_revision
-from services.discovery.matching import build_explanation
+from services.discovery.matching import score_ordinary_match
 from services.discovery.sources.collect import persist_posting
 from services.discovery.skill_taxonomy import extract_skills
 from services.discovery.requirement_parsers import parse_certifications, parse_skill_requirements
@@ -514,7 +514,15 @@ def capture_manual_job(store, submitted: dict) -> dict:
                 capture_method="MANUAL_CAPTURE",
             )
             if profile is not None:
-                explanation = build_explanation(job_row, profile)
+                from services.matching.user_match_feedback import (
+                    list_feedback_preferences_on,
+                )
+                feedback_preferences = list_feedback_preferences_on(
+                    connection, profile_id,
+                )["items"]
+                explanation = score_ordinary_match(
+                    job_row, profile, feedback_preferences=feedback_preferences,
+                )
                 had_profile_match = connection.execute(select(m.matches.c.id).where(
                     m.matches.c.job_id == job_id,
                     m.matches.c.profile_id == profile_id,

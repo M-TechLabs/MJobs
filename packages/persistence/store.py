@@ -250,6 +250,14 @@ class Store:
                 **incoming_preferences,
                 'automation_switches': previous_preferences['automation_switches'],
             }
+        if ('source_submission_policy' not in incoming_preferences
+                and 'source_submission_policy' in previous_preferences):
+            incoming_preferences = {
+                **incoming_preferences,
+                'source_submission_policy': previous_preferences[
+                    'source_submission_policy'
+                ],
+            }
         incoming_discovery = incoming_preferences.get('company_discovery', {})
         previous_discovery = previous_preferences.get('company_discovery') or {}
         if ('lever_employer_verification' not in incoming_discovery
@@ -431,6 +439,10 @@ class Store:
             data.setdefault('contact', ContactDetails().model_dump())
             data.setdefault('preferences', JobPreferences().model_dump())
             data['preferences'].setdefault('form_preparation_enabled', True)
+            data['preferences'].setdefault(
+                'source_submission_policy',
+                JobPreferences().source_submission_policy.model_dump(),
+            )
             data["answers"] = values["answers"]
             data["facts"] = [snapshot(fact) for fact in session.scalars(
                 select(CareerFactRecord).where(CareerFactRecord.profile_id == profile_id,
@@ -918,7 +930,7 @@ class Store:
              ats_provider=None, application_link_status=None, application_pipeline_status=None,
              application_capability=None, exclude_company_ids=None, job_ids=None, search_criteria=None,
              row_filter=None, exclude_closed=False, arrangement_basis="STORED", search_at=None,
-             connection=None, offset=0):
+             connection=None, offset=0, application_registry=None):
         """Query canonical jobs with bounded SQL/Python slicing and deduplicated current matches.
 
         Offset pagination is stateless across requests: concurrent job inserts,
@@ -1380,7 +1392,8 @@ class Store:
                     selected_limit = None if limit is None else offset + limit
                     ordered_rows = self._select_job_rows(
                         connection, ordered_rows, application_capability, selected_limit, search_criteria, row_filter,
-                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis, search_at=search_at,
+                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
+                        search_at=search_at, application_registry=application_registry,
                     )
                 return ordered_rows[offset:] if limit is None else ordered_rows[offset:offset + limit]
             elif sort in {"salary_high", "salary_low"}:
@@ -1434,7 +1447,8 @@ class Store:
                     rows = (canonical_job_view(dict(row)) for row in result.mappings())
                     selected = self._select_job_rows(
                         connection, rows, application_capability, selected_limit, search_criteria, row_filter,
-                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis, search_at=search_at,
+                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
+                        search_at=search_at, application_registry=application_registry,
                     )
                 return selected[offset:] if limit is None else selected[offset:offset + limit]
             bounded_statement = statement if limit is None else statement.limit(limit)
@@ -1444,7 +1458,8 @@ class Store:
 
     @staticmethod
     def _select_job_rows(connection, rows, expected, limit, search_criteria=None, row_filter=None,
-                         *, scoped_arrangement=None, arrangement_basis="STORED", search_at=None):
+                         *, scoped_arrangement=None, arrangement_basis="STORED", search_at=None,
+                         application_registry=None):
         """Apply semantic, capability and caller visibility filters before LIMIT."""
         if limit is not None and limit <= 0:
             return []
@@ -1457,7 +1472,9 @@ class Store:
                 if expected is not None and route_id is None:
                     # Fail closed if the exact route identity is missing.
                     continue
-                if expected is not None and effective_application_capability(connection, route_id) != expected:
+                if expected is not None and effective_application_capability(
+                        connection, route_id,
+                        application_registry=application_registry) != expected:
                     continue
                 result = dict(row)
                 result.pop("application_route_id", None)
@@ -1659,8 +1676,10 @@ class Store:
             row = connection.execute(select(m.applications).where(m.applications.c.id == application_id).with_for_update()).mappings().one()
             if row["state"] not in expected:
                 raise ValueError(f"Unsafe application transition from {row['state']}")
-            # Replaying the exact last state/step is idempotent; a new step
-            # within FILLING still extends the durable trace.
+            # Replaying the exact last state/step is idempotent only where the
+            # explicit graph records that self-edge (or the documented
+            # CONFIRMED retry); a new step within FILLING still extends the
+            # durable trace.
             same_receipt = confirmation is None or confirmation == row["confirmation"]
             same_step = not step or bool(row["trace"] and row["trace"][-1] == step)
             exact_replay = row["state"] == state and same_receipt and same_step
@@ -1679,14 +1698,21 @@ class Store:
                         or not isinstance(confirmation.get("receipt"), str)
                         or not confirmation["receipt"].strip()):
                     raise ValueError(f"{row['state']} requires receipt-bearing confirmation")
+            elif confirmation is not None:
+                # MJ-REQ-137: a verified receipt may only promote a row that
+                # already entered submission; never attach it to another edge.
+                raise ValueError(
+                    f"Unsafe application transition from {row['state']}: "
+                    "confirmation is only valid for CONFIRMED")
+            from services.applications.state_machine import assert_transition_allowed
             if exact_replay:
+                assert_transition_allowed(row["state"], state)
                 return
             # MJ-REQ-137: the guards above preserve long-standing precondition
             # messages; this explicit table closes every remaining illegal edge
             # (terminal reopen, phase skip, backward move) fail-closed. Import
             # lazily to keep persistence free of a module-level services edge,
             # matching the existing _audit/service import precedent.
-            from services.applications.state_machine import assert_transition_allowed
             assert_transition_allowed(row["state"], state)
             trace = [*row["trace"], *([step] if step else [])]
             values = {"state": state, "trace": trace}

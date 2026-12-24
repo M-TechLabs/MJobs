@@ -26,6 +26,7 @@ from services.company_discovery.quality import posting_metrics, record_observati
 from services.company_discovery.requests import record_discovery_requests
 from services.dedupe.source_values import lock_candidate_job, record_candidate, resolve_job_values
 from services.dedupe.ingestion_identity import canonical_ingestion_job, lock_company_ingestion
+from services.discovery.pause import DiscoveryPaused
 from services.discovery.source_timing import monotonic_elapsed_ms as _monotonic_elapsed_ms
 from services.discovery.sources.contract import (
     CollectionStrategy, QuarantinedSearchBatch, SourceCapabilities, SourceCapability,
@@ -529,7 +530,7 @@ def _approved_source_capabilities(source, adapter):
             and all(isinstance(value, SourceCapability) for value in capabilities.features)
             and source['strategy'] == capabilities.strategy.value
             and (declaration_matches or legacy_locale_only))
-    except (OperationCancelled, OperationControlUnavailable, OperationTimedOut):
+    except (DiscoveryPaused, OperationCancelled, OperationControlUnavailable, OperationTimedOut):
         raise
     except Exception:
         # Declaration callbacks are not a trusted public diagnostic boundary.
@@ -572,7 +573,8 @@ def _prepare_aggregator_bootstrap_hints(store, source, profile, normalized, chec
     )
     from services.company_discovery.requests import _authorize_discovery_request
     from services.company_discovery.public_client import PublicFetchError
-    from services.discovery.matching import build_explanation
+    from services.discovery.matching import score_ordinary_match
+    from services.matching.user_match_feedback import list_feedback_preferences_on
 
     # YubHub supplies the exact outbound link in its bounded response.
     # Skip unsupported ATS links before allocating the same two child slots.
@@ -591,6 +593,9 @@ def _prepare_aggregator_bootstrap_hints(store, source, profile, normalized, chec
         if connection.execute(select(m.profiles.c.version).where(
                 m.profiles.c.id == profile['id'])).scalar_one_or_none() != profile['version']:
             return {}
+        feedback_preferences = list_feedback_preferences_on(
+            connection, profile['id'],
+        )["items"]
         existing = set(connection.execute(select(m.companies.c.id).where(
             m.companies.c.id.in_(sorted(company_ids)))).scalars())
         terminal = _terminal_bootstrap_heads(connection, source, profile, company_ids)
@@ -603,7 +608,9 @@ def _prepare_aggregator_bootstrap_hints(store, source, profile, normalized, chec
             if company_id in attempted_companies or job['attributes'].get('fictional'):
                 continue
             if company_id in existing:
-                score = build_explanation(job, profile)['score']
+                score = score_ordinary_match(
+                    job, profile, feedback_preferences=feedback_preferences,
+                )['score']
                 minimum = policy.get('minimum_match_for_discovery', 60)
                 # An unavailable score cannot satisfy an admission threshold.
                 # Preserve a measured zero when a caller explicitly sets zero.
@@ -1204,8 +1211,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
         if isinstance(failure, AgentToolError) and failure.code == "PAGE_BUDGET_EXHAUSTED":
             failure = SourceCollectionContractError(failure.code)
         if authority_rejected or isinstance(
-                failure, (OperationCancelled, OperationControlUnavailable, OperationTimedOut,
-                          SourceCollectionContractError)):
+                failure, (DiscoveryPaused, OperationCancelled, OperationControlUnavailable,
+                          OperationTimedOut, SourceCollectionContractError)):
             # A local authority revocation or budget stop is not a provider failure.
             # Restore the last observed health and failure metadata instead of
             # poisoning source availability or imposing provider backoff.
@@ -1219,6 +1226,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     consecutive_failures=source["consecutive_failures"],
                     last_error=source["last_error"],
                     backoff_until=source["backoff_until"],
+                    last_attempt=source["last_attempt"],
                 ))
             if authority_rejected and isinstance(failure, SourceError):
                 category = source_collection_error_category(failure.code)

@@ -35,6 +35,7 @@ from apps.api.automation_global_switches import (
     require_company_discovery_profile,
     require_profile_automation_switch,
 )
+from apps.api.source_submission_policy import create_source_submission_policy_router
 from services.career_profile.durable_extraction import (
     DurableExtractionError, OPERATION_KIND as DURABLE_RESUME_EXTRACT_KIND,
     read_extraction as read_durable_extraction, queue_extraction as queue_durable_extraction,
@@ -57,8 +58,11 @@ from services.documents.answers import (
     save_answer_confidence_policy, validate_answer_export_application_id,
 )
 from services.dedupe.reviews import list_duplicate_reviews, record_review_decision
-from services.dedupe.routes import (application_channel_policy, load_job_routes,
-                                    list_route_choices, plan_application_routes,
+from services.dedupe.routes import (application_channel_policy,
+                                    application_destination_explanation,
+                                    application_route_explanation,
+                                    load_job_routes, list_route_choices,
+                                    plan_application_routes,
                                     plan_preparation_application,
                                     project_route_canonical_ats_identity,
                                     project_route_plan_canonical_ats_identity,
@@ -422,6 +426,7 @@ class ResumeExtractionQueueInput(BaseModel):
 
 class ApplicationInput(DiscoveryBaseInput):
     job_id: str = Field(min_length=64, max_length=64)
+    campaign_id: str | None = Field(default=None, min_length=1, max_length=128)
     route_mode: Literal["DEFAULT", "THIS_ROUTE", "EMPLOYER_SITE", "ALL_DISTINCT"] = "DEFAULT"
     route_id: str | None = Field(default=None, min_length=1, max_length=128)
     tailor_resume: bool = Field(default=True, strict=True)
@@ -870,7 +875,7 @@ class SourceInput(BaseModel):
         if self.provider == 'lever':
             from services.discovery.sources.lever import tenant_identity
             self.tenant = tenant_identity(self.tenant)
-        elif self.provider in {"remotive", "remoteok", "wwr", "yubhub"} and self.tenant != "default":
+        elif self.provider in {"remotive", "remoteok", "wwr", "yubhub", "arbeitnow", "usajobs"} and self.tenant != "default":
             raise ValueError("Global sources use the canonical default tenant")
         if self.provider == "yubhub":
             if "rate_limit" not in self.model_fields_set:
@@ -993,6 +998,9 @@ class JobsListQuery(JobsMembershipQuery):
             return payload["offset"]
         except (ValueError, TypeError, UnicodeDecodeError, binascii.Error):
             raise HTTPException(422, "Invalid jobs pagination cursor") from None
+
+
+COMPANY_CONTEXT_VIEW_LIMIT = 20
 
 
 def _company_sources_pagination_scope(profile_id: str | None) -> str:
@@ -1158,6 +1166,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     from apps.api.application_automation_modes import create_application_automation_modes_router
     app.include_router(create_application_automation_modes_router(store))
     app.include_router(create_automation_global_switches_router(store))
+    app.include_router(create_source_submission_policy_router(store))
     from apps.api.daily_review_inbox_routes import create_daily_review_inbox_router
     app.include_router(create_daily_review_inbox_router(store))
     from apps.api.resume_outcomes import create_resume_outcomes_router
@@ -1733,6 +1742,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if ('preferences' in payload
                 and 'automation_switches' not in value.preferences.model_fields_set):
             payload['preferences'].pop('automation_switches')
+        if ('preferences' in payload
+                and 'source_submission_policy'
+                not in value.preferences.model_fields_set):
+            payload['preferences'].pop('source_submission_policy')
         try:
             version = store.save_profile(payload, expected_version=value.expected_version,
                                          require_expected_version=True)
@@ -2007,7 +2020,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         limit: int | None = Query(default=None, ge=1, le=100),
         cursor: str | None = Query(default=None, min_length=1, max_length=512),
     ):
-        from services.company_discovery.company_context import list_company_contexts
+        from services.company_discovery.company_context import list_company_contexts_page
         paginated = limit is not None or cursor is not None
         if not paginated:
             rows = list_company_source_view(store, profile_id)
@@ -2031,7 +2044,11 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 if overlay is not None:
                     row.update(overlay)
         for row in rows:
-            row["company_contexts"] = list_company_contexts(store, row["id"])
+            # Bounded history: the newest versions only; truncation is explicit.
+            contexts, truncated = list_company_contexts_page(
+                store, row["id"], limit=COMPANY_CONTEXT_VIEW_LIMIT)
+            row["company_contexts"] = contexts
+            row["company_contexts_truncated"] = truncated
         if not paginated:
             return {"company_sources": rows}
         has_more = (offset + len(rows)) < total_count
@@ -2492,7 +2509,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         offset = JobsListQuery.decode_cursor(cursor, scope, max_offset=max_offset) if cursor is not None else 0
         if sort == "application_priority":
             candidates = store.jobs(
-                profile_id=profile_id, sort="score", limit=500, offset=0, **options,
+                profile_id=profile_id, sort="score", limit=500, offset=0,
+                application_registry=application_registry, **options,
             )
             from apps.api.application_priority import rank_jobs_by_application_priority
             try:
@@ -2511,7 +2529,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             )
         else:
             rows = store.jobs(
-                profile_id=profile_id, sort=sort, limit=limit + 1, offset=offset, **options,
+                profile_id=profile_id, sort=sort, limit=limit + 1, offset=offset,
+                application_registry=application_registry, **options,
             )
             if cursor is not None and not rows:
                 raise HTTPException(409, "Jobs pagination cursor points past available results; refresh the listing")
@@ -2544,7 +2563,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 routes = qualify_route_authority(connection, raw_routes)
                 card_routes = []
                 adapter_knowledge = application_adapter_knowledge_many(
-                    connection, routes, operation_mode=operation_mode)
+                    connection, routes, operation_mode=operation_mode,
+                    registry=application_registry)
                 for route, knowledge in zip(routes, adapter_knowledge):
                     card_routes.append({
                         "id": route["id"],
@@ -2581,13 +2601,16 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         routes = load_job_routes(store, job_id, profile_id)
         with store.engine.connect() as connection:
             for route in routes:
-                route["adapter_knowledge"] = application_adapter_knowledge(connection, route["id"], operation_mode=operation_mode)
+                route["adapter_knowledge"] = application_adapter_knowledge(
+                    connection, route["id"], operation_mode=operation_mode,
+                    registry=application_registry)
         plan = plan_application_routes(routes, "ALL_DISTINCT")
         with store.engine.connect() as connection:
             postings = [dict(row) for row in connection.execute(select(m.postings).where(m.postings.c.job_id == job_id).order_by(m.postings.c.id)).mappings()]
         return {
             **project_route_plan_canonical_ats_identity(plan),
             "source_records": source_provenance_inventory(postings),
+            "destination_explanation": application_destination_explanation(routes, postings),
         }
 
     @app.put("/profiles/{profile_id}/companies/{company_id}/preferred-application-route")
@@ -3114,9 +3137,24 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             } else 422
             raise HTTPException(status, code) from None
         from services.matching.preparation_priority import admission_snapshot
-        priority = admission_snapshot(job, profile, now())
+        from services.matching.user_match_feedback import (
+            list_feedback_preferences, list_feedback_preferences_on,
+        )
+        feedback_preferences = (
+            list_feedback_preferences_on(operation_connection, value.profile_id)
+            if operation_connection is not None
+            else list_feedback_preferences(store, value.profile_id)
+        )["items"]
+        priority = (
+            admission_snapshot(
+                job, profile, now(), feedback_preferences=feedback_preferences,
+            )
+            if feedback_preferences
+            else admission_snapshot(job, profile, now())
+        )
         operation = queued("PREPARE", value.profile_id, {
             "job_id": value.job_id, "profile_version": profile["version"], "request_id": value.request_id,
+            **({"campaign_id": value.campaign_id} if value.campaign_id is not None else {}),
             **({'ai_evaluation_run_id': value.ai_evaluation_run_id} if value.ai_evaluation_run_id else {}),
             "route_mode": value.route_mode, "route_id": value.route_id,
             "tailor_resume": value.tailor_resume,
@@ -3173,6 +3211,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 )
             prepare(
                 store, application_row["job_id"], profile_id, output_dir,
+                application_registry=application_registry,
                 profile_version=value.expected_profile_version,
                 preserve_fact_ids=config.pop("preserve_fact_ids", None),
                 reviewed_cover_letter_document_id=value.reviewed_cover_letter_document_id,
@@ -3201,7 +3240,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.applications.review_queue import derive_review_blockers
         data["review_blockers"] = derive_review_blockers(store, data, operation_mode)
         with store.engine.connect() as connection:
-            data["adapter_knowledge"] = application_adapter_knowledge(connection, data["route_id"], operation_mode=operation_mode)
+            data["adapter_knowledge"] = application_adapter_knowledge(
+                connection, data["route_id"], operation_mode=operation_mode,
+                registry=application_registry)
             data["attempts"] = [dict(row) for row in connection.execute(select(m.attempts).where(m.attempts.c.application_id == application_id).order_by(m.attempts.c.started_at)).mappings()]
             route_row = connection.execute(select(m.routes).where(
                 m.routes.c.id == data["route_id"],
@@ -3215,6 +3256,17 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 data["channel_identity"] = None
                 data["channel_evidence_authority"] = None
         data["route_choices"] = list_route_choices(store, application_id)
+        has_route_plan = bool(data.get("job_id"))
+        if has_route_plan:
+            routes = load_job_routes(store, data["job_id"], profile_id)
+            with store.engine.connect() as connection:
+                postings = [dict(row) for row in connection.execute(
+                    select(m.postings).where(m.postings.c.job_id == data["job_id"])
+                    .order_by(m.postings.c.id)
+                ).mappings()]
+            data["route_explanation"] = application_route_explanation(
+                routes, postings, data["route_choices"], data.get("route_id"),
+            )
         return data
 
     @app.get("/profiles/{profile_id}/applications/{application_id}/documents")

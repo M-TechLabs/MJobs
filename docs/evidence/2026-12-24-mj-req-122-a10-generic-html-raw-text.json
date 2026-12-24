@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-122.A10-GENERIC-HTML-RAW-TEXT-20261224",
+  "requirement_id": "MJ-REQ-122.A10",
+  "parent_requirement_id": "MJ-REQ-122",
+  "github_issue": 355,
+  "issue_title": "[MJ-REQ-122.A10] Application adapter: Generic HTML",
+  "recorded_at_utc": "2026-12-24T03:34:34Z",
+  "status": "PARTIAL",
+  "candidate_verdict": "ISSUE_ACCEPTANCE_LIST_DEMONSTRATED_ON_LOCAL_REVIEW_ONLY_BOUNDARY_PENDING_INDEPENDENT_REVIEW",
+  "scope": "Generic HTML static-form parsing now honors HTML raw-text and self-closing rules. Textarea, script, style, and option content is treated as raw value/document text and never parsed as live controls, labels, or prompts, so a pre-filled answer containing markup-like text cannot create phantom controls or leak into value-free field metadata. XML-style self-closing slashes on non-void elements no longer synthesize early end tags: textarea, script, style, label, and form state remains open until the real end tag and unclosed content fails closed. The existing review-only adapter surface is unchanged; route normalization, raw route-identity checks, phone-like identifier rejection, exact capabilities, and always-human-review behavior from the merged prior slice remain intact. Browser DOM inspection, autofill, document upload, live form interaction, mock fixture upload, and submission remain unsupported and declared false.",
+  "repository": "M-TechLabs/MJobs",
+  "source": {
+    "branch": "MulattoTech/refill2-355",
+    "base_commit": "d6e5b67cf28953f98d3bf60a5b5e13ef43957bfb",
+    "tested_commit": "b4190bb312d004d022706ca2f8c3bb69b879822e",
+    "evidence_only_on_top": true,
+    "changed_files": [
+      "services/applications/adapters/generic_html.py",
+      "tests/fixtures/generic_html_application_form.html",
+      "tests/unit/test_generic_html_adapter_355_contract.py",
+      "docs/evidence/2026-12-24-mj-req-122-a10-generic-html-raw-text.json"
+    ],
+    "source_sha256": {
+      "services/applications/adapters/generic_html.py": "1E6A95675DD55BB5AECEC7823C84B2A273397CB967CC7030BA559EF4B5BE54C3",
+      "services/applications/form_review_providers.py": "1681BC1E045D8C24770346D627A97A2E7AF0A4137F89C9EEF63231215AC02928",
+      "tests/fixtures/generic_html_application_form.html": "C0E580737718B8A252A2692801841B56AC6323D5F781EE4F58D81D9EAD1E1C8A",
+      "tests/unit/test_generic_html_adapter_355_contract.py": "10E9DE191B5F4E0C14128709750B7E003943E0222A69A245CB28DB10057B2211",
+      "tests/unit/test_generic_html_application_adapter.py": "BC54C90C415C4EF93EC0EED1DC999DDD954641158EF33CB689F3ED8BC155EAFC"
+    }
+  },
+  "gap_closed": {
+    "raw_text_isolation": "A single parser raw_text_tag replaces the depth counter. While textarea, script, style, or option is open, start tags and end tags other than its matching end tag are ignored as literal content; data is never captured into label or prompt metadata. A self-closing marker on these elements now opens raw text until the real end tag, and an unclosed raw-text element fails closed as FORM_STRUCTURE_UNSUPPORTED.",
+    "self_closing_rules": "handle_startendtag now treats every tag as a start tag only, matching HTML's rule that the XML-style self-closing slash has no effect on non-void elements. A self-closing label stays open until its end tag so its label text still drives sensitivity classification; a self-closing form stays open until </form>; void inputs such as <input/> still register normally; unclosed label, form, script, or textarea content fails closed.",
+    "option_content": "Markup-like tags inside option content are ignored rather than registered as phantom controls; an omitted option end tag remains fail-closed as before.",
+    "fixture_regression": "tests/fixtures/generic_html_application_form.html now includes markup-like text inside the pre-filled availability textarea, and the contract suite asserts the golden value-free report is unchanged while the marker is absent.",
+    "browser_mismatch": "Previously a textarea answer containing <input ...> text or a self-closing textarea/script followed by markup could expose phantom field ids/names or hidden label text in the review report; marked-up answer content remained possible value leakage into metadata."
+  },
+  "checks": [
+    {
+      "command": "python -m pytest -q tests/unit/test_generic_html_adapter_355_contract.py tests/unit/test_generic_html_application_adapter.py",
+      "result": "PASS",
+      "tests": 15,
+      "subtests": 36,
+      "details": "Focused Generic HTML contract and safe-baseline suites on the tested revision, including raw-text answer isolation, self-closing element rules, option content handling, and the updated synthetic fixture."
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_generic_html_adapter_355_contract.py tests/unit/test_generic_html_application_adapter.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_adapter_inspection_failure_225.py tests/unit/test_fleet_t05_dispatch_identity.py tests/unit/test_fleet_t05_registry.py tests/unit/test_fleet_t07_b_provider_contracts.py",
+      "result": "PASS",
+      "tests": 201,
+      "subtests": 81,
+      "details": "Targeted adapter unit contracts only."
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_fleet_t05_provider_dispatch.py tests/unit/test_application_form_review_providers.py tests/unit/test_application_form_analysis.py tests/unit/test_application_form_review.py tests/unit/test_application_form_review_worker.py",
+      "result": "PASS",
+      "tests": 49,
+      "subtests": 42,
+      "details": "Provider dispatch and form-review unit/integration contracts on SQLite with synthetic markup and MockTransport/Fake clients; no browser launch, live network, or submission."
+    },
+    {
+      "command": "python -m tools.verification.catalogue && python -m tools.verification.progress validate && python -m tools.verification.progress_dashboard --check && python -m tools.verification.agent_skills && python -m tools.ci.check_repository && git diff --check",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit b4190bb312d004d022706ca2f8c3bb69b879822e",
+      "result": "PASS"
+    }
+  ],
+  "bounded_live_read_only_validation": {
+    "status": "REUSED_FROM_PRIOR_MERGED_SLICE",
+    "reference": "docs/evidence/2026-12-23-mj-req-122-a10-generic-html-adapter.json",
+    "note": "No new live external request was made by this slice. The prior bounded unauthenticated HTTPS GET to https://httpbin.org/forms/post (15-second timeout, 250000-byte cap, redirects not followed, no credentials/browser/interaction/submission) remains the last-tested live read-only validation for a public non-ATS test-form page."
+  },
+  "limitations": [
+    "The adapter remains metadata-only for one bounded static HTML form; generic browser DOM inspection, autofill, document upload, live form interaction, mock fixture upload, and submission remain unsupported and declared false.",
+    "External application submission remains OFF; no anti-bot or access-control circumvention was added.",
+    "A full python -m pytest -q tests/unit run did not yield a clean local pass: tests/unit/test_browser_driver_bounds_004.py has 4 failures because the local Playwright install lacks playwright._impl._connection/_transport (reproduced in isolation as 4 failed, 301 passed, 8 skipped, 173 subtests passed across tests/unit/test_browser*.py). Those failures are unrelated to this adapter slice and are not used as evidence.",
+    "Full integration, PostgreSQL/Redis, Compose/E2E, browser suites, hosted CI, and live provider calls were NOT_RUN locally.",
+    "Canonical acceptance matrices and issue state were not changed; MJ-REQ-122.A10 remains PARTIAL/NOT_RUN in planning records pending coordinator/integration-owner reconciliation and independent non-author review on this draft head."
+  ],
+  "safety": {
+    "external_application_submission": "OFF",
+    "personal_data": "NOT_USED; sanitized synthetic fixture only",
+    "secret_or_settings_changes": "NONE",
+    "ci_or_workflow_changes": "NONE"
+  }
+}

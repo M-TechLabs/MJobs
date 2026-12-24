@@ -8,7 +8,7 @@ import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from tools.ci.integration_split import SPLIT_NODES, invocation
+from tools.ci.integration_split import SPLIT_NODES, SPLIT_ONLY_FILES, invocation
 from tools.ci.junit_identity import (
     canonical_junit_identity,
     load_hosted_skips,
@@ -57,10 +57,34 @@ def verify_shard(manifest: dict, report: Path, targets: list[str], *,
     selected = _unique([row["nodeid"] for row in manifest["selected"]])
     completed = _unique(manifest["completed"])
     if (excluded != set(exclusions) or not excluded <= inventory
-            or not selected or selected != inventory - excluded or completed != selected):
+            or selected != inventory - excluded or completed != selected):
         raise ValueError("Shard collection or completion mismatch")
+    if not selected:
+        # A collection-only remainder is valid only when every assigned target
+        # is a file whose complete inventory consists of split clock nodes and
+        # every collected node was excluded for sibling split targets. Mixed
+        # files contain non-split tests, so an empty selection there is invalid.
+        if (not expected_targets
+                or any(target not in SPLIT_ONLY_FILES for target in expected_targets)
+                or not inventory or inventory != excluded):
+            raise ValueError("Shard collection or completion mismatch")
     owned_targets = {node if split and node in SPLIT_NODES else node.split("::", 1)[0]
                      for node in selected}
+    # A file whose every case is a separately scheduled clock node still owns a
+    # collection-only remainder target. The file was collected and all of its
+    # nodes were explicitly excluded because sibling split targets own them.
+    for target in expected_targets:
+        if target in owned_targets or target in SPLIT_NODES:
+            continue
+        if target not in SPLIT_ONLY_FILES:
+            continue
+        collected = {node for node in inventory if node.split("::", 1)[0] == target}
+        scheduled = {
+            node for node in selected
+            if split and node in SPLIT_NODES and node.split("::", 1)[0] == target
+        }
+        if collected and collected <= excluded | scheduled:
+            owned_targets.add(target)
     if owned_targets != expected_targets:
         raise ValueError("Shard collected tests outside its exact assigned targets, or omitted targets")
     expected = {}

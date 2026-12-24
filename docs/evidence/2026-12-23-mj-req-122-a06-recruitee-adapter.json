@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-122.A06",
+  "parent_requirement": "MJ-REQ-122",
+  "github_issue": 351,
+  "provider": "recruitee",
+  "recorded_at_utc": "2026-12-23T18:09:24Z",
+  "acceptance_status": "PARTIAL",
+  "scope": "Locally verified Recruitee application-adapter review-first slice: exact capability declaration, allowlisted route normalization, deterministic synthetic HTML fixtures and golden reports, prompt-authority review gate, unsupported fixture-upload boundary, and bounded live read-only public board reachability check. Formal acceptance state and issue closure remain with the integration owner.",
+  "base": {
+    "branch": "MulattoTech/dsh-351",
+    "base_revision": "ec54253e17d74d086e9da8c49d6f4cdcb25732de",
+    "tested_source_revision": "cd29083ef5ce693a3046f74af58e82ff8d9f26ca",
+    "tested_source_tree": "d6eea3e05897941730bd9c32df207d8b164fd76c",
+    "implementation_changed": true,
+    "shared_helpers_modified": false,
+    "source_changed": [
+      "services/applications/adapters/recruitee.py",
+      "tests/browser/test_recruitee_application_adapter.py",
+      "tests/unit/test_recruitee_adapter_351.py",
+      "tests/fixtures/adapter_351/recruitee/ambiguous_identity.html",
+      "tests/fixtures/adapter_351/recruitee/challenge.html",
+      "tests/fixtures/adapter_351/recruitee/conflicting_prompt_signals.html",
+      "tests/fixtures/adapter_351/recruitee/credential.html",
+      "tests/fixtures/adapter_351/recruitee/custom_aria_prompt_known_name.html",
+      "tests/fixtures/adapter_351/recruitee/custom_placeholder_prompt_known_name.html",
+      "tests/fixtures/adapter_351/recruitee/custom_prompt_known_name.html",
+      "tests/fixtures/adapter_351/recruitee/custom_question.html",
+      "tests/fixtures/adapter_351/recruitee/documents.html",
+      "tests/fixtures/adapter_351/recruitee/expected_reports.json",
+      "tests/fixtures/adapter_351/recruitee/interactive_widget.html",
+      "tests/fixtures/adapter_351/recruitee/malformed.html",
+      "tests/fixtures/adapter_351/recruitee/multiple_forms.html",
+      "tests/fixtures/adapter_351/recruitee/no_form.html",
+      "tests/fixtures/adapter_351/recruitee/non_ascii_prompt.html",
+      "tests/fixtures/adapter_351/recruitee/outside_control.html",
+      "tests/fixtures/adapter_351/recruitee/sensitive_identity.html",
+      "tests/fixtures/adapter_351/recruitee/standard_contact.html",
+      "tests/fixtures/adapter_351/recruitee/unsafe_identifier.html"
+    ],
+    "not_modified": [
+      "services/applications/adapters/lever.py",
+      "services/applications/adapters/contact_prompts.py"
+    ]
+  },
+  "capabilities": {
+    "route_normalization": true,
+    "form_metadata_extraction": true,
+    "human_review_for_uncertainty": true,
+    "mock_fixture_upload": false,
+    "document_upload": false,
+    "live_form_interaction": false,
+    "submission": false
+  },
+  "implemented": [
+    "The Recruitee adapter remains the merged PR #688 implementation at services/applications/adapters/recruitee.py and is registered under provider recruitee in the shared provider registry.",
+    "Declared capabilities are asserted exactly: route normalization, metadata extraction and uncertainty review are supported; mock fixture upload, document upload, live form interaction and submission are false, with no autofill, click, submit, confirm or confirmation surface.",
+    "Route normalization accepts only HTTPS <tenant>.recruitee.com/o/<job-slug> shapes, canonicalizes tenant and slug to lowercase, discards tracking query text, accepts port 443 only, and rejects credentials, other ports, lookalike or nested hosts, malformed identifiers, fragments and conflicting caller tenant/requisition metadata.",
+    "Eighteen deterministic synthetic HTML fixtures with exact golden reports cover standard contact fields, custom questions, custom visible/aria-label/placeholder prompts under known field names, conflicting prompt signals, non-ASCII prompts, credential and sensitive fields, challenge protection, document file controls, malformed markup, no form, multiple forms, controls outside a form, ambiguous identity, unsupported interactive widgets and unsafe identifiers.",
+    "Contract tests prove value-free deterministic analysis without sockets or browser launch, review-gate behavior for custom prompt signals under known field names, route and detector boundaries, and side-effect-free rejection of unsupported fixture document upload after cancellation handling."
+  ],
+  "previous_evidence": [
+    "docs/evidence/2026-12-13-mj-req-224-recruitee-validation.json",
+    "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json"
+  ],
+  "prompt_gate_remediation": {
+    "finding": "requires_human_review accepted a known name/id token when a non-empty custom aria-label or placeholder prompt was present (for example name=email with aria-label 'Why do you want to work here?' returned False), and only checked visible labels against the known-contact allowlist.",
+    "resolution": "Every non-empty accessible prompt signal (visible labels, aria-label and placeholder) is now authoritative: each must be a string, ASCII and normalize to the Recruitee known-contact allowlist; non-ASCII and non-string prompt metadata fail closed. Direct predicate, static markup fixtures and real Chromium DOM validation cover the mismatch.",
+    "shared_helpers_untouched": true
+  },
+  "validation": {
+    "tested_revision": "cd29083ef5ce693a3046f74af58e82ff8d9f26ca",
+    "focused_unit": {
+      "command": "python -m pytest -q tests/unit/test_recruitee_adapter_351.py tests/unit/test_recruitee_application_adapter.py tests/unit/test_application_form_review_providers.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_adapter_inspection_failure_225.py tests/unit/test_adapter_operation_control.py tests/unit/test_adapter_capability_225.py tests/unit/test_fleet_t05_registry.py tests/unit/test_fleet_t05_dispatch_identity.py tests/unit/test_fleet_t05_raw_route_identity.py tests/unit/test_application_form_review.py tests/unit/test_application_form_review_worker.py -p no:cacheprovider",
+      "status": "PASS",
+      "passed": 459,
+      "subtests_passed": 153,
+      "failures": 0,
+      "skipped": 0,
+      "junit_sha256": "417B871D73F3095842FA65EB59A86BBA17C112C9F2F283C670DCAA30F6DA7F24"
+    },
+    "new_contract_file": {
+      "command": "python -m pytest -q tests/unit/test_recruitee_adapter_351.py -p no:cacheprovider",
+      "status": "PASS",
+      "passed": 6,
+      "subtests_passed": 71,
+      "failures": 0,
+      "skipped": 0
+    },
+    "focused_browser": {
+      "command": "python -m pytest -q tests/browser/test_recruitee_application_adapter.py -p no:cacheprovider",
+      "status": "PASS",
+      "passed": 2,
+      "failures": 0,
+      "skipped": 0
+    },
+    "repository_checks": {
+      "python -m tools.verification.catalogue": "PASS",
+      "python -m tools.verification.progress validate": "PASS",
+      "python -m tools.verification.progress_dashboard --check": "CURRENT",
+      "git diff --check": "PASS",
+      "python -m tools.verification.commit_provenance --commit cd29083ef5ce693a3046f74af58e82ff8d9f26ca": "PASS (21 source files; evidence-only commit follows)"
+    },
+    "source_sha256_manifest": [
+      "385e6e900bb916e85945da0128fc6dcdcbe819ad35af5ef041293fa9dfde7607  services/applications/adapters/greenhouse.py",
+      "94a3737dec3ccf8cff501dd833aeda6aac17ec7f6cd34982db9b823682fb112d  services/applications/adapters/lever_markup.py",
+      "63a6d88e6c0aa5345b85d0d59bd52cdbe080635c546f6dc157e8fb1d1fe55c55  services/applications/adapters/recruitee.py",
+      "863db51a7fbad61afb69338485d1a5298946c21708f166a786a9943bd8a603ee  services/applications/form_analysis.py",
+      "c5892ce1082741363a9b18b733b3c267546704a61e587c26f7c9ac19de9d6898  services/applications/form_review_providers.py",
+      "5ad16fb3a3cdf6385f0fbbe594944fc7fb89f5811f871e441d83e2fabd184f14  services/applications/provider_registry.py",
+      "d22f49af792319eb173a9371019f9fe84c12ae7dfdd15e0fa89a930570e7b8d8  tests/browser/test_recruitee_application_adapter.py",
+      "cb8421fbc1f081e240f055559899cfa512e3f990854d5bd76986543f855571f5  tests/fixtures/adapter_351/recruitee/ambiguous_identity.html",
+      "cfb383f6438a566d9c58834e4464bea42a3319a8adb51fd1d7ec40452a5ece1e  tests/fixtures/adapter_351/recruitee/challenge.html",
+      "11ecdf768d381bf0e16dd27e00e2c397ed1442d31d30f2c5794b7910f1fecce5  tests/fixtures/adapter_351/recruitee/conflicting_prompt_signals.html",
+      "960b0204c2eab24b47d1466e2cf0abf2c8320724f3d9928c7aab865fb26bf672  tests/fixtures/adapter_351/recruitee/credential.html",
+      "31b066217d27462db56ac8d85bf52bcb8bd9147704948bd8acf748978735e631  tests/fixtures/adapter_351/recruitee/custom_aria_prompt_known_name.html",
+      "f6d545c7c8d20ff8baf8b3379e718b7419e1f242690a164cbf1d0bb5ac66fdb7  tests/fixtures/adapter_351/recruitee/custom_placeholder_prompt_known_name.html",
+      "4fac1c726b862be0715e123313822b785f33af359f0e28951b831dae0c484c39  tests/fixtures/adapter_351/recruitee/custom_prompt_known_name.html",
+      "81ed62cd86aed57dcac568cce7ea9caa71663e8174e814d3ae1ad08ccf8fbedf  tests/fixtures/adapter_351/recruitee/custom_question.html",
+      "99c2768ac2dc7dc3377de4cc9df5da525808818400b39e4f02290ce50475d01b  tests/fixtures/adapter_351/recruitee/documents.html",
+      "c0ea07fbc6ad09b581eb369759bc4f5dd7beed7cab83651c1b8c92d14f8d869f  tests/fixtures/adapter_351/recruitee/expected_reports.json",
+      "5ea57265189e3e0427ab492ac0ff1d9c9f974d39f29e0b21478957adb92a346e  tests/fixtures/adapter_351/recruitee/interactive_widget.html",
+      "94fea49f0d1967a61db294d48949982af3748bc0a972980ddb8c12097cdb6360  tests/fixtures/adapter_351/recruitee/malformed.html",
+      "af588c3a35850e6930280f7ae5e221dfb031de673780d29def59107633b2eedb  tests/fixtures/adapter_351/recruitee/multiple_forms.html",
+      "9b6256c685291bfc83594869efe6dc06b5c397faa263798f0da42428ebd9d3cc  tests/fixtures/adapter_351/recruitee/no_form.html",
+      "f04a11cb40a1499d446e5f67390a40cd0ec474201d13d3d49c9e0b67b18ecc70  tests/fixtures/adapter_351/recruitee/non_ascii_prompt.html",
+      "31fc859d895b4e28fa390aae85639568ad0aa33f35c024a4d39a5f74f6d00623  tests/fixtures/adapter_351/recruitee/outside_control.html",
+      "3f73de7c304498fc80436ea9b3a99a340f7eefb76575a02145464963834e1658  tests/fixtures/adapter_351/recruitee/sensitive_identity.html",
+      "70cac9468247cb991a69280d888389ca3baf003561c919b9b31a8f002094bc41  tests/fixtures/adapter_351/recruitee/standard_contact.html",
+      "026034da0b016cb352c4c68db58d5041c8155fd8db0b4cc3bd65e3bf4c48165e  tests/fixtures/adapter_351/recruitee/unsafe_identifier.html",
+      "9d65a49b5945371fe96645a41de8418261f9f56606cf71331f9132cc2494c574  tests/unit/test_recruitee_adapter_351.py",
+      "e59353dd0589dd5272abc208510248574bb960d85362de7721ddfb0247335b7a  tests/unit/test_recruitee_application_adapter.py"
+    ]
+  },
+  "bounded_live_read_only_validation": {
+    "status": "COMPLETED",
+    "policy": {
+      "method": "GET",
+      "requests_per_url": 1,
+      "timeout_seconds": 10,
+      "redirects_followed": 0,
+      "max_bytes_per_response": 65536,
+      "credentials_used": false,
+      "accounts_used": false,
+      "cookies_used": false,
+      "browser_or_js": false,
+      "raw_content_retained": false,
+      "user_agent": "MJobs-Recruitee-Adapter-Validation/1.0 (+https://github.com/M-TechLabs/MJobs)"
+    },
+    "observations": [
+      {
+        "requested_url": "https://recruitee3.recruitee.com/l/en",
+        "http_status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "location": null,
+        "response_bytes_sampled": 65536,
+        "sampled_sha256": "f2ccd1f3306f397b2b44530ccdd526b559265e7d7ba33f91db116090a5d240b6",
+        "relative_job_route_candidates_in_sampled_bytes": 0
+      }
+    ],
+    "interpretation": "One bounded unauthenticated read-only GET to a known public Recruitee board returned HTTP 200 text/html with no redirect followed. Only the first 65536 bytes were sampled and hashed in memory; no raw content was retained and no relative /o/<slug> job route candidates were present in that prefix, so no live job-posting fetch or analysis was performed. This proves only bounded public board reachability; live job-route normalization on fetched data, rendered DOM metadata, challenge behavior, form validation, uploads, submission and confirmation remain unverified, and no CAPTCHA, challenge, account, credential or anti-bot bypass was attempted."
+  },
+  "limitations": [
+    "Public document upload, mock fixture upload, live form interaction, autofill and submission remain unsupported and declared false; upload_mock_fixture_documents rejects with RECRUITEE_DOCUMENT_UPLOAD_UNSUPPORTED after the cancellation check.",
+    "Static HTML analysis is local metadata-only and cannot prove rendered DOM visibility or interactivity; in the full DOM path a visible label makes the shared analyzer return UNKNOWN/UNSAFE_TEXT_CONTEXT and the adapter fails closed for review.",
+    "The bounded live read-only check observed only public board HTTP 200 text/html; no live job route was found in the sampled prefix, so live job-posting analysis and live challenge behavior remain NOT_RUN.",
+    "services/applications/adapters/recruitee.py was minimally hardened in requires_human_review for prompt authority; shared helpers lever.py and contact_prompts were not modified (draft PR #1972 changes them).",
+    "Canonical planning matrices (CAPABILITY_MATRIX, IMPLEMENTATION_STATE, REQUIREMENT_INDEX) were not modified; formal acceptance remains PARTIAL and issue closure stays with the integration owner.",
+    "Independent non-author review, hosted CI, the full unit suite, PostgreSQL/Redis integration, Compose/E2E and broader browser journeys were NOT_RUN; no push or PR was created per task instruction."
+  ],
+  "not_run": [
+    "full tests/unit suite",
+    "PostgreSQL/Redis integration suite and tests/integration/test_fleet_t05_provider_dispatch.py",
+    "Compose/E2E fixtures and live browser journeys",
+    "hosted GitHub Actions checks, push, PR and independent non-author review",
+    "Public ATS form filling, upload, confirmation or external submission (OFF)"
+  ],
+  "safety": {
+    "external_submission": "OFF",
+    "anti_bot_or_access_control_circumvention": "NONE",
+    "accounts_or_credentials": "NONE",
+    "secrets_or_settings_changes": "NONE",
+    "push_or_pr": "NONE"
+  },
+  "secret_scan_remediation": {
+    "finding": "The generic-api-key rule matched a 64-hex fixture digest in evidence keyed by a synthetic password-form fixture filename; the digest was independently recomputed from the committed fixture and is not a secret.",
+    "resolution": "Evidence digests are recorded as a digest-first manifest instead of filename-keyed JSON. No scanner rule, allowlist, ignore file, or reviewed fingerprint was changed, and the offending commit is not in this branch history."
+  }
+}
