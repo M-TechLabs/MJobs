@@ -176,6 +176,34 @@ def test_cancel_sensitive_pr_workflows_rerun_when_draft_becomes_ready():
         assert "ready_for_review" in events.get("types", [])
 
 
+def test_only_main_writes_github_caches_and_setup_actions_do_not_cache():
+    cache_pin = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+    restores = saves = 0
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        doc = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        for job_id, job in doc.get("jobs", {}).items():
+            for step in job.get("steps", []):
+                uses = str(step.get("uses", ""))
+                action = uses.split("@", 1)[0]
+                inputs = step.get("with", {})
+                if action in {"actions/setup-python", "actions/setup-node"}:
+                    assert "cache" not in inputs, (path.name, job_id, action)
+                if action == "actions/cache/restore":
+                    restores += 1
+                    assert uses == f"{action}@{cache_pin}", (path.name, job_id)
+                    assert step.get("if") == "runner.environment == 'github-hosted'"
+                    assert inputs.get("path") and inputs.get("key")
+                if action == "actions/cache/save":
+                    saves += 1
+                    assert uses == f"{action}@{cache_pin}", (path.name, job_id)
+                    condition = str(step.get("if", ""))
+                    assert "github.ref == 'refs/heads/main'" in condition
+                    assert "runner.environment == 'github-hosted'" in condition
+                if action == "docker/build-push-action" and inputs.get("cache-to"):
+                    assert "github.ref == 'refs/heads/main'" in str(inputs["cache-to"]), (path.name, job_id)
+    assert restores == saves and restores >= 10
+
+
 def test_startup_requires_win32_skips_are_registered_under_their_exact_marker_reason():
     # Every @_REQUIRES_WIN32 startup test must be allowed with the marker's exact skip reason.
     from xml.etree.ElementTree import Element, SubElement

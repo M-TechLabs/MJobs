@@ -155,9 +155,11 @@ class _OfflinePublicClient(PublicCompanyClient):
     fixture_only = False
     bounded_redirects = True
 
-    def __init__(self, pages: dict[str, str], statuses: dict[str, int] | None = None):
+    def __init__(self, pages: dict[str, str], statuses: dict[str, int] | None = None,
+                 media_types: dict[str, str] | None = None):
         self.pages = pages
         self.statuses = dict(statuses or {})
+        self.media_types = dict(media_types or {})
         self.requests: list[str] = []
 
     def allowed(self, url: str) -> bool:
@@ -170,7 +172,9 @@ class _OfflinePublicClient(PublicCompanyClient):
             raise HTTPStatusError(self.statuses[url], final_url=url)
         if url not in self.pages:
             raise HTTPStatusError(404, final_url=url)
-        return SimpleNamespace(url=url, text=self.pages[url])
+        headers = ({"content-type": self.media_types[url]}
+                   if url in self.media_types else None)
+        return SimpleNamespace(url=url, text=self.pages[url], headers=headers)
 
 
 def test_discovery_prefers_official_ats_api_over_advertised_feeds_without_browser(
@@ -444,10 +448,14 @@ def test_discovery_prefers_public_json_over_atom_and_falls_back_stably_without_b
         f"{origin}/jobs.json": json_body,
         f"{origin}/jobs.atom": atom_body,
     }
+    media_types = {
+        f"{origin}/jobs.json": "application/feed+json; charset=utf-8",
+        f"{origin}/jobs.atom": "application/atom+xml; charset=utf-8",
+    }
 
     primary_store = _fixture_store(tmp_path, "discover-json-first.db")
     try:
-        primary_client = _OfflinePublicClient(pages)
+        primary_client = _OfflinePublicClient(pages, media_types=media_types)
         primary = discover_company_source(
             primary_store,
             {"company_name": "Employer Example", "company_website": f"{origin}/"},
@@ -469,7 +477,16 @@ def test_discovery_prefers_public_json_over_atom_and_falls_back_stably_without_b
             feed_audit = next(row for row in audits if row.get("endpoint") == f"{origin}/jobs.json")
             assert feed_audit["feed_declaration"] == {
                 "page_url": f"{origin}/careers", "media_type": "application/feed+json",
-                "basis": "EXPLICIT_JSON_FEED", "endpoint_documentation_verified": False,
+                "basis": "EXPLICIT_JSON_FEED", "endpoint_documentation_verified": True,
+                "verification": {
+                    "status": "VERIFIED",
+                    "basis": "SAME_ORIGIN_DECLARATION_AND_OBSERVED_FORMAT",
+                    "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
+                    "precedence_order": 2,
+                    "observed_media_type": "JSON_FEED",
+                    "observed_format": "JSON_FEED",
+                    "reasons": [],
+                },
             }
         finally:
             reopened.engine.dispose()

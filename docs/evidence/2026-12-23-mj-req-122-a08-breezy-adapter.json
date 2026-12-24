@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-23T17:52:00Z",
+  "requirement_id": "MJ-REQ-122.A08",
+  "parent_requirement": "MJ-REQ-122",
+  "github_issue": 353,
+  "result": "PASS",
+  "scope": "Breezy application adapter child requirement: review-first public route normalization and value-free static/DOM form metadata inspection only. The adapter implementation already existed on base 5f5c15ee9d5c47df5d7a469498fbf1020db0d1d2; this change adds only the missing deterministic fixture, contract tests and this evidence record. Parent MJ-REQ-122 remains PARTIAL and canonical matrix reconciliation is left to the integration owner.",
+  "tested": {
+    "base_revision": "5f5c15ee9d5c47df5d7a469498fbf1020db0d1d2",
+    "tested_revision": "d8466c502b75ddf96fb6bfa13fb95fa8fc939d8f",
+    "tree": "3b2c9358196ee2f8cdab61f8e9e201847ae37c94",
+    "branch": "MulattoTech/dsh-353",
+    "runtime": "Windows Python 3.12.10, pytest 9.2.0, Playwright Chromium headless, local synthetic fixture only",
+    "source_sha256": {
+      "services/applications/adapters/breezy.py": "19108FE594E027431CA8E09BD9135F52ED97E1261359B78967CD63E14DC22467",
+      "services/applications/breezy_projection.py": "793F392B350A6850CEF6158D207C688817ACAB5B9EB92F9D4E58A67911F83011",
+      "tests/fixtures/breezy_application_form.html": "360A1B6E1B8957AD6077F7863938B5D1EA0959C69D65BF881B73F5C765B3D192",
+      "tests/unit/test_breezy_application_adapter_contract_353.py": "9E3D2CBAC3A3574A8286B5CFD135D25E6BF989CADC6BBFD6100F42A9A25473D3",
+      "tests/browser/test_breezy_known_field_prompt_353.py": "1E7D567051881248786D3D974CB72441EC8186F5309E3C97CCAC22BAEFC9B80C"
+    }
+  },
+  "declared_capabilities": {
+    "route_normalization": true,
+    "form_metadata_extraction": true,
+    "human_review_for_uncertainty": true,
+    "mock_fixture_upload": false,
+    "document_upload": false,
+    "live_form_interaction": false,
+    "submission": false
+  },
+  "acceptance_mapping": {
+    "declares_exact_supported_capabilities": "test_declares_only_inspection_and_review_capabilities in tests/unit/test_breezy_application_adapter_contract_353.py asserts the exact capability map, including false upload, live interaction, submission and confirmation behavior.",
+    "deterministic_fixtures_and_contract_tests": "tests/fixtures/breezy_application_form.html supplies deterministic synthetic markup with known email and phone field names plus a custom prompt on the known phone field. Contract tests assert route normalization, value-free deterministic static projection, dispatcher parity, side-effect-free analysis, and human review for custom prompts under known email, first_name and phone field names in label, aria-label, placeholder and conflicting metadata cases. The Chromium contract loads the same fixture, verifies requires_human_review, value/prompt exclusion and zero clicks/changes/submits.",
+    "bounded_live_read_only_validation": "A bounded HTTPS GET with a 15-second timeout and 250000-byte cap fetched one public Breezy job route with no credentials, cookies or browser interaction. The response was HTTP 200 text/html at the same host (25715 bytes); static projection returned REVIEW_REQUIRED/NO_FORM and requires_human_review=true. See live_read_only_validation.",
+    "limitations_and_last_tested_evidence": "Limitations and exact tested revision, hashes and commands are recorded in this evidence file.",
+    "no_anti_bot_or_access_control_circumvention": "No anti-bot, CAPTCHA, challenge, access-control or rate-limit workaround was added. The fixture and tests exercise only ordinary supplied markup; challenge markup remains fail-closed to fixed review output."
+  },
+  "validation": [
+    {
+      "command": "python -m pytest -q tests/unit/test_breezy_application_adapter_contract_353.py",
+      "result": "PASS",
+      "detail": "24 passed in 0.62s"
+    },
+    {
+      "command": "python -m pytest -q tests/browser/test_breezy_known_field_prompt_353.py",
+      "result": "PASS",
+      "detail": "1 passed in 0.93s"
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_breezy_application_adapter_contract_353.py tests/unit/test_breezy_application_adapter.py tests/unit/test_fleet_t06_breezy_adversarial.py tests/unit/test_fleet_t06_breezy_projection.py tests/unit/test_fleet_t05_breezy_dispatch.py tests/unit/test_application_adapter_contract.py",
+      "result": "PASS",
+      "detail": "114 passed, 80 subtests passed in 3.38s"
+    },
+    {
+      "command": "python -m pytest -q tests/browser/test_breezy_known_field_prompt_353.py tests/browser/test_fleet_t06_breezy_dom.py",
+      "result": "PASS",
+      "detail": "2 passed in 1.65s"
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_registry_parity_225.py",
+      "result": "PASS",
+      "detail": "74 passed, 42 subtests passed in 2.19s"
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "live_read_only_validation": {
+    "started_at_utc": "2026-12-23T17:51:26Z",
+    "finished_at_utc": "2026-12-23T17:51:26Z",
+    "method": "GET",
+    "normalized_url": "https://german-american-chambers-of-commerce.breezy.hr/p/b7b87edaa9b1-key-account-manager-industrial-automation",
+    "final_host": "german-american-chambers-of-commerce.breezy.hr",
+    "http_status": 200,
+    "content_type": "text/html; charset=utf-8",
+    "bytes_read": 25715,
+    "truncated": false,
+    "timeout_seconds": 15,
+    "max_bytes": 250000,
+    "static_projection": {
+      "status": "REVIEW_REQUIRED",
+      "reason": "NO_FORM",
+      "fields": []
+    },
+    "requires_human_review": true,
+    "safety_controls": [
+      "Read-only single-route GET; no credentials, cookies, accounts or authentication",
+      "No browser launch, JavaScript execution, form fill, click, upload or submission",
+      "Response body was not retained in evidence; only bounded status, byte count and value-free adapter report recorded"
+    ],
+    "notes": "Earlier bounded read-only exploratory GETs included one stale public listing that returned HTTP 404 and is not used as validation evidence. The live route serves a client-rendered application shell without static form controls, so this validation demonstrates route reachability and fail-closed static projection, not rendered live form contents. No security challenge or access-control bypass was attempted."
+  },
+  "limitations": [
+    "The Breezy adapter is inspection-only: declared document_upload, live_form_interaction, submission and mock_fixture_upload capabilities are false. No public upload, form filling, submission or confirmation behavior is claimed.",
+    "Static markup analysis cannot prove rendered visibility, so every static projection remains REVIEW_REQUIRED/MANUAL_REVIEW_REQUIRED with review_reason UNKNOWN_QUESTION or a more specific safe reason. DOM analysis requires positive visible and editable evidence and fails closed for custom, sensitive, ambiguous, unsupported, hidden, clipped, occluded or challenge forms.",
+    "Live read-only validation reached a public Breezy job page over HTTPS, but its static response contained no form controls (NO_FORM). The rendered live form was not inspected because no browser interaction was performed, so live field-level behavior remains unverified.",
+    "The Chromium contract test uses the local deterministic fixture only. It does not contact Breezy or prove provider-side behavior.",
+    "Focused tests only were run. Full tests/unit, web build, PostgreSQL, Redis, Compose, hosted CI/review and live external submission were NOT_RUN. No accounts, secrets, settings changes, external submission, push or PR were made.",
+    "Parent requirement MJ-REQ-122 and broader application automation remain PARTIAL; this evidence does not update canonical planning matrices or close issue #353."
+  ],
+  "external_submission": "OFF"
+}

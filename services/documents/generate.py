@@ -512,6 +512,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         campaign_configuration_version=campaign_configuration_version,
     )
     check = check or (lambda: None)
+    effective_campaign_version = None
     with uncommitted_files() as staged, store.engine.begin() as connection:
         # A profile row serializes preparation and submission reservations.
         # SQLite has no row locks; use its explicit write transaction in tests.
@@ -538,6 +539,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 )
             saved_preparation_config["campaign_configuration_version"] = campaign_policy[
                 "configuration_version"]
+            effective_campaign_version = campaign_policy["configuration_version"]
         elif campaign_configuration_version is not None:
             raise PreparationError(
                 "APPLICATION_CAMPAIGN_POLICY_INVALID",
@@ -773,9 +775,29 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             same_letter=bool(prior_letter and prior_letter['template']==COVER_LETTER_TEMPLATE
                 and {key:value for key,value in prior_letter_context.items()
                      if key not in {'claim_validation', 'prompt_provenance'}} == cover_letter_context)
-            # A campaign link is recorded only by a new preparation receipt, so an
-            # unchanged-document early return must not swallow a new campaign_id.
-            if campaign_id is None and same_route and reviewed_cover_letter is None and prior["profile_version"] == profile["version"] and same_mode and same_target and same_selection and same_rephrases and same_ai_proposal and same_page_fit and same_resume_stories and same_letter and prior['state'] != 'REVIEW_REQUIRED':
+            prior_campaign_id = None
+            prior_campaign_version = None
+            prior_receipts = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == prior["id"],
+                m.audit.c.action == "DOCUMENTS_PREPARED",
+            ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(101)).scalars().all()
+            for payload in prior_receipts:
+                if (isinstance(payload, dict)
+                        and payload.get("document_version") == prior["document_version"]
+                        and payload.get("profile_version") == prior["profile_version"]):
+                    config = payload.get("preparation_config")
+                    if isinstance(config, dict):
+                        prior_campaign_id = config.get("campaign_id")
+                        prior_campaign_version = config.get("campaign_configuration_version")
+                    break
+            # A new campaign link needs a fresh receipt, while an unchanged
+            # campaign link remains idempotent like an unlinked preparation.
+            same_campaign = (
+                campaign_id is None
+                or (prior_campaign_id == campaign_id
+                    and prior_campaign_version == effective_campaign_version)
+            )
+            if same_campaign and same_route and reviewed_cover_letter is None and prior["profile_version"] == profile["version"] and same_mode and same_target and same_selection and same_rephrases and same_ai_proposal and same_page_fit and same_resume_stories and same_letter and prior['state'] != 'REVIEW_REQUIRED':
                 persist_route_choices(connection, prior["id"], route_plan)
                 return prior["id"]
             if prior["state"] not in ("PREPARED", "DRY_RUN_COMPLETE", "REVIEW_REQUIRED"):

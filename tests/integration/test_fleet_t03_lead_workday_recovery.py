@@ -168,12 +168,19 @@ def test_invalid_payload_or_submission_cannot_create_a_checkpoint(recovery):
     with client_for(store, root) as client:
         for payload in (
             request("FINAL_SUBMIT", 0, first),
-            {**request("INITIALIZE", 0, first), "progress": {"password": "synthetic"}},
             request("INITIALIZE", True, first),
             request("INITIALIZE", 0, {**first, "cookie": "synthetic"}),
         ):
             rejected = client.post(URL + "/workday", json=payload)
             assert rejected.status_code == 422, rejected.text
+        secret_progress = client.post(URL + "/workday", json={
+            **request("INITIALIZE", 0, first),
+            "progress": {"password": "synthetic"},
+        })
+        assert secret_progress.status_code == 200, secret_progress.text
+        assert secret_progress.json()["decision"] == "MANUAL_REVIEW"
+        assert secret_progress.json()["reason"] == "INVALID_PROGRESS"
+        assert secret_progress.json()["state"] is None
         assert client.get(URL).json()["version"] == 0
         assert audit_rows(store) == []
 

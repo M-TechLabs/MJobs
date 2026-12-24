@@ -1,0 +1,29 @@
+{
+  "fixture_only": true,
+  "provider": "workingnomads",
+  "expected_registration": false,
+  "expected_error_code": "SOURCE_UNSUPPORTED",
+  "collection_strategy": "DISABLED",
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "policy": {
+    "max_retries": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "terms_last_updated": "11 March 2025",
+    "restricted_use_section": "3.1(d)",
+    "official_api_or_feed_contract_found": false
+  },
+  "policy_responses": {
+    "synthetic": true,
+    "http_status": 200,
+    "server": "nginx"
+  }
+}

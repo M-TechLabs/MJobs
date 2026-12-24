@@ -11,6 +11,7 @@ from __future__ import annotations
 from copy import deepcopy
 from datetime import date, datetime, timezone
 import hashlib
+import re
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, NoResultFound, SQLAlchemyError
@@ -43,6 +44,21 @@ LIMITATIONS = (
     "provider applicability and source evidence exist.",
     "The original document was read only; no resume bytes, facts, or profile "
     "versions were modified.",
+)
+
+# The built-in profile ships with the code whose behaviour it describes. It is
+# served from memory rather than seeded into the database, so it cannot drift
+# from the running parser or add rows to an otherwise empty workspace. A change
+# to the described behaviour needs a new ID, version and contract text.
+BUILTIN_PROFILE_ID = "mjobs-builtin-local-parser-1"
+BUILTIN_PROFILE_VERSION = "1-builtin"
+_BUILTIN_EVIDENCE_ID = "mjobs-local-parser-contract"
+_BUILTIN_EVIDENCE = (
+    b"MJobs local resume parser contract, version 1.\n"
+    b"Accepted input: PDF, DOCX and UTF-8 TXT files of at most 10 MiB.\n"
+    b"Observation: whether readable text was extracted from the selected bytes.\n"
+    b"Scope: MJobs's own local parser only. This is not evidence about how any "
+    b"applicant tracking system reads, ranks or rejects a document.\n"
 )
 
 
@@ -228,6 +244,45 @@ def _require_owner_profile(store, profile_id: object) -> None:
         )
 
 
+def _builtin_record() -> tuple[dict, list[dict]]:
+    """Return fresh copies of the built-in profile row and its evidence row."""
+    rules = [
+        {
+            "id": "local-format",
+            "scope": "GENERIC",
+            "evaluator": "LOCAL_FORMAT_SUPPORTED",
+            "confidence": 1.0,
+            "explanation": "MJobs's local parser accepts this file format. This says "
+                           "nothing about which formats an employer's ATS accepts.",
+            "evidence_refs": [_BUILTIN_EVIDENCE_ID],
+        },
+        {
+            "id": "local-text",
+            "scope": "GENERIC",
+            "evaluator": "LOCAL_PARSER_TEXT_AVAILABLE",
+            "confidence": 1.0,
+            "explanation": "MJobs's local parser extracted readable text from these "
+                           "bytes. An employer's ATS may parse them differently.",
+            "evidence_refs": [_BUILTIN_EVIDENCE_ID],
+        },
+    ]
+    row = {
+        "id": BUILTIN_PROFILE_ID,
+        "provider": None,
+        "version": BUILTIN_PROFILE_VERSION,
+        "effective_from": "2026-12-22",
+        "expires_on": "9999-12-31",
+        "rules": rules,
+    }
+    evidence_row = {
+        "evidence_id": _BUILTIN_EVIDENCE_ID,
+        "source": "mjobs://built-in/local-parser-contract/1",
+        "sha256": hashlib.sha256(_BUILTIN_EVIDENCE).hexdigest(),
+        "content": _BUILTIN_EVIDENCE,
+    }
+    return row, [evidence_row]
+
+
 def register_ats_compatibility_profile(
     store,
     *,
@@ -244,6 +299,15 @@ def register_ats_compatibility_profile(
 
     profile_id = _validate_profile_id(profile_id)
     clean_profile, clean_content = _validate_profile(profile, evidence_content)
+    if profile_id == BUILTIN_PROFILE_ID or (
+        clean_profile["provider"] is None
+        and clean_profile["version"] == BUILTIN_PROFILE_VERSION
+    ):
+        _fail(
+            "ATS_COMPATIBILITY_PROFILE_CONFLICT",
+            "This compatibility profile ID or version is reserved for the built-in profile",
+            409,
+        )
     now = datetime.now(timezone.utc)
     evidence_rows = [
         {
@@ -370,13 +434,15 @@ def list_ats_compatibility_profiles(store, profile_id: object, *, as_of: object 
             "Compatibility profile storage is unavailable",
             503,
         )
+    builtin_row, builtin_evidence = _builtin_record()
     return {
         "owner_profile_id": owner_profile_id,
         "as_of": checked_as_of,
+        "supported_ats_providers": sorted(_PROVIDERS),
         "profiles": [
             _summary(row, grouped_evidence.get(row["id"], []), as_of=checked_as_of)
             for row in rows
-        ],
+        ] + [_summary(builtin_row, builtin_evidence, as_of=checked_as_of)],
     }
 
 
@@ -389,19 +455,22 @@ class AtsCompatibilityRegistry:
     def resolve_profile(self, profile_id: str) -> dict:
         if not _valid_text(profile_id, max_chars=MAX_PROFILE_ID_CHARS):
             raise LookupError("PROFILE_NOT_FOUND")
-        with self.store.engine.connect() as connection:
-            row = connection.execute(
-                select(ats_compatibility_profiles).where(
-                    ats_compatibility_profiles.c.id == profile_id
-                )
-            ).mappings().one_or_none()
-            if row is None:
-                raise LookupError("PROFILE_NOT_FOUND")
-            evidence_rows = list(connection.execute(
-                select(ats_compatibility_profile_evidence)
-                .where(ats_compatibility_profile_evidence.c.profile_id == profile_id)
-                .order_by(ats_compatibility_profile_evidence.c.evidence_id)
-            ).mappings())
+        if profile_id == BUILTIN_PROFILE_ID:
+            row, evidence_rows = _builtin_record()
+        else:
+            with self.store.engine.connect() as connection:
+                row = connection.execute(
+                    select(ats_compatibility_profiles).where(
+                        ats_compatibility_profiles.c.id == profile_id
+                    )
+                ).mappings().one_or_none()
+                if row is None:
+                    raise LookupError("PROFILE_NOT_FOUND")
+                evidence_rows = list(connection.execute(
+                    select(ats_compatibility_profile_evidence)
+                    .where(ats_compatibility_profile_evidence.c.profile_id == profile_id)
+                    .order_by(ats_compatibility_profile_evidence.c.evidence_id)
+                ).mappings())
         return {
             "profile_id": profile_id,
             "profile": {
@@ -420,6 +489,12 @@ class AtsCompatibilityRegistry:
         }
 
 
+def _version_key(version: str) -> list:
+    """Order digit runs numerically so 1.10.0 follows 1.9.0."""
+    return [int(part) if index % 2 else part
+            for index, part in enumerate(re.split(r"([0-9]+)", version))]
+
+
 def _choose_profile(rows: list, as_of: str) -> str | None:
     if not rows:
         return None
@@ -430,7 +505,7 @@ def _choose_profile(rows: list, as_of: str) -> str | None:
     pool = effective or rows
     selected = max(
         pool,
-        key=lambda row: (row["effective_from"], row["version"], row["id"]),
+        key=lambda row: (row["effective_from"], _version_key(row["version"]), row["id"]),
     )
     return selected["id"]
 
@@ -462,6 +537,7 @@ def _unknown_result(
         "signals": [],
         "score": None,
         "score_kind": None,
+        "scoring_explanation": None,
         "limitations": list(LIMITATIONS) + list(extra_limitations),
     }
 
@@ -617,22 +693,14 @@ def evaluate_document_compatibility(
                         ats_compatibility_profiles.c.provider.is_(None),
                     )
                 ).mappings())
-                if generic_rows:
-                    profile_scope = "GENERIC_FALLBACK"
-                    selected_profile_id = _choose_profile(generic_rows, checked_as_of)
-                    extra_limitations = (
-                        "No provider-scoped compatibility profile is registered for "
-                        "this ATS provider; only generic local observations are shown.",
-                    )
-        if selected_profile_id is None:
-            return _unknown_result(
-                "NO_REGISTERED_COMPATIBILITY_PROFILE",
-                document_sha256=document_sha256,
-                owner_profile_id=owner_profile_id,
-                ats_profile_id=None,
-                requested_ats_provider=requested_provider,
-                profile_scope=None,
-            )
+                profile_scope = "GENERIC_FALLBACK"
+                selected_profile_id = (
+                    _choose_profile(generic_rows, checked_as_of) or BUILTIN_PROFILE_ID
+                )
+                extra_limitations = (
+                    "No provider-scoped compatibility profile is registered for "
+                    "this ATS provider; only generic local observations are shown.",
+                )
 
     evaluation = evaluate_ats_resume_compatibility(
         document_bytes,

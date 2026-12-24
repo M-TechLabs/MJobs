@@ -42,6 +42,13 @@ SUMMARY = {
     "summary": PAGE_TEXT,
     "key_signals": ["Regional infrastructure"],
 }
+PAGE_TEXT_TWO = "Synthetic Context Employer expands fictional regional operations."
+SUMMARY_TWO = {
+    "company_name": COMPANY_NAME,
+    "industry": "Regional operations",
+    "summary": PAGE_TEXT_TWO,
+    "key_signals": ["Regional operations"],
+}
 FETCH_FAILED_TEXT = "The first-party source fetch failed. Existing approved generated context remains visible and unchanged."
 
 
@@ -57,7 +64,7 @@ class SyntheticFirstPartyClient:
             raise PublicFetchError("HTTP_STATUS_ERROR")
         request = httpx.Request("GET", url)
         return httpx.Response(
-            200, text=PAGE_TEXT,
+            200, text=self.state.get("page_text", PAGE_TEXT),
             headers={"content-type": "text/html; charset=utf-8"},
             request=request,
         )
@@ -74,7 +81,7 @@ class SyntheticProvider:
 
     def generate(self, **request):
         self.state["provider_calls"].append(request.get("task"))
-        return json.dumps(SUMMARY)
+        return json.dumps(self.state.get("summary", SUMMARY))
 
 
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
@@ -223,6 +230,79 @@ class CompanyGeneratedContextConnectedTests(unittest.TestCase):
                     self.assertEqual(len(state["fetches"]), 2)
                     self.assertEqual(len(state["provider_calls"]), 1)
                     self.assertEqual(self._revision_rows(store), approved_rows)
+
+                    # 5. A later refresh creates revision 2; restoring revision 1
+                    # appends revision 3 from its saved snapshot without fetching.
+                    state["fail_fetch"] = False
+                    state["page_text"] = PAGE_TEXT_TWO
+                    state["summary"] = SUMMARY_TWO
+                    with page.expect_response(lambda response:
+                            response.request.method == "POST"
+                            and response.url.endswith("/generated-contexts/refresh")) as refreshed_two:
+                        panel.get_by_role(
+                            "button", name="Refresh generated context", exact=True).click()
+                    self.assertEqual(refreshed_two.value.status, 201)
+                    expect(panel).to_contain_text("Generated revision 2")
+                    expect(panel).to_contain_text(SUMMARY_TWO["summary"])
+                    self.assertEqual(len(refresh_posts), 3)
+                    self.assertEqual(len(state["fetches"]), 3)
+                    self.assertEqual(len(state["provider_calls"]), 2)
+                    expect(panel.get_by_role(
+                        "button", name="Restore revision 2 as new proposal",
+                    )).to_have_count(0)
+                    revision_two = panel.locator('[data-generated-revision="2"]')
+                    revision_two.get_by_label(
+                        re.compile("I reviewed this GENERATED context")).check()
+                    with page.expect_response(lambda response:
+                            response.request.method == "POST"
+                            and response.url.endswith("/review")
+                    ) as reviewed_two:
+                        revision_two.get_by_role(
+                            "button", name="Approve generated context", exact=True).click()
+                    self.assertEqual(reviewed_two.value.status, 200)
+                    fetches_before_restore = len(state["fetches"])
+                    provider_calls_before_restore = len(state["provider_calls"])
+                    with page.expect_response(lambda response:
+                            response.request.method == "POST"
+                            and response.url.endswith("/restore")) as restored:
+                        panel.get_by_role(
+                            "button", name="Restore revision 1 as new proposal",
+                            exact=True,
+                        ).click()
+                    self.assertEqual(restored.value.status, 201)
+                    restored_body = restored.value.json()
+                    self.assertEqual(restored_body["revision"], 3)
+                    self.assertEqual(restored_body["review_state"], "PENDING")
+                    self.assertFalse(restored_body["user_approved"])
+                    expect(panel).to_contain_text("Generated revision 3")
+                    expect(panel).to_contain_text("PENDING REVIEW")
+                    expect(panel).to_contain_text(PAGE_TEXT)
+                    expect(panel.get_by_role(
+                        "button", name="Restore revision 2 as new proposal",
+                    )).to_be_visible()
+                    self.assertEqual(len(state["fetches"]), fetches_before_restore)
+                    self.assertEqual(
+                        len(state["provider_calls"]), provider_calls_before_restore,
+                    )
+                    rows = self._revision_rows(store)
+                    self.assertEqual(
+                        [row["revision"] for row in rows], [1, 2, 3],
+                    )
+                    self.assertEqual(
+                        [row["review_state"] for row in rows],
+                        ["APPROVED", "APPROVED", "PENDING"],
+                    )
+                    self.assertEqual(
+                        rows[2]["content_sha256"], rows[0]["content_sha256"],
+                    )
+                    self.assertEqual(
+                        rows[2]["source_snapshot_sha256"],
+                        rows[0]["source_snapshot_sha256"],
+                    )
+                    self.assertEqual(
+                        rows[2]["source_snapshot"], rows[0]["source_snapshot"],
+                    )
+                    self.assertIsNone(rows[2]["reviewed_at"])
 
             finally:
                 server.should_exit = True
