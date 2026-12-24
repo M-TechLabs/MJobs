@@ -5,15 +5,15 @@
   "parent_requirement_id": "MJ-REQ-122",
   "github_issue": 358,
   "issue_title": "[MJ-REQ-122.L03] Later application adapter: Jobvite",
-  "recorded_at_utc": "2026-12-24T01:17:53Z",
+  "recorded_at_utc": "2026-12-24T20:06:07Z",
   "status": "PARTIAL",
-  "candidate_verdict": "REVIEW_ONLY_ROUTE_AND_STATIC_FORM_CONTRACT_DEMONSTRATED_LOCALLY_PR1990_MERGED_AND_INTEGRATED_LIVE_READ_ONLY_VALIDATION_NOT_RUN",
-  "scope": "Jobvite is independently traceable as a review-first application adapter: strict public route normalization on jobs.jobvite.com, value-free static markup form metadata extraction through the shared analyzer, embedded-challenge refusal, and human-review gating for required, unknown, custom, sensitive, credential, and ambiguous controls. Every non-empty label, aria-label, and placeholder must normalize to a known contact prompt. Document upload, mock fixture upload, live form interaction, and submission remain unsupported and declared false. External submission and all live provider network calls were kept OFF for this dispatch; deterministic fixtures and offline sentinels are used. PR #1990 is now merged to main at b1ab9da6468c22c921dc48e6df03b6e6f2a479c9, and this branch merged current origin/main with the Jobvite adapter registered as a built-in review-first provider; the knowledge extension-provider test was renamed to fictional_extension_ats to avoid built-in collision without weakening its autofill rejection assertions.",
+  "candidate_verdict": "REVIEW_ONLY_ROUTE_AND_STATIC_FORM_CONTRACT_DEMONSTRATED_LOCALLY_LIVE_READ_ONLY_NOT_PERFORMED_SITE_RULES",
+  "scope": "Jobvite is independently traceable as a review-first application adapter: strict public route normalization on jobs.jobvite.com, value-free static markup form metadata extraction through the shared analyzer, embedded-challenge refusal, and human-review gating for required, unknown, custom, sensitive, credential, and ambiguous controls. Every non-empty label, aria-label, and placeholder must normalize to a known contact prompt. Document upload, mock fixture upload, live form interaction, and submission remain unsupported and declared false. Deterministic fixtures and offline sentinels are used. Origin/main after PR #2052 (3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b) contains the bounds/terms review record docs/evidence/2026-12-24-mj-req-122-l03-jobvite-live-read.json, which decided NOT_FETCHED (NOT_PERFORMED_SITE_RULES) because Jobvite's terms bar scraping with unclear reach and jobs.jobvite.com robots.txt returns HTTP 404; this adapter adds no automated access that those site rules forbid. The branch merged current origin/main at 3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b, retained jobvite alongside generic_html, oracle_taleo, and dayforce in the registry, dispatch, and contract matrices, and moved the extension-provider autofill knowledge tests off built-in jobvite without weakening their assertions.",
   "repository": "M-TechLabs/MJobs",
   "source": {
     "branch": "MulattoTech/r-358",
-    "base_commit": "b1ab9da6468c22c921dc48e6df03b6e6f2a479c9",
-    "tested_commit": "1c991a1369bf4321c2fb5e534f26eb2ea340ea6d",
+    "base_commit": "3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b",
+    "tested_commit": "4469a97c5786891f4151d9395961838e53de947a",
     "evidence_only_on_top": true,
     "slice_changed_files": [
       "docs/OWNERSHIP_INDEX.json",
@@ -42,11 +42,11 @@
       "tests/unit/test_jobvite_adapter_contract_358.py"
     ],
     "source_sha256": {
-      "docs/OWNERSHIP_INDEX.json": "33940C974CC657D4B0FBBF65EECADEA2540F9C586CFFDA96C266CAD9808B009A",
-      "services/applications/AREA.md": "A08A99BE8B1DFE3BF7F8C32F4995094FE2ED49816A9243E52FF2805640E2A5C7",
+      "docs/OWNERSHIP_INDEX.json": "60936C792B54F14ACFE20C02CD76F262682148C5CF02DB4E15F55944330A1E9B",
+      "services/applications/AREA.md": "ECFD2EB0D7A002127DD1CCFA738D1D545F24A86D4B9D5A8E615E019F65AB2ABD",
       "services/applications/adapters/jobvite.py": "12D3EB733B882CD7D7EA8AD38ECC639BD5F1BD46D87FFFA4E5382C9470112987",
-      "services/applications/form_review_providers.py": "A28EEDA2A844CDF040637E6429A4897CC2D62ABE7694F3430D45C6BCAA3CBA84",
-      "services/applications/provider_registry.py": "61315DAEDFC36891930E097133063C61345383F24EA6AA5947413FC19AEFDE3F",
+      "services/applications/form_review_providers.py": "AF4C5F2FBBE6EF3119A1E65276DCCBD66340FBA5FB43B7A3C0956EC81257B5BA",
+      "services/applications/provider_registry.py": "D06572E379E0CD32E182F3A7CF296D7FDC4A47337D0EAEE7475733F77E2A251A",
       "tests/fixtures/adapter_358/jobvite/challenge.html": "C602332F752CAE18CFF6DA77A18551D80136FC54E7166EA268613F070B320F6F",
       "tests/fixtures/adapter_358/jobvite/credential.html": "A5C98449F208DE310D5F76D041728219DFC0E6B7D506B235089CD171C03E5DE5",
       "tests/fixtures/adapter_358/jobvite/custom_question.html": "236236D18666E844DEEE17D834BA631915A0056A04F4C8F9519B4DF1A325F6D7",
@@ -57,13 +57,13 @@
       "tests/fixtures/adapter_358/jobvite/required_contact.html": "15BEE137913CB208B9AF3788E49E8D51286A8FC3FCC0EC846DE4C4632C04C8BC",
       "tests/fixtures/adapter_358/jobvite/sensitive_identity.html": "55CDD44DE5B79687A7E586154E19AAA767BE8581FE2A9D5389F3D401F209EEDB",
       "tests/fixtures/adapter_358/jobvite/standard_contact.html": "9C15F0E180C47A51EFB00187AB43CD40B76F019A32D5FF1A762DB18A3BD8B0A9",
-      "tests/integration/test_application_knowledge.py": "BB5BDAB82CDC983D4D68DB169062590A70039C02489BA499CA59E775D6042DCB",
-      "tests/unit/test_application_adapter_contract.py": "3AFC42E713662D9609045637A38F79A034C664401ADB4DB00B0E55E2CEC66A48",
-      "tests/unit/test_application_adapter_contract_matrix_225.py": "39177111C58265047379A36F0182F4CE788D92DED69EB5F137A60BAAEDCEE44D",
-      "tests/unit/test_application_adapter_contract_sustain_225.py": "D00C4F966A2A54603DC2D82D153B5567113E80600FFC5D5364F9569A43B676CA",
-      "tests/unit/test_application_adapter_registry_parity_225.py": "DB17D03E0DF1F286146F944936A6D0D1785808D2DC8260119BFF758D79BE45EC",
-      "tests/unit/test_extension_point_contracts.py": "804577937B1535DBAF84CF4F19DB2CD27A83667AAFD7F3236E07E6E8D68FB2E1",
-      "tests/unit/test_fleet_t05_registry.py": "68847064379BCD4438A381C0C6B5881C308B727ECEB331B74821E7AF01A705B8",
+      "tests/integration/test_application_knowledge.py": "B17AD63030C569B03F43F02538CC086A2F74D9A82F2E381CE2F0255AC29EA841",
+      "tests/unit/test_application_adapter_contract.py": "C19EC5AFEA11B9B0B80AFFA85B4CA959DEACFE6BC169102F902E142485811F84",
+      "tests/unit/test_application_adapter_contract_matrix_225.py": "40F3AFF005BFFFC78DC922E457342D5B11C550EA5C106FC80888EDD72630AEFD",
+      "tests/unit/test_application_adapter_contract_sustain_225.py": "F7B9179A7A6F12543D16097ECE3DC9EF2C7FFB2FF5A216B3DF2513A70E524750",
+      "tests/unit/test_application_adapter_registry_parity_225.py": "E822F05A5CF1FCDA15807260D10BE2B5E46FE6B334F5022B82B878B965670E7D",
+      "tests/unit/test_extension_point_contracts.py": "533DFF06CC058C81A3FEA493E02E2BDEA9A6A1C32E7447E4E11EF98BB7314812",
+      "tests/unit/test_fleet_t05_registry.py": "C695ABE70CC50D808420F7CF8247D8C9C7A7AF68CF5AB9786DAA5DEBBA475F3C",
       "tests/unit/test_jobvite_adapter_contract_358.py": "A461951424B3BDD9A8C84CBDF2867875B466D93C67D5DED21AD68C97189C0377"
     }
   },
@@ -92,17 +92,17 @@
       "evidence": [
         "tests/fixtures/adapter_358/jobvite/ contains nine synthetic HTML fixtures (standard contact, custom question, required contact, credential, sensitive identity, documents, embedded challenge, malformed markup, no form) and expected_reports.json pinning exact value-free reports.",
         "tests/unit/test_jobvite_adapter_contract_358.py adds offline contract tests for route normalization rejection shapes, metadata consistency, prompt authority, ambiguous controls, malformed/oversized/non-UTF-8 inputs, fixture report determinism, private marker suppression, and network/browser sentinels.",
-        "Existing registry-wide contracts were updated to register Jobvite: test_application_adapter_contract.py, test_application_adapter_contract_sustain_225.py, test_application_adapter_contract_matrix_225.py, test_application_adapter_registry_parity_225.py, test_fleet_t05_registry.py, and test_extension_point_contracts.py.",
-        "Focused adapter/contract suite passed: 230 passed, 123 subtests passed.",
-        "Broader adapter, form-review, detection, and route unit suite passed: 722 passed, 1161 subtests passed.",
-        "Affected integration suites (application adapter context, adapter contract gap, application knowledge, ATS knowledge handoff, form review flow) passed: 33 passed, 11 subtests passed."
+        "Existing registry-wide contracts were updated to register Jobvite alongside dayforce and oracle_taleo: test_application_adapter_contract.py, test_application_adapter_contract_sustain_225.py, test_application_adapter_contract_matrix_225.py, test_application_adapter_registry_parity_225.py, test_fleet_t05_registry.py, and test_extension_point_contracts.py.",
+        "Focused Jobvite and registry contract suite passed on the merged head: 244 passed, 175 subtests passed.",
+        "Targeted application knowledge integration suites passed on the merged head: 22 passed, 5 subtests passed."
       ]
     },
     {
       "criterion": "Perform bounded live read-only validation where appropriate and safe.",
       "result": "NOT_RUN",
       "evidence": [
-        "No live network request to Jobvite was made. This dispatch explicitly required external submission and any live provider network call to stay OFF and to use fixtures and mocks only.",
+        "Bounded live read-only validation outcome is NOT_PERFORMED_SITE_RULES in docs/evidence/2026-12-24-mj-req-122-l03-jobvite-live-read.json (merged via PR #2052 at 3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b): jobs.jobvite.com/robots.txt returned HTTP 404 with no published rules, and Jobvite's terms of use (last updated 23 February 2021) bar scraping, copying, distributing, or otherwise appropriating site materials and cover Site-related services, with unclear reach.",
+        "No automated live read was made because the terms plausibly restrict it and robots rules were unavailable; no live Jobvite page, tenant, posting, form, upload, submission, or confirmation was inspected. This criterion remains not fulfilled and overall status stays PARTIAL.",
         "Offline tests patch socket.create_connection, socket.socket, and subprocess.Popen to raise AssertionError, demonstrating route normalization and form analysis perform no network or browser access."
       ]
     },
@@ -110,7 +110,7 @@
       "criterion": "Record limitations and last-tested evidence.",
       "result": "PASS",
       "evidence": [
-        "This evidence record binds the exact tested commit 600422296285aee393d06c1f330641a070b2ceff, source hashes, executed commands/results, limitations, and remaining NOT_RUN item.",
+        "This evidence record binds the exact tested implementation commit 4469a97c5786891f4151d9395961838e53de947a, source hashes, executed commands/results, limitations, and remaining NOT_RUN item.",
         "services/applications/AREA.md records the Jobvite review-only boundary under MJ-REQ-122.L03 and docs/OWNERSHIP_INDEX.json was regenerated and checked current.",
         "No canonical acceptance matrix, planning index, progress dashboard, issue state, setting, or ruleset was modified."
       ]
@@ -127,33 +127,26 @@
   ],
   "bounded_live_read_only_validation": {
     "executed": false,
-    "result": "NOT_RUN",
-    "reason": "Dispatch constraint: external submission and any live network call to the provider stay OFF; fixtures and mocks only.",
+    "result": "NOT_PERFORMED_SITE_RULES",
+    "decision": "NOT_FETCHED",
+    "record": "docs/evidence/2026-12-24-mj-req-122-l03-jobvite-live-read.json",
+    "record_merged_on_main": "3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b",
+    "reason": "Site rules refusal recorded on main before this merge: jobs.jobvite.com/robots.txt returned HTTP 404 (no robots rules), and Jobvite's terms of use bar scraping, copying, distributing, or otherwise appropriating site materials and cover Site-related services; whether one automated read of a hosted posting is covered is unclear, so no automated read was made. This PR adds no network fetch or automated access.",
     "not_run": [
-      "Bounded live host reachability or public posting inspection was not attempted.",
+      "Bounded live host reachability or public posting inspection was not attempted because the terms plausibly restrict automated reads and robots.txt was unavailable.",
       "Live form fill, upload, submission, or confirmation was not attempted and remains unsupported."
     ]
   },
   "checks": [
     {
-      "command": "python -m pytest -q tests/integration/test_application_knowledge.py tests/integration/test_ats_knowledge_handoff_085.py tests/unit/test_jobvite_adapter_contract_358.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_extension_point_contracts.py tests/unit/test_fleet_t05_registry.py tests/unit/test_icims_application_adapter.py tests/unit/test_icims_form_review.py tests/unit/test_generic_html_adapter_355_contract.py tests/unit/test_application_form_review_worker.py tests/unit/test_application_form_review_providers.py",
+      "command": "python -m pytest -q tests/unit/test_jobvite_adapter_contract_358.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_extension_point_contracts.py tests/unit/test_fleet_t05_registry.py tests/unit/test_application_form_review_providers.py",
       "result": "PASS",
-      "summary": "265 passed, 156 subtests passed in 21.45s (post-PR-1990 and post-origin/main merge)"
+      "summary": "244 passed, 175 subtests passed"
     },
     {
-      "command": "python -m pytest -q tests/unit/test_jobvite_adapter_contract_358.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_fleet_t05_registry.py tests/unit/test_extension_point_contracts.py tests/unit/test_icims_application_adapter.py tests/unit/test_icims_form_review.py tests/unit/test_application_form_review_providers.py",
+      "command": "python -m pytest -q tests/integration/test_application_knowledge.py tests/integration/test_ats_knowledge_handoff_085.py",
       "result": "PASS",
-      "summary": "230 passed, 123 subtests passed in 6.87s"
-    },
-    {
-      "command": "python -m pytest -q <all tests/unit/*adapter*.py *form_review*.py *ats_detection*.py *route*.py>",
-      "result": "PASS",
-      "summary": "722 passed, 1161 subtests passed in 40.32s"
-    },
-    {
-      "command": "python -m pytest -q tests/integration/test_application_adapter_context_122.py tests/integration/test_application_adapter_ordinary_context_122.py tests/integration/test_adapter_contract_gap_225.py tests/integration/test_application_knowledge.py tests/integration/test_ats_knowledge_handoff_085.py tests/integration/test_application_form_review_flow.py",
-      "result": "PASS",
-      "summary": "33 passed, 11 subtests passed in 49.79s"
+      "summary": "22 passed, 5 subtests passed"
     },
     {
       "command": "python -m tools.ownership_index --write && python -m tools.ownership_index --check",
@@ -186,25 +179,20 @@
       "summary": "no whitespace errors"
     },
     {
-      "command": "python -m tools.verification.commit_provenance --commit 600422296285aee393d06c1f330641a070b2ceff",
+      "command": "python -m tools.verification.commit_provenance --commit 4469a97c5786891f4151d9395961838e53de947a",
       "result": "PASS",
-      "summary": "PASS: provenance complete for 19 source files"
-    },
-    {
-      "command": "python -m tools.verification.commit_provenance --commit 1c991a1369bf4321c2fb5e534f26eb2ea340ea6d",
-      "result": "PASS",
-      "summary": "PASS: provenance complete for 1 source files"
+      "summary": "PASS: provenance complete for 9 source files"
     }
   ],
   "limits": [
     "Route normalization accepts only https://jobs.jobvite.com/<tenant>/job/<requisition>, with optional /apply and benign tracking query stripped to the canonical job URL. Shared or custom career domains, non-HTTPS schemes, explicit ports, userinfo, fragments, backslashes, encoded dot segments, route-bearing or repeated query keys, malformed queries, non-ASCII URLs, extra path segments, and conflicting tenant or requisition metadata are rejected.",
     "The adapter is review-first static markup analysis only: there are no fill, upload, validation, submit, or confirmation methods; capabilities document_upload, mock_fixture_upload, live_form_interaction, and submission are false.",
     "Static markup analysis cannot establish rendered visibility or interactivity. Required contact fields, credentials, sensitive identity fields, custom prompts, ambiguous identities, malformed markup, and challenge-protected forms stay in REVIEW_REQUIRED; every non-empty label, aria-label, and placeholder must normalize to a known contact prompt.",
-    "No live Jobvite page, tenant, posting, form, upload, submission, or confirmation was inspected. The issue acceptance item for bounded live read-only validation remains NOT_RUN due to the dispatch network ban, so this record is PARTIAL.",
-    "The adapter remains compatible with PR #1990 (open) review-first knowledge resolution: route_normalization is true, submission/document_upload/live_form_interaction are false, autofill is absent/false, human_review_for_uncertainty is true, and normalize_route returns a canonical mapping.",
+    "No live Jobvite page, tenant, posting, form, upload, submission, or confirmation was inspected. Bounded live read-only validation was NOT_PERFORMED_SITE_RULES per docs/evidence/2026-12-24-mj-req-122-l03-jobvite-live-read.json because Jobvite's terms plausibly restrict automated reads and robots.txt was unavailable; no automated access was performed and this record stays PARTIAL.",
+    "Review-first knowledge resolution merged via PR #1990 at b1ab9da6468c22c921dc48e6df03b6e6f2a479c9 is preserved: route_normalization is true, submission/document_upload/live_form_interaction are false, autofill is absent/false, human_review_for_uncertainty is true, and normalize_route returns a canonical mapping.",
     "Full tests/unit, browser tests, PostgreSQL/Redis integration, web build, hosted CI, independent non-author review of the new head, and final pushed PR checks are NOT_RUN in this local slice.",
-    "Shared-file edits are limited to services/applications/provider_registry.py (one builtin entry), services/applications/form_review_providers.py (ASCII route provider entry and dispatch branch), services/applications/AREA.md (new section), docs/OWNERSHIP_INDEX.json (regenerated), and registry contract test provider lists.",
-    "PR #1990 is merged at b1ab9da6468c22c921dc48e6df03b6e6f2a479c9; the local branch merged current origin/main and resolved the form_review_providers route-provider and dispatch entries to retain both generic_html and jobvite."
+    "Shared-file edits are limited to services/applications/provider_registry.py (jobvite built-in entry alongside existing providers), services/applications/form_review_providers.py (ASCII route provider entry and dispatch branch alongside generic_html, oracle_taleo, and dayforce), services/applications/AREA.md (new section with site-rules note), docs/OWNERSHIP_INDEX.json (regenerated), and registry contract test provider lists.",
+    "This branch merged origin/main 3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b after PR #2052 merged the Jobvite live-read refusal record and the Taleo/Dayforce adapters; conflicts were resolved to keep jobvite alongside generic_html, oracle_taleo, and dayforce in registry, dispatch, and contract matrices, and extension-provider autofill tests now use fictional_extension_ats or detection-only jazzhr instead of built-in jobvite."
   ],
   "controls": [
     "All new tests use synthetic fixture markup and in-process calls only.",
@@ -213,12 +201,12 @@
     "Offline tests assert decoy private fixture values and custom prompt copy never appear in analysis output and every projected field contains only id, name, type, required, and review_reason."
   ],
   "review_followup": {
-    "no_go_reason": "Combined with PR #1990, tests/integration/test_application_knowledge.py::test_extension_adapter_with_autofill_true_is_not_advertised failed with APPLICATION_ADAPTER_ID_RESERVED because jobvite becomes a built-in adapter, and docs/OWNERSHIP_INDEX.json conflicted.",
-    "fix": "Merged PR #1990 head 21c58e8cec1c0f327a1d3b0f49f083f478517f74 locally, regenerated docs/OWNERSHIP_INDEX.json, and renamed the test provider to fictional_extension_ats with a patch of knowledge.KNOWN_ATS_PROVIDERS for that isolated test so the autofill rejection branch and all assertions still execute. Merged current origin/main at b1ab9da6468c22c921dc48e6df03b6e6f2a479c9 after PR #1990 landed, preserving both generic_html and jobvite dispatch entries.",
-    "tested_commit": "1c991a1369bf4321c2fb5e534f26eb2ea340ea6d",
+    "no_go_reason": "PR #1995 conflicted with main after PR #2052 merged the Jobvite live-read refusal record and the Taleo (#360) and Dayforce (#361) adapters; registering jobvite as built-in also collided with extension-provider tests in tests/integration/test_application_knowledge.py.",
+    "fix": "Merged origin/main 3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b into MulattoTech/r-358, retained jobvite alongside generic_html/oracle_taleo/dayforce in registry, dispatch, and contract matrices, regenerated docs/OWNERSHIP_INDEX.json, kept fictional_extension_ats in the route autofill test, and moved the discovery autofill test to detection-only jazzhr so both autofill rejection paths still execute.",
+    "tested_commit": "4469a97c5786891f4151d9395961838e53de947a",
     "checks": [
-      "tests/integration/test_application_knowledge.py::ApplicationKnowledgeTests::test_extension_adapter_with_autofill_true_is_not_advertised passed.",
-      "Post-merge targeted adapter, knowledge, form-review, and worker suite passed: 265 passed, 156 subtests passed.",
+      "tests/integration/test_application_knowledge.py and tests/integration/test_ats_knowledge_handoff_085.py passed on the merged head: 22 passed, 5 subtests passed.",
+      "Focused Jobvite and registry contract suite passed on the merged head: 244 passed, 175 subtests passed.",
       "python -m tools.ownership_index --check: current; python -m tools.ci.check_repository: PASS (0 errors)."
     ]
   }
