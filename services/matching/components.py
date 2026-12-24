@@ -32,6 +32,7 @@ from services.matching.skill_evidence import (
     classify_skill_fact,
     has_denial_or_aspiration,
 )
+from services.matching.feedback_scoring import feedback_contribution_rows
 
 
 MATCH_DIMENSIONS = (
@@ -1077,11 +1078,14 @@ def evaluate_match_components(
     *,
     weights: Mapping[DimensionName, float] | None = None,
     company_preferences: Mapping[str, str] | None = None,
+    feedback_preferences: Sequence[Mapping[str, Any]] | None = None,
 ) -> MatchComponentsResult:
     """Evaluate all 12 score dimensions defined in MJ-REQ-113.
 
     Calculates transparent dimensional breakdown, honest UNKNOWNs, dynamic
-    denominator normalization, and negative requirement checks.
+    denominator normalization, and negative requirement checks. Explicitly
+    reviewed feedback preferences may add deterministic explainable factors;
+    they never alter the negative-requirement hard gate.
     """
     if not isinstance(job, Mapping):
         raise ValueError("Job must be a mapping")
@@ -1161,6 +1165,26 @@ def evaluate_match_components(
         known_dimensions.append("negative_requirements")
     else:
         unknown_dimensions.append("negative_requirements")
+
+    if feedback_preferences is not None:
+        feedback_rows = feedback_contribution_rows(
+            job, profile, feedback_preferences, include_engine_fields=True,
+        )
+        for row in feedback_rows:
+            contributions.append({
+                "dimension": row["dimension"],
+                "label": row["label"],
+                "weight": row["weight"],
+                "raw_score": row["raw_score"],
+                "weighted_contribution": None,
+                "status": row["status"],
+                "explanation": row["explanation"],
+                "provenance": row["provenance"],
+            })
+            if row["status"] == "KNOWN":
+                known_dimensions.append(row["dimension"])
+            else:
+                unknown_dimensions.append(row["dimension"])
 
     # Compute overall score and weighted contributions
     active_weight = sum(c["weight"] for c in contributions if c["raw_score"] is not None and c["weight"] > 0)

@@ -84,12 +84,16 @@ describe('match feedback view', () => {
     const tree = MatchFeedbackView(props({
       phase: 'saved', savedFeedback: feedback, history: [feedback],
       preferenceProposal: proposal, draftProposal: proposal, proposalEditing: true,
+      preferenceApplyPhase: 'saved',
       onProposalChange: edit, onApplyPreference: apply,
     }));
     const html = renderToStaticMarkup(tree);
     expect(html).toContain('aria-label="Preference proposal"');
     expect(html).toContain('Review preference proposal');
-    expect(html).toContain('only changes advisory priority after you explicitly apply it');
+    expect(html).toContain('changes advisory application priority and deterministic match scoring after you explicitly apply it');
+    expect(html).toContain('It never changes hard filters, match eligibility, or application readiness.');
+    expect(html).toContain('explainable application priority and match scoring');
+    expect(html).toContain('Future scoring and application priority will explain its effect.');
     expect(html).toContain('Linux matches were helpful.');
     expect(html).toContain('aria-label="Proposed dimension"');
     expect(html).toContain('aria-label="Proposed direction"');
@@ -147,6 +151,7 @@ describe('match feedback view', () => {
       }],
     })} />);
     expect(html).toContain('aria-label="Applied profile preferences"');
+    expect(html).toContain('Applied scoring and priority preferences');
     expect(html).toContain('salary: decrease weight');
     expect(html).not.toContain('request-id');
   });

@@ -132,7 +132,7 @@ def _trusted_header(value, code):
 
 
 class SourceHttpClient:
-    """Bounded, cancellable JSON request client with no source-input logging."""
+    """Bounded, cancellable source requests with no source-input logging."""
 
     def __init__(self, *, check=None, transport=None, request_timeout=10, rate_limit=60,
                  user_agent=DEFAULT_USER_AGENT, accept=DEFAULT_ACCEPT,
@@ -352,10 +352,27 @@ class SourceHttpClient:
                              response_chunk_size=response_chunk_size,
                              include_content_type=True)
 
+    def post_json_stream(self, url, *, payload, headers, absolute_deadline,
+                         connect_timeout, expected_status, consume):
+        """POST once and consume a bounded stream while the response is open.
+
+        The consumer receives response headers and a checked byte iterator and
+        may return early (for example, after a matching SSE event). The POST
+        is never replayed, and neither request nor response data is cached.
+        """
+        return self._request(
+            "POST", url, params=None, poll_interval=CANCELLATION_POLL_INTERVAL,
+            decode_json=False, absolute_deadline=absolute_deadline,
+            request_json=payload, headers=headers, connect_timeout=connect_timeout,
+            expected_status=expected_status, consume=consume,
+        )
+
     def _request(self, method, url, *, params, poll_interval, content_type=None,
                  decode_json, parse_constant=None, parse_float=None,
                  absolute_deadline=None, redirect_error_code="SOURCE_REDIRECT_BLOCKED",
-                 response_chunk_size=None, include_content_type=False):
+                 response_chunk_size=None, include_content_type=False,
+                 request_json=None, headers=None, connect_timeout=None,
+                 expected_status=200, consume=None):
         if self.is_closed:
             raise SourceError("SOURCE_HTTP_CLIENT_CLOSED")
         self.check()
@@ -454,17 +471,23 @@ class SourceHttpClient:
                     request_check()
                     if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
                         raise SourceError("SOURCE_TIME_LIMIT")
-                    with client.stream(method, url, params=params,
+                    if connect_timeout is not None:
+                        request_timeout = min(request_timeout, absolute_deadline - time.monotonic())
+                        if request_timeout <= 0:
+                            raise SourceError("SOURCE_TIME_LIMIT")
+                        request_timeout = httpx.Timeout(
+                            request_timeout, connect=min(connect_timeout, request_timeout))
+                    with client.stream(method, url, params=params, json=request_json, headers=headers,
                                        timeout=request_timeout) as response:
                         active_response.append(response)
                         if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
                             raise SourceError("SOURCE_TIME_LIMIT")
-                        if response.is_redirect:
+                        if response.is_redirect or (method == "POST" and 300 <= response.status_code < 400):
                             self._log(redirect_error_code, response.status_code)
                             raise SourceError(redirect_error_code,
                                               retry_seconds=300 if redirect_error_code == "SOURCE_UNAVAILABLE" else 60)
 
-                        if policy.status_error is not None and response.status_code != 200:
+                        if policy.status_error is not None and response.status_code != expected_status:
                             self._log("SOURCE_PROVIDER_STATUS", response.status_code)
                             raise policy.status_error(response)
 
@@ -483,7 +506,7 @@ class SourceHttpClient:
                             raise SourceError("SOURCE_SERVER_ERROR",
                                               retry_seconds=retry_seconds)
 
-                        if response.status_code != 200:
+                        if response.status_code != expected_status:
                             self._log("SOURCE_UNAVAILABLE", response.status_code, 300)
                             raise SourceError("SOURCE_UNAVAILABLE", retry_seconds=300)
 
@@ -513,16 +536,32 @@ class SourceHttpClient:
                                 self._log("SOURCE_PAYLOAD_LIMIT", response.status_code)
                                 raise SourceError("SOURCE_PAYLOAD_LIMIT")
 
-                        content = bytearray()
                         body_budget = max(5, min(120, self.request_timeout * 2))
+                        # Remember when the local worker budget, rather than a
+                        # provider cap, selected the total-body deadline.
+                        budget_limited_body = False
                         if callable(remaining_budget):
-                            body_budget = min(body_budget, remaining_budget())
+                            remaining = remaining_budget()
+                            budget_limited_body = remaining <= body_budget
+                            body_budget = min(body_budget, remaining)
                         deadline = time.monotonic() + body_budget
                         if absolute_deadline is not None:
                             deadline = min(deadline, absolute_deadline)
 
                         def enforce_body_deadline():
                             if time.monotonic() >= deadline:
+                                if cancellation_errors:
+                                    raise cancellation_errors[0]
+                                if budget_limited_body:
+                                    # The local callback raises its own
+                                    # authoritative stop once the budget is
+                                    # spent; while time remains it may also
+                                    # observe cancellation. An expired local
+                                    # stop wins over the provider timeout
+                                    # classification.
+                                    remaining_budget()
+                                    if cancellation_errors:
+                                        raise cancellation_errors[0]
                                 self._log("SOURCE_TIME_LIMIT", response.status_code)
                                 try:
                                     response.close()
@@ -530,16 +569,25 @@ class SourceHttpClient:
                                     pass
                                 raise SourceError("SOURCE_TIME_LIMIT")
 
-                        # Check between every fragment: a slow-drip body must not
-                        # postpone cancellation or the absolute body deadline.
-                        for chunk in response.iter_bytes(chunk_size=response_chunk_size):
-                            enforce_body_deadline()
-                            request_check()
-                            enforce_body_deadline()
-                            if len(content) + len(chunk) > self.max_body_bytes:
-                                self._log("SOURCE_PAYLOAD_LIMIT", response.status_code)
-                                raise SourceError("SOURCE_PAYLOAD_LIMIT")
-                            content.extend(chunk)
+                        def bounded_chunks():
+                            received = 0
+                            # A slow-drip body cannot postpone cancellation or the deadline.
+                            for chunk in response.iter_bytes(chunk_size=response_chunk_size):
+                                enforce_body_deadline()
+                                request_check()
+                                enforce_body_deadline()
+                                received += len(chunk)
+                                if received > self.max_body_bytes:
+                                    self._log("SOURCE_PAYLOAD_LIMIT", response.status_code)
+                                    raise SourceError("SOURCE_PAYLOAD_LIMIT")
+                                yield chunk
+
+                        if consume is None:
+                            content = bytearray()
+                            for chunk in bounded_chunks():
+                                content.extend(chunk)
+                        else:
+                            payload = consume(response.headers, bounded_chunks())
                         enforce_body_deadline()
                         request_check()
                         if cancellation_errors:
@@ -551,7 +599,7 @@ class SourceHttpClient:
                             except Exception as exc:
                                 self._log("SOURCE_PAYLOAD_INVALID", response.status_code)
                                 raise SourceError(policy.invalid_json_error_code) from exc
-                        else:
+                        elif consume is None:
                             payload = bytes(content)
                         enforce_body_deadline()
                 except httpx.TimeoutException as exc:
@@ -594,5 +642,5 @@ class SourceHttpClient:
             if cancellation_errors:
                 raise cancellation_errors[0]
             request_check()
-            self._log("ok", 200)
+            self._log("ok", expected_status)
             return (payload, response_content_type) if include_content_type else payload

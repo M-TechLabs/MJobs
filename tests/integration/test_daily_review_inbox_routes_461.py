@@ -13,7 +13,7 @@ from sqlalchemy import select
 from apps.api.daily_review_inbox import record_review_decision as persist_daily_review_decision
 from apps.api.daily_review_inbox_routes import create_daily_review_inbox_router
 from packages.persistence import models as m
-from packages.persistence.store import Store, identity
+from packages.persistence.store import Store, identity, upsert
 
 
 NOW = datetime(2026, 12, 14, 20, 0, tzinfo=timezone.utc)
@@ -159,6 +159,72 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
                 created_at="2026-12-14T17:00:00+00:00", submitted_at=None,
             ))
 
+    def _add_matched_job(self, job_id, title):
+        profile = self.store.profile("profile-a")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), {
+                "id": job_id, "company_id": "company-1", "requisition": job_id,
+                "title": title, "description": "Synthetic job description",
+                "skills": [], "location": "Remote", "remote_type": "REMOTE",
+                "attributes": {},
+            })
+            connection.execute(m.routes.insert(), {
+                "id": f"route-{job_id}", "job_id": job_id, "company_id": "company-1",
+                "provider": "fixture", "tenant": "fixture", "requisition": job_id,
+                "url": f"https://jobs.example.invalid/{job_id}",
+            })
+            connection.execute(m.matches.insert(), {
+                "id": f"match-profile-a-{job_id}", "job_id": job_id,
+                "profile_id": "profile-a", "profile_version": profile["version"],
+                "score": 70, "missing": [], "components": {"matched": ["Python"]},
+            })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                job_id, profile["version"]),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": job_id, "profile_version": profile["version"]},
+                "timestamp": "2026-12-13T15:00:00+00:00",
+            })
+
+    def _persist_preflight(self, application_id, *, observed_at,
+                           result="UNKNOWN", reason="UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
+                           profile_version=None, document_version=None, route_id=None):
+        application = self.store.application(application_id)
+        payload = {
+            "result": result,
+            "reason": reason,
+            "observed_at": observed_at,
+            "profile_version": (application["profile_version"]
+                                if profile_version is None else profile_version),
+            "document_version": (application["document_version"]
+                                 if document_version is None else document_version),
+            "route_id": application["route_id"] if route_id is None else route_id,
+            "missing": [{
+                "question_id": "authorization",
+                "question": "Are you legally authorized to work?",
+                "answer_ids": ["work_authorization"],
+            }],
+        }
+        with self.store.engine.begin() as connection:
+            self.store._audit(
+                connection, application_id, "APPLICATION_QUESTION_PREFLIGHT", payload,
+            )
+
+    def _persist_document(self, application_id, *, created_at, claim_validation=None):
+        application = self.store.application(application_id)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.documents, {
+                "id": f"document-{application_id}-1",
+                "application_id": application_id, "kind": "resume", "version": 1,
+                "profile_version": application["profile_version"],
+                "files": {}, "fact_ids": [], "sha256": {},
+                "template": "verified-facts-v1",
+                "created_at": created_at,
+                "generation_model": None,
+                "generation_context": ({} if claim_validation is None
+                                       else {"claim_validation": claim_validation}),
+            })
+
     def _transition_at(self, application_id, state, step, occurred_at):
         application = self.store.application(application_id)
         with patch("packages.persistence.store.now", return_value=occurred_at):
@@ -249,6 +315,67 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self._application_and_operation_state()[1], [])
         self.assertEqual(self._decision_event_state(), [])
 
+    def test_current_preflight_and_document_blockers_are_attention_items(self):
+        for job_id, title in (
+            ("job-preflight", "Preflight role"),
+            ("job-document", "Document role"),
+            ("job-stale-preflight", "Stale role"),
+            ("job-terminal-preflight", "Terminal role"),
+            ("job-valid-document", "Validated role"),
+        ):
+            self._add_matched_job(job_id, title)
+
+        self._create_application("profile-a", "job-preflight", "application-preflight")
+        self._persist_preflight(
+            "application-preflight", observed_at="2026-12-14T16:00:00+00:00",
+        )
+        self._create_application("profile-a", "job-document", "application-document")
+        self._persist_document(
+            "application-document", created_at="2026-12-14T16:30:00+00:00",
+        )
+        self._create_application("profile-a", "job-stale-preflight", "application-stale-preflight")
+        self._persist_preflight(
+            "application-stale-preflight", observed_at="2026-12-14T16:15:00+00:00",
+            profile_version="0" * 64,
+        )
+        self._create_application("profile-a", "job-terminal-preflight", "application-terminal-preflight")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.applications.update().where(
+                m.applications.c.id == "application-terminal-preflight",
+            ).values(state="CONFIRMED"))
+        self._persist_preflight(
+            "application-terminal-preflight", observed_at="2026-12-14T16:20:00+00:00",
+        )
+        self._create_application("profile-a", "job-valid-document", "application-valid-document")
+        self._persist_document(
+            "application-valid-document", created_at="2026-12-14T16:40:00+00:00",
+            claim_validation={
+                "strategy": "DETERMINISTIC_EXACT_FACT_PRESERVATION",
+                "claims": [{"fact_id": "python", "decision": "PRESERVED_EXACT"}],
+            },
+        )
+
+        before_read = self._read_state()
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(set(items), {"job-1", "job-preflight", "job-document"})
+        self.assertEqual(items["job-preflight"]["kind"], "ATTENTION")
+        self.assertEqual(items["job-preflight"]["event_at"], "2026-12-14T16:00:00+00:00")
+        self.assertEqual(items["job-document"]["kind"], "ATTENTION")
+        self.assertEqual(items["job-document"]["event_at"], "2026-12-14T16:30:00+00:00")
+        for code in ("UNEXPECTED_SENSITIVE_REQUIRED_QUESTION", "DOCUMENT_NOT_VALIDATED",
+                     "Sensitive question", "Document validation"):
+            self.assertNotIn(code, response.text)
+        self.assertEqual(self._application_and_operation_state()[1], [])
+        self.assertEqual(self._decision_event_state(), [])
+        self.assertEqual(self._read_state(), before_read)
+
+        profile_b_items = self._get("profile-b").json()["items"]
+        self.assertEqual([item["job_id"] for item in profile_b_items], ["job-1"])
+        self.assertEqual(profile_b_items[0]["kind"], "NEW_MATCH")
+        self.assertEqual(self._get("profile-empty").json()["items"], [])
+
     def test_candidate_scan_truncation_is_separate_from_eligible_has_more(self):
         profile = self.store.profile("profile-a")
         job_rows = []
@@ -321,6 +448,25 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertFalse(empty_first.json()["has_more"])
         self._assert_no_application_or_operation_side_effect()
         self.assertEqual(self._read_state(), read_state)
+
+    def test_local_day_window_uses_timezone_and_dst_end_when_request_is_after_the_day(self):
+        # Clock is past the local day end, so cutoff_end must be the full local midnight.
+        self.client.close()
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: datetime(2026, 3, 9, 12, tzinfo=timezone.utc),
+        ))
+        self.client = TestClient(app)
+        response = self.client.get("/profiles/profile-a/daily-review-inbox", params={
+            "day": "2026-03-08", "timezone": ZONE, "limit": 25,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["day"], "2026-03-08")
+        self.assertEqual(payload["timezone"], ZONE)
+        self.assertEqual(payload["cutoff_start"], "2026-03-08T06:00:00+00:00")
+        self.assertEqual(payload["cutoff_end"], "2026-03-09T05:00:00+00:00")
+        self.assertEqual(payload["items"], [])
 
     def test_selection_uses_current_match_audit_and_exact_later_material_revision(self):
         profile_a = self.store.profile("profile-a")

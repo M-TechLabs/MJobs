@@ -200,3 +200,27 @@ class ConfirmationRecoveryTests(unittest.TestCase):
         for private in [PROFILE["email"], PROFILE["name"], str(self.root), self.origin]:
             self.assertNotIn(private, response.text)
         self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_ineligible_states_are_refused_before_provider_access_or_write(self):
+        eligible = {"SUBMITTING", "SUBMISSION_UNCONFIRMED", "CONFIRMED"}
+        for index, state in enumerate(sorted(set(m.APPLICATION_STATES) - eligible)):
+            with self.subTest(state=state):
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.applications).where(
+                        m.applications.c.id == self.app_id,
+                    ).values(state=state))
+                before = self.store.application(self.app_id)
+                audit_before = self.store.count("audit_events")
+
+                with patch(
+                        "services.applications.confirmation_recovery.MockClient",
+                        side_effect=AssertionError("No provider access"),
+                ):
+                    with self.assertRaisesRegex(
+                            ConfirmationConflict,
+                            "CONFIRMATION_STATE_NOT_ELIGIBLE"):
+                        self.check(request=f"state-gate-{index}")
+
+                self.assertEqual(self.store.application(self.app_id), before)
+                self.assertEqual(self.store.count("audit_events"), audit_before)
+                self.assertEqual(self.store.count("application_attempts"), 0)

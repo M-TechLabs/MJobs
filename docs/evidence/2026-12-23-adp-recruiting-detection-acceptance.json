@@ -1,0 +1,96 @@
+{
+  "requirement_id": "MJ-REQ-063.D16",
+  "issue": 333,
+  "provider": "ADP Recruiting",
+  "implementation_commit": "1ded724457847e105b42e4704038102e3e5621be",
+  "starting_revision": "433f74926d22607fba85377ad85ae0f438107e56",
+  "acceptance_status": "CANDIDATE_PENDING_INDEPENDENT_REVIEW_AND_HOSTED_CHECKS",
+  "capabilities": {
+    "detection_evidence": [
+      "HOSTNAME",
+      "REDIRECT_HOSTNAME",
+      "URL_STRUCTURE",
+      "SCRIPT_URL",
+      "FORM_ACTION",
+      "EMBEDDED_CONFIGURATION",
+      "STRUCTURED_METADATA",
+      "HTML_SIGNATURE",
+      "NETWORK_ENDPOINT"
+    ],
+    "application_capabilities": []
+  },
+  "declared_public_host_suffixes": [
+    "jobs.adp.com",
+    "recruiting.adp.com",
+    "workforcenow.adp.com",
+    "myjobs.adp.com",
+    "myjobs.cf.adp.com"
+  ],
+  "focused_validation": {
+    "revision": "1ded724457847e105b42e4704038102e3e5621be",
+    "unit": {
+      "command": "python -m pytest -q tests/unit/test_adp_recruiting_detection_contract.py tests/unit/test_ats_detection_provider_declarations_d12_d21.py tests/unit/test_ats_detection.py tests/unit/test_ats_detection_breadth_054.py tests/unit/test_ats_detection_signals_064.py tests/unit/test_ats_detection_sustain_218.py tests/unit/test_neogov_detection_adapter.py",
+      "result": "PASS",
+      "tests": 64,
+      "subtests": 565
+    },
+    "integration": {
+      "command": "python -m pytest -q tests/integration/test_company_discovery.py -k adp_detection_requires_explicit_same_origin_feed",
+      "result": "PASS",
+      "tests": 1,
+      "deselected": 32
+    }
+  },
+  "bounded_live_read_only_validation": {
+    "policy": {
+      "method": "GET",
+      "requests_per_url": 1,
+      "timeout_seconds": 8,
+      "maximum_response_bytes": 16384,
+      "redirects_followed": 0,
+      "credentials_used": false,
+      "raw_data_retained": false,
+      "user_agent": "MJobs-ATS-Detection-Validation/1.0 (+https://github.com/M-TechLabs/MJobs)"
+    },
+    "observations": [
+      {
+        "requested_url": "https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?ccId=19000101_000001&cid=39bc5efc-a576-4a4d-83eb-32e95d4e96c8&lang=en_US",
+        "http_status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "response_bytes_read": 16384,
+        "prefix_sha256": "8966c11bafa2eb2414d7c45a882e0770d65969882c405b387289e80ed5917e46",
+        "detector_status": "MATCH",
+        "detected_provider": "adp_recruiting",
+        "evidence": [
+          "HOSTNAME",
+          "SCRIPT_URL",
+          "URL_STRUCTURE"
+        ],
+        "application_supported": false,
+        "support_status": "UNSUPPORTED"
+      },
+      {
+        "requested_url": "https://myjobs.adp.com/",
+        "http_status": 200,
+        "content_type": "text/html",
+        "response_bytes_read": 2588,
+        "prefix_sha256": "050739fb03b90e57f64100bf9eaeb0e25d03cc6ef1ce1cfb3c487ee12e5bf00f",
+        "detector_status": "MATCH",
+        "detected_provider": "adp_recruiting",
+        "evidence": [
+          "HOSTNAME",
+          "SCRIPT_URL"
+        ],
+        "application_supported": false,
+        "support_status": "UNSUPPORTED"
+      }
+    ]
+  },
+  "limitations": [
+    "The bounded live reads validate two public ADP host entry points only; they do not enumerate jobs, authenticate, or verify a specific employer tenant.",
+    "Detection remains driven only by supplied URL and captured page markup; the detector never fetches pages or grants enrollment authority on its own.",
+    "ADP Recruiting remains detection-only with no application capabilities; application support is false for every match.",
+    "No CAPTCHA, anti-bot, or access-control circumvention is implemented. The historical jobs.adp.com HTTP 403 remains recorded in docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json.",
+    "Independent non-author review and hosted CI/required checks have not been run for this local candidate commit."
+  ]
+}

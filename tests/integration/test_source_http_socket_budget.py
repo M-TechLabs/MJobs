@@ -967,6 +967,19 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
     def test_worker_deadline_during_real_tcp_connect_stall(self):
         self.run_source("connect-stall", unwind_delay=.8)
 
+    def test_tcp_deadline_oracle_rejects_delayed_transport_exit(self):
+        connect_tcp = http_transport._Backend.connect_tcp
+
+        def delayed_transport_exit(backend, *args, **kwargs):
+            try:
+                return connect_tcp(backend, *args, **kwargs)
+            finally:
+                time.sleep(.55)
+
+        with patch.object(http_transport._Backend, "connect_tcp", delayed_transport_exit):
+            with self.assertRaisesRegex(AssertionError, "TCP connect transport .* operation deadline"):
+                self.run_source("connect-stall", worker_entry_delay=.55)
+
     def test_connect_deadline_elapsed_ignores_pre_budget_worker_delay(self):
         # This deterministic 1.24s delay precedes the worker's timeout callback.
         # Anchoring transport elapsed to fixture/thread start would fail even

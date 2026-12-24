@@ -31,6 +31,25 @@ def test_daily_cutoff_handles_dst_and_excludes_events_outside_local_day():
     assert batch["items"][0]["kind"] == "NEW_MATCH"
 
 
+def test_dst_day_end_is_the_next_local_midnight_when_as_of_is_after_the_day():
+    # America/Chicago springs forward on 2026-03-08, so that local day is 23 hours long.
+    batch = build_daily_review_batch([
+        _row("late-in-day", first_matched_at="2026-03-09T04:30:00Z"),
+        _row("at-day-end", first_matched_at="2026-03-09T05:00:00Z"),
+        _row("morning", first_matched_at="2026-03-08T06:00:00Z"),
+    ], day=date(2026, 3, 8), timezone_name="America/Chicago",
+       as_of=datetime(2026, 3, 9, 12, tzinfo=timezone.utc))
+    assert batch["cutoff_start"] == "2026-03-08T06:00:00+00:00"
+    assert batch["cutoff_end"] == "2026-03-09T05:00:00+00:00"
+    assert sorted(item["job_id"] for item in batch["items"]) == ["late-in-day", "morning"]
+
+
+def test_as_of_inside_the_day_truncates_cutoff_end_to_the_current_instant():
+    batch = build_daily_review_batch([], day=date(2026, 3, 8), timezone_name="America/Chicago",
+                                     as_of=datetime(2026, 3, 8, 23, tzinfo=timezone.utc))
+    assert batch["cutoff_end"] == "2026-03-08T23:00:00+00:00"
+
+
 def test_daily_batch_deduplicates_canonical_jobs_bounds_rows_and_preserves_evidence():
     batch = build_daily_review_batch([
         _row("one", first_matched_at="2026-12-14T10:00:00Z"),

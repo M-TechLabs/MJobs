@@ -1,0 +1,164 @@
+{
+  "fixture_route": "https://jobs.smartrecruiters.com/example/743999123456789-Software-Engineer",
+  "static_report": {
+    "status": "REVIEW_REQUIRED",
+    "reason": "DOM_INSPECTION_REQUIRED",
+    "fields": []
+  },
+  "fixtures": {
+    "ambiguous_identity.html": {
+      "status": "UNKNOWN",
+      "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+      "fields": [
+        {
+          "id": "dup-id",
+          "name": "first_name",
+          "type": "text",
+          "semantic_field_id": "first_name",
+          "sensitivity": "STANDARD",
+          "ambiguous": true
+        },
+        {
+          "id": "dup-id",
+          "name": "last_name",
+          "type": "text",
+          "semantic_field_id": "last_name",
+          "sensitivity": "STANDARD",
+          "ambiguous": true
+        }
+      ],
+      "requires_human_review": true
+    },
+    "challenge.html": {
+      "status": "UNKNOWN",
+      "reason": "CHALLENGE_PROTECTED_FORM",
+      "fields": [],
+      "requires_human_review": true
+    },
+    "credential.html": {
+      "status": "PASS",
+      "reason": null,
+      "fields": [
+        {
+          "id": "account_password",
+          "name": "account_password",
+          "type": "password",
+          "semantic_field_id": null,
+          "sensitivity": "CREDENTIAL",
+          "ambiguous": false
+        }
+      ],
+      "requires_human_review": true
+    },
+    "custom_question.html": {
+      "status": "PASS",
+      "reason": null,
+      "fields": [
+        {
+          "id": "email",
+          "name": "email",
+          "type": "email",
+          "semantic_field_id": "email",
+          "sensitivity": "STANDARD",
+          "ambiguous": false
+        },
+        {
+          "id": "custom_q",
+          "name": "custom_q",
+          "type": "textarea",
+          "semantic_field_id": null,
+          "sensitivity": "STANDARD",
+          "ambiguous": false
+        }
+      ],
+      "requires_human_review": true
+    },
+    "multiple_forms.html": {
+      "status": "UNKNOWN",
+      "reason": "AMBIGUOUS_FORM",
+      "fields": [],
+      "requires_human_review": true
+    },
+    "no_form.html": {
+      "status": "UNKNOWN",
+      "reason": "NO_FORM",
+      "fields": [],
+      "requires_human_review": true
+    },
+    "resume_upload.html": {
+      "status": "PASS",
+      "reason": null,
+      "fields": [
+        {
+          "id": "email",
+          "name": "email",
+          "type": "email",
+          "semantic_field_id": "email",
+          "sensitivity": "STANDARD",
+          "ambiguous": false
+        },
+        {
+          "id": "resume",
+          "name": "resume",
+          "type": "file",
+          "semantic_field_id": "resume_upload",
+          "sensitivity": "SENSITIVE",
+          "ambiguous": false
+        }
+      ],
+      "requires_human_review": true
+    },
+    "sensitive_identity.html": {
+      "status": "PASS",
+      "reason": null,
+      "fields": [
+        {
+          "id": "veteran_status",
+          "name": "veteran_status",
+          "type": "select",
+          "semantic_field_id": null,
+          "sensitivity": "SENSITIVE",
+          "ambiguous": false
+        }
+      ],
+      "requires_human_review": true
+    },
+    "standard_contact.html": {
+      "status": "PASS",
+      "reason": null,
+      "fields": [
+        {
+          "id": "full-name",
+          "name": "full_name",
+          "type": "text",
+          "semantic_field_id": "full_name",
+          "sensitivity": "STANDARD",
+          "ambiguous": false
+        },
+        {
+          "id": "email",
+          "name": "email",
+          "type": "email",
+          "semantic_field_id": "email",
+          "sensitivity": "STANDARD",
+          "ambiguous": false
+        },
+        {
+          "id": "phone",
+          "name": "phone",
+          "type": "tel",
+          "semantic_field_id": "phone",
+          "sensitivity": "STANDARD",
+          "ambiguous": false
+        }
+      ],
+      "requires_human_review": false
+    },
+    "unsafe_text_context.html": {
+      "status": "UNKNOWN",
+      "reason": "UNSAFE_TEXT_CONTEXT",
+      "fields": [],
+      "requires_human_review": true
+    }
+  }
+}

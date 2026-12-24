@@ -21,14 +21,15 @@ from services.company_discovery.domains import (
     normalize_domain, record_company_domain, resolve_verified_company_domain,
 )
 from services.company_discovery.endpoints import (
-    machine_readable_job_endpoints, parse_public_job_feed, parse_structured_html_jobs,
-    structured_employer_observations,
+    documented_feed_admission, machine_readable_job_endpoints, parse_public_job_feed,
+    parse_structured_html_jobs, structured_employer_observations,
 )
 from services.company_discovery.fetch_policy import bounded_get
 from services.company_discovery.quality import record_known_feed_failure
 from services.company_discovery.resolution import resolve_company
 from services.company_discovery.public_resolution import resolve_public_company
 from services.company_discovery.public_client import PublicFetchError, HTTPStatusError as PublicHTTPStatusError
+from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
 from services.company_discovery.search import search_company_careers
 from services.company_discovery.sources import register_ats_tenant, upsert_company_job_source
 from services.ats_detection.detector import detect_ats
@@ -218,6 +219,13 @@ def _career_page_is_corroborated(page, fixture, *, homepage_url=None, native_app
         return bool(parse_structured_html_jobs(html, str(page.url), company_name))
     except (TypeError, ValueError):
         return False
+
+
+def _public_ats_api_preferred(detected, native_apply_proof=None):
+    """Prefer only an authoritative tenant-bound ATS with a registered collector."""
+    return (native_apply_proof is not None
+            or (detected.status == "MATCH" and detected.authoritative_enrollment
+                and public_ats_provider_contract(detected.provider) is not None))
 
 
 def _company_name_appears(company_name, html):
@@ -597,9 +605,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         # Supported official APIs keep priority. An unsupported ATS does not
         # invalidate an independently advertised same-origin job feed, while
         # conflicting ATS identities still require explicit review.
-        supported_api = (native_apply_proof is not None
-                         or (detected.status == "MATCH" and detected.authoritative_enrollment
-                             and detected.provider in {"greenhouse", "lever"}))
+        supported_api = _public_ats_api_preferred(detected, native_apply_proof)
         feeds = (_career_feed_candidates(careers, homepage.url,
                  require_explicit_job_feed=detected.status == "MATCH")
                  if not supported_api and detected.status != "AMBIGUOUS" else [])
@@ -644,6 +650,26 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                     feed_response = bounded_get(client, feed["url"], str(careers.url))
                     feed_available = True
                     feed_jobs = parse_public_job_feed(feed_response.text, feed["strategy"])
+                    if "declaration" in feed:
+                        headers = getattr(feed_response, "headers", None)
+                        response_media_type = None
+                        try:
+                            if headers is not None:
+                                response_media_type = headers.get("content-type")
+                                if response_media_type is None:
+                                    for key, value in headers.items():
+                                        if str(key).casefold() == "content-type":
+                                            response_media_type = value
+                                            break
+                        except (AttributeError, TypeError):
+                            response_media_type = None
+                        admission = documented_feed_admission(
+                            feed,
+                            body=feed_response.text,
+                            response_media_type=response_media_type,
+                            final_url=str(getattr(feed_response, "url", "") or "") or None,
+                        )
+                        feed = admission["feed"]
             except (httpx.HTTPError, ValueError, PublicFetchError) as failure:
                 if not feed.get("_inline"):
                     record_known_feed_failure(store, company_id=resolved['company_id'],

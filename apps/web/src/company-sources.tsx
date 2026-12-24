@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from './api';
-import { discoveryActivity } from './company-activity';
+import { discoveryActivity, type DiscoveryOriginLabel } from './company-activity';
 import { SourceLinkEvidence, type LinkVerification } from './source-link-evidence';
 import { CompanySourceMonitoring, type Monitoring } from './company-source-monitoring';
 import { SourceQuality, type SourceQualityValue } from './source-quality';
 import { CompanySourceVerify } from './company-source-verify';
 import { GeneratedCompanyContextPanel } from './company-generated-context';
+import { CompanyIntelligenceWorkspace } from './company-intelligence-workspace';
 import { CompanyAdvisorReport } from './company-advisor-report';
 import {
   Button,
@@ -71,7 +72,7 @@ export type CompanySourceEvidenceEvent = {
   action: string;
   timestamp: string;
   details: Record<string, unknown> & {
-    discovered_from?: {origin_label: 'Remotive' | 'We Work Remotely' | 'YubHub'; job_id: string};
+    discovered_from?: {origin_label: DiscoveryOriginLabel; job_id: string};
   };
 };
 type CompanyContext = {
@@ -341,6 +342,7 @@ export function CompanySources({
   onSet, onMonitor, onRun, onRediscover,
 }: Props) {
   const rediscoveryRequests = useRef(new Map<string, string>());
+  const [openWorkspaces, setOpenWorkspaces] = useState<Record<string, boolean>>({});
   const controlsDisabled = busy || loading;
   const enrolledCount = typeof totalCount === 'number' ? totalCount : rows.length;
   return <section className="company-sources" aria-labelledby="company-sources-heading">
@@ -478,6 +480,31 @@ export function CompanySources({
                   <SourceQuality quality={row.quality} />
                 </div>
               </details>
+              {profileSelected && selectedProfileId
+                && row.profile_id === selectedProfileId
+                && row.profile_company_associated === true && (
+                <details
+                  className="company-disclosure"
+                  onToggle={event => {
+                    const isOpen = (event.currentTarget as HTMLDetailsElement).open;
+                    const workspaceKey = `${selectedProfileId}:${row.company_id}:${row.id}`;
+                    setOpenWorkspaces(current => current[workspaceKey] === isOpen
+                      ? current : { ...current, [workspaceKey]: isOpen });
+                  }}
+                >
+                  <summary>Company intelligence workspace</summary>
+                  <div className="company-disclosure-body">
+                    <CompanyIntelligenceWorkspace
+                      key={`${selectedProfileId}:${row.company_id}:workspace`}
+                      profileId={selectedProfileId}
+                      companyId={row.company_id}
+                      companyName={row.company_name}
+                      active={!!openWorkspaces[`${selectedProfileId}:${row.company_id}:${row.id}`]}
+                      busy={controlsDisabled}
+                    />
+                  </div>
+                </details>
+              )}
               <details className="company-disclosure">
                 <summary>Company context and generated proposals</summary>
                 <div className="company-disclosure-body">

@@ -10,6 +10,15 @@ class GlobalAutomationSwitchDisabled(ValueError):
         super().__init__(code)
 
 
+def discovery_profile_enabled(profile: dict) -> bool:
+    """Fail-closed predicate: an OFF Discovery switch pauses scheduled saved-search work."""
+    try:
+        require_global_switch(profile, "discovery_enabled")
+    except GlobalAutomationSwitchDisabled:
+        return False
+    return True
+
+
 def company_discovery_profile_enabled(profile: dict) -> bool:
     """Fail-closed predicate used by schedulers that must skip OFF profiles."""
     try:
