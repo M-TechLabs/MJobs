@@ -7,9 +7,9 @@
   "source": {
     "branch": "MulattoTech/r-65",
     "base_sha": "64aa8f6f30a697969a78efa10113a1502f9c16d5",
-    "implementation_commit": "3f1ddfdd19074ffe1d3b554ccac1254a00e3a7d2",
-    "tested_head": "3f1ddfdd19074ffe1d3b554ccac1254a00e3a7d2",
-    "tested_tree": "258c8c1868d1e2b563e4abdc9ef49f12dd324bc3"
+    "implementation_commit": "da56aceb8d2e5e75a2496a8f784e161dc1c505f1",
+    "tested_head": "da56aceb8d2e5e75a2496a8f784e161dc1c505f1",
+    "tested_tree": "9a261ed9fbba4fa12d88c159d9ed3fa900dc8699"
   },
   "criteria": [
     {
@@ -18,11 +18,15 @@
     },
     {
       "status": "PASS",
-      "scope": "Flywheel discover_company_source records a DISCOVERY_JOB_FEED observation in the COMPANY_SOURCE_DISCOVERED audit receipt from an actually fetched non-inline public feed response when called with a valid profile_id and operation scope; the worker passes its operation id and monitored rediscovery retains its monitoring revision."
+      "scope": "Flywheel discover_company_source records a DISCOVERY_JOB_FEED observation in the COMPANY_SOURCE_DISCOVERED audit receipt from an actually fetched non-inline public feed response when called with a valid profile_id and operation scope; the receipt also persists the exact top-level operation_id and the worker passes its operation id, while monitored rediscovery retains its monitoring revision."
     },
     {
       "status": "PASS",
       "scope": "Strict validators and readback reject tampered observation version, role, provider, signal, advisory, injected URL, missing fields, foreign profile/operation/source/company bindings, wrong source version and wrong monitoring revision. Ordinary refresh recovery company_refresh_saved also refuses a tampered observation receipt, and the detector advisory consumer rejects tampered observations without changing detector classification, confidence, evidence, tenant, enrollment or application support."
+    },
+    {
+      "status": "PASS",
+      "scope": "Discovery readback enforces exact operation and source binding: the top-level receipt operation_id must equal the observation operation_id; the operation must be COMPANY_DISCOVER for the same company and profile with a candidate matching the source origin; its OPERATION_ATTEMPT_STARTED timestamp must equal last_attempt_at and the receipt must fall within the attempt/completion window; monitoring_source_id when present must equal the company_source_id; and discovery_request_id when present must match the request's company, profile and operation. Substituted same-company/profile operations, foreign monitoring sources, stale/future operation timestamps and missing requests are rejected. An explicit null or non-object observation is rejected rather than treated as absent, and non-string operation_id values are rejected before any SQL query with a controlled ValueError."
     },
     {
       "status": "PASS",
@@ -35,11 +39,15 @@
   ],
   "validation": {
     "focused_command": "python -m pytest -q -p no:cacheprovider tests/integration/test_company_source_endpoint_observation_064.py tests/unit/test_ats_verified_fetch_observations_064.py tests/integration/test_company_source_fetch_observation_064.py tests/unit/test_ats_detection_signals_064.py tests/integration/test_ats_detection_flywheel_signals_064.py tests/integration/test_company_refresh_receipts.py tests/integration/test_company_source_verification_82.py",
-    "focused_result": "PASS: 89 passed, 9 skipped, 308 subtests passed on tested tree 258c8c1868d1e2b563e4abdc9ef49f12dd324bc3",
-    "broader_company_discovery_command": "python -m pytest -q -p no:cacheprovider tests/integration/test_company_discovery.py tests/integration/test_company_source_monitoring.py tests/integration/test_company_source_view.py tests/integration/test_public_company_discovery.py tests/integration/test_verified_domain_feed_lineage_079.py tests/integration/test_ats_migration_retention.py tests/integration/test_company_source_priority_074.py tests/unit/test_ats_detection.py tests/unit/test_ats_detection_signals_064.py tests/unit/test_ats_detection_sustain_218.py tests/unit/test_company_source_choice_019.py tests/unit/test_public_company_client.py",
-    "broader_company_discovery_result": "PASS: 205 passed, 4 skipped, 308 subtests passed on the same tested content tree",
-    "worker_regression_command": "python -m pytest -q -p no:cacheprovider tests/integration/test_operation_retries.py tests/integration/test_fixture_monitoring_worker_recovery.py tests/integration/test_aggregator_bootstrap_worker.py tests/integration/test_company_discovery_trigger_matrix_054.py tests/integration/test_preferred_company_discovery.py tests/unit/test_company_cancellation_fixture_dispatch.py",
-    "worker_regression_result": "PASS: 81 passed, 29 skipped, 49 subtests passed on the same tested content tree"
+    "focused_result": "PASS: 91 passed, 9 skipped, 325 subtests passed on tested tree 9a261ed9fbba4fa12d88c159d9ed3fa900dc8699",
+    "combined_regression_command": "python -m pytest -q -p no:cacheprovider tests/integration/test_company_source_endpoint_observation_064.py tests/unit/test_ats_verified_fetch_observations_064.py tests/integration/test_company_source_fetch_observation_064.py tests/unit/test_ats_detection_signals_064.py tests/integration/test_ats_detection_flywheel_signals_064.py tests/integration/test_company_refresh_receipts.py tests/integration/test_company_source_verification_82.py tests/integration/test_company_discovery.py tests/integration/test_company_source_monitoring.py tests/integration/test_company_source_view.py tests/integration/test_public_company_discovery.py tests/integration/test_verified_domain_feed_lineage_079.py tests/integration/test_ats_migration_retention.py tests/unit/test_company_source_choice_019.py tests/unit/test_public_company_client.py tests/integration/test_operation_retries.py tests/integration/test_fixture_monitoring_worker_recovery.py tests/integration/test_aggregator_bootstrap_worker.py",
+    "combined_regression_result": "PASS: 278 passed, 42 skipped, 378 subtests passed on tested tree 9a261ed9fbba4fa12d88c159d9ed3fa900dc8699"
+  },
+  "review_correction": {
+    "reviewed_head": "416441985d5aae089e1bff5d5fcf88755f1db0e3",
+    "finding": "Prior readback accepted a substituted existing same-company/profile COMPANY_DISCOVER operation_id, did not check monitoring_source_id against the source, returned None for an explicit null observation, and let a non-string operation_id escape as a SQLAlchemy error. The earlier evidence claim of strict operation/source binding was broader than the implementation supported.",
+    "correction_commit": "da56aceb8d2e5e75a2496a8f784e161dc1c505f1",
+    "corrected_claim": "The discovery readback now requires exact receipt/operation/source binding as listed in the criteria above, validates operation_id type before database access, distinguishes a missing observation key from an explicit null observation, and has synthetic regression tests for substituted same-company/profile operations, foreign monitoring_source_id, stale/future timestamps, missing discovery request linkage, explicit null/non-object observations, and non-string operation_id values."
   },
   "repository_checks": {
     "catalogue": "PASS",
@@ -48,13 +56,13 @@
     "compileall_changed_python": "PASS",
     "git_diff_check": "PASS",
     "ci_repository_policy": "PASS: python -m tools.ci.check_repository",
-    "commit_provenance": "PASS: 7 source files"
+    "commit_provenance": "PASS: 2 source files in correction commit"
   },
   "not_run": [
     "Full local unit inventory, PostgreSQL/Redis integration, browser, Compose and hosted CI checks: NOT_RUN on this slice.",
-    "Independent non-author review: PENDING draft PR publication and review.",
+    "Independent non-author review: PENDING re-review of the corrected draft head.",
     "Live provider and installed-deployment evidence: NOT_RUN; only synthetic in-process fixtures were used.",
     "Local gitleaks binary: NOT_RUN by safety policy; secret scanning remains the CI secret-scan job."
   ],
-  "recorded_at_utc": "2026-12-24T00:31:00Z"
+  "recorded_at_utc": "2026-12-24T00:47:00Z"
 }
