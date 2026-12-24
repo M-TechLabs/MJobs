@@ -1261,12 +1261,13 @@ def execute_operation(operation_id, *, registry_module=None,
                 paused_now = queue_pause_reason(
                     store, connection, operation["kind"],
                     operation["entity_id"], operation["params"],
-                ) or error
-                store._audit(connection, operation_id, "OPERATION_PAUSED_BY_SWITCH", {
-                    "original_error": error, "pause_reason": paused_now,
-                    "attempt_count": int(operation["attempt_count"]),
-                })
-                state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
+                )
+                if paused_now is not None:
+                    store._audit(connection, operation_id, "OPERATION_PAUSED_BY_SWITCH", {
+                        "original_error": error, "pause_reason": paused_now,
+                        "attempt_count": int(operation["attempt_count"]),
+                    })
+                    state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
             if retry is not None:
                 state, error = "QUEUED", retry["error"]
             if state == "FAILED":

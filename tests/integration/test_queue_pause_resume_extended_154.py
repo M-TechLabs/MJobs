@@ -256,5 +256,69 @@ class CompanyQueueMidRunSwitchTests(unittest.TestCase):
         self.assertEqual((row["state"], row["error"]), ("BLOCKED", COMPANY_OFF))
 
 
+class UnboundAiPrepareTerminalBlockTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="mjobs-unbound-queue-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.url = f"sqlite:///{(self.root / 'unbound.db').as_posix()}"
+        self.store = Store(self.url)
+        self.addCleanup(self.store.engine.dispose)
+        self.store.migrate()
+        self.store.bind_workspace_mode("PERSONAL")
+        self.store.save_profile(dict(PROFILE))
+
+    def _execute(self, operation_id):
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+            "MJOBS_OUTPUT_DIR": str(self.root),
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+        }):
+            return worker_tasks.execute_operation(operation_id)
+
+    def test_unbound_ai_evaluation_and_prepare_are_terminal_blocked(self):
+        cases = (
+            (
+                "AI_EVALUATE_QUEUED", "",
+                {"request_id": "unbound-ai-evaluation"},
+                "AUTOMATION_AI_PROCESSING_DISABLED",
+            ),
+            (
+                "PREPARE", "",
+                {"job_id": "unbound-preparation"},
+                "AUTOMATION_APPLICATION_PREP_DISABLED",
+            ),
+        )
+        for kind, entity_id, params, code in cases:
+            with self.subTest(kind=kind):
+                operation_id = enqueue_operation(
+                    self.store, kind, entity_id, params,
+                )
+                result = self._execute(operation_id)
+                self.assertEqual(result["status"], "BLOCKED", result)
+                self.assertEqual(result["error_category"], code)
+                row = operation_row(self.store, operation_id)
+                self.assertEqual(
+                    (row["state"], row["error"], row["attempt_count"]),
+                    ("BLOCKED", code, 1),
+                )
+                self.assertEqual(row["recovery_metadata"], {"action": "MANUAL_REVIEW"})
+                self.assertIsNotNone(row["completed_at"])
+                with self.store.engine.connect() as connection:
+                    paused_audits = list(connection.execute(select(m.audit.c.id).where(
+                        m.audit.c.entity_id == operation_id,
+                        m.audit.c.action == "OPERATION_PAUSED_BY_SWITCH",
+                    )).scalars())
+                self.assertEqual(paused_audits, [])
+
+                replay = self._execute(operation_id)
+                self.assertEqual(
+                    replay["status"], "ALREADY_CLAIMED_OR_CAPACITY", replay,
+                )
+                row = operation_row(self.store, operation_id)
+                self.assertEqual((row["state"], row["attempt_count"]), ("BLOCKED", 1))
+
+
 if __name__ == "__main__":
     unittest.main()
