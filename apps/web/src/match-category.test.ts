@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchCategory } from './match-category';
+import { formatMatchScore, matchCategory } from './match-category';
 
 describe('matchCategory', () => {
   it.each([
@@ -34,4 +34,25 @@ describe('matchCategory', () => {
       expect(matchCategory(score)).toBeNull();
     },
   );
+});
+
+describe('formatMatchScore', () => {
+  it.each([
+    [91, '91/100 — Excellent Match'],
+    [90.91, '90.9/100 — Excellent Match'],
+    [84.62, '84.6/100 — Strong Match'],
+    [84.25, '84.3/100 — Strong Match'],
+    [84.99, '84.9/100 — Strong Match'],
+    [94.96, '94.9/100 — Excellent Match'],
+    [39.96, '39.9/100 — Poor Match'],
+    [90.99, '91/100 — Excellent Match'],
+    [0, '0/100 — Poor Match'],
+    [100, '100/100 — Exceptional Match'],
+  ] as const)('prints %s in the required form', (score, expected) => {
+    expect(formatMatchScore(score)).toBe(expected);
+  });
+
+  it.each([null, undefined, -1, 101, Number.NaN])('prints nothing for %s', score => {
+    expect(formatMatchScore(score)).toBeNull();
+  });
 });

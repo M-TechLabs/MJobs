@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fireEvent, getByRole } from '@testing-library/dom';
 import { describe, expect, it, vi } from 'vitest';
-import { JobCard, matchGradeLevel, moveJobsListFocus } from './job-card';
+import { JobCard, matchGradeLevel, moveJobsListFocus, type JobCardData } from './job-card';
 
 const exampleJob = {
   id: 'job-1',
@@ -51,8 +51,8 @@ describe('Jobs ledger row (JobCard)', () => {
     const payEl = button.querySelector('.job-ledger-pay');
     expect(payEl?.textContent).toContain('Source-reported (not verified)');
     expect(button.textContent).toContain('Posted 6h ago');
-    expect(button.textContent).toContain('91% · Excellent');
-    expect(button.textContent?.match(/91%/g)).toHaveLength(1);
+    expect(button.textContent).toContain('91/100 — Excellent Match');
+    expect(button.textContent?.match(/91\/100/g)).toHaveLength(1);
     expect(button.textContent).not.toContain('EXCELLENT MATCH');
     expect(button.querySelector('[aria-label="Grade level 3 of 3"]')?.querySelectorAll('.is-filled')).toHaveLength(3);
     expect(button.textContent).toContain('3 sources');
@@ -161,6 +161,57 @@ describe('Jobs ledger row (JobCard)', () => {
     expect(matchGradeLevel(45)).toBe(1);
     expect(matchGradeLevel(72)).toBe(2);
     expect(matchGradeLevel(91)).toBe(3);
+  });
+});
+
+describe('JobCard unscored reasons', () => {
+  const unscoredCases: [string, Pick<JobCardData, 'match_score' | 'match_components'>][] = [
+    ['No detected skills', {
+      match_score: null,
+      match_components: {
+        skill_evidence_coverage: {covered_weight: 0, possible_weight: 0, percentage: null},
+        detected: [],
+      },
+    }],
+    ['Not matched yet — Refresh matches', {match_score: null, match_components: null}],
+    ['Match data incomplete — Refresh matches', {match_score: null, match_components: {}}],
+  ];
+  it.each(unscoredCases)('shows %s visibly and in the accessible description, never a number', (reason, scoreData) => {
+    const html = renderToStaticMarkup(<JobCard
+      job={{...exampleJob, ...scoreData}}
+      onActivate={() => undefined}
+    />);
+    const document = new JSDOM(html).window.document;
+    const button = getByRole(document.body, 'button', {name: 'Acme Systems Platform Engineer'});
+    const reasonEl = button.querySelector('.job-ledger-score-reason');
+
+    expect(reasonEl?.textContent).toBe(reason);
+    expect(button.textContent).toContain('Unscored');
+    expect(button.textContent).not.toMatch(/\d(%|\/100)/);
+    const descriptionIds = button.getAttribute('aria-describedby')?.split(/\s+/) ?? [];
+    expect(descriptionIds.filter(id => !document.getElementById(id))).toEqual([]);
+    const description = descriptionIds.map(id => document.getElementById(id)?.textContent ?? '').join(' ');
+    expect(description).toContain(reason);
+  });
+
+  it('asks for a profile instead of Refresh matches when no profile is selected', () => {
+    const html = renderToStaticMarkup(<JobCard
+      job={{...exampleJob, match_score: null, match_components: null}}
+      profileSelected={false}
+      onActivate={() => undefined}
+    />);
+    const button = new JSDOM(html).window.document.querySelector('button');
+    expect(button?.querySelector('.job-ledger-score-reason')?.textContent).toBe(
+      'Select a profile to score');
+  });
+
+  it('does not add an unscored reason when a valid numeric score is present', () => {
+    const html = renderToStaticMarkup(<JobCard
+      job={exampleJob}
+      onActivate={() => undefined}
+    />);
+    const button = new JSDOM(html).window.document.querySelector('button');
+    expect(button?.querySelector('.job-ledger-score-reason')).toBeNull();
   });
 });
 

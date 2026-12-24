@@ -34,17 +34,55 @@ update the pins in `Dockerfile` and `requirements-playwright.txt` and rebuild bo
 before the pools run it. `~/.cache/ms-playwright` links to the baked browsers, because test workers
 do not inherit `PLAYWRIGHT_BROWSERS_PATH`.
 
-## Download caches
+## Preinstalled packages and download caches
 
-`Dockerfile.cache` adds a layer with the pip, npm and pinned GitHub action downloads, so local jobs
-do not fetch them on every run. Build it from the repository root; inputs come from `origin/main`:
+`Dockerfile.cache` adds a layer that preinstalls the locked Python packages into the toolcache
+interpreter and the locked npm packages into `/opt/mjobs-preinstalled/web/node_modules`. It also
+keeps the pip, npm and pinned GitHub action download caches, so a pull request with different
+lock files can still install its own set from cache. Every dependency input, the recipe and the
+build driver itself are read from `origin/main` at build time; there is no checkout recipe
+override and no arbitrary ref option. A manual build also refuses a tag that already exists.
 
 ```sh
-pwsh -File ops/local-runners/build-cache-image.ps1 -Base mtl-local-runner:ubuntu-2404-6 -Tag mtl-local-runner:ubuntu-2404-7
+pwsh -File ops/local-runners/build-cache-image.ps1 -Base mtl-local-runner:ubuntu-2404-8 -Tag mtl-local-runner:ubuntu-2404-9
 ```
 
-Rebuild after lock files or action pins change. A stale cache only means that file is downloaded.
-Each runner is thrown away after one job, so a job cannot change what the next one reads.
+The build writes `/opt/mjobs-preinstalled/manifest.json` with the SHA256 of each origin/main
+dependency file, the sorted action pins and the manifest fingerprint. `tools.ci.preinstalled`
+wraps the install steps in the routed jobs (`ci.yml` Python, web and repository jobs;
+`integration.yml` shards): only when the job's lock/package hashes and its workflow action pins
+match the manifest, the number in the manifest matches its own files/actions, and the baked
+environment markers exist, Python skips `pip install` and npm links the baked `node_modules`
+instead of running `npm ci`. A changed lock file, changed or missing action pins, a bad or
+missing fingerprint, a missing manifest or GitHub-hosted runner runs the original install command
+unchanged. Different lock files or action pins therefore still install correctly.
+
+The recipe is layered on a tools/base tag, not on a previous preinstalled tag, so packages removed
+from a lock file do not linger in later images. `Dockerfile.cache` leaves the Zoomies pool cache
+alone: it only sets the image-local caches (`/opt/pip-cache`, `/opt/npm-cache`,
+`/opt/action-cache`).
+
+## Automatic rebuilds and tags
+
+`ops/local-runners/ensure-runner-image.ps1` checks `origin/main`'s lock files, workflow action
+pins and recipe SHA256, compares them with the newest local image labels, and builds only when
+they changed. Its driver is also extracted from `origin/main`, not the current checkout:
+
+```sh
+pwsh -File ops/local-runners/ensure-runner-image.ps1 -Once
+```
+
+It never deletes or overwrites an image, volume or build cache; a manual build also refuses any
+tag that already exists. Each rebuild creates the next numeric tag (for example `ubuntu-2404-9`
+then `ubuntu-2404-10`) and keeps the previous tags available for rollback. An image without the
+current recipe label (including any image built before merge from a pull request recipe) is not
+treated as current. The script also supports `-Install` to run at logon as a scheduled task;
+installing that task is a host change and needs approval. Enabling it is independent of which
+image the pools use: the script does not change any Zoomies pool setting.
+
+To list old local images, volumes or build cache that could be reclaimed, use read-only commands
+(`docker images`, `docker volume ls`, `docker buildx du` / `docker system df`); do not run prune or
+rm commands without Dylan's explicit yes.
 
 ## Shared cache and trust isolation
 
@@ -92,9 +130,16 @@ Build under a new local tag from the repository root after checking host load an
 docker build -t mtl-local-runner:ubuntu-2404-5 ops/local-runners/image
 ```
 
-After review and merge, update the pool image setting and let new runners pick up the new
-tag; existing runners drain normally and are not stopped or recreated. Pool cache changes
-wait for separate pool layout or trusted-only pools as above.
+The tools/base recipe (`Dockerfile`, tag `-5` or later) and the dependency recipe above are
+separate. Build the dependency layer with `build-cache-image.ps1` or
+`ensure-runner-image.ps1` from a base tag. Images built before this change merges (for example a
+pre-merge `-9` built with a pull request recipe) are not approved and are not considered current;
+after merge, rebuild from `origin/main` under the next unused numeric tag (currently `-10` from
+`ubuntu-2404-8`). After review and merge, changing the Zoomies pool image setting to a rebuilt
+tag is a separate step that needs Dylan's approval; while the pools stay on `ubuntu-2404-8` the
+new tag is only built and verified. Existing runners drain normally and are not stopped or
+recreated. Pool cache changes wait for separate pool layout or trusted-only pools as above and
+stay off for now.
 
 ## Baseline before rollout (2026-12-23 UTC)
 

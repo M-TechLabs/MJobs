@@ -23,6 +23,7 @@ describe('ApplicationPriority',()=>{
     expect(html).toContain('78');
     expect(html).toContain('HIGH');
     expect(html).toContain('Match score');
+    expect(html).toContain('94/100 — Excellent Match');
     expect(html).toContain('94');
     expect(html).toContain('does not change match score or job eligibility');
     expect(html).toContain('Posting freshness');

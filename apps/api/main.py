@@ -3554,6 +3554,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if application["target"] != "MOCK":
             raise HTTPException(409, "External submission is disabled; this application supports manual preparation only")
         from services.applications.attempt_history import AttemptConflict
+        from services.applications.automation_mode_gate import automation_mode_blocker
         from services.applications.run_requests import (
             intervention_run_blocker,
             queue_mock_run,
@@ -3579,6 +3580,19 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     require_application_unpaused(
                         connection, profile_id, application_id, lock=True,
                     )
+                    blocker = automation_mode_blocker(
+                        connection, application_id, submit=value.submit)
+                    if blocker:
+                        # Replaying an earlier request returns its receipt and
+                        # queues nothing, as the request_id contract does.
+                        prior = connection.execute(select(
+                            m.operations.c.id, m.operations.c.state,
+                        ).where(m.operations.c.id == identity(
+                            "APPLY_MOCK", application_id, {"submit": value.submit},
+                        ))).one_or_none()
+                        if prior is None:
+                            raise HTTPException(409, {"code": blocker})
+                        return {"operation_id": prior.id, "state": prior.state}
                     return queued("APPLY_MOCK", application_id,
                                   {"submit": value.submit}, connection=connection)
             except RehearsalStoreError as error:
@@ -3698,6 +3712,12 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     item["retryable"] = item["kind"] in QUEUES and item["kind"] not in NON_RETRYABLE_KINDS
                     if not item["retryable"]:
                         item["retry_blocked_reason"] = "OPERATION_NOT_RETRYABLE"
+                    elif item["kind"] == "APPLICATION_DRY_RUN":
+                        from services.applications.automation_mode_gate import dry_run_retry_blocker
+                        blocker = dry_run_retry_blocker(connection, item, lock=False)
+                        if blocker:
+                            item["retryable"] = False
+                            item["retry_blocked_reason"] = blocker
                 operations.append(item)
             return {"count": count, "operations": operations}
 
