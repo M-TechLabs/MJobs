@@ -22,6 +22,7 @@ _SAFE_REASON = re.compile(r"[A-Z][A-Z0-9_]{0,63}\Z")
 _ASCII_ROUTE_PROVIDERS = frozenset({
     "smartrecruiters", "workable", "teamtailor", "bamboohr",
     "greenhouse", "lever", "ashby", "breezy", "icims", "generic_html",
+    "workday", "recruitee",
 })
 # Built-ins whose saved-page review never yields fields. Their inspection needs a
 # live DOM (or, for BambooHR, is not implemented), so the durable review reports
