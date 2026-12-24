@@ -38,8 +38,18 @@ A job takes local labels only when all of these hold; anything else is GitHub-ho
 
 The `changes` job checks switch and heartbeat (`tools/ci/local_route.py`).
 `ops/local-runners/watchdog.ps1` writes each heartbeat 15 minutes ahead while its pool can take
-jobs: the light pool needs one free runner, the Docker pool needs all of them free, so extra runs go
-to GitHub instead of piling up. No secret is involved.
+jobs: the light pool needs one free runner, the Docker pool needs all three runners online and none
+busy, so extra runs go to GitHub instead of piling up. No secret is involved.
+
+The Docker pool is checked about every 20 seconds and returns after one free check once it was full,
+so it is offered again soon after its runners go idle. Every other timing keeps its original clock:
+the light pool is still checked every 60 seconds and needs three free checks after being full, both
+pools still need two empty checks (60 seconds apart) before falling back when no runner is online,
+the backlog check still runs every 3 minutes and the hold still lasts 30 minutes. In steady state
+the watchdog uses about 440 GitHub API calls per hour (180 runner lookups, 240 variable reads and
+about 20 heartbeat writes), well inside the 5,000/hour signed-in user limit; the extra calls over
+the 60-second loop are the runner lookup and the Docker-pool heartbeat read. The light-pool
+heartbeat is still read only every 60 seconds.
 
 A queued job is treated as stuck only when its pool has no runner online.
 
