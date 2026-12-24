@@ -1,5 +1,7 @@
 # Test tooling for GitHub runners, kept separate from application runtime.
 pytest==9.0.3
+pytest-xdist==3.9.0
+execnet==2.1.2
 coverage==7.17.1
 PyYAML==6.0.3
 ruff==0.17.2

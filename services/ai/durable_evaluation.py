@@ -191,6 +191,14 @@ def evaluate_for_operation(store, operation, check):
     evaluations = []
     for index, raw in enumerate(snapshot['candidates']):
         remaining()
+        from services.automation.queue_pause import QueuePaused, queue_pause_reason
+        with store.engine.connect() as connection:
+            pause_code = queue_pause_reason(
+                store, connection, operation['kind'],
+                operation['entity_id'], operation['params'],
+            )
+        if pause_code:
+            raise QueuePaused(pause_code)
         candidate = AIJobInput(**raw)
         with store.engine.begin() as connection:
             if connection.dialect.name == 'sqlite':

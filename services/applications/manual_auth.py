@@ -580,6 +580,7 @@ def run_browser(profile: Path, login_url: str, client: MockClient,
                 # Launch failure does not prove the browser exited. Keep the gate closed.
                 owned_session.abandon()
                 raise
+            owner_recorded = False
             try:
                 if on_process is not None:
                     from services.applications.browser_process import capture_browser_identity
@@ -587,14 +588,7 @@ def run_browser(profile: Path, login_url: str, client: MockClient,
                     # Persist before navigation or any wait for user input. A
                     # crash before this observation remains unknown and held.
                     on_process(capture_browser_identity(context, profile))
-                from services.applications.browser_profile_metadata import record_browser_profile_use
-
-                # The process owner is recorded first. This advisory observation
-                # cannot authorize authentication, retry, or submission.
-                login_origin = urlsplit(login_url)
-                record_browser_profile_use(
-                    application_root, profile, provider="mock-ats",
-                    site=urlunsplit((login_origin.scheme, login_origin.netloc, "", "", "")))
+                owner_recorded = True
                 context.route("**/*", lambda browser_route: (
                     browser_route.continue_()
                     if client.allowed(browser_route.request.url)
@@ -636,7 +630,17 @@ def run_browser(profile: Path, login_url: str, client: MockClient,
                 # The owned browser has exited. End the session: remove only the
                 # capability ACEs absent from the pre-launch baseline. A failure
                 # leaves the reuse gate closed.
-                owned_session.end()
+                if owned_session.end() and owner_recorded:
+                    from services.applications.browser_profile_metadata import record_browser_profile_use
+
+                    # The process owner was recorded first. This advisory
+                    # observation cannot authorize authentication, retry, or
+                    # submission. It waits for the session to end because a live
+                    # Chromium's ACEs make the reuse gate refuse the profile.
+                    login_origin = urlsplit(login_url)
+                    record_browser_profile_use(
+                        application_root, profile, provider="mock-ats",
+                        site=urlunsplit((login_origin.scheme, login_origin.netloc, "", "", "")))
         return MANUAL_AUTH_WINDOW_CLOSED
     except Exception:
         # Browser/desktop availability errors can include local profile paths

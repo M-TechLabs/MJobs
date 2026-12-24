@@ -230,7 +230,7 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                 self.assertEqual(_thread_error_site_from_frames([(True, first)]), site)
                 self.assertEqual(_thread_error_site_from_frames([(True, last)]), site)
         for anchor, site in (
-                ("record_browser_profile_use(", "RECORD_CONTEXT"),
+                ("profile_use = DeferredProfileUse(", "RECORD_CONTEXT"),
                 ("record_execution_context_opened(", "RECORD_CONTEXT"),
                 ("context.route(", "ROUTE_REGISTRATION"),
                 ("context.new_page()", "NEW_PAGE")):

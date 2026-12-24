@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "github_issue": 352,
+  "requirement_id": "MJ-REQ-122.A07",
+  "adapter": "teamtailor",
+  "recorded_at_utc": "2026-12-24T09:56:23Z",
+  "authorization": "Owner-approved bounded unauthenticated read-only check of one public posting per site, only where site rules allow it",
+  "client_user_agent": "MJobs-ReadOnlyCheck/1.0",
+  "posting_host": "career.teamtailor.com",
+  "rule_basis": {
+    "test_applied": "Fetch only if robots.txt explicitly allows the path and no published term plausibly restricts a visitor's automated read",
+    "robots": [
+      {
+        "url": "https://career.teamtailor.com/robots.txt",
+        "checked_at_utc": "2026-12-24T09:54:27Z",
+        "result": "User-agent * disallows /app/, /messages/, /messenger/, /facebook/tab/, /jobs/internal/; Content-Signal search=yes, ai-input=yes, ai-train=no"
+      }
+    ],
+    "terms": [
+      {
+        "url": "https://www.teamtailor.com/en/terms-and-conditions/",
+        "checked_at_utc": "2026-12-24T09:53:21Z",
+        "stated_date": "Last update 2 May 2026",
+        "result": "Customer agreement; no visitor automated-access clause found by keyword search"
+      }
+    ],
+    "decision": "FETCHED_ONCE",
+    "reason": "The tenant robots.txt allows /jobs/ (except /jobs/internal/) and signals ai-input=yes; no visitor restriction on automated reading was found."
+  },
+  "outcome": "ROUTE_RECOGNISED_NON_APPLICATION_FORM",
+  "live_check": {
+    "url": "https://career.teamtailor.com/jobs/8909987-senior-designer",
+    "requested_at_utc": "2026-12-24T09:54:35Z",
+    "method": "single HTTPS GET, no cookies, no redirects followed, no retry, no authentication",
+    "http_status": 200,
+    "content_type": "text/html; charset=utf-8",
+    "bytes": 21491,
+    "response_sha256": "670e05eb7919e23bdb9ecb49d66498f96c2dfdfa6004217c820c03fa26af8ffd",
+    "raw_response_committed": false,
+    "detection": {
+      "harness": "headless Chromium, JavaScript disabled, saved bytes served at the posting URL, all other requests aborted",
+      "adapter_revision": "2bdf0105125019c2a5ce91d63a0d1465c2c408af",
+      "route": {
+        "provider": "teamtailor",
+        "tenant": "career",
+        "requisition": "8909987-senior-designer",
+        "url": "https://career.teamtailor.com/jobs/8909987-senior-designer"
+      },
+      "status": "PASS",
+      "reason": null,
+      "field_count": 1,
+      "field_tags": {
+        "input": 1
+      },
+      "field_sensitivity": {
+        "CREDENTIAL": 1
+      },
+      "requires_human_review": true,
+      "dom": {
+        "forms": 1,
+        "controls": 4,
+        "password_inputs": 0,
+        "captcha_or_challenge_nodes": 0
+      }
+    }
+  },
+  "adapter_source": {
+    "pull_request": 2005,
+    "state_at_check": "open",
+    "pr_head": "2bdf0105125019c2a5ce91d63a0d1465c2c408af"
+  },
+  "issue_criteria": {
+    "declared_capabilities": "an earlier version is on main; unmerged PR #2005 changes it",
+    "deterministic_fixtures_and_tests": "an earlier version is on main; unmerged PR #2005 changes it; not re-run for this record",
+    "bounded_live_read_only_validation": "PARTLY: route recognition and fail-closed behaviour only",
+    "limitations_and_last_tested_evidence": "recorded here",
+    "no_circumvention": "held: no challenge, login or access control was bypassed",
+    "all_met": false
+  },
+  "limitations": [
+    "The only form in the response posts to /auto_join and holds one hidden anti-forgery token; it is not the application form. The adapter reported PASS for it with one CREDENTIAL field and required human review.",
+    "The application form loads from a turbo-frame at /jobs/<id>/applications/new, which was not requested, so application form detection is unproven.",
+    "A PASS analysis status on a posting page therefore does not show that an application form was found.",
+    "Terms were checked by keyword search and reading the relevant sections; this is not a legal review."
+  ]
+}

@@ -169,6 +169,28 @@ describe('profile AI usage aggregate', () => {
     await render('profile-a', 1);
     expect(getByRole(container, 'region', { name: 'Configured AI budget warning gates' }).textContent)
       .toContain('local monetary ceilings block admission fail-closed');
+
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', {
+      budget_gates: {
+        status: 'AVAILABLE',
+        warning_threshold_ratio: 0.8,
+        enforcement_scope: 'SHARED_ADMISSION_LEDGER_BUDGETS',
+        shared_admission_enabled: true,
+        task_ceilings: [{
+          task: 'job_scoring',
+          ceiling_usd: 0.5,
+          warning_gate_usd: 0.4,
+        }],
+        provider_ceilings: [],
+      },
+    }));
+    await render('profile-a', 2);
+    const sharedLedgerText = getByRole(container, 'region', {
+      name: 'Configured AI budget warning gates',
+    }).textContent;
+    expect(sharedLedgerText).toContain('Shared admission ledger enforces');
+    expect(sharedLedgerText).toContain('retained across RQ fork resets');
+    expect(sharedLedgerText).toContain('job_scoring: ceiling $0.50 · warning gate (80%) $0.40');
   });
 
   it('omits alias-only, unknown, and malformed gate rows and treats missing gates as unavailable', async () => {

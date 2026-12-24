@@ -7,7 +7,9 @@ from copy import deepcopy
 import subprocess
 from unittest.mock import patch
 import tempfile
+import threading
 import time
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 
@@ -63,17 +65,57 @@ def _owned_dashboard_telemetry():
         yield
 
 
+class _StopMonitor(BaseException):
+    """Passes the production loop's `except Exception` and ends one monitor."""
+
+
+def _stop_monitor_threads_after(test):
+    """Let each supervisor monitor run during the test, then end and join it.
+
+    The production loop has no stop hook, so only its thread's sleep is replaced.
+    """
+    stop, monitor, monitors = threading.Event(), threading.local(), []
+    run_loop = AgentSupervisor._monitor_loop
+
+    def owned_loop(supervisor):
+        monitor.owned = True
+        monitors.append(threading.current_thread())
+        try:
+            run_loop(supervisor)
+        except _StopMonitor:
+            pass
+
+    def sleep(seconds):
+        if not getattr(monitor, "owned", False):
+            time.sleep(seconds)
+        elif stop.wait(seconds):
+            raise _StopMonitor
+
+    supervisor_time = SimpleNamespace(sleep=sleep, time=time.time, monotonic=time.monotonic)
+    patches = ExitStack()
+    patches.enter_context(patch.object(AgentSupervisor, "_monitor_loop", owned_loop))
+    patches.enter_context(patch("tools.agent_dashboard.supervisor.time", supervisor_time))
+
+    def cleanup():
+        stop.set()
+        for thread in monitors:
+            thread.join(timeout=30)
+        patches.close()
+        test.assertEqual([t for t in monitors if t.is_alive()], [], "supervisor monitor leaked")
+
+    test.addCleanup(cleanup)
+
+
 class AgentDashboardSupervisorTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        _stop_monitor_threads_after(self)  # runs before the directory is removed
         self.root = Path(self.temp.name)
         subprocess.run(["git", "init"], cwd=self.root, check=True, capture_output=True)
         (self.root / "prompts").mkdir()
         for name in ("PARALLEL_CODEX_LANE.md", "PARALLEL_ANTIGRAVITY_LANE.md", "PARALLEL_OLLAMA_LANE.md"):
             (self.root / "prompts" / name).write_text("BASE PROMPT\n", encoding="utf-8")
-
-    def tearDown(self):
-        self.temp.cleanup()
 
     def test_log_path_rejects_unknown_lane_before_path_construction(self):
         supervisor = AgentSupervisor(self.root)

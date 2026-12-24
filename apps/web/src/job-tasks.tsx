@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 export type JobTaskHistoryEvent = {
-  type: 'created' | 'edited' | 'snoozed' | 'completed';
+  type: 'created' | 'edited' | 'snoozed' | 'completed' | 'cancelled';
   timestamp: string;
   sequence: number;
   until?: string;
@@ -14,7 +14,7 @@ export type JobTask = {
   timezone: string;
   fold: number;
   due_at: string;
-  status: 'OPEN' | 'COMPLETED';
+  status: 'OPEN' | 'COMPLETED' | 'CANCELLED';
   snoozed_until: string | null;
   history: JobTaskHistoryEvent[];
   completion_history: { timestamp: string; sequence: number }[];
@@ -29,7 +29,13 @@ export type JobTaskReminder = {
   due_at: string;
   reminder_at: string;
   sequence: number;
+  job_title?: string;
+  company?: string;
+  /** A warning row: this job could not be read, so only job fields are present. */
+  unavailable?: boolean;
 };
+
+export type Fold = 0 | 1;
 
 export type JobTaskClient = {
   read(profileId: string, jobId: string): Promise<JobTask[]>;
@@ -38,14 +44,16 @@ export type JobTaskClient = {
   acknowledgeReminder(profileId: string, reminderId: string,
                       value: { request_id: string }): Promise<void>;
   create(profileId: string, jobId: string, value: {
-    title: string; due_local: string; timezone: string; request_id: string;
+    title: string; due_local: string; timezone: string; fold?: Fold; request_id: string;
   }): Promise<JobTask>;
   edit(profileId: string, jobId: string, taskId: string, value: {
-    title: string; due_local: string; timezone: string; request_id: string;
+    title: string; due_local: string; timezone: string; fold?: Fold; request_id: string;
   }): Promise<JobTask>;
   snooze(profileId: string, jobId: string, taskId: string, value: {
-    until_local: string; timezone: string; request_id: string;
+    until_local: string; timezone: string; fold?: Fold; request_id: string;
   }): Promise<JobTask>;
+  cancel(profileId: string, jobId: string, taskId: string,
+         value: { request_id: string }): Promise<JobTask>;
   complete(profileId: string, jobId: string, taskId: string,
            value: { request_id: string }): Promise<JobTask>;
 };
@@ -58,44 +66,64 @@ function browserTimezone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 }
 
+const foldValue = (choice: string): { fold?: Fold } =>
+  choice === '' ? {} : { fold: choice === '1' ? 1 : 0 };
+
+/** Only needed for a wall-clock time that happens twice when clocks go back. */
+function FoldChoice({ label, value, disabled, onChange }: {
+  label: string; value: string; disabled: boolean; onChange(value: string): void;
+}) {
+  return <label>If this time occurs twice<select aria-label={label} value={value}
+    disabled={disabled} onChange={event => onChange(event.target.value)}>
+    <option value="">Not a repeated time</option>
+    <option value="0">Earlier occurrence</option>
+    <option value="1">Later occurrence</option>
+  </select></label>;
+}
+
 function updateTask(tasks: JobTask[], value: JobTask): JobTask[] {
   return [...tasks.filter(task => task.id !== value.id), value]
     .sort((left, right) => left.due_at.localeCompare(right.due_at));
 }
 
-function JobTaskRow({ task, disabled, onEdit, onSnooze, onComplete }: {
+function JobTaskRow({ task, disabled, onEdit, onSnooze, onComplete, onCancel }: {
   task: JobTask;
   disabled: boolean;
-  onEdit(value: { title: string; due_local: string; timezone: string }): Promise<void>;
-  onSnooze(value: { until_local: string; timezone: string }): Promise<void>;
+  onEdit(value: { title: string; due_local: string; timezone: string; fold?: Fold }): Promise<void>;
+  onSnooze(value: { until_local: string; timezone: string; fold?: Fold }): Promise<void>;
   onComplete(): Promise<void>;
+  onCancel(): Promise<void>;
 }) {
   const [title, setTitle] = useState(task.title);
   const [dueLocal, setDueLocal] = useState(task.due_local);
   const [timezone, setTimezone] = useState(task.timezone);
   const [snoozeLocal, setSnoozeLocal] = useState('');
-  const completed = task.status === 'COMPLETED';
+  const [dueFold, setDueFold] = useState('');
+  const [snoozeFold, setSnoozeFold] = useState('');
+  const closed = task.status !== 'OPEN';
 
   return <li data-task-id={task.id}>
     <form aria-label={`Edit ${task.title}`} onSubmit={event => {
       event.preventDefault();
-      void onEdit({ title, due_local: dueLocal, timezone });
+      void onEdit({ title, due_local: dueLocal, timezone, ...foldValue(dueFold) });
     }}>
       <label>Task title<input aria-label={`Task title for ${task.title}`} maxLength={200}
-        value={title} disabled={disabled || completed}
+        value={title} disabled={disabled || closed}
         onChange={event => setTitle(event.target.value)}/></label>
       <label>Due date and time<input aria-label={`Due date for ${task.title}`} type="datetime-local"
-        value={dueLocal} disabled={disabled || completed}
+        value={dueLocal} disabled={disabled || closed}
         onChange={event => setDueLocal(event.target.value)}/></label>
       <label>IANA timezone<input aria-label={`Timezone for ${task.title}`} maxLength={128}
-        value={timezone} disabled={disabled || completed}
+        value={timezone} disabled={disabled || closed}
         onChange={event => setTimezone(event.target.value)}/></label>
-      <button type="submit" disabled={disabled || completed || !title.trim() || !dueLocal || !timezone.trim()}>
+      <FoldChoice label={`Repeated time choice for ${task.title}`} value={dueFold}
+        disabled={disabled || closed} onChange={setDueFold}/>
+      <button type="submit" disabled={disabled || closed || !title.trim() || !dueLocal || !timezone.trim()}>
         Save task
       </button>
     </form>
     <p>Due {task.due_local} ({task.timezone}){task.snoozed_until ? ' · snoozed' : ''}</p>
-    <p>Status: {completed ? 'Completed' : 'Open'}</p>
+    <p>Status: {{ OPEN: 'Open', COMPLETED: 'Completed', CANCELLED: 'Cancelled' }[task.status]}</p>
     {task.completion_history.length > 0 && <ol aria-label={`Completion history for ${task.title}`}>
       {task.completion_history.map(item => <li key={item.sequence}>{item.timestamp}</li>)}
     </ol>}
@@ -105,14 +133,19 @@ function JobTaskRow({ task, disabled, onEdit, onSnooze, onComplete }: {
         {event.type}{event.until ? ` until ${event.until}` : ''} · {event.timestamp}
       </li>)}
     </ol>
-    {!completed && <>
+    {!closed && <>
       <label>Snooze until<input aria-label={`Snooze ${task.title} until`} type="datetime-local"
         value={snoozeLocal} disabled={disabled}
         onChange={event => setSnoozeLocal(event.target.value)}/></label>
+      <FoldChoice label={`Repeated snooze time choice for ${task.title}`} value={snoozeFold}
+        disabled={disabled} onChange={setSnoozeFold}/>
       <button type="button" disabled={disabled || !snoozeLocal || !timezone.trim()}
-        onClick={() => void onSnooze({ until_local: snoozeLocal, timezone })}>Snooze task</button>
+        onClick={() => void onSnooze({ until_local: snoozeLocal, timezone, ...foldValue(snoozeFold) })}>Snooze task</button>
       <button type="button" disabled={disabled} onClick={() => void onComplete()}>
         Complete task
+      </button>
+      <button type="button" disabled={disabled} onClick={() => void onCancel()}>
+        Cancel task
       </button>
     </>}
   </li>;
@@ -138,6 +171,7 @@ function JobTasksForScope({ profileId, jobId, client }: {
   const [title, setTitle] = useState('');
   const [dueLocal, setDueLocal] = useState('');
   const [timezone, setTimezone] = useState(browserTimezone);
+  const [dueFold, setDueFold] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -212,7 +246,7 @@ function JobTasksForScope({ profileId, jobId, client }: {
       setTasks(previous => updateTask(previous, updated));
       await refreshReminders();
     } catch {
-      if (active.current) setError('The task change could not be saved. Check the task and try again.');
+      if (active.current) setError('The task change could not be saved. Check the task and try again. A time that occurs twice needs the earlier or later choice.');
     } finally {
       if (active.current) setBusy(false);
     }
@@ -224,7 +258,7 @@ function JobTasksForScope({ profileId, jobId, client }: {
     setError(null);
     try {
       const created = await client.create(profileId, jobId, {
-        title, due_local: dueLocal, timezone, request_id: requestId(),
+        title, due_local: dueLocal, timezone, ...foldValue(dueFold), request_id: requestId(),
       });
       if (!active.current) return;
       setTasks(previous => updateTask(previous, created));
@@ -232,9 +266,10 @@ function JobTasksForScope({ profileId, jobId, client }: {
       if (active.current) {
         setTitle('');
         setDueLocal('');
+        setDueFold('');
       }
     } catch {
-      if (active.current) setError('The task could not be created. Check its title, due time, and timezone.');
+      if (active.current) setError('The task could not be created. Check its title, due time, and timezone. A time that occurs twice needs the earlier or later choice.');
     } finally {
       if (active.current) setBusy(false);
     }
@@ -255,7 +290,8 @@ function JobTasksForScope({ profileId, jobId, client }: {
     }
   }
 
-  const jobReminders = reminders.filter(reminder => reminder.job_id === jobId);
+  const jobReminders = reminders.filter(
+    reminder => reminder.job_id === jobId && !reminder.unavailable);
 
   return <section aria-label="Job tasks">
     <h3>Tasks and reminders</h3>
@@ -281,6 +317,8 @@ function JobTasksForScope({ profileId, jobId, client }: {
         value={dueLocal} disabled={busy} onChange={event => setDueLocal(event.target.value)}/></label>
       <label>IANA timezone<input aria-label="New task timezone" maxLength={128}
         value={timezone} disabled={busy} onChange={event => setTimezone(event.target.value)}/></label>
+      <FoldChoice label="New task repeated time choice" value={dueFold} disabled={busy}
+        onChange={setDueFold}/>
       <button type="submit" disabled={busy || !title.trim() || !dueLocal || !timezone.trim()}>
         Add task
       </button>
@@ -296,6 +334,8 @@ function JobTasksForScope({ profileId, jobId, client }: {
         onSnooze={value => perform(() => client.snooze(profileId, jobId, task.id, {
           ...value, request_id: requestId(),
         }))}
+        onCancel={() => perform(() => client.cancel(profileId, jobId, task.id,
+          { request_id: requestId() }))}
         onComplete={() => perform(() => client.complete(profileId, jobId, task.id,
           { request_id: requestId() }))}/>) }
     </ol>

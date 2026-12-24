@@ -1,0 +1,211 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-017.S09",
+  "parent_requirement": "MJ-REQ-017",
+  "issue": 310,
+  "provider": "builtin",
+  "recorded_at_utc": "2026-12-23T21:53:00Z",
+  "result": "BLOCKED",
+  "scope": "Global job-source adapter evaluation for Built In under MJ-REQ-017.S09; no adapter is registered because no first-party documented permitted outbound collection contract exists and the Community Terms prohibit automated collection.",
+  "adapter": {
+    "registered": false,
+    "enabled": false,
+    "collection_strategy": "DISABLED",
+    "health_state": "DISABLED",
+    "normalization_state": "NOT_IMPLEMENTED",
+    "raw_provenance_state": "NOT_COLLECTED"
+  },
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "assessment": "No first-party documented public unauthenticated outbound Built In jobs API or feed contract was found. Built In's Community Terms of Use (displayed as dated May 23, 2025), section 3 clause (f), prohibit accessing, using, or copying any portion of the Site or Services through bots, spiders, scrapers, web crawlers, indexing agents, or other automated devices or mechanisms. The Business Terms of Use (updated April 15, 2026) are a Premium Employer contract with no public jobs API or consumer collection feed grant. The standard job-sync feed instructions describe an employer or ATS supplying XML/JSON job data TO Built In (inbound), not a consumer collection feed. The prior 2026-12-06 check recorded HTTP 403 for robots.txt; the 2026-12-23 bounded check returned HTTP 200 for robots.txt and public policy pages, but robots.txt is crawler guidance only and does not grant API/feed rights or override the Terms. No jobs/API endpoint was requested, and no scraping or circumvention was attempted.",
+  "policy_findings": {
+    "business_terms_url": "https://builtin.com/terms-use",
+    "business_terms_updated": "April 15, 2026",
+    "community_terms_url": "https://builtin.com/legal/community-terms-of-use",
+    "community_terms_updated": "May 23, 2025",
+    "prohibited_automation_section": "3(f)",
+    "prohibited_automation_text": "access, use or copy any portion of the Site or Services through the use of bots, spiders, scrapers, web crawlers, indexing agents, or other automated devices or mechanisms",
+    "official_api_or_feed_contract_found": false,
+    "inbound_job_sync_article_url": "https://knowledgebase.builtin.com/s/article/Setting-up-your-job-sync-with-Built-In-s-standard-feed-options",
+    "inbound_job_sync_direction": "employer/ATS to Built In",
+    "robots_txt_grants_collection_rights": false,
+    "prior_check": "2026-12-06 PR #1123 recorded robots.txt HTTP 403 and left the adapter unregistered with all capabilities unsupported"
+  },
+  "bounded_live_check": {
+    "performed_at_utc": "2026-12-23T21:53:00Z",
+    "total_requests": 10,
+    "unique_urls": 4,
+    "method": "GET",
+    "authentication": "none",
+    "cookies_sent": false,
+    "custom_headers_sent": false,
+    "follow_redirects": false,
+    "timeout_seconds": 6,
+    "failure_retry_count": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "passes": [
+      {
+        "purpose": "status_and_headers",
+        "request_count": 4,
+        "all_http_status": 200,
+        "requests": [
+          {
+            "url": "https://builtin.com/robots.txt",
+            "http_status": 200,
+            "content_type": "text/plain",
+            "server": "cloudflare",
+            "response_bytes": 7802,
+            "sha256_prefix": "fcc10bf38c86b445"
+          },
+          {
+            "url": "https://builtin.com/terms-use",
+            "http_status": 200,
+            "content_type": "text/html; charset=UTF-8",
+            "server": "cloudflare",
+            "response_bytes": 97603,
+            "sha256_prefix": "a6d7c4de9cd536be"
+          },
+          {
+            "url": "https://builtin.com/legal/community-terms-of-use",
+            "http_status": 200,
+            "content_type": "text/html; charset=utf-8",
+            "server": "cloudflare",
+            "response_bytes": 73310,
+            "sha256_prefix": "ad1eecdb6d82b9f8"
+          },
+          {
+            "url": "https://knowledgebase.builtin.com/s/article/Setting-up-your-job-sync-with-Built-In-s-standard-feed-options",
+            "http_status": 200,
+            "content_type": "text/html;charset=UTF-8",
+            "server": "cloudflare",
+            "response_bytes": 59161,
+            "sha256_prefix": "b3856fedce12533c"
+          }
+        ]
+      },
+      {
+        "purpose": "policy_text_extraction",
+        "request_count": 4,
+        "all_http_status": 200,
+        "requests": [
+          {
+            "url": "https://builtin.com/robots.txt",
+            "http_status": 200,
+            "response_bytes": 7802
+          },
+          {
+            "url": "https://builtin.com/terms-use",
+            "http_status": 200,
+            "response_bytes": 97603
+          },
+          {
+            "url": "https://builtin.com/legal/community-terms-of-use",
+            "http_status": 200,
+            "response_bytes": 73310
+          },
+          {
+            "url": "https://knowledgebase.builtin.com/s/article/Setting-up-your-job-sync-with-Built-In-s-standard-feed-options",
+            "http_status": 200,
+            "response_bytes": 59161
+          }
+        ]
+      },
+      {
+        "purpose": "clause_confirmation",
+        "request_count": 2,
+        "all_http_status": 200,
+        "requests": [
+          {
+            "url": "https://builtin.com/legal/community-terms-of-use",
+            "http_status": 200,
+            "response_bytes": 73310
+          },
+          {
+            "url": "https://knowledgebase.builtin.com/s/article/Setting-up-your-job-sync-with-Built-In-s-standard-feed-options",
+            "http_status": 200,
+            "response_bytes": 59161
+          }
+        ]
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "title": "Built In Community Terms of Use",
+      "url": "https://builtin.com/legal/community-terms-of-use",
+      "finding": "Displayed date May 23, 2025. Section 3 clause (f) prohibits accessing, using, or copying any portion of the Site or Services through bots, spiders, scrapers, web crawlers, indexing agents, or other automated devices or mechanisms. No grant of an unauthenticated public jobs API or feed was found."
+    },
+    {
+      "title": "Built In Business Terms of Use",
+      "url": "https://builtin.com/terms-use",
+      "finding": "Displayed as updated April 15, 2026 and framed as Business Terms of Use between a Premium Employer and Built In, Inc. No public outbound jobs API or consumer collection feed grant was found."
+    },
+    {
+      "title": "Built In robots.txt",
+      "url": "https://builtin.com/robots.txt",
+      "finding": "Bounded unauthenticated GET returned HTTP 200 text/plain with 7,802 bytes on 2026-12-23 (the 2026-12-06 check recorded HTTP 403). It lists sitemaps, disallows keyword search, trending, /apply/, /job/sitemap.xml, and /search/, and allows /jobs*?page= plus narrow allowances for named LLM bots. Crawler guidance is not an API/feed contract or permission to collect, and it does not override the Community Terms."
+    },
+    {
+      "title": "Built In standard job-sync feed instructions",
+      "url": "https://knowledgebase.builtin.com/s/article/Setting-up-your-job-sync-with-Built-In-s-standard-feed-options",
+      "finding": "Bounded unauthenticated GET returned HTTP 200 with a script-rendered knowledge-base shell. The previously recorded first-party documentation describes an employer or ATS supplying XML/JSON job data TO Built In for the employer's profile, an inbound feed rather than a consumer outbound API/feed."
+    },
+    {
+      "title": "MJ-REQ-017.S09 issue #310",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/310",
+      "finding": "Child requirement acceptance requires exact capability declarations, deterministic fixtures/contract tests, safe bounded live validation, recorded limitations, and no anti-bot or access-control circumvention."
+    },
+    {
+      "title": "PR #1123 prior Built In blocker record",
+      "url": "https://github.com/M-TechLabs/MJobs/pull/1123",
+      "finding": "Merged documentation slice recorded no supported outbound API/feed, a single robots.txt GET returning HTTP 403 on 2026-12-06, and an unregistered adapter with no capability claims."
+    }
+  ],
+  "criteria": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior.",
+      "status": "PASS",
+      "evidence": "No builtin adapter is registered. All seven source capabilities are false, the collection strategy is DISABLED, and source_adapter rejects the provider with SOURCE_UNSUPPORTED."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests.",
+      "status": "PASS",
+      "evidence": "tests/fixtures/builtin_source_assessment.json and tests/unit/test_builtin_source.py verify the unregistered provider refusal, disabled capabilities, bounded-check limits, and absence of collection authority."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe.",
+      "status": "PASS",
+      "evidence": "Ten bounded unauthenticated GETs across four public policy URLs with a 6-second timeout, no cookies or custom headers, redirects disabled, and no failure retries; all returned HTTP 200 and were recorded without probing job/API endpoints."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence.",
+      "status": "PASS",
+      "evidence": "docs/sources/BUILTIN.md and this evidence record document the blocker, capability state, limits, and re-evaluation condition."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
+      "status": "PASS",
+      "evidence": "No failure retry, alternate headers, browser emulation, proxy, cookie/session state, or other access-control workaround was attempted, no jobs/API endpoint was requested, and no adapter or collection path was added."
+    }
+  ],
+  "verification": {
+    "focused_command": "python -m pytest -q tests/unit/test_builtin_source.py tests/unit/test_company_source_capabilities.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py",
+    "focused_result": "PASS: 45 passed, 65 subtests passed",
+    "live_source": "BLOCKED: ten policy-page GETs returned HTTP 200; no permitted outbound API/feed contract; Community Terms section 3(f) prohibits automated access; no jobs/API endpoint request attempted"
+  },
+  "limitations": [
+    "No Built In jobs can be collected, normalized, or persisted while no permitted collection contract exists; Community Terms section 3(f) prohibits automated access to the Site or Services.",
+    "robots.txt returned HTTP 200 on 2026-12-23 (previously HTTP 403 on 2026-12-06) but is crawler guidance, not provider authorization or a jobs API/feed contract.",
+    "The standard job-sync feed is inbound from employers/ATSs to Built In, not an outbound public jobs feed, and the knowledge-base page served a script-rendered shell.",
+    "No live job data was retrieved, retained, normalized, or persisted; the evidence covers public policy pages only.",
+    "Re-evaluate only if Built In publishes first-party documentation for a public unauthenticated jobs API/feed with permitted automated collection terms and request limits, or grants express written permission."
+  ]
+}

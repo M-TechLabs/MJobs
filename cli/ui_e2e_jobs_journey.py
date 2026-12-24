@@ -3,6 +3,8 @@
 import re
 from math import isfinite
 
+from services.matching.engine import format_match_score
+
 
 OBSERVATION_STATUSES = {"PASS", "PARTIAL", "FAIL", "NOT_RUN", "BLOCKED"}
 EVIDENCE_KINDS = {"CONTROLLED_FIXTURE", "PUBLIC_READ_ONLY"}
@@ -85,18 +87,13 @@ def validate_run_id(run_id):
 
 
 def visible_numeric_match_score(rendered_text, expected_score):
-    """Compare the visible percent number with API data despite integer formatting."""
+    """Compare the visible MJ-REQ-112 score text with the API score."""
     if (not isinstance(rendered_text, str)
             or not isinstance(expected_score, (int, float))
-            or isinstance(expected_score, bool)):
+            or isinstance(expected_score, bool)
+            or not 0 <= expected_score <= 100):
         return False
-    match = re.match(r"\s*(\d+(?:\.\d+)?)%", rendered_text)
-    if match is None:
-        return False
-    try:
-        return abs(float(match.group(1)) - float(expected_score)) < 1e-9
-    except (OverflowError, ValueError):
-        return False
+    return rendered_text.strip() == format_match_score(expected_score)
 
 
 def current_match_readback(detail, *, job_id, profile_version_before,

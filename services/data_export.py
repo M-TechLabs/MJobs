@@ -16,11 +16,18 @@ from sqlalchemy import case, func, select, union
 
 from packages.persistence import models as m
 from packages.persistence import resume_workspace as _resume_workspace  # registers its table
+from packages.persistence.store import identity
 from packages.persistence.resume_outcomes import (
     bindings as resume_outcome_bindings,
     events as resume_outcome_events,
 )
 from packages.persistence.recovery_history import SAFE_DISCOVERY_REASON_CODES, read_recovery_history
+from services.tracking.applications import (
+    EXTERNAL_REPORT_SOURCES,
+    PIPELINE_STATUSES,
+    TRACKING_ATTRIBUTIONS,
+    TRACKING_EVIDENCE_ACTIONS,
+)
 
 
 MAX_EXPORT_ROWS = 10_000
@@ -346,6 +353,83 @@ def _csv(rows, columns):
     return result
 
 
+def _application_tracking(connection, profile_id, applications):
+    """Export bounded, sanitized durable tracking evidence for this profile."""
+    application_ids = {row["id"] for row in applications}
+    if not application_ids:
+        return []
+    entities = {
+        identity("application-tracking", profile_id, application_id): application_id
+        for application_id in sorted(application_ids)
+    }
+    collected = []
+    entity_ids = list(entities)
+    for offset in range(0, len(entity_ids), 900):
+        batch = entity_ids[offset:offset + 900]
+        statement = select(
+            m.audit.c.id, m.audit.c.entity_id, m.audit.c.action,
+            m.audit.c.payload, m.audit.c.timestamp,
+        ).where(
+            m.audit.c.entity_id.in_(batch),
+            m.audit.c.action.in_(TRACKING_EVIDENCE_ACTIONS),
+        ).order_by(m.audit.c.id).limit(MAX_EXPORT_ROWS + 1 - len(collected))
+        for row in connection.execute(statement).mappings():
+            if len(collected) >= MAX_EXPORT_ROWS:
+                raise DataExportError("EXPORT_TOO_LARGE")
+            event_id = row["id"]
+            action = row["action"]
+            timestamp = row["timestamp"]
+            if (not isinstance(event_id, str) or not event_id or len(event_id) > 128
+                    or not isinstance(timestamp, str) or not timestamp or len(timestamp) > 64):
+                raise DataExportError("EXPORT_INVALID_DATA")
+            payload = row["payload"]
+            if not isinstance(payload, dict):
+                raise DataExportError("EXPORT_INVALID_DATA")
+            sequence = payload.get("sequence", 0)
+            if type(sequence) is not int or not 0 <= sequence <= 1_000_000:
+                raise DataExportError("EXPORT_INVALID_DATA")
+            event = {
+                "id": event_id,
+                "application_id": entities[row["entity_id"]],
+                "action": action,
+                "sequence": sequence,
+                "timestamp": timestamp,
+            }
+            if action == "APPLICATION_PIPELINE_STATUS":
+                status = payload.get("status")
+                if status is not None and (
+                        not isinstance(status, str) or status not in PIPELINE_STATUSES):
+                    raise DataExportError("EXPORT_INVALID_DATA")
+                attribution = payload.get("attribution")
+                if attribution is not None and (
+                        not isinstance(attribution, str)
+                        or attribution not in TRACKING_ATTRIBUTIONS):
+                    raise DataExportError("EXPORT_INVALID_DATA")
+                event["status"] = status
+                event["attribution"] = attribution
+            elif action == "EXTERNAL_APPLICATION_REPORTED":
+                source = payload.get("source")
+                applied_at = payload.get("applied_at")
+                if (not isinstance(source, str)
+                        or source not in EXTERNAL_REPORT_SOURCES
+                        or not isinstance(applied_at, str) or not applied_at
+                        or len(applied_at) > 64):
+                    raise DataExportError("EXPORT_INVALID_DATA")
+                raw_url = payload.get("application_url")
+                event["source"] = source
+                event["applied_at"] = applied_at
+                event["application_url"] = (
+                    _safe_url(raw_url) if raw_url is not None else None
+                )
+            else:
+                raise DataExportError("EXPORT_INVALID_DATA")
+            collected.append(event)
+    collected.sort(key=lambda row: (
+        row["application_id"], row["sequence"], row["timestamp"], row["id"],
+    ))
+    return collected
+
+
 def export_jobs_csv(store, profile_id: str) -> str:
     """Export matched or applied jobs for exactly one existing profile."""
     with store.engine.connect() as connection:
@@ -561,7 +645,7 @@ def export_profile_backup(store, profile_id: str, *, output_dir=None) -> dict:
         outcome_event_rows = _collect_rows(connection, outcome_event_statement)
 
         snapshot = {
-            "schema_version": 1,
+            "schema_version": 2,
             "export_type": "profile_backup",
             "profile_id": profile_id,
             "profile": profile,
@@ -626,6 +710,8 @@ def export_profile_backup(store, profile_id: str, *, output_dir=None) -> dict:
             ),
             "applications": applications,
             "application_routes": [_safe_json_value(row) for row in route_rows],
+            "application_tracking": _application_tracking(
+                connection, profile_id, applications),
             **related,
             "resume_revisions": _profile_rows(
                 connection, m.resume_revisions, profile_id,
