@@ -16,9 +16,11 @@ from sqlalchemy import select
 from apps.api.application_kit_manifest import build_application_kit_manifest
 from packages.persistence import models as m
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint_for_store
+from services.tracking.follow_up_drafts import application_follow_up_draft
 
 # documents.kind -> manifest artifact name
 _DOCUMENT_KINDS = {"resume": "tailored_resume", "cover-letter": "cover_letter"}
+_ANSWER_EXPORT_KIND = "application-answer-export"
 
 
 class ApplicationKitNotFound(LookupError):
@@ -71,6 +73,10 @@ def build_application_kit_manifest_for_application(store, profile_id: str, appli
             m.documents.c.version == application["document_version"],
             m.documents.c.kind.in_(tuple(_DOCUMENT_KINDS)),
         ).order_by(m.documents.c.id)).mappings())
+        answer_export = connection.execute(select(m.documents).where(
+            m.documents.c.application_id == application_id,
+            m.documents.c.kind == _ANSWER_EXPORT_KIND,
+        ).order_by(m.documents.c.version.desc()).limit(1)).mappings().one_or_none()
     profile = store.profile(profile_id)
     catalog = _source_catalog(profile)
     job_fingerprint = cover_letter_preview_fingerprint_for_store(
@@ -95,8 +101,92 @@ def build_application_kit_manifest_for_application(store, profile_id: str, appli
                 for fact_id in (document["fact_ids"] or []) if isinstance(fact_id, str)
             ],
         }
+    if answer_export is not None:
+        artifacts["draft_answers"] = _draft_answers_artifact(
+            answer_export, profile_id=profile_id, job_id=application["job_id"])
+    follow_up = _follow_up_artifact(
+        store, profile_id, application, job, profile_version=profile["version"],
+        job_fingerprint=job_fingerprint, catalog=catalog)
+    if follow_up is not None:
+        artifacts["follow_up"] = follow_up
     return build_application_kit_manifest(
         profile={"id": profile_id, "version": profile["version"]},
         job={"id": application["job_id"], "fingerprint": job_fingerprint},
         artifacts=artifacts, source_facts=catalog,
     )
+
+
+def _draft_answers_artifact(document, *, profile_id: str, job_id: str) -> dict:
+    """Describe the latest reviewed answer export without copying its answer text.
+
+    The export records each question's reuse provenance in ``generation_context``;
+    answer bodies live only in the private file and are never read here. Items
+    entered for this application have no saved answer ID, so the binding uses
+    the export's own document ID and item position. The export does not record
+    the job snapshot or fact fingerprints, so those stay unsupported.
+    """
+    from services.documents.answers import _requires_individual_answer_review
+
+    context = document["generation_context"]
+    items = context.get("items") if isinstance(context, dict) else None
+    if not isinstance(items, list):
+        items = []
+    answers = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        answer_id = item.get("answer_id")
+        if not isinstance(answer_id, str) or not answer_id:
+            answer_id = f"{document['id']}#{index + 1}"
+        question = item.get("question")
+        sensitive = isinstance(question, str) and _requires_individual_answer_review(question)
+        answers.append({"answer_id": answer_id, "version": document["version"],
+                        "sensitive": sensitive})
+    recorded_job = context.get("job_fingerprint") if isinstance(context, dict) else None
+    return {
+        "artifact_id": document["id"],
+        "version": document["version"],
+        "profile_id": profile_id,
+        "profile_version": document["profile_version"],
+        "job_id": job_id,
+        "job_fingerprint": recorded_job if isinstance(recorded_job, str) else "",
+        "source_facts": [],
+        "answers": answers,
+    }
+
+
+def _follow_up_artifact(store, profile_id, application, job, *, profile_version,
+                        job_fingerprint, catalog):
+    """Bind the content-addressed follow-up draft for a user-reported applied status.
+
+    The artifact ID is the draft's content hash, bound to the status event
+    sequence, so it does not change as quiet-days elapse. The reported status
+    is the only source fact. It is user-reported and unverified, so the
+    artifact is always review_required. Absent when no draft is eligible.
+    """
+    draft = application_follow_up_draft(store, profile_id, {
+        "id": application["id"], "job_id": application["job_id"],
+        "title": job["title"], "company": job["company"],
+    })
+    if draft is None:
+        return None
+    _candidate, status_sequence, draft_id, _reported_at = draft
+    fact_id = f"status-event:{status_sequence}"
+    fingerprint = hashlib.sha256(_canonical_json([
+        fact_id, _candidate["attribution"], _candidate["reported_at"], draft_id,
+    ]).encode("utf-8")).hexdigest()
+    catalog[fact_id] = {"profile_id": profile_id, "fingerprint": fingerprint,
+                        "status": "PENDING"}
+    return {
+        "artifact_id": draft_id,
+        "version": status_sequence,
+        "profile_id": profile_id,
+        "profile_version": profile_version,
+        "job_id": application["job_id"],
+        "job_fingerprint": job_fingerprint,
+        "source_facts": [{"fact_id": fact_id, "fingerprint": fingerprint}],
+    }
+
+
+def _canonical_json(value) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)

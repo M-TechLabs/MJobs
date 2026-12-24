@@ -19,6 +19,7 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
+from services.applications.adapters.contact_prompts import prompt_signals_known
 from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
 from services.applications.adapters.lever_markup import analyze_lever_markup
 
@@ -57,37 +58,28 @@ def _known_contact_field(field) -> bool:
     if not isinstance(field, Mapping):
         return False
     labels = field.get("labels")
-    if isinstance(labels, list) and labels:
-        visible_labels = [
-            label for label in labels if isinstance(label, str) and label.strip()
-        ]
-        if any(not label.isascii() for label in visible_labels):
-            return False
-        visible = [
-            re.sub(r"[^a-z0-9]+", " ", label.casefold()).strip()
-            for label in visible_labels
-        ]
-        return bool(visible) and all(label in _KNOWN_CONTACT_FIELDS for label in visible)
-    if field.get("tag") == "textarea":
+    has_visible_label = (
+        (isinstance(labels, str) and bool(labels.strip()))
+        or (isinstance(labels, list) and any(
+            isinstance(label, str) and label.strip() for label in labels))
+    )
+    if has_visible_label:
+        return prompt_signals_known(field, _KNOWN_CONTACT_FIELDS) is True
+    tag = field.get("tag")
+    if isinstance(tag, str) and tag.casefold() == "textarea":
         return False
-    aria_label = field.get("aria_label")
-    if isinstance(aria_label, str) and aria_label.strip():
-        if not aria_label.isascii():
-            return False
-        normalized_aria = re.sub(r"[^a-z0-9]+", " ", aria_label.casefold()).strip()
-        return normalized_aria in _KNOWN_CONTACT_FIELDS
-    for key in ("placeholder", "aria_label"):
-        prompts = field.get(key)
-        if isinstance(prompts, str):
-            prompts = [prompts]
-        if isinstance(prompts, list) and any(
-                isinstance(prompt, str) and not prompt.isascii() for prompt in prompts):
-            return False
-    for key in ("name", "id", "placeholder", "aria_label"):
+    prompt_state = prompt_signals_known(
+        field, _KNOWN_CONTACT_FIELDS, ("aria_label", "placeholder")
+    )
+    if prompt_state is not None:
+        return prompt_state
+    for key in ("name", "id"):
         values = field.get(key)
         if isinstance(values, str):
             values = [values]
         if isinstance(values, list):
+            if any(isinstance(value, str) and not value.isascii() for value in values):
+                return False
             for value in values:
                 if (isinstance(value, str)
                         and re.sub(r"[^a-z0-9]+", " ", value.casefold()).strip()

@@ -104,6 +104,73 @@ class LeverApplicationAdapterTests(unittest.TestCase):
 
         self.assertTrue(self.adapter.requires_human_review(analysis))
 
+    def test_custom_accessible_prompt_overrides_known_email_identity(self):
+        fields = (
+            {
+                "tag": "input", "input_type": "email", "sensitivity": "STANDARD",
+                "ambiguous": False, "id": "email", "name": "email", "labels": [],
+                "aria_label": "Why do you want to work here?",
+            },
+            {
+                "tag": "input", "input_type": "email", "sensitivity": "STANDARD",
+                "ambiguous": False, "id": "email", "name": "email", "labels": [],
+                "placeholder": "Why do you want to work here?",
+            },
+            {
+                "tag": "input", "input_type": "email", "sensitivity": "STANDARD",
+                "ambiguous": False, "id": "email", "name": "email", "labels": [],
+                "placeholder": "Email", "aria_label": "Why do you want to work here?",
+            },
+            {
+                "tag": "input", "input_type": "email", "sensitivity": "STANDARD",
+                "ambiguous": False, "id": "email", "name": "email", "labels": [],
+                "aria_label": "هذا سؤال مخصص",
+            },
+        )
+        for field in fields:
+            with self.subTest(field=field):
+                self.assertTrue(self.adapter.requires_human_review({
+                    "status": "PASS", "fields": [field],
+                }))
+        known_prompt = {
+            "tag": "input", "input_type": "email", "sensitivity": "STANDARD",
+            "ambiguous": False, "id": "field_42", "name": "field_42", "labels": [],
+            "aria_label": "Email address",
+        }
+        self.assertFalse(self.adapter.requires_human_review({
+            "status": "PASS", "fields": [known_prompt],
+        }))
+
+    def test_known_visible_label_cannot_override_custom_accessible_prompts(self):
+        base = {
+            "tag": "input", "input_type": "email", "sensitivity": "STANDARD",
+            "ambiguous": False, "id": "email", "name": "email", "labels": ["Email"],
+        }
+        blocked = (
+            {**base, "aria_label": "Why do you want to work here?"},
+            {**base, "placeholder": "Why do you want to work here?"},
+            {**base, "placeholder": "Why do you want to work here?",
+             "aria_label": "Email address"},
+            {**base, "placeholder": "Email",
+             "aria_label": "Why do you want to work here?"},
+            {**base, "aria_label": "هذا سؤال مخصص"},
+        )
+        for field in blocked:
+            with self.subTest(field=field):
+                self.assertTrue(self.adapter.requires_human_review({
+                    "status": "PASS", "fields": [field],
+                }))
+        allowed = (
+            {**base, "placeholder": "Email", "aria_label": "Email address"},
+            {**base, "labels": [], "placeholder": "Email"},
+            {**base, "labels": [], "aria_label": "Email address"},
+        )
+        for field in allowed:
+            with self.subTest(field=field):
+                self.assertFalse(self.adapter.requires_human_review({
+                    "status": "PASS", "fields": [field],
+                }))
+
     @patch("services.applications.adapters.greenhouse.analyze_form_page")
     def test_analyze_page_reuses_the_shared_value_free_analyzer(self, analyzer):
         page = object()

@@ -11,6 +11,7 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
+from services.applications.adapters.contact_prompts import prompt_signals_known
 from services.applications.form_analysis import (
     analyze_form_page, call_bounded_browser_operation, count_page_selector,
 )
@@ -356,19 +357,25 @@ def _known_contact_field(field: Mapping) -> bool:
         return False
 
     labels = field.get("labels")
-    visible_labels = []
-    if isinstance(labels, list):
-        visible_labels = [
-            re.sub(r"[^a-z0-9]+", " ", label.casefold()).strip()
-            for label in labels if isinstance(label, str) and label.strip()
-        ]
-    if visible_labels:
-        return all(label in _KNOWN_CONTACT_IDENTIFIERS for label in visible_labels)
-    for key in ("name", "id", "placeholder", "aria_label"):
+    has_visible_label = (
+        (isinstance(labels, str) and bool(labels.strip()))
+        or (isinstance(labels, list) and any(
+            isinstance(label, str) and label.strip() for label in labels))
+    )
+    if has_visible_label:
+        return prompt_signals_known(field, _KNOWN_CONTACT_IDENTIFIERS) is True
+    prompt_state = prompt_signals_known(
+        field, _KNOWN_CONTACT_IDENTIFIERS, ("aria_label", "placeholder")
+    )
+    if prompt_state is not None:
+        return prompt_state
+    for key in ("name", "id"):
         values = field.get(key)
         if isinstance(values, str):
             values = [values]
         if isinstance(values, list):
+            if any(isinstance(value, str) and not value.isascii() for value in values):
+                return False
             for value in values:
                 if isinstance(value, str):
                     normalized = re.sub(r"[^a-z0-9]+", " ", value.casefold()).strip()
