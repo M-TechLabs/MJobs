@@ -48,6 +48,7 @@ class StaticFormContext:
         self._frame_count = 0
         self._controls = []
         self._metadata = {}
+        self._control_headings = {}
 
     def start_form(self):
         if self._root is not None:
@@ -89,6 +90,9 @@ class StaticFormContext:
         if self._invalid:
             return
         tag = str(tag).casefold()
+        if tag == "br":
+            self.boundary()
+            return
         self._frame_count += 1
         if (self._frame_count > MAX_CONTEXT_FRAMES
                 or len(self._frames) >= MAX_CONTEXT_DEPTH):
@@ -115,6 +119,19 @@ class StaticFormContext:
         )
         parent["children"].append({"kind": "node", "frame": frame})
         self._frames.append(frame)
+
+    def boundary(self):
+        """Separate adjacent text segments across line breaks or comments."""
+        if not self._active or not self._frames:
+            return
+        frame = self._frames[-1]
+        if frame["hidden_text"]:
+            return
+        children = frame["children"]
+        if children and children[-1]["kind"] == "text":
+            parts = children[-1]["parts"]
+            if parts and not parts[-1].endswith((" ", "\t", "\n", "\r")):
+                parts.append(" ")
 
     def end_tag(self, tag):
         if not self._active or not self._frames:
@@ -159,30 +176,39 @@ class StaticFormContext:
             raise ValueError("CONTEXT_METADATA_TOO_LONG")
         return text
 
-    def _assign_context(self, frame, ancestors):
+    def _assign_context(self, frame, containers, fieldsets):
         """Walk the frame tree in document order to bind headings and legends."""
         for entry in frame["children"]:
+            if entry["kind"] == "control":
+                heading = None
+                for container in reversed(containers):
+                    if container["heading"] is not None:
+                        heading = container["heading"]
+                        break
+                self._control_headings[id(entry["control"])] = heading
+                continue
             if entry["kind"] != "node":
                 continue
             child = entry["frame"]
-            path = (*ancestors, frame)
-            if child["tag"] in _HEADING_TAGS:
+            tag = child["tag"]
+            if tag in _HEADING_TAGS:
+                text = self._frame_text(child, skip_nearby_children=False)
+                if text and containers:
+                    containers[-1]["heading"] = text
+            elif tag == "legend":
                 text = self._frame_text(child, skip_nearby_children=False)
                 if text:
-                    for ancestor in reversed(path):
-                        if ancestor["tag"] in _CONTAINER_TAGS:
-                            if ancestor["heading"] is None:
-                                ancestor["heading"] = text
-                            break
-            elif child["tag"] == "legend":
-                text = self._frame_text(child, skip_nearby_children=False)
-                if text:
-                    for ancestor in reversed(path):
-                        if ancestor["tag"] == "fieldset":
-                            if ancestor["legend"] is None:
-                                ancestor["legend"] = text
-                            break
-            self._assign_context(child, path)
+                    for fieldset in reversed(fieldsets):
+                        if fieldset["legend"] is None:
+                            fieldset["legend"] = text
+                        break
+            child_containers = containers
+            if tag in _CONTAINER_TAGS:
+                child_containers = [*containers, child]
+            child_fieldsets = fieldsets
+            if tag == "fieldset":
+                child_fieldsets = [*fieldsets, child]
+            self._assign_context(child, child_containers, child_fieldsets)
 
     def _contains_control(self, frame):
         stack = [frame]
@@ -267,17 +293,10 @@ class StaticFormContext:
         if self._root is None:
             return True, None
         try:
-            self._assign_context(self._root, ())
+            self._assign_context(self._root, [self._root], [])
             metadata = {}
             for control, parent, entry in self._controls:
-                heading = None
-                frame = parent
-                while frame is not None:
-                    if (frame["tag"] in _CONTAINER_TAGS
-                            and frame["heading"] is not None):
-                        heading = frame["heading"]
-                        break
-                    frame = frame["parent"]
+                heading = self._control_headings.get(id(control))
                 legend = None
                 frame = parent
                 while frame is not None:

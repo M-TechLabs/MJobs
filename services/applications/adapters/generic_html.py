@@ -237,6 +237,8 @@ class _GenericControlParser(HTMLParser):
             self._implicit_label_parts = []
             self._context.start_tag(tag, values)
             return
+        if tag == "br":
+            self._separate_text()
         if not self.form_open or tag not in {"input", "select", "textarea"}:
             if self.form_open:
                 self._context.start_tag(tag, values)
@@ -272,6 +274,17 @@ class _GenericControlParser(HTMLParser):
         if self.raw_text_tag is not None:
             return
         self.handle_starttag(tag, attrs)
+
+    def _separate_text(self):
+        if (self.raw_text_tag is None and self._label_parts is not None
+                and self._label_parts
+                and not self._label_parts[-1].endswith((" ", "\t", "\n", "\r"))):
+            self._label_parts.append(" ")
+
+    def handle_comment(self, data):
+        if self.form_open and self.raw_text_tag is None:
+            self._separate_text()
+            self._context.boundary()
 
     def handle_endtag(self, tag):
         tag = tag.casefold()
