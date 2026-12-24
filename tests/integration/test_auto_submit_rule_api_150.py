@@ -12,6 +12,7 @@ from sqlalchemy import func, select, update
 from apps.api.main import create_app
 from fixtures.mock_server import create_mock_app
 from packages.persistence import models as m
+from packages.persistence.resume_outcomes import bindings as resume_outcome_bindings
 from packages.persistence.store import Store, now
 from services.applications.preflight import build_preflight_result
 from services.discovery import pipeline
@@ -142,6 +143,61 @@ class AutoSubmitRuleApiTests(unittest.TestCase):
         _, criteria = self._get()
         self.assertIs(criteria["duplicate_application"]["value"], True)
         self.assertIsNone(criteria["captcha"]["value"])
+
+    def _assert_duplicate(self):
+        _, criteria = self._get()
+        self.assertIs(criteria["duplicate_application"]["value"], True)
+        self.assertIs(criteria["duplicate_application"]["passed"], False)
+        self.assertEqual(criteria["duplicate_application"]["reason"], "RULE_FAILED")
+
+    def _track(self, status, request_id):
+        response = self.client.put(
+            f"/profiles/fixture/applications/{self.application_id}/tracking/status",
+            json={"status": status, "request_id": request_id})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_external_report_of_prepared_application_is_a_duplicate(self):
+        application = self._application()
+        route = self._row(m.routes, m.routes.c.id, application["route_id"])
+        response = self.client.post("/applications/external", json={
+            "profile_id": "fixture", "request_id": "external-1",
+            "company": "Any Company", "title": "Any Title", "source": "MANUAL",
+            "applied_at": "2026-12-01T10:00:00Z", "application_url": route["url"]})
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["application_id"], self.application_id)
+        self.assertEqual(self._application()["state"], "PREPARED")
+        self._assert_duplicate()
+        # The report itself remains evidence after the status is reset.
+        self._track("SAVED", "reset")
+        self._assert_duplicate()
+
+    def test_each_applied_or_later_tracking_status_is_a_duplicate(self):
+        for index, status in enumerate((
+                "APPLIED", "RECRUITER_CONTACT", "INTERVIEW", "TECHNICAL_INTERVIEW",
+                "FINAL_INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN")):
+            with self.subTest(status=status):
+                with self.store.engine.begin() as c:
+                    c.execute(m.audit.delete().where(
+                        m.audit.c.action == "APPLICATION_PIPELINE_STATUS"))
+                self._track(status, f"status-{index}")
+                self._assert_duplicate()
+                self._track("SAVED", f"reset-{index}")
+                self._assert_duplicate()
+
+    def test_pre_application_tracking_statuses_are_not_duplicates(self):
+        for status in ("SAVED", "READY", None):
+            self._track(status, f"early-{status}")
+        _, criteria = self._get()
+        self.assertIs(criteria["duplicate_application"]["value"], False)
+
+    def test_reported_resume_version_is_a_duplicate(self):
+        with self.store.engine.begin() as c:
+            c.execute(resume_outcome_bindings.insert().values(
+                id=uuid4().hex, profile_id="fixture",
+                application_id=self.application_id, document_id="resume",
+                document_version=1, document_sha256="0" * 64, variant_id="variant",
+                reported_at=now(), request_id="resume-1", created_at=now()))
+        self._assert_duplicate()
 
     def test_other_profile_and_unknown_application_are_not_found(self):
         for path in (f"/profiles/other/applications/{self.application_id}",

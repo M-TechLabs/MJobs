@@ -2030,7 +2030,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-041-application-automation",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-151 authored scope verified in protected PR #1324. Evidence docs/evidence/2026-12-13-mj-req-151-configurable-application-limits.json. Other queue requirements retain their own status.\n\n2026-12-18: MJ-REQ-152 scoped implementation is IN_PROGRESS on branch copilot/mj-req-152-automation-global-switches, rebased onto main 834cbd2c8ce506b1658ca2dc8af9c5a79d0e8898. The combined item remains QUEUED for the other requirements."
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-151 authored scope verified in protected PR #1324. Evidence docs/evidence/2026-12-13-mj-req-151-configurable-application-limits.json. Other queue requirements retain their own status.\n\n2026-12-18: MJ-REQ-152 scoped implementation is IN_PROGRESS on branch copilot/mj-req-152-automation-global-switches, rebased onto main 834cbd2c8ce506b1658ca2dc8af9c5a79d0e8898. The combined item remains QUEUED for the other requirements.\n\n2026-12-24: MJ-REQ-150 read-only rule explanation is IN_PROGRESS in draft PR #2045 (branch MulattoTech/refill2-151). PARTIAL: adapter confidence, per-source autosubmit and CAPTCHA absence have no recorded source."
     },
     {
       "id": "MJ-PR-042",

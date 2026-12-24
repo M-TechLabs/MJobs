@@ -10,10 +10,16 @@ from __future__ import annotations
 from sqlalchemy import select
 
 from packages.persistence import models as m
+from packages.persistence.resume_outcomes import bindings as resume_outcome_bindings
+from packages.persistence.store import identity
 from services.applications.auto_submit_rule import evaluate_auto_submit_rule
+from services.tracking.applications import ENTITY_PREFIX
 
 _SUBMISSION_STATES = frozenset({
     "SUBMITTING", "SUBMISSION_UNCONFIRMED", "CONFIRMED", "EXTERNALLY_APPLIED"})
+_APPLIED_PIPELINE_STATUSES = frozenset({
+    "APPLIED", "RECRUITER_CONTACT", "INTERVIEW", "TECHNICAL_INTERVIEW",
+    "FINAL_INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN"})
 _UNRESOLVED_REASONS = frozenset({
     "UNMAPPED_REQUIRED_QUESTION", "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"})
 
@@ -53,6 +59,32 @@ def _sensitive_review_required(preflight: dict) -> bool | None:
     if any(row["review_required"] for row in reviews):
         return True
     return False if _questions_resolved(preflight) is True else None
+
+
+def _already_applied(connection, application) -> bool:
+    """Any recorded sign of an earlier application counts.
+
+    A later tracking reset does not erase the earlier report: denying is safe,
+    applying twice is not.
+    """
+    if (application["state"] in _SUBMISSION_STATES
+            or application.get("submitted_at") is not None):
+        return True
+    events = connection.execute(select(m.audit.c.action, m.audit.c.payload).where(
+        m.audit.c.entity_id == identity(
+            ENTITY_PREFIX, application["profile_id"], application["id"]),
+        m.audit.c.action.in_((
+            "EXTERNAL_APPLICATION_REPORTED", "APPLICATION_PIPELINE_STATUS")),
+    ))
+    for action, payload in events:
+        if (action == "EXTERNAL_APPLICATION_REPORTED"
+                or payload.get("status") in _APPLIED_PIPELINE_STATUSES):
+            return True
+    # A reported resume version or outcome means an application was sent.
+    return connection.execute(select(resume_outcome_bindings.c.id).where(
+        resume_outcome_bindings.c.profile_id == application["profile_id"],
+        resume_outcome_bindings.c.application_id == application["id"],
+    ).limit(1)).first() is not None
 
 
 def build_auto_submit_facts(connection, application: dict) -> tuple[dict, dict]:
@@ -99,9 +131,7 @@ def build_auto_submit_facts(connection, application: dict) -> tuple[dict, dict]:
          "RECORDED_CAPTCHA_STOP" if stopped else "NO_CAPTCHA_OBSERVATION")
 
     # One application row exists per profile and canonical job.
-    fact("duplicate_application",
-         application["state"] in _SUBMISSION_STATES
-         or application.get("submitted_at") is not None,
+    fact("duplicate_application", _already_applied(connection, application),
          "APPLICATION_SUBMISSION_HISTORY")
 
     # No per-source autosubmit setting is persisted yet (MJ-REQ-125).
