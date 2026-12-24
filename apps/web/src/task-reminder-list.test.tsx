@@ -45,6 +45,21 @@ describe('profile task reminder list', () => {
     expect(container.textContent).toContain('No task reminders are due.');
   });
 
+  it('shows an unreadable job as a warning row beside readable reminders', async () => {
+    const warning = { unavailable: true, reminder_id: 'unavailable:job-2', job_id: 'job-2',
+      job_title: 'Analyst', company: 'Stale Co' } as JobTaskReminder;
+    const client = {
+      readReminders: vi.fn().mockResolvedValue([reminder, warning]),
+      acknowledgeReminder: vi.fn(),
+    };
+    await act(async () => root.render(
+      <TaskReminderList profileId="fixture" client={client} onOpenJob={vi.fn()}/>));
+    await waitFor(() => expect(container.querySelectorAll('li')).toHaveLength(2));
+    expect(container.textContent).toContain('Follow up');
+    expect(container.textContent).toContain('Warning: reminders for Analyst at Stale Co could not');
+    expect(container.textContent).not.toContain('Dismiss reminder for undefined');
+  });
+
   it('explains how to recover when the list is unavailable', async () => {
     const client = {
       readReminders: vi.fn().mockRejectedValue(new Error('404')),
@@ -52,7 +67,7 @@ describe('profile task reminder list', () => {
     };
     await act(async () => root.render(
       <TaskReminderList profileId="fixture" client={client} onOpenJob={vi.fn()}/>));
-    await waitFor(() => expect(container.textContent).toContain('refresh matches'));
+    await waitFor(() => expect(container.textContent).toContain('could not be loaded'));
     expect(container.textContent).not.toContain('No task reminders are due.');
   });
 });

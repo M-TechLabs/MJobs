@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
+from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
@@ -282,9 +283,18 @@ def _task_job_ids(connection, profile_id: str) -> list[str]:
     ).distinct()).scalars())
 
 
+# Stale authority, a removed job or damaged history: each affects one job only.
+_JOB_READ_ERRORS = (PermissionError, NoResultFound, KeyError, TypeError, ValueError)
+
+
 def due_job_task_reminders(store, profile_id: str, *, at: datetime | None = None,
-                           quiet_hours=None, connection=None, authorize=None) -> list[dict]:
-    """Return due open tasks; optional notification quiet-hours policy delays them."""
+                           quiet_hours=None, connection=None, authorize=None,
+                           unreadable: set | None = None) -> list[dict]:
+    """Return due open tasks; optional notification quiet-hours policy delays them.
+
+    When ``unreadable`` is given, a job that cannot be read is added to it and
+    skipped so the other jobs are still returned. Without it the error is raised.
+    """
     instant = datetime.now(timezone.utc) if at is None else at
     if instant.tzinfo is None:
         raise ValueError("Reminder scan time must include a timezone")
@@ -297,90 +307,130 @@ def due_job_task_reminders(store, profile_id: str, *, at: datetime | None = None
             jobs = _task_job_ids(owned_connection, profile_id)
     else:
         jobs = _task_job_ids(connection, profile_id)
-        for job_id in jobs:
-            _authorize_job(connection, profile_id, job_id, authorize)
     due = []
     for job_id in jobs:
-        for task in list_job_tasks(store, profile_id, job_id, connection=connection,
-                                   authorize=authorize):
-            if task["status"] != "OPEN":
-                continue
-            reminder_at = task["snoozed_until"] or task["due_at"]
-            if datetime.fromisoformat(reminder_at) <= instant:
-                generation = task["reminder_generation"]
-                due.append({"reminder_id": identity(
-                                "job-task-reminder", profile_id, task["id"], generation),
-                            "task_id": task["id"], "profile_id": profile_id,
-                            "job_id": job_id, "title": task["title"],
-                            "due_at": task["due_at"], "reminder_at": reminder_at,
-                            "sequence": generation})
+        try:
+            job_due = []
+            for task in list_job_tasks(store, profile_id, job_id, connection=connection,
+                                       authorize=authorize):
+                if task["status"] != "OPEN":
+                    continue
+                reminder_at = task["snoozed_until"] or task["due_at"]
+                if datetime.fromisoformat(reminder_at) <= instant:
+                    generation = task["reminder_generation"]
+                    job_due.append({"reminder_id": identity(
+                                        "job-task-reminder", profile_id, task["id"],
+                                        generation),
+                                    "task_id": task["id"], "profile_id": profile_id,
+                                    "job_id": job_id, "title": task["title"],
+                                    "due_at": task["due_at"], "reminder_at": reminder_at,
+                                    "sequence": generation})
+        except _JOB_READ_ERRORS:
+            if unreadable is None:
+                raise
+            unreadable.add(job_id)
+            continue
+        due.extend(job_due)
     return sorted(due, key=lambda item: (item["reminder_at"], item["task_id"]))
 
 
 def queue_due_job_task_reminders(store, profile_id: str, *, at: datetime | None = None,
                                  quiet_hours=None, connection=None,
-                                 authorize=None) -> list[dict]:
+                                 authorize=None, unreadable: set | None = None) -> list[dict]:
     """Persist due reminders with stable IDs so scans and delivery retries deduplicate."""
     if connection is None:
         reminders = due_job_task_reminders(store, profile_id, at=at,
-                                           quiet_hours=quiet_hours)
-        for reminder in reminders:
-            _append_reminder_event(store, profile_id, reminder,
-                                   "JOB_TASK_REMINDER_QUEUED")
-        return pending_job_task_reminders(store, profile_id)
-    reminders = due_job_task_reminders(
-        store, profile_id, at=at, quiet_hours=quiet_hours,
-        connection=connection, authorize=authorize)
+                                           quiet_hours=quiet_hours,
+                                           unreadable=unreadable)
+    else:
+        reminders = due_job_task_reminders(
+            store, profile_id, at=at, quiet_hours=quiet_hours,
+            connection=connection, authorize=authorize, unreadable=unreadable)
     for reminder in reminders:
-        _append_reminder_event_connection(
-            connection, profile_id, reminder, "JOB_TASK_REMINDER_QUEUED", authorize)
+        try:
+            if connection is None:
+                _append_reminder_event(store, profile_id, reminder,
+                                       "JOB_TASK_REMINDER_QUEUED")
+            else:
+                _append_reminder_event_connection(
+                    connection, profile_id, reminder, "JOB_TASK_REMINDER_QUEUED",
+                    authorize)
+        except _JOB_READ_ERRORS:
+            if unreadable is None:
+                raise
+            unreadable.add(reminder["job_id"])
     return pending_job_task_reminders(
-        store, profile_id, connection=connection, authorize=authorize)
+        store, profile_id, connection=connection, authorize=authorize,
+        unreadable=unreadable)
 
 
 def pending_job_task_reminders(store, profile_id: str, *, connection=None,
-                               authorize=None) -> list[dict]:
+                               authorize=None, unreadable: set | None = None) -> list[dict]:
+    """Return queued, unacknowledged reminders; see ``due_job_task_reminders``."""
     if connection is None:
         store.profile(profile_id)
         with store.engine.connect() as owned_connection:
-            rows = list(owned_connection.execute(select(m.audit).where(
-                m.audit.c.action.in_(("JOB_TASK_REMINDER_QUEUED",
-                                      "JOB_TASK_REMINDER_ACKNOWLEDGED")),
-                m.audit.c.payload["profile_id"].as_string() == profile_id,
-            )).mappings())
+            job_ids = _task_job_ids(owned_connection, profile_id)
+            rows = _reminder_rows(owned_connection, profile_id)
     else:
         job_ids = _task_job_ids(connection, profile_id)
-        for job_id in job_ids:
-            _authorize_job(connection, profile_id, job_id, authorize)
-        rows = list(connection.execute(select(m.audit).where(
-            m.audit.c.action.in_(("JOB_TASK_REMINDER_QUEUED",
-                                  "JOB_TASK_REMINDER_ACKNOWLEDGED")),
-            m.audit.c.payload["profile_id"].as_string() == profile_id,
-        )).mappings())
+        rows = _reminder_rows(connection, profile_id)
+    failed = set() if unreadable is None else unreadable
+    tasks_by_job = {}
+    for job_id in job_ids:
+        if job_id in failed:
+            continue
+        try:
+            if connection is not None:
+                _authorize_job(connection, profile_id, job_id, authorize)
+            tasks_by_job[job_id] = {task["id"]: task for task in list_job_tasks(
+                store, profile_id, job_id, connection=connection, authorize=authorize)}
+        except _JOB_READ_ERRORS:
+            if unreadable is None:
+                raise
+            failed.add(job_id)
     queued = {}
     acknowledged = set()
     for row in rows:
         payload = row["payload"]
         if payload.get("profile_id") != profile_id:
             continue
-        if row["action"] == "JOB_TASK_REMINDER_QUEUED":
-            queued[payload["reminder_id"]] = payload
-        else:
-            acknowledged.add(payload["reminder_id"])
+        try:
+            if row["action"] == "JOB_TASK_REMINDER_QUEUED":
+                queued[payload["reminder_id"]] = payload
+            else:
+                acknowledged.add(payload["reminder_id"])
+        except KeyError:
+            if unreadable is None:
+                raise
+            failed.add(payload.get("job_id"))
     reminders = []
-    for payload in queued.values():
-        if payload["reminder_id"] in acknowledged:
+    for reminder_id, payload in queued.items():
+        if reminder_id in acknowledged:
             continue
-        tasks = list_job_tasks(store, profile_id, payload["job_id"],
-                               connection=connection, authorize=authorize)
-        task = next((item for item in tasks if item["id"] == payload["task_id"]), None)
-        if (task is None or task["status"] != "OPEN"
-                or task["reminder_generation"] != payload["sequence"]):
-            continue
-        reminders.append({**{key: payload[key] for key in (
-            "reminder_id", "task_id", "profile_id", "job_id",
-            "due_at", "reminder_at", "sequence")}, "title": task["title"]})
-    return sorted(reminders, key=lambda item: (item["reminder_at"], item["reminder_id"]))
+        try:
+            job_id = payload["job_id"]
+            task = tasks_by_job.get(job_id, {}).get(payload["task_id"])
+            if (job_id in failed or task is None or task["status"] != "OPEN"
+                    or task["reminder_generation"] != payload["sequence"]):
+                continue
+            reminders.append({**{key: payload[key] for key in (
+                "reminder_id", "task_id", "profile_id", "job_id",
+                "due_at", "reminder_at", "sequence")}, "title": task["title"]})
+        except KeyError:
+            if unreadable is None:
+                raise
+            failed.add(payload.get("job_id"))
+    return sorted((item for item in reminders if item["job_id"] not in failed),
+                  key=lambda item: (item["reminder_at"], item["reminder_id"]))
+
+
+def _reminder_rows(connection, profile_id: str) -> list:
+    return list(connection.execute(select(m.audit).where(
+        m.audit.c.action.in_(("JOB_TASK_REMINDER_QUEUED",
+                              "JOB_TASK_REMINDER_ACKNOWLEDGED")),
+        m.audit.c.payload["profile_id"].as_string() == profile_id,
+    )).mappings())
 
 
 def acknowledge_job_task_reminder(store, profile_id: str, reminder_id: str,

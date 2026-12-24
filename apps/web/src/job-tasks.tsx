@@ -31,6 +31,8 @@ export type JobTaskReminder = {
   sequence: number;
   job_title?: string;
   company?: string;
+  /** A warning row: this job could not be read, so only job fields are present. */
+  unavailable?: boolean;
 };
 
 export type Fold = 0 | 1;
@@ -288,7 +290,8 @@ function JobTasksForScope({ profileId, jobId, client }: {
     }
   }
 
-  const jobReminders = reminders.filter(reminder => reminder.job_id === jobId);
+  const jobReminders = reminders.filter(
+    reminder => reminder.job_id === jobId && !reminder.unavailable);
 
   return <section aria-label="Job tasks">
     <h3>Tasks and reminders</h3>

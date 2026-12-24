@@ -116,8 +116,18 @@ def _with_job_labels(connection, reminders: list[dict]) -> list[dict]:
     ).join(m.companies, m.companies.c.id == m.jobs.c.company_id).where(
         m.jobs.c.id.in_({item["job_id"] for item in reminders})))
     labels = {job_id: (title, company) for job_id, title, company in rows}
-    return [{**item, "job_title": labels[item["job_id"]][0],
-             "company": labels[item["job_id"]][1]} for item in reminders]
+    return [{**item, "job_title": labels.get(item["job_id"], (None, None))[0],
+             "company": labels.get(item["job_id"], (None, None))[1]}
+            for item in reminders]
+
+
+def _reminder_list(connection, profile_id: str, reminders: list[dict],
+                   unreadable: set) -> list[dict]:
+    """Readable reminders, then one warning row for each job that could not be read."""
+    warnings = [{"unavailable": True, "reminder_id": f"unavailable:{job_id}",
+                 "profile_id": profile_id, "job_id": job_id}
+                for job_id in sorted(unreadable, key=str)]
+    return _with_job_labels(connection, reminders + warnings)
 
 
 def create_job_tasks_router(
@@ -161,8 +171,11 @@ def create_job_tasks_router(
             with store.engine.begin() as connection:
                 begin_immediate(connection)
                 authorize(connection, profile_id, None)
-                return _with_job_labels(connection, pending_job_task_reminders(
-                    store, profile_id, connection=connection, authorize=job_authority))
+                unreadable = set()
+                reminders = pending_job_task_reminders(
+                    store, profile_id, connection=connection, authorize=job_authority,
+                    unreadable=unreadable)
+                return _reminder_list(connection, profile_id, reminders, unreadable)
         except (NoResultFound, PermissionError, ValueError):
             _not_found()
 
@@ -173,9 +186,11 @@ def create_job_tasks_router(
             with store.engine.begin() as connection:
                 begin_immediate(connection)
                 authorize(connection, profile_id, None)
-                return _with_job_labels(connection, queue_due_job_task_reminders(
+                unreadable = set()
+                reminders = queue_due_job_task_reminders(
                     store, profile_id, quiet_hours=policy, connection=connection,
-                    authorize=job_authority))
+                    authorize=job_authority, unreadable=unreadable)
+                return _reminder_list(connection, profile_id, reminders, unreadable)
         except (NoResultFound, PermissionError):
             _not_found()
         except ValueError:
@@ -191,7 +206,7 @@ def create_job_tasks_router(
                 authorize(connection, profile_id, None)
                 pending = pending_job_task_reminders(
                     store, profile_id, connection=connection,
-                    authorize=job_authority)
+                    authorize=job_authority, unreadable=set())
                 reminder = next((item for item in pending
                                  if item["reminder_id"] == reminder_id), None)
                 if reminder is None:

@@ -3,8 +3,7 @@ import type { JobTaskClient, JobTaskReminder } from './job-tasks';
 
 type Client = Pick<JobTaskClient, 'readReminders' | 'scanReminders' | 'acknowledgeReminder'>;
 
-const UNAVAILABLE =
-  'Task reminders could not be loaded. If your profile changed, refresh matches and try again.';
+const UNAVAILABLE = 'Task reminders could not be loaded. Try checking again.';
 
 /** Every pending reminder for one profile. Mount with a key per profile. */
 export function TaskReminderList({ profileId, client, onOpenJob }: {
@@ -37,7 +36,14 @@ export function TaskReminderList({ profileId, client, onOpenJob }: {
     {error && <p role="status">{error}</p>}
     {reminders?.length === 0 && <p>No task reminders are due.</p>}
     {reminders && reminders.length > 0 && <ul aria-label="Due reminders for this profile">
-      {reminders.map(reminder => <li key={reminder.reminder_id}>
+      {reminders.map(reminder => reminder.unavailable ? <li key={reminder.reminder_id}>
+        <strong>Warning:</strong> reminders for {reminder.job_title
+          ? `${reminder.job_title} at ${reminder.company}` : `job ${reminder.job_id}`} could not
+        be read and are not shown. Refresh matches, then check again.
+        <button type="button" onClick={() => onOpenJob(reminder.job_id)}>
+          Open job {reminder.job_title ?? reminder.job_id}
+        </button>
+      </li> : <li key={reminder.reminder_id}>
         <strong>{reminder.title}</strong> · {reminder.job_title} at {reminder.company} · due {reminder.due_at}
         <button type="button" onClick={() => onOpenJob(reminder.job_id)}>
           Open job for {reminder.title}
