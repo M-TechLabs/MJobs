@@ -267,11 +267,12 @@
     {
       "path": "apps/api/AREA.md",
       "title": "Product API",
-      "summary": "Own local profile input, durable discovery/operation routes, job reads and explicit mock application preparation/run/status. FastAPI/Pydantic interfaces are in OpenAPI at /docs. Requirements: MJ-REQ-181 and initial spine cross-area integration. No career fact inference, workflow truth in UI, or external submission switch. Personal operation rejects fictional discovery, preparation and mock-run before queueing; `/settings` reports the active mode. Public source collection remains available. Queued fixture work is also blocked by workers after a mode switch. Production startup refuses PERSONAL mode if the database contains mock routes. `POST /jobs/manual` persists explicitly entered job text and links through the canonical job, posting snapshot, application route and audit records. It never fetches the supplied URLs; retries require the same request key and content, while a new key creates a distinct record. `GET/PUT /profiles/{profile_id}/ai-task-settings` reads and persists non-secret provider/model choices per profile. Invalid selections fail closed without echoing submitted credentials or malformed values. `GET/PUT /profiles/{profile_id}/ai-cost-policy` persists bounded per-profile funnel thresholds. `GET /profiles/{profile_id}/ai-cost-plan` is a read-only preview over stored deterministic match scores; it makes no provider request and never creates documents. Validation errors omit submitted values. `POST /profiles/{profile_id}/ai-cost-plan/evaluate` requires the configured job-scoring provider and runs only after an explicit request. Validated advisory results, the applied cost policy, and non-secret provider/model identifiers are durably stored against the profile version used; profile changes during inference reject persistence. `GET /profiles/{profile_id}/ai-cost-plan/evaluations` returns bounded recent history for that profile. Neither route changes match scores or creates documents. `POST /profiles/{profile_id}/ai-cost-plan/evaluations/{run_id}/review-documents` persists explicit candidate review up to the run's saved document cap, rejects cross-profile and stale-profile decisions, and exposes the review in history. `POST /applications` can carry that evaluation run ID; the API refuses the AI-funnel preparation path unless the same profile explicitly reviewed that job. The existing preparation flow remains a second deliberate user action. `GET /profiles/{profile_id}/campaign-analytics` groups attributed saved-search discovery runs by campaign, source, and UTC day, with optional `start_at` and `end_at` bounds. Each run keeps the campaign configuration captured when the collection was queued. Match and application outcomes stay unknown until they have direct campaign attribution; these observed counts do not establish cause. Depends on domain/services/persistence; browser work belongs in workers. Contact and facts are bounded and strict; cross-origin mutations are rejected; default deployment publishes only localhost. Test: python -m unittest tests.integration.test_api_queue. Full user authentication, authorization, dashboard/API coverage and production exposure remain unimplemented.",
+      "summary": "Own local profile input, durable discovery/operation routes, job reads and explicit mock application preparation/run/status. FastAPI/Pydantic interfaces are in OpenAPI at /docs. Requirements: MJ-REQ-181 and initial spine cross-area integration. No career fact inference, workflow truth in UI, or external submission switch. Personal operation rejects fictional discovery, preparation and mock-run before queueing; `/settings` reports the active mode. Public source collection remains available. Queued fixture work is also blocked by workers after a mode switch. Production startup refuses PERSONAL mode if the database contains mock routes. `POST /jobs/manual` persists explicitly entered job text and links through the canonical job, posting snapshot, application route and audit records. It never fetches the supplied URLs; retries require the same request key and content, while a new key creates a distinct record. `GET/PUT /profiles/{profile_id}/ai-task-settings` reads and persists non-secret provider/model choices per profile. Invalid selections fail closed without echoing submitted credentials or malformed values. `GET/PUT /profiles/{profile_id}/ai-cost-policy` persists bounded per-profile funnel thresholds. `GET /profiles/{profile_id}/ai-cost-plan` is a read-only preview over stored deterministic match scores; it makes no provider request and never creates documents. Validation errors omit submitted values. `POST /profiles/{profile_id}/ai-cost-plan/evaluate` requires the configured job-scoring provider and runs only after an explicit request. Validated advisory results, the applied cost policy, and non-secret provider/model identifiers are durably stored against the profile version used; profile changes during inference reject persistence. `GET /profiles/{profile_id}/ai-cost-plan/evaluations` returns bounded recent history for that profile. Neither route changes match scores or creates documents. `POST /profiles/{profile_id}/ai-cost-plan/evaluations/{run_id}/review-documents` persists explicit candidate review up to the run's saved document cap, rejects cross-profile and stale-profile decisions, and exposes the review in history. `POST /applications` can carry that evaluation run ID; the API refuses the AI-funnel preparation path unless the same profile explicitly reviewed that job. The existing preparation flow remains a second deliberate user action. `GET /profiles/{profile_id}/campaign-analytics` groups attributed saved-search discovery runs by campaign, source, and UTC day, with optional `start_at` and `end_at` bounds. Each run keeps the campaign configuration captured when the collection was queued. Match and application outcomes stay unknown until they have direct campaign attribution; these observed counts do not establish cause. `GET /profiles/{profile_id}/source-submission-policy` returns the profile's MJ-REQ-125 source table (Greenhouse/Lever/Workday examples plus the unknown fallback), with an optional `provider` query for effective resolution; `PUT` requires the current profile version and the complete table. Its `autofill` and `autosubmit` values are preferences only: the global Auto Submit switch and the external-submission gate remain authoritative and external submission stays OFF. Depends on domain/services/persistence; browser work belongs in workers. Contact and facts are bounded and strict; cross-origin mutations are rejected; default deployment publishes only localhost. Test: python -m unittest tests.integration.test_api_queue. Full user authentication, authorization, dashboard/API coverage and production exposure remain unimplemented.",
       "requirements": [
+        "MJ-REQ-125",
         "MJ-REQ-181"
       ],
-      "sha256": "2d855c9356560620aa5c742f4cd06b93090c2d44634916df34d27f5f0f056df7"
+      "sha256": "64d59c2672203f35e4d6c79a7b7cc68bcfca55c1fcb5965607ab7c7b50bdb19a"
     },
     {
       "path": "apps/web/AREA.md",
@@ -372,7 +373,7 @@
         "MJ-REQ-121",
         "MJ-REQ-224"
       ],
-      "sha256": "84c95e3faaba750e91913db259f772588f37167f16f351cf6b6c88d20b22beba"
+      "sha256": "6032f899d2e3673cddb824e96d42296050774b27ed7f401824ad961fa41ba5cf"
     },
     {
       "path": "services/ats_detection/AREA.md",
@@ -433,9 +434,10 @@
         "MJ-REQ-016",
         "MJ-REQ-017.F06",
         "MJ-REQ-017.F07",
-        "MJ-REQ-017.S04"
+        "MJ-REQ-017.S04",
+        "MJ-REQ-017.S06"
       ],
-      "sha256": "49c6f87d69717e6b28011921e74c58d6264580a3188a65117ce669b37d5047b6"
+      "sha256": "2b13682222583db27e7f8978e74e33a5c23a0f19bcbcc31129db5c035b1ef074"
     },
     {
       "path": "services/documents/AREA.md",
@@ -452,7 +454,7 @@
         "MJ-REQ-156",
         "MJ-REQ-269"
       ],
-      "sha256": "e3d65782fd61becbbd290e27cde7a29304110325d60e687bc64fd77061d70600"
+      "sha256": "b5869a01386f7bb88ee8c5e07a8b59cc1d9485f554150037d832764c0bcad665"
     },
     {
       "path": "services/normalization/AREA.md",

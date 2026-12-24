@@ -106,11 +106,16 @@ class WorkdayApplicationAdapter(LeverApplicationAdapter):
             port = parsed.port
         except ValueError:
             return None
+        if not parsed.netloc.isascii():
+            return None
+        host = parsed.hostname or ""
+        if not host.isascii():
+            return None
         if (parsed.scheme.casefold() != "https"
                 or parsed.username is not None or parsed.password is not None
                 or port is not None or parsed.fragment):
             return None
-        host_match = _HOST.fullmatch(parsed.hostname or "")
+        host_match = _HOST.fullmatch(host)
         if host_match is None:
             return None
 

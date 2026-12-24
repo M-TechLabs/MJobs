@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-122.A01",
+  "parent_requirement": "MJ-REQ-122",
+  "github_issue": 346,
+  "provider": "greenhouse",
+  "recorded_at_utc": "2026-12-23T17:28:59Z",
+  "acceptance_status": "CANDIDATE_PENDING_INDEPENDENT_REVIEW_AND_HOSTED_CHECKS",
+  "scope": "Greenhouse application adapter review-first boundary: exact capability declaration, allowlisted route normalization, deterministic synthetic static markup fixtures, DOM metadata/validation/review gates, and hash-verified fixture document selection on HTTP loopback origins only.",
+  "base": {
+    "branch": "MulattoTech/dsh-346",
+    "base_revision": "7bae7457ab1732f949973dc68f0306feb50549a5",
+    "tested_source_revision": "519f5c730b035990bbf8c53e36d1989afbe9d33f",
+    "tested_source_tree": "d65b28aea3322b55f222a9344b3418ac4a348869",
+    "implementation_changed": false,
+    "source_changed": [
+      "tests/unit/test_greenhouse_adapter_346.py",
+      "tests/fixtures/adapter_346/greenhouse/ambiguous_controls.html",
+      "tests/fixtures/adapter_346/greenhouse/ambiguous_form.html",
+      "tests/fixtures/adapter_346/greenhouse/challenge.html",
+      "tests/fixtures/adapter_346/greenhouse/credential.html",
+      "tests/fixtures/adapter_346/greenhouse/custom_question.html",
+      "tests/fixtures/adapter_346/greenhouse/documents.html",
+      "tests/fixtures/adapter_346/greenhouse/expected_reports.json",
+      "tests/fixtures/adapter_346/greenhouse/invalid_metadata.html",
+      "tests/fixtures/adapter_346/greenhouse/no_controls.html",
+      "tests/fixtures/adapter_346/greenhouse/sensitive_identity.html",
+      "tests/fixtures/adapter_346/greenhouse/standard_contact.html"
+    ]
+  },
+  "capabilities": {
+    "route_normalization": true,
+    "form_metadata_extraction": true,
+    "human_review_for_uncertainty": true,
+    "mock_fixture_upload": true,
+    "document_upload": false,
+    "live_form_interaction": false,
+    "submission": false
+  },
+  "implemented": [
+    "The Greenhouse adapter remains the existing review-first implementation at services/applications/adapters/greenhouse.py and is registered under provider greenhouse in the shared provider registry.",
+    "Declared capabilities are asserted exactly: route normalization, metadata extraction, uncertainty review and mock fixture upload are supported; public document upload, live form interaction and submission are false, with no autofill, click, submit or confirmation surface.",
+    "Route normalization accepts only HTTPS boards.greenhouse.io or job-boards.greenhouse.io /{tenant}/jobs/{requisition} shapes, canonicalizes to https://boards.greenhouse.io/{tenant}/jobs/{requisition}, and rejects credentials, unexpected ports, malformed identifiers, lookalike hosts and conflicting caller tenant/requisition metadata.",
+    "Ten deterministic synthetic HTML fixtures with exact golden reports cover standard contact fields, custom questions, credential fields, sensitive identity fields, challenge-protected markup, document file controls, ambiguous controls, ambiguous forms, no controls and invalid metadata. Private decoy values and prompt text never appear in reports.",
+    "Contract tests prove value-free deterministic analysis without sockets or browser launch, fail-closed review/validation gates and DOM change detection, and loopback-only fixture upload that selects only hash-verified resume and cover-letter bytes and never submits.",
+    "Draft PR #1838 contract-matrix files (tests/unit/test_application_adapter_contract_matrix_225.py, tests/unit/test_application_adapter_fill_confirmation_225.py, tests/unit/test_application_adapter_contract.py) and services/applications/adapters/greenhouse.py are not modified by this slice."
+  ],
+  "previous_evidence": [
+    "docs/evidence/2026-10-10-greenhouse-application-adapter.json",
+    "docs/evidence/2026-10-11-connected-feature-batch.json"
+  ],
+  "validation": {
+    "tested_revision": "519f5c730b035990bbf8c53e36d1989afbe9d33f",
+    "focused_command": "python -m pytest -q tests/unit/test_greenhouse_adapter_346.py tests/unit/test_greenhouse_application_adapter.py tests/unit/test_application_form_review.py tests/unit/test_application_form_review_providers.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_greenhouse_lever_detection_declarations.py",
+    "focused_result": {
+      "status": "PASS",
+      "tests": 155,
+      "subtests": 71,
+      "failures": 0,
+      "skips": 0,
+      "junit_sha256": "AD622CC6BB48EEE1F777A5F67350C7DBFCB5BAAE6544F948EF404B556F946085"
+    },
+    "new_contract_file_command": "python -m pytest -q tests/unit/test_greenhouse_adapter_346.py",
+    "new_contract_file_result": {
+      "status": "PASS",
+      "tests": 5,
+      "subtests": 37,
+      "failures": 0,
+      "skips": 0
+    },
+    "repository_checks": {
+      "python -m tools.verification.catalogue": "PASS",
+      "python -m tools.verification.progress validate": "PASS",
+      "python -m tools.verification.progress_dashboard --check": "CURRENT",
+      "git diff --check": "PASS",
+      "python -m tools.verification.commit_provenance --commit HEAD": "PASS (source commit 519f5c730; evidence-only commit follows)"
+    },
+    "source_sha256": {
+      "tests/unit/test_greenhouse_adapter_346.py": "e433c2c3b5c7719f282a41bea7ffb909c4edee606922a74aa06e89920af3c51c",
+      "tests/fixtures/adapter_346/greenhouse/expected_reports.json": "b74110bbc12ed70f61eb776aa43e315ac747679ba086a2ae6878734224ae1954",
+      "services/applications/adapters/greenhouse.py": "385e6e900bb916e85945da0128fc6dcdcbe819ad35af5ef041293fa9dfde7607",
+      "services/applications/form_review.py": "7fafa1399fd1929ccdac7dfbe72d8c7d6343b919229517069e72fdcddb6dd093",
+      "services/applications/form_review_providers.py": "c5892ce1082741363a9b18b733b3c267546704a61e587c26f7c9ac19de9d6898",
+      "services/applications/provider_registry.py": "5ad16fb3a3cdf6385f0fbbe594944fc7fb89f5811f871e441d83e2fabd184f14"
+    }
+  },
+  "bounded_live_read_only_validation": {
+    "policy": {
+      "method": "GET",
+      "requests_per_url": 1,
+      "timeout_seconds": 8,
+      "redirects_followed": 0,
+      "credentials_used": false,
+      "accounts_used": false,
+      "raw_data_retained": false,
+      "form_interaction": false,
+      "user_agent": "MJobs-Greenhouse-Adapter-Validation/1.0 (+https://github.com/M-TechLabs/MJobs)"
+    },
+    "observations": [
+      {
+        "requested_url": "https://boards-api.greenhouse.io/v1/boards/greenhouse/jobs?content=true",
+        "http_status": 200,
+        "content_type": "application/json",
+        "response_bytes_read": 279428,
+        "response_sha256": "7ea0af3dd30f70df2cf6ca463bda1fb722285ec5dfe3aee3bb0a5672370fec47",
+        "job_count": 21,
+        "normalized_route": {
+          "provider": "greenhouse",
+          "tenant": "greenhouse",
+          "requisition": "8465801",
+          "url": "https://boards.greenhouse.io/greenhouse/jobs/8465801"
+        }
+      },
+      {
+        "requested_url": "https://job-boards.greenhouse.io/greenhouse/jobs/8465801?gh_jid=8465801",
+        "http_status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "response_bytes_read": 112457,
+        "response_sha256": "b421f35906cd22c7904582f56377ceb53dd9a0540dcb3ea1f6572b901537e01b",
+        "analysis": {
+          "status": "REVIEW_REQUIRED",
+          "reason": "CHALLENGE_PROTECTED",
+          "field_count": 0,
+          "field_types": [],
+          "review_reasons": []
+        },
+        "raw_values_retained": false
+      }
+    ],
+    "interpretation": "Two bounded unauthenticated read-only GETs were made. The public API returned the listed jobs and the adapter normalized one allowed job URL. Passing the fetched public HTML to the pure analyzer produced CHALLENGE_PROTECTED review-required with no fields; the adapter failed closed and no CAPTCHA, challenge, account, or anti-bot bypass was attempted."
+  },
+  "limitations": [
+    "Public ATS document upload, live form interaction, autofill and submission remain unsupported and are declared false; mock_fixture_upload is limited to HTTP loopback fixture origins with unambiguous resume and cover-letter controls.",
+    "The bounded live public job page was challenge-protected, so real-page form metadata extraction was not established; live evidence proves only allowed route normalization and fail-closed challenge review.",
+    "services/applications/adapters/greenhouse.py is unchanged from base 7bae7457ab1732f949973dc68f0306feb50549a5; this slice adds acceptance fixtures, contract tests and evidence rather than changing adapter behavior.",
+    "Draft PR #1838 (MJ-REQ-224) is open and adds mock_fixture_field_fill and mock_fixture_confirmation capability keys on its own branch; the new exact capability contract permits only those two optional fixture-scoped keys if present and does not modify PR #1838 files.",
+    "Independent non-author review and hosted CI checks have not been run on this local candidate commit."
+  ],
+  "not_run": [
+    "Chromium browser tests (including tests/browser/test_greenhouse_application_adapter.py)",
+    "Full tests/unit suite",
+    "PostgreSQL/Redis integration, Compose fixtures and browser journeys",
+    "Hosted GitHub Actions checks and independent review",
+    "Public ATS form filling, upload, confirmation or external submission (OFF)"
+  ],
+  "safety": {
+    "external_submission": "OFF",
+    "anti_bot_or_access_control_circumvention": "NONE",
+    "secrets_or_settings_changes": "NONE",
+    "push_or_pr": "NONE"
+  }
+}

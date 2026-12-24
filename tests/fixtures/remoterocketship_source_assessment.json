@@ -1,0 +1,52 @@
+{
+  "fixture_only": true,
+  "provider": "remoterocketship",
+  "registration": {
+    "registered": true,
+    "requires_explicit_sandbox_preview": true,
+    "credentials_accepted": false,
+    "collection_strategy": "MANUAL",
+    "health_state": "SANDBOX_PREVIEW_ONLY"
+  },
+  "capabilities": {
+    "DISCOVERY": true,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "expected_errors": {
+    "without_sandbox_preview": "SOURCE_PREVIEW_NOT_ENABLED",
+    "with_credentials": "SOURCE_CREDENTIALS_UNSUPPORTED",
+    "fetch": "SOURCE_UNSUPPORTED",
+    "normalize": "SOURCE_UNSUPPORTED"
+  },
+  "policy": {
+    "terms_url": "https://www.remoterocketship.com/terms/",
+    "terms_last_updated": "July 28, 2026",
+    "developer_docs_url": "https://www.remoterocketship.com/developers/",
+    "api_docs_url": "https://www.remoterocketship.com/openclaw/docs/",
+    "live_api_url": "https://www.remoterocketship.com/api/openclaw/jobs/",
+    "live_api_requires_active_paid_subscription": true,
+    "live_api_requires_personal_bearer_key": true,
+    "sandbox_url": "https://www.remoterocketship.com/api/openclaw/sandbox/",
+    "sandbox_documented": true,
+    "sandbox_is_fictional": true,
+    "sandbox_requires_key": false,
+    "sandbox_consumes_quota": false,
+    "scraping_prohibited": true,
+    "automated_browser_sessions_prohibited": true,
+    "request_bursts_mimicking_scraping_prohibited": true,
+    "max_response_cache_hours": 24,
+    "historical_archiving_prohibited": true,
+    "bulk_exports_prohibited": true,
+    "dataset_resale_prohibited": true,
+    "scraping_purchase_voids_refund_rights": true,
+    "live_provider_calls_attempted": false,
+    "paid_features_enabled": false,
+    "live_scraping_adapter_implemented": false,
+    "circumvention_attempted": false
+  }
+}
