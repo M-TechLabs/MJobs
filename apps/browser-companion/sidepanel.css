@@ -30,6 +30,9 @@ button.primary { background: #2548a8; border-color: #2548a8; color: #fff; }
 .hint { color: #58647b; font-size: 12px; }
 .boundary { background: #fff7e6; border-left: 3px solid #bd7d10; color: #60420c; font-size: 12px; padding: 8px 10px; }
 .status { color: #2548a8; font-weight: 650; min-height: 1.4em; }
+.resume-section { border-top: 1px solid #d8deea; margin-top: 10px; padding-top: 8px; }
+.resume-section button { margin: 6px 6px 0 0; }
+.resume-facts { margin: 6px 0 0 12px; }
 [hidden] { display: none !important; }
 
 @media (max-width: 320px) {
@@ -45,6 +48,7 @@ button.primary { background: #2548a8; border-color: #2548a8; color: #fff; }
   .hint { color: #b2bdd0; }
   .boundary { background: #3b311c; border-color: #d29a35; color: #f4d99b; }
   .status, .eyebrow { color: #9bb4ff; }
+  .resume-section { border-top-color: #3a455a; }
 }
 
 pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
