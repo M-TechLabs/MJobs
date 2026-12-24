@@ -19,6 +19,8 @@ from services.applications.mock_adapter import apply_mock
 from services.applications.preflight import latest_preflight
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from services.applications.browser_profile_metadata import read_browser_profile_metadata
+from services.applications.browser_profiles import browser_profile_path
 from tests.integration.test_spine import PROFILE
 
 
@@ -97,6 +99,12 @@ class AuthenticationMidFlowResumeTests(unittest.TestCase):
         self.assertEqual(history["attempts"][0]["state"], "AUTH_REQUIRED")
         self.assertEqual(history["attempts"][0]["error_code"], "AUTH_REQUIRED")
         self.assertFalse(history["external_submission_enabled"])
+        application_root = self.root / self.application_id
+        metadata = read_browser_profile_metadata(
+            application_root, browser_profile_path(application_root),
+            provider="mock-ats", site=self.origin)
+        self.assertEqual(metadata["status"], "AUTH_REQUIRED")
+        self.assertIs(metadata["likely_authenticated"], False)
 
         # Restart readback keeps AUTH_REQUIRED and the saved progress.
         self.store.engine.dispose()
@@ -212,6 +220,22 @@ class ReviewStageAuthFixtureTests(unittest.TestCase):
     def test_unknown_auth_expire_stage_is_rejected(self):
         with TestClient(create_mock_app()) as client:
             response = client.get("/ats/apply/A?auth_expire_at=submit")
+            self.assertEqual(response.status_code, 422)
+            self.assertIn('role="alert"', response.text)
+            self.assertNotIn("<form", response.text.lower())
+
+    def test_review_post_rejects_unknown_auth_expire_stage(self):
+        with TestClient(create_mock_app()) as client:
+            response = client.post("/ats/review/A?auth_expire_at=submit", data={})
+            self.assertEqual(response.status_code, 422)
+            self.assertIn('role="alert"', response.text)
+            self.assertNotIn("<form", response.text.lower())
+            self.assertEqual(client.get("/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+
+    def test_onepage_flow_rejects_review_auth_expire_stage(self):
+        with TestClient(create_mock_app()) as client:
+            response = client.get("/ats/apply/A?flow=onepage&auth_expire_at=review")
             self.assertEqual(response.status_code, 422)
             self.assertIn('role="alert"', response.text)
             self.assertNotIn("<form", response.text.lower())

@@ -239,6 +239,8 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
         if auth_expire_at not in {None, "review"}:
             return HTMLResponse('<p role="alert">Unknown fictional authentication stage</p>', status_code=422)
         one_page = flow == "onepage"
+        if one_page and auth_expire_at is not None:
+            return HTMLResponse('<p role="alert">Authentication stage unavailable for one-page flow</p>', status_code=422)
         with lock:
             challenge_complete = (completed_challenge_sessions.get(
                 request.cookies.get("mock_challenge_session")) == requisition_path)
@@ -778,6 +780,8 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
 
     @app.post("/ats/review/{requisition}", response_class=HTMLResponse)
     async def review(requisition: str, request: Request):
+        if request.query_params.get("auth_expire_at") not in {None, "review"}:
+            return HTMLResponse('<p role="alert">Unknown fictional authentication stage</p>', status_code=422)
         # Simulate a login that expired after the user-form work but before the
         # provider accepts the review request. The saved cookie keeps a later
         # explicit rerun working after the user signs in again.
