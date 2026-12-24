@@ -84,7 +84,7 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
             "Do you have a noncompete?",
             "noncompete",
             "Are you a minor?",
-            "minor",
+            "Will you be a minor?",
             "Can you work in the United States?",
             "What is your salary?",
             "What is your desired salary?",
@@ -106,6 +106,32 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 self.assertEqual(result["reason"], "UNMAPPED_REQUIRED_QUESTION")
                 self.assertEqual(result["mappings"], [])
                 self.assertNotIn(SECRET, str(result))
+
+    def test_ordinary_minor_current_pay_and_unicode_experience_questions_pass(self):
+        labels = (
+            "Describe a minor production incident you resolved.",
+            "How do you handle minor bugs during a release?",
+            "Have you worked with minor version upgrades?",
+            "How do you ensure current pay bands are competitive?",
+            "What current compensation systems have you used?",
+            "Do you have 18+ years of développement experience?",
+            "Do you have 18 years of développement experience?",
+            "Do you have 18 years or more of développement experience?",
+        )
+        for index, label in enumerate(labels):
+            with self.subTest(label=label):
+                item = {
+                    "id": f"ordinary-context-{index}",
+                    "label": label,
+                    "required": True,
+                    "requirements": {"profile_paths": ["email"]},
+                }
+                result = build_preflight_result(
+                    {**PROFILE, "email": "fixture@example.test"},
+                    ROUTE, questionnaire(item), {"resume", "cover-letter"},
+                )
+                self.assertEqual(result["result"], "PASS", result)
+                self.assertEqual(result["mappings"][0]["profile_paths"], ["email"])
 
 
 if __name__ == "__main__":

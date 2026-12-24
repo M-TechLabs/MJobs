@@ -15,12 +15,19 @@ from pathlib import Path
 _RULES_PATH = Path(__file__).with_name("legal_question_classifier.json")
 _RULES = json.loads(_RULES_PATH.read_text(encoding="utf-8"))
 
+_TOKEN_CLASS = _RULES["token_class"]
+
+
+def _compile_rule(pattern: str) -> re.Pattern[str]:
+    return re.compile(pattern.replace("{TOKEN}", _TOKEN_CLASS), re.IGNORECASE)
+
+
 LEGAL_QUESTION_CLASSES = {
-    path: re.compile(pattern, re.IGNORECASE)
+    path: _compile_rule(pattern)
     for path, pattern in _RULES["legal_classes"].items()
 }
 _PATTERNS = {
-    name: re.compile(pattern, re.IGNORECASE)
+    name: _compile_rule(pattern)
     for name, pattern in _RULES["patterns"].items()
 }
 

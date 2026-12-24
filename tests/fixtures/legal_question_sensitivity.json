@@ -99,7 +99,6 @@
     "Do you have a noncompete?",
     "noncompete",
     "Are you a minor?",
-    "minor",
     "Are you 18 years or older?",
     "Are you eighteen and over?",
     "Are you 18+?",
@@ -114,7 +113,10 @@
     "What is your date of birth?",
     "Do you have a disability?",
     "What is your medical condition?",
-    "What is your blood pressure?"
+    "What is your blood pressure?",
+    "current compensation?",
+    "What is your current pay?",
+    "Will you be a minor?"
   ],
   "ordinary_questions": [
     "Do you have over 18 years of experience?",
@@ -133,6 +135,14 @@
     "Have you built permission controls for internal services?",
     "How do pronouns work in TypeScript?",
     "Which programming languages have you used?",
-    "Which clinical software have you used at work?"
+    "Which clinical software have you used at work?",
+    "Describe a minor production incident you resolved.",
+    "How do you handle minor bugs during a release?",
+    "Have you worked with minor version upgrades?",
+    "How do you ensure current pay bands are competitive?",
+    "What current compensation systems have you used?",
+    "Do you have 18+ years of développement experience?",
+    "Do you have 18 years of développement experience?",
+    "Do you have 18 years or more of développement experience?"
   ]
 }

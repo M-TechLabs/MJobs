@@ -24,7 +24,8 @@ export type AnswerSuggestionPolicy = {
   minimum_question_match_confidence:number;
 };
 
-const compileQuestionPattern = (pattern:string) => new RegExp(pattern,'i');
+const tokenClass = legalQuestionClassifier.token_class;
+const compileQuestionPattern = (pattern:string) => new RegExp(pattern.replaceAll('{TOKEN}',tokenClass),'i');
 const sharedSensitiveQuestion = compileQuestionPattern(legalQuestionClassifier.patterns.sensitive_terms);
 const sharedLegalQuestionPatterns = [
   ...Object.values(legalQuestionClassifier.legal_classes),
