@@ -1,3 +1,9 @@
+# PR #2019 answer approval gate (#106) - 2026-12-24
+
+Source commit 46c2b8b03f6115fd36c05bb198b8aeda4f30b31b replaces the topic allowlist with explicit per-question approval of exact answer text. Draft, not armed. Full suites are left to hosted CI. Known local failure: the review-queue near-wording browser test (matcher already rejects that pair on the merge base). Evidence: docs/evidence/2026-12-24-mj-req-105-answer-approval.json. Next: independent review of the exact head.
+
+---
+
 # PR #1833 light base refresh - 2026-12-22 20:55 UTC
 
 Local tested merge source 2ba02c915234b839e47c1f3d49d053aff7db393f includes main 76d927eb3d792ecc97b15ebdc501daddd99067ba (two disjoint test files); guard and all services unchanged. Focused guard plus policy suite: 56 passed/97 subtests. Planning regeneration unchanged, dashboard CURRENT, catalogue/progress/provenance/diff PASS. Broader 128/114 evidence below is from the prior exact source; no heavy local gates rerun.
