@@ -43,6 +43,7 @@ def _unknown(reason: str, *, signals: list | None = None, document_sha256=None) 
         "signals": signals or [],
         "score": None,
         "score_kind": None,
+        "scoring_explanation": None,
     }
 
 
@@ -184,12 +185,34 @@ def evaluate_ats_resume_compatibility(
     # this package. A caller-supplied detector object cannot fill that gap.
     provider_verified = False
     # These raw caller hints are intentionally not consumed as verified records.
+    parser_refused = False
+    parser_unavailable = False
     try:
         if type(document_format) is str and len(document_format) <= 8 and document_format.casefold() in _FORMATS:
-            from services.career_profile.extraction import extract_resume_text
+            from services.career_profile.extraction import (
+                NATIVE_PARSER_START_FAILURE_WARNING,
+                NATIVE_PARSER_TIMEOUT_WARNING,
+                extract_resume_text,
+            )
             parser_result = extract_resume_text(document_bytes, document_format.casefold())
+            parser_warnings = parser_result.get("warnings")
+            parser_unavailable = (
+                parser_result.get("status") == "UNREADABLE"
+                and isinstance(parser_warnings, list)
+                and any(
+                    warning in {
+                        NATIVE_PARSER_TIMEOUT_WARNING,
+                        NATIVE_PARSER_START_FAILURE_WARNING,
+                    }
+                    for warning in parser_warnings
+                )
+            )
         else:
             parser_result = {"status": "UNKNOWN"}
+    except ValueError:
+        # The parser raises this for its size, page and archive limits. That is
+        # a local refusal to read these bytes, not a missing observation.
+        parser_result, parser_refused = {"status": "UNKNOWN"}, True
     except Exception:
         parser_result = {"status": "UNKNOWN"}
 
@@ -206,7 +229,11 @@ def evaluate_ats_resume_compatibility(
             else:
                 reason = "DOCUMENT_FORMAT_MISSING"
         elif rule["evaluator"] == "LOCAL_PARSER_TEXT_AVAILABLE":
-            if parser_result.get("status") == "READY_FOR_REVIEW":
+            if parser_refused:
+                status, reason = "NOT_OBSERVED", "LOCAL_TEXT_EXTRACTION_LIMIT_EXCEEDED"
+            elif parser_unavailable:
+                reason = "LOCAL_PARSER_OBSERVATION_UNKNOWN"
+            elif parser_result.get("status") == "READY_FOR_REVIEW":
                 status, reason = "OBSERVED", "LOCAL_TEXT_EXTRACTION_REPORTED_READY"
             elif parser_result.get("status") in {"UNREADABLE", "NEEDS_OCR"}:
                 status, reason = "NOT_OBSERVED", "LOCAL_TEXT_EXTRACTION_NOT_READY"
@@ -229,6 +256,36 @@ def evaluate_ats_resume_compatibility(
 
     has_known_signal = any(signal["status"] in {"OBSERVED", "NOT_OBSERVED"}
                            for signal in signals)
+    # This score summarizes only the local format/parser observations above.
+    # Provider-scoped rules and UNKNOWN observations have no verified weight.
+    scored_signals = [
+        signal for signal in signals
+        if signal["scope"] == "GENERIC"
+        and signal["applicability"] == "APPLICABLE"
+        and signal["status"] in {"OBSERVED", "NOT_OBSERVED"}
+        and signal["confidence"] > 0
+    ]
+    # An applicable rule that could not be observed makes the share unrepresentative:
+    # a format match alone must not read as a fully compatible parse.
+    if any(signal["applicability"] == "APPLICABLE" and signal["status"] == "UNKNOWN"
+           and signal["confidence"] > 0 for signal in signals):
+        scored_signals = []
+    total_weight = sum(signal["confidence"] for signal in scored_signals)
+    score = (
+        round(100 * sum(
+            signal["confidence"] for signal in scored_signals
+            if signal["status"] == "OBSERVED"
+        ) / total_weight)
+        if total_weight else None
+    )
+    scoring_explanation = ({
+        "basis": "confidence-weighted share of evaluated generic local format/parser signals observed",
+        "eligible_signal_ids": [signal["id"] for signal in scored_signals],
+        "excluded_unknown_signal_ids": [
+            signal["id"] for signal in signals if signal["status"] == "UNKNOWN"
+        ],
+        "denominator": total_weight,
+    } if score is not None else None)
     return {
         "schema_version": 1,
         "status": "AVAILABLE" if has_known_signal else "UNKNOWN",
@@ -240,6 +297,7 @@ def evaluate_ats_resume_compatibility(
         "document_sha256": digest,
         "input_sha256_after": hashlib.sha256(document_bytes).hexdigest(),
         "signals": signals,
-        "score": None,
-        "score_kind": None,
+        "score": score,
+        "score_kind": "LOCAL_FORMAT_PARSE_COMPATIBILITY" if score is not None else None,
+        "scoring_explanation": scoring_explanation,
     }
