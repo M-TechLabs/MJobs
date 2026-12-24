@@ -1,14 +1,14 @@
 """Persist the sanitized source collection failure category.
 
 Revision ID: 20261222sf01
-Revises: 20261221cp01
+Revises: 20261222au01
 """
 from alembic import op
 import sqlalchemy as sa
 
 
 revision = "20261222sf01"
-down_revision = "20261221cp01"
+down_revision = "20261222au01"
 branch_labels = None
 depends_on = None
 
