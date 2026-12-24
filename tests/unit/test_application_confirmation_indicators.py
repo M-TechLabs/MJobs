@@ -197,6 +197,9 @@ def test_missing_required_capture_field_cannot_be_a_verified_receipt(
         pytest.param({"timestamp": 143}, id="non-string-timestamp"),
         pytest.param({"timestamp": "not-a-timestamp"}, id="invalid-timestamp"),
         pytest.param({"timestamp": "2026-11-09T15:00:00"}, id="timezone-free-timestamp"),
+        pytest.param({"timestamp": "2026-11-09T15:00:00zz"}, id="repeated-utc-designator"),
+        pytest.param({"timestamp": "2026-11-09T15:00:00zzz"}, id="triple-utc-designator"),
+        pytest.param({"timestamp": "2026-11-09T15:00:00+00:00z"}, id="utc-designator-after-offset"),
         pytest.param(
             {"confirmation_url": "https://confirmation.example.invalid/thanks"},
             id="foreign-confirmation-origin",
@@ -223,6 +226,22 @@ def test_missing_required_capture_field_cannot_be_a_verified_receipt(
         pytest.param(
             {"confirmation_text": f"Your application is still being processed. {REFERENCE}"},
             id="unrecognized-confirmation-text",
+        ),
+        pytest.param(
+            {"confirmation_text": f"No application received: {REFERENCE}"},
+            id="application-received-negated",
+        ),
+        pytest.param(
+            {"confirmation_text": f"Confirmation ID not found: {REFERENCE}"},
+            id="confirmation-id-not-found",
+        ),
+        pytest.param(
+            {"confirmation_text": f"We have not received your application. {REFERENCE}"},
+            id="application-receipt-negated",
+        ),
+        pytest.param(
+            {"confirmation_text": f"Application received, but submission failed: {REFERENCE}"},
+            id="confirmation-followed-by-submission-failure",
         ),
         pytest.param(
             {"confirmation_text": "Thank you for applying."},

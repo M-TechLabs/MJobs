@@ -66,6 +66,26 @@ _CONFIRMATION_INDICATORS = (
     "confirmation id",
     "application reference",
 )
+_RECEIPT_TIMESTAMP = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"
+    r"(?:\.\d+)?(?:Z|z|[+-]\d{2}:\d{2})$"
+)
+_NEGATED_CONFIRMATION_PATTERNS = (
+    re.compile(
+        r"\b(?:no|not|never|without|unable|failed|failure|missing|absent|pending|"
+        r"unconfirmed|incomplete|declined|rejected|cancelled|canceled)\b"
+        r".{0,64}\b(?:application|submission|confirmation|receipt|reference)\b"
+    ),
+    re.compile(
+        r"\b(?:application|submission|confirmation|receipt|reference)\b"
+        r".{0,64}\b(?:not\s+(?:found|received|submitted|confirmed|completed|available|issued)|"
+        r"missing|absent|pending|failed|failure|incomplete|declined|rejected|cancelled|canceled)\b"
+    ),
+    re.compile(
+        r"\b(?:not|never)\b.{0,48}\b(?:received|submitted|confirmed|found|completed)\b"
+        r".{0,48}\b(?:application|submission|confirmation|receipt|reference)\b"
+    ),
+)
 _APOSTROPHE_TRANSLATION = str.maketrans({
     "\u2018": "'", "\u2019": "'", "\u02bc": "'",
     "\uff07": "'", "\u2032": "'",
@@ -283,6 +303,8 @@ def _receipt(client, application, requisition, *, observed_url=None,
         return None
     try:
         captured_at = captured_at.strip()
+        if not _RECEIPT_TIMESTAMP.fullmatch(captured_at):
+            return None
         if captured_at.endswith(("Z", "z")):
             captured_at = captured_at[:-1] + "+00:00"
         timestamp = datetime.fromisoformat(captured_at)
@@ -293,6 +315,8 @@ def _receipt(client, application, requisition, *, observed_url=None,
     normalized_text = " ".join(
         confirmation_text.translate(_APOSTROPHE_TRANSLATION).split()
     ).casefold()
+    if any(pattern.search(normalized_text) for pattern in _NEGATED_CONFIRMATION_PATTERNS):
+        return None
     if not any(phrase in normalized_text for phrase in _CONFIRMATION_INDICATORS):
         return None
     if reference.casefold() not in normalized_text:
