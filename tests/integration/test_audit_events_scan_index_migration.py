@@ -10,6 +10,8 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 
+from packages.persistence.store import Store
+
 
 MIGRATION = "20261222au01"
 PARENT = "20261221cp01"
@@ -54,6 +56,18 @@ class AuditEventsScanIndexMigrationTests(unittest.TestCase):
                         )
             finally:
                 engine.dispose()
+
+    def test_fresh_metadata_schema_matches_migration_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            url = f"sqlite:///{(Path(directory) / 'audit-index-metadata.db').as_posix()}"
+            store = Store(url)
+            try:
+                store.migrate()
+                indexes = {index["name"]: index for index in inspect(store.engine).get_indexes("audit_events")}
+                self.assertIn(INDEX, indexes)
+                self.assertEqual(indexes[INDEX]["column_names"], ["action", "entity_id", "timestamp"])
+            finally:
+                store.engine.dispose()
 
 
 if __name__ == "__main__":

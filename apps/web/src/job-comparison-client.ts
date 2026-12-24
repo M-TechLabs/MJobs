@@ -186,6 +186,14 @@ function nullableScore(value: unknown): value is number | null {
   return value === null || score(value);
 }
 
+function signedScore(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= -100 && value <= 100;
+}
+
+function nullableSignedScore(value: unknown): value is number | null {
+  return value === null || signedScore(value);
+}
+
 function normalizeProvenance(value: unknown): JobComparisonProvenance {
   if (!isRecord(value) ||
       Object.keys(value).some(key => !['source', 'evidence_ref'].includes(key)) ||
@@ -202,7 +210,7 @@ function normalizeContribution(value: unknown): JobComparisonContribution {
   if (!isRecord(value) || !hasExactKeys(value, [
     'dimension', 'weight', 'raw_score', 'weighted_contribution', 'explanation', 'provenance',
   ]) || !text(value.dimension, 100) || !score(value.weight) ||
-      !nullableScore(value.raw_score) || !nullableScore(value.weighted_contribution) ||
+      !nullableScore(value.raw_score) || !nullableSignedScore(value.weighted_contribution) ||
       !text(value.explanation)) {
     throw invalidResponse();
   }

@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REF-041",
+  "issue": 424,
+  "title": "Post-generation JD quality audit and bounded regeneration loop",
+  "acceptance_decision": "PARTIAL",
+  "recorded_at_utc": "2026-12-24T00:20:42Z",
+  "scope": "Verification-time completion record for MJ-REF-041. It executes the previously NOT_RUN PostgreSQL-gated document-generation audit and submission-route preflight cases through the guarded disposable PostgreSQL 17 fixture, re-runs the focused SQLite/unit suite and the mounted Chromium saved-resume feedback audit on the exact tested revision, reconciles the two declared original overlaps (MJ-REQ-096 and MJ-REQ-112) against canonical matrix and live issue state, and records the verification-time reference-matrix update. It does not claim the historical start-time matrix update, which remains missed and is not backdated.",
+  "source": {
+    "repository": "M-TechLabs/MJobs",
+    "branch": "MulattoTech/r-424",
+    "tested_revision": "64aa8f6f30a697969a78efa10113a1502f9c16d5",
+    "tested_tree": "73402557e7820cec2101b61d77f1b48deeebbdc2",
+    "tested_revision_subject": "Merge pull request #1977 from M-TechLabs/MulattoTech/local-ci-run",
+    "tested_revision_committed_at_utc": "2026-12-23T22:19:09Z",
+    "origin_main_at_test_time": "64aa8f6f30a697969a78efa10113a1502f9c16d5",
+    "recording_commit_changes": "Documentation and planning acceptance records only; no source or test file changed after the tested revision.",
+    "publication": "Draft PR pending at recording time; hosted CI / required NOT_RUN at recording time."
+  },
+  "merged_implementation_history": [
+    {
+      "pull_request": 1127,
+      "title": "[MJ-REF-041] Add JD quality audit and bounded regeneration",
+      "merged_at_utc": "2026-12-07T17:40:48Z",
+      "head": "5746618e09e3267f41e3626001a58bd82e37167a",
+      "merge_commit": "7479304c1a07da46f6ce3ec0ca742405346337ed"
+    },
+    {
+      "pull_request": 1445,
+      "title": "Validate persisted evidence before auditing a saved resume",
+      "merged_at_utc": "2026-12-14T02:16:46Z",
+      "head": "3ea99d2040942a49aac3617b8ec705b9d7172517",
+      "merge_commit": "030f462b236ad9474777086f8acf71b99aba2886"
+    },
+    {
+      "pull_request": 1583,
+      "title": "Show validated before-and-after resume regeneration audits",
+      "merged_at_utc": "2026-12-15T06:36:42Z",
+      "head": "3a21b56cd0ca41ff7c5510404d8b5b6e48110ff7",
+      "merge_commit": "39e59bd05229c271e0f9f4a86bb4b4bc3ceed4ce"
+    },
+    {
+      "pull_request": 1643,
+      "title": "Verify rejected regeneration preserves the prior revision after reopen",
+      "merged_at_utc": "2026-12-16T14:51:33Z",
+      "head": "59df4ff423e93742f2fad680c4e3aa37ed673839",
+      "merge_commit": "bc0ce625a67a8e2ded35d9d4ad51b92b088e53c6"
+    },
+    {
+      "pull_request": 1672,
+      "title": "Verify saved resume regeneration audit in Chromium",
+      "merged_at_utc": "2026-12-16T15:25:16Z",
+      "head": "494ff054eb8ea3bacf584503d935310e074f215f",
+      "merge_commit": "eb2211a1ab9ea0a9fdc8756503101483d8528a29"
+    },
+    {
+      "pull_request": 1673,
+      "title": "Record protected resume regeneration audit evidence",
+      "merged_at_utc": "2026-12-16T15:32:24Z",
+      "head": "8a054ed647121eff6994f5447971e6771c42a331",
+      "merge_commit": "837247a4cda7650a2297d16d042e931c4afe4ed8"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "AC1",
+      "criterion": "Define a bounded, testable capability and stable data/API contract.",
+      "result": "PASS",
+      "evidence": "Merged implementation provides the versioned jd_quality_audit schema, exact-term evidence, one-pass regeneration bound and receipt binding in services/documents/jd_quality.py, services/documents/generate.py, services/documents/quality_audit.py and services/documents/AREA.md, exercised on the tested revision."
+    },
+    {
+      "id": "AC2",
+      "criterion": "Preserve verified-fact provenance, local-first behavior, deterministic safety gates, and current submission policy.",
+      "result": "PASS",
+      "evidence": "Focused suite and PostgreSQL-gated suite passed on the exact tested revision. Approved-fact validation, exact paragraph-to-fact binding, saved-document history binding and submission-route preflight remain green. The mounted browser witness blocks all non-loopback requests and passed with zero external requests. No live provider, model or real submission call was made."
+    },
+    {
+      "id": "AC3",
+      "criterion": "Add automated tests and evidence; code presence is not PASS.",
+      "result": "PASS",
+      "evidence": "Executed on the exact tested revision 64aa8f6f30a697969a78efa10113a1502f9c16d5: focused SQLite/unit suite 76 passed, 31 skipped (only the PostgreSQL-gated cases), 60 subtests passed; guarded PostgreSQL 17 fixture run of the two PostgreSQL-gated modules 62 passed, 48 subtests passed, 0 skipped; mounted Chromium saved-resume feedback audit 1 passed. See executed_validation."
+    },
+    {
+      "id": "AC4",
+      "criterion": "Update the reference feature matrix and completion report when work begins and when verified.",
+      "result": "PARTIAL",
+      "evidence": "Verification-time update performed: planning/REFERENCE_GAP_MATRIX.json cites this record and carries the reconciled verification results, and this evidence record documents the completion state and remaining limits. The historical start-time matrix update was not performed when work began; docs/evidence/2026-12-06-mj-ref-041-jd-quality-audit.json records that miss as written and this record does not backdate it. Because the criterion names both the start-time and verification-time update, AC4 is not claimed as fully met."
+    },
+    {
+      "id": "AC5",
+      "criterion": "Implement independently unless license compatibility and attribution are explicitly verified.",
+      "result": "PASS",
+      "evidence": "Merged implementation is native MJobs code built against existing document provenance and validation contracts; no Personal JobPilot source, prompts, assets or tests were imported. No license or attribution exception is required or relied upon."
+    }
+  ],
+  "prerequisites": [
+    {
+      "requirement_id": "MJ-REQ-096",
+      "issue": 97,
+      "canonical_result": "PASS",
+      "issue_state": "CLOSED",
+      "closed_at_utc": "2026-10-04T20:00:19Z",
+      "acceptance_evidence": [
+        "docs/evidence/2026-09-29-mock-spine.md",
+        "docs/evidence/2026-09-30-user-testing.md",
+        "docs/evidence/2026-10-04-document-validation.json",
+        "docs/evidence/2026-10-04-document-validation-exact-head-ci.json",
+        "docs/evidence/2026-10-06-avoid-list.json"
+      ],
+      "reconciled_result": "PASS",
+      "note": "Canonical planning/CAPABILITY_MATRIX.json records PASS and the issue is closed; no new execution is claimed for this requirement by this record."
+    },
+    {
+      "requirement_id": "MJ-REQ-112",
+      "issue": 113,
+      "canonical_result": "PARTIAL",
+      "issue_state": "OPEN",
+      "acceptance_evidence": [
+        "docs/evidence/2026-12-14-mj-req-112-match-score-availability.json"
+      ],
+      "reconciled_result": "PARTIAL",
+      "note": "Issue #113 remains OPEN with the 2026-12-21 acceptance-gap comment naming broader connected/browser/provider-dependent/hosted/e2e acceptance as not yet proven. The canonical evidence record keeps criterion 5 PARTIAL ('Full literal matching-engine acceptance and deployed/isolated PostgreSQL regression remain open'). No MJ-REQ-112 acceptance was changed here. Because completion_policy.prerequisite_pass_required is true and this prerequisite is not PASS, prerequisite acceptance remains unmet and MJ-REF-041 stays PARTIAL."
+    }
+  ],
+  "executed_validation": {
+    "environment": {
+      "python": "Python 3.12.10 (C:\\Users\\Dylan\\AppData\\Local\\Programs\\Python\\Python312\\python.exe)",
+      "pythonpath_override": "PYTHONDONTWRITEBYTECODE=1",
+      "worktree": "C:\\Users\\Dylan\\orca\\workspaces\\MJobs\\r-424",
+      "head_at_start_and_test": "64aa8f6f30a697969a78efa10113a1502f9c16d5"
+    },
+    "focused_sqlite_and_unit": {
+      "command": "python -m pytest -q -rs tests/unit/test_jd_quality.py tests/unit/test_document_validation.py tests/integration/test_jd_quality_audit.py tests/integration/test_document_provenance.py tests/integration/test_document_generation_audit.py tests/integration/test_skill_order.py tests/integration/test_responsibility_tailoring.py tests/integration/test_application_prepare_route_binding.py tests/integration/test_submission_route_preflight.py",
+      "result": "76 passed, 31 skipped, 60 subtests passed in 78.83s",
+      "skips": "All 31 skips are the PostgreSQL-gated subclasses (5 DocumentGenerationAuditPostgresTests and 26 SubmissionRoutePreflightPostgresTests) reporting 'Requires isolated disposable PostgreSQL' / 'Disposable PostgreSQL URL is required'; they are executed in the separate guarded PostgreSQL fixture run below.",
+      "failures": 0
+    },
+    "postgresql_gated": {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 60 -- python -m pytest -q -rs tests/integration/test_document_generation_audit.py tests/integration/test_submission_route_preflight.py",
+      "fixture": {
+        "project": "mjobs-fixture-ee22b307ed06",
+        "container_id": "95dfaa4c3f59a98e2e8a923a11afa8ff9cb96d02a3915a43cb1808b4d57ac933",
+        "image": "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+        "loopback_endpoint": "127.0.0.1:54259",
+        "cleanup": "Guard reported 'Disposed PostgreSQL fixture mjobs-fixture-ee22b307ed06'; a follow-up docker ps -a filter for mjobs-fixture/guard/prepush containers returned no rows."
+      },
+      "result": "62 passed, 48 subtests passed in 79.31s (0:01:19); 0 skipped; 0 failures",
+      "coverage": "Runs both the SQLite/seeded base classes and the PostgreSQL-gated subclasses: DocumentGenerationAuditPostgresTests (5 cases) and SubmissionRoutePreflightPostgresTests (26 cases), including exact-document-kind history, committed-history immutability, rollback after audit insert, and concurrent single-claim probe consumption."
+    },
+    "mounted_browser": {
+      "prerequisite_build": [
+        "npm --prefix apps/web ci --offline --no-audit --no-fund -> added 232 packages in 4s",
+        "npm --prefix apps/web run build -> typecheck and vite build succeeded; dist/index.html 0.41 kB, dist/assets/index-Cwkzlomg.css 250.90 kB, dist/assets/index-CfrdLywE.js 1,647.84 kB"
+      ],
+      "command": "python -m pytest -q -rs tests/browser/test_document_history.py::DocumentHistoryBrowserTests::test_saved_resume_feedback_audit_is_mounted_from_local_preparation_history",
+      "result": "1 passed in 9.52s",
+      "scope": "Headless loopback Chromium under synthetic temporary SQLite/FIXTURE mode; asserts one approved feedback pass turns a supported omission into a mention, before/after counts, reload persistence, no internal fact IDs or artifact hashes exposed in the feedback view, and zero external requests."
+    },
+    "tested_source_blobs": {
+      "tests/unit/test_jd_quality.py": "3f5d09e21b4aef0c3befc634198e37fd23045524",
+      "tests/unit/test_document_validation.py": "c48bd8b69eb4d911e494c580c4d569d0f931dff9",
+      "tests/integration/test_jd_quality_audit.py": "ffe533ea9a35fd474dfef1f97001885a9a1a125b",
+      "tests/integration/test_document_provenance.py": "771eb0715faf5fefc485324a1375ab232c3e4050",
+      "tests/integration/test_document_generation_audit.py": "daaec2787663263af571794762a3f928971b0150",
+      "tests/integration/test_skill_order.py": "4dc0532dc0b5a24a24cef11f61f7f33032b653bd",
+      "tests/integration/test_responsibility_tailoring.py": "72626aad4351a31a83a9cbcc46785760828fdd78",
+      "tests/integration/test_application_prepare_route_binding.py": "bc3cd85571241b0c234fa16694c14778b3812214",
+      "tests/integration/test_submission_route_preflight.py": "a15a06268ed4fe211319a55bb0be773f7676c9c8",
+      "tests/browser/test_document_history.py": "037c6e0539000d1954315e49a41274785073b02a",
+      "services/documents/jd_quality.py": "ca76f5ad85ec767fc7e089a15929e0d79edf50ae"
+    },
+    "planning_and_repository_checks": {
+      "python -m tools.verification.catalogue": "PASS",
+      "python -m tools.verification.progress validate": "PASS",
+      "python -m tools.verification.progress_dashboard --check": "CURRENT (acceptance counts unchanged; PARTIAL remains PARTIAL)",
+      "python -m tools.mjobs_reconcile_planning --apply": "RAN; resulting changes reviewed and only MJ-REF-041 evidence/note retained (no acceptance status change)",
+      "git diff --check": "PASS",
+      "python -m tools.verification.commit_provenance --commit HEAD": "PASS (documentation/planning-only commit has no source-code changes)"
+    },
+    "provider_or_submission_calls": "NONE; external real submissions remain OFF",
+    "hosted_execution": "NOT_RUN on the tested revision; hosted CI / required runs on the draft PR head."
+  },
+  "limitations": [
+    "AC4 remains PARTIAL: the matrix/completion update was performed at verification time, but the start-time matrix update was missed when work began and cannot be truthfully backdated.",
+    "Prerequisite MJ-REQ-112 remains PARTIAL and issue #113 remains OPEN; its broader acceptance and remaining fixes are owned outside #424 and are not established by this record, so MJ-REF-041 remains PARTIAL under completion_policy.prerequisite_pass_required.",
+    "The mounted Chromium witness covers one synthetic supported-omission preparation and one loopback headless Chromium run on the tested revision; other browser routes and live/provider behavior were not exercised.",
+    "The PostgreSQL fixture run covers the two PostgreSQL-gated modules for this slice; other unrelated PostgreSQL suites were not run.",
+    "No live provider, model provider, deployment or real external submission was exercised; those remain NOT_RUN by policy.",
+    "Hosted CI / required and independent non-author review are not claimed by this record and remain required on the draft PR."
+  ],
+  "disposition": "PostgreSQL-gated document-generation audit and submission-route preflight cases now pass on exact tested revision 64aa8f6f30a697969a78efa10113a1502f9c16d5 using the guarded disposable PostgreSQL 17 fixture; focused SQLite/unit tests and the mounted Chromium saved-resume feedback audit also pass. The verification-time matrix/completion update is recorded, but the missed historical start-time update is not backdated and prerequisite MJ-REQ-112 is still PARTIAL/OPEN, so MJ-REF-041 remains PARTIAL and issue #424 remains open."
+}

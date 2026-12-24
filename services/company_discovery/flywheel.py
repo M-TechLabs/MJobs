@@ -21,8 +21,8 @@ from services.company_discovery.domains import (
     normalize_domain, record_company_domain, resolve_verified_company_domain,
 )
 from services.company_discovery.endpoints import (
-    machine_readable_job_endpoints, parse_public_job_feed, parse_structured_html_jobs,
-    structured_employer_observations,
+    documented_feed_admission, machine_readable_job_endpoints, parse_public_job_feed,
+    parse_structured_html_jobs, structured_employer_observations,
 )
 from services.company_discovery.fetch_policy import bounded_get
 from services.company_discovery.quality import record_known_feed_failure
@@ -678,6 +678,26 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                     feed_response = bounded_get(client, feed["url"], str(careers.url))
                     feed_available = True
                     feed_jobs = parse_public_job_feed(feed_response.text, feed["strategy"])
+                    if "declaration" in feed:
+                        headers = getattr(feed_response, "headers", None)
+                        response_media_type = None
+                        try:
+                            if headers is not None:
+                                response_media_type = headers.get("content-type")
+                                if response_media_type is None:
+                                    for key, value in headers.items():
+                                        if str(key).casefold() == "content-type":
+                                            response_media_type = value
+                                            break
+                        except (AttributeError, TypeError):
+                            response_media_type = None
+                        admission = documented_feed_admission(
+                            feed,
+                            body=feed_response.text,
+                            response_media_type=response_media_type,
+                            final_url=str(getattr(feed_response, "url", "") or "") or None,
+                        )
+                        feed = admission["feed"]
             except (httpx.HTTPError, ValueError, PublicFetchError) as failure:
                 if not feed.get("_inline"):
                     record_known_feed_failure(store, company_id=resolved['company_id'],

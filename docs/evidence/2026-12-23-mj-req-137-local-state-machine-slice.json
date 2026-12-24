@@ -1,0 +1,54 @@
+{
+  "requirement_id": "MJ-REQ-137",
+  "github_issue": 138,
+  "status": "PARTIAL",
+  "starting_revision": "6ad24e00f388b5d59307478e8748599e91057605",
+  "tested_revision": "2397ae6f6d477256d56184f192a8d24faa1df864",
+  "tested_tree": "a8e3a2fc2c01167ab4ed15802e26242bf46ea2e7",
+  "scope": "Local state-machine boundary slice: Store.transition rejects confirmation payloads on non-CONFIRMED targets and restricts exact same-state replay to explicit graph self-edges (plus the documented CONFIRMED retry). SQLite tests now cover every persisted application state for expiry-recovery edge legality, submission admission refusal, confirmation-recovery refusal before provider access, unknown target rejection, and terminal/uncertain replay rejection.",
+  "changed_paths": [
+    "packages/persistence/store.py",
+    "tests/unit/test_application_state_machine_137.py",
+    "tests/integration/test_live_submission_intent_admission.py",
+    "tests/integration/test_application_confirmation_recovery.py"
+  ],
+  "validation": {
+    "state_machine_unit": {
+      "command": "python -m pytest -q tests/unit/test_application_state_machine_137.py tests/unit/test_application_state_contract.py",
+      "result": "PASS",
+      "tests": 36,
+      "subtests": 620
+    },
+    "state_consumers_integration": {
+      "command": "python -m pytest -q tests/integration/test_live_submission_intent_admission.py tests/integration/test_application_confirmation_recovery.py",
+      "result": "PASS",
+      "tests": 24,
+      "subtests": 52
+    },
+    "related_regression": {
+      "command": "python -m pytest -q tests/integration/test_application_state_machine_postgres.py tests/integration/test_application_reprepare.py tests/integration/test_application_confirmation_recovered_attempt.py tests/unit/test_application_review_queue.py tests/integration/test_worker_lifecycle.py",
+      "result": "PASS",
+      "tests": 51,
+      "skips": 5,
+      "subtests": 20,
+      "note": "Skipped cases include the three guarded PostgreSQL fixture cases in test_application_state_machine_postgres.py; no PostgreSQL server or Docker stack was started."
+    },
+    "fleet_review_preload": {
+      "command": "python -m pytest -q tests/integration/test_fleet_t13_worker_review.py tests/unit/test_worker_fork_import_preload.py",
+      "result": "PASS",
+      "tests": 10
+    },
+    "static": {
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "CURRENT",
+      "git_diff_check": "PASS"
+    }
+  },
+  "limitations": [
+    "Guarded PostgreSQL recovery, concurrent/stale transition rejection, restart readback and idempotence cases remain NOT_RUN (no Docker/PostgreSQL slot grant; no PostgreSQL server started). A PostgreSQL oracle for Store.transition concurrency/stale/idempotence still needs to be added and executed under a granted slot.",
+    "Mounted browser/API confirmation-flow acceptance was NOT_RUN for this slice because the web distribution was not built in this worktree; existing connected flow tests were not modified.",
+    "Canonical acceptance matrices and PR queue entries were not changed; MJ-REQ-137 and issue #138 remain PARTIAL and open for coordinator-owned acceptance, review and publication.",
+    "No push, PR, GitHub write, external service call or real application submission was performed."
+  ]
+}
