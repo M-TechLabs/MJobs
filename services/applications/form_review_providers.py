@@ -24,6 +24,11 @@ _ASCII_ROUTE_PROVIDERS = frozenset({
     "greenhouse", "lever", "ashby", "breezy", "icims", "oracle_taleo",
     "generic_html", "dayforce",
 })
+# Built-ins whose saved-page review never yields fields. Their inspection needs a
+# live DOM (or, for BambooHR, is not implemented), so the durable review reports
+# only a reason code and the user completes the form manually.
+_DOM_ONLY_PROVIDERS = frozenset({"smartrecruiters", "workable", "teamtailor"})
+_NO_SAVED_PAGE_FIELDS = _DOM_ONLY_PROVIDERS | {"bamboohr"}
 _RAW_ROUTE_IDENTITY = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*)([^?#]*)")
 
 
@@ -62,6 +67,17 @@ def _raw_route_identity_valid(provider, route_url, route_metadata):
                         or any(ord(character) < 32 for character in value)):
                     return False
     return True
+
+
+def saved_page_field_review(provider, *, registry=None) -> bool | None:
+    """Say whether saved-page review can list fields for a built-in adapter.
+
+    ``None`` means unstated: extension adapters and unknown providers.
+    """
+    normalized_provider = _provider_name(provider)
+    if not is_builtin_provider(normalized_provider, registry=registry):
+        return None
+    return normalized_provider not in _NO_SAVED_PAGE_FIELDS
 
 
 def normalize_application_route(provider, route_url, *, route_metadata=None,
@@ -280,7 +296,7 @@ def analyze_application_form(provider, html, *, route_url, registry=None) -> dic
             return adapter.analyze_form(html, route_url=route["url"])
         if normalized_provider == "dayforce":
             return adapter.analyze_form(html, route_url=route["url"])
-        if normalized_provider in {"smartrecruiters", "workable", "teamtailor"}:
+        if normalized_provider in _DOM_ONLY_PROVIDERS:
             # These adapters require computed DOM visibility/interactivity and
             # challenge observations. Static HTML cannot establish those facts.
             return {"status": "REVIEW_REQUIRED", "reason": "DOM_INSPECTION_REQUIRED", "fields": []}
