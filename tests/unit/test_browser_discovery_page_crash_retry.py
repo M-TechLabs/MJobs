@@ -391,7 +391,7 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
         check = _Check()
         source = BrowserCollection("fixture", check=check, trusted_origin=ORIGIN,
                                   rate_limit=1)
-        with patch("services.discovery.sources.browser.time.monotonic", side_effect=(0.0, 0.0)), \
+        with patch("services.discovery.sources.browser.time.monotonic", return_value=0.0), \
              patch("services.discovery.sources.browser.time.sleep",
                    side_effect=OperationCancelled()):
             source._wait_for_rate_limit()

@@ -10,7 +10,6 @@ import json
 import os
 import re
 import sys
-import threading
 import time
 from urllib.parse import urldefrag, urlsplit
 
@@ -23,7 +22,7 @@ from services.discovery.sources.contract import (
 from services.discovery.pause import DiscoveryPaused
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.browser_bounds import BrowserBudget
-from services.discovery.sources.http_client import RequestPolicy, SourceHttpClient
+from services.discovery.sources.http_client import RateGate, RequestPolicy, SourceHttpClient
 from services.discovery.sources.structured_text import structured_text
 
 
@@ -281,8 +280,7 @@ class BrowserCollection:
         self.check = check or (lambda: None)
         self.request_timeout = request_timeout
         self.rate_limit = rate_limit
-        self._rate_limit_lock = threading.Lock()
-        self._last_request = None
+        self._rate_gate = RateGate()
         self.origin = _origin(trusted_origin) if trusted_origin is not None else _configured_origin(tenant)
         self.status = "NOT_CHECKED"
 
@@ -295,26 +293,13 @@ class BrowserCollection:
 
     def _wait_for_rate_limit(self):
         """Admit each permitted document request under the configured source cap."""
-        interval = 60.0 / self.rate_limit
-        while True:
-            self.check()
-            with self._rate_limit_lock:
-                now = time.monotonic()
-                wait = (0 if self._last_request is None else
-                        self._last_request + interval - now)
-                if wait <= 0:
-                    self._last_request = now
-                    return
-            remaining = getattr(self.check, "remaining_seconds", None)
-            if callable(remaining):
-                budget = remaining()
-                if budget <= 0:
-                    self.check()
-                    raise SourceError("SOURCE_TIME_LIMIT")
-                sleep_for = min(wait, _RATE_LIMIT_POLL_SECONDS, budget)
-            else:
-                sleep_for = min(wait, _RATE_LIMIT_POLL_SECONDS)
-            time.sleep(sleep_for)
+        remaining = getattr(self.check, "remaining_seconds", None)
+        self._rate_gate.wait(
+            self.rate_limit,
+            check=self.check,
+            poll_interval=_RATE_LIMIT_POLL_SECONDS,
+            remaining_seconds=remaining if callable(remaining) else None,
+        )
 
     def _fetch_document(self, url: str) -> tuple[bytes, str]:
         """Read one already-origin-checked document with byte and time ceilings."""

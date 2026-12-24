@@ -85,6 +85,42 @@ class RateGate:
         self.lock = threading.Lock()
         self.last_request = None
 
+    def wait(self, rate_limit, *, check, poll_interval=CANCELLATION_POLL_INTERVAL,
+             remaining_seconds=None):
+        """Reserve the next request slot and wait for it without busy spinning.
+
+        The reservation and the post-wake rebase are shared by every adapter
+        and SourceHttpClient so overdue wakeups cannot create back-to-back
+        provider requests. ``remaining_seconds`` lets a caller cap sleep slices
+        to an active operation budget; an exhausted budget raises the stable
+        SOURCE_TIME_LIMIT code before dispatch.
+        """
+        interval = 60.0 / rate_limit
+        with self.lock:
+            now_mono = time.monotonic()
+            # Recheck actual admission time after every wake so overdue callers
+            # cannot consume expired reservations together and create a burst.
+            scheduled = (now_mono if self.last_request is None
+                         else max(now_mono, self.last_request + interval))
+            self.last_request = scheduled
+        wait = scheduled - time.monotonic()
+        while wait > 0:
+            check()
+            sleep_for = min(wait, poll_interval)
+            if remaining_seconds is not None:
+                budget = remaining_seconds()
+                if budget <= 0:
+                    check()
+                    raise SourceError("SOURCE_TIME_LIMIT")
+                sleep_for = min(sleep_for, budget)
+            time.sleep(sleep_for)
+            wait = scheduled - time.monotonic()
+        # A late wake must not leave an expired reservation that lets the next
+        # caller dispatch back-to-back: rebase spacing on actual admission.
+        with self.lock:
+            self.last_request = max(self.last_request, time.monotonic())
+        check()
+
 
 @dataclass(frozen=True)
 class RequestPolicy:
@@ -284,24 +320,7 @@ class SourceHttpClient:
         # Admission belongs to the request budget too, including callers whose
         # explicit deadline is shorter than the durable worker's budget.
         check = self.check if check is None else check
-        interval = 60.0 / self.rate_limit
-        with self._rate_lock:
-            now_mono = time.monotonic()
-            # Recheck actual admission time after every wake so overdue callers
-            # cannot consume expired reservations together and create a burst.
-            scheduled = (now_mono if self._last_request is None
-                         else max(now_mono, self._last_request + interval))
-            self._last_request = scheduled
-        wait = scheduled - time.monotonic()
-        while wait > 0:
-            check()
-            time.sleep(min(wait, poll_interval))
-            wait = scheduled - time.monotonic()
-        # A late wake must not leave an expired reservation that lets the next
-        # caller dispatch back-to-back: rebase spacing on actual admission.
-        with self._rate_lock:
-            self._last_request = max(self._last_request, time.monotonic())
-        check()
+        self._rate_gate.wait(self.rate_limit, check=check, poll_interval=poll_interval)
 
     def _budget_exhausted(self):
         factory = self.policy.budget_exhausted_error
