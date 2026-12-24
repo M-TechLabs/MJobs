@@ -5,10 +5,12 @@ on this slice. Synthetic fixtures only; no submissions or provider calls.
 
 ## Tested revision
 
-- Source and tests: `15578258284e5c8a2b6fb16ce8bd1e73e5dca0df` on branch
+- Source and tests: `95f14f736a14d6fd4f12e09a04f011a545294f4b` on branch
   `MulattoTech/466-outcome-acceptance-gap`, based on `origin/main`
-  `5da895f515d39ac8ee535070b563b12401799aad`. The prior history/timezone source commit is
-  `e2eb0bac2a0b5258d034a496161d89f511878142`; the screenshots remain the comparable UI states
+  `3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b` (includes merged PR #2052). This review follow-up
+  includes migration reparenting `dae492e852bd3a7dbc8e235657ef4e86467cab87`; earlier
+  feature/history source commits include `15578258284e5c8a2b6fb16ce8bd1e73e5dca0df` and
+  `e2eb0bac2a0b5258d034a496161d89f511878142`. The screenshots remain the comparable UI states
   because these follow-ups do not change the bound-panel layout.
 - This evidence file is a documentation-only follow-up commit; no source changed after the
   tested revision above.
@@ -17,9 +19,14 @@ on this slice. Synthetic fixtures only; no submissions or provider calls.
 
 - Added revision `20261224ro01` in
   `migrations/versions/20261224ro01_resume_outcome_history.py`, parent (down revision)
-  `20261222au01` (current `origin/main` head). Queued PR #2052 adds `20261223ak01`, which this
-  slice does not edit or depend on. PR #2052 was still open at the time of this report, so the
-  migration has not been reparented yet; reparent onto `20261223ak01` after #2052 merges.
+  `20261223ak01` after merging `origin/main` `3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b`
+  (which contains PR #2052's `20261223ak01`). PR #2087's `20261224jd01` chains on
+  `20261224ro01`, so **#2076 must merge first and #2087 second**; on this branch alone the
+  single head is `20261224ro01`, and after both merge the single head is `20261224jd01`.
+- The main migration test `tests/integration/test_application_kit_manifest_migration_465.py`
+  now derives the current single head dynamically and asserts `20261223ak01` remains an
+  ancestor instead of asserting it is the head or the post-refusal version; the populated
+  downgrade refusal error and unchanged Alembic version checks remain intact.
 
 ## Changed behaviour
 
@@ -52,19 +59,37 @@ on this slice. Synthetic fixtures only; no submissions or provider calls.
   applications remains refused (422 `RESUME_OUTCOME_NOT_REAL`). Binding/event corrections
   restore the same REAL-only guard; only retraction is exempt. The recording control offers a
   direct retraction action for non-REAL applications without reading or saving new reports.
-- **Restore and revival review fixes.** Backup export includes `applied_on`, and both restore
-  validation layers require a valid calendar day and carry it into the restored binding so the
-  analytics window is unchanged after restore. Revival after a retraction archives the
-  tombstoned revision snapshot before incrementing the active revision. A negative timezone
-  offset with `applied_on` omitted derives the legacy UTC day without rejecting the current UTC
-  day as future.
+- **Restore and revival review fixes.** Backup export includes `applied_on`; new exports
+  must carry a valid calendar day and restore carries it into the restored binding so the
+  analytics window is unchanged after restore. Old schema-2 backups whose outcome binding row
+  predates `applied_on` remain restorable: when `applied_on` is absent on a schema-2 backup,
+  both restore validation layers derive the UTC calendar day from the binding's `reported_at`
+  date (matching the migration's backfill of existing rows). This keeps older valid backups
+  recoverable because #466 does not require rejecting them; a present `applied_on` that is
+  null, malformed, future, or missing on a non-schema-2 backup still fails closed. Covered by
+  `test_schema2_backup_without_applied_on_restores_derived_day` and the forged-field refusal
+  test. Revival after a retraction archives the tombstoned revision snapshot before
+  incrementing the active revision. A negative timezone offset with `applied_on` omitted
+  derives the legacy UTC day without rejecting the current UTC day as future.
 - **Headless recorder browser test.** `tests/browser/test_resume_outcome_recorder_connected.py`
   drives the mounted recording control in headless Chromium: save with a chosen applied date,
   record an outcome, correct the applied date, observe the analytics window move, correct and
   retract outcomes, retract the resume report, re-report after retraction, and verify a user in
   `Pacific/Kiritimati` (UTC+14) can save their local today.
 
-## Checks (Windows, Python 3.12, Node 27, SQLite, synthetic fixtures)
+## Checks on review-fix revision (Windows, Python 3.12, SQLite, synthetic fixtures)
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest -q tests/integration/test_application_kit_manifest_migration_465.py tests/integration/test_migration_graph.py tests/integration/test_resume_outcome_backup_restore.py` | 11 passed, 13 subtests passed |
+| `python -m pytest -q tests/unit/test_profile_restore.py -k 'outcome or applied or restore_plan or invalid'` | 3 passed, 12 subtests passed (16 deselected) |
+| `git diff --check` | PASS |
+| `python -m tools.verification.commit_provenance --commit 95f14f736a14d6fd4f12e09a04f011a545294f4b` | PASS |
+| PostgreSQL retry suite `tests/integration/test_resume_outcome_retries_postgres.py` | NOT_RUN: needs `MJOBS_TEST_POSTGRES_URL` and a fixture slot |
+| Gitleaks local scan | NOT_RUN: gitleaks is not run as a local binary; CI secret scan remains the gate |
+| Hosted `CI / required`, independent review, full suites | NOT_RUN |
+
+## Earlier checks at `15578258284e5c8a2b6fb16ce8bd1e73e5dca0df` (historical; rerun subsets above)
 
 | Check | Result |
 | --- | --- |
@@ -79,9 +104,6 @@ on this slice. Synthetic fixtures only; no submissions or provider calls.
 | `python -m tools.verification.catalogue` | PASS |
 | `git diff --check` | PASS |
 | `python -m tools.verification.commit_provenance --commit 15578258284e5c8a2b6fb16ce8bd1e73e5dca0df` | PASS |
-| PostgreSQL retry suite `tests/integration/test_resume_outcome_retries_postgres.py` | NOT_RUN: needs `MJOBS_TEST_POSTGRES_URL` and a fixture slot |
-| Gitleaks local scan | NOT_RUN: gitleaks is not run as a local binary; CI secret scan remains the gate |
-| Hosted `CI / required`, independent review, full suites | NOT_RUN |
 
 ## UI/UX evidence
 
