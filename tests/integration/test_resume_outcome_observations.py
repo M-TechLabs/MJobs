@@ -88,6 +88,16 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
             connection.execute(m.documents.insert().values(**document))
         return second_application_id, second_document_id
 
+    def alternative_resume_document(self, label="alternative"):
+        """Add a distinct immutable resume revision to the same application."""
+        document = dict(self.resume_document())
+        document["id"] = f"resume-outcome-{label}-resume"
+        document["version"] = document["version"] + 1
+        document["sha256"] = {**document["sha256"], "txt": "d" * 64}
+        with self.store.engine.begin() as connection:
+            connection.execute(m.documents.insert().values(**document))
+        return document
+
     def test_same_resume_variant_aggregates_across_applications(self):
         first = self.bind()
         second_application_id, second_document_id = self.second_application_resume_document()
@@ -106,12 +116,32 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
         self.assertEqual(len(analysis["versions"]), 1)
         variant = analysis["versions"][0]
         self.assertEqual(variant["variant_id"], first["variant_id"])
+        self.assertTrue(variant["label"].startswith("Resume variant "))
         self.assertEqual(variant["variant_identity"], "TEXT_SHA256")
         self.assertEqual(variant["sample_size"], 2)
         self.assertEqual(variant["counts"]["response"], 1)
         self.assertEqual(variant["counts"]["screen"], 1)
         self.assertEqual(variant["document_versions"], [1, 2])
         self.assertEqual(analysis["sample_size"], 2)
+
+    def test_distinct_resume_text_variants_have_distinct_labels(self):
+        first = self.bind()
+        second_application_id, second_document_id = self.second_application_resume_document("distinct")
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.documents).where(
+                m.documents.c.id == second_document_id).values(
+                    sha256={"txt": "e" * 64}))
+        second = report_submitted_resume_version(
+            self.store, "fixture", second_application_id, second_document_id,
+            "2026-11-01T10:00:00+00:00", "bind-distinct",
+        )
+        self.assertNotEqual(first["variant_id"], second["variant_id"])
+        analysis = analyze_resume_outcomes(self.store, "fixture")
+        self.assertEqual(len(analysis["versions"]), 2)
+        labels = [variant["label"] for variant in analysis["versions"]]
+        self.assertEqual(len(set(labels)), 2)
+        self.assertTrue(all(label.startswith("Resume variant ") for label in labels))
+        self.assertNotIn("e" * 64, str(analysis))
 
     def test_exact_version_and_observations_survive_reprepare_and_restart(self):
         original = self.resume_document()
@@ -530,6 +560,138 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
             self.assertEqual(response.status_code, 422, response.text)
             self.assertEqual(response.json()["detail"]["code"], "RESUME_OUTCOME_NOT_REAL")
         self.assertEqual(self.client.get("/profiles/fixture/resume-outcomes").json()["sample_size"], 0)
+
+    def test_reports_can_be_corrected_and_retracted_without_leaving_analytics_history(self):
+        original = self.resume_document()
+        base = f"/profiles/fixture/applications/{self.application_id}/resume-outcomes"
+        bound = self.bind()
+        alternative = self.alternative_resume_document()
+        self.assertEqual(bound["applied_on"], "2026-11-01")
+        self.assertEqual(self.client.get(base).json()["binding"]["applied_on"], "2026-11-01")
+
+        observed = record_observed_outcome(
+            self.store, "fixture", self.application_id, "INTERVIEW",
+            "2026-11-03T10:00:00+00:00", "correctable-interview")
+        self.assertRegex(observed["event_id"], r"^[a-f0-9]{64}$")
+        saved = self.client.get(base).json()
+        self.assertEqual([event["event_id"] for event in saved["events"]],
+                         [observed["event_id"]])
+
+        # Correcting the applied date moves the version between time windows.
+        corrected_binding = self.client.patch(base + "/binding", json={
+            "document_id": alternative["id"],
+            "reported_at": "2026-11-02T00:00:00+00:00",
+        })
+        self.assertEqual(corrected_binding.status_code, 200, corrected_binding.text)
+        payload = corrected_binding.json()
+        self.assertEqual(payload["document_id"], alternative["id"])
+        self.assertEqual(payload["document_version"], alternative["version"])
+        self.assertEqual(payload["applied_on"], "2026-11-02")
+        self.assertEqual(payload["reported_at"], "2026-11-02T00:00:00.000000+00:00")
+        self.assertNotEqual(payload["variant_id"], bound["variant_id"])
+        self.assertNotEqual(alternative["id"], original["id"])
+        self.assertEqual(analyze_resume_outcomes(
+            self.store, "fixture", "2026-11-01T00:00:00Z", "2026-11-01T23:59:59Z"
+        )["sample_size"], 0)
+        self.assertEqual(analyze_resume_outcomes(
+            self.store, "fixture", "2026-11-02T00:00:00Z", "2026-11-03T23:59:59Z"
+        )["sample_size"], 1)
+
+        # Correcting only the observation time keeps the existing kind.
+        event_id = observed["event_id"]
+        corrected_event = self.client.patch(base + f"/events/{event_id}", json={
+            "observed_at": "2026-11-04T10:00:00+00:00",
+        })
+        self.assertEqual(corrected_event.status_code, 200, corrected_event.text)
+        self.assertEqual(corrected_event.json()["kind"], "INTERVIEW")
+        self.assertEqual(corrected_event.json()["event_id"], event_id)
+        excluded = analyze_resume_outcomes(
+            self.store, "fixture", "2026-11-02T00:00:00Z", "2026-11-03T23:59:59Z")
+        self.assertEqual(excluded["totals"]["counts"]["interview"], 0)
+        self.assertEqual(excluded["totals"]["unknown"]["interview"], 1)
+        included = analyze_resume_outcomes(
+            self.store, "fixture", "2026-11-02T00:00:00Z", "2026-11-04T23:59:59Z")
+        self.assertEqual(included["totals"]["counts"]["interview"], 1)
+
+        # Correcting the kind keeps the corrected observation time.
+        corrected_kind = self.client.patch(base + f"/events/{event_id}", json={
+            "kind": "OFFER",
+        })
+        self.assertEqual(corrected_kind.status_code, 200, corrected_kind.text)
+        self.assertEqual(corrected_kind.json()["kind"], "OFFER")
+        self.assertEqual(corrected_kind.json()["observed_at"],
+                         "2026-11-04T10:00:00.000000+00:00")
+        after_kind = analyze_resume_outcomes(self.store, "fixture")
+        self.assertEqual(after_kind["totals"]["counts"]["offer"], 1)
+        self.assertEqual(after_kind["totals"]["counts"]["interview"], 0)
+
+        # Retracting an outcome removes it without retracting the resume report.
+        retracted_event = self.client.delete(base + f"/events/{event_id}")
+        self.assertEqual(retracted_event.status_code, 200, retracted_event.text)
+        self.assertTrue(retracted_event.json()["retracted"])
+        after_event_retraction = self.client.get(base).json()
+        self.assertEqual(after_event_retraction["events"], [])
+        self.assertEqual(after_event_retraction["binding"]["document_id"], alternative["id"])
+        self.assertEqual(self.client.delete(base + f"/events/{event_id}").status_code, 404)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.documents).where(
+                m.documents.c.id == original["id"]).values(version=99))
+        self.assertEqual(analyze_resume_outcomes(
+            self.store, "fixture")["versions"][0]["document_versions"],
+            [alternative["version"]])
+
+        # Retracting the resume report removes its bound outcome history too.
+        retracted_binding = self.client.delete(base + "/binding")
+        self.assertEqual(retracted_binding.status_code, 200, retracted_binding.text)
+        self.assertTrue(retracted_binding.json()["retracted"])
+        empty = self.client.get(base).json()
+        self.assertIsNone(empty["binding"])
+        self.assertEqual(empty["events"], [])
+        self.assertEqual(analyze_resume_outcomes(self.store, "fixture")["sample_size"], 0)
+        self.assertEqual(self.client.delete(base + "/binding").status_code, 404)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(bindings)).mappings().all(), [])
+            self.assertEqual(connection.execute(select(events)).mappings().all(), [])
+
+    def test_report_corrections_validate_profile_scope_documents_and_timestamps(self):
+        base = f"/profiles/fixture/applications/{self.application_id}/resume-outcomes"
+        self.bind()
+        event = record_observed_outcome(
+            self.store, "fixture", self.application_id, "RESPONSE",
+            "2026-11-02T10:00:00+00:00", "correctable-response")
+        event_id = event["event_id"]
+        with self.store.engine.connect() as connection:
+            cover_letter = connection.execute(select(m.documents.c.id).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.kind == "cover-letter",
+            )).scalar_one()
+
+        self.assertEqual(self.client.patch(base + "/binding", json={}).status_code, 422)
+        self.assertEqual(self.client.patch(base + "/events/" + event_id, json={}).status_code, 422)
+        self.assertEqual(self.client.patch(base + "/binding", json={
+            "reported_at": "2999-01-01T00:00:00+00:00"}).status_code, 422)
+        self.assertEqual(self.client.patch(base + "/binding", json={
+            "document_id": cover_letter}).status_code, 422)
+        self.assertEqual(self.client.patch(base + "/events/" + event_id, json={
+            "observed_at": "2999-01-01T00:00:00+00:00"}).status_code, 422)
+        foreign = base.replace("/fixture/", "/other/", 1)
+        self.assertEqual(self.client.patch(foreign + "/binding", json={
+            "reported_at": "2026-11-02T00:00:00+00:00"}).status_code, 404)
+        self.assertEqual(self.client.patch(foreign + f"/events/{event_id}", json={
+            "kind": "OFFER"}).status_code, 404)
+        self.assertEqual(self.client.delete(foreign + "/binding").status_code, 404)
+        self.assertEqual(self.client.delete(foreign + f"/events/{event_id}").status_code, 404)
+        self.assertEqual(self.client.patch(base + "/events/absent", json={
+            "kind": "OFFER"}).status_code, 404)
+        self.assertEqual(self.client.delete(base + "/events/absent").status_code, 404)
+
+        # Nothing invalid changed the saved history.
+        saved = self.client.get(base).json()
+        self.assertEqual(saved["binding"]["applied_on"], "2026-11-01")
+        self.assertEqual(saved["events"][0]["kind"], "RESPONSE")
+        self.assertEqual(saved["events"][0]["observed_at"],
+                         "2026-11-02T10:00:00.000000+00:00")
 
 
 class ResumeOutcomeMigrationTests(unittest.TestCase):

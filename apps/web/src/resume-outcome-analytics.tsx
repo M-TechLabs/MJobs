@@ -11,6 +11,7 @@ type Metrics = {
 };
 type ResumeVariant = Metrics & {
   variant_id: string;
+  label?: string;
   variant_identity: 'TEXT_SHA256' | 'DOCUMENT_SCOPED';
   document_versions: number[];
   sample_size: number;
@@ -57,6 +58,14 @@ function metric(metrics: Metrics, key: OutcomeCategory, sampleSize: number, mini
 
 function windowBound(day: string, end: boolean): string {
   return `${day}T${end ? '23:59:59.999999' : '00:00:00'}Z`;
+}
+
+function variantLabel(variant: ResumeVariant): string {
+  if (variant.label) return variant.label;
+  const suffix = variant.variant_id.slice(0, 8);
+  return variant.variant_identity === 'TEXT_SHA256'
+    ? `Resume variant ${suffix}`
+    : `Document-scoped variant ${suffix}`;
 }
 
 export function ResumeOutcomeAnalytics({ profileId, request = defaultResumeOutcomeRequest }: {
@@ -179,7 +188,8 @@ export function ResumeOutcomeAnalytics({ profileId, request = defaultResumeOutco
                 </tr>
                 {report.versions.map(variant => <tr key={variant.variant_id}>
                   <th scope="row">
-                    {variant.variant_identity === 'TEXT_SHA256' ? 'Matching resume text' : 'Version identity unavailable'}
+                    {variantLabel(variant)}
+                    {variant.variant_identity !== 'TEXT_SHA256' && <span className="analytics-cell-muted"> · Version identity unavailable</span>}
                     {variant.warnings.includes('SPARSE_SAMPLE') && <span className="analytics-cell-muted"> · Sparse sample</span>}
                   </th>
                   <td className="analytics-col-num num">{variant.document_versions.join(', ') || 'Unknown'}</td>
@@ -192,7 +202,7 @@ export function ResumeOutcomeAnalytics({ profileId, request = defaultResumeOutco
             </table>
           </div>}
       <p className="analytics-note">A version is linked only when a user reports which prepared resume they used. This report does not verify employer receipt or submission. Offers, rejections, and withdrawals appear in separate columns; an application can appear in more than one outcome column if you report multiple outcomes.</p>
-      <p className="analytics-note">A percentage appears only for a sample of at least {report.minimum_rate_sample_size} applications with a reported milestone. It is a minimum, because an unreported milestone is unknown rather than negative. Dates filter both when the version was reported as used and when each milestone was observed.</p>
+      <p className="analytics-note">A percentage appears only for a sample of at least {report.minimum_rate_sample_size} applications with a reported milestone. It is a minimum, because an unreported milestone is unknown rather than negative. Dates filter both when you applied or used each resume and when each milestone was observed.</p>
     </>}
   </section>;
 }

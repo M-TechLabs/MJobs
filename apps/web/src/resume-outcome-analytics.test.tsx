@@ -19,7 +19,8 @@ const report = {
     rates: { response: null, screen: null, interview: null, offer: null, rejected: null, withdrawn: null },
   },
   versions: [{
-    variant_id: 'private-variant-id', variant_identity: 'TEXT_SHA256' as const,
+    variant_id: 'private-variant-id', label: 'Resume variant 1234abcd',
+    variant_identity: 'TEXT_SHA256' as const,
     document_versions: [2], sample_size: 1, warnings: ['SPARSE_SAMPLE'],
     counts: { response: 1, screen: 0, interview: 0, offer: 1, rejected: 0, withdrawn: 0 },
     unknown: { response: 0, screen: 1, interview: 1, offer: 0, rejected: 1, withdrawn: 1 },
@@ -104,7 +105,7 @@ describe('resume version outcome analytics', () => {
       '/profiles/profile%20%2F%20one/resume-outcomes',
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-    expect(container.textContent).toContain('Matching resume text');
+    expect(container.textContent).toContain('Resume variant 1234abcd');
     expect(container.textContent).toContain('2');
     expect(container.textContent).toContain('1 observed · 0 unknown · rate withheld');
     expect(container.textContent).not.toContain('%');
@@ -120,6 +121,33 @@ describe('resume version outcome analytics', () => {
     expect(container.textContent).not.toContain('private-variant-id');
     expect(container.querySelectorAll('.table-scroll').length).toBe(1);
     expect(container.querySelector('.table-wrap')).toBeNull();
+  });
+
+  it('gives distinct rendered labels to distinct resume text variants', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const twoVariants = {
+      ...report,
+      sample_size: 2,
+      versions: [
+        { ...report.versions[0], label: 'Resume variant 1111aaaa', variant_id: 'a'.repeat(64), warnings: [] },
+        { ...report.versions[0], label: 'Resume variant 2222bbbb', variant_id: 'b'.repeat(64), warnings: [] },
+      ],
+    };
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<ResumeOutcomeAnalytics profileId="profile / one"
+        request={async () => twoVariants} />);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+
+    const labels = [...container.querySelectorAll('tbody th[scope="row"]')]
+      .map(item => item.textContent);
+    expect(labels).toEqual([
+      'All versions', 'Resume variant 1111aaaa', 'Resume variant 2222bbbb',
+    ]);
   });
 
   it('shows a share only as a minimum and gives no percentage to an unreported milestone', async () => {

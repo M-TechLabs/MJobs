@@ -75,13 +75,16 @@ def _request(value: str) -> str:
 
 
 def _public_binding(row) -> dict:
+    reported_at = _utc(row["reported_at"])
     return {
         "application_id": row["application_id"],
         "document_id": row["document_id"],
         "document_version": row["document_version"],
         "variant_id": row["variant_id"],
         # Rows stored before fixed precision are canonicalised on read, as elsewhere.
-        "reported_at": _utc(row["reported_at"]),
+        "reported_at": reported_at,
+        # The user's report is stored as a UTC instant; the applied date is its UTC day.
+        "applied_on": reported_at[:10],
         "attribution": "USER_REPORTED",
     }
 
@@ -162,9 +165,160 @@ def record_observed_outcome(store, profile_id: str, application_id: str,
             connection.execute(events.insert().values(
                 id=event_id, binding_id=binding_id, kind=kind,
                 observed_at=observed_at, request_id=request_id, created_at=now()))
-    return {"application_id": application_id, "document_id": binding["document_id"],
-            "variant_id": binding["variant_id"],
+    return {"event_id": event_id, "application_id": application_id,
+            "document_id": binding["document_id"], "variant_id": binding["variant_id"],
             "kind": kind, "observed_at": observed_at, "attribution": "USER_REPORTED"}
+
+
+def correct_submitted_resume_version(store, profile_id: str, application_id: str,
+                                     document_id: str | None = None,
+                                     reported_at: str | None = None) -> dict:
+    """Correct the revision or applied date of an existing resume report."""
+    if document_id is None and reported_at is None:
+        raise ValueError("Provide a resume revision or applied date to correct")
+    if document_id is not None and (
+            not isinstance(document_id, str) or not document_id or len(document_id) > 128):
+        raise ValueError("Choose a prepared resume document for this application")
+    if reported_at is not None:
+        reported_at = _utc(reported_at)
+    store.profile(profile_id)
+    binding_id = identity("resume-outcome-binding", profile_id, application_id)
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        application = connection.execute(select(
+            m.applications.c.profile_id, m.applications.c.target).where(
+                m.applications.c.id == application_id).with_for_update()).mappings().one_or_none()
+        if application is None or application["profile_id"] != profile_id:
+            raise LookupError("Application is unavailable for this profile")
+        _require_real(application)
+        binding = connection.execute(select(bindings).where(
+            bindings.c.id == binding_id,
+            bindings.c.profile_id == profile_id).with_for_update()).mappings().one_or_none()
+        if binding is None:
+            raise LookupError("Reported resume version is unavailable for this profile")
+        final_reported_at = reported_at if reported_at is not None else _utc(binding["reported_at"])
+        _reject_future(final_reported_at)
+        values = {
+            "document_id": binding["document_id"],
+            "document_version": binding["document_version"],
+            "document_sha256": binding["document_sha256"],
+            "variant_id": binding["variant_id"],
+            "reported_at": final_reported_at,
+        }
+        if document_id is not None:
+            document = connection.execute(select(m.documents).where(
+                m.documents.c.id == document_id,
+                m.documents.c.application_id == application_id,
+                m.documents.c.kind == "resume")).mappings().one_or_none()
+            if document is None:
+                raise ValueError("Choose a prepared resume document for this application")
+            values.update({
+                "document_id": document_id,
+                "document_version": document["version"],
+                "document_sha256": document["sha256"],
+                "variant_id": resume_variant_id(profile_id, binding_id, document["sha256"]),
+            })
+        connection.execute(bindings.update().where(
+            bindings.c.id == binding_id).values(**values))
+        return _public_binding({**dict(binding), **values})
+
+
+def retract_submitted_resume_version(store, profile_id: str, application_id: str) -> dict:
+    """Retract a reported resume version together with its observed outcomes."""
+    store.profile(profile_id)
+    binding_id = identity("resume-outcome-binding", profile_id, application_id)
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        application = connection.execute(select(
+            m.applications.c.profile_id, m.applications.c.target).where(
+                m.applications.c.id == application_id).with_for_update()).mappings().one_or_none()
+        if application is None or application["profile_id"] != profile_id:
+            raise LookupError("Application is unavailable for this profile")
+        _require_real(application)
+        binding = connection.execute(select(bindings.c.id).where(
+            bindings.c.id == binding_id,
+            bindings.c.profile_id == profile_id).with_for_update()).mappings().one_or_none()
+        if binding is None:
+            raise LookupError("Reported resume version is unavailable for this profile")
+        connection.execute(events.delete().where(events.c.binding_id == binding_id))
+        connection.execute(bindings.delete().where(bindings.c.id == binding_id))
+    return {"profile_id": profile_id, "application_id": application_id, "retracted": True}
+
+
+def correct_observed_outcome(store, profile_id: str, application_id: str, event_id: str,
+                             kind: str | None = None, observed_at: str | None = None) -> dict:
+    """Correct the kind or timestamp of one reported outcome."""
+    if kind is None and observed_at is None:
+        raise ValueError("Provide an outcome kind or observation time to correct")
+    if kind is not None and (not isinstance(kind, str) or kind not in OUTCOME_KINDS):
+        raise ValueError("Unsupported observed outcome")
+    if observed_at is not None:
+        observed_at = _utc(observed_at)
+    if not isinstance(event_id, str) or not event_id or len(event_id) > 128:
+        raise ValueError("Observed outcome identifier is invalid")
+    store.profile(profile_id)
+    binding_id = identity("resume-outcome-binding", profile_id, application_id)
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        application = connection.execute(select(
+            m.applications.c.profile_id, m.applications.c.target).where(
+                m.applications.c.id == application_id).with_for_update()).mappings().one_or_none()
+        if application is None or application["profile_id"] != profile_id:
+            raise LookupError("Application is unavailable for this profile")
+        _require_real(application)
+        binding = connection.execute(select(bindings).where(
+            bindings.c.id == binding_id,
+            bindings.c.profile_id == profile_id).with_for_update()).mappings().one_or_none()
+        if binding is None:
+            raise LookupError("Reported resume version is unavailable for this profile")
+        event = connection.execute(select(events).where(
+            events.c.id == event_id,
+            events.c.binding_id == binding_id).with_for_update()).mappings().one_or_none()
+        if event is None:
+            raise LookupError("Reported outcome is unavailable for this profile")
+        final_kind = kind if kind is not None else event["kind"]
+        final_observed_at = (observed_at if observed_at is not None
+                             else _utc(event["observed_at"]))
+        _reject_future(final_observed_at)
+        connection.execute(events.update().where(events.c.id == event_id).values(
+            kind=final_kind, observed_at=final_observed_at))
+    return {"event_id": event_id, "application_id": application_id,
+            "document_id": binding["document_id"], "variant_id": binding["variant_id"],
+            "kind": final_kind, "observed_at": final_observed_at,
+            "attribution": "USER_REPORTED"}
+
+
+def retract_observed_outcome(store, profile_id: str, application_id: str,
+                             event_id: str) -> dict:
+    """Retract one reported outcome from an existing resume-version report."""
+    if not isinstance(event_id, str) or not event_id or len(event_id) > 128:
+        raise ValueError("Observed outcome identifier is invalid")
+    store.profile(profile_id)
+    binding_id = identity("resume-outcome-binding", profile_id, application_id)
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        application = connection.execute(select(
+            m.applications.c.profile_id, m.applications.c.target).where(
+                m.applications.c.id == application_id).with_for_update()).mappings().one_or_none()
+        if application is None or application["profile_id"] != profile_id:
+            raise LookupError("Application is unavailable for this profile")
+        _require_real(application)
+        binding = connection.execute(select(bindings.c.id).where(
+            bindings.c.id == binding_id,
+            bindings.c.profile_id == profile_id).with_for_update()).mappings().one_or_none()
+        if binding is None:
+            raise LookupError("Reported resume version is unavailable for this profile")
+        event = connection.execute(select(events.c.id).where(
+            events.c.id == event_id,
+            events.c.binding_id == binding_id).with_for_update()).mappings().one_or_none()
+        if event is None:
+            raise LookupError("Reported outcome is unavailable for this profile")
+        connection.execute(events.delete().where(events.c.id == event_id))
+    return {"application_id": application_id, "event_id": event_id, "retracted": True}
 
 
 def read_resume_outcome_record(store, profile_id: str, application_id: str) -> dict:
@@ -182,14 +336,14 @@ def read_resume_outcome_record(store, profile_id: str, application_id: str) -> d
             bindings.c.profile_id == profile_id)).mappings().one_or_none()
         rows = [] if binding is None else list(connection.execute(select(events).where(
             events.c.binding_id == binding_id)).mappings())
-    reported = sorted((_utc(row["observed_at"]), row["kind"]) for row in rows)
+    reported = sorted((_utc(row["observed_at"]), row["kind"], row["id"]) for row in rows)
     return {
         "profile_id": profile_id,
         "application_id": application_id,
-        "binding": None if binding is None else {
-            **_public_binding(binding), "reported_at": _utc(binding["reported_at"])},
-        "events": [{"kind": kind, "observed_at": observed_at, "attribution": "USER_REPORTED"}
-                   for observed_at, kind in reported],
+        "binding": None if binding is None else _public_binding(binding),
+        "events": [{"event_id": row_id, "kind": kind, "observed_at": observed_at,
+                    "attribution": "USER_REPORTED"}
+                   for observed_at, kind, row_id in reported],
     }
 
 
@@ -236,6 +390,9 @@ def analyze_resume_outcomes(store, profile_id: str, since: str | None = None,
             row["profile_id"], row["id"], row["document_sha256"])
         item = grouped.setdefault(variant_id, {
             "variant_id": variant_id,
+            "label": (f"Resume variant {variant_id[:8]}"
+                      if has_shared_text_identity
+                      else f"Document-scoped variant {variant_id[:8]}"),
             "variant_identity": "TEXT_SHA256" if has_shared_text_identity else "DOCUMENT_SCOPED",
             "document_versions": set(),
             "sample_size": 0,
