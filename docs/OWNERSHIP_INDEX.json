@@ -381,7 +381,7 @@
       "requirements": [
         "MJ-REQ-064"
       ],
-      "sha256": "75493f9975ac5595d6a03f461411fe2d6174f87622a7c322458607f971144b2f"
+      "sha256": "ecffa7bf77d035f1d26aa9cff75a664c6959d634e91abfc75eeccdc68f745aad"
     },
     {
       "path": "services/career_profile/AREA.md",
