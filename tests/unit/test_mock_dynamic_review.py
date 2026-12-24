@@ -158,8 +158,8 @@ class MockDynamicFieldContractTests(unittest.TestCase):
 
     def test_thread_error_stage_and_subclass_classifiers_are_bounded_without_messages(self):
         from tests.browser.test_mock_dynamic_review import (
-            _THREAD_ERROR_STAGE_RANGES, _thread_error_enum,
-            _thread_error_stage_from_frames,
+            _THREAD_ERROR_STAGE_ENUMS, _THREAD_ERROR_STAGE_RANGES, _apply_mock_line,
+            _thread_error_enum, _thread_error_stage_from_frames,
         )
         from playwright._impl._errors import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError, TargetClosedError
         for first, last, stage in _THREAD_ERROR_STAGE_RANGES:
@@ -168,9 +168,13 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                 self.assertEqual(_thread_error_stage_from_frames([(True, last)]), stage)
         self.assertEqual(_thread_error_stage_from_frames([(True, 0)]), "OTHER")
         self.assertEqual(_thread_error_stage_from_frames([(True, 70000)]), "OTHER")
-        self.assertEqual(_thread_error_stage_from_frames([(False, 965)]), "OTHER")
+        record_line = _apply_mock_line("record_execution_context_opened(")
+        self.assertEqual(_thread_error_stage_from_frames([(False, record_line)]), "OTHER")
         self.assertEqual(_thread_error_stage_from_frames([]), "OTHER")
-        self.assertEqual(_thread_error_stage_from_frames([(False, 1200), (True, 1160)]), "FORM_DYNAMIC")
+        confirm_line = _apply_mock_line('"CONFIRMED", "VERIFY_CONFIRMATION"')
+        dynamic_line = _apply_mock_line("shape_choice_matches_current(")
+        self.assertEqual(_thread_error_stage_from_frames(
+            [(False, confirm_line), (True, dynamic_line)]), "FORM_DYNAMIC")
         cases = [
             (PlaywrightError("secret raw text"), "PLAYWRIGHT_ERROR"),
             (PlaywrightTimeoutError("secret raw text"), "PLAYWRIGHT_TIMEOUT"),
@@ -195,18 +199,29 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         self.assertNotIn("f_locals", helper)
         self.assertNotIn("co_filename", helper)
         self.assertNotIn("co_name", helper)
-        adapter = (root / "services/applications/mock_adapter.py").read_text(encoding="utf-8").splitlines()
-        self.assertIn("def apply_mock(", adapter[761])
-        self.assertIn('start_step("NAVIGATE")', adapter[1082])
-        self.assertIn("page.goto(", adapter[1084])
-        self.assertIn("shape_choice_matches_current(", adapter[1168])
-        self.assertIn("context.close()", adapter[1334])
-        self.assertIn("browser.close()", adapter[1345])
+        self.assertEqual([stage for _, _, stage in _THREAD_ERROR_STAGE_RANGES],
+                         list(_THREAD_ERROR_STAGE_ENUMS[:-1]))
+        for (first, last, _), (following, _, _) in zip(
+                _THREAD_ERROR_STAGE_RANGES, _THREAD_ERROR_STAGE_RANGES[1:]):
+            self.assertLessEqual(first, last)
+            self.assertEqual(last + 1, following)
+        for anchor, stage in (
+                ("def apply_mock(", "PRE_CONTEXT"),
+                ('start_step("NAVIGATE")', "NAVIGATE"),
+                ("page.goto(", "NAVIGATE"),
+                ("shape_choice_matches_current(", "FORM_DYNAMIC"),
+                ("context.close()", "TERMINAL_CLOSE"),
+                ("browser.close()", "TERMINAL_CLOSE")):
+            with self.subTest(anchor=anchor):
+                # browser.close() also appears on the launch failure path.
+                after = _apply_mock_line("finally:", confirm_line) if stage == "TERMINAL_CLOSE" else 0
+                line = _apply_mock_line(anchor, after)
+                self.assertEqual(_thread_error_stage_from_frames([(True, line)]), stage)
 
     def test_context_site_and_message_patterns_are_bounded_without_raw_text(self):
         from tests.browser.test_mock_dynamic_review import (
             _THREAD_ERROR_SITE_RANGES, _THREAD_ERROR_SITE_ENUMS,
-            _THREAD_ERROR_MESSAGE_PATTERNS, _thread_error_site_from_frames,
+            _THREAD_ERROR_MESSAGE_PATTERNS, _apply_mock_line, _thread_error_site_from_frames,
             _thread_error_message_pattern, _thread_error_diagnostic_message,
         )
         from playwright._impl._errors import Error as PlaywrightError
@@ -214,11 +229,23 @@ class MockDynamicFieldContractTests(unittest.TestCase):
             with self.subTest(site=site, first=first, last=last):
                 self.assertEqual(_thread_error_site_from_frames([(True, first)]), site)
                 self.assertEqual(_thread_error_site_from_frames([(True, last)]), site)
-        self.assertEqual(_thread_error_site_from_frames([(True, 1070)]), "OTHER")
-        self.assertEqual(_thread_error_site_from_frames([(True, 1080)]), "OTHER")
-        self.assertEqual(_thread_error_site_from_frames([(True, 1081)]), "OTHER")
-        self.assertEqual(_thread_error_site_from_frames([(True, 1083)]), "OTHER")
-        self.assertEqual(_thread_error_site_from_frames([(False, 958)]), "OTHER")
+        for anchor, site in (
+                ("record_browser_profile_use(", "RECORD_CONTEXT"),
+                ("record_execution_context_opened(", "RECORD_CONTEXT"),
+                ("context.route(", "ROUTE_REGISTRATION"),
+                ("context.new_page()", "NEW_PAGE")):
+            with self.subTest(anchor=anchor):
+                line = _apply_mock_line(anchor)
+                self.assertEqual(_thread_error_site_from_frames([(True, line)]), site)
+        for anchor in ("launch_persistent_context(", "if debug_capture:",
+                       "subscribe_debug_events(", 'start_step("NAVIGATE")'):
+            with self.subTest(anchor=anchor):
+                # debug_capture is also validated at the top of apply_mock.
+                after = _apply_mock_line("with sync_playwright() as playwright:")
+                line = _apply_mock_line(anchor, after)
+                self.assertEqual(_thread_error_site_from_frames([(True, line)]), "OTHER")
+        route_line = _apply_mock_line("context.route(")
+        self.assertEqual(_thread_error_site_from_frames([(False, route_line)]), "OTHER")
         self.assertEqual(_thread_error_site_from_frames([]), "OTHER")
         self.assertEqual(set(_THREAD_ERROR_SITE_ENUMS),
                          {"RECORD_CONTEXT", "ROUTE_REGISTRATION", "NEW_PAGE", "DEFAULT_TIMEOUT", "OTHER"})
@@ -288,12 +315,11 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         with patch("builtins.open", side_effect=fake_open), patch.object(
                 browser_diag, "_cgroup_shm_free_mib", lambda: -1):
             snapshot = browser_diag._cgroup_snapshot()
-            # Inside the patch: containers expose a real pids.current, hosted VMs do not.
-            self.assertEqual(browser_diag._cgroup_scalar("/sys/fs/cgroup/pids.current", maximum=100000), -1)
         self.assertEqual(snapshot, {
             "pids_current": -1, "pids_events_max": -1, "memory_events_max": -1,
             "memory_events_oom_kill": -1, "shm_free_mib": -1,
         })
+        self.assertEqual(browser_diag._cgroup_scalar("/sys/fs/cgroup/pids.current", maximum=100000), -1)
         initial = {"pids_current": 5, "pids_events_max": 1, "memory_events_max": 2,
                    "memory_events_oom_kill": 0, "shm_free_mib": 90}
         middle = {"pids_current": 9, "pids_events_max": 2, "memory_events_max": 5,

@@ -1,5 +1,6 @@
 """Mounted consent -> durable outbox -> fresh worker -> synthetic browser/reload."""
 import copy
+import inspect
 import os
 import time
 from contextlib import contextmanager
@@ -58,25 +59,49 @@ def _thread_error_enum(error):
     return _THREAD_ERROR_CLASS_ENUMS.get((kind.__module__, kind.__qualname__), "OTHER")
 
 
-_THREAD_ERROR_STAGE_RANGES = (
-    (762, 1042, "PRE_CONTEXT"),
-    (1043, 1069, "PROFILE_LAUNCH"),
-    (1070, 1082, "CONTEXT_SETUP"),
-    (1083, 1089, "NAVIGATE"),
-    (1090, 1115, "DETECT_FORM"),
-    (1116, 1132, "UPLOAD_DOCUMENTS"),
-    (1133, 1140, "FILL_CONTACT"),
-    (1141, 1221, "FORM_DYNAMIC"),
-    (1222, 1234, "ANSWER_STANDARD"),
-    (1235, 1247, "UPLOAD_RECHECK"),
-    (1248, 1262, "REVIEW_FORM"),
-    (1263, 1269, "ANSWER_CUSTOM"),
-    (1270, 1303, "VALIDATE"),
-    (1304, 1312, "SUBMIT"),
-    (1313, 1327, "VERIFY_CONFIRMATION"),
-    (1328, 1330, "FAILURE_HANDLING"),
-    (1331, 1356, "TERMINAL_CLOSE"),
-)
+# Ranges are located by source text inside apply_mock, so that edits elsewhere in
+# the adapter cannot shift them. A missing anchor fails at import.
+_APPLY_MOCK_SOURCE, _APPLY_MOCK_FIRST_LINE = inspect.getsourcelines(apply_mock)
+
+
+def _apply_mock_line(anchor, after=0):
+    """Return the file line of the first apply_mock line past `after` holding anchor."""
+    for lineno, text in enumerate(_APPLY_MOCK_SOURCE, _APPLY_MOCK_FIRST_LINE):
+        if lineno > after and anchor in text:
+            return lineno
+    raise LookupError("apply_mock anchor not found: " + anchor)
+
+
+def _stage_ranges():
+    starts, after = [], 0
+    # (stage, anchor, offset from the anchor line to the first line of the stage)
+    for stage, anchor, offset in (
+        ("PRE_CONTEXT", "def apply_mock(", 0),
+        ("PROFILE_LAUNCH", "with sync_playwright() as playwright:", 0),
+        ("CONTEXT_SETUP", "services.applications.browser_profile_metadata import", -2),
+        ("NAVIGATE", 'start_step("NAVIGATE")', 0),
+        ("DETECT_FORM", 'start_step("DETECT_FORM")', 0),
+        ("UPLOAD_DOCUMENTS", 'start_step("UPLOAD_RESUME")', 0),
+        ("FILL_CONTACT", 'start_step("FILL_CONTACT")', 0),
+        ("FORM_DYNAMIC", 'start_step("FILL_LOCATION")', 0),
+        ("ANSWER_STANDARD", 'start_step("ANSWER_STANDARD")', 0),
+        ("UPLOAD_RECHECK", "# Recheck after every autofill event", -1),
+        ("REVIEW_FORM", "# Capture only the bounded, visible, enabled structural", 0),
+        ("ANSWER_CUSTOM", 'start_step("ANSWER_CUSTOM")', 0),
+        ("VALIDATE", 'start_step("VALIDATE")', 0),
+        ("SUBMIT", "# The operation deadline may expire", 0),
+        ("VERIFY_CONFIRMATION", 'start_step("VERIFY_CONFIRMATION")', 0),
+        ("FAILURE_HANDLING", "handle_browser_failure(error)", -1),
+        ("TERMINAL_CLOSE", "finally:", 0),
+    ):
+        after = _apply_mock_line(anchor, after)
+        starts.append((after + offset, stage))
+    ends = [first - 1 for first, _ in starts[1:]]
+    ends.append(_APPLY_MOCK_FIRST_LINE + len(_APPLY_MOCK_SOURCE) - 1)
+    return tuple((first, last, stage) for (first, stage), last in zip(starts, ends))
+
+
+_THREAD_ERROR_STAGE_RANGES = _stage_ranges()
 
 _THREAD_ERROR_STAGE_ENUMS = (
     "PRE_CONTEXT", "PROFILE_LAUNCH", "CONTEXT_SETUP", "NAVIGATE", "DETECT_FORM",
@@ -107,12 +132,22 @@ def _thread_error_stage(error):
     return _thread_error_stage_from_frames(frames)
 
 
-_THREAD_ERROR_SITE_RANGES = (
-    (1071, 1077, "RECORD_CONTEXT"),
-    (1078, 1078, "ROUTE_REGISTRATION"),
-    (1079, 1079, "NEW_PAGE"),
-    (1082, 1082, "DEFAULT_TIMEOUT"),
-)
+def _site_ranges():
+    record_first = _apply_mock_line("services.applications.browser_profile_metadata import") - 1
+    record_last = _apply_mock_line("record_execution_context_opened(", record_first)
+    route = _apply_mock_line("context.route(", record_last)
+    new_page = _apply_mock_line("context.new_page()", route)
+    subscribe = _apply_mock_line("subscribe_debug_events(", new_page)
+    timeout = _apply_mock_line("page.set_default_timeout(", subscribe)
+    return (
+        (record_first, record_last, "RECORD_CONTEXT"),
+        (route, route, "ROUTE_REGISTRATION"),
+        (new_page, new_page, "NEW_PAGE"),
+        (timeout, timeout, "DEFAULT_TIMEOUT"),
+    )
+
+
+_THREAD_ERROR_SITE_RANGES = _site_ranges()
 
 _THREAD_ERROR_SITE_ENUMS = (
     "RECORD_CONTEXT", "ROUTE_REGISTRATION", "NEW_PAGE", "DEFAULT_TIMEOUT", "OTHER",

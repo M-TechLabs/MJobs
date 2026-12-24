@@ -54,7 +54,11 @@ from services.applications.debug_capture import (
 )
 from services.documents.errors import PreparationError
 from services.applications.errors import ApplicationValidationError
-from services.documents.validation import validate_stored_resume, VALIDATOR
+from services.documents.validation import (
+    validate_stored_cover_letter,
+    validate_stored_resume,
+    VALIDATOR,
+)
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.answers import get_answer_confidence_policy, validate_answer_confidence_policy
 
@@ -878,6 +882,31 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         with store.engine.begin() as connection:
             store._audit(connection, application_id, 'RESUME_VALIDATED_BEFORE_USE',
                          {'validator': VALIDATOR, 'document_id': resume['id'], 'sha256': resume['sha256']})
+        cover_letter = next(document for document in documents if document['kind']=='cover-letter')
+        try:
+            cover_context = cover_letter.get('generation_context') or {}
+            cover_stories = []
+            if cover_context.get('story_refs'):
+                from services.career_profile.story_selection import StorySelectionError, resolve_story_revisions
+                try:
+                    cover_stories = resolve_story_revisions(
+                        store, application['profile_id'], cover_context['story_refs'],
+                        cover_letter['profile_version'], 'COVER_LETTER',
+                    )
+                except StorySelectionError as error:
+                    raise PreparationError(error.code, str(error)) from error
+            validate_stored_cover_letter(
+                {ext:path for (kind,ext),path in files.items() if kind=='cover-letter'},
+                profile, cover_letter['fact_ids'], cover_letter['template'],
+                generation_context=cover_context, selected_stories=cover_stories,
+            )
+        except PreparationError as error:
+            store.transition(application_id, [application['state']], 'REVIEW_REQUIRED', error.code)
+            raise
+        with store.engine.begin() as connection:
+            store._audit(connection, application_id, 'COVER_LETTER_VALIDATED_BEFORE_USE',
+                         {'validator': VALIDATOR, 'document_id': cover_letter['id'],
+                          'sha256': cover_letter['sha256']})
         answer_bindings = bind_mock_answer_slots(profile.get("answers", []))
         preflight = _preflight(store, application, route, profile,
                                {document["kind"] for document in documents}, client,
