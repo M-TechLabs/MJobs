@@ -351,6 +351,9 @@ def _version_snapshots(versions, current_version):
             preferences = JobPreferences.model_validate(raw.get("preferences"), strict=True).model_dump()
         except (ValidationError, TypeError, ValueError):
             _fail("RESTORE_PROFILE_INVALID")
+        # Imported snapshots are never an activation grant for final
+        # unattended submission; the user must explicitly enable it again.
+        preferences["automation_switches"]["auto_submit_enabled"] = False
         preferences["company_discovery"]["company_discovery_enabled"] = False
         preferences["company_discovery"]["company_search_approval"] = None
         preferences["application_route_preference"] = "USER_CHOICE"
@@ -1395,6 +1398,7 @@ def _validated(payload):
     preferences["company_discovery"]["company_discovery_enabled"] = False
     preferences["company_discovery"]["company_search_approval"] = None
     preferences["application_route_preference"] = "USER_CHOICE"
+    preferences["automation_switches"]["auto_submit_enabled"] = False
     preferences["sensitive_answer_policies"] = {
         category: {"mode": "ALWAYS_REQUIRE_REVIEW", "response": None}
         for category in ("RACE_ETHNICITY", "RELIGION", "SEX_GENDER", "DISABILITY",
