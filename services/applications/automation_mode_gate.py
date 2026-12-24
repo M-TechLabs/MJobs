@@ -35,3 +35,12 @@ def automation_mode_blocker(connection, application_id: str, *, submit: bool) ->
     if mode == "ASSISTED" and submit is not False:
         return ASSISTED_SUBMIT_BLOCKED
     return None
+
+
+def dry_run_retry_blocker(connection, operation, *, lock=True) -> str | None:
+    """Refuse to requeue or offer a controlled fill that the saved mode forbids."""
+    if lock:
+        # A mode save locks the application row, so this serializes with it.
+        connection.execute(select(m.applications.c.id).where(
+            m.applications.c.id == operation["entity_id"]).with_for_update())
+    return automation_mode_blocker(connection, operation["entity_id"], submit=False)

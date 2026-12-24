@@ -833,6 +833,11 @@ def retry_dead_letter(store, operation_id):
             blocker = application_retry_blocker(connection, row)
             if blocker:
                 raise OperationActionError(blocker)
+        elif row["kind"] == "APPLICATION_DRY_RUN":
+            from services.applications.automation_mode_gate import dry_run_retry_blocker
+            blocker = dry_run_retry_blocker(connection, row)
+            if blocker:
+                raise OperationActionError(blocker)
         values = {"state": "QUEUED", "cancel_requested": False,
                   "next_attempt_at": None,
                   "lease_expires_at": None, "updated_at": timestamp,

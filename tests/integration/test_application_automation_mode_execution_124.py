@@ -8,11 +8,13 @@ import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.application_automation_modes import set_application_automation_mode
+from packages.persistence.store import now
+from services.applications import controlled_dry_run
 from services.applications.attempt_history import AttemptConflict
 from services.applications.run_requests import application_retry_blocker
 from tests.integration import test_application_run_requests as run_flow
@@ -74,6 +76,22 @@ class ApplicationRunModeTests(unittest.TestCase):
                 self.assertEqual(response.json()["detail"]["code"], MANUAL)
         self.assertEqual(self.store.count("worker_operations"), 0)
 
+    def test_replay_without_request_id_returns_the_earlier_receipt(self):
+        api = create_app(self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE")
+        path = f"/profiles/fixture/applications/{self.app_id}/mock-run"
+        with TestClient(api) as client:
+            first = client.post(path, json={"submit": False})
+            self.assertEqual(first.status_code, 202, first.text)
+            _select(self.store, self.app_id, "MANUAL")
+            replay = client.post(path, json={"submit": False})
+            self.assertEqual(replay.status_code, 202, replay.text)
+            self.assertEqual(replay.json(), first.json())
+            # A different intent has no earlier receipt and stays refused.
+            refused = client.post(path, json={"submit": True})
+            self.assertEqual(refused.status_code, 409, refused.text)
+            self.assertEqual(refused.json()["detail"]["code"], MANUAL)
+        self.assertEqual(self.store.count("worker_operations"), 1)
+
     def test_mode_saved_after_queueing_stops_worker_and_retry(self):
         first = self.queue("queued-then-assisted", submit=True)
         _select(self.store, self.app_id, "ASSISTED")
@@ -118,9 +136,63 @@ class ControlledDryRunModeTests(unittest.TestCase):
             self.execute(queued["operation_id"])
         receipt = self.client.get(self.path() + "/runs/" + body["request_id"]).json()
         self.assertEqual(receipt["state"], "BLOCKED", receipt)
+        self.assertEqual(receipt["error_code"], MANUAL)
         refused = self.client.post(self.path() + "/runs", json={
             **body, "request_id": "manual-new-run"})
         self.assertEqual(refused.status_code, 409, refused.text)
+
+    def test_manual_refuses_dead_letter_retry_and_listing(self):
+        _, _, queued = self.review_and_queue()
+        operation_id = queued["operation_id"]
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation_id).values(state="DEAD_LETTERED"))
+
+        def listed():
+            rows = self.client.get("/operations/dead-letter-queue").json()["operations"]
+            return next(row for row in rows if row["id"] == operation_id)
+
+        self.assertTrue(listed()["retryable"])
+        _select(self.store, self.application_id, "MANUAL")
+        self.assertFalse(listed()["retryable"])
+        self.assertEqual(listed()["retry_blocked_reason"], MANUAL)
+        refused = self.client.post(f"/operations/{operation_id}/retry")
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertEqual(refused.json()["detail"]["code"], MANUAL)
+        with self.store.engine.connect() as connection:
+            state = connection.execute(select(m.operations.c.state).where(
+                m.operations.c.id == operation_id)).scalar_one()
+        self.assertEqual(state, "DEAD_LETTERED")
+
+    def test_manual_saved_before_the_receipt_lock_commits_no_receipt(self):
+        _, body, queued = self.review_and_queue()
+        calls = []
+
+        def browser(current, prepared, supporting, **kwargs):
+            calls.append("browser")
+            return {"documents": [], "pages": []}
+
+        real_scope = controlled_dry_run.lock_scope
+
+        def switch_before_final_lock(connection, profile_id, application_id):
+            # The final transaction is the first scope lock after the browser.
+            # Write the selection on its connection: SQLite has one writer.
+            real_scope(connection, profile_id, application_id)
+            if calls == ["browser"]:
+                calls.append("switched")
+                connection.execute(m.application_automation_mode_changes.insert().values(
+                    id="late-manual", profile_id=profile_id,
+                    application_id=application_id, mode="MANUAL",
+                    expected_revision=0, revision=1, request_id="late-manual",
+                    created_at=now()))
+
+        with patch.object(controlled_dry_run, "run_browser", browser), patch.object(
+                controlled_dry_run, "lock_scope", switch_before_final_lock):
+            self.execute(queued["operation_id"])
+        self.assertEqual(calls, ["browser", "switched"])
+        receipt = self.client.get(self.path() + "/runs/" + body["request_id"]).json()
+        self.assertEqual((receipt["state"], receipt["error_code"]), ("BLOCKED", MANUAL))
+        self.assertIsNone(receipt["receipt"])
 
 
 if __name__ == "__main__":

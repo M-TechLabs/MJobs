@@ -27,7 +27,9 @@ from services.applications.upload_integrity import (
     attach_verified_files, snapshot_prepared, snapshot_supporting, MAX_TOTAL_BYTES,
 )
 from services.applications.debug_capture import capture_browser_failure, subscribe_debug_events
-from services.applications.automation_mode_gate import automation_mode_blocker
+from services.applications.automation_mode_gate import (
+    ASSISTED_SUBMIT_BLOCKED, MANUAL_BLOCKED, automation_mode_blocker,
+)
 from workers.dispatch import enqueue_operation
 from workers.operations import OperationCancelled, OperationTimedOut
 
@@ -252,6 +254,7 @@ def read_run(store, profile_id, application_id, request_id=None):
                 "CONTROLLED_DRY_RUN_DOCUMENT_CHANGED", "CONTROLLED_DRY_RUN_BROWSER_FAILED",
                 "CONTROLLED_DRY_RUN_PAUSED", "CONTROLLED_DRY_RUN_DAILY_LIMIT_REACHED",
                 "CONTROLLED_DRY_RUN_ADMISSION_REQUIRED", "CANCEL_REQUESTED", "OPERATION_TIMEOUT",
+                MANUAL_BLOCKED, ASSISTED_SUBMIT_BLOCKED,
             } else None}
 
 
@@ -476,6 +479,7 @@ def execute(store, output_dir, operation, *, check):
             )
         except RehearsalStoreError as error:
             raise _controlled_store_error(error) from None
+        _require_mode_allows_fill(connection, params["application_id"])
         row = connection.execute(select(m.operations).where(m.operations.c.id == operation["id"])
                                  .with_for_update()).mappings().one()
         if (row["state"] != "RUNNING" or row["kind"] != KIND or row["params"] != params
