@@ -244,6 +244,12 @@ class Store:
                 **incoming_preferences,
                 'automation_switches': previous_preferences['automation_switches'],
             }
+        if ('application_rules' not in incoming_preferences
+                and 'application_rules' in previous_preferences):
+            incoming_preferences = {
+                **incoming_preferences,
+                'application_rules': previous_preferences['application_rules'],
+            }
         if ('source_submission_policy' not in incoming_preferences
                 and 'source_submission_policy' in previous_preferences):
             incoming_preferences = {
@@ -398,7 +404,8 @@ class Store:
         facts.sort(key=lambda row: row["id"])
         # Document exclusions and local preparation do not affect job relevance.
         preferences = {key: value for key, value in profile.get("preferences", {}).items()
-                      if key not in {"avoid_terms", "form_preparation_enabled"}}
+                      if key not in {"avoid_terms", "form_preparation_enabled",
+                                     "application_rules"}}
         return {"facts": facts, "preferences": preferences}
 
     def profile(self, profile_id, version=None, connection=None):

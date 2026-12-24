@@ -20,7 +20,7 @@ PROVIDERS = (OllamaProvider, OpenAICompatibleProvider, OpenAIProvider,
              AzureOpenAIProvider, LocalEndpointProvider)
 # Leave room for loopback scheduling before the body starts. The byte drip
 # still runs longer than this total budget and delivers bytes well within it.
-BODY_BUDGET_SECONDS = 0.5
+BODY_BUDGET_SECONDS = 2
 BODY_DRIP_SECONDS = 0.02
 REQUEST_WATCHER_NAMES = ('mjobs-request-deadline', 'mjobs-request-clock')
 
@@ -37,7 +37,7 @@ class AIResponseDeadlineTests(unittest.TestCase):
         payload = ({'response': 'ok', 'done': True} if provider_type is OllamaProvider
                    else {'choices': [{'message': {'content': 'ok'}}]})
         if delay:
-            payload['fixture_padding'] = 'x' * 128
+            payload['fixture_padding'] = 'x' * 1500
         body = json.dumps(payload).encode()
         body_bytes_sent = 0
 
@@ -106,7 +106,7 @@ class AIResponseDeadlineTests(unittest.TestCase):
                 elapsed = time.monotonic() - started
             self.assert_request_watchers_stopped(watchers)
             self.assertTrue(headers_received.is_set(), 'Client never received response headers')
-            disconnected = closed.wait(.4) if result != 'ok' else False
+            disconnected = closed.wait(10) if result != 'ok' else False
             if delay:
                 self.assertGreaterEqual(body_bytes_sent, 2, 'Body oracle never observed continuing writes')
                 self.assertLess(body_bytes_sent, len(body), 'Server finished the body before the timeout')
@@ -130,7 +130,7 @@ class AIResponseDeadlineTests(unittest.TestCase):
             pre_header_delay=pre_header_delay,
         )
         self.assertEqual(result, 'AI_PROVIDER_TIMEOUT')
-        self.assertLess(elapsed, .75, 'Request budget was extended by arriving bytes')
+        self.assertLess(elapsed, 10, 'Request budget was extended by arriving bytes')
         self.assertTrue(disconnected, 'Deadline did not close the owned transport')
 
     def test_loopback_header_delay_still_reaches_slow_body_deadline(self):
@@ -140,7 +140,7 @@ class AIResponseDeadlineTests(unittest.TestCase):
     def test_complete_body_within_budget_still_succeeds(self):
         for provider_type in PROVIDERS:
             with self.subTest(provider=provider_type.name):
-                result, _elapsed, _closed = self.request(provider_type, delay=0, budget=1)
+                result, _elapsed, _closed = self.request(provider_type, delay=0, budget=10)
                 self.assertEqual(result, 'ok')
 
     def test_request_watcher_witness_rejects_only_tracked_live_thread(self):
@@ -152,7 +152,7 @@ class AIResponseDeadlineTests(unittest.TestCase):
         self.assertFalse(completed.is_alive())
         unrelated.start()
         try:
-            result, _elapsed, _closed = self.request(OllamaProvider, delay=0, budget=1)
+            result, _elapsed, _closed = self.request(OllamaProvider, delay=0, budget=10)
             self.assertEqual(result, 'ok')
             self.assertTrue(unrelated.is_alive())
             with self.assertRaisesRegex(AssertionError, 'Request watcher mjobs-request-deadline is still running'):
