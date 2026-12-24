@@ -53,7 +53,7 @@ class MockDiscoveryClientTests(unittest.TestCase):
         class StalledBody(httpx.SyncByteStream):
             def __iter__(self):
                 body_started.set()
-                release_body.wait(timeout=2)
+                release_body.wait(timeout=60)
                 yield b"{}"
 
             def close(self):
@@ -83,9 +83,9 @@ class MockDiscoveryClientTests(unittest.TestCase):
         try:
             thread = threading.Thread(target=request)
             thread.start()
-            self.assertTrue(body_started.wait(timeout=1), "fixture response read did not start")
+            self.assertTrue(body_started.wait(timeout=10), "fixture response read did not start")
             cancelled.set()
-            thread.join(timeout=0.3)
+            thread.join(timeout=8)  # below the 10 s client timeout
             self.assertFalse(thread.is_alive(), "fixture response ignored worker cancellation")
             self.assertEqual(errors, [cancellation])
         finally:

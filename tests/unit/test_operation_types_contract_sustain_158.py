@@ -19,6 +19,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now
 from services.discovery.browser_diagnostic import bind_browser_collection_admission
 from services.discovery.sources.collect import configure_source
+from tests.ai_processing_fixture import with_ai_processing
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import dispatch_pending, enqueue_operation
 from workers.operations import (
@@ -95,7 +96,7 @@ class OperationTypesContractSustainTests(unittest.TestCase):
         self.store = Store(self.database_url)
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(deepcopy(PROFILE))
+        self.store.save_profile(with_ai_processing(deepcopy(PROFILE)))
         self.addCleanup(self.store.engine.dispose)
         env_patch = patch.dict(os.environ, {
             "MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({"diag-contract": "https://synthetic.invalid"}),

@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-017.S03",
+  "parent_requirement": "MJ-REQ-017",
+  "issue": 304,
+  "provider": "wellfound",
+  "recorded_at_utc": "2026-12-23T17:28:31Z",
+  "result": "BLOCKED",
+  "scope": "Global job-source adapter evaluation for Wellfound under MJ-REQ-017.S03; no adapter is registered because automated access is restricted.",
+  "adapter": {
+    "registered": false,
+    "enabled": false,
+    "collection_strategy": "DISABLED",
+    "health_state": "DISABLED",
+    "normalization_state": "NOT_IMPLEMENTED",
+    "raw_provenance_state": "NOT_COLLECTED"
+  },
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "assessment": "Wellfound publishes no documented public unauthenticated jobs API or feed. The publicly indexed Wellfound Talent General Terms prohibit automated access that produces greater bandwidth or load than a human could reasonably produce and restrict automated harvesting or redistribution of content without express permission. Bounded unauthenticated GETs to the public robots.txt and terms pages both returned HTTP 403 Access Restricted from Cloudflare. No listing, search, feed, or job endpoint was probed after those denials, and no circumvention was attempted.",
+  "bounded_live_check": {
+    "performed_at_utc": "2026-12-23T17:28:31Z",
+    "request_count": 2,
+    "method": "GET",
+    "authentication": "none",
+    "cookies_sent": false,
+    "custom_headers_sent": false,
+    "follow_redirects": false,
+    "timeout_seconds": 6,
+    "retry_count": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "requests": [
+      {
+        "url": "https://wellfound.com/robots.txt",
+        "http_status": 403,
+        "content_type": "text/html; charset=UTF-8",
+        "server": "cloudflare",
+        "page_title": "Access Restricted | Wellfound",
+        "robots_meta": "noindex, nofollow"
+      },
+      {
+        "url": "https://wellfound.com/terms",
+        "http_status": 403,
+        "content_type": "text/html; charset=UTF-8",
+        "server": "cloudflare",
+        "page_title": "Access Restricted | Wellfound",
+        "robots_meta": "noindex, nofollow"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "title": "Wellfound Talent General Terms",
+      "url": "https://wellfound.com/terms",
+      "finding": "Published terms prohibit automated systems that produce greater bandwidth or load than a human could reasonably produce and restrict automated harvesting or redistribution of content except as expressly permitted. The direct bounded read returned HTTP 403; the terms finding references the publicly indexed text."
+    },
+    {
+      "title": "Wellfound robots.txt",
+      "url": "https://wellfound.com/robots.txt",
+      "finding": "One bounded unauthenticated GET returned HTTP 403 with the Access Restricted page and noindex, nofollow metadata. No retries or alternate access paths were attempted."
+    },
+    {
+      "title": "MJ-REQ-017.S03 issue #304",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/304",
+      "finding": "Child requirement acceptance requires exact capability declarations, deterministic fixtures/contract tests, safe bounded live validation, recorded limitations, and no anti-bot or access-control circumvention."
+    }
+  ],
+  "criteria": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior.",
+      "status": "PASS",
+      "evidence": "No wellfound adapter is registered. All seven source capabilities are false and the adapter is disabled/unavailable."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests.",
+      "status": "PASS",
+      "evidence": "tests/fixtures/wellfound_source_assessment.json and tests/unit/test_wellfound_source.py verify the unregistered provider refusal, disabled capabilities, and bounded-check limits."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe.",
+      "status": "PASS",
+      "evidence": "Two single unauthenticated GETs to public policy URLs with a 6-second timeout, no cookies or custom headers, redirects disabled, and no retries; both returned HTTP 403 and were recorded without probing job endpoints."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence.",
+      "status": "PASS",
+      "evidence": "docs/sources/WELLFOUND.md and this evidence record document the blocker, capability state, limits, and re-evaluation condition."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
+      "status": "PASS",
+      "evidence": "No retry, alternate headers, browser emulation, proxy, cookie/session state, or other access-control workaround was attempted, and no adapter or collection path was added."
+    }
+  ],
+  "verification": {
+    "focused_command": "python -m pytest -q tests/unit/test_wellfound_source.py tests/unit/test_company_source_capabilities.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py",
+    "focused_result": "PASS: 44 passed, 65 subtests passed",
+    "live_source": "BLOCKED: HTTP 403 Access Restricted for robots.txt and terms; no listing or feed request attempted"
+  },
+  "limitations": [
+    "No Wellfound jobs can be collected or normalized while access remains denied and no permitted collection contract exists.",
+    "The robots policy could not be read because the bounded request returned HTTP 403.",
+    "Re-evaluate only if Wellfound publishes first-party documentation for an unauthenticated public jobs API/feed with supported access terms and request limits, or grants express written permission.",
+    "No live job data was retrieved, retained, normalized, or persisted; the evidence covers access-policy responses only."
+  ]
+}

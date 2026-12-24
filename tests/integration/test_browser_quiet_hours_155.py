@@ -34,6 +34,7 @@ from workers.browser_quiet_hours import (
 )
 from workers.dispatch import _pending_operations, enqueue_operation
 from workers.operations import claim
+from tests.ai_processing_fixture import with_ai_processing
 from tests.integration.test_spine import PROFILE
 
 
@@ -65,7 +66,7 @@ class BrowserQuietHours155Tests(unittest.TestCase):
         self.addCleanup(self.store.engine.dispose)
         self.store.migrate()
         self.store.bind_workspace_mode("PERSONAL")
-        self.store.save_profile(PROFILE)
+        self.store.save_profile(with_ai_processing(PROFILE))
         self.browser_source_id = configure_source(
             self.store, "quiet-fixture", provider="browser", jitter_seconds=0,
         )

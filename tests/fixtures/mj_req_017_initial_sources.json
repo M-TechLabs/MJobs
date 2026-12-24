@@ -212,6 +212,21 @@
         "tests/unit/test_source_adapter_contract_223.py"
       ],
       "pending_prs": []
+    },
+    {
+      "provider": "accessibility",
+      "child_requirement": null,
+      "issue": null,
+      "disposition": "SUPPORTED_CONFIGURED_ACCESSIBILITY_DOM",
+      "registered": true,
+      "strategy": "ACCESSIBILITY",
+      "features": ["DISCOVERY"],
+      "evidence": [
+        "services/discovery/sources/accessibility_dom.py",
+        "tests/unit/test_accessibility_dom_stage_018.py",
+        "docs/evidence/2026-12-24-mj-req-018-accessibility-dom-stage.md"
+      ],
+      "pending_prs": []
     }
   ],
   "employer_boards": [

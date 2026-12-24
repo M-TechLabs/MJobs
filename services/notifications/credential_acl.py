@@ -1,58 +1,45 @@
-"""Warn-only Windows DACL advisory for notification credential files.
+"""Restrict Windows notification credential files to the running user account.
 
-The credential is still read exactly as before; this module never refuses, never
-changes an ACL, and never logs a secret, a path, or an ACL principal. Non-Windows
-platforms do nothing. Each file identity is reported at most once per process.
+Before the credential bytes are read, an open Windows credential file handle is
+given a protected DACL that grants access only to the current token user. A
+failure logs one fixed warning naming only the credential role (never a path,
+principal or secret) and refuses the credential. Non-Windows platforms do
+nothing here: their existing POSIX mode checks remain unchanged.
 """
 from __future__ import annotations
 
 import logging
 import os
-import threading
 
-from services.documents.private_storage import file_handle_acl_verdict
+from services.documents import private_storage
 
 _LOGGER = logging.getLogger(__name__)
 _WINDOWS = os.name == "nt"
-_REPORTED: set[tuple[int, int]] = set()
-_LOCK = threading.Lock()
 
 
-def _native_handle(descriptor: int):
-    """Return the Win32 handle for a CRT descriptor; imports msvcrt only on Windows."""
-    import msvcrt
-
-    return msvcrt.get_osfhandle(descriptor)
+class CredentialFileACLError(RuntimeError):
+    """Fixed, value-free error when a Windows credential file ACL cannot be set."""
 
 
-def warn_if_broad_windows_acl(descriptor: int, *, label: str) -> None:
-    """Log one advisory if an open Windows credential file is not owner-private.
+def restrict_windows_credential_file(descriptor: int, *, label: str) -> None:
+    """Restrict an open Windows credential file to the current token user.
 
-    A broad verdict logs a warning. An unknown verdict, or a failure to run the
-    check at all, logs only a debug record with no detail.
+    On Windows the already-open file is given a protected owner-only DACL; if
+    that cannot be done the credential is not read. Non-Windows callers are a
+    no-op and keep the existing POSIX permission behavior.
     """
     if not _WINDOWS:
         return
     try:
-        verdict = file_handle_acl_verdict(_native_handle(descriptor))
-        if verdict == "unknown":
-            _LOGGER.debug("NOTIFICATION_CREDENTIAL_ACL_UNCHECKED label=%s", label)
-            return
-        if verdict != "broad":
-            return
-        info = os.fstat(descriptor)
-        key = (info.st_dev, info.st_ino)
-        with _LOCK:
-            if key in _REPORTED:
-                return
-            _REPORTED.add(key)
+        private_storage.restrict_file_descriptor_to_current_user(descriptor)
+    except Exception:
         _LOGGER.warning(
-            "NOTIFICATION_CREDENTIAL_ACL_BROAD label=%s: the Windows permissions "
-            "(including inherited grants) are broader than owner-only; the file is "
-            "still used. Restrict it to your account, SYSTEM and Administrators.",
+            "NOTIFICATION_CREDENTIAL_ACL_FAILED label=%s: the Windows permissions "
+            "could not be restricted to the current user account; the credential "
+            "was not read.",
             label,
         )
-    except Exception:
-        # The advisory must never change credential handling or leak detail.
-        _LOGGER.debug("NOTIFICATION_CREDENTIAL_ACL_UNCHECKED label=%s", label)
-        return
+        raise CredentialFileACLError(
+            "NOTIFICATION_CREDENTIAL_ACL_FAILED: the Windows permissions for the "
+            "credential file could not be restricted to the current user account"
+        ) from None

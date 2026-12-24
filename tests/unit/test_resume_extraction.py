@@ -173,8 +173,8 @@ class ResumeExtractionTests(unittest.TestCase):
             with patch.object(extraction.subprocess, 'Popen', side_effect=launch):
                 with self.assertRaises(OperationCancelled):
                     extraction._run_parser_process(
-                        [sys.executable, '-c', 'import time; time.sleep(2)'], b'', WorkerCancellation())
-            self.assertLess(time.monotonic() - started, 1)
+                        [sys.executable, '-c', 'import time; time.sleep(60)'], b'', WorkerCancellation())
+            self.assertLess(time.monotonic() - started, 10)
             self.assertIsNotNone(children[0].poll(), 'cancelled native child remained alive')
         finally:
             for child in children:

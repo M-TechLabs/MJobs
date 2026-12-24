@@ -2,6 +2,7 @@ import React from 'react';
 import { DashboardMetricsView } from './dashboard-metrics';
 import type { DashboardMetricsResponse } from './dashboard-metrics-client';
 import { formatJobSalarySummary, type JobSalaryData } from './job-salary';
+import { formatMatchScore } from './match-category';
 import {
   Button,
   EmptyState,
@@ -79,10 +80,9 @@ function workArrangementLabel(remoteType: string): string {
 }
 
 function gradeForScore(score: number | null): { level: 0 | 1 | 2 | 3; label: string } | null {
-  if (score === null || !Number.isFinite(score)) return null;
-  if (score >= 75) return { level: 3, label: 'Strong match' };
-  if (score >= 50) return { level: 2, label: 'Good match' };
-  return { level: 1, label: 'Needs work' };
+  const label = formatMatchScore(score);
+  if (score === null || label === null) return null;
+  return { level: score >= 75 ? 3 : score >= 50 ? 2 : 1, label };
 }
 
 function sourceStatusInfo(source: DashboardSourceItem): {

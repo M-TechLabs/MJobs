@@ -1652,6 +1652,7 @@ def refresh_company_source(store, operation, check=None):
     board_revalidation = False
     available = None
     authorization_rejected = False
+    client = None
     def authorized():
         nonlocal authorization_rejected
         check()
@@ -1867,6 +1868,14 @@ def refresh_company_source(store, operation, check=None):
                         observed_available = False if feed_attempted and (isinstance(failure, HTTPStatusError) or retryable) else available
                         record_observation(c, company_source_id=source_id, source_endpoint=source['endpoint'],
                             succeeded=False, available=observed_available, error_code=code)
+                    if (code == 'REDIRECT_BLOCKED' and client is not None
+                            and not cancelled and not authorization_rejected):
+                        from services.company_discovery.redirect_detection import blocked_redirect_detection
+                        detection = blocked_redirect_detection(client, current_source['career_url'])
+                        if detection is not None:
+                            detection['company_source_id'] = source_id
+                            store._audit(c, current_source['company_id'],
+                                         'COMPANY_ATS_DETECTION_REVIEW', detection)
                     c.execute(update(m.company_source_monitoring).where(m.company_source_monitoring.c.id == source_id).values(
                         status=state, last_error=code[:128], failure_count=failures,
                         rediscovery_operation_id=rediscovery,

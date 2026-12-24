@@ -1,0 +1,176 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-017.F05",
+  "parent_requirement": "MJ-REQ-017",
+  "issue": 315,
+  "provider": "monster",
+  "recorded_at_utc": "2026-12-23T23:58:47Z",
+  "result": "BLOCKED",
+  "scope": "Global job-source adapter evaluation for Monster under MJ-REQ-017.F05; no adapter is registered because Monster's Terms prohibit data mining and robots/spiders/data-extraction methods, and its documented Job Search API requires Monster-provided partner credentials rather than public unauthenticated access.",
+  "adapter": {
+    "registered": false,
+    "enabled": false,
+    "collection_strategy": "DISABLED",
+    "health_state": "DISABLED",
+    "normalization_state": "NOT_IMPLEMENTED",
+    "raw_provenance_state": "NOT_COLLECTED"
+  },
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "assessment": "No public unauthenticated outbound Monster jobs API or feed contract for third-party collection was found. Monster's official Terms of Use (inside/terms-of-use; direct fetch HTTP 200 shell, publicly indexed excerpt displayed Last Updated July 27, 2026) prohibit using any data mining, robots, spiders or other similar data gathering or extraction methods, violating or attempting to violate site security including probing, and reverse engineering or decompiling Provider Site parts. Candidate legacy terms URLs returned HTTP 404. robots.txt returned HTTP 200 and disallows many job-search filter/pagination, /services/, /resume/eb/api/, profile, apply, and other paths, but is crawler guidance rather than a collection contract. Monster's official Job Search API documentation (partner.monster.com/job-search/) describes authentication using Monster-provided AppId/AppSecret credentials exchanged for a bearer token at https://api.jobs.com/auth/token; hiring.monster.com/solutions/api-guides/ documents partner guides for posting jobs, Easy Apply, and candidate search with a partner contact requirement. Neither is a public unauthenticated job-seeker retrieval feed. No jobs/API endpoint was requested, zero live jobs/API requests were made, and no scraping, retry, alternate headers, browser emulation, proxy, session state, or access-control bypass was attempted.",
+  "policy_findings": {
+    "terms_url": "https://www.monster.com/inside/terms-of-use",
+    "terms_direct_fetch_http_status": 200,
+    "terms_body_extraction": "Direct fetch returned HTTP 200 but extraction exposed only the page title; quoted clauses and Last Updated date were confirmed from a publicly indexed excerpt of the same official page.",
+    "terms_last_updated": "July 27, 2026",
+    "scraping_prohibited": true,
+    "license_quote": "use any data mining, robots, spiders or other similar data gathering or extraction methods",
+    "prohibited_actions": [
+      "Use any data mining, robots, spiders, or other similar data gathering or extraction methods",
+      "Violate or attempt to violate the security of any Provider Site including attempting to probe",
+      "Reverse engineer or decompile any parts of any Provider Site"
+    ],
+    "robots_url": "https://www.monster.com/robots.txt",
+    "robots_txt_http_status": 200,
+    "robots_txt_grants_collection_rights": false,
+    "robots_txt_notes": "Disallows many job-search filter/pagination paths, /services/, /resume/eb/api/, profile paths, apply paths, and other paths; crawler guidance is not a collection contract or permission.",
+    "partner_api_url": "https://partner.monster.com/job-search/",
+    "partner_api_http_status": 200,
+    "partner_api_authentication": "Monster-provided AppId/AppSecret credentials exchanged for bearer token via https://api.jobs.com/auth/token",
+    "partner_api_public_unauthenticated": false,
+    "partner_api_credentials_required": true,
+    "partner_api_guide_url": "https://hiring.monster.com/solutions/api-guides/",
+    "partner_api_guide_http_status": 200,
+    "partner_api_guide_scope": "Developer guides for posting jobs, applies, and searching candidates; partner contact required; no public job-seeker retrieval feed.",
+    "official_public_api_or_feed_contract_found": false,
+    "third_party_collection_grant_found": false
+  },
+  "policy_review": {
+    "performed_at_utc": "2026-12-23T23:58:47Z",
+    "method": "Read-only review of public terms, robots.txt, and partner/API documentation pages via agent web fetch; no runtime adapter, collector, or live jobs/API request.",
+    "authentication": "none",
+    "failure_retry_count": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "live_provider_job_requests": 0,
+    "request_count": 8,
+    "requests": [
+      {
+        "url": "https://www.monster.com/robots.txt",
+        "http_status": 200
+      },
+      {
+        "url": "https://www.monster.com/terms-of-use",
+        "http_status": 404
+      },
+      {
+        "url": "https://www.monster.com/about/terms-of-use",
+        "http_status": 404
+      },
+      {
+        "url": "https://www.monster.com/terms",
+        "http_status": 404
+      },
+      {
+        "url": "https://www.monster.com/inside/terms-of-use",
+        "http_status": 200,
+        "note": "Page title only extracted; terms wording and date confirmed from publicly indexed excerpt."
+      },
+      {
+        "url": "https://www.monster.com/inside/terms-of-use?intcid=inside20_Mobile_Footer_Terms_of_Use",
+        "http_status": 200,
+        "note": "Same official terms page with footer campaign parameter; page title only extracted."
+      },
+      {
+        "url": "https://partner.monster.com/job-search/",
+        "http_status": 200
+      },
+      {
+        "url": "https://hiring.monster.com/solutions/api-guides/",
+        "http_status": 200
+      }
+    ],
+    "terms_text_confirmation": "The official /inside/terms-of-use page returned HTTP 200 but only the title extracted; the quoted clauses and Last Updated date were confirmed from a publicly indexed excerpt of the same official page, and no block was bypassed."
+  },
+  "evidence": [
+    {
+      "title": "Monster Terms of Use",
+      "url": "https://www.monster.com/inside/terms-of-use",
+      "finding": "HTTP 200 page shell; publicly indexed official excerpt displays Last Updated July 27, 2026 and prohibits data mining, robots, spiders or other similar data gathering/extraction methods, site-security violations including probing, and reverse engineering/decompiling."
+    },
+    {
+      "title": "Monster robots.txt",
+      "url": "https://www.monster.com/robots.txt",
+      "finding": "HTTP 200 crawler guidance; disallows many job-search filter/pagination paths, /services/, /resume/eb/api/, /apply/, profile paths, and other paths. It is not a jobs API/feed contract, collection permission, or redistribution license."
+    },
+    {
+      "title": "Monster Job Search API documentation",
+      "url": "https://partner.monster.com/job-search/",
+      "finding": "HTTP 200. Describes an XML/JSON Job Search API authenticated with Monster-provided AppId/AppSecret credentials exchanged for a bearer token via https://api.jobs.com/auth/token. It is partner/credentialed, not public unauthenticated collection access; no API call was made."
+    },
+    {
+      "title": "Monster API Guides",
+      "url": "https://hiring.monster.com/solutions/api-guides/",
+      "finding": "HTTP 200. Lists developer guides for posting jobs, Easy Apply, and candidate search with a partner contact requirement; no public job-seeker retrieval feed or collection grant is documented."
+    },
+    {
+      "title": "MJ-REQ-017.F05 issue #315",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/315",
+      "finding": "Child requirement acceptance requires exact capability declarations, deterministic fixtures/contract tests, safe bounded live read-only validation where appropriate, recorded limitations and evidence, and no anti-bot or access-control circumvention."
+    },
+    {
+      "title": "MJ-REQ-017 parent issue #18",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/18",
+      "finding": "Parent requirement lists future adapter architecture for Monster and explicitly forbids implementing unsupported anti-bot workarounds merely to claim source coverage."
+    }
+  ],
+  "criteria": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior.",
+      "status": "PASS",
+      "evidence": "No monster adapter is registered. All seven source capabilities are false, the collection strategy is DISABLED, and source_adapter rejects the provider with SOURCE_UNSUPPORTED."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests.",
+      "status": "PASS",
+      "evidence": "tests/fixtures/monster_source_assessment.json and tests/unit/test_monster_source.py verify the unregistered provider refusal, disabled capabilities, policy review limits, and absence of collection authority using synthetic metadata only."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe.",
+      "status": "PASS",
+      "evidence": "Eight read-only public policy/documentation fetches: robots.txt, terms page, and partner docs returned HTTP 200 (terms extracted as title shell; clauses confirmed from indexed official excerpt); three legacy terms URLs returned HTTP 404. Zero live jobs/API requests; no retries, alternate headers, browser emulation, proxy, session state, or circumvention; code and tests make no network calls."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence.",
+      "status": "PASS",
+      "evidence": "docs/sources/MONSTER.md and this evidence record document the blocker, capability state, limits, and re-evaluation condition."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
+      "status": "PASS",
+      "evidence": "No retry, alternate headers, browser emulation, proxy, cookie/session state, challenge bypass, scraping, or jobs/API endpoint request was attempted, and no adapter or collection path was added."
+    }
+  ],
+  "verification": {
+    "focused_command": "python -m pytest -q tests/unit/test_monster_source.py tests/unit/test_company_source_capabilities.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py",
+    "focused_result": "PASS: 45 passed, 65 subtests passed",
+    "tested_revision": "fddcf34b1f8d46917322031cf75b4dcf10e38aef",
+    "policy_check": "python -m tools.ci.check_repository -> PASS",
+    "live_source": "BLOCKED: Monster Terms prohibit data mining and robots/spiders/data-extraction methods; partner Job Search API requires Monster-provided credentials; zero live jobs/API requests; public policy/docs pages reviewed read-only without circumvention"
+  },
+  "limitations": [
+    "No Monster jobs can be collected, normalized, or persisted while the Terms prohibit data mining and robots/spiders/data-extraction methods and no public unauthenticated permitted API/feed contract exists.",
+    "The documented Monster Job Search API requires Monster-provided credentials and partner access; MJobs has no such credentials and made no API call.",
+    "The official terms page returned HTTP 200 but only the title extracted; the quoted clauses and Last Updated date rely on the publicly indexed excerpt of the same official page, and no block was bypassed.",
+    "robots.txt is crawler guidance only and does not override the Terms or grant jobs API/feed or redistribution rights.",
+    "No live job data was retrieved, retained, normalized, or persisted; implementation, fixtures, and tests make no network calls, and all capabilities remain unsupported and undeclared.",
+    "Re-evaluate only if Monster publishes first-party documentation for a public permitted jobs API/feed with an accessible specification, non-restrictive access terms, applicable limits, and express written permission for MJobs collection."
+  ]
+}

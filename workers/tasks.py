@@ -65,6 +65,9 @@ from services.discovery.pause import (
     DISCOVERY_PAUSE_CODES, DiscoveryPaused, discovery_pause_reason,
     saved_search_pause_reason,
 )
+from services.automation.queue_pause import (
+    QUEUE_PAUSE_CODES, QUEUE_PAUSE_KINDS, QueuePaused, queue_pause_reason,
+)
 from workers.operations import (
     claim, check_cancelled, check_source_transport_cancelled, company_refresh_saved, dry_run_saved,
     register_operation_cancellation, unregister_operation_cancellation,
@@ -89,6 +92,7 @@ class FixtureOperationDisabled(Exception):
 
 
 _RESUME_COLLECTION_CHECKPOINT = "resume_collection_checkpoint"
+_RESUME_PREPARE_CHECKPOINT = "resume_prepare_checkpoint"
 
 
 def _resume_collection_checkpoint(collection_result, baseline_counts=None):
@@ -159,6 +163,29 @@ def _validated_resume_collection_checkpoint(params):
     return checkpoint
 
 
+def _validated_resume_prepare_checkpoint(store, operation):
+    """Return a committed application id only for a resumed PREPARE checkpoint."""
+    if operation.get("attempt_count", 0) <= 1:
+        return None
+    params = operation.get("params") if isinstance(operation.get("params"), dict) else {}
+    checkpoint = params.get(_RESUME_PREPARE_CHECKPOINT)
+    if not isinstance(checkpoint, dict) or set(checkpoint) != {"application_id"}:
+        return None
+    application_id = checkpoint.get("application_id")
+    if not isinstance(application_id, str) or not application_id:
+        return None
+    with store.engine.connect() as connection:
+        row = connection.execute(select(
+            m.applications.c.id, m.applications.c.job_id, m.applications.c.profile_id,
+        ).where(m.applications.c.id == application_id)).mappings().one_or_none()
+    if row is None or row["profile_id"] != operation.get("entity_id"):
+        return None
+    job_id = params.get("job_id")
+    if isinstance(job_id, str) and row["job_id"] != job_id:
+        return None
+    return application_id
+
+
 def _profile_id_resolved(profile_id):
     return isinstance(profile_id, str) and bool(profile_id)
 
@@ -224,7 +251,28 @@ def _discovery_pause_now(store, operation):
             store, connection, operation["kind"], operation["entity_id"], operation["params"])
 
 
-def _requeue_paused_discovery(store, operation_id, attempt_count, reason):
+def _paused_queue_operation(store, operation_id):
+    """Leave a queued preparation or AI operation untouched while its queue switch is OFF."""
+    with store.engine.connect() as connection:
+        operation = connection.execute(select(
+            m.operations.c.kind, m.operations.c.entity_id,
+            m.operations.c.params, m.operations.c.state,
+            m.operations.c.cancel_requested,
+        ).where(m.operations.c.id == operation_id)).mappings().one_or_none()
+        if (operation is None or operation["kind"] not in QUEUE_PAUSE_KINDS
+                or operation["state"] != "QUEUED" or operation["cancel_requested"]):
+            return None
+        return queue_pause_reason(
+            store, connection, operation["kind"], operation["entity_id"], operation["params"])
+
+
+def _queue_pause_now(store, operation):
+    with store.engine.connect() as connection:
+        return queue_pause_reason(
+            store, connection, operation["kind"], operation["entity_id"], operation["params"])
+
+
+def _requeue_paused_operation(store, operation_id, attempt_count, reason):
     """Return a claimed DISCOVER to the queue, fenced on attempt and cancellation.
 
     Returns QUEUED, CANCELLED (cancel arrived first, so the operation is terminal),
@@ -253,6 +301,9 @@ def _requeue_paused_discovery(store, operation_id, attempt_count, reason):
             updated_at=timestamp, recovery_metadata={},
         )).rowcount
         return "CANCELLED" if cancelled == 1 else "OWNERSHIP_EXPIRED"
+
+
+_requeue_paused_discovery = _requeue_paused_operation
 
 
 def _classify_unexpected_failure(error):
@@ -489,10 +540,12 @@ def execute_operation(operation_id, *, registry_module=None,
             if fixture_browser_session.operation_id != operation_id:
                 raise ValueError("FIXTURE_MOCK_SESSION_OPERATION_MISMATCH")
         pause_refusal = (_paused_application_operation(store, operation_id)
-                         or _paused_discovery_operation(store, operation_id))
+                         or _paused_discovery_operation(store, operation_id)
+                         or _paused_queue_operation(store, operation_id))
         if pause_refusal:
             paused = (pause_refusal == "APPLICATION_AUTOMATION_PAUSED"
-                      or pause_refusal in DISCOVERY_PAUSE_CODES)
+                      or pause_refusal in DISCOVERY_PAUSE_CODES
+                      or pause_refusal in QUEUE_PAUSE_CODES)
             return {"operation_id": operation_id,
                     "status": "PAUSED" if paused else "BLOCKED",
                     "error": pause_refusal}
@@ -511,14 +564,18 @@ def execute_operation(operation_id, *, registry_module=None,
         if operation["kind"] == "DISCOVER":
             # A pause committed after the pre-claim check requeues before any search work.
             claimed_pause = _discovery_pause_now(store, operation)
-            if claimed_pause:
-                outcome = _requeue_paused_discovery(
-                    store, operation_id, operation["attempt_count"], claimed_pause)
-                if outcome == "QUEUED":
-                    return {"operation_id": operation_id, "status": "PAUSED",
-                            "error": claimed_pause}
-                return {"operation_id": operation_id, "status": outcome,
-                        "error": "CANCEL_REQUESTED" if outcome == "CANCELLED" else None}
+        elif operation["kind"] in QUEUE_PAUSE_KINDS:
+            claimed_pause = _queue_pause_now(store, operation)
+        else:
+            claimed_pause = None
+        if claimed_pause:
+            outcome = _requeue_paused_operation(
+                store, operation_id, operation["attempt_count"], claimed_pause)
+            if outcome == "QUEUED":
+                return {"operation_id": operation_id, "status": "PAUSED",
+                        "error": claimed_pause}
+            return {"operation_id": operation_id, "status": outcome,
+                    "error": "CANCEL_REQUESTED" if outcome == "CANCELLED" else None}
         local_cancellation = register_operation_cancellation(operation_id)
         started_at = time.monotonic()
         params = operation["params"] if isinstance(operation.get("params"), dict) else {}
@@ -565,6 +622,7 @@ def execute_operation(operation_id, *, registry_module=None,
         deadline = None
         collection_checkpoint = None
         resumed_history_baseline = None
+        prepared_application_id = None
         try:
             deadline = time.monotonic() + timeout()
 
@@ -588,6 +646,13 @@ def execute_operation(operation_id, *, registry_module=None,
 
             def check():
                 remaining_seconds()
+                if operation["kind"] in QUEUE_PAUSE_KINDS:
+                    with store.engine.connect() as connection:
+                        queue_pause = queue_pause_reason(
+                            store, connection, operation["kind"],
+                            operation["entity_id"], operation["params"])
+                    if queue_pause:
+                        raise QueuePaused(queue_pause)
                 if operation["kind"] in {"APPLY_MOCK", "APPLICATION_FORM_REVIEW"}:
                     profile_id = params.get("profile_id")
                     if not isinstance(profile_id, str) or not profile_id:
@@ -926,7 +991,10 @@ def execute_operation(operation_id, *, registry_module=None,
                     **review_options,
                 )
             elif operation["kind"] == "PREPARE":
-                prepare(store, operation["params"]["job_id"], operation["entity_id"], Path(os.environ["MJOBS_OUTPUT_DIR"]),
+                prepared_application_id = _validated_resume_prepare_checkpoint(store, operation)
+                if prepared_application_id is None:
+                    prepared_application_id = prepare(
+                        store, operation["params"]["job_id"], operation["entity_id"], Path(os.environ["MJOBS_OUTPUT_DIR"]),
                         application_registry=application_registry,
                         ai_evaluation_run_id=operation['params'].get('ai_evaluation_run_id'),
                         expected_job_fingerprint=(operation["params"].get("preparation_priority") or {}).get("job_fingerprint"),
@@ -1063,6 +1131,8 @@ def execute_operation(operation_id, *, registry_module=None,
             } if result is not None else None)
         except DiscoveryPaused as failure:
             state, error = "FAILED", failure.code
+        except QueuePaused as failure:
+            state, error = "FAILED", failure.code
         except Exception as failure:
             retry_failure = failure
             state, error = "FAILED", failure.code if isinstance(
@@ -1173,6 +1243,19 @@ def execute_operation(operation_id, *, registry_module=None,
                         "attempt_count": int(operation["attempt_count"]),
                     })
                     state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
+            if (operation["kind"] in QUEUE_PAUSE_KINDS
+                    and state in {"FAILED", "BLOCKED"}
+                    and not pause_rescheduled
+                    and error in QUEUE_PAUSE_CODES):
+                paused_now = queue_pause_reason(
+                    store, connection, operation["kind"],
+                    operation["entity_id"], operation["params"],
+                ) or error
+                store._audit(connection, operation_id, "OPERATION_PAUSED_BY_SWITCH", {
+                    "original_error": error, "pause_reason": paused_now,
+                    "attempt_count": int(operation["attempt_count"]),
+                })
+                state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
             if retry is not None:
                 state, error = "QUEUED", retry["error"]
             if state == "FAILED":
@@ -1196,12 +1279,25 @@ def execute_operation(operation_id, *, registry_module=None,
                     **current_params,
                     _RESUME_COLLECTION_CHECKPOINT: collection_checkpoint,
                 }
+            if (state == "QUEUED" and pause_rescheduled
+                    and operation["kind"] == "PREPARE"
+                    and prepared_application_id is not None):
+                base_params = params_update if params_update is not None else current_params
+                params_update = {
+                    **base_params,
+                    _RESUME_PREPARE_CHECKPOINT: {
+                        "application_id": prepared_application_id,
+                    },
+                }
             effective_params = params_update if params_update is not None else current_params
+            internal_checkpoints = {
+                _RESUME_COLLECTION_CHECKPOINT, _RESUME_PREPARE_CHECKPOINT,
+            }
             if (state in {"COMPLETED", "FAILED", "BLOCKED", "CANCELLED", "DEAD_LETTERED"}
-                    and _RESUME_COLLECTION_CHECKPOINT in effective_params):
+                    and internal_checkpoints.intersection(effective_params)):
                 params_update = {
                     key: value for key, value in effective_params.items()
-                    if key != _RESUME_COLLECTION_CHECKPOINT
+                    if key not in internal_checkpoints
                 }
                 effective_params = params_update
             if resume_result is not None:

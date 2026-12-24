@@ -36,12 +36,12 @@ def all_rows():
 def declaration_for(provider, monkeypatch):
     if provider == "dice":
         return dice.capabilities()
-    if provider == "browser":
+    if provider in {"browser", "accessibility"}:
         monkeypatch.setenv(
             "MJOBS_BROWSER_COLLECTION_ORIGINS",
             json.dumps({"fixture": "http://127.0.0.1:8765"}),
         )
-        return source_adapter({"provider": "browser", "tenant": "fixture"}).capabilities()
+        return source_adapter({"provider": provider, "tenant": "fixture"}).capabilities()
     if provider == "remoterocketship":
         return source_adapter({
             "provider": "remoterocketship", "tenant": "default",

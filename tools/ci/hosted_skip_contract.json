@@ -307,6 +307,31 @@
           "tests/unit/test_mjobs_user_startup_397.py::test_entry_directory_junction_is_foreign_and_target_untouched",
           "tests/unit/test_mjobs_user_startup_397.py::test_fixed_stage_positively_owned_by_pending_identity_is_rolled_back_by_handle"
         ]
+      },
+      {
+        "reason": "Native Windows owner-only file ACL check",
+        "nodeids": [
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_notification_secret_file_is_restricted_before_read[token-synthetic_secret]",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_notification_secret_file_is_restricted_before_read[smtp-synthetic_password]",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_notification_acl_failure_refuses_credential_without_leaking[token]",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_notification_acl_failure_refuses_credential_without_leaking[smtp]",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_created_and_existing_temp_files_are_owner_only",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_acl_failure_leaves_no_configuration_and_reports_fixed_message",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_existing_acl_failure_preserves_bytes_and_fails",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_existing_windows_link_or_directory_fails_closed[symlink]",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_existing_windows_link_or_directory_fails_closed[hardlink]",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_existing_windows_link_or_directory_fails_closed[directory]",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_windows_nonregular_metadata_fails_closed[changes0]",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_windows_nonregular_metadata_fails_closed[changes1]",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_windows_nonregular_metadata_fails_closed[changes2]",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_windows_nonregular_metadata_fails_closed[changes3]"
+        ]
+      },
+      {
+        "reason": "Windows ACL restriction is Windows-only",
+        "nodeids": [
+          "tests/unit/test_start_mjobs.py::StartMJobsTests::test_unusable_windows_environment_path_fails_before_compose_without_path_or_secret"
+        ]
       }
     ],
     "browser": [
