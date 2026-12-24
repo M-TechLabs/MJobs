@@ -740,7 +740,9 @@ def _global_source_snapshot_eligible(
         strategy, collection_contract, native_posting_id, bound, collection_operation):
     """Only expose counts from ordinary source-wide searches to /sources."""
     return (native_posting_id is None and collection_contract is None
-            and strategy != CollectionStrategy.BROWSER and bound is None
+            and strategy not in {CollectionStrategy.BROWSER,
+                                 CollectionStrategy.ACCESSIBILITY}
+            and bound is None
             and collection_operation is None)
 
 
@@ -805,7 +807,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
     authority_rejected = False
     deferred_public_failure = None
     try:
-        if capabilities.strategy == CollectionStrategy.BROWSER:
+        if capabilities.strategy in {CollectionStrategy.BROWSER,
+                                    CollectionStrategy.ACCESSIBILITY}:
             if not callable(getattr(check, "consume_page", None)):
                 raise SourceCollectionContractError("PAGE_BUDGET_REQUIRED")
             if not isinstance(collection_contract, CollectionContract):
@@ -1023,7 +1026,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     connection, company_id=company_id, provider=source["provider"], tenant_identifier=source["tenant"],
                     public_api_url=batch.endpoint if strategy in {"API", "PUBLIC_JSON"} else None,
                     feed_url=batch.endpoint if strategy == "FEED" else None,
-                    search_url=batch.endpoint if strategy in {"PUBLIC_HTML", "BROWSER"} else None,
+                    search_url=batch.endpoint if strategy in {"PUBLIC_HTML", "BROWSER", "ACCESSIBILITY"} else None,
                     collection_strategy=strategy, confidence=0.9 if tenant_record else 0.45, enabled=True,
                     priority="NORMAL", discovered_automatically=False, preserve_controls=True,
                     ats_tenant_id=tenant_record["id"] if tenant_record else None,

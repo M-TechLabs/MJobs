@@ -20,15 +20,17 @@ class CollectionStrategy(StrEnum):
     PUBLIC_JSON = "PUBLIC_JSON"
     PUBLIC_HTML = "PUBLIC_HTML"
     BROWSER = "BROWSER"
+    ACCESSIBILITY = "ACCESSIBILITY"
     ASSISTED = "ASSISTED"
     MANUAL = "MANUAL"
     DISABLED = "DISABLED"
 
 
-# MJ-REQ-018 requirement ladder. Only the automatic collection rungs have
-# mapped strategies here; accessibility/DOM interpretation and OCR fallback
-# remain separate stages (OCR is intentionally not implemented or required by
-# this module).
+# MJ-REQ-018 requirement ladder. Implemented automatic collection rungs have
+# concrete strategies here: API (1), RSS/Atom (3), public structured JSON (4),
+# structured HTML (5), browser rendering (6), and accessibility/DOM
+# interpretation (7). OCR fallback (8) remains a separate unimplemented stage
+# tied to issue #132 and is intentionally not mapped by this module.
 REQUIREMENT_COLLECTION_PRECEDENCE = (
     "DOCUMENTED_OFFICIAL_API",
     "DOCUMENTED_PUBLIC_FEED",
@@ -45,6 +47,7 @@ _STRATEGY_PRECEDENCE = {
     CollectionStrategy.PUBLIC_JSON: "PUBLIC_STRUCTURED_JSON",
     CollectionStrategy.PUBLIC_HTML: "STRUCTURED_HTML",
     CollectionStrategy.BROWSER: "BROWSER_RENDERING",
+    CollectionStrategy.ACCESSIBILITY: "ACCESSIBILITY_DOM",
 }
 
 
