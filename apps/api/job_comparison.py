@@ -65,6 +65,7 @@ def _scoring_snapshot(search_criteria: Any, match: Mapping[str, Any], *,
                       feedback_preferences=None) -> list[dict]:
     """Project and validate immutable contribution provenance for a saved match."""
     from apps.api.matching_explanations import (
+        _breakdown_contributions,
         _current_resolution,
         _number,
         _scoring_method_receipt,
@@ -112,7 +113,12 @@ def _scoring_snapshot(search_criteria: Any, match: Mapping[str, Any], *,
             contributions = [{
                 "dimension": "skills", "weight": 100.0, "raw_score": baseline,
                 "weighted_contribution": baseline,
-                "explanation": "The saved deterministic match score is preserved because no scoring profile was selected.",
+                "explanation": (
+                    "Deterministic skill coverage baseline before recorded "
+                    "preferred-skill deductions and reviewed feedback adjustments."
+                    if method_version == SCORING_METHOD_VERSION else
+                    "The saved deterministic match score is preserved because no scoring profile was selected."
+                ),
                 "provenance": {"source": "LEGACY_MATCH_BASELINE"},
             }]
     else:
@@ -138,7 +144,10 @@ def _scoring_snapshot(search_criteria: Any, match: Mapping[str, Any], *,
             "ordinary" if method_version == SCORING_METHOD_VERSION else "legacy"
         ),
     )
-    return contributions
+    return _breakdown_contributions(
+        components, contributions, method_version=method_version,
+        method_scope=method_scope,
+    )
 
 
 def _required_requirements(attributes: Any) -> list[dict] | None:

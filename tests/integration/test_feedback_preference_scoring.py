@@ -606,6 +606,178 @@ class FeedbackPreferenceScoringIntegrationTests(unittest.TestCase):
             self._matches()["mismatch-job"]["score"],
         )
 
+    def test_legacy_default_explanations_and_compare_reconcile_feedback_and_denial(self):
+        profile = deepcopy(self.store.profile("fixture"))
+        profile["facts"].append({
+            "id": "kubernetes-denial", "kind": "skill",
+            "text": "No experience with Kubernetes",
+            "source": "approved fixture", "verified": True,
+            "user_approved": True, "confidence": 100,
+        })
+        profile["preferences"]["salary_expectations"] = "$90,000-$110,000 per year"
+        self.store.save_profile(profile)
+        self._save_search("legacy-denial-search", "fixture")
+        with self.store.engine.begin() as connection:
+            rows = (
+                ("legacy-target-job", "company-a", "legacy-target", "Systems Administrator", {
+                    "required_skills": ["Python"],
+                    "preferred_skills": ["Kubernetes"],
+                    "skill_evidence": "structured_requirements",
+                    "salary_min": 50000, "salary_max": 60000,
+                    "salary_currency": "USD", "salary_period": "YEAR",
+                    "salary_source": "EMPLOYER_PROVIDED",
+                }),
+                ("legacy-control-job", "company-b", "legacy-control", "Systems Administrator", {
+                    "required_skills": ["Python"],
+                    "skill_evidence": "structured_requirements",
+                    "salary_min": 95000, "salary_max": 105000,
+                    "salary_currency": "USD", "salary_period": "YEAR",
+                    "salary_source": "EMPLOYER_PROVIDED",
+                }),
+            )
+            for job_id, company_id, requisition, title, attributes in rows:
+                upsert(connection, m.jobs, {
+                    "id": job_id, "company_id": company_id,
+                    "requisition": requisition, "title": title,
+                    "description": "Synthetic legacy-default breakdown fixture.",
+                    "skills": (
+                        ["Python", "Kubernetes"]
+                        if job_id == "legacy-target-job" else ["Python"]
+                    ),
+                    "location": "Remote", "remote_type": "REMOTE",
+                    "attributes": attributes,
+                })
+                upsert(connection, m.routes, {
+                    "id": f"route-{job_id}", "job_id": job_id,
+                    "company_id": company_id, "provider": "GREENHOUSE",
+                    "tenant": "synthetic", "requisition": requisition,
+                    "url": f"https://{company_id}.example.test/apply/{job_id}",
+                })
+        recalculate(self.store, "fixture")
+        target = self._matches()["legacy-target-job"]
+        self.assertEqual(target["score"], 63.67)
+        self.assertEqual(target["components"]["preferred_skill_deduction_points"], 3.0)
+        feedback = record_feedback(
+            self.store, "fixture", "legacy-target-job", "BAD_SALARY",
+            "legacy-denial-feedback",
+        )
+        apply_feedback_preference(
+            self.store, "fixture", feedback["feedback"]["id"],
+            "salary", "increase", "legacy-denial-apply",
+        )
+        recalculate(self.store, "fixture")
+        rescored = self._matches()["legacy-target-job"]
+        self.assertEqual(rescored["score"], 55.37)
+        self.assertEqual(
+            rescored["components"]["feedback_preference_score"]
+            ["score_before_feedback_preferences"],
+            63.67,
+        )
+
+        explanation_url = (
+            "/profiles/fixture/search-profiles/legacy-denial-search/jobs/"
+            "legacy-target-job/match-explanation"
+        )
+        response = self.client.get(explanation_url)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["score"], 55.37)
+        self.assertEqual(body["resolution"], "LEGACY_DEFAULT")
+        self.assertEqual(body["preferred_skill_deduction_points"], 3.0)
+        self.assertEqual(
+            body["feedback_preference_score"],
+            rescored["components"]["feedback_preference_score"],
+        )
+        rows = {row["dimension"]: row for row in body["scoring_contributions"]}
+        self.assertEqual(
+            set(rows), {
+                "skills", "feedback_preference_salary",
+                "preferred_skill_deduction_kubernetes",
+            },
+        )
+        self.assertEqual(rows["skills"]["weighted_contribution"], 66.67)
+        self.assertEqual(
+            rows["feedback_preference_salary"]["weighted_contribution"], -8.3,
+        )
+        self.assertEqual(rows["preferred_skill_deduction_kubernetes"]
+                         ["weighted_contribution"], -3.0)
+        self.assertEqual(rows["preferred_skill_deduction_kubernetes"]
+                         ["provenance"]["source"], "EXPLICIT_APPROVED_DENIAL")
+        self.assertIn("Kubernetes", rows["preferred_skill_deduction_kubernetes"]
+                      ["explanation"])
+        self.assertEqual(
+            round(sum(row["weighted_contribution"] for row in rows.values()), 2),
+            body["score"],
+        )
+
+        compare_url = (
+            "/profiles/fixture/search-profiles/legacy-denial-search/jobs/compare"
+        )
+        compared = self.client.post(compare_url, json={
+            "job_ids": ["legacy-target-job", "legacy-control-job"],
+        })
+        self.assertEqual(compared.status_code, 200, compared.text)
+        compared_jobs = {
+            job["job_id"]: job for job in compared.json()["jobs"]
+        }
+        target_job = compared_jobs["legacy-target-job"]
+        self.assertEqual(target_job["match_score"], 55.37)
+        self.assertEqual(
+            target_job["scoring_contributions"], body["scoring_contributions"],
+        )
+        self.assertEqual(
+            round(sum(
+                row["weighted_contribution"]
+                for row in target_job["scoring_contributions"]
+                if row["weighted_contribution"] is not None
+            ), 2),
+            target_job["match_score"],
+        )
+        control = compared_jobs["legacy-control-job"]
+        self.assertEqual(control["match_score"], 100.0)
+        self.assertEqual(
+            round(sum(
+                row["weighted_contribution"]
+                for row in control["scoring_contributions"]
+                if row["weighted_contribution"] is not None
+            ), 2),
+            control["match_score"],
+        )
+
+        # The selected-search recalculation path for a legacy-default search
+        # keeps its composed contributions and appends the denial deduction.
+        criteria = self._criteria("legacy-denial-search")
+        recalculate(
+            self.store, "fixture", candidate_job_ids=["legacy-target-job"],
+            scoring_criteria=criteria,
+        )
+        selected = self._matches()["legacy-target-job"]
+        self.assertEqual(selected["score"], 54.97)
+        self.assertEqual(
+            selected["components"]["scoring_method_scope"], "selected_search",
+        )
+        selected_response = self.client.get(explanation_url)
+        self.assertEqual(selected_response.status_code, 200, selected_response.text)
+        selected_body = selected_response.json()
+        self.assertEqual(selected_body["score"], 54.97)
+        selected_rows = {
+            row["dimension"]: row for row in selected_body["scoring_contributions"]
+        }
+        self.assertEqual(
+            set(selected_rows), {
+                "skills", "feedback_preference_salary",
+                "preferred_skill_deduction_kubernetes",
+            },
+        )
+        self.assertEqual(
+            round(sum(
+                row["weighted_contribution"]
+                for row in selected_rows.values()
+                if row["weighted_contribution"] is not None
+            ), 2),
+            selected_body["score"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -69,9 +69,17 @@ function isNullableScore(value:unknown):value is number|null {
   return value===null||isScore(value);
 }
 
+function isSignedScore(value:unknown):value is number {
+  return typeof value==='number'&&Number.isFinite(value)&&value>=-100&&value<=100;
+}
+
+function isNullableSignedScore(value:unknown):value is number|null {
+  return value===null||isSignedScore(value);
+}
+
 function isContribution(value:unknown):value is MatchExplanationContribution {
   if(!isRecord(value)||!isText(value.dimension)||!isScore(value.weight)
-    ||!isNullableScore(value.raw_score)||!isNullableScore(value.weighted_contribution)
+    ||!isNullableScore(value.raw_score)||!isNullableSignedScore(value.weighted_contribution)
     ||!isText(value.explanation)||!isRecord(value.provenance)
     ||!isText(value.provenance.source)) return false;
   if(value.provenance.evidence_ref!==undefined&&!isText(value.provenance.evidence_ref)) return false;
@@ -247,6 +255,17 @@ export function MatchingExplanationPanel({
             </td>
           </tr>)}</tbody>
         </table>
+        {(() => {
+          const total=Math.round(explanation.scoring_contributions.reduce(
+            (sum,row)=>sum+(row.weighted_contribution??0),0,
+          )*100)/100;
+          const difference=Math.round((explanation.score-total)*100)/100;
+          return <p aria-label="Score reconciliation">
+            <strong>Contribution total:</strong> {scoreLabel(total)}
+            {' · '}<strong>Saved match score:</strong> {scoreLabel(explanation.score)}
+            {difference===0?' · reconciled':` · difference ${difference}`}
+          </p>;
+        })()}
       </>}
   </section>;
 }

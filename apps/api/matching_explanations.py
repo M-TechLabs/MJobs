@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from math import isfinite
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -330,6 +331,84 @@ def _validate_contribution_score(
         _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
 
 
+def _breakdown_contributions(components: Mapping[str, Any], contributions: list[dict],
+                             *, method_version: str, method_scope: str) -> list[dict]:
+    """Add signed feedback and preferred-denial adjustment rows to the breakdown.
+
+    The returned rows reconcile to the final saved score: composition or
+    baseline rows plus signed feedback adjustments and explicit preferred-skill
+    denial rows instead of silently omitting deductions.
+    """
+    rows = [dict(row) for row in contributions]
+    seen = {row["dimension"] for row in rows}
+    if method_version == SCORING_METHOD_VERSION and method_scope == "ordinary":
+        receipt = components.get("feedback_preference_score")
+        if isinstance(receipt, Mapping):
+            receipt_rows = receipt.get("contributions")
+            if not isinstance(receipt_rows, list):
+                _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+            for item in receipt_rows:
+                if not isinstance(item, Mapping):
+                    _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+                dimension = item.get("dimension")
+                if not is_feedback_scoring_dimension(dimension) or dimension in seen:
+                    _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+                raw_score = item.get("raw_score")
+                adjustment = item.get("delta_points")
+                rows.append({
+                    "dimension": dimension,
+                    "weight": float(item["weight"]),
+                    "raw_score": None if raw_score is None else float(raw_score),
+                    "weighted_contribution": (
+                        None if adjustment is None else float(adjustment)
+                    ),
+                    "explanation": item["explanation"],
+                    "provenance": dict(item["provenance"]),
+                })
+                seen.add(dimension)
+    if method_version == SCORING_METHOD_VERSION:
+        deductions = components.get("preferred_skill_deductions")
+        if not isinstance(deductions, list):
+            _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+        for item in deductions:
+            if not isinstance(item, Mapping):
+                _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+            applied = item.get("applied_points")
+            if (type(applied) not in (int, float) or not isfinite(applied)
+                    or not 0 <= applied <= PREFERRED_DENIAL_POINTS):
+                _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+            canonical = item.get("canonical_id")
+            skill = item.get("skill")
+            if (not isinstance(canonical, str) or not canonical
+                    or not isinstance(skill, str) or not skill):
+                _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+            if applied == 0:
+                continue
+            slug = re.sub(r"[^a-z0-9]+", "_", canonical.casefold()).strip("_")[:64]
+            base_dimension = f"preferred_skill_deduction_{slug or 'preferred'}"
+            dimension = base_dimension
+            suffix = 1
+            while dimension in seen:
+                suffix += 1
+                dimension = f"{base_dimension}_{suffix}"[:100]
+            rows.append({
+                "dimension": dimension,
+                "weight": float(applied),
+                "raw_score": 0.0,
+                "weighted_contribution": -float(applied),
+                "explanation": (
+                    f"Preferred skill explicitly denied in approved profile evidence: "
+                    f"{skill} (-{applied} points)."
+                ),
+                "provenance": {
+                    "source": "EXPLICIT_APPROVED_DENIAL",
+                    "evidence_ref": f"preferred_skill_denial:{canonical}",
+                },
+            })
+            seen.add(dimension)
+    return rows
+
+
 def _has_confirmed_zero_denominator_coverage(
     match: Mapping[str, Any], job: Mapping[str, Any], profile: Mapping[str, Any],
 ) -> bool:
@@ -595,6 +674,9 @@ def create_matching_explanations_router(store) -> APIRouter:
                     "raw_score": baseline,
                     "weighted_contribution": baseline,
                     "explanation": (
+                        "Deterministic skill coverage baseline before recorded "
+                        "preferred-skill deductions and reviewed feedback adjustments."
+                        if method_version == SCORING_METHOD_VERSION else
                         "The saved deterministic match score is preserved because no scoring profile was selected."
                     ),
                     "provenance": {"source": "LEGACY_MATCH_BASELINE"},
@@ -623,6 +705,10 @@ def create_matching_explanations_router(store) -> APIRouter:
                 "ordinary" if method_version == SCORING_METHOD_VERSION else "legacy"
             ),
         )
+        breakdown_contributions = _breakdown_contributions(
+            components, contributions, method_version=method_version,
+            method_scope=method_scope,
+        )
         response = {
             "profile_id": profile_id,
             "search_profile_id": search_profile_id,
@@ -631,7 +717,7 @@ def create_matching_explanations_router(store) -> APIRouter:
             "resolution": resolution_label,
             "profile_resolution": resolution.explanation,
             "scoring_profile": scoring_profile,
-            "scoring_contributions": contributions,
+            "scoring_contributions": breakdown_contributions,
         }
         if method_version == SCORING_METHOD_VERSION:
             response.update({
@@ -640,6 +726,8 @@ def create_matching_explanations_router(store) -> APIRouter:
                 "preferred_skill_deductions": components["preferred_skill_deductions"],
                 "preferred_skill_deduction_points": deduction_points,
             })
+            if stored_feedback_receipt is not None:
+                response["feedback_preference_score"] = stored_feedback_receipt
         return response
 
     return router
