@@ -10,6 +10,10 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 import tests.integration.test_application_answer_export as answer_export_fixture
 from tests.integration.test_spine import PROFILE
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class TestApplicationAnswerAuditPrivacy(unittest.TestCase):
@@ -22,7 +26,7 @@ class TestApplicationAnswerAuditPrivacy(unittest.TestCase):
 
     def test_export_audit_is_value_free_after_reopen_and_access_remains_profile_scoped(self):
         fixture = self.fixture
-        private_question = "Which tools do you use for SYNTHETIC_PRIVATE_QUESTION_MARKER?"
+        private_question = "SYNTHETIC_PRIVATE_QUESTION_MARKER"
         private_answer = "SYNTHETIC_PRIVATE_ANSWER_MARKER"
         private_source = "SYNTHETIC_PRIVATE_SOURCE_MARKER"
         profile = dict(PROFILE, answers=[{

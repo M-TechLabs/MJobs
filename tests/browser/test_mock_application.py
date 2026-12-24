@@ -15,10 +15,14 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications.mock_adapter import apply_mock
 from services.applications.form_analysis import analyze_form_page
-from services.applications.preflight import build_preflight_result
 from services.discovery.pipeline import discover, MockClient
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import approved_preflight, record_approvals
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class MockApplicationTests(unittest.TestCase):
@@ -244,7 +248,7 @@ class MockApplicationTests(unittest.TestCase):
                 optional = next(row for row in questionnaire["questions"]
                                 if row["id"] == "optional_note")
                 optional["options"] = {"malformed": True}
-                legal_preflight_results.append(build_preflight_result(
+                legal_preflight_results.append(approved_preflight(
                     profile, route, questionnaire, {"resume", "cover-letter"},
                     application_id=app_id)["result"])
                 return httpx.Response(response.status_code, json=questionnaire,
@@ -689,6 +693,8 @@ class MockApplicationTests(unittest.TestCase):
 
         with fixture_server() as origin:
             app_id = self.prepared(origin)
+            # Stored approvals outlive the answers that are then removed.
+            record_approvals(self.store, 'fixture')
             self.store.save_profile(dict(PROFILE, answers=[]))
             with patch("services.applications.mock_adapter.sync_playwright") as browser:
                 result = apply_mock(self.store, app_id, origin, self.root, submit=True)

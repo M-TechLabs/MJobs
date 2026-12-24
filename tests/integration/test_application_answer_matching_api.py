@@ -3,6 +3,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -14,6 +15,10 @@ from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class ApplicationAnswerMatchingApiTests(unittest.TestCase):
@@ -233,9 +238,11 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
     def test_conflicting_answer_values_are_review_gated_and_not_returned(self):
         before = self._state_digest()
 
-        response = self.client.post(self._url(), json={
-            "question": "How many years of professional experience have you had?",
-        })
+        # With nothing approved, differing saved values are a conflict.
+        with patch("services.documents.answer_approvals._rows", return_value=[]):
+            response = self.client.post(self._url(), json={
+                "question": "How many years of professional experience have you had?",
+            })
 
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()

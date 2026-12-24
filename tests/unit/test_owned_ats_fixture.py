@@ -8,6 +8,8 @@ import pytest
 
 from services.applications.form_analysis import analyze_controls
 from services.applications.upload_integrity import snapshot_bytes
+from tests.answer_approval_fixtures import approvals_for
+
 
 
 def fixture_inputs(provider="greenhouse", *, custom=False):
@@ -27,13 +29,13 @@ def fixture_inputs(provider="greenhouse", *, custom=False):
                                         hashlib.sha256(content).hexdigest()))
     route = ("https://boards.greenhouse.io/example/jobs/12345" if provider == "greenhouse"
              else "https://jobs.lever.co/example/01234567-89ab-cdef-0123-456789abcdef")
-    return {"workspace_mode": "FIXTURE", "application_id": "application-1", "provider": provider,
+    answers = [{"id": "availability-1", "question": "Which days are you available?",
+                "text": "Weekdays only.", "verified": True, "user_approved": True}]
+    return {"answer_approvals": approvals_for(answers), "workspace_mode": "FIXTURE", "application_id": "application-1", "provider": provider,
                 "route": {"provider": provider, "url": route}, "origin": "http://127.0.0.1:8765",
                 "page_url": "http://127.0.0.1:8765/owned/application", "template": b"<form>owned fixture</form>",
                 "analysis": analyze_controls(controls), "profile": {"id": "profile-1", "version": 3,
-                    "email": "synthetic@example.invalid", "answers": [{"id": "availability-1",
-                        "question": "Which days are you available?", "text": "Weekdays only.",
-                        "verified": True, "user_approved": True}]}, "document_version": 4,
+                    "email": "synthetic@example.invalid", "answers": answers}, "document_version": 4,
                 "documents": documents,
                 "reviewed_fields": ({"field_key": "availability", "answer_id": "availability-1"},)
                 if custom else ()}

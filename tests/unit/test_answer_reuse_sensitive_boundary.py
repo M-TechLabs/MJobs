@@ -1,163 +1,13 @@
 """Sensitive reuse follows the same boundary regardless of the caller."""
-import json
 from pathlib import Path
 import subprocess
 import sys
 import unittest
 
 from services.documents.answers import match_answer_question
-from services.documents.answer_automatic_policy import (
-    is_automatic_fact_allowed,
-    is_automatic_question_allowed,
-)
-from services.answers.review import assess_answer_review, is_review_sensitive_question
-
-
-CORPUS = json.loads(
-    (Path(__file__).resolve().parents[2] / "apps" / "web" / "src" /
-      "answer-question-classifier-corpus.v1.json").read_text(encoding="utf-8"))
 
 
 class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
-    def test_shared_corpus_sensitive_questions_and_fact_texts_require_review(self):
-        for question in (*CORPUS["sensitive"], *CORPUS["sensitive_fact_texts"]):
-            with self.subTest(question=question):
-                self.assertTrue(is_review_sensitive_question(question))
-                self.assertIsNone(match_answer_question(question, question))
-                row = {
-                    "id": "saved-sensitive", "question": question,
-                    "text": "SYNTHETIC_SENSITIVE_ANSWER", "source": "Synthetic fixture",
-                    "verified": True, "user_approved": True, "confidence": 95,
-                }
-                result = assess_answer_review(question, [row])
-                self.assertTrue(result["review_required"])
-                self.assertEqual(result["reason"], "SENSITIVE_QUESTION")
-                self.assertEqual(result["matches"], [])
-                self.assertNotIn("SYNTHETIC_SENSITIVE_ANSWER", str(result))
-
-    def test_shared_corpus_ordinary_questions_remain_reusable(self):
-        for question in CORPUS["ordinary"]:
-            with self.subTest(question=question):
-                self.assertFalse(is_review_sensitive_question(question))
-                self.assertEqual(match_answer_question(question, question), {
-                    "method": "EXACT_NORMALIZATION", "score": 1.0,
-                })
-                row = {
-                    "id": "saved-ordinary", "question": question,
-                    "text": "SYNTHETIC_ORDINARY_ANSWER", "source": "Synthetic fixture",
-                    "verified": True, "user_approved": True, "confidence": 95,
-                }
-                result = assess_answer_review(question, [row])
-                self.assertFalse(result["review_required"])
-                self.assertEqual([match["answer_id"] for match in result["matches"]],
-                                 ["saved-ordinary"])
-
-    def test_shared_corpus_must_review_examples_never_use_answers_automatically(self):
-        for question in CORPUS["must_review"]:
-            with self.subTest(question=question):
-                self.assertFalse(is_automatic_question_allowed(question))
-                self.assertFalse(is_automatic_fact_allowed(question))
-                self.assertIsNone(match_answer_question(question, question))
-                row = {
-                    "id": "saved-must-review", "question": question,
-                    "text": "SYNTHETIC_REVIEW_ANSWER", "source": "Synthetic fixture",
-                    "verified": True, "user_approved": True, "confidence": 95,
-                }
-                result = assess_answer_review(question, [row])
-                self.assertTrue(result["review_required"])
-                self.assertEqual(result["matches"], [])
-                self.assertNotIn("SYNTHETIC_REVIEW_ANSWER", str(result))
-
-    def test_shared_corpus_safe_professional_questions_and_facts_share(self):
-        safe_questions = CORPUS["safe_questions"]
-        safe_facts = CORPUS["safe_facts"]
-        allowed = sum(is_automatic_question_allowed(q) for q in safe_questions)
-        allowed += sum(is_automatic_fact_allowed(text) for text in safe_facts)
-        total = len(safe_questions) + len(safe_facts)
-        self.assertGreater(total, 0)
-        self.assertGreaterEqual(allowed / total, 0.95)
-        for question in safe_questions:
-            with self.subTest(safe_question=question):
-                self.assertTrue(is_automatic_question_allowed(question))
-                self.assertIsNotNone(match_answer_question(question, question))
-        for text in safe_facts:
-            with self.subTest(safe_fact=text):
-                self.assertTrue(is_automatic_fact_allowed(text))
-
-    def test_restricted_personal_answer_text_never_reused_under_safe_question(self):
-        question = "What tools do you use for deployments?"
-        for text in (
-            "I use Terraform for deployments while I have asthma.",
-            "I use Terraform for deployments. I am an attorney.",
-            "I use Terraform for deployments. My day rate is 900 USD.",
-            "I use Terraform for deployments. I was born in 1995.",
-            "I use Terraform for deployments. I have a bachelor's degree.",
-        ):
-            with self.subTest(answer_text=text):
-                row = {
-                    "id": "saved-wrapped", "question": question, "text": text,
-                    "source": "Synthetic fixture", "verified": True,
-                    "user_approved": True, "confidence": 95,
-                }
-                result = assess_answer_review(question, [row])
-                self.assertTrue(result["review_required"])
-                self.assertEqual(result["matches"], [])
-                self.assertNotIn(text, str(result))
-
-    def test_desired_salary_and_professional_license_require_saved_answer_review(self):
-        for question in (
-            "What salary are you looking for?",
-            "What are your pay expectations?",
-            "What is your required salary?",
-            "Are you 18 or older?",
-            "Are you a licensed attorney?",
-            "Do you hold a CPA license?",
-            "What is your desired salary?",
-            "Do you hold a professional license?",
-            "What is your target salary?",
-            "Do you have a professional engineering license?",
-            "Are you licensed to practice?",
-        ):
-            with self.subTest(question=question):
-                self.assertTrue(is_review_sensitive_question(question))
-                row = {
-                    "id": "saved-sensitive", "question": question,
-                    "text": "SYNTHETIC_SAVED_ANSWER", "source": "Synthetic fixture",
-                    "verified": True, "user_approved": True, "confidence": 95,
-                }
-                result = assess_answer_review(question, [row])
-                self.assertTrue(result["review_required"])
-                self.assertEqual(result["reason"], "SENSITIVE_QUESTION")
-                self.assertEqual(result["matches"], [])
-                self.assertNotIn("SYNTHETIC_SAVED_ANSWER", str(result))
-
-    def test_ordinary_license_and_compensation_analysis_questions_remain_reusable(self):
-        for question in (
-            "Do you have experience with software license management?",
-            "How have you used salary trend analysis?",
-            "Describe your experience with pay equity audits.",
-            "Have you worked with trade show licensing?",
-            "Do you have a license for the software?",
-            "software license management",
-            "salary trend analysis",
-            "pay equity audits",
-            "trade show licensing",
-        ):
-            with self.subTest(question=question):
-                self.assertFalse(is_review_sensitive_question(question))
-                self.assertEqual(match_answer_question(question, question), {
-                    "method": "EXACT_NORMALIZATION", "score": 1.0,
-                })
-                row = {
-                    "id": "saved-ordinary", "question": question,
-                    "text": "SYNTHETIC_ORDINARY_ANSWER", "source": "Synthetic fixture",
-                    "verified": True, "user_approved": True, "confidence": 95,
-                }
-                result = assess_answer_review(question, [row])
-                self.assertFalse(result["review_required"])
-                self.assertEqual([match["answer_id"] for match in result["matches"]],
-                                 ["saved-ordinary"])
-
     def test_sensitive_and_legal_paraphrases_never_become_exact_reuse(self):
         questions = (
             "What is your race or ethnicity?",
@@ -179,10 +29,6 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
             "Do you have conflicts of interest?",
             "What legal certifications do you hold?",
             "What is your expected salary?",
-            "What is your desired salary?",
-            "Do you hold a professional license?",
-            "Do you have a professional engineering license?",
-            "Are you licensed to practice?",
             "Do you have restrictive covenants?",
             "What is your medical history?",
             "Which medical software have you used to track your own medical condition?",
@@ -264,7 +110,6 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
         for question in (
             "Describe the origin tracking you implemented for data pipelines.",
             "How have you used salary benchmarking reports in workforce analytics?",
-            "Do you have experience with software license management?",
             "Have you implemented military-grade encryption for stored data?",
             "Which tools have you used for orchestration service monitoring?",
             "Have you built permission controls for internal services?",

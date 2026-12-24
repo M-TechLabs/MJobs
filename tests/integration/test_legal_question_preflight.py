@@ -11,13 +11,17 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import mock_adapter
 from services.applications.preflight import (
-    build_preflight_result,
     latest_preflight,
     persist_preflight,
 )
 from services.discovery.pipeline import MockClient, discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import approved_preflight
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 ROUTE = {"provider": "mock-ats", "tenant": "example", "requisition": "B"}
@@ -51,7 +55,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
         }
 
     def evaluate(self, profile, item):
-        return build_preflight_result(profile, ROUTE, questionnaire(item), {"resume", "cover-letter"})
+        return approved_preflight(profile, ROUTE, questionnaire(item), {"resume", "cover-letter"})
 
     def test_explicit_work_authorization_and_sponsorship_mappings_are_supported_without_echo(self):
         authorization = "Authorized to work in the United States"

@@ -14,6 +14,10 @@ from services.applications.preflight import latest_preflight
 from services.discovery.pipeline import discover, MockClient
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class MockAnswerBindingFlowTests(unittest.TestCase):

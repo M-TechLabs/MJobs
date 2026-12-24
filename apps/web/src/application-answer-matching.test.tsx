@@ -43,7 +43,7 @@ const candidate: ApplicationAnswerMatchCandidate = {
   source: 'Reviewed profile answer',
   confidence: 94,
   verified: true,
-  user_approved: true,
+  user_approved: true,approved:true,
   method: 'CURATED_SEMANTIC',
   score: 0.95,
   explanation: 'Question wording matches the curated weekend availability paraphrase.',
@@ -83,7 +83,7 @@ describe('application answer matching picker', () => {
     expect(markup).toContain('<strong>Suggested answer:</strong>');
     expect(markup).toContain('<strong>Confidence:</strong> 94%');
     expect(markup).toContain(candidate.source);
-    expect(markup).toContain('Verified and approved for reuse');
+    expect(markup).toContain('You approved this exact answer for this question');
     expect(markup).toContain('Confidence:</strong> 94% (saved Answer Bank confidence)');
     expect(markup).toContain('Unreviewed draft');
     expect(markup).not.toContain('Export');
@@ -133,7 +133,7 @@ describe('application answer matching picker', () => {
       selectButton?.props.onClick?.();
       expect(onSelectDraft).not.toHaveBeenCalled();
     }
-    expect(candidate).toMatchObject({ verified: true, user_approved: true });
+    expect(candidate).toMatchObject({ verified: true, user_approved: true,approved:true });
     expect('reviewed' in candidate).toBe(false);
   });
 
@@ -268,4 +268,22 @@ describe('application answer matching picker', () => {
     }));
   });
 
+});
+
+describe('application answer approval', () => {
+  it('offers approval and blocks selection for an unapproved candidate', () => {
+    const scope = {profileId: 'p', applicationId: 'a', question: 'Which tools do you use for deployments?'};
+    const markup = renderToStaticMarkup(<ApplicationAnswerMatching
+      {...scope}
+      response={{scope, profile_id: 'p', application_id: 'a', question: scope.question, candidates: [{
+        answer_id: 'saved', question: scope.question, text: 'I have PTSD.', source: 'Synthetic',
+        confidence: 95, verified: true, user_approved: true, approved: false,
+        method: 'EXACT_NORMALIZATION', score: 1, explanation: 'Identical.',
+      }]}}
+      onFindMatches={() => {}} onSelectDraft={() => {}} onApprove={() => {}}
+    />);
+    expect(markup).toContain('Not yet approved for this question');
+    expect(markup).toContain('Approve this exact answer for this question');
+    expect(markup).toMatch(/disabled=""[^>]*>Select answer as draft/);
+  });
 });

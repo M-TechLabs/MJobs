@@ -1,8 +1,8 @@
 """Deterministic review-only producer of generated factual answer proposals.
 
 The producer composes answer text only from cited, verified, user-approved fact
-texts. It never saves, approves, exports, fills, or submits anything, and the
-result always requires deliberate per-job review.
+texts. It never saves, approves, exports, fills, or submits anything. A proposal
+requires review until the user has approved that exact text for this question.
 """
 from __future__ import annotations
 
@@ -12,10 +12,9 @@ import re
 from services.documents.answer_confidence import (
     apply_tier_threshold,
     generated_factual_confidence,
-    is_generated_factual_question_allowed,
     unknown_confidence,
 )
-from services.documents.answer_automatic_policy import is_automatic_fact_allowed
+from services.documents.answer_approvals import is_answer_approved
 
 
 _QUESTION = re.compile(r"[A-Za-z0-9]+")
@@ -60,8 +59,7 @@ def _eligible_fact_rows(profile_facts, minimum_fact_confidence):
                 or isinstance(confidence, bool)
                 or not isinstance(confidence, (int, float))
                 or not math.isfinite(confidence)
-                or not minimum_fact_confidence <= confidence <= 100
-                or not is_automatic_fact_allowed(text)):
+                or not minimum_fact_confidence <= confidence <= 100):
             continue
         rows.append(row)
     return rows
@@ -101,19 +99,20 @@ def _compose_fact_texts(fact_texts):
     return combined
 
 
-def _proposal(confidence, *, text=None, fact_ids=None, generated=False):
+def _proposal(confidence, *, text=None, fact_ids=None, generated=False, approved=False):
     return {
         "text": text,
         "fact_ids": list(fact_ids or []),
         "source": "Generated from approved profile facts" if generated else None,
-        "review_required": True,
+        "review_required": not approved,
+        "approved": approved,
         "generated": generated,
         "answer_confidence": confidence,
     }
 
 
 def propose_generated_factual_answer(question, profile_facts, policy=None,
-                                     fact_ids=None):
+                                     fact_ids=None, approvals=()):
     """Compose a review-only factual answer proposal from approved facts.
 
     Supplying ``fact_ids`` cites exactly those facts; otherwise up to three
@@ -135,8 +134,6 @@ def propose_generated_factual_answer(question, profile_facts, policy=None,
         return _proposal(unknown_confidence("QUESTION_MISSING"))
     if is_review_sensitive_question(question):
         return _proposal(unknown_confidence("SENSITIVE_QUESTION"))
-    if not is_generated_factual_question_allowed(question):
-        return _proposal(unknown_confidence("QUESTION_TYPE_NOT_ALLOWLISTED"))
     if not isinstance(profile_facts, (list, tuple)):
         return _proposal(unknown_confidence("EVIDENCE_MISSING"))
 
@@ -177,4 +174,5 @@ def propose_generated_factual_answer(question, profile_facts, policy=None,
         confidence, policy, "CONFIGURED_TIER_THRESHOLD_NOT_MET")
     if accepted.get("tier") != "GENERATED_FACTUAL":
         return _proposal(accepted)
-    return _proposal(accepted, text=response, fact_ids=selected_ids, generated=True)
+    return _proposal(accepted, text=response, fact_ids=selected_ids, generated=True,
+                     approved=is_answer_approved(approvals, question, response, selected_ids))

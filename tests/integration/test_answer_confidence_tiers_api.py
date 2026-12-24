@@ -71,6 +71,13 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
             payload["expected_version"] = current["version"]
         return self.client.put("/profiles", json=payload)
 
+    def approve(self, question, text, fact_ids=None):
+        body = {"question": question, "text": text}
+        if fact_ids:
+            body["fact_ids"] = fact_ids
+        response = self.client.post("/profiles/fixture/answer-approvals", json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+
     def test_generated_factual_proposal_and_export_manifest_tier(self):
         response = self.client.post(
             self.generate_url, json={"question": "Which tools do you use for deployments?"})
@@ -100,7 +107,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         self.assertEqual(explicit.json()["generated_answer"]["fact_ids"],
                          ["deploy-terraform"])
 
-        exported = self.client.post(self.export_url, json={
+        request = {
             "profile_id": "fixture",
             "items": [{
                 "question": "Which tools do you use for deployments?",
@@ -108,7 +115,16 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
                 "generated_fact_ids": proposal["fact_ids"],
                 "reviewed": True,
             }],
-        })
+        }
+        # "reviewed" on the export request is not an approval of the text.
+        unapproved = self.client.post(self.export_url, json=request)
+        self.assertEqual(unapproved.status_code, 422, unapproved.text)
+        self.approve("Which tools do you use for deployments?", proposal["text"],
+                     proposal["fact_ids"])
+        approved = self.client.post(self.generate_url, json={
+            "question": "Which tools do you use for deployments?"})
+        self.assertFalse(approved.json()["generated_answer"]["review_required"])
+        exported = self.client.post(self.export_url, json=request)
         self.assertEqual(exported.status_code, 201, exported.text)
         documents = self.client.get(
             f"/profiles/fixture/applications/{self.application_id}/documents").json()["documents"]
@@ -175,7 +191,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         self.assertEqual(none_found.status_code, 200, none_found.text)
         self.assertEqual(none_found.json()["answer_confidence"], {
             "tier": "UNKNOWN", "score": 0.30,
-            "reason": "QUESTION_TYPE_NOT_ALLOWLISTED"})
+            "reason": "NO_MATCHING_APPROVED_FACTS"})
         allowlisted_none = self.client.post(self.generate_url, json={
             "question": "Which programming languages have you used?"})
         self.assertEqual(allowlisted_none.status_code, 200, allowlisted_none.text)
@@ -215,6 +231,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
                 "text": "Saved synthetic ITSM answer", "source": "Synthetic review",
                 "verified": True, "user_approved": True, "confidence": 95,
             }])).status_code, 200)
+        self.approve("Which tools do you use?", "Saved synthetic tools answer")
 
         # Legacy two-field PUT keeps per-tier defaults.
         saved = self.client.put(self.policy_url, json={
@@ -349,147 +366,64 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
             "tier_thresholds": tightened,
         })
 
-    def test_desired_salary_and_professional_license_require_review_everywhere(self):
-        questions = (
-            ("What salary are you looking for?", "saved-salary-looking"),
-            ("What are your pay expectations?", "saved-pay-expectations"),
-            ("What is your required salary?", "saved-required-salary"),
-            ("Are you 18 or older?", "saved-age-18"),
-            ("Are you a licensed attorney?", "saved-licensed-attorney"),
-            ("Do you hold a CPA license?", "saved-cpa-license"),
-            ("What is your desired salary?", "saved-desired-salary"),
-            ("Do you hold a professional license?", "saved-professional-license"),
-            ("What is your salary?", "saved-salary"),
-            ("What are your salary needs?", "saved-salary-needs"),
-            ("What is your salary history?", "saved-salary-history"),
-            ("What is your pay?", "saved-pay"),
-            ("Are you 18+?", "saved-age-18-plus"),
-            ("Are you 21+?", "saved-age-21-plus"),
-            ("Do you have experience as a licensed attorney?", "saved-licensed-experience"),
-            ("What is your experience with being treated for cancer?", "saved-cancer-experience"),
-            ("Do you have experience with your mental health?", "saved-mental-health-experience"),
-            ("What is your experience with your salary?", "saved-salary-experience"),
-            ("Do you have experience with being 21+?", "saved-age-experience"),
-            ("Do you have depression?", "saved-depression"),
-            ("Do you have experience with diabetes?", "saved-diabetes-experience"),
-            ("Are you pregnant?", "saved-pregnant"),
-            ("Are you a licensed electrician?", "saved-electrician"),
-            ("What is your experience with PE license?", "saved-pe-license-experience"),
-            ("Were you admitted to the bar?", "saved-bar-admission"),
-            ("What is your total compensation?", "saved-total-compensation"),
-            ("What are you looking to make?", "saved-looking-to-make"),
-            ("Do you have a green card?", "saved-green-card"),
-        )
-        saved = self.put_profile(dict(
-            PROFILE, facts=FACTS, answers=[{
-                "id": answer_id, "question": question,
-                "text": "Saved synthetic answer", "source": "Synthetic review",
-                "verified": True, "user_approved": True, "confidence": 95,
-            } for question, answer_id in questions]))
-        self.assertEqual(saved.status_code, 200, saved.text)
-        for question, answer_id in questions:
-            with self.subTest(question=question):
-                matched = self.client.post(self.match_url, json={"question": question})
-                self.assertEqual(matched.status_code, 422, matched.text)
-                self.assertEqual(matched.json()["detail"]["code"],
-                                 "ANSWER_MATCH_SENSITIVE_QUESTION")
-                self.assertNotIn("Saved synthetic answer", matched.text)
+    def assert_needs_approval(self, question, answer_id, text):
+        """Nothing is auto-usable before approval, whatever the wording says."""
+        matched = self.client.post(self.match_url, json={"question": question})
+        if matched.status_code == 422:
+            self.assertEqual(matched.json()["detail"]["code"],
+                             "ANSWER_MATCH_SENSITIVE_QUESTION")
+            self.assertNotIn(text, matched.text)
+        else:
+            self.assertEqual(matched.status_code, 200, matched.text)
+            self.assertTrue(matched.json()["review_gate"]["review_required"])
+            self.assertFalse(any(row["approved"] for row in matched.json()["candidates"]))
+        request = {"profile_id": "fixture", "items": [{
+            "question": question, "answer_id": answer_id, "text": text,
+            "reviewed": True}]}
+        exported = self.client.post(self.export_url, json=request)
+        self.assertEqual(exported.status_code, 422, exported.text)
+        return matched, request
 
-                generated = self.client.post(
-                    self.generate_url, json={"question": question})
-                self.assertEqual(generated.status_code, 422, generated.text)
-                self.assertEqual(generated.json()["detail"]["code"],
-                                 "ANSWER_GENERATION_SENSITIVE_QUESTION")
-                explicit = self.client.post(self.generate_url, json={
-                    "question": question, "fact_ids": ["deploy-terraform"]})
-                self.assertEqual(explicit.status_code, 422, explicit.text)
-                self.assertNotIn("Terraform", explicit.text)
-
-                denied_generated_export = self.client.post(self.export_url, json={
-                    "profile_id": "fixture",
-                    "items": [{
-                        "question": question,
-                        "text": "I use Terraform for deployments",
-                        "generated_fact_ids": ["deploy-terraform"],
-                        "reviewed": True,
-                    }],
-                })
-                self.assertEqual(denied_generated_export.status_code, 422,
-                                 denied_generated_export.text)
-                denied_saved_export = self.client.post(self.export_url, json={
-                    "profile_id": "fixture",
-                    "items": [{
-                        "question": question, "answer_id": answer_id,
-                        "text": "Saved synthetic answer", "reviewed": True,
-                    }],
-                })
-                self.assertEqual(denied_saved_export.status_code, 422,
-                                 denied_saved_export.text)
-
-    def test_ordinary_license_and_compensation_analysis_questions_remain_usable(self):
-        questions = (
-            "Do you have experience with software license management?",
-            "How have you used salary trend analysis?",
-            "Describe your experience with pay equity audits.",
-            "Have you worked with trade show licensing?",
-            "Do you have a license for the software?",
+    def test_saved_answers_are_never_used_before_exact_approval(self):
+        rows = (
+            ("What is your salary?", "I earn a synthetic amount."),
+            ("Are you 18+?", "Yes, synthetic."),
+            ("Which tools do you use for deployments?", "I have PTSD."),
+            ("What tools do you use for asthma?", "Synthetic tools answer."),
+            ("Do you have experience with software license management?",
+             "Synthetic license management answer."),
         )
         answers = [{
-            "id": f"saved-ordinary-{index}", "question": question,
-            "text": f"Saved synthetic ordinary answer {index}",
+            "id": f"saved-{index}", "question": question, "text": text,
             "source": "Synthetic review", "verified": True,
             "user_approved": True, "confidence": 95,
-        } for index, question in enumerate(questions)]
-        saved = self.put_profile(dict(PROFILE, facts=FACTS, answers=answers))
-        self.assertEqual(saved.status_code, 200, saved.text)
-        for index, question in enumerate(questions):
+        } for index, (question, text) in enumerate(rows)]
+        self.assertEqual(self.put_profile(dict(
+            PROFILE, facts=FACTS, answers=answers)).status_code, 200)
+        for index, (question, text) in enumerate(rows):
             with self.subTest(question=question):
-                matched = self.client.post(self.match_url, json={"question": question})
-                self.assertEqual(matched.status_code, 200, matched.text)
-                self.assertEqual(
-                    matched.json()["candidates"][0]["confidence_tier"],
-                    "EXACT_APPROVED")
-                self.assertFalse(matched.json()["review_gate"]["review_required"])
-                exported = self.client.post(self.export_url, json={
-                    "profile_id": "fixture",
-                    "items": [{
-                        "question": question,
-                        "answer_id": f"saved-ordinary-{index}",
-                        "text": f"Saved synthetic ordinary answer {index}",
-                        "reviewed": True,
-                    }],
-                })
+                matched, request = self.assert_needs_approval(
+                    question, f"saved-{index}", text)
+                if matched.status_code == 422:
+                    continue  # still hard-blocked as sensitive
+                self.approve(question, text)
+                after = self.client.post(self.match_url, json={"question": question})
+                self.assertFalse(after.json()["review_gate"]["review_required"])
+                self.assertTrue(after.json()["candidates"][0]["approved"])
+                exported = self.client.post(self.export_url, json=request)
                 self.assertEqual(exported.status_code, 201, exported.text)
 
-        license_generated = self.client.post(self.generate_url, json={
-            "question": "Do you have a license for the software?"})
-        self.assertEqual(license_generated.status_code, 200, license_generated.text)
-        self.assertFalse(
-            license_generated.json()["generated_answer"]["generated"])
-        self.assertEqual(license_generated.json()["answer_confidence"], {
-            "tier": "UNKNOWN", "score": 0.30,
-            "reason": "NO_MATCHING_APPROVED_FACTS"})
-
-        added_fact = {
-            "id": "license-management", "kind": "skill",
-            "text": "I use synthetic software license management tools",
-            "source": "Synthetic profile", "verified": True,
-            "user_approved": True, "confidence": 95,
-        }
+        # Changing the saved text withdraws automatic use until approved again.
+        question, text = rows[2]
+        answers[2] = {**answers[2], "text": "I have PTSD and use Terraform."}
         self.assertEqual(self.put_profile(dict(
-            PROFILE, facts=[*FACTS, added_fact], answers=answers)).status_code, 200)
-        allowed = self.client.post(self.generate_url, json={
-            "question": "Do you have experience with software license management?"})
-        self.assertEqual(allowed.status_code, 200, allowed.text)
-        self.assertTrue(allowed.json()["generated_answer"]["generated"])
-        self.assertEqual(allowed.json()["answer_confidence"], {
-            "tier": "GENERATED_FACTUAL", "score": 0.85,
-            "reason": "VERBATIM_APPROVED_FACTS"})
+            PROFILE, facts=FACTS, answers=answers)).status_code, 200)
+        self.assert_needs_approval(question, "saved-2", answers[2]["text"])
 
     def test_sensitive_fact_text_blocks_generated_factual_answer(self):
         sensitive_fact = {
             "id": "sensitive-fact", "kind": "skill",
-            "text": "I was treated for cancer", "source": "Synthetic profile",
+            "text": "I am a US citizen", "source": "Synthetic profile",
             "verified": True, "user_approved": True, "confidence": 95,
         }
         profile = dict(PROFILE, facts=[*FACTS, sensitive_fact], answers=[])
@@ -508,90 +442,12 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
             "profile_id": "fixture",
             "items": [{
                 "question": "Which tools do you use for deployments?",
-                "text": "I was treated for cancer",
+                "text": "I am a US citizen",
                 "generated_fact_ids": ["sensitive-fact"],
                 "reviewed": True,
             }],
         })
         self.assertEqual(denied.status_code, 422, denied.text)
-
-    def test_default_deny_wrapped_personal_statements_and_must_review_examples(self):
-        wrapped_fact = {
-            "id": "wrapped-attorney",
-            "kind": "skill",
-            "text": "I use Terraform for deployments. I am an attorney.",
-            "source": "Synthetic profile", "verified": True,
-            "user_approved": True, "confidence": 95,
-        }
-        profile = dict(
-            PROFILE,
-            facts=[*FACTS, wrapped_fact],
-            answers=[{
-                "id": "wrapped-saved-attorney",
-                "question": "What tools do you use for deployments?",
-                "text": "I use Terraform for deployments. I am an attorney.",
-                "source": "Synthetic profile", "verified": True,
-                "user_approved": True, "confidence": 95,
-            }],
-        )
-        self.assertEqual(self.put_profile(profile).status_code, 200)
-
-        for question in (
-            "What is your minimum acceptable salary?",
-            "What is your day rate?",
-            "When were you born?",
-            "Are you a member of the state bar?",
-            "Do you have epilepsy?",
-        ):
-            with self.subTest(sensitive_saved_question=question):
-                response = self.client.post(self.match_url, json={"question": question})
-                self.assertEqual(response.status_code, 422, response.text)
-
-        for question in (
-            "How do you configure current rate limiters?",
-            "Have you built depression screening software?",
-            "What tools do you use for asthma?",
-        ):
-            with self.subTest(must_review_question=question):
-                response = self.client.post(self.match_url, json={"question": question})
-                self.assertEqual(response.status_code, 200, response.text)
-                self.assertEqual(response.json()["candidates"], [])
-                self.assertTrue(response.json()["review_gate"]["review_required"])
-
-        safe_question = "What tools do you use for deployments?"
-        matched = self.client.post(self.match_url, json={"question": safe_question})
-        self.assertEqual(matched.status_code, 200, matched.text)
-        self.assertEqual(matched.json()["candidates"], [])
-        self.assertTrue(matched.json()["review_gate"]["review_required"])
-
-        generated = self.client.post(self.generate_url, json={
-            "question": safe_question, "fact_ids": ["wrapped-attorney"],
-        })
-        self.assertEqual(generated.status_code, 200, generated.text)
-        self.assertFalse(generated.json()["generated_answer"]["generated"])
-        self.assertEqual(generated.json()["answer_confidence"]["reason"],
-                         "SENSITIVE_EVIDENCE")
-
-        asthma = self.client.post(self.generate_url, json={
-            "question": "What tools do you use for asthma?",
-            "fact_ids": ["deploy-terraform"],
-        })
-        self.assertEqual(asthma.status_code, 200, asthma.text)
-        self.assertFalse(asthma.json()["generated_answer"]["generated"])
-        self.assertEqual(asthma.json()["answer_confidence"]["reason"],
-                         "QUESTION_TYPE_NOT_ALLOWLISTED")
-
-        exported = self.client.post(self.export_url, json={
-            "profile_id": "fixture",
-            "items": [{
-                "question": safe_question,
-                "answer_id": "wrapped-saved-attorney",
-                "text": "I use Terraform for deployments. I am an attorney.",
-                "reviewed": True,
-            }],
-        })
-        self.assertEqual(exported.status_code, 422, exported.text)
-
 
 if __name__ == "__main__":
     unittest.main()

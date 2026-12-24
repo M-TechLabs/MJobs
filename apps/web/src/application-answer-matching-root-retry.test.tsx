@@ -89,7 +89,7 @@ const card = (index: number) => getByRole(getByRole(container, 'region', {name: 
 
 const question='Describe your Linux administration experience.';
 const answer={answer_id:'saved-a',question,text:'Reviewed synthetic Linux experience.',source:'Synthetic approved profile',
-  confidence:96,verified:true,user_approved:true,method:'EXACT_NORMALIZATION',score:1,explanation:'Exact saved question.'};
+  confidence:96,verified:true,user_approved:true,approved:true,method:'EXACT_NORMALIZATION',score:1,explanation:'Exact saved question.'};
 const story={story_id:'story-a',revision:2,current_revision:2,is_current:true,title:'Synthetic service recovery',
   text:'Source text remains separate.',allowed_use:'APPLICATION_ANSWER',review_status:'APPROVED',
   fact_provenance:[{fact_id:'fact-a',fingerprint:'a'.repeat(64)}]};

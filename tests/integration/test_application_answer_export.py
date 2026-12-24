@@ -16,6 +16,10 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from sqlalchemy import select, update
 from tests.integration.test_spine import PROFILE
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class ApplicationAnswerExportTests(unittest.TestCase):
@@ -32,6 +36,11 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.application_id = prepare(self.store, job['id'], 'fixture', self.root)
         self.export_url = f'/profiles/fixture/applications/{self.application_id}/answers/export'
         self.client = TestClient(create_app(self.store, 'http://127.0.0.1:1', self.root))
+
+    def approve(self, question, text):
+        response = self.client.post('/profiles/fixture/answer-approvals',
+                                    json={'question': question, 'text': text})
+        self.assertEqual(response.status_code, 200, response.text)
 
     def put_profile(self, profile):
         payload = dict(profile)
@@ -132,6 +141,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
             'question': 'How many years of professional experience have you had?',
             'answer_id': 'years-experience', 'text': 'Five synthetic years', 'reviewed': True,
         }
+        self.approve(item['question'], item['text'])
         self.assertEqual(self.client.put(policy_url, json={
             'minimum_saved_answer_confidence': 85,
             'minimum_question_match_confidence': 0.9,
@@ -352,6 +362,12 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         ])
         saved = self.put_profile(profile)
         self.assertEqual(saved.status_code, 200, saved.text)
+        for asked, answer in zip((
+                'How many years of professional experience have you had?',
+                'What coding languages have you worked with?',
+                'What cloud providers have you used?',
+                'Which ITSM tools have you used?'), profile['answers']):
+            self.approve(asked, answer['text'])
 
         response = self.client.post(self.export_url, json={
             'profile_id': 'fixture',
@@ -449,7 +465,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         saved = self.put_profile(profile)
         self.assertEqual(saved.status_code, 200, saved.text)
 
-        response = self.client.post(self.export_url, json={
+        request = {
             'profile_id': 'fixture',
             'items': [{
                 'question': 'Are you available to work weekends?',
@@ -457,7 +473,12 @@ class ApplicationAnswerExportTests(unittest.TestCase):
                 'text': profile['answers'][0]['text'],
                 'reviewed': True,
             }],
-        })
+        }
+        # A paraphrase of the approved question is a new question.
+        unapproved = self.client.post(self.export_url, json=request)
+        self.assertEqual(unapproved.status_code, 422, unapproved.text)
+        self.approve('Are you available to work weekends?', profile['answers'][0]['text'])
+        response = self.client.post(self.export_url, json=request)
         self.assertEqual(response.status_code, 201, response.text)
         document_id = response.json()['document_id']
         self.assertEqual(response.json()['external_submission'], 'OFF')

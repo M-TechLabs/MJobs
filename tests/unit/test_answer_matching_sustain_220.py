@@ -17,6 +17,7 @@ POLICY = {
     "minimum_saved_answer_confidence": 80,
     "minimum_question_match_confidence": 0.75,
 }
+from tests.answer_approval_fixtures import approvals_for
 
 
 class MemoryStore:
@@ -97,7 +98,15 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
             "/profiles/profile-synthetic/applications/application-synthetic/"
             "answers/match"
         )
+        asked = ("How many years of experience?", "how many years of experience.",
+                 "How many years of professional experience have you had?",
+                 "What coding languages have you worked with?")
         self.patches = (
+            # The user has approved each saved text for the questions asked here.
+            patch(
+                "apps.api.application_answer_matching.active_answer_approvals",
+                side_effect=lambda store, profile: approvals_for(profile["answers"], *asked),
+            ),
             patch(
                 "apps.api.application_answer_matching.answer_service."
                 "get_answer_confidence_policy",

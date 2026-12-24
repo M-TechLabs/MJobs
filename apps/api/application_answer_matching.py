@@ -16,7 +16,12 @@ from services.documents.answer_confidence import (
     saved_match_confidence,
     unknown_confidence,
 )
-from services.documents.answer_automatic_policy import is_restricted_personal_content
+from services.documents.answer_approvals import (
+    active_answer_approvals,
+    approve_answer,
+    is_answer_approved,
+    revoke_answer_approval,
+)
 from services.documents.generated_answers import propose_generated_factual_answer
 from services.documents.tailor import target_fingerprint
 
@@ -30,7 +35,7 @@ _EXPLANATIONS = {
 _MAX_CANDIDATES = 3
 
 
-def _candidate_matches(question, profile_answers, policy):
+def _candidate_matches(question, profile_answers, policy, approvals=()):
     candidates = []
     if not isinstance(profile_answers, (list, tuple)):
         return candidates
@@ -53,8 +58,7 @@ def _candidate_matches(question, profile_answers, policy):
                 or not 0 <= confidence <= 100
                 or not math.isfinite(confidence)
                 or confidence < policy["minimum_saved_answer_confidence"]
-                or is_review_sensitive_question(saved_question)
-                or is_restricted_personal_content(answer_text)):
+                or is_review_sensitive_question(saved_question)):
             continue
         match = answer_service.match_answer_question(
             question,
@@ -76,13 +80,15 @@ def _candidate_matches(question, profile_answers, policy):
             "confidence": confidence,
             "verified": True,
             "user_approved": True,
+            "approved": is_answer_approved(approvals, question, answer_text),
             "method": match["method"],
             "score": match["score"],
             "explanation": _EXPLANATIONS[tier["tier"]],
             "confidence_tier": tier["tier"],
             "confidence_reason": tier["reason"],
         })
-    candidates.sort(key=lambda candidate: (-candidate["score"], candidate["answer_id"]))
+    candidates.sort(key=lambda candidate: (
+        not candidate["approved"], -candidate["score"], candidate["answer_id"]))
     return candidates[:_MAX_CANDIDATES]
 
 
@@ -172,6 +178,36 @@ def create_application_answer_matching_router(store) -> APIRouter:
     """Build an advisory matching endpoint; selection and export remain separate."""
     router = APIRouter()
 
+    def _profile_or_404(profile_id):
+        try:
+            return store.profile(profile_id)
+        except NoResultFound:
+            raise HTTPException(404, {"code": "ANSWER_MATCH_PROFILE_NOT_FOUND"}) from None
+
+    @router.get("/profiles/{profile_id}/answer-approvals")
+    def list_answer_approvals(profile_id: str):
+        return {"approvals": active_answer_approvals(store, _profile_or_404(profile_id))}
+
+    @router.post("/profiles/{profile_id}/answer-approvals")
+    def create_answer_approval(profile_id: str, payload: object = Body(...)):
+        """Record the user's deliberate approval of one exact answer."""
+        if (not isinstance(payload, dict)
+                or set(payload) not in ({"question", "text"}, {"question", "text", "fact_ids"})):
+            raise HTTPException(422, {"code": "ANSWER_APPROVAL_INVALID"})
+        _profile_or_404(profile_id)
+        try:
+            approval = approve_answer(store, profile_id, payload["question"], payload["text"],
+                                      payload.get("fact_ids"))
+        except ValueError as error:
+            raise HTTPException(422, {"code": str(error)}) from None
+        return {"approval": approval, "external_submission": "OFF"}
+
+    @router.delete("/profiles/{profile_id}/answer-approvals/{approval_id}")
+    def delete_answer_approval(profile_id: str, approval_id: str):
+        if not revoke_answer_approval(store, profile_id, approval_id):
+            raise HTTPException(404, {"code": "ANSWER_APPROVAL_NOT_FOUND"})
+        return {"revoked": approval_id}
+
     @router.post("/profiles/{profile_id}/applications/{application_id}/answers/match")
     def match_application_answers(profile_id: str, application_id: str,
                                   payload: object = Body(...)):
@@ -216,17 +252,23 @@ def create_application_answer_matching_router(store) -> APIRouter:
         job_fingerprint = target_fingerprint(job)
 
         policy = answer_service.get_answer_confidence_policy(store, profile_id)
+        approvals = active_answer_approvals(store, profile)
         answer_review = assess_answer_review(
             question,
             profile.get("answers", []),
             policy,
             expected_fingerprint=payload.get("expected_fingerprint"),
+            approvals=approvals,
         )
         matching_answer_ids = {
             match["answer_id"] for match in answer_review["matches"]
         }
-        candidates = _candidate_matches(question, profile.get("answers", []), policy)
-        if answer_review["review_required"]:
+        candidates = _candidate_matches(
+            question, profile.get("answers", []), policy, approvals)
+        if answer_review["reason"] == "APPROVAL_REQUIRED":
+            # Offered for the user to approve; none is usable yet.
+            pass
+        elif answer_review["review_required"]:
             candidates = []
         else:
             candidates = [candidate for candidate in candidates
@@ -255,6 +297,7 @@ def create_application_answer_matching_router(store) -> APIRouter:
             current_profile.get("answers", []),
             current_policy,
             expected_fingerprint=answer_review["fingerprint"],
+            approvals=active_answer_approvals(store, current_profile),
         )
         if current_answer_review["reason"] == "CHANGED_ANSWER":
             raise HTTPException(
@@ -331,7 +374,8 @@ def create_application_answer_matching_router(store) -> APIRouter:
         job_fingerprint = target_fingerprint(job)
         policy = answer_service.get_answer_confidence_policy(store, profile_id)
         proposal = propose_generated_factual_answer(
-            question, profile.get("facts", []), policy, fact_ids=fact_ids)
+            question, profile.get("facts", []), policy, fact_ids=fact_ids,
+            approvals=active_answer_approvals(store, profile))
 
         try:
             current_profile = store.profile(profile_id)
@@ -352,9 +396,10 @@ def create_application_answer_matching_router(store) -> APIRouter:
             "generated_answer": proposal,
             "answer_confidence": proposal["answer_confidence"],
             "review_gate": {
-                "review_required": True,
-                "reason": (None if proposal["generated"]
-                           else proposal["answer_confidence"]["reason"]),
+                "review_required": proposal["review_required"],
+                "reason": (proposal["answer_confidence"]["reason"]
+                           if not proposal["generated"]
+                           else "APPROVAL_REQUIRED" if proposal["review_required"] else None),
             },
             "external_submission": "OFF",
         }

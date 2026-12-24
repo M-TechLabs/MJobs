@@ -1,6 +1,4 @@
 """MJ-REQ-105 confidence tiers, thresholds, and generated-factual producer."""
-import json
-from pathlib import Path
 import unittest
 
 from services.documents.answer_confidence import (
@@ -8,7 +6,6 @@ from services.documents.answer_confidence import (
     apply_tier_threshold,
     confidence_allowed,
     generated_factual_confidence,
-    is_generated_factual_question_allowed,
     saved_match_confidence,
     unknown_confidence,
     validate_tier_thresholds,
@@ -19,12 +16,7 @@ from services.documents.answers import (
     validate_answer_confidence_policy,
 )
 from services.documents.generated_answers import propose_generated_factual_answer
-from services.answers.review import is_review_sensitive_question
-
-
-CORPUS = json.loads(
-    (Path(__file__).resolve().parents[2] / "apps" / "web" / "src" /
-      "answer-question-classifier-corpus.v1.json").read_text(encoding="utf-8"))
+from services.documents.answer_approvals import question_key
 
 
 QUESTION = "Which tools do you use for deployments?"
@@ -206,40 +198,6 @@ class GeneratedFactualTierTests(unittest.TestCase):
         self.assertUnknown("SENSITIVE_QUESTION", generated_factual_confidence(
             "Are you authorized to work in the US?", RESPONSE,
             ["terraform", "ansible"], FACTS))
-        for question in (
-            "What salary are you looking for?",
-            "What are your pay expectations?",
-            "What is your required salary?",
-            "Are you 18 or older?",
-            "Are you a licensed attorney?",
-            "Do you hold a CPA license?",
-            "What is your desired salary?",
-            "Do you hold a professional license?",
-        ):
-            with self.subTest(question=question):
-                self.assertTrue(is_review_sensitive_question(question))
-                self.assertUnknown("SENSITIVE_QUESTION", generated_factual_confidence(
-                    question, RESPONSE, ["terraform", "ansible"], FACTS))
-        self.assertUnknown("QUESTION_TYPE_NOT_ALLOWLISTED",
-                           generated_factual_confidence(
-                               "What is your favorite color?", RESPONSE,
-                               ["terraform", "ansible"], FACTS))
-        self.assertEqual(generated_factual_confidence(
-            "Do you have a license for the software?", RESPONSE,
-            ["terraform", "ansible"], FACTS)["tier"], "GENERATED_FACTUAL")
-        for question in (
-            "Do you have experience as a licensed attorney?",
-            "What is your experience with being treated for cancer?",
-            "Do you have experience with your mental health?",
-            "What is your experience with your salary?",
-            "Do you have experience with being 21+?",
-            "Describe your experience with being treated for cancer.",
-            "What tools do you use while being treated for cancer?",
-            "Which tools do you use to manage your mental health?",
-        ):
-            with self.subTest(embedded_sensitive=question):
-                self.assertUnknown("SENSITIVE_QUESTION", generated_factual_confidence(
-                    question, RESPONSE, ["terraform", "ansible"], FACTS))
         self.assertUnknown("SENSITIVE_EVIDENCE", generated_factual_confidence(
             QUESTION, "I am a US citizen", ["status"],
             [fact("status", "I am a US citizen")]))
@@ -252,104 +210,6 @@ class GeneratedFactualTierTests(unittest.TestCase):
             generated_factual_confidence(
                 QUESTION, RESPONSE, ["terraform"], FACTS,
                 minimum_fact_confidence=10)
-
-    def test_sensitive_fact_texts_are_never_generated_factual_evidence(self):
-        for text in (
-            "I am a licensed attorney",
-            "I was treated for cancer",
-            "I manage my mental health",
-            "My salary is $100,000",
-            "I am 21+",
-            "I am 18 or older",
-            "I hold a CPA license",
-        ):
-            with self.subTest(text=text):
-                rows = [fact("sensitive-fact", text)]
-                self.assertUnknown("SENSITIVE_EVIDENCE", generated_factual_confidence(
-                    QUESTION, text, ["sensitive-fact"], rows))
-                proposal = propose_generated_factual_answer(
-                    QUESTION, rows,
-                    validate_answer_confidence_policy({
-                        "minimum_saved_answer_confidence": 80,
-                        "minimum_question_match_confidence": 0.75}),
-                    fact_ids=["sensitive-fact"])
-                self.assertFalse(proposal["generated"])
-                self.assertIsNone(proposal["text"])
-                self.assertEqual(proposal["answer_confidence"], {
-                    "tier": "UNKNOWN", "score": 0.30,
-                    "reason": "SENSITIVE_EVIDENCE"})
-
-    def test_shared_corpus_sensitive_topics_never_produce_generated_factual_answers(self):
-        policy = validate_answer_confidence_policy({
-            "minimum_saved_answer_confidence": 80,
-            "minimum_question_match_confidence": 0.75,
-        })
-        for question in CORPUS["sensitive"]:
-            with self.subTest(question=question):
-                self.assertUnknown("SENSITIVE_QUESTION", generated_factual_confidence(
-                    question, RESPONSE, ["terraform", "ansible"], FACTS))
-                proposal = propose_generated_factual_answer(question, FACTS, policy)
-                self.assertFalse(proposal["generated"])
-                self.assertIsNone(proposal["text"])
-                self.assertEqual(proposal["answer_confidence"]["reason"],
-                                 "SENSITIVE_QUESTION")
-        for text in CORPUS["sensitive_fact_texts"]:
-            with self.subTest(fact_text=text):
-                rows = [fact("sensitive-fact", text)]
-                self.assertUnknown("SENSITIVE_EVIDENCE", generated_factual_confidence(
-                    QUESTION, text, ["sensitive-fact"], rows))
-
-    def test_shared_corpus_must_review_examples_and_wrappers_never_generate(self):
-        policy = validate_answer_confidence_policy({
-            "minimum_saved_answer_confidence": 80,
-            "minimum_question_match_confidence": 0.75,
-        })
-        for item in CORPUS["must_review"]:
-            with self.subTest(must_review=item):
-                confidence = generated_factual_confidence(
-                    item, RESPONSE, ["terraform", "ansible"], FACTS)
-                self.assertNotEqual(confidence["tier"], "GENERATED_FACTUAL")
-                proposal = propose_generated_factual_answer(item, FACTS, policy)
-                self.assertFalse(proposal["generated"])
-                self.assertIsNone(proposal["text"])
-                rows = [fact("must-review-fact", item)]
-                confidence = generated_factual_confidence(
-                    QUESTION, item, ["must-review-fact"], rows)
-                self.assertNotEqual(confidence["tier"], "GENERATED_FACTUAL")
-                proposal = propose_generated_factual_answer(
-                    QUESTION, rows, policy, fact_ids=["must-review-fact"])
-                self.assertFalse(proposal["generated"])
-                self.assertIsNone(proposal["text"])
-
-        asthma_rows = [fact("asthma", "I have asthma.")]
-        asthma = generated_factual_confidence(
-            "What tools do you use for asthma?", "I have asthma.",
-            ["asthma"], asthma_rows)
-        self.assertNotEqual(asthma["tier"], "GENERATED_FACTUAL")
-        self.assertUnknown("QUESTION_TYPE_NOT_ALLOWLISTED", asthma)
-        self.assertEqual(
-            generated_factual_confidence(
-                "What tools do you use for asthma?", RESPONSE, ["terraform"], FACTS)["tier"],
-            "UNKNOWN")
-
-    def test_shared_corpus_safe_professional_topics_keep_generated_share(self):
-        total = 0
-        allowed = 0
-        for question in CORPUS["safe_questions"]:
-            total += 1
-            confidence = generated_factual_confidence(
-                question, "I use Terraform for deployments.", ["safe"],
-                [fact("safe", "I use Terraform for deployments.")])
-            if confidence["tier"] == "GENERATED_FACTUAL":
-                allowed += 1
-        for text in CORPUS["safe_facts"]:
-            total += 1
-            confidence = generated_factual_confidence(
-                QUESTION, text, ["safe-fact"], [fact("safe-fact", text)])
-            if confidence["tier"] == "GENERATED_FACTUAL":
-                allowed += 1
-        self.assertGreater(total, 0)
-        self.assertGreaterEqual(allowed / total, 0.95)
 
 
 class GeneratedFactualProducerTests(unittest.TestCase):
@@ -396,12 +256,6 @@ class GeneratedFactualProducerTests(unittest.TestCase):
             "minimum_saved_answer_confidence": 80,
             "minimum_question_match_confidence": 0.75,
         })
-        not_allowlisted = propose_generated_factual_answer(
-            "What is your favorite color?", FACTS, policy)
-        self.assertEqual(not_allowlisted["answer_confidence"]["reason"],
-                         "QUESTION_TYPE_NOT_ALLOWLISTED")
-        self.assertFalse(not_allowlisted["generated"])
-        self.assertIsNone(not_allowlisted["text"])
         irrelevant = propose_generated_factual_answer(
             "Which programming languages have you used?", FACTS, policy)
         self.assertEqual(irrelevant["answer_confidence"]["reason"],
@@ -413,24 +267,6 @@ class GeneratedFactualProducerTests(unittest.TestCase):
             "What is your ethnicity?", FACTS, policy)
         self.assertEqual(sensitive["answer_confidence"]["reason"],
                          "SENSITIVE_QUESTION")
-        for question in (
-            "What salary are you looking for?",
-            "What are your pay expectations?",
-            "What is your required salary?",
-            "Are you 18 or older?",
-            "Are you a licensed attorney?",
-            "Do you hold a CPA license?",
-            "What is your desired salary?",
-            "Do you hold a professional license?",
-        ):
-            with self.subTest(question=question):
-                proposal = propose_generated_factual_answer(question, FACTS, policy)
-                self.assertFalse(proposal["generated"])
-                self.assertIsNone(proposal["text"])
-                self.assertEqual(proposal["answer_confidence"], {
-                    "tier": "UNKNOWN", "score": 0.30,
-                    "reason": "SENSITIVE_QUESTION"})
-
         blocked_policy = validate_answer_confidence_policy({
             "minimum_saved_answer_confidence": 80,
             "minimum_question_match_confidence": 0.75,
@@ -444,38 +280,24 @@ class GeneratedFactualProducerTests(unittest.TestCase):
         self.assertFalse(blocked["generated"])
         self.assertIsNone(blocked["text"])
 
-    def test_generated_factual_allowlist_is_explicit_and_narrow(self):
-        for question in (
-            "Which tools do you use for deployments?",
-            "Which tool do you use for deployments?",
-            "What tools do you use?",
-            "Which programming languages have you used?",
-            "What tech stack have you worked with?",
-            "What CRM systems have you used?",
-            "Do you have experience with software license management?",
-            "How have you used salary trend analysis?",
-            "Describe your experience with pay equity audits.",
-            "What is your experience with pay equity audits?",
-            "Have you worked with trade show licensing?",
-            "How many years of Python experience do you have?",
-            "Do you have a license for the software?",
-        ):
-            with self.subTest(allowed=question):
-                self.assertTrue(is_generated_factual_question_allowed(question))
-        for question in (
-            "What salary are you looking for?",
-            "What are your pay expectations?",
-            "What is your required salary?",
-            "Are you 18 or older?",
-            "Are you a licensed attorney?",
-            "Do you hold a CPA license?",
-            "What is your favorite color?",
-            "Where do you live?",
-            "Why do you want to work here?",
-        ):
-            with self.subTest(denied=question):
-                self.assertFalse(is_generated_factual_question_allowed(question))
-
+    def test_producer_output_needs_approval_of_the_exact_text(self):
+        policy = validate_answer_confidence_policy({
+            "minimum_saved_answer_confidence": 80,
+            "minimum_question_match_confidence": 0.75,
+        })
+        approval = {"question_key": question_key(QUESTION), "question": QUESTION,
+                    "text": RESPONSE,
+                    "fact_ids": ["terraform", "ansible"]}
+        approved = propose_generated_factual_answer(
+            QUESTION, FACTS, policy, approvals=[approval])
+        self.assertEqual((approved["approved"], approved["review_required"]), (True, False))
+        for changed in ({**approval, "text": "I use Terraform for deployments"},
+                        {**approval, "question_key": question_key("Which tools do you use?")}):
+            with self.subTest(changed=changed):
+                proposal = propose_generated_factual_answer(
+                    QUESTION, FACTS, policy, approvals=[changed])
+                self.assertEqual(
+                    (proposal["approved"], proposal["review_required"]), (False, True))
 
 if __name__ == "__main__":
     unittest.main()

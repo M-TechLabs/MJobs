@@ -18,6 +18,8 @@ export type ApplicationAnswerMatchingProps = {
   minimumMatchScore?: number;
   onFindMatches: () => void;
   onSelectDraft: (draft: ApplicationAnswerSuggestionDraft) => void;
+  /** Records the user's approval of this exact text for the current question. */
+  onApprove?: (candidate: ApplicationAnswerMatchCandidate) => void;
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
@@ -49,6 +51,7 @@ export function ApplicationAnswerMatching({
   minimumMatchScore,
   onFindMatches,
   onSelectDraft,
+  onApprove,
   loading = false,
   error = null,
   onRetry,
@@ -111,13 +114,22 @@ export function ApplicationAnswerMatching({
                   <p><strong>Suggested answer:</strong> {candidate.text}</p>
                   <p><strong>Source:</strong> {candidate.source}</p>
                   <p><strong>Confidence:</strong> {candidate.confidence}% (saved Answer Bank confidence)</p>
-                  <p><strong>Approval status:</strong> Verified and approved for reuse</p>
+                  <p><strong>Approval status:</strong> {candidate.approved
+                    ? 'You approved this exact answer for this question'
+                    : 'Not yet approved for this question'}</p>
+                  {!candidate.approved && onApprove && <button
+                    type="button"
+                    aria-label={`Approve this exact answer: ${candidate.text}`}
+                    onClick={() => onApprove(candidate)}
+                  >
+                    Approve this exact answer for this question
+                  </button>}
                   {!meetsThresholds && <p id={thresholdNoteId}>This candidate does not meet the active saved-answer thresholds and cannot be selected.</p>}
                   <button
                     type="button"
                     aria-label={`Select answer as draft: ${candidate.text}`}
                     aria-describedby={!meetsThresholds ? thresholdNoteId : undefined}
-                    disabled={!meetsThresholds}
+                    disabled={!meetsThresholds || candidate.approved !== true}
                     onClick={() => selectCandidate(candidate)}
                   >
                     Select answer as draft

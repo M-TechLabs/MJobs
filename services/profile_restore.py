@@ -42,6 +42,8 @@ def _omitted_sections(payload, *, missing_resume_revision_uploads=False,
     settings = payload.get("settings") if isinstance(payload.get("settings"), dict) else {}
     if settings.get("ai_task_settings"):
         omitted.append("ai_task_provider_model")
+    if payload.get("answer_approvals"):
+        omitted.append("answer_approvals")
     if missing_resume_revision_uploads:
         omitted.append("resume_revision_metadata_without_upload_bytes")
     omitted.extend(history_omitted_sections)

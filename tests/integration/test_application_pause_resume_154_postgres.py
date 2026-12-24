@@ -24,6 +24,10 @@ from packages.persistence.store import Store
 from tests.integration.test_controlled_application_dry_run import ControlledApplicationDryRunTests
 from tests.integration.test_application_pause_resume_154 import ApplicationPauseResume154Tests
 from apps.api.main import create_app
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 POSTGRES_URL = os.environ.get("MJOBS_TEST_POSTGRES_URL")

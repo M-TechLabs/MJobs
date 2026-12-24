@@ -1,7 +1,6 @@
 import { isRequestTimeout, withRequestDeadline } from './api';
 import {isSensitiveAnswerQuestion} from './answer-matching';
 import {isSensitiveSavedAnswerQuestion} from './saved-answer-question-policy';
-import {isAutomaticQuestionAllowed, isRestrictedPersonalContent} from './answer-automatic-policy';
 
 export type ApplicationAnswerMatchMethod='EXACT_NORMALIZATION'|'FUZZY'|'CURATED_SEMANTIC';
 
@@ -15,6 +14,8 @@ export type ApplicationAnswerMatchCandidate={
   confidence:number;
   verified:boolean;
   user_approved:boolean;
+  /** True only when the user approved this exact text for the asked question. */
+  approved?:boolean;
   method:ApplicationAnswerMatchMethod;
   score:number;
   explanation:string;
@@ -73,7 +74,7 @@ export type ApplicationAnswerSuggestionDraft={
 
 export type ApplicationAnswerSelectionResult=
   | {ok:true;draft:ApplicationAnswerSuggestionDraft}
-  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'};
+  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'|'APPROVAL_REQUIRED'};
 
 export type ApplicationAnswerSelectionThresholds={minimumConfidence?:number;minimumMatchScore?:number};
 
@@ -202,9 +203,7 @@ export async function matchApplicationAnswers(
       application_id:payload.application_id,
       question:payload.question,
       candidates:payload.candidates.filter(candidate=>
-        !isSensitiveSavedAnswerQuestion(candidate.question)&&
-        isAutomaticQuestionAllowed(candidate.question)&&
-        !isRestrictedPersonalContent(candidate.text)),
+        !isSensitiveSavedAnswerQuestion(candidate.question)),
       ...(isRecord(payload.answer_confidence)&&typeof payload.answer_confidence.tier==='string'&&
           typeof payload.answer_confidence.score==='number'&&typeof payload.answer_confidence.reason==='string'
         ?{answer_confidence:{tier:payload.answer_confidence.tier,score:payload.answer_confidence.score,reason:payload.answer_confidence.reason}}:{}),
@@ -222,11 +221,9 @@ export function selectApplicationAnswerSuggestion(
 ):ApplicationAnswerSelectionResult {
   if(!responseScope||!activeScope||!sameScope(responseScope,activeScope))return {ok:false,reason:'STALE_SCOPE'};
   if(isSensitiveAnswerQuestion(activeScope.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
-  if(!isAutomaticQuestionAllowed(activeScope.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
   if(!isCandidate(candidate))return {ok:false,reason:'INVALID_CANDIDATE'};
   if(isSensitiveSavedAnswerQuestion(candidate.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
-  if(!isAutomaticQuestionAllowed(candidate.question)||isRestrictedPersonalContent(candidate.text))
-    return {ok:false,reason:'SENSITIVE_QUESTION'};
+  if(candidate.approved!==true)return {ok:false,reason:'APPROVAL_REQUIRED'};
   const minimumConfidence=Math.max(80,thresholds.minimumConfidence??80);
   const minimumMatchScore=Math.max(0.75,thresholds.minimumMatchScore??0.75);
   if(!Number.isFinite(minimumConfidence)||minimumConfidence>100||

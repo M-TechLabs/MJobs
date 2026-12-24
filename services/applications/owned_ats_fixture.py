@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from services.documents.answer_approvals import is_answer_approved
 from services.applications.adapters.ashby import AshbyApplicationAdapter
 from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
 from services.applications.adapters.lever import LeverApplicationAdapter
@@ -224,7 +225,8 @@ def _fields(analysis):
     return fields
 
 
-def _review_bindings(fields, profile, reviewed_fields, *, provider=None):
+def _review_bindings(fields, profile, reviewed_fields, *, provider=None,
+                     answer_approvals=()):
     if not isinstance(reviewed_fields, (list, tuple)) or len(reviewed_fields) > len(fields):
         _fail("OWNED_ATS_FIELD_REVIEW_REQUIRED")
     answers = profile.get("answers", [])
@@ -250,6 +252,7 @@ def _review_bindings(fields, profile, reviewed_fields, *, provider=None):
                 or not isinstance(answer.get("text"), str) or not answer["text"].strip()
                 or not isinstance(question, str)
                 or any(" ".join(prompt.split()) != " ".join(question.split()) for prompt in prompts)
+                or not is_answer_approved(answer_approvals, question, answer["text"])
                 or (field["input_type"] or "").casefold() == "file"):
             _fail("OWNED_ATS_FIELD_REVIEW_REQUIRED")
         bindings[key] = ReviewedFieldBinding(key, _digest(field), answer_id, _digest(answer))
@@ -262,7 +265,8 @@ def _review_bindings(fields, profile, reviewed_fields, *, provider=None):
 
 
 def freeze_fixture(*, workspace_mode, application_id, provider, route, origin, page_url,
-                   template, analysis, profile, document_version, documents, reviewed_fields=()):
+                   template, analysis, profile, document_version, documents, reviewed_fields=(),
+                   answer_approvals=()):
     """Freeze explicitly reviewed fixture inputs; perform no browser/network I/O.
 
     ``reviewed_fields`` maps exact field keys to approved profile answer IDs.
@@ -299,7 +303,8 @@ def freeze_fixture(*, workspace_mode, application_id, provider, route, origin, p
         _template_digest(template), _digest(analysis), _identifier(profile.get("id")),
         _profile_version(profile.get("version")), _digest(profile), _version(document_version),
         tuple(bound_documents[kind] for kind in ("resume", "cover-letter")),
-        _review_bindings(fields, profile, reviewed_fields, provider=provider))
+        _review_bindings(fields, profile, reviewed_fields, provider=provider,
+                         answer_approvals=answer_approvals))
 
 
 def validate_fixture(contract, **current):

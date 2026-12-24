@@ -16,6 +16,9 @@ from services.discovery.pipeline import MockClient, discover
 from services.documents.answers import save_answer_confidence_policy
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 def metadata(label="Country"):

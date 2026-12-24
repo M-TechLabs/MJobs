@@ -49,6 +49,7 @@ from services.documents.errors import PreparationError
 from services.applications.errors import ApplicationValidationError
 from services.documents.validation import validate_stored_resume, VALIDATOR
 from services.documents.avoid_list import validate_content as validate_avoid_list
+from services.documents.answer_approvals import active_answer_approvals
 from services.documents.answers import get_answer_confidence_policy, validate_answer_confidence_policy
 
 
@@ -317,17 +318,21 @@ def _read_questionnaire(client, route):
         return None
 
 
-def _answer_policy_problem(store, profile_id, expected, expected_answers):
+def _answer_policy_problem(store, profile_id, expected, expected_answers,
+                           expected_approvals):
     try:
         current = validate_answer_confidence_policy(get_answer_confidence_policy(store, profile_id))
-        current_answers = store.profile(profile_id).get("answers", [])
+        current_profile = store.profile(profile_id)
+        current_answers = current_profile.get("answers", [])
+        current_approvals = active_answer_approvals(store, current_profile)
     except Exception:
         # Database failures and malformed persisted policies must never admit a
         # browser, nor place raw exception text in the application's audit trail.
         return "ANSWER_POLICY_UNAVAILABLE"
     if current != expected:
         return "STALE_ANSWER_POLICY"
-    return None if current_answers == expected_answers else "CHANGED_ANSWER"
+    return (None if current_answers == expected_answers
+            and current_approvals == expected_approvals else "CHANGED_ANSWER")
 
 
 def _stop_for_answer_policy(store, application, preflight, reason):
@@ -351,8 +356,9 @@ def _preflight(store, application, route, profile, document_kinds, client,
                 "request_id": request_id, "route_id": application["route_id"], "profile_version": profile["version"],
                 "document_version": application["document_version"], **observed,
             })
+    approvals = active_answer_approvals(store, profile)
     bindings = (answer_bindings if isinstance(answer_bindings, dict)
-                else bind_mock_answer_slots(profile.get("answers", [])))
+                else bind_mock_answer_slots(profile.get("answers", []), approvals))
     preflight_questionnaire = _questionnaire_with_mock_answer_bindings(questionnaire, bindings)
     preflight_profile = preflight_profile_answers(profile, bindings)
     try:
@@ -369,6 +375,7 @@ def _preflight(store, application, route, profile, document_kinds, client,
             preflight_profile, route, preflight_questionnaire, document_kinds,
             application_id=application["id"], answer_confidence_policy=policy,
             review_profile_answers=profile.get("answers", []),
+            answer_approvals=approvals,
         )
     if isinstance(questionnaire, dict):
         try:
@@ -401,7 +408,8 @@ def _preflight(store, application, route, profile, document_kinds, client,
         stale = build_preflight_result(profile, route, latest, document_kinds,
                                        application_id=application["id"],
                                        answer_confidence_policy=policy,
-                                       review_profile_answers=profile.get("answers", []))
+                                       review_profile_answers=profile.get("answers", []),
+                                       answer_approvals=approvals)
         _include_question_shape(stale, latest, analyze_questionnaire(latest))
         stale.update({"reason": "STALE_PREFLIGHT", "result": "UNKNOWN",
                       "document_version": application["document_version"]})
@@ -410,13 +418,14 @@ def _preflight(store, application, route, profile, document_kinds, client,
                          "QUESTION_PREFLIGHT_STALE")
         return stale
     policy_problem = _answer_policy_problem(
-        store, application["profile_id"], policy, profile.get("answers", []),
+        store, application["profile_id"], policy, profile.get("answers", []), approvals,
     )
     if policy_problem is not None:
         return _stop_for_answer_policy(store, application, result, policy_problem)
     # Internal admission snapshot only: persist_preflight allowlists audit fields
     # and does not store this transient value or any answer values.
     result["_answer_confidence_policy"] = policy
+    result["_answer_approvals"] = approvals
     dynamic_modes = parse_qs(urlsplit(route.get("url", "")).query).get("dynamic", [])
     if not dynamic_modes:
         fixture_mode = None
@@ -766,7 +775,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         with store.engine.begin() as connection:
             store._audit(connection, application_id, 'RESUME_VALIDATED_BEFORE_USE',
                          {'validator': VALIDATOR, 'document_id': resume['id'], 'sha256': resume['sha256']})
-        answer_bindings = bind_mock_answer_slots(profile.get("answers", []))
+        answer_bindings = bind_mock_answer_slots(
+            profile.get("answers", []), active_answer_approvals(store, profile))
         preflight = _preflight(store, application, route, profile,
                                {document["kind"] for document in documents}, client,
                                answer_bindings,
@@ -881,7 +891,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         try:
             policy_problem = _answer_policy_problem(
                 store, application["profile_id"], preflight["_answer_confidence_policy"],
-                profile.get("answers", []),
+                profile.get("answers", []), preflight["_answer_approvals"],
             )
             if policy_problem is not None:
                 _stop_for_answer_policy(store, application, preflight, policy_problem)

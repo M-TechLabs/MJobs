@@ -40,6 +40,11 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from tests.browser import test_mock_run_controls as flow
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import approved_preflight
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -395,7 +400,7 @@ class DynamicForm134FixtureTests(unittest.TestCase):
             questions = httpx.get(origin + "/ats/questions/B").json()
             route = {"provider": "mock-ats", "tenant": "example",
                      "requisition": "B", "url": origin + "/ats/apply/B"}
-            result = build_preflight_result(
+            result = approved_preflight(
                 PROFILE, route, questions, {"resume", "cover-letter"},
                 application_id="synthetic-134",
             )
@@ -419,7 +424,7 @@ class DynamicForm134FixtureTests(unittest.TestCase):
             country = next(row for row in questions["questions"] if row["id"] == "country")
             self.assertEqual(country["tag"], "select")
             self.assertEqual(country["options"], ["United States", "Canada"])
-            result = build_preflight_result(
+            result = approved_preflight(
                 PROFILE, {"provider": "mock-ats", "tenant": "example", "requisition": "B",
                           "url": origin + "/ats/apply/B"}, questions,
                 {"resume", "cover-letter"}, application_id="synthetic-134-late",

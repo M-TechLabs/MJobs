@@ -166,6 +166,17 @@ answer_confidence_policies = table(
                      "minimum_question_match_confidence >= 0.75 AND minimum_question_match_confidence <= 1.0",
                      name="ck_profile_answer_confidence_policy_bounds")),
 )
+answer_approvals = table(
+    "application_answer_approvals",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("question", Text, nullable=False),
+    Column("question_key", Text, nullable=False),
+    Column("answer_text", Text, nullable=False),
+    Column("fact_ids", JSON, nullable=False),
+    Column("facts_sha256", String(64), nullable=False),
+    Column("approved_at", String(64), nullable=False),
+    constraints=(Index("ix_application_answer_approvals_profile", "profile_id"),),
+)
 sheets_tracker_targets = table(
     "sheets_tracker_targets",
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),

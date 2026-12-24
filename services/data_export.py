@@ -634,6 +634,14 @@ def export_profile_backup(store, profile_id: str, *, output_dir=None) -> dict:
                  "missing_evidence", "export_text", "created_at"),
             ),
         }
+        # Recorded approvals are the user's data. Restore never reinstates them,
+        # matching its reset of answer verification and approval.
+        approvals = _profile_rows(
+            connection, m.answer_approvals, profile_id,
+            ("id", "question", "answer_text", "fact_ids", "approved_at"),
+        )
+        if approvals:
+            snapshot["answer_approvals"] = approvals
         _json_text(snapshot)  # enforce the serialized size limit before returning
         return _safe_json_value(snapshot)
 

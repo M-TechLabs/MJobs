@@ -26,10 +26,7 @@ from services.documents.answer_confidence import (
     unknown_confidence,
     validate_tier_thresholds,
 )
-from services.documents.answer_automatic_policy import (
-    is_automatic_question_allowed,
-    is_restricted_personal_content,
-)
+from services.documents.answer_approvals import active_answer_approvals, is_answer_approved
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.private_storage import (
     PrivateStorageError, create_private_directory, require_private_directory,
@@ -37,116 +34,13 @@ from services.documents.private_storage import (
 )
 
 
-_SENSITIVE_SALARY_PATTERN = (
-    r"(?:expected|desired|target|current|required|requested|anticipated|preferred|"
-    r"minimum|maximum|base|annual|hourly|starting|asking|offered)\s+"
-    r"(?:(?:acceptable|annual|hourly|base|total|monthly|daily|day|weekly|gross|net)\s+)?"
-    r"(?:salary|pay|compensation|wage)\b"
-    r"(?!\s*(?:trend|equity|benchmark|analysis|audit|survey|data|report|reports|"
-    r"adjustment|adjustments|adjusting|planning|plans?|strategy|strategies|structure|"
-    r"structures|framework|frameworks|policy|policies|philosophy|program|programs|"
-    r"cycle|cycles|model|models|modeling|budget|budgets))|"
-    r"(?:salary|pay|compensation|wage)\s+"
-    r"(?:expectation\w*|requirements?|needs?|history|range|desired|expected|"
-    r"requested|preferred|target)\b"
-    r"(?!\s*(?:trend|equity|benchmark|analysis|audit|survey|data|report|reports|"
-    r"adjustment|adjustments|adjusting|planning|plans?|strategy|strategies|structure|"
-    r"structures|framework|frameworks|policy|policies|philosophy|program|programs|"
-    r"cycle|cycles|model|models|modeling|budget|budgets))|"
-    r"total\s+(?:compensation|rewards|pay|remuneration)\b"
-    r"(?!\s*(?:trend|equity|benchmark|analysis|audit|survey|data|report|reports|"
-    r"adjustment|adjustments|adjusting|planning|plans?|strategy|strategies|structure|"
-    r"structures|framework|frameworks|policy|policies|philosophy|program|programs|"
-    r"cycle|cycles|model|models|modeling|budget|budgets))|"
-    r"(?:what|how\s+much)\s+(?:are|do)\s+you\s+"
-    r"(?:looking\s+to|expect\s+to|hoping\s+to|want\s+to|planning\s+to)\s+"
-    r"(?:make|earn)\b|"
-    r"(?:day|daily|hourly|weekly|monthly|annual|bill)\s+rate\b(?!\s+limit)|"
-    r"(?:your|my)\s+(?:current\s+|expected\s+|desired\s+|required\s+)?rate\b"
-    r"(?!\s+limit)|"
-    r"(?:your|my)\s+(?:salary|pay|compensation|wage)\b"
-    r"(?!\s*(?:adjustment|adjustments|adjusting|analysis|analytics|audit|audits|"
-    r"equity|trend|trends|benchmark|benchmarking|survey|data|report|reports))|"
-    r"(?:salary|pay|compensation|wage)\s+(?:are|is|would|will|do|did)\s+you\s+"
-    r"(?:currently\s+)?(?:looking\s+for|seeking|expecting|expect|desiring|desire|"
-    r"wanting|want|requiring|require|needing|need|requesting|request|anticipating|"
-    r"anticipate|considering|consider|asking(?:\s+for)?|hoping\s+for|preferring|prefer|"
-    r"liking|like)\b|"
-    r"(?:looking\s+for|seeking|expecting|expect|desiring|desire|wanting|want|"
-    r"requiring|require|needing|need|requesting|request|anticipating|anticipate|"
-    r"preferring|prefer)\s+(?:in\s+terms\s+of\s+|as\s+)?(?:a\s+|your\s+)?"
-    r"(?:salary|pay|compensation|wage|hourly\s+rate)\b"
-    r"(?!\s*(?:trend|equity|benchmark|analysis|audit|survey|data|report|course|training|negotiat))|"
-    r"how\s+much\s+(?:do\s+you\s+(?:currently\s+)?(?:earn|make|expect|require|need|want)|"
-    r"are\s+you\s+(?:looking\s+for|seeking|expecting)|"
-    r"(?:salary|pay|compensation|wage)\s+do\s+you\s+(?:expect|require|need|want))\b"
-)
-_SENSITIVE_LICENSE_PATTERN = (
-    r"(?:professional|occupational|state|government|federal|driver'?s?|law|legal|"
-    r"medical|nursing|teaching|engineering|architect(?:ure)?|accounting|cpa|pe|"
-    r"attorney|bar|real\s+estate|insurance|financial|securities|pilot|pharmacist|"
-    r"dental|electrician|plumber|hvac|mechanic|contractor|cosmetologist|barber)\b"
-    r"(?:\s+[\w-]+){0,3}\s+licens(?:e|es|ure|ed)\b|"
-    r"licens(?:ed|ure)\s+(?:[\w-]+\s+){0,2}(?:attorney|lawyer|counsel|nurse|"
-    r"physician|doctor|therapist|counselor|pharmacist|architect|engineer|accountant|"
-    r"cpa|teacher|social\s+worker|psychologist|dentist|veterinarian|realtor|"
-    r"insurance\s+agent|financial\s+advisor|electrician|plumber|hvac|mechanic|"
-    r"contractor|cosmetologist|barber)\b|"
-    r"(?:admitted|member)\s+(?:to|of)\s+(?:the\s+)?(?:state\s+)?bar\b|"
-    r"bar\s+(?:admission|membership|exam)\b|"
-    r"(?:i\s+am|i['’]m|being)\s+(?:an?\s+)?(?:attorney|lawyer|cpa|"
-    r"licensed\s+[\w-]+|certified\s+[\w-]+)\b|"
-    r"(?:are|were)\s+you\s+(?:currently\s+)?(?:a\s+|an\s+)?(?:[\w-]+\s+){0,3}"
-    r"licens(?:ed|ure)\b(?!\s+to\s+(?:use|run|access|install|deploy|operate)\b)|"
-    r"(?:do|does|did|will|would|can)\s+you\s+(?:currently\s+)?"
-    r"(?:hold|possess|obtain|maintain|have|need|require)\s+"
-    r"(?!.*\b(?:software|product|application|open[ -]?source|trade\s+show)\b)"
-    r"(?:a\s+|an\s+|any\s+|your\s+)?(?:[\w'-]+\s+){0,3}licens(?:e|es|ure)\b"
-    r"(?!\s+(?:for\b|management\b|compliance\b|plate\b|agreement\b|terms?\b|fees?\b|"
-    r"keys?\b|to\s+(?:use|run|access|install|deploy|operate)\b))|"
-    r"licens(?:e|es|ure)\s+(?:do|did)\s+you\s+(?:currently\s+)?"
-    r"(?:hold|have|possess|need|require)\b|"
-    r"licens(?:e|es|ure|ed)\s+to\s+(?:practice|work\s+as|provide|perform|operate|teach|drive|sell)\b"
-)
-_SENSITIVE_AGE_PATTERN = (
-    r"\bhow\s+old\s+are\s+you\b|"
-    r"\b(?:are|were)\s+you\s+(?:at\s+least\s+|over\s+|under\s+)?\d{1,3}"
-    r"(?=\s*(?:\+|plus)?\s*(?:years?\s*)?(?:of\s+age\s*)?(?:old\s*)?"
-    r"(?:or\s+(?:older|over|younger)|and\s+(?:older|over))?\s*[?.!]*(?:\s|$))|"
-    r"\b(?:are|were)\s+you\s+(?:older|younger)\s+than\s+(?:1[3-9]|2[0-1])\b|"
-    r"\b(?:1[3-9]|2[0-1])\s*(?:or\s+(?:older|younger)|and\s+(?:older|over))\b|"
-    r"\b(?:1[3-9]|2[0-1])\s*(?:\+\s*|plus\s*)?years?\s+(?:old|of\s+age)\b|"
-    r"\b(?:i\s+am|i['’]m|being|aged?)\s+(?:1[3-9]|2[0-1])\b|"
-    r"\b(?:i\s+am|i['’]m|being|aged?)\s+\d{1,3}\s+years?\s+(?:old|of\s+age)\b|"
-    r"\b(?:born|birth\s+year|year\s+of\s+birth|birthday|birthdate)\b"
-)
-_SENSITIVE_MEDICAL_TOPIC_PATTERN = (
-    r"\bcancer\w*\b(?!\s*(?:registry|registries|research|data|database|datasets?|"
-    r"analytics|screening|statistics|report|reports|policy|program|programs|center|"
-    r"centre|institute|trial|trials))|being\s+treated|treated\s+(?:for|with)\b|"
-    r"\bmental\s+(?:health|illness|condition|disorder)\b"
-    r"(?!\s*(?:software|platforms?|apps?|tools?|systems?|records?|data|services?|"
-    r"clinic|ehr|emr|electronic\s+health\s+records?|health\s+records?|practice\s+"
-    r"management|interoperability|billing|documentation|vendors?|products?|"
-    r"solutions?|registry|registries|research))|"
-    r"\b(?:depression|anxiety|adhd)\b(?!\s*(?:screening|research|registry|data|"
-    r"software|tools?|platforms?|apps?))|"
-    r"\bepilepsy\b|"
-    r"(?<!patient )(?<!patients )(?<!patient with )(?<!patients with )"
-    r"\bdiabetes\b(?!\s*(?:registry|registries|research|data|database|datasets?|"
-    r"software|platforms?|tools?|systems?|management))|\bhospitaliz\w*|\bpregnan\w*"
-)
 _SENSITIVE_TERMS = re.compile(
-    r"\b(?:race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|"
-    r"date of birth|birth date|(?:your|my|his|her|their|applicant'?s?)\s+age|"
-    r"marital|citizenship|citizen|authoriz\w*|work authorization|"
+    r"\b(race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|"
+    r"date of birth|birth date|age|marital|citizenship|citizen|authoriz\w*|work authorization|"
     r"eligible to work|work eligibility|right to work|"
     r"visa|sponsorship|criminal|convict\w*|felon\w*|background check|legally authorized|"
-    r"green\s+card|permanent\s+residen\w*|"
-    + _SENSITIVE_SALARY_PATTERN + r"|" + _SENSITIVE_LICENSE_PATTERN + r"|"
-    + _SENSITIVE_AGE_PATTERN + r"|" + _SENSITIVE_MEDICAL_TOPIC_PATTERN + r"|"
-    r"non[ -]?compete|conflict\w* of interest|minimum age|attest\w*|"
-    r"certif\w* under penalty)\b", re.IGNORECASE)
+    r"salary expectation\w*|salary range|desired compensation|compensation expectation\w*|"
+    r"non[ -]?compete|conflict\w* of interest|minimum age|attest\w*|certif\w* under penalty)\b", re.IGNORECASE)
 # Keep the existing guard independent so "not unable" still differs from "unable".
 _ABILITY_NEGATION = re.compile(r"\b(?:unable|incapable|lack(?:s|ed|ing)?)\b", re.IGNORECASE)
 _QUESTION_NEGATION = re.compile(
@@ -430,9 +324,6 @@ def match_answer_question(question, saved_question, minimum_confidence=0.75):
         raise ValueError("ANSWER_CONFIDENCE_POLICY_INVALID")
     if not isinstance(question, str) or not isinstance(saved_question, str):
         return None
-    if (not is_automatic_question_allowed(question)
-            or not is_automatic_question_allowed(saved_question)):
-        return None
     if (_requires_individual_answer_review(question)
             or _requires_individual_answer_review(saved_question)):
         return None
@@ -548,6 +439,7 @@ def export_answers(store, application_id, output_dir, items):
             profile = store.profile(profile_id, connection=connection)
             policy = get_answer_confidence_policy(store, profile_id, connection=connection)
             bank = {row["id"]: row for row in profile.get("answers", [])}
+            approvals = active_answer_approvals(store, profile, connection=connection)
             used_questions = set()
             exported = []
             manifest = []
@@ -572,13 +464,6 @@ def export_answers(store, application_id, output_dir, items):
                     if (_requires_individual_answer_review(question)
                             or _requires_individual_answer_review(reusable["question"])):
                         raise ValueError("Sensitive or legal questions require an answer entered for this application")
-                    if is_restricted_personal_content(reusable.get("text")):
-                        raise ValueError(
-                            "Reusable answer contains a restricted personal statement")
-                    if (not is_automatic_question_allowed(question)
-                            or not is_automatic_question_allowed(reusable["question"])):
-                        raise ValueError(
-                            "Reusable answer question is not an allowed automatic professional topic")
                     match = match_answer_question(
                         question, reusable["question"],
                         minimum_confidence=policy["minimum_question_match_confidence"])
@@ -593,6 +478,9 @@ def export_answers(store, application_id, output_dir, items):
                         raise ValueError("Reusable answer needs deliberate verification and approval first")
                     if reusable["text"].strip() != answer:
                         raise ValueError("Review the saved answer text before exporting it")
+                    if not is_answer_approved(approvals, question, answer):
+                        raise ValueError(
+                            "Approve this exact answer for this question before exporting it")
                     source = reusable["source"]
                     confidence = reusable["confidence"]
                     saved_question = reusable["question"]
@@ -610,6 +498,10 @@ def export_answers(store, application_id, output_dir, items):
                             or not confidence_allowed(tier, policy)):
                         raise ValueError(
                             "Generated factual answer did not meet the approved-fact confidence threshold")
+                    if not is_answer_approved(
+                            approvals, question, answer, generated_fact_ids):
+                        raise ValueError(
+                            "Approve this exact answer for this question before exporting it")
                     source = "Generated from approved profile facts"
                     confidence = None
                 else:

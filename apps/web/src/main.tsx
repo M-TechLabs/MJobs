@@ -52,7 +52,7 @@ import { JobSalary, type SalaryFields } from './job-salary';
 import { JobDetailFacts } from './job-detail-facts';
 import { JobDetailActivity, type JobDetailActivityClient } from './job-detail-activity';
 import { JobSourceFilter } from './job-source-filter';
-import { isSensitiveAnswerQuestion, suggestAnswers, DEFAULT_ANSWER_TIER_THRESHOLDS, normalizeAnswerTierThresholds, type AnswerTierThresholds } from './answer-matching';
+import { isSensitiveAnswerQuestion, suggestAnswers, matchingSavedAnswers, isAnswerApproved, answerQuestionKey, type AnswerApproval, DEFAULT_ANSWER_TIER_THRESHOLDS, normalizeAnswerTierThresholds, type AnswerTierThresholds } from './answer-matching';
 import { ApplicationAnswerMatching } from './application-answer-matching';
 import {
   createApplicationAnswerResumeClient,
@@ -230,7 +230,7 @@ type JobTracking = {disposition:'ACTIVE'|'SAVED'|'HIDDEN'|'NOT_INTERESTED';notes
 type JobRoutePlan = {distinct_count:number;all_options:{preferred_route:{authority:string}}[]};
 type Job = SalaryFields & {id:string; company_id:string; title:string; company:string; provider:string; location:string; remote_type:string; description:string; skills:string[]; alignment_fingerprint?:string; cover_letter_preview_fingerprint?:string; application_url:string; match_score:number|null; application_priority_score?:number|null; application_priority_band?:'UNKNOWN'|'LOW'|'NORMAL'|'HIGH'; posting_count:number; posting_sources?:string[];search_evidence?:{remote_residence?:RemoteResidenceEvidence;work_arrangement?:string|null}; routes?:{id:string;provider:string;tenant:string;url:string;preferred_by_profile?:boolean;authority?:'VERIFIED_EMPLOYER'|'VERIFIED_ATS'|'TRUSTED_INTEGRATED_BOARD'|'DIRECT_EMPLOYER'|'AGGREGATOR'|'UNKNOWN';canonical_ats_identity?:{company_id:string;provider:string;tenant:string;requisition:string};adapter_knowledge?:{provider:string|null;adapter_status:'FIXTURE_ONLY'|'UNSUPPORTED'|'REVIEW_REQUIRED'|'UNKNOWN';external_submission_enabled:boolean};direct_employer_resolution?:{status:'ATS_CANDIDATE_FOUND'|'UNRESOLVED'|'AMBIGUOUS'|'NOT_AGGREGATOR';source_route_id:string;candidate_route_ids:string[]}}[]; tracking?:JobTracking; application?:{id:string;profile_id:string;job_id:string;title:string;company:string;state:string;target:string;document_version:number;pipeline_status?:string|null;pipeline_attribution?:string|null}|null; attributes:SalaryFields & {fictional?:boolean; captured_at?:string; source_type?:string; company_identity?:string; skill_evidence?:string; reported_posted_at?:string|null; certifications?:{id:string;name:string;strength:'REQUIRED'|'PREFERRED'|'NICE_TO_HAVE'|'UNKNOWN'}[]; salary?:{min:number;max:number;currency:string;period:string}[]; salary_source?:string; last_collected_at?:string; source_resolution?:SourceValueResolution|null}; match?:Match|null; match_explanation?:MatchExplanationProjection|null; postings?:{source:string;source_job_id:string;source_url?:string;application_url?:string;fetched_at:string;raw?:{submitted_fields?:{application_url?:string;reference_url?:string;source_details?:Record<string,unknown>}};snapshots:{sha256:string;retrieved_at:string}[]}[]};
 type ApplicationTracking = {status:string|null;attribution:'USER_REPORTED'|'EXTERNAL_USER_REPORTED'|null;notes:{id:string;text:string;sequence:number;timestamp:string}[];external_reports?:{source:string;applied_at:string;application_url?:string;sequence:number;timestamp:string}[];history:{type:'status'|'note'|'external_application';status?:string;attribution?:string;text?:string;source?:string;applied_at?:string;sequence:number;timestamp:string}[]};
-type Application = {id:string; title:string; company:string; state:string; target:string; job_id:string; profile_id:string; route_id?:string; route_choices?:{route_id:string;underlying_key:string;requested_mode:string;state:string}[]; adapter_knowledge?:{provider:string|null;tenant_identifier:string|null;basis:string;adapter_status:string;external_submission_enabled:boolean}; document_version:number; profile_version:string; fact_ids:string[]; trace:string[]; confirmation:Record<string,unknown>|null; question_preflight?:{result:'PASS'|'FAIL'|'UNKNOWN';reason:string|null;observed_at:string;is_current?:boolean|null;missing:{question_id:string;question:string;fact_ids?:string[];answer_ids?:string[];profile_paths?:string[];document_kinds?:string[];application_context?:string[]}[]}|null; review_blockers?:ReviewQueueApplication['review_blockers']; pipeline_status?:string|null; pipeline_attribution?:string|null; external_reports?:{source:string;applied_at:string;application_url?:string;sequence:number;timestamp:string}[]; answer_bank?:Answer[]; attempts?:{id:string;state:string;started_at:string;steps:string[]}[]};
+type Application = {id:string; title:string; company:string; state:string; target:string; job_id:string; profile_id:string; route_id?:string; route_choices?:{route_id:string;underlying_key:string;requested_mode:string;state:string}[]; adapter_knowledge?:{provider:string|null;tenant_identifier:string|null;basis:string;adapter_status:string;external_submission_enabled:boolean}; document_version:number; profile_version:string; fact_ids:string[]; trace:string[]; confirmation:Record<string,unknown>|null; question_preflight?:{result:'PASS'|'FAIL'|'UNKNOWN';reason:string|null;observed_at:string;is_current?:boolean|null;missing:{question_id:string;question:string;fact_ids?:string[];answer_ids?:string[];profile_paths?:string[];document_kinds?:string[];application_context?:string[]}[]}|null; review_blockers?:ReviewQueueApplication['review_blockers']; pipeline_status?:string|null; pipeline_attribution?:string|null; external_reports?:{source:string;applied_at:string;application_url?:string;sequence:number;timestamp:string}[]; answer_bank?:Answer[]; answer_approvals?:AnswerApproval[]; attempts?:{id:string;state:string;started_at:string;steps:string[]}[]};
 type AnswerConfidencePolicy = {minimum_saved_answer_confidence:number;minimum_question_match_confidence:number;tier_thresholds:AnswerTierThresholds};
 type SensitiveAnswerSuggestion = {category:string|null;response:string;mode:'PREFER_NOT_TO_ANSWER'|'USE_CONFIGURED_RESPONSE'|'ALWAYS_REQUIRE_REVIEW';source?:'PROFILE_CONFIGURATION';review_required:true};
 type AnswerDraft = {question:string;text:string;answer_id?:string;reviewed:boolean;resumeReview?:ApplicationAnswerReview;savedReadback?:AnswerSaveReadback;storyCitation?:ApplicationStoryCitation;bankConfidence?:number;bankConsent?:boolean;sensitivePolicySuggestion?:SensitiveAnswerSuggestion;matchResponse?:ApplicationAnswerMatchResponse|null;matchRequestId?:string;matchLoading?:boolean;matchError?:string;matchRetryable?:boolean};
@@ -1840,7 +1840,7 @@ function App() {
     setApplicationLoading({sequence,profileId:selected,id});
     try {
     const listSummary=summary||apps.find(row=>row.id===id);
-    const [application,documents,answerBank,tracking]=await Promise.all([api<Application>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)),api<{documents:Doc[]}>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)+'/documents'),api<{answers:Answer[]}>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)+'/answers'),api<ApplicationTracking>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)+'/tracking')]);
+    const [application,documents,answerBank,tracking]=await Promise.all([api<Application>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)),api<{documents:Doc[]}>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)+'/documents'),api<{answers:Answer[];approvals?:AnswerApproval[]}>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)+'/answers'),api<ApplicationTracking>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)+'/tracking')]);
     if(sequence!==appSequence.current||selected!==profileRef.current||application.profile_id!==selected||application.id!==id)return;
     const answerExport=documents.documents.filter(document=>document.kind==='application-answer-export').sort((left,right)=>right.version-left.version)[0];
     let answerText:string|null=null;
@@ -1849,7 +1849,7 @@ function App() {
     localStorage.setItem(`mjobs-selected-application:${selected}`,id);applicationRestoreProfile.current=selected;
     const sameEditScope=selectedAppRef.current?.id===id&&selectedAppRef.current?.profile_id===selected;
     const previousStatus=applicationTrackingRef.current?.status||'';
-    setSelectedApp({...listSummary,...application,title:application.title||listSummary?.title||'',company:application.company||listSummary?.company||'',answer_bank:answerBank.answers});
+    setSelectedApp({...listSummary,...application,title:application.title||listSummary?.title||'',company:application.company||listSummary?.company||'',answer_bank:answerBank.answers,answer_approvals:answerBank.approvals||[]});
     // Readback refreshes saved data, but must not erase newer local edits.
     // A pristine status follows the server; a user-selected stage stays local.
     if(trackingSequence===applicationTrackingSequence.current){
@@ -2127,6 +2127,8 @@ function App() {
     if(!draft||!hasCurrentApplicationReadback(suggestion.profile_id,suggestion.application_id)||
       profileRef.current!==suggestion.profile_id||selectedAppRef.current?.id!==suggestion.application_id||
       draft.question!==suggestion.question||isSensitiveAnswerQuestion(draft.question)||!suggestion.verified||!suggestion.user_approved||
+      !isAnswerApproved(selectedAppRef.current?.answer_approvals,draft.question,suggestion.text)&&
+        !draft.matchResponse?.candidates.some(candidate=>candidate.answer_id===suggestion.answer_id&&candidate.approved===true)||
       suggestion.confidence<answerConfidencePolicy.minimum_saved_answer_confidence||
       suggestion.score<answerConfidencePolicy.minimum_question_match_confidence)return;
     setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index&&row.question===suggestion.question?{
@@ -2219,6 +2221,20 @@ function App() {
     setAnswerDrafts(rows=>rows.some(row=>(row.question.toLocaleLowerCase().match(/[a-z0-9]+/g)?.join(' ')||'')===normalized)?rows:[...rows,{question:item.question,text:'',reviewed:false,resumeReview:review}]);
     setNotice('Required question added to this application’s answer review.');
   }
+  async function approveExactAnswer(question:string,text:string) {
+    if(!selectedApp||!profileId)throw new Error('Select an application and profile before approving an answer.');
+    const selectedProfile=profileId;const selectedApplication=selectedApp.id;
+    const {approval}=await api<{approval:AnswerApproval}>(`/profiles/${encodeURIComponent(selectedProfile)}/answer-approvals`,
+      {method:'POST',body:JSON.stringify({question:question.trim(),text:text.trim()})});
+    if(profileRef.current!==selectedProfile||selectedAppRef.current?.id!==selectedApplication)return;
+    setSelectedApp(current=>current?.id===selectedApplication?{...current,answer_approvals:[
+      ...(current.answer_approvals||[]).filter(row=>row.question_key!==approval.question_key),approval]}:current);
+    // One approval per question: every candidate for it now reflects this text only.
+    setAnswerDrafts(rows=>rows.map(row=>!row.matchResponse||answerQuestionKey(row.question)!==approval.question_key?row:
+      {...row,matchResponse:{...row.matchResponse,candidates:row.matchResponse.candidates.map(candidate=>
+        ({...candidate,approved:candidate.text.trim()===approval.text}))}}));
+    setNotice('Exact answer approved for this question. It will be reused for the same question until the text changes.');
+  }
   async function saveReviewedAnswerToBank(index:number) {
     const draft=answerDrafts[index];
     if(!draft||!selectedApp||!profileId)throw new Error('Select an application and profile before saving an answer.');
@@ -2241,9 +2257,12 @@ function App() {
     const persisted=saved.answers.find(row=>row.id===answer.id&&row.user_approved===true&&row.verified===true&&row.question===answer.question&&row.text===answer.text);
     if(!persisted||!saved.version)throw new Error('The saved answer was not confirmed by the durable Answer Bank readback. Review and save it again.');
     const savedReadback:AnswerSaveReadback={answer:persisted as ReviewedAnswer,profile_version:saved.version,external_submission:'OFF'};
+    // The consent above names this exact question and text, so record that approval.
+    await approveExactAnswer(answer.question!,answer.text);
+    if(profileRef.current!==selectedProfile||selectionSequence!==appSequence.current||selectedAppRef.current?.id!==selectedApplication)return;
     setSelectedApp(currentApp=>currentApp?.id===selectedApplication?{...currentApp,answer_bank:saved.answers||[]}:currentApp);
     setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index?{...row,answer_id:answer.id,savedReadback,bankConsent:false}:row));
-    setNotice(`Reviewed answer saved to this profile's Answer Bank at ${answer.confidence}% confidence. It still requires review for each application.`);
+    setNotice(`Reviewed answer saved to this profile's Answer Bank at ${answer.confidence}% confidence and approved for this exact question.`);
   }
   async function resumeReviewedAnswer(index:number) {
     const draft=answerDrafts[index];
@@ -3422,7 +3441,10 @@ function App() {
           </section>
           {answerDrafts.map((draft,index)=>{
             const sensitive=isSensitiveAnswerQuestion(draft.question);
-            const suggestions=sensitive||answerConfidencePolicyProfileId!==profileId?[]:suggestAnswers(draft.question,selectedApp.answer_bank||[],answerConfidencePolicy).filter(({answer,match})=>answer.confidence>=answerConfidencePolicy.minimum_saved_answer_confidence&&match.score>=answerConfidencePolicy.minimum_question_match_confidence);
+            const matching=sensitive||answerConfidencePolicyProfileId!==profileId?[]:matchingSavedAnswers(draft.question,selectedApp.answer_bank||[],answerConfidencePolicy).filter(({answer,match})=>answer.confidence>=answerConfidencePolicy.minimum_saved_answer_confidence&&match.score>=answerConfidencePolicy.minimum_question_match_confidence)
+              .map(item=>({...item,approved:isAnswerApproved(selectedApp.answer_approvals,draft.question,item.answer.text)}))
+              .sort((left,right)=>Number(right.approved)-Number(left.approved)).slice(0,3);
+            const suggestions=matching.filter(item=>item.approved);
             const selected=suggestions.find(item=>item.answer.id===draft.answer_id);
             const sensitiveSuggestion=draft.sensitivePolicySuggestion;
             return <fieldset className="fact" key={index}>
@@ -3441,6 +3463,7 @@ function App() {
                 onFindMatches={()=>void findApplicationAnswerMatches(index)}
                 onRetry={draft.matchRetryable?()=>void findApplicationAnswerMatches(index):undefined}
                 onSelectDraft={suggestion=>applyApplicationAnswerSuggestion(index,suggestion)}
+                onApprove={candidate=>void action('Approving exact answer',()=>approveExactAnswer(draft.question,candidate.text))}
               />}
               <ApplicationStoryReferenceWorkspace
                 key={`${profileId}:${selectedApp.id}:${draft.question}`}
@@ -3490,22 +3513,25 @@ function App() {
                 <p>Saved question: {selected.answer.question} · Provenance: {selected.answer.source}</p>
                 <p>Selected draft only. Review this exact answer for the application before export.</p>
               </div>}
-              {!sensitive&&!draft.answer_id&&suggestions.length>0&&<div className="provenance" aria-label={`Reusable answer suggestions for question ${index+1}`}>
+              {!sensitive&&!draft.answer_id&&matching.length>0&&<div className="provenance" aria-label={`Reusable answer suggestions for question ${index+1}`}>
                 <p>Suggested saved answers. These scores compare question text with exact normalization, bounded edit distance, or a small local synonym list; they do not judge answer meaning.</p>
-                {suggestions.map(({answer,match})=><div key={answer.id}>
+                {matching.map(({answer,match,approved})=><div key={answer.id}>
                   <p>{answerMatchLabel(match.method)} · match score {Math.round(match.score*100)}% · saved-answer confidence {answer.confidence}%</p>
                   <p>Saved question: {answer.question} · Provenance: {answer.source}</p>
-                  <button type="button" onClick={()=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,text:answer.text,answer_id:answer.id,savedReadback:undefined,reviewed:false,bankConsent:false,bankConfidence:undefined}:row))}>Use saved answer (review required)</button>
+                  {approved?<button type="button" onClick={()=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,text:answer.text,answer_id:answer.id,savedReadback:undefined,reviewed:false,bankConsent:false,bankConfidence:undefined}:row))}>Use saved answer (review required)</button>:<>
+                    <p>Answer: {answer.text}</p>
+                    <button type="button" disabled={!!busy} onClick={()=>void action('Approving exact answer',()=>approveExactAnswer(draft.question,answer.text))}>Approve this exact answer for this question</button>
+                  </>}
                 </div>)}
               </div>}
               <label>Answer<textarea maxLength={10000} value={draft.text} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,text:e.target.value,answer_id:undefined,savedReadback:undefined,reviewed:false,bankConsent:false}:row))}/></label>
               <label className="consent"><input type="checkbox" checked={draft.reviewed} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,reviewed:e.target.checked,bankConsent:e.target.checked?row.bankConsent:false}:row))}/> I reviewed this exact answer for this job</label>
-              {!sensitive&&<><button type="button" disabled={!!busy||!draft.reviewed||!draft.question.trim()||!draft.text.trim()} onClick={()=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConfidence:80,bankConsent:false}:row))}>Save to Answer Bank</button>{draft.bankConfidence!==undefined&&<div className="provenance" aria-label={`Answer Bank confirmation for question ${index+1}`}><p>This is a separate profile-level save. Confirm the answer is accurate and suitable for future reuse. It will remain subject to per-application review.</p><label>Answer bank confidence (%)<input aria-label="Answer bank confidence (%)" type="number" min={0} max={100} step={1} value={draft.bankConfidence} disabled={!!busy} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConfidence:Number(e.target.value)}:row))}/></label><label className="consent"><input aria-label="I confirm this answer is accurate and may be reused" type="checkbox" checked={!!draft.bankConsent} disabled={!!busy} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConsent:e.target.checked}:row))}/> I confirm this answer is accurate and may be reused</label><button type="button" disabled={!!busy||!draft.reviewed||!draft.text.trim()||!draft.question.trim()||!draft.bankConsent||!Number.isInteger(draft.bankConfidence)||draft.bankConfidence<0||draft.bankConfidence>100} onClick={()=>void action('Saving reviewed answer to Answer Bank',()=>saveReviewedAnswerToBank(index))}>Confirm and save to Answer Bank</button></div>}</>}
+              {!sensitive&&<><button type="button" disabled={!!busy||!draft.reviewed||!draft.question.trim()||!draft.text.trim()} onClick={()=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConfidence:80,bankConsent:false}:row))}>Save to Answer Bank</button>{draft.bankConfidence!==undefined&&<div className="provenance" aria-label={`Answer Bank confirmation for question ${index+1}`}><p>This is a separate profile-level save. Confirm the answer is accurate and suitable for future reuse. Saving approves this exact answer for this exact question, so it can be reused for that question.</p><label>Answer bank confidence (%)<input aria-label="Answer bank confidence (%)" type="number" min={0} max={100} step={1} value={draft.bankConfidence} disabled={!!busy} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConfidence:Number(e.target.value)}:row))}/></label><label className="consent"><input aria-label="I confirm this answer is accurate and may be reused" type="checkbox" checked={!!draft.bankConsent} disabled={!!busy} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConsent:e.target.checked}:row))}/> I confirm this answer is accurate and approve it for reuse on this question</label><button type="button" disabled={!!busy||!draft.reviewed||!draft.text.trim()||!draft.question.trim()||!draft.bankConsent||!Number.isInteger(draft.bankConfidence)||draft.bankConfidence<0||draft.bankConfidence>100} onClick={()=>void action('Saving reviewed answer to Answer Bank',()=>saveReviewedAnswerToBank(index))}>Confirm and save to Answer Bank</button></div>}</>}
               {draft.resumeReview&&draft.savedReadback&&<div className="provenance" aria-label={`Resume validation for question ${index+1}`}><p>The exact approved answer was read back from the Answer Bank. Continue runs a fresh local form preflight and must match this application, question, answer, and form before the page continues.</p><button type="button" className="primary" disabled={!!busy||selectedApp.profile_version!==draft.savedReadback.profile_version||selectedApp.question_preflight?.is_current!==true} onClick={()=>void action('Resuming application with fresh validation',()=>resumeReviewedAnswer(index))}>Continue</button>{selectedApp.profile_version!==draft.savedReadback.profile_version&&<p role="status">Prepare the current saved profile revision before continuing.</p>}{selectedApp.question_preflight?.is_current!==true&&<p role="status">Run a local dry run to create a fresh ATS question preflight before continuing.</p>}</div>}
               <button type="button" className="quiet" onClick={()=>setAnswerDrafts(rows=>rows.filter((_,i)=>i!==index))}>Remove question</button>
             </fieldset>;
           })}
-          {answerDrafts.length>0&&<button className="primary" disabled={!!busy||answerConfidencePolicyProfileId!==profileId||!answerDrafts.every(row=>row.question.trim()&&row.text.trim()&&row.reviewed&&(!row.answer_id||suggestAnswers(row.question,selectedApp.answer_bank||[],answerConfidencePolicy).some(({answer,match})=>answer.id===row.answer_id&&answer.confidence>=answerConfidencePolicy.minimum_saved_answer_confidence&&match.score>=answerConfidencePolicy.minimum_question_match_confidence)))} onClick={()=>void action('Saving reviewed answer export',exportAnswers)}>Save reviewed answers and export TXT</button>}
+          {answerDrafts.length>0&&<button className="primary" disabled={!!busy||answerConfidencePolicyProfileId!==profileId||!answerDrafts.every(row=>row.question.trim()&&row.text.trim()&&row.reviewed&&(!row.answer_id||suggestAnswers(row.question,selectedApp.answer_bank||[],answerConfidencePolicy,selectedApp.answer_approvals).some(({answer,match})=>answer.id===row.answer_id&&answer.confidence>=answerConfidencePolicy.minimum_saved_answer_confidence&&match.score>=answerConfidencePolicy.minimum_question_match_confidence)))} onClick={()=>void action('Saving reviewed answer export',exportAnswers)}>Save reviewed answers and export TXT</button>}
           <p className="muted">Unreviewed answers, missing text, and saved answers below the supported match threshold are blocked. Earlier exports remain available in document history.</p>
         </section>
         {profileId&&selectedApp.profile_id===profileId&&<GmailVerificationPanel profileId={profileId} applicationId={selectedApp.id} disabled={!!busy||applicationReadbackBlocked}/>}

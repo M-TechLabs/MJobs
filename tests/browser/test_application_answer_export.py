@@ -18,6 +18,11 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from cli.ui_navigation import navigate_to_tab
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from services.documents.answer_approvals import approve_answer
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -113,6 +118,9 @@ class ApplicationAnswerExportBrowserTests(unittest.TestCase):
             }]))
             store.save_profile(dict(PROFILE, id='other', name='Other fixture',
                                     email='other@example.test', answers=[]))
+            # A paraphrase is a new question and needs its own approval.
+            approve_answer(store, 'fixture', 'What coding languages have you worked with?',
+                           'I used Python in a synthetic project.')
             with fixture_server() as fixture:
                 discover(store, fixture, 'fixture')
             job_id = store.jobs()[0]['id']
@@ -383,6 +391,10 @@ class ApplicationAnswerExportBrowserTests(unittest.TestCase):
                     weekend_card.get_by_label('I approve exact reuse for this question').check()
                     page.get_by_role('button', name='Save profile', exact=True).click()
                     expect(page.get_by_role('status').filter(has_text='Reusable answers saved')).to_be_visible()
+                    # Reworded questions need their own approval of the exact text.
+                    approve_answer(store, 'fixture', 'Which ITSM tools have you used?', itsm_answer)
+                    approve_answer(store, 'fixture', 'Are you available to work weekends?',
+                                   weekend_answer)
                     self.assertNotIn(('POST', '/matches'), requests)
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Applications', exact=False).click()
                     page.locator('.job-card').first.click()
@@ -400,6 +412,8 @@ class ApplicationAnswerExportBrowserTests(unittest.TestCase):
                     expect(page.get_by_text('Fuzzy wording match · match score 90%', exact=False)).to_be_visible()
                     expect(page.get_by_text('Saved question: How many years of professional experience have you had, please? · Provenance: Reviewed synthetic profile', exact=False)).to_be_visible()
                     expect(page.get_by_role('textbox', name='Answer', exact=True)).to_have_value('')
+                    expect(page.get_by_role('button', name='Use saved answer (review required)', exact=True)).to_have_count(0)
+                    page.get_by_role('button', name='Approve this exact answer for this question', exact=True).click()
                     page.get_by_role('button', name='Use saved answer (review required)', exact=True).click()
                     expect(page.get_by_role('textbox', name='Answer', exact=True)).to_have_value(answer)
                     export = page.get_by_role('button', name='Save reviewed answers and export TXT', exact=True)

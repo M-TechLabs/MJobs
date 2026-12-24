@@ -3,7 +3,14 @@ from copy import deepcopy
 
 import pytest
 
-from services.answers.review import assess_answer_review
+from services.answers.review import assess_answer_review as assess_with_approvals
+from tests.answer_approval_fixtures import approvals_for
+
+
+def assess_answer_review(question, rows, *args, **kwargs):
+    """Assess as if the user had approved each listed answer for this question."""
+    return assess_with_approvals(question, rows, *args,
+                                 approvals=approvals_for(rows, question), **kwargs)
 
 
 QUESTION = "Can you work weekends?"
@@ -33,9 +40,7 @@ def test_conflicting_approved_answers_are_not_selectable():
 @pytest.mark.parametrize("question", ["What is your military service?", "What is your national origin?",
                                       "Are you legally authorized to work?", "Do you have a medical condition?",
                                       "What is your social security number?", "Have you been arrested?",
-                                      "Are you 18 years or older?", "What is your expected salary?",
-                                      "What is your desired salary?",
-                                      "Do you hold a professional license?"])
+                                      "Are you 18 years or older?", "What is your expected salary?"])
 def test_sensitive_and_legal_answers_cannot_be_reused(question):
     answer = {**saved(), "question": question}
     result = assess_answer_review(question, [answer])

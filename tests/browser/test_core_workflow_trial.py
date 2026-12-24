@@ -17,6 +17,10 @@ from fixtures.browser_ports import bound_browser_socket
 from packages.persistence.store import Store
 from tests.browser.test_profile_import import dispatch_queued_resume_extractions, resume_pdf
 from cli.ui_navigation import navigate_to_tab
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 ROOT = Path(__file__).resolve().parents[2]

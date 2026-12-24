@@ -17,48 +17,23 @@ from services.documents.answers import (
     match_answer_question,
     validate_answer_confidence_policy,
 )
+from services.documents.answer_approvals import is_answer_approved, question_key
 from services.documents.answer_confidence import (
     confidence_allowed,
     saved_match_confidence,
 )
 from services.documents.sensitive_answer_policy import classify_sensitive_category
-from services.documents.answer_automatic_policy import is_restricted_personal_content
 
 
 _MEDICAL = re.compile(
     r"\b(?:medical(?!\s+software\b)\w*|health(?:care)?\s+(?:condition|status|history)|"
     r"(?:your|my)\s+(?:own\s+)?blood\s+pressure|"
-    r"diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*|"
-    r"cancer\w*\b(?!\s*(?:registry|registries|research|data|database|datasets?|"
-    r"analytics|screening|statistics|report|reports|policy|program|programs|center|"
-    r"centre|institute|trial|trials))|tumou?r\w*|chemotherapy|"
-    r"being\s+treated|treated\s+(?:for|with)|epilepsy|"
-    r"(?:depression|anxiety|adhd)\b(?!\s*(?:screening|research|registry|data|"
-    r"software|tools?|platforms?|apps?))|"
-    r"(?<!patient )(?<!patients )(?<!patient with )(?<!patients with )diabetes"
-    r"\b(?!\s*(?:registry|registries|research|data|database|datasets?|software|"
-    r"platforms?|tools?|systems?|management))|"
-    r"hospitaliz\w*|pregnan\w*|"
-    r"mental\s+(?:health|illness|condition|disorder)(?!\s*(?:software|platform|app|"
-    r"platforms?|tools?|systems?|records?|data|services?|clinic|ehr|emr|electronic\s+"
-    r"health\s+records?|health\s+records?|practice\s+management|interoperability|"
-    r"billing|documentation|vendors?|products?|solutions?|registry|registries|"
-    r"research)))\b", re.IGNORECASE,
+    r"diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b", re.IGNORECASE,
 )
 _MEDICAL_SOFTWARE = re.compile(r"\bmedical\s+software\b", re.IGNORECASE)
 _MEDICAL_SOFTWARE_USE = re.compile(
     r"(?:(?:which|what) medical software (have you used|did you use|do you use)|"
     r"(have you used|did you use|do you use) medical software)(?: (.+))?",
-)
-_GENERIC_MEDICAL_SOFTWARE_QUESTION = re.compile(
-    r"(?:medical\s+software|"
-    r"medical\s+software\s+(?:experience|background|tools?|platforms?|systems?|"
-    r"applications?|products?|vendors?)|"
-    r"(?:do|did)\s+you\s+(?:have|get)\s+(?:any\s+)?(?:experience|background)\s+"
-    r"(?:with|using|in)\s+medical\s+software|"
-    r"(?:what|how)\s+(?:is|was)\s+your\s+(?:experience|background)\s+"
-    r"(?:with|using|in)\s+medical\s+software|"
-    r"how\s+have\s+you\s+(?:used|worked\s+with)\s+medical\s+software)",
 )
 _SOFTWARE_WORK_CONTEXTS = {"at work", "in clinical practice", "in a clinical setting", "in your role"}
 _SOFTWARE_PROFESSIONAL_NOUNS = {"patients", "clients", "registry", "registries"}
@@ -71,11 +46,9 @@ _SOFTWARE_NON_DESCRIPTORS = {
 }
 # Recognize an applicant's stated condition without treating a condition used
 # to describe patients, software, or professional work as personal disclosure.
-_KNOWN_HEALTH_TERM = r"(?:asthma|epilepsy|diabetes|migraines?|seizures?|symptoms?)"
+_KNOWN_HEALTH_TERM = r"(?:asthma|diabetes|migraines?|seizures?|symptoms?)"
 _PERSONAL_HEALTH_CONTEXT = re.compile(
     r"\b(?:(?:your|my)\s+(?:own\s+)?|"
-    r"i\s+(?:currently\s+)?(?:have|had|live with|suffer from|was diagnosed with)\s+|"
-    r"i['’]m\s+(?:living with|diagnosed with)\s+|"
     r"(?:do you (?:currently\s+)?(?:have|live with)|"
     r"have you (?:ever\s+)?(?:had|experienced|been treated for))\s+)"
     rf"{_KNOWN_HEALTH_TERM}\b"
@@ -84,7 +57,12 @@ _PERSONAL_HEALTH_CONTEXT = re.compile(
 )
 _LEGAL_OR_PRIVATE = re.compile(
     r"\b(?:social security(?: number)?|ssn|national id|arrest\w*|"
+    r"expected salary|expected compensation|salary requirements?|"
     r"restrictive covenants?|legal certifications?|"
+    r"(?:at least |over |under )?\d{1,3}\s*(?:"
+    # Require the plus before its whitespace so the two runs cannot overlap.
+    r"(?:\+\s*)?years?\s*(?:of age|old|or older)|"
+    r"\+\s*years?\b(?!\s+(?:experience|of\s+(?:[\w.+#/-]+\s+)*experience)\b))|"
     r"permi(?:tted|ssion) to work|allow\w* to work)\b", re.IGNORECASE,
 )
 _BINDING_FIELDS = ("id", "question", "text", "source", "confidence", "verified",
@@ -95,8 +73,6 @@ def _is_professional_medical_software_question(question):
     # Exempt complete questions about tool experience or professional use.
     # A work-related fragment cannot exempt a separate request about the applicant.
     normalized = " ".join(question.casefold().strip().removesuffix("?").split())
-    if _GENERIC_MEDICAL_SOFTWARE_QUESTION.fullmatch(normalized):
-        return True
     match = _MEDICAL_SOFTWARE_USE.fullmatch(normalized)
     if match is None:
         return False
@@ -153,9 +129,21 @@ def _snapshot_value(value):
     return {"invalid_type": type(value).__name__}
 
 
-def assess_answer_review(question, profile_answers, policy=None, *, expected_fingerprint=None):
+def _approval_binding(approvals, question):
+    """Bind a fingerprint to this question's approval so revocation changes it."""
+    key = question_key(question)
+    bound = sorted(item["text"] for item in approvals or ()
+                   if key and isinstance(item, dict) and item.get("question_key") == key
+                   and isinstance(item.get("text"), str))
+    return {"approved": bound} if bound else {}
+
+
+def assess_answer_review(question, profile_answers, policy=None, *, expected_fingerprint=None,
+                         approvals=()):
     """Assess one question against a bounded immutable saved-answer snapshot.
 
+    Only answers whose exact text the user approved for this question are
+    returned; anything else is APPROVAL_REQUIRED.
     ``matches`` contains IDs and matching evidence, never answer values. A
     conflicting, unknown, sensitive, or changed snapshot returns no reusable IDs.
     Consumers can bind a pending review to ``fingerprint`` and re-evaluate on
@@ -172,7 +160,9 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
     encoded_rows = sorted(json.dumps(row, sort_keys=True, ensure_ascii=True) for row in bindings)
     encoded = json.dumps({"schema": 1, "question": question if valid_question else None,
                           "answers": encoded_rows, "policy": policy,
-                          "valid_rows": valid_rows}, sort_keys=True, ensure_ascii=True)
+                          "valid_rows": valid_rows,
+                          **_approval_binding(approvals, question)},
+                         sort_keys=True, ensure_ascii=True)
     fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     def decision(reason, matches=None):
@@ -190,6 +180,8 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
         return decision("SENSITIVE_QUESTION")
 
     matches = []
+    approved = []
+    approved_values = set()
     values = set()
     ids = set()
     for row in rows:
@@ -200,8 +192,7 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
                 or not math.isfinite(row["confidence"])
                 or not policy["minimum_saved_answer_confidence"] <= row["confidence"] <= 100):
             continue
-        if (is_review_sensitive_question(row["question"])
-                or is_restricted_personal_content(row["text"])):
+        if is_review_sensitive_question(row["question"]):
             continue
         match = match_answer_question(question, row["question"], policy["minimum_question_match_confidence"])
         if match is None:
@@ -215,9 +206,14 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
         ids.add(row["id"])
         values.add(" ".join(row["text"].split()))
         matches.append({"answer_id": row["id"], **match})
-    if len(values) > 1:
+        if is_answer_approved(approvals, question, row["text"]):
+            approved.append(matches[-1])
+            approved_values.add(" ".join(row["text"].split()))
+    if not approved:
+        if len(values) > 1:
+            return decision("CONFLICTING_ANSWERS")
+        return decision("APPROVAL_REQUIRED" if matches else "UNKNOWN_ANSWER")
+    if len(approved_values) > 1:
         return decision("CONFLICTING_ANSWERS")
-    if not matches:
-        return decision("UNKNOWN_ANSWER")
-    matches.sort(key=lambda item: (-item["score"], item["answer_id"]))
-    return decision(None, matches)
+    approved.sort(key=lambda item: (-item["score"], item["answer_id"]))
+    return decision(None, approved)

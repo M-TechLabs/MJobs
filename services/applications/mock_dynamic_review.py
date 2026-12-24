@@ -10,6 +10,7 @@ import re
 from sqlalchemy import select
 
 from packages.persistence import models as m
+from services.documents.answer_approvals import active_answer_approvals, is_answer_approved
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS, _eligible_fact, bind_mock_answer_slots, normalize_mock_question,
 )
@@ -67,7 +68,7 @@ def _shape_observations(controls):
     return shapes
 
 
-def _shape_choice_details(profile, preflight, controls):
+def _shape_choice_details(profile, preflight, controls, approvals=()):
     """Project only known, unique row slots into a value-free manual choice."""
     if (not isinstance(preflight, dict) or not isinstance(controls, list)
             or not 1 <= len(controls) <= 20):
@@ -78,7 +79,7 @@ def _shape_choice_details(profile, preflight, controls):
     mappings = preflight.get("mappings")
     if not isinstance(mappings, list):
         return None
-    bindings = bind_mock_answer_slots(profile.get("answers", []))
+    bindings = bind_mock_answer_slots(profile.get("answers", []), approvals)
     candidates = []
     seen_answers = set()
     seen_control_ids, seen_control_names = set(), set()
@@ -137,6 +138,7 @@ def _shape_choice_details(profile, preflight, controls):
         if (answer_id in seen_answers or fact is None
                 or not isinstance(answer_question, str)
                 or normalize_mock_question(answer_question) != normalize_mock_question(row.get("question", ""))
+                or not is_answer_approved(approvals, row.get("question"), fact.text)
                 or not isinstance(row.get("options"), list)
                 or fact.text not in row["options"]):
             return None
@@ -410,13 +412,13 @@ def _shape_authority(preflight):
     return {**preflight, "mappings": result}
 
 
-def _fields(profile, preflight, controls):
+def _fields(profile, preflight, controls, approvals=()):
     """Only exact known, non-sensitive conditional single-select controls qualify."""
     if (not isinstance(preflight, dict) or not isinstance(controls, list)
             or not 1 <= len(controls) <= 20):
         return None
     mappings = preflight.get("mappings", [])
-    bindings = bind_mock_answer_slots(profile.get("answers", []))
+    bindings = bind_mock_answer_slots(profile.get("answers", []), approvals)
     result, seen = [], set()
     for control in controls:
         if not isinstance(control, dict):
@@ -470,7 +472,9 @@ def observe(store, application_id, preflight, controls):
                             if isinstance(control, dict)
                             and control.get("optional") is not True
                             and control.get("repeatable") is not True]
-    fields = _fields(profile, preflight, conditional_controls) if conditional_controls else None
+    fields = (_fields(profile, preflight, conditional_controls,
+                      active_answer_approvals(store, profile))
+              if conditional_controls else None)
     shapes = _shape_observations(controls)
     shape_controls = _shape_control_projection(controls)
     if shapes is None or shape_controls is None:
@@ -510,6 +514,7 @@ def observe(store, application_id, preflight, controls):
 
 def preview(store, profile_id, application_id):
     application, context, profile = _context(store, profile_id, application_id)
+    approvals = active_answer_approvals(store, profile)
     current_preflight = latest_preflight(store, application_id)
     current_metadata_fingerprint = (
         current_preflight.get("metadata_fingerprint")
@@ -545,6 +550,7 @@ def preview(store, profile_id, application_id):
             fact = _eligible_fact(answer)
             if (fact is None or not isinstance(answer.get("question"), str)
                     or normalize_mock_question(answer["question"]) != normalize_mock_question(field["label"])
+                    or not is_answer_approved(approvals, field["label"], fact.text)
                     or fact.text not in [item["label"] for item in field["options"]]):
                 blockers.append("MOCK_DYNAMIC_APPROVED_ANSWER_REQUIRED")
                 value = None
@@ -555,7 +561,7 @@ def preview(store, profile_id, application_id):
     if (isinstance(observation, dict) and observation.get("context") == context
             and observation.get("metadata_fingerprint") == current_metadata_fingerprint):
         details = _shape_choice_details(profile, _shape_authority(current_preflight),
-                                         observation.get("shape_controls"))
+                                         observation.get("shape_controls"), approvals)
         if details is not None:
             shape_choice = _shape_candidate(profile_id, application_id, profile["version"],
                                              context, current_metadata_fingerprint, details)
@@ -785,7 +791,8 @@ def shape_choice_matches_current(store, application_id, preflight, controls):
             or not _FINGERPRINT.fullmatch(metadata_fingerprint)
             or metadata_fingerprint != preflight.get("metadata_fingerprint")):
         return False
-    details = _shape_choice_details(profile, _shape_authority(current_preflight), controls)
+    details = _shape_choice_details(profile, _shape_authority(current_preflight), controls,
+                                    active_answer_approvals(store, profile))
     if details is None:
         return False
     candidate = _shape_candidate(profile_id, application_id, profile["version"],

@@ -11,6 +11,10 @@ from packages.persistence import models as m
 from tests.integration import test_controlled_application_dry_run as flow
 from tests.integration.test_application_operation_logs import ApplicationLogFixture
 from workers.dispatch import enqueue_operation
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 PRIVATE_NAME = 'Riley "RJ" Chen — token=SYNTHETIC_PRIVATE_FIELD'

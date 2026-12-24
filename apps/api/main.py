@@ -52,6 +52,7 @@ from services.discovery.search_profiles import (
 )
 from services.discovery.jobs_query_policy import JobsMembershipContext, JobsMembershipQuery, resolve_jobs_membership
 from services.discovery.skill_taxonomy import SKILL_TAXONOMY
+from services.documents.answer_approvals import active_answer_approvals
 from services.documents.answers import (
     DEFAULT_ANSWER_CONFIDENCE_POLICY, get_answer_confidence_policy,
     save_answer_confidence_policy, validate_answer_export_application_id,
@@ -3207,7 +3208,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if application["profile_id"] != profile_id:
             raise NoResultFound("Application is not owned by this profile")
         # Expose only the active profile bank inside its profile-scoped route.
-        return {"answers": store.profile(profile_id).get("answers", [])}
+        profile = store.profile(profile_id)
+        return {"answers": profile.get("answers", []),
+                "approvals": active_answer_approvals(store, profile)}
 
     @app.post("/profiles/{profile_id}/applications/{application_id}/sensitive-answer-suggestion")
     def sensitive_answer_suggestion(profile_id: str, application_id: str,

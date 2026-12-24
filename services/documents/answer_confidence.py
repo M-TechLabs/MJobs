@@ -10,11 +10,7 @@ describe its question match with :func:`saved_match_confidence`.
 import math
 import re
 
-from services.documents.answer_automatic_policy import (
-    is_automatic_fact_allowed,
-    is_automatic_question_allowed,
-    is_restricted_personal_content,
-)
+from services.documents.answer_approvals import question_key
 
 
 EXACT_APPROVED_SCORE = 1.0
@@ -37,19 +33,10 @@ DEFAULT_TIER_THRESHOLDS = {
 }
 TIER_THRESHOLD_KEYS = frozenset(DEFAULT_TIER_THRESHOLDS)
 
-# Differences that do not change what a question asks. Symbols such as + and #,
-# and letters outside ASCII, are deliberately absent: they can carry meaning.
-_SENTENCE_PUNCTUATION = re.compile(
-    r"[\s.,;:?!'\"’‘“”()\[\]{}\-–—_*/…¿¡？！。，：；]+")
 _MAX_QUESTION_LENGTH = 2000
 _MAX_RESPONSE_LENGTH = 4000
 _MAX_EVIDENCE_FACTS = 20
 _MAX_PROFILE_FACTS = 1000
-
-
-def is_generated_factual_question_allowed(question):
-    """Default-deny automatic gate shared with saved-answer reuse."""
-    return is_automatic_question_allowed(question)
 
 
 def validate_tier_thresholds(value):
@@ -72,10 +59,7 @@ def validate_tier_thresholds(value):
 
 def only_presentation_differs(question, saved_question):
     """True when two questions differ only in case, spacing, or punctuation."""
-    def fold(value):
-        return _SENTENCE_PUNCTUATION.sub(" ", value.lower()).strip()
-
-    return fold(question) == fold(saved_question)
+    return question_key(question) == question_key(saved_question)
 
 
 def _confidence(tier, score, reason):
@@ -161,7 +145,8 @@ def generated_factual_confidence(question, response, fact_ids, profile_facts,
 
     The GENERATED_FACTUAL tier needs every cited fact to be verified, approved,
     sourced, and confident enough, and the response to consist only of those
-    fact texts. Paraphrases cannot be proven locally and stay UNKNOWN.
+    fact texts. Paraphrases cannot be proven locally and stay UNKNOWN. A tier
+    never permits automatic use; only an explicit approval does.
     """
     # Review imports the matcher, which imports this module.
     from services.answers.review import is_review_sensitive_question
@@ -174,8 +159,6 @@ def generated_factual_confidence(question, response, fact_ids, profile_facts,
         return unknown_confidence("QUESTION_MISSING")
     if is_review_sensitive_question(question):
         return unknown_confidence("SENSITIVE_QUESTION")
-    if not is_generated_factual_question_allowed(question):
-        return unknown_confidence("QUESTION_TYPE_NOT_ALLOWLISTED")
     if (not isinstance(response, str) or not response.strip()
             or len(response) > _MAX_RESPONSE_LENGTH):
         return unknown_confidence("RESPONSE_MISSING")
@@ -205,10 +188,8 @@ def generated_factual_confidence(question, response, fact_ids, profile_facts,
                 or not isinstance(source, str) or not source.strip()
                 or not isinstance(text, str) or not text.strip()):
             return unknown_confidence("EVIDENCE_NOT_APPROVED")
-        if is_review_sensitive_question(text) or is_restricted_personal_content(text):
+        if is_review_sensitive_question(text):
             return unknown_confidence("SENSITIVE_EVIDENCE")
-        if not is_automatic_fact_allowed(text):
-            return unknown_confidence("EVIDENCE_TYPE_NOT_ALLOWLISTED")
         fact_texts.append(text.strip())
 
     if not _is_supported_verbatim(response, fact_texts):

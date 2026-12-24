@@ -25,6 +25,10 @@ from tests.integration.test_ashby_owned_dry_run_225 import (
     run_ashby_dry_run,
 )
 from tests.integration.test_owned_ats_execution import native_application, run_native
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 def _raw_evidence_rows(store, application_id):

@@ -18,6 +18,11 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from services.applications.attempt_history import read_attempt_history
 from tests.browser import test_mock_run_controls as flow
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import approved_preflight
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 _THREAD_ERROR_CLASS_ENUMS = {
@@ -59,23 +64,23 @@ def _thread_error_enum(error):
 
 
 _THREAD_ERROR_STAGE_RANGES = (
-    (650, 930, "PRE_CONTEXT"),
-    (931, 957, "PROFILE_LAUNCH"),
-    (958, 970, "CONTEXT_SETUP"),
-    (971, 977, "NAVIGATE"),
-    (978, 997, "DETECT_FORM"),
-    (998, 1015, "UPLOAD_DOCUMENTS"),
-    (1016, 1022, "FILL_CONTACT"),
-    (1023, 1102, "FORM_DYNAMIC"),
-    (1103, 1115, "ANSWER_STANDARD"),
-    (1116, 1128, "UPLOAD_RECHECK"),
-    (1129, 1137, "REVIEW_FORM"),
-    (1138, 1144, "ANSWER_CUSTOM"),
-    (1145, 1178, "VALIDATE"),
-    (1179, 1187, "SUBMIT"),
-    (1188, 1202, "VERIFY_CONFIRMATION"),
-    (1203, 1205, "FAILURE_HANDLING"),
-    (1206, 1231, "TERMINAL_CLOSE"),
+    (659, 940, "PRE_CONTEXT"),
+    (941, 967, "PROFILE_LAUNCH"),
+    (968, 980, "CONTEXT_SETUP"),
+    (981, 987, "NAVIGATE"),
+    (988, 1007, "DETECT_FORM"),
+    (1008, 1025, "UPLOAD_DOCUMENTS"),
+    (1026, 1032, "FILL_CONTACT"),
+    (1033, 1112, "FORM_DYNAMIC"),
+    (1113, 1125, "ANSWER_STANDARD"),
+    (1126, 1138, "UPLOAD_RECHECK"),
+    (1139, 1147, "REVIEW_FORM"),
+    (1148, 1154, "ANSWER_CUSTOM"),
+    (1155, 1188, "VALIDATE"),
+    (1189, 1197, "SUBMIT"),
+    (1198, 1212, "VERIFY_CONFIRMATION"),
+    (1213, 1215, "FAILURE_HANDLING"),
+    (1216, 1241, "TERMINAL_CLOSE"),
 )
 
 _THREAD_ERROR_STAGE_ENUMS = (
@@ -470,7 +475,7 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                 question.update({"type": "select", "tag": "select",
                                  "input_type": "select-one",
                                  "options": ["United States", "Canada"]})
-        preflight = build_preflight_result(self.store.profile("fixture"), route, questionnaire,
+        preflight = approved_preflight(self.store.profile("fixture"), route, questionnaire,
             {"resume", "cover-letter"}, application_id=self.app_id)
         preflight["metadata_fingerprint"] = questionnaire_fingerprint(questionnaire)
         mock_adapter._include_question_shape(

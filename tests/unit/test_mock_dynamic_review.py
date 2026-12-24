@@ -19,9 +19,24 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from services.applications.mock_dynamic_review import (
-    _fields, _normalize_shape_choice, _shape_authority, _shape_choice_details,
+    _fields as fields_with_approvals, _normalize_shape_choice, _shape_authority, _shape_choice_details as details_with_approvals,
     _shape_observations,
 )
+from tests.answer_approval_fixtures import approvals_for
+def _approvals(profile, preflight):
+    """Approve each seeded answer for the questions the preflight maps."""
+    mappings = preflight.get("mappings", []) if isinstance(preflight, dict) else []
+    return approvals_for(profile.get("answers", []), *[
+        row.get("question") for row in mappings if isinstance(row, dict)])
+
+
+def _fields(profile, preflight, controls):
+    return fields_with_approvals(profile, preflight, controls, _approvals(profile, preflight))
+
+
+def _shape_choice_details(profile, preflight, controls):
+    return details_with_approvals(profile, preflight, controls, _approvals(profile, preflight))
+
 
 
 class MockDynamicFieldContractTests(unittest.TestCase):
@@ -196,12 +211,12 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         self.assertNotIn("co_filename", helper)
         self.assertNotIn("co_name", helper)
         adapter = (root / "services/applications/mock_adapter.py").read_text(encoding="utf-8").splitlines()
-        self.assertIn("def apply_mock(", adapter[649])
-        self.assertIn('start_step("NAVIGATE")', adapter[970])
-        self.assertIn("page.goto(", adapter[972])
-        self.assertIn("shape_choice_matches_current(", adapter[1049])
-        self.assertIn("context.close()", adapter[1209])
-        self.assertIn("browser.close()", adapter[1220])
+        self.assertIn("def apply_mock(", adapter[658])
+        self.assertIn('start_step("NAVIGATE")', adapter[980])
+        self.assertIn("page.goto(", adapter[982])
+        self.assertIn("shape_choice_matches_current(", adapter[1059])
+        self.assertIn("context.close()", adapter[1219])
+        self.assertIn("browser.close()", adapter[1230])
 
     def test_context_site_and_message_patterns_are_bounded_without_raw_text(self):
         from tests.browser.test_mock_dynamic_review import (

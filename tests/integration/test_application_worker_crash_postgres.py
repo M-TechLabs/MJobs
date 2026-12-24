@@ -34,6 +34,9 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.operations import recover_expired
 from workers.tasks import execute_operation
+import pytest
+from tests.answer_approval_fixtures import record_approvals
+
 
 
 POSTGRES_URL_ENV = "MJOBS_APPLICATION_CRASH_POSTGRES_URL"
@@ -112,6 +115,7 @@ class ApplicationWorkerCrashTests(unittest.TestCase):
         self.profile_id = "pg-crash-" + uuid4().hex[:16]
         profile = dict(PROFILE, id=self.profile_id, email=f"{self.profile_id}@example.test")
         self.store.save_profile(profile)
+        record_approvals(self.store, self.profile_id)
         discover(self.store, self.origin, self.profile_id)
         job = self.store.jobs(self.profile_id)[0]
         self.application_id = prepare(self.store, job["id"], self.profile_id, self.root)

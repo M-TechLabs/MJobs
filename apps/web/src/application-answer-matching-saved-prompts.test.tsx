@@ -41,7 +41,7 @@ const savedCandidate = (question: string): ApplicationAnswerMatchCandidate => ({
   source: 'Synthetic approved professional answer',
   confidence: 98,
   verified: true,
-  user_approved: true,
+  user_approved: true,approved:true,
   method: 'FUZZY',
   score: 0.9,
   explanation: 'Synthetic high-confidence saved-question match.',

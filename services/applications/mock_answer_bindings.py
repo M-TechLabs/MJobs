@@ -5,6 +5,7 @@ import math
 import re
 
 from packages.domain.safety import Fact
+from services.documents.answer_approvals import is_answer_approved
 
 
 MOCK_ANSWER_SLOTS = {
@@ -44,8 +45,8 @@ def _eligible_fact(answer: dict) -> Fact | None:
         return None
 
 
-def bind_mock_answer_slots(answers) -> dict[str, Fact]:
-    """Return only unique, reviewed exact-question answers for supported mock slots.
+def bind_mock_answer_slots(answers, approvals=()) -> dict[str, Fact]:
+    """Return only unique, approved exact-question answers for supported mock slots.
 
     Legacy fixed IDs remain usable only when they have no saved question. A saved
     different question always defeats that ID fallback. Ambiguous or ineligible
@@ -60,7 +61,7 @@ def bind_mock_answer_slots(answers) -> dict[str, Fact]:
         if len(candidates) != 1:
             continue
         fact = _eligible_fact(candidates[0])
-        if fact is not None:
+        if fact is not None and is_answer_approved(approvals, label, fact.text):
             bindings[slot_id] = fact
     counts = {}
     for fact in bindings.values():
