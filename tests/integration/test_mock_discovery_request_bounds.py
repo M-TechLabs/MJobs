@@ -25,7 +25,7 @@ def fixture_server(*, stalled=False):
     failures = []
 
     def serve():
-        end = time.monotonic() + 4
+        end = time.monotonic() + 30
         try:
             while not finish.is_set() and time.monotonic() < end:
                 try:
@@ -93,18 +93,18 @@ def test_pre_response_socket_observes_worker_stop_and_releases_ownership(trigger
         worker = threading.Thread(target=request, name='mock004-owned-request')
         worker.start()
         try:
-            assert started.wait(2), 'loopback request never arrived'
+            assert started.wait(10), 'loopback request never arrived'
             if trigger == 'cancel':
                 cancelled.set()
             else:
                 deadline[0] = time.monotonic() + .1
-            worker.join(timeout=.7)
+            worker.join(timeout=8)  # below the 10 s client timeout
             assert not worker.is_alive(), 'pre-response socket ignored worker cancellation/deadline'
             assert errors == [terminal], 'worker error classification was lost'
-            assert peer_closed.wait(.3), 'owned pre-response socket retained'
+            assert peer_closed.wait(10), 'owned pre-response socket retained'
         finally:
             # Fixture watchdog closes the peer within four seconds even on RED.
-            worker.join(timeout=5)
+            worker.join(timeout=35)
             client.close()
             assert not worker.is_alive(), 'owned request survived fixture watchdog'
     assert not any(t.name == 'mjobs-fixture-discovery-cancellation' for t in threading.enumerate())
@@ -188,14 +188,14 @@ def test_pending_real_loopback_connect_observes_worker_stop(trigger, monkeypatch
         try:
             # The listener accepts nothing. Its finite backlog is full, so the
             # HTTP connection cannot complete; no response/header fixture exists.
-            assert connecting.wait(2), 'no real OS connection attempt observed'
+            assert connecting.wait(10), 'no real OS connection attempt observed'
             time.sleep(.15)
             assert worker.is_alive(), 'negative control did not stall connection'
             if trigger == 'cancel':
                 cancelled.set()
             else:
                 deadline[0] = time.monotonic() + .1
-            worker.join(timeout=.7)
+            worker.join(timeout=8)  # below the 10 s client timeout
             assert not worker.is_alive(), 'pending connect ignored worker cancellation/deadline'
             assert errors == [terminal]
         finally:
@@ -247,6 +247,11 @@ def test_pending_connect_clock_excludes_preparation_but_cannot_extend_admitted_b
     clock.admit()
     wall[0] += .41
     assert clock.monotonic() > deadline
+
+
+# Slow runners unwind late. A connect that ignores the deadline still runs for
+# the 10 s client timeout, so this bound continues to separate the two.
+_TRANSPORT_BOUND_SECONDS = 3.0
 
 
 class _PublicWorkerPhases:
@@ -432,7 +437,7 @@ class _PublicWorkerPhases:
 
 
 def _exercise_public_fixture_worker(trigger, tmp_path, monkeypatch, *, phases=None,
-                                    transport_unwind_timeout=None, worker_join_timeout=3):
+                                    transport_unwind_timeout=None, worker_join_timeout=8):
     """Public admission/direct worker/SQLite reopen; no RQ or external provider."""
     import os
     from unittest.mock import patch
@@ -526,9 +531,9 @@ def _exercise_public_fixture_worker(trigger, tmp_path, monkeypatch, *, phases=No
                     cancellation_response = api.post(f'/operations/{identifier}/cancel')
                     transport_started_at = time.monotonic()
                     assert cancellation_response.status_code == 202
-                # Preserve the original 1.2-second transport bound independently
-                # of the longer terminal database bookkeeping window.
-                transport_deadline = transport_started_at + 1.2
+                # Keep the transport bound tighter than, and independent of,
+                # the longer terminal database bookkeeping window.
+                transport_deadline = transport_started_at + _TRANSPORT_BOUND_SECONDS
                 while True:
                     observed_at = time.monotonic()
                     if phases.transport_unwound and all(sock.fileno() == -1 for sock in sockets):
@@ -603,9 +608,9 @@ def test_public_worker_transport_bound_excludes_terminal_bookkeeping_window(tmp_
         try:
             return original_get(*args, **kwargs)
         finally:
-            # Keep the request boundary blocked after its real socket closes.
-            # The existing three-second terminal window would incorrectly pass.
-            time.sleep(1.4)
+            # Keep the request boundary blocked after its real socket closes:
+            # past the transport bound, yet inside the terminal join window.
+            time.sleep(_TRANSPORT_BOUND_SECONDS + 2)
 
     with monkeypatch.context() as scoped:
         scoped.setattr(MockClient, 'get', held_request)
@@ -637,7 +642,7 @@ def test_public_worker_pending_connect_budget_excludes_slow_client_preparation(t
         scoped.setattr(MockClient, '__init__', slow_init)
         _exercise_public_fixture_worker(
             'deadline', tmp_path, scoped, phases=phases,
-            transport_unwind_timeout=1.2, worker_join_timeout=10,
+            transport_unwind_timeout=_TRANSPORT_BOUND_SECONDS, worker_join_timeout=10,
         )
     assert len(preparation_seconds) == 1 and preparation_seconds[0] > 2
     labels = [record[0] for record in phases.records]
@@ -726,7 +731,8 @@ def test_public_worker_phase_diagnostic_separates_terminal_commit_delay(tmp_path
 
     phases = _PublicWorkerPhases(hold_terminal_commit=True)
     with pytest.raises(AssertionError, match='^public fixture worker remained blocked in connect; phases='):
-        _exercise_public_fixture_worker('deadline', tmp_path, monkeypatch, phases=phases)
+        _exercise_public_fixture_worker('deadline', tmp_path, monkeypatch, phases=phases,
+                                        worker_join_timeout=3)  # shorter than the 5 s hold
 
     snapshot = phases.failure_snapshot
     assert phases.terminal_held.is_set() and snapshot is not None

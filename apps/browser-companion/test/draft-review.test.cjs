@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { adaptResumeDraftReview } = require('../draft-review.js');
+const { adaptResumeDraftReview, textDiff } = require('../draft-review.js');
 
 const jobFingerprint = 'a'.repeat(64);
 const factFingerprint = 'b'.repeat(64);
@@ -171,4 +171,12 @@ test('integer-valued confidence is accepted in either Python encoding but tamper
   assert.notEqual(tampered.fact_fingerprint, hash('100'));
   const [fractional] = await buildApprovedFacts({ ...profile, facts: [{ ...row, confidence: 90.5 }] }, new Map());
   assert.equal(fractional.fact_fingerprint.length, 64);
+});
+
+test('text diff reports only the changed middle lines and handles invalid or unchanged input', () => {
+  assert.equal(textDiff('A\nold\nC', 'A\nnew\nC'), '− old\n+ new');
+  assert.equal(textDiff('A\nB', 'A\nB\nC'), '+ C');
+  assert.equal(textDiff('A\nB\nC', 'A\nC'), '− B');
+  assert.equal(textDiff('same', 'same'), 'No text changes.');
+  assert.equal(textDiff('safe', 'bad\0text'), '');
 });

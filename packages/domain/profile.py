@@ -3,8 +3,11 @@ import re
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator,
+)
 
+from packages.domain.application_rules import ApplicationRuleSettings
 from packages.domain.employer_verification import EmployerVerificationPreference
 from packages.domain.lever_employer_verification import LeverEmployerVerificationPreference
 
@@ -190,6 +193,7 @@ class JobPreferences(BaseModel):
     )
     company_discovery: CompanyDiscoveryPreferences = Field(default_factory=CompanyDiscoveryPreferences)
     automation_switches: AutomationGlobalSwitches = Field(default_factory=AutomationGlobalSwitches)
+    application_rules: ApplicationRuleSettings = Field(default_factory=ApplicationRuleSettings)
     source_submission_policy: SourceSubmissionPolicy = Field(default_factory=SourceSubmissionPolicy)
     application_route_preference: Literal['PREFER_VERIFIED', 'USER_CHOICE'] = 'PREFER_VERIFIED'
     form_preparation_enabled: bool = True
@@ -197,6 +201,15 @@ class JobPreferences(BaseModel):
     def sensitive_answer_policy_for(self, category: SensitiveAnswerCategory) -> 'SensitiveAnswerPolicy':
         """Return the stored policy or the safe review-required default."""
         return self.sensitive_answer_policies.get(category, SensitiveAnswerPolicy())
+
+    @model_serializer(mode='wrap')
+    def _preserve_legacy_default_shape(self, handler):
+        # Default disabled/empty rules add no stored preference to existing
+        # profiles, exports or restore payloads; configured rule sets serialize.
+        data = handler(self)
+        if data.get('application_rules') == {'enabled': False, 'rules': []}:
+            data.pop('application_rules', None)
+        return data
 
     @field_validator('avoid_terms')
     @classmethod
