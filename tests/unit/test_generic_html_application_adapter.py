@@ -196,6 +196,15 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
         self.assertEqual(by_id["email"]["review_reason"], "UNKNOWN_QUESTION")
         self.assertEqual(by_id["q1"]["review_reason"], "SENSITIVE_FIELD")
 
+    def test_context_resumes_after_a_textarea_closes(self):
+        report = self.adapter.analyze_form(
+            '<form><textarea id="note" name="note">x</textarea>'
+            '<h3>Social Security number</h3>'
+            '<input id="q1" name="q1"></form>'
+        )
+        by_id = {field["id"]: field for field in report["fields"]}
+        self.assertEqual(by_id["q1"]["review_reason"], "SENSITIVE_FIELD")
+
 
 if __name__ == "__main__":
     unittest.main()
