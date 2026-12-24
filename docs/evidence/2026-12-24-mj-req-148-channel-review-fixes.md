@@ -37,3 +37,24 @@ acceptance records are unchanged.
 - NOT_RUN: PostgreSQL migration execution, Redis, browser/Chromium E2E, live
   providers, full unit/integration suites, hosted checks. External submission
   remains OFF.
+
+## Follow-up review fix (head 823d21382)
+
+Reviewed head `823d21382273e89b8f438c244846f5f02ef7159e`; fix source commit
+`a57839b534047b3133a9c9b49b3ee4b84400763a`.
+
+- `apps/api/daily_review_inbox_routes.py`: per-job attention timestamps now
+  aggregate with max across every active channel application instead of
+  overwriting `result[job_id]` with each application row's own latest time, so
+  a newer blocker is never reported with an older time or dropped from the
+  daily inbox.
+- Regression test: `test_attention_keeps_latest_blocker_across_channel_applications`
+  in `tests/integration/test_daily_review_inbox_routes_461.py` creates two
+  channel applications for one job with blockers at 16:50 and 16:00 and asserts
+  the inbox reports 16:50.
+- Verification: targeted headless pytest on Windows
+  (`tests/integration/test_daily_review_inbox_routes_461.py`,
+  `tests/unit/test_daily_review_inbox.py`): 26 passed; `git diff --check` PASS;
+  commit provenance PASS on `a57839b534047b3133a9c9b49b3ee4b84400763a`.
+  PostgreSQL, Redis, browser/Chromium E2E, live providers, full suites and
+  hosted checks remain NOT_RUN; external submission remains OFF.

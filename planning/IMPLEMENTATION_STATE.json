@@ -4415,11 +4415,55 @@
         "git_commit": "b11ff84f85de67452732e896e2301a21e1493aef",
         "evidence_path": "docs/evidence/2026-12-24-mj-req-148-channel-review-fixes.md"
       }
+    },
+    {
+      "milestone_id": "20261224-mj-req-148-inbox-attention-max",
+      "timestamp": "2026-12-24T22:30:33Z",
+      "current_phase": "MJ_REQ_148_INBOX_ATTENTION_MAX_VERIFIED_PARTIAL",
+      "requirements": [
+        "MJ-REQ-148"
+      ],
+      "acceptance": "PARTIAL for MJ-REQ-148 / issue #149 in draft PR #1966. Daily review inbox now aggregates per-job application attention with max across every channel application; bulk ALL_DISTINCT fan-out, frontend channel-policy/separate-channel UI, PostgreSQL migration runtime, Redis, browser E2E, live providers and full suites remain open or NOT_RUN.",
+      "source_commit": "a57839b534047b3133a9c9b49b3ee4b84400763a",
+      "evidence_paths": [
+        "docs/evidence/2026-12-24-mj-req-148-channel-review-fixes.md"
+      ],
+      "completed_steps": [
+        "Changed daily review inbox attention aggregation to keep the maximum timestamp across every active channel application for a job instead of overwriting per application row.",
+        "Added a two-blocker regression test with two channel applications on one job asserting the newest blocker timestamp is reported.",
+        "Updated the MJ-REQ-148 channel review evidence with the follow-up review fix and targeted test result."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "apps/api/daily_review_inbox_routes.py",
+        "tests/integration/test_daily_review_inbox_routes_461.py",
+        "docs/evidence/2026-12-24-mj-req-148-channel-review-fixes.md",
+        "planning/IMPLEMENTATION_STATE.json"
+      ],
+      "tests_completed": [
+        "Targeted headless pytest (tests/integration/test_daily_review_inbox_routes_461.py, tests/unit/test_daily_review_inbox.py): 26 passed.",
+        "git diff --check and commit provenance PASS on source commit a57839b534047b3133a9c9b49b3ee4b84400763a."
+      ],
+      "tests_remaining": [
+        "PostgreSQL migration execution, Redis, browser/Chromium E2E, live providers and full unit/integration/hosted suites are NOT_RUN.",
+        "Independent review and hosted CI / required are pending for the new PR head."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "MJ-REQ-148 remains PARTIAL: bulk ALL_DISTINCT preparation does not fan out separate applications and no frontend channel-policy control or separate-channel UI exists.",
+        "External submission remains OFF; restore still resets application_channel_policy to SINGLE_APPLICATION and marks restored applications review-required."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "a57839b534047b3133a9c9b49b3ee4b84400763a",
+        "evidence_path": "docs/evidence/2026-12-24-mj-req-148-channel-review-fixes.md"
+      }
     }
   ],
-  "current_phase": "MJ_REQ_148_CHANNEL_REVIEW_FIXES_VERIFIED_PARTIAL",
+  "current_phase": "MJ_REQ_148_INBOX_ATTENTION_MAX_VERIFIED_PARTIAL",
   "last_safe_checkpoint": {
-    "git_commit": "b11ff84f85de67452732e896e2301a21e1493aef",
+    "git_commit": "a57839b534047b3133a9c9b49b3ee4b84400763a",
     "evidence_path": "docs/evidence/2026-12-24-mj-req-148-channel-review-fixes.md"
   },
   "live_integrations_tested": [
@@ -6596,7 +6640,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-24T21:17:53Z",
+  "updated_at": "2026-12-24T22:30:33Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [
