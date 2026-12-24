@@ -15,7 +15,9 @@ import json
 import os
 import re
 import time
+import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from http.client import HTTPException
 
 LOCAL = 'mtl-local'
@@ -27,13 +29,18 @@ MERGE_GROUP_BRANCH = re.compile(r'^gh-readonly-queue/.+/pr-([1-9][0-9]*)-[0-9a-f
 QUEUE_QUERY = (
     'query($owner:String!,$name:String!){repository(owner:$owner,name:$name)'
     '{mergeQueue(branch:"main"){entries(first:100){pageInfo{hasNextPage} nodes{'
-    'headCommit{oid} baseCommit{oid} '
+    'headCommit{oid} baseCommit{oid} enqueuedAt '
     'pullRequest{number isCrossRepository headRepository{isFork}}}}}}}'
 )
-ACTIVE_STATUSES = frozenset({'queued', 'in_progress', 'waiting', 'requested', 'pending'})
+# action_required is non-completed (for example a run awaiting approval) and
+# must be treated as active rather than filtered out of the snapshot.
+ACTIVE_STATUSES = frozenset({'queued', 'in_progress', 'waiting', 'requested', 'pending',
+                             'action_required'})
 HOSTED_RUNNER_LABELS = frozenset({'ubuntu-24.04', 'windows-latest'})
 LOCAL_RUNNER_LABELS = frozenset({'self-hosted', 'mtl-local', 'mtl-local-large'})
 SHARD_JOB_PREFIX = 'Integration / shard '
+RUNS_PAGE_SIZE = 100
+MAX_RUN_PAGES = 20
 
 
 def local_available(switch: str, until: str, now: float) -> bool:
@@ -195,21 +202,78 @@ def commit_on_main(base_oid: str) -> bool:
             and reply.get('behind_by') == 0)
 
 
-def fetch_active_merge_group_runs() -> object:
-    """List every active integration merge-group run without pagination ambiguity."""
-    runs = []
-    for status in sorted(ACTIVE_STATUSES):
-        reply = _api_request('/repos/{owner}/{name}/actions/workflows/integration.yml/runs'
-                             '?event=merge_group&status=' + status + '&per_page=100')
+def _utc_timestamp(value: object) -> str | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def oldest_live_enqueue_time(reply: object) -> str | None:
+    """Earliest enqueue time among live merge queue entries, in UTC, or None."""
+    try:
         if not isinstance(reply, dict) or reply.get('errors'):
             return None
-        page = reply.get('workflow_runs')
-        total = reply.get('total_count')
-        if (not isinstance(page, list) or not isinstance(total, int) or isinstance(total, bool)
-                or total != len(page)):
+        queue = reply['data']['repository']['mergeQueue']
+        if not isinstance(queue, dict):
             return None
-        runs.extend(page)
-    return {'workflow_runs': runs}
+        entries = queue['entries']
+        if entries['pageInfo']['hasNextPage'] is not False:
+            return None
+        nodes = entries['nodes']
+        if not isinstance(nodes, list) or not nodes:
+            return None
+        times = []
+        for node in nodes:
+            if not isinstance(node, dict) or not _same_repo_pr(node['pullRequest']):
+                return None
+            enqueued = _utc_timestamp(node['enqueuedAt'])
+            if enqueued is None:
+                return None
+            times.append(enqueued)
+        return min(times)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return None
+
+
+def fetch_active_merge_group_runs(created_after: str) -> object:
+    """List merge-group runs created since the oldest live queue entry.
+
+    The listing is unfiltered by run status so a status transition during
+    pagination cannot make an active run disappear from the snapshot. Pages
+    are bounded; any incomplete listing or API failure stays hosted, and the
+    caller rejects duplicate active run IDs.
+    """
+    since = _utc_timestamp(created_after)
+    if since is None:
+        return None
+    runs = []
+    for page in range(1, MAX_RUN_PAGES + 1):
+        query = urllib.parse.urlencode({
+            'event': 'merge_group',
+            'created': '>=' + since,
+            'per_page': str(RUNS_PAGE_SIZE),
+            'page': str(page),
+        })
+        reply = _api_request('/repos/{owner}/{name}/actions/workflows/integration.yml/runs?'
+                             + query)
+        if not isinstance(reply, dict) or reply.get('errors'):
+            return None
+        page_runs = reply.get('workflow_runs')
+        total = reply.get('total_count')
+        if (not isinstance(page_runs, list) or len(page_runs) > RUNS_PAGE_SIZE
+                or not isinstance(total, int) or isinstance(total, bool)
+                or total < len(page_runs)):
+            return None
+        runs.extend(page_runs)
+        if len(page_runs) < RUNS_PAGE_SIZE:
+            return {'workflow_runs': runs} if total == len(runs) else None
+    return None
 
 
 def fetch_run_jobs(run_id: int) -> object:
@@ -357,7 +421,10 @@ def merge_group_is_fork_free() -> bool:
         current_run = int(os.environ.get('GITHUB_RUN_ID', ''))
     except ValueError:
         return False
-    return local_wave_available(queue_reply, fetch_active_merge_group_runs(), current_run,
+    since = oldest_live_enqueue_time(queue_reply)
+    if since is None:
+        return False
+    return local_wave_available(queue_reply, fetch_active_merge_group_runs(since), current_run,
                                 fetch_run_jobs)
 
 

@@ -22,12 +22,14 @@ A job takes local labels only when all of these hold; anything else is GitHub-ho
   token (`contents: read`, `pull-requests: read`, `actions: read`), found the pull request number
   from `GITHUB_REF` among the entries with `headCommit` equal to `GITHUB_SHA`, walked the
   `baseCommit` range to verify every included pull request is same-repository and the remaining
-  base commit is on `main` via the compare API, saw no fork pull request in the queue, and
-  confirmed no older active merge-group integration run both holds a live merge queue entry and
-  routed shards to a local runner, and the shard is one of the first two (`matrix.shard` 0 or 1).
-  Older completed, dead or GitHub-hosted runs do not block; an undecided or unreadable older run
-  keeps every shard hosted. Any lookup, permission, pagination or shape failure keeps every shard
-  hosted.
+  base commit is on `main` via the compare API, saw no fork pull request in the queue, listed
+  merge-group integration runs created since the oldest live queue entry in one unfiltered,
+  bounded paginated listing (rejecting incomplete, duplicate or malformed snapshots, and treating
+  every non-completed status including `action_required` as active), confirmed no older active
+  merge-group integration run both holds a live merge queue entry and routed shards to a local
+  runner, and the shard is one of the first two (`matrix.shard` 0 or 1). Older completed, dead or
+  GitHub-hosted runs do not block; an undecided or unreadable older run keeps every shard hosted.
+  Any lookup, permission, pagination or shape failure keeps every shard hosted.
 
 | Job | Label | Switch | Heartbeat |
 |---|---|---|---|

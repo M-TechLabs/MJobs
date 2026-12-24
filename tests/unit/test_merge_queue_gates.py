@@ -530,7 +530,8 @@ RUN = '4' * 40
 STALE = '5' * 40
 
 
-def _entry(number, *, head=None, base=None, fork=False, head_repository=True):
+def _entry(number, *, head=None, base=None, fork=False, head_repository=True,
+           enqueued_at='2026-12-24T00:00:00Z'):
     pull = {'number': number, 'isCrossRepository': fork}
     if head_repository:
         pull['headRepository'] = {'isFork': fork}
@@ -538,6 +539,7 @@ def _entry(number, *, head=None, base=None, fork=False, head_repository=True):
         'pullRequest': pull,
         'headCommit': {'oid': head} if head is not None else None,
         'baseCommit': {'oid': base} if base is not None else None,
+        'enqueuedAt': enqueued_at,
     }
 
 
@@ -748,6 +750,21 @@ def test_live_older_local_run_blocks_a_merge_group_local_wave(shard):
     assert allowed is False and calls == [41]
 
 
+@pytest.mark.parametrize('status', sorted(local_route.ACTIVE_STATUSES))
+def test_every_active_status_is_checked_for_an_older_live_run(status):
+    allowed, calls = _wave(
+        LIVE_QUEUE,
+        _run(41, status, pr=101),
+        _run(42, 'queued', pr=100),
+        jobs={41: _local_jobs(0)},
+    )
+    assert allowed is False and calls == [41]
+
+
+def test_action_required_is_an_active_status():
+    assert 'action_required' in local_route.ACTIVE_STATUSES
+
+
 def test_dead_older_local_run_does_not_block_a_merge_group_local_wave():
     allowed, calls = _wave(
         OK_QUEUE,
@@ -844,6 +861,17 @@ def test_malformed_or_ambiguous_queue_reply_stays_hosted(queue_reply):
     assert allowed is False and calls == []
 
 
+def test_oldest_live_enqueue_time_normalizes_and_rejects_bad_timestamps():
+    queue = _queue(
+        _entry(100, head=RUN, base=BASE, enqueued_at='2026-12-24T03:00:00+02:00'),
+        _entry(101, head=H2, base=RUN, enqueued_at='2026-12-24T01:30:00Z'),
+    )
+    assert local_route.oldest_live_enqueue_time(queue) == '2026-12-24T01:00:00Z'
+    for bad in ('', 'soon', '2026-12-24T00:00:00', None, 123):
+        reply = _queue(_entry(100, head=RUN, base=BASE, enqueued_at=bad))
+        assert local_route.oldest_live_enqueue_time(reply) is None
+
+
 @pytest.mark.parametrize('runs_reply,current', [
     (None, 42),
     ({'errors': [{'message': 'partial'}]}, 42),
@@ -880,9 +908,15 @@ def _route_env(monkeypatch, *, number=100, sha=RUN, run_id='42'):
 
 
 def _route(monkeypatch, capsys, *, queue_reply, runs_reply, jobs=None, on_main=True):
+    requested = []
     _route_env(monkeypatch)
     monkeypatch.setattr(local_route, 'fetch_queue', lambda: queue_reply)
-    monkeypatch.setattr(local_route, 'fetch_active_merge_group_runs', lambda: runs_reply)
+
+    def fetch_active(created_after):
+        requested.append(created_after)
+        return runs_reply
+
+    monkeypatch.setattr(local_route, 'fetch_active_merge_group_runs', fetch_active)
     monkeypatch.setattr(local_route, 'commit_on_main', lambda oid: on_main and oid == BASE)
     calls = []
 
@@ -896,16 +930,16 @@ def _route(monkeypatch, capsys, *, queue_reply, runs_reply, jobs=None, on_main=T
 
     monkeypatch.setattr(local_route, 'fetch_run_jobs', lookup)
     assert local_route.main() == 0
-    return capsys.readouterr().out.strip(), calls
+    return capsys.readouterr().out.strip(), calls, requested
 
 
 def test_route_allows_a_group_when_older_live_run_is_hosted_or_dead_local(monkeypatch, capsys):
-    output, calls = _route(
+    output, calls, _ = _route(
         monkeypatch, capsys, queue_reply=LIVE_QUEUE,
         runs_reply=_runs(_run(41, 'in_progress', pr=101), _run(42, 'queued', pr=100)),
         jobs={41: _hosted_jobs()})
     assert output == 'local=true' and calls == [41]
-    output, calls = _route(
+    output, calls, _ = _route(
         monkeypatch, capsys, queue_reply=OK_QUEUE,
         runs_reply=_runs(_run(41, 'in_progress', pr=999), _run(42, 'queued', pr=100)),
         jobs={41: _local_jobs(0)})
@@ -930,9 +964,21 @@ def test_route_allows_a_group_when_older_live_run_is_hosted_or_dead_local(monkey
 ])
 def test_route_checks_queue_live_older_routing_for_merge_groups(
         monkeypatch, capsys, queue_reply, runs_reply, jobs, on_main, expected):
-    output, _ = _route(monkeypatch, capsys, queue_reply=queue_reply, runs_reply=runs_reply,
-                       jobs=jobs, on_main=on_main)
+    output, _, _ = _route(monkeypatch, capsys, queue_reply=queue_reply, runs_reply=runs_reply,
+                          jobs=jobs, on_main=on_main)
     assert output == expected
+
+
+def test_route_uses_oldest_live_enqueue_time_for_the_run_listing(monkeypatch, capsys):
+    queue = _queue(
+        _entry(100, head=RUN, base=BASE, enqueued_at='2026-12-24T03:00:00+02:00'),
+        _entry(101, head=H2, base=RUN, enqueued_at='2026-12-24T01:30:00Z'),
+    )
+    output, _, requested = _route(
+        monkeypatch, capsys, queue_reply=queue,
+        runs_reply=_runs(_run(42, 'in_progress', pr=100)))
+    assert output == 'local=true'
+    assert requested == ['2026-12-24T01:00:00Z']
 
 
 def test_route_skips_all_lookups_for_pull_requests(monkeypatch, capsys):
@@ -998,7 +1044,7 @@ def test_transport_failures_are_hosted(monkeypatch):
     monkeypatch.setattr(local_route.urllib.request, 'urlopen', fail)
     assert local_route.fetch_queue() is None
     assert local_route.commit_on_main(BASE) is False
-    assert local_route.fetch_active_merge_group_runs() is None
+    assert local_route.fetch_active_merge_group_runs('2026-12-24T00:00:00Z') is None
     assert local_route.fetch_run_jobs(42) is None
 
 
@@ -1044,6 +1090,7 @@ def test_fetch_queue_posts_the_queue_query_with_the_workflow_token(monkeypatch):
     }
     assert 'headCommit{oid}' in local_route.QUEUE_QUERY
     assert 'baseCommit{oid}' in local_route.QUEUE_QUERY
+    assert 'enqueuedAt' in local_route.QUEUE_QUERY
 
 
 @pytest.mark.parametrize('payload,allowed', [
@@ -1073,27 +1120,40 @@ def test_commit_on_main_requires_verified_main_ancestry(monkeypatch, payload, al
     }
 
 
-def test_fetch_active_merge_group_runs_uses_the_workflow_runs_endpoint(monkeypatch):
+def test_fetch_active_merge_group_runs_paginates_unfiltered_listing(monkeypatch):
+    import urllib.parse
+
     captured = []
+    pages = {
+        1: {'total_count': 101, 'workflow_runs': [
+            _run(1000 + index, 'completed') for index in range(99)
+        ] + [_run(42, 'in_progress', pr=100)]},
+        2: {'total_count': 101, 'workflow_runs': [_run(41, 'queued', pr=101)]},
+    }
 
     def fake_urlopen(request, timeout):
         captured.append((request.full_url, request.get_header('Authorization')))
-        status = request.full_url.split('status=', 1)[1].split('&', 1)[0]
-        return _Reply(_runs(_run(42, status, pr=100)))
+        page = int(request.full_url.rsplit('page=', 1)[1])
+        return _Reply(pages[page])
 
     monkeypatch.setattr(local_route.urllib.request, 'urlopen', fake_urlopen)
     monkeypatch.setenv('GH_TOKEN', 'synthetic-token')
     monkeypatch.setenv('GITHUB_REPOSITORY', 'M-TechLabs/MJobs')
     monkeypatch.setenv('GITHUB_API_URL', 'https://api.github.example')
-    expected = sorted(local_route.ACTIVE_STATUSES)
-    reply = local_route.fetch_active_merge_group_runs()
-    assert [(run['id'], run['status']) for run in reply['workflow_runs']] == [
-        (42, status) for status in expected]
+    reply = local_route.fetch_active_merge_group_runs('2026-12-24T00:00:00Z')
+    assert len(reply['workflow_runs']) == 101
+    assert {42, 41} <= {run['id'] for run in reply['workflow_runs']}
+    assert all('status=' not in url for url, _ in captured)
     assert captured == [
         ('https://api.github.example/repos/M-TechLabs/MJobs/actions/workflows/'
-         'integration.yml/runs?event=merge_group&status=' + status + '&per_page=100',
+         'integration.yml/runs?' + urllib.parse.urlencode({
+             'event': 'merge_group',
+             'created': '>=2026-12-24T00:00:00Z',
+             'per_page': '100',
+             'page': str(page),
+         }),
          'Bearer synthetic-token')
-        for status in expected]
+        for page in (1, 2)]
 
 
 @pytest.mark.parametrize('payload', [
@@ -1103,6 +1163,8 @@ def test_fetch_active_merge_group_runs_uses_the_workflow_runs_endpoint(monkeypat
     {'workflow_runs': {}, 'total_count': 0},
     {'workflow_runs': [], 'total_count': True},
     {'workflow_runs': []},
+    {'workflow_runs': [_run(1000 + index, 'completed') for index in range(101)],
+     'total_count': 101},
 ])
 def test_fetch_active_merge_group_runs_rejects_incomplete_or_bad_pages(monkeypatch, payload):
     def fake_urlopen(request, timeout):
@@ -1111,7 +1173,61 @@ def test_fetch_active_merge_group_runs_rejects_incomplete_or_bad_pages(monkeypat
     monkeypatch.setattr(local_route.urllib.request, 'urlopen', fake_urlopen)
     monkeypatch.setenv('GH_TOKEN', 'synthetic-token')
     monkeypatch.setenv('GITHUB_REPOSITORY', 'M-TechLabs/MJobs')
-    assert local_route.fetch_active_merge_group_runs() is None
+    assert local_route.fetch_active_merge_group_runs('2026-12-24T00:00:00Z') is None
+
+
+@pytest.mark.parametrize('created_after', ['', 'soon', '2026-12-24T00:00:00', None, 123])
+def test_fetch_active_merge_group_runs_rejects_bad_created_bound(monkeypatch, created_after):
+    def fail(*args, **kwargs):
+        raise AssertionError('invalid created bound must not call the API')
+
+    monkeypatch.setattr(local_route.urllib.request, 'urlopen', fail)
+    assert local_route.fetch_active_merge_group_runs(created_after) is None
+
+
+@pytest.mark.parametrize('older_jobs,expected', [
+    (_local_jobs(0), 'local=false'),
+    (_hosted_jobs(), 'local=true'),
+])
+def test_status_change_between_run_page_requests_cannot_skip_older_live_run(
+        monkeypatch, capsys, older_jobs, expected):
+    from urllib.parse import parse_qs, urlparse
+
+    _route_env(monkeypatch)
+    monkeypatch.setenv('GH_TOKEN', 'synthetic-token')
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'M-TechLabs/MJobs')
+    monkeypatch.setenv('GITHUB_API_URL', 'https://api.github.example')
+    monkeypatch.setattr(local_route, 'fetch_queue', lambda: LIVE_QUEUE)
+    monkeypatch.setattr(local_route, 'commit_on_main', _on_base)
+    fetched = []
+
+    def jobs(run_id):
+        fetched.append(run_id)
+        return older_jobs if run_id == 41 else None
+
+    monkeypatch.setattr(local_route, 'fetch_run_jobs', jobs)
+    older_status = {'value': 'queued'}
+    requests = []
+
+    def fake_urlopen(request, timeout):
+        queries = parse_qs(urlparse(request.full_url).query)
+        requests.append(queries)
+        page = int(queries['page'][0])
+        if page == 1:
+            older_status['value'] = 'in_progress'
+            newer = [{'id': 1000 + index, 'event': 'merge_group', 'status': 'completed'}
+                     for index in range(99)]
+            return _Reply({'total_count': 101, 'workflow_runs': newer + [
+                _run(42, 'queued', pr=100)]})
+        return _Reply({'total_count': 101, 'workflow_runs': [
+            _run(41, older_status['value'], pr=101)]})
+
+    monkeypatch.setattr(local_route.urllib.request, 'urlopen', fake_urlopen)
+    assert local_route.main() == 0
+    assert capsys.readouterr().out.strip() == expected
+    assert len(requests) == 2
+    assert all('status' not in query for query in requests)
+    assert fetched == [41]
 
 
 def test_fetch_run_jobs_uses_the_latest_jobs_endpoint(monkeypatch):
