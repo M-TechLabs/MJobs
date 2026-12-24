@@ -373,7 +373,7 @@
         "MJ-REQ-122.L05",
         "MJ-REQ-224"
       ],
-      "sha256": "8a68fe9d01c284f6750c3cf9c6cb02d2b1fa6fe8b0bd23b68c63d52426338114"
+      "sha256": "7c3741b4063ac6586bed2c488b16807e55e250812d485ba8278b570e4ca5b391"
     },
     {
       "path": "services/ats_detection/AREA.md",
@@ -432,10 +432,18 @@
       "requirements": [
         "MJ-REQ-004",
         "MJ-REQ-016",
+        "MJ-REQ-017.F01",
+        "MJ-REQ-017.F02",
+        "MJ-REQ-017.F03",
+        "MJ-REQ-017.F04",
+        "MJ-REQ-017.F05",
         "MJ-REQ-017.F06",
-        "MJ-REQ-017.F07"
+        "MJ-REQ-017.F07",
+        "MJ-REQ-017.S03",
+        "MJ-REQ-017.S04",
+        "MJ-REQ-017.S05"
       ],
-      "sha256": "ef15df81709fc49253c2746f11433bf6c1521ae1f76e195e0753e62f4f685f6a"
+      "sha256": "6e61c31f4cfb35598796d12abb6c635dfa6f4c33ff0b8189454eacc1d5256138"
     },
     {
       "path": "services/documents/AREA.md",

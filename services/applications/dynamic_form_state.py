@@ -493,20 +493,26 @@ def reconcile_dynamic_form_state(form_schema, answers, *, expanded_sections=(),
                     value = answer_values.get(field_id)
                     present = _answer_present(value)
                     required = field["required"]
-                    reason = "REQUIRED_ANSWER_MISSING" if required and not present else None
+                    answer_valid = True
+                    reason = None
+                    if present and field["kind"] == "select" and value not in field["options"]:
+                        answer_valid = False
+                        reason = "ANSWER_NOT_IN_CURRENT_CHOICES"
+                    if required and not present:
+                        reason = "REQUIRED_ANSWER_MISSING"
                     fields.append({
                         "field_id": field_id,
                         "kind": field["kind"],
                         "visible": True,
                         "required": required,
                         "answered": present,
-                        "answer_valid": True,
+                        "answer_valid": answer_valid,
                         "reason": reason,
                         "options": list(field["options"]),
                     })
                     if required:
                         required_ids.append(field_id)
-                        if not present:
+                        if not present or not answer_valid:
                             unresolved_ids.append(field_id)
                 field_ids_by_row[row_id] = row_fields
             min_row_marker = f"{group_id}.__minimum_rows__"

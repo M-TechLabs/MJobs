@@ -77,6 +77,56 @@ host does not establish employer or ATS authority. The exact public-access scope
 two-request limits, manual routes and qualification state are documented in
 docs/sources/USAJOBS.md.
 
+## Wellfound blocked evaluation — MJ-REQ-017.S03
+
+No `wellfound` source is registered. Wellfound publishes no documented public
+unauthenticated jobs API or feed, and the publicly indexed Talent General Terms
+restrict automated access and content harvesting. Two bounded unauthenticated
+reads of `https://wellfound.com/robots.txt` and `https://wellfound.com/terms`
+returned HTTP 403 Access Restricted; no retries, alternate headers, browser
+emulation, proxies, session state, or listing/feed requests were attempted.
+All capabilities remain unsupported and undeclared. Deterministic contract
+fixtures live in `tests/fixtures/wellfound_source_assessment.json` and
+`tests/unit/test_wellfound_source.py`; the full blocker and re-evaluation
+condition are documented in `docs/sources/WELLFOUND.md` and
+`docs/evidence/2026-12-23-mj-req-017-s03-wellfound-evaluation.json`.
+
+## HiringCafe blocked evaluation — MJ-REQ-017.S04
+
+No `hiringcafe` source is registered. HiringCafe publishes no documented public
+unauthenticated jobs API or feed for third-party collection; its Terms and
+Conditions (effective August 28, 2024) restrict material to personal use and
+prohibit republishing, reproducing/duplicating/copying, selling, or
+redistributing it. Its Privacy Policy describes public job-search tools inside
+HiringCafe's own Claude Connector and ChatGPT app, but the connector
+documentation page returned HTTP 403 Cloudflare challenge and no third-party
+collection grant was found. `https://hiringcafe.com/robots.txt` returned HTTP
+200 crawler guidance (not a collection contract); the terms page returned HTTP
+403 Cloudflare challenge. No retries, alternate headers, browser emulation,
+proxies, session state, or jobs/API endpoint requests were attempted, and code,
+fixtures, and tests make no network calls. All capabilities remain unsupported
+and undeclared. Deterministic contract fixtures live in
+`tests/fixtures/hiringcafe_source_assessment.json` and
+`tests/unit/test_hiringcafe_source.py`; the full blocker and re-evaluation
+condition are documented in `docs/sources/HIRINGCAFE.md` and
+`docs/evidence/2026-12-23-mj-req-017-s04-hiringcafe-evaluation.json`.
+
+## Working Nomads blocked evaluation — MJ-REQ-017.S05
+
+No `workingnomads` source is registered. No first-party documented public
+unauthenticated jobs API or feed contract was found, and the Terms of Service
+(last updated 11 March 2025) limit access to the intended purpose (section 2.2)
+and prohibit accessing or using the Service to build a competitive product or
+service (section 3.1(d)). The footer API link points to an undocumented route.
+Four bounded unauthenticated reads of `terms-and-conditions`, `robots.txt`,
+`faq`, and `about-us` returned HTTP 200; no retries, alternate headers, browser
+emulation, proxies, session state, or jobs/API endpoint requests were
+attempted. All capabilities remain unsupported and undeclared. Deterministic
+contract fixtures live in `tests/fixtures/workingnomads_source_assessment.json`
+and `tests/unit/test_workingnomads_source.py`; the full blocker and
+re-evaluation condition are documented in `docs/sources/WORKINGNOMADS.md` and
+`docs/evidence/2026-12-23-mj-req-017-s05-workingnomads-evaluation.json`.
+
 ## Explicit source controls during collection
 
 Configured Greenhouse/Lever collectors reject disabled linked company sources before
@@ -84,3 +134,67 @@ fetching and again before import under the existing source lock order. Collectio
 refreshes update source facts while preserving enabled, priority, origin and automatic
 discovery choices from the locked source row. They do not replay a caller's older
 control snapshot. Explicit source upserts retain their existing choice-setting behavior.
+
+## LinkedIn blocked evaluation — MJ-REQ-017.F01
+
+No `linkedin` adapter is registered and all capabilities remain disabled. LinkedIn
+prohibits unauthorized automated access and scraping; the User Agreement (effective
+November 3, 2025), robots.txt, Crawling Terms (last revised May 25, 2017), and
+Prohibited software help page were reviewed read-only with no jobs/API requests or
+circumvention. Its official Job Posting API is partner-restricted, posting-only, and
+not accepting new partnerships. Evidence and re-evaluation limits are in
+`docs/sources/LINKEDIN.md` and
+`docs/evidence/2026-12-23-mj-req-017-f01-linkedin-evaluation.json`; the synthetic
+contract fixture is `tests/fixtures/linkedin_source_assessment.json`, verified by
+`tests/unit/test_linkedin_source.py`.
+
+## Indeed blocked evaluation — MJ-REQ-017.F02
+
+No `indeed` adapter is registered and all capabilities remain disabled. Indeed's
+Terms of Service prohibit automated access, data mining, scraping, and copying
+without express written permission, with conditional crawl permission limited to
+robots.txt; public policy pages were reviewed read-only, docs URLs returned HTTP 403
+Security Check without bypass, and zero live jobs/API requests were made. MCP is
+recorded as beta/client-restricted and partner access provisioned. Evidence and
+limits are in `docs/sources/INDEED.md` and
+`docs/evidence/2026-12-23-mj-req-017-f02-indeed-evaluation.json`; the synthetic
+contract fixture is `tests/fixtures/indeed_source_assessment.json`, verified by
+`tests/unit/test_indeed_source.py`.
+
+## ZipRecruiter blocked evaluation — MJ-REQ-017.F03
+
+No `ziprecruiter` adapter is registered and all capabilities remain disabled.
+ZipRecruiter's Terms prohibit crawling/scraping by automated, manual, or
+non-automated means and AI/ML ingestion; robots.txt is deny-by-default except
+`/llms.txt`. The official llms.txt documents a read-only no-auth MCP endpoint, but
+the prior bounded initialize probe returned HTTP 403 and this evaluation made zero
+jobs/API calls and did not retry it. Evidence and limits are in
+`docs/sources/ZIPRECRUITER.md` and
+`docs/evidence/2026-12-23-mj-req-017-f03-ziprecruiter-evaluation.json`; the synthetic
+contract fixture is `tests/fixtures/ziprecruiter_source_assessment.json`, verified by
+`tests/unit/test_ziprecruiter_source.py`.
+
+## Glassdoor blocked evaluation — MJ-REQ-017.F04
+
+No `glassdoor` adapter is registered and all capabilities remain disabled.
+Glassdoor's Terms prohibit software or automated agents that scrape, strip, or mine
+data without express written permission; direct policy pages returned HTTP 403
+Humans only blocks without bypass, and robots.txt disallows API, search, job, and
+terms paths. Its separate jobs API requires approved sites, specifications, and
+credentials MJobs does not have. Evidence and limits are in
+`docs/sources/GLASSDOOR.md` and
+`docs/evidence/2026-12-23-mj-req-017-f04-glassdoor-evaluation.json`; the synthetic
+contract fixture is `tests/fixtures/glassdoor_source_assessment.json`, verified by
+`tests/unit/test_glassdoor_source.py`.
+
+## Monster blocked evaluation — MJ-REQ-017.F05
+
+No `monster` adapter is registered and all capabilities remain disabled. Monster's
+Terms prohibit data mining, robots, spiders, or similar data gathering/extraction
+methods; the official terms and robots pages were reviewed read-only without
+circumvention. Its documented Job Search API requires Monster-provided partner
+credentials, and no public unauthenticated retrieval feed was found. Evidence and
+limits are in `docs/sources/MONSTER.md` and
+`docs/evidence/2026-12-23-mj-req-017-f05-monster-evaluation.json`; the synthetic
+contract fixture is `tests/fixtures/monster_source_assessment.json`, verified by
+`tests/unit/test_monster_source.py`.

@@ -1,0 +1,34 @@
+{
+  "fixture_only": true,
+  "provider": "monster",
+  "expected_registration": false,
+  "expected_error_code": "SOURCE_UNSUPPORTED",
+  "collection_strategy": "DISABLED",
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "policy": {
+    "max_retries": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "terms_last_updated": "July 27, 2026",
+    "scraping_prohibited": true,
+    "partner_api_credentials_required": true,
+    "official_public_api_or_feed_contract_found": false,
+    "third_party_collection_grant_found": false
+  },
+  "policy_responses": {
+    "synthetic": true,
+    "terms_page_http_status": 200,
+    "robots_txt_http_status": 200,
+    "missing_terms_alias_http_status": 404,
+    "partner_api_docs_http_status": 200,
+    "partner_api_guide_http_status": 200
+  }
+}
