@@ -91,3 +91,35 @@ values are never stored. Preparation only reports missing, unsupported, stale,
 pending-fact, or sensitive items for review and always returns
 `submission_authorized: false` and `send_authorized: false`. It never generates
 documents, sends, submits, or changes application state.
+
+## Oracle Taleo review-only adapter (MJ-REQ-122.L05)
+
+`TaleoApplicationAdapter` (`provider="oracle_taleo"`) recognizes only
+`https://<tenant>.taleo.net/careersection/<section>/jobdetail.ftl?job=<id>`
+routes and projects supplied static form markup through the shared value-free
+analyzer. Capabilities declare route normalization, form metadata extraction,
+and human review for uncertainty only; document upload, mock fixture upload,
+live form interaction, and submission are false and no action entry points
+exist. Required, credential, sensitive, ambiguous, challenge-protected, and
+custom-prompt fields remain in review; every non-empty label, aria-label, and
+placeholder must normalize to a known contact prompt. Job search pages,
+`application.jss`, `careersection.ftl`, nested or custom career domains, and
+network fetch, browser interaction, or external submission are not implemented.
+Bounded live read-only validation was NOT_RUN because this dispatch kept live
+provider calls OFF. Tests: `python -m pytest -q tests/unit/test_taleo_adapter_contract_360.py`.
+
+## Dayforce review-only adapter (MJ-REQ-122.L06)
+
+`DayforceApplicationAdapter` (`provider="dayforce"`) recognizes only
+`https://<environment>.dayforcehcm.com/CandidatePortal/<locale>/<tenant>` with
+an optional numeric `/Posting/View/<id>` requisition and projects supplied
+static form markup through the shared value-free analyzer. Capabilities declare
+route normalization, form metadata extraction, and human review for uncertainty
+only; document upload, mock fixture upload, live form interaction, and
+submission are false and no action entry points exist. Required, credential,
+sensitive, ambiguous, challenge-protected, and custom-prompt fields remain in
+review; every non-empty label, aria-label, and placeholder must normalize to a
+known contact prompt. Shared `jobs.dayforcehcm.com` boards, root
+`/CandidatePortal` or `/CandidatePortal/apply` paths, custom career domains, and
+network fetch, browser interaction, or external submission are not implemented.
+Tests: `python -m pytest -q tests/unit/test_dayforce_adapter_contract_361.py`.
