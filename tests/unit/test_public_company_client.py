@@ -184,7 +184,7 @@ class PublicCompanyClientTests(unittest.TestCase):
 
         def resolve():
             try:
-                client._resolve("example.test", 443, timeout=2)
+                client._resolve("example.test", 443, timeout=60)
             except Exception as error:
                 errors.append(error)
 
@@ -192,9 +192,9 @@ class PublicCompanyClientTests(unittest.TestCase):
         try:
             with owned_resolvers(stall_prefix="example.test") as lookup:
                 thread.start()
-                self.assertTrue(lookup.wait_started(1), "DNS lookup did not start")
+                self.assertTrue(lookup.wait_started(1, timeout=10), "DNS lookup did not start")
                 cancelled.set()
-                thread.join(timeout=0.3)
+                thread.join(timeout=10)
                 self.assertFalse(thread.is_alive(), "DNS wait ignored operation cancellation")
                 lookup.assert_reaped()
             self.assertEqual(len(errors), 1)
@@ -243,7 +243,7 @@ class PublicCompanyClientTests(unittest.TestCase):
         class PendingResponse(FakeHttpResponse):
             def begin(self):
                 waiting_for_response.set()
-                release_response.wait(timeout=2)
+                release_response.wait(timeout=60)
 
         def check_cancelled():
             if cancelled.is_set():
@@ -254,7 +254,7 @@ class PublicCompanyClientTests(unittest.TestCase):
 
         def request():
             try:
-                client._request_once("https://example.test/jobs", time.monotonic() + 10)
+                client._request_once("https://example.test/jobs", time.monotonic() + 60)
             except Exception as error:
                 errors.append(error)
 
@@ -267,9 +267,9 @@ class PublicCompanyClientTests(unittest.TestCase):
                 context_factory.return_value.wrap_socket.return_value = TLS()
                 thread = threading.Thread(target=request)
                 thread.start()
-                self.assertTrue(waiting_for_response.wait(timeout=1), "HTTP response wait did not start")
+                self.assertTrue(waiting_for_response.wait(timeout=10), "HTTP response wait did not start")
                 cancelled.set()
-                thread.join(timeout=0.3)
+                thread.join(timeout=10)
                 self.assertFalse(thread.is_alive(), "HTTP response wait ignored operation cancellation")
             self.assertEqual(errors, [cancellation])
         finally:

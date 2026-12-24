@@ -91,10 +91,15 @@ class AutomationGlobalSwitchesApiTests(unittest.TestCase):
 
     def test_switches_save_with_profile_version_and_survive_legacy_profile_update(self):
         before = self._switch_read()
+        before_profile_version = self.store.profile(self.profile_id)["version"]
         updated = {**DEFAULT_SWITCHES, "discovery_enabled": False}
         saved = self._save_switches(updated)
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertNotEqual(saved.json()["version"], before["version"])
+        self.assertEqual(
+            self.store.profile(self.profile_id)["version"],
+            before_profile_version,
+        )
         self.assertEqual(self._switch_read()["switches"], updated)
 
         legacy_payload = self._profile_payload()
@@ -102,6 +107,36 @@ class AutomationGlobalSwitchesApiTests(unittest.TestCase):
         old_client_save = self.client.put("/profiles", json=legacy_payload)
         self.assertEqual(old_client_save.status_code, 200, old_client_save.text)
         self.assertEqual(self._switch_read()["switches"], updated)
+
+    def test_stale_full_profile_save_cannot_revert_newer_switches(self):
+        stale_payload = self._profile_payload()
+        self.assertFalse(
+            stale_payload["preferences"]["automation_switches"][
+                "ai_processing_enabled"
+            ],
+        )
+        current = self._switch_read()
+        saved = self._save_switches({
+            **current["switches"], "ai_processing_enabled": True,
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+
+        stale_payload["name"] = "Stale editor save"
+        stale = self.client.put("/profiles", json=stale_payload)
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertTrue(self._switch_read()["switches"]["ai_processing_enabled"])
+        self.assertNotEqual(
+            self.store.profile(self.profile_id)["name"], "Stale editor save",
+        )
+
+        fresh_payload = self._profile_payload()
+        fresh_payload["name"] = "Fresh editor save"
+        fresh = self.client.put("/profiles", json=fresh_payload)
+        self.assertEqual(fresh.status_code, 200, fresh.text)
+        self.assertTrue(self._switch_read()["switches"]["ai_processing_enabled"])
+        self.assertEqual(
+            self.store.profile(self.profile_id)["name"], "Fresh editor save",
+        )
 
     def test_invalid_switch_values_and_stale_profile_versions_are_rejected(self):
         before = self._switch_read()

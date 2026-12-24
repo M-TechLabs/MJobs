@@ -233,8 +233,8 @@ def browser_profile_path(application_root: Path, *, initialize: bool = False) ->
         if initialize and session_blocked(profile_root):
             # Another owned session holds the lock, or a previous browser exit was
             # not attributed. Launch admission stays closed until that clears.
-            # Read-only lookups are not refused here: they run while a browser is
-            # live (browser_profile_metadata records use after launch).
+            # Read-only lookups are not refused here. On Windows the cookie-store
+            # ACL check below can still refuse them while a browser is live.
             raise BrowserProfileUnsafe()
         if os.name == "nt" and initialize:
             # Chromium creates these known cookie directories before writing its

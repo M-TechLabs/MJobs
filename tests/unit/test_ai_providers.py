@@ -88,6 +88,27 @@ class AIProvidersFactoryTests(unittest.TestCase):
                     create_provider(selection)
                 self.assertEqual(str(error.exception), "AI_PROVIDER_UNSUPPORTED")
 
+    def test_cancellation_observer_failures_and_disabled_generation_fail_closed(self):
+        from services.ai.providers import (
+            AIProviderDisabled, _check_provider_cancellation,
+        )
+
+        class BrokenObserver:
+            def is_set(self):
+                raise RuntimeError("private observer failure")
+
+        with self.assertRaises(AIProviderError) as error:
+            _check_provider_cancellation(BrokenObserver())
+        self.assertEqual(error.exception.code, "AI_PROVIDER_UNAVAILABLE")
+        self.assertNotIn("private observer failure", str(error.exception))
+
+        with self.assertRaises(AIProviderDisabled) as disabled:
+            DisabledAIProvider().generate(
+                task="job_scoring", model="disabled-model", prompt="synthetic",
+                timeout_seconds=1,
+            )
+        self.assertEqual(disabled.exception.code, "AI_PROVIDER_DISABLED")
+
 
 class OpenAICompatibleProviderTests(unittest.TestCase):
     def test_url_sanitization_and_endpoint(self):

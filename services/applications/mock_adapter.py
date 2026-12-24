@@ -34,8 +34,8 @@ from services.applications.form_classification_receipts import (
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
-    normalize_mock_question,
     preflight_profile_answers,
+    same_mock_question,
 )
 from services.applications.application_adapter import (
     ConfiguredPrivateBrowserProfile,
@@ -93,15 +93,12 @@ def _page_barrier(page):
 
 
 def _stop_for_detected_barrier(store, application_id, barrier, *, current_state="FILLING",
-                               browser_profile=None, root=None, provider=None, site=None):
+                               profile_use=None):
     if barrier == "AUTH":
         store.transition(application_id, [current_state], "AUTH_REQUIRED", "AUTH_REQUIRED")
-        if browser_profile is not None:
-            from services.applications.browser_profile_metadata import (
-                record_browser_profile_auth_required,
-            )
-            record_browser_profile_auth_required(
-                root, browser_profile, provider=provider, site=site)
+        # Written with the use record, after the owned browser session ends.
+        if profile_use is not None:
+            profile_use.auth_required = True
     else:
         store.transition(application_id, [current_state], "USER_INTERVENTION_REQUIRED",
                          "CHALLENGE_DETECTED")
@@ -585,7 +582,7 @@ def _questionnaire_with_mock_answer_bindings(questionnaire, bindings):
                             if isinstance(question.get("requirements"), dict) else {})
             label = question.get("label")
             if (isinstance(label, str)
-                    and normalize_mock_question(label) == normalize_mock_question(expected_label)):
+                    and same_mock_question(label, expected_label)):
                 fact = bindings.get(slot_id)
                 requirements["answer_ids"] = [fact.id] if fact is not None else [slot_id]
             else:
@@ -972,6 +969,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         page = None
         browser = None
         browser_profile = None
+        profile_use = None
         review_payload_error = None
         browser_events = []
         browser_failure_handled = False
@@ -1040,8 +1038,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 if barrier is not None:
                     _stop_for_detected_barrier(
                         store, application_id, barrier, current_state=current,
-                        browser_profile=browser_profile, root=root,
-                        provider=route["provider"], site=client.origin)
+                        profile_use=profile_use)
                     barrier_stopped = True
                 else:
                     store.transition(application_id, [current], "REVIEW_REQUIRED",
@@ -1115,6 +1112,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 )
             with sync_playwright() as playwright:
                 owned_session = None
+                profile_use = None
                 if application_context.browser_profile.scope == "OPERATION_EPHEMERAL_FIXTURE":
                     browser = playwright.chromium.launch(
                         headless=True, args=["--disable-gpu"],
@@ -1142,9 +1140,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 try:
                     if browser_profile is not None:
                         from services.applications.browser_profile_metadata import (
-                            record_browser_profile_use,
+                            DeferredProfileUse,
                         )
-                        record_browser_profile_use(
+                        profile_use = DeferredProfileUse(
                             root, browser_profile, provider=route["provider"], site=client.origin)
                     record_execution_context_opened(store, attempt_id, application_id)
 
@@ -1185,8 +1183,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     if barrier is not None:
                         return _stop_for_detected_barrier(
                             store, application_id, barrier,
-                            browser_profile=browser_profile, root=root,
-                            provider=route["provider"], site=client.origin)
+                            profile_use=profile_use)
                     store.transition(application_id, ["FILLING"], "FILLING", "DETECT_FORM")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     start_step("UPLOAD_RESUME")
@@ -1335,8 +1332,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     if barrier is not None:
                         return _stop_for_detected_barrier(
                             store, application_id, barrier,
-                            browser_profile=browser_profile, root=root,
-                            provider=route["provider"], site=client.origin)
+                            profile_use=profile_use)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     page.locator('[data-validated="true"]').wait_for()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
@@ -1344,8 +1340,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     if barrier is not None:
                         return _stop_for_detected_barrier(
                             store, application_id, barrier,
-                            browser_profile=browser_profile, root=root,
-                            provider=route["provider"], site=client.origin)
+                            profile_use=profile_use)
                     start_step("ANSWER_CUSTOM")
                     page.get_by_label("Application ID", exact=True).fill(application_id)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
@@ -1356,8 +1351,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         finish_step("FAILED")
                         return _stop_for_detected_barrier(
                             store, application_id, barrier,
-                            browser_profile=browser_profile, root=root,
-                            provider=route["provider"], site=client.origin)
+                            profile_use=profile_use)
                     page.get_by_label("Confirm fictional test submission").check()
                     finish_step("COMPLETED")
                     start_step("VALIDATE")
@@ -1372,8 +1366,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         finish_step("FAILED")
                         return _stop_for_detected_barrier(
                             store, application_id, barrier,
-                            browser_profile=browser_profile, root=root,
-                            provider=route["provider"], site=client.origin)
+                            profile_use=profile_use)
                     finish_step("COMPLETED")
                     store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
                     if not submit:
@@ -1439,7 +1432,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                                 raise
                             # The persistent context has exited. End the session:
                             # remove only ACEs absent from the pre-launch baseline.
-                            owned_session.end()
+                            session_ended = owned_session.end()
+                            if profile_use is not None:
+                                profile_use.write_after(session_ended)
                         else:
                             context.close()
                     finally:
