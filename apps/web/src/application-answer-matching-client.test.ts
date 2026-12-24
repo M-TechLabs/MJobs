@@ -8,9 +8,9 @@ import {
 } from './application-answer-matching-client';
 
 const candidates:ApplicationAnswerMatchCandidate[]=[
-  {answer_id:'exact-1',question:'How many years of experience?',text:'Seven years.',source:'Reviewed career profile answer',confidence:97,verified:true,user_approved:true,method:'EXACT_NORMALIZATION',score:1,explanation:'Question text is exactly normalized.'},
-  {answer_id:'fuzzy-1',question:'How many years of experience do you have?',text:'Seven years.',source:'Reviewed career profile answer',confidence:94,verified:true,user_approved:true,method:'FUZZY',score:0.82,explanation:'Question wording is a bounded fuzzy match.'},
-  {answer_id:'semantic-1',question:'Can you work weekends?',text:'Yes, with notice.',source:'Reviewed application answer',confidence:93,verified:true,user_approved:true,method:'CURATED_SEMANTIC',score:0.95,explanation:'Question wording matches the curated weekend availability paraphrase.'},
+  {answer_id:'exact-1',question:'How many years of experience?',text:'Seven years.',source:'Reviewed career profile answer',confidence:97,verified:true,user_approved:true,approved:true,method:'EXACT_NORMALIZATION',score:1,explanation:'Question text is exactly normalized.'},
+  {answer_id:'fuzzy-1',question:'How many years of experience do you have?',text:'Seven years.',source:'Reviewed career profile answer',confidence:94,verified:true,user_approved:true,approved:true,method:'FUZZY',score:0.82,explanation:'Question wording is a bounded fuzzy match.'},
+  {answer_id:'semantic-1',question:'Can you work weekends?',text:'Yes, with notice.',source:'Reviewed application answer',confidence:93,verified:true,user_approved:true,approved:true,method:'CURATED_SEMANTIC',score:0.95,explanation:'Question wording matches the curated weekend availability paraphrase.'},
 ];
 
 const storyReferences=[
@@ -200,6 +200,9 @@ describe('application answer matching API client',()=>{
     expect(selectApplicationAnswerSuggestion(
       {...result.candidates[2],verified:false},result.scope,scope,
     )).toEqual({ok:false,reason:'BELOW_THRESHOLD'});
+    expect(selectApplicationAnswerSuggestion(
+      {...result.candidates[2],approved:false},result.scope,scope,
+    )).toEqual({ok:false,reason:'APPROVAL_REQUIRED'});
     expect(selectApplicationAnswerSuggestion(
       {...result.candidates[2],user_approved:false},result.scope,scope,
     )).toEqual({ok:false,reason:'BELOW_THRESHOLD'});

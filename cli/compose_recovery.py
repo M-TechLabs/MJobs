@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 import httpx
 
+from cli.synthetic_approvals import approve_synthetic_answers
 from tests.integration.test_spine import PROFILE
 
 
@@ -1197,6 +1198,8 @@ def run(baseline_path, evidence_path, project_name, port, *, operation_timeout_s
             stopped = True
             profile = dict(PROFILE, id="recovery-fictional-" + uuid4().hex[:12])
             request("PUT", "/profiles", json=profile)
+            approve_synthetic_answers(
+                lambda path, body: request("POST", path, json=body), profile)
             queued = request("POST", "/discovery", json={"profile_id": profile["id"]})
             assert queued["state"] == "QUEUED"
             operation_id = _safe_operation_identifier(queued.get("operation_id"))

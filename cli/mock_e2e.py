@@ -11,6 +11,7 @@ from docx import Document
 import httpx
 from pypdf import PdfReader
 
+from cli.synthetic_approvals import approve_synthetic_answers
 from tests.integration.test_spine import PROFILE
 
 DOCUMENT_KINDS = ("cover-letter", "resume")
@@ -116,6 +117,7 @@ def run(api_url, evidence_path=None):
             raise RuntimeError("Expected local mode and external submission OFF")
         profile = dict(PROFILE, id="e2e-fictional-" + uuid4().hex[:12])
         call("PUT", "/profiles", json=profile)
+        approve_synthetic_answers(lambda path, body: call("POST", path, json=body), profile)
         discovery = call("POST", "/discovery", json={"profile_id": profile["id"]})
         wait(discovery["operation_id"])
         jobs = call("GET", "/jobs", params={"profile_id": profile["id"]})["jobs"]

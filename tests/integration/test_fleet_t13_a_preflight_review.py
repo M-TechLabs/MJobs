@@ -4,10 +4,14 @@ import tempfile
 
 from packages.persistence.store import Store
 from services.applications.preflight import (
-    build_preflight_result,
     latest_preflight,
     persist_preflight,
 )
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import approved_preflight
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 ROUTE = {"provider": "mock-ats", "tenant": "example", "requisition": "T13"}
@@ -44,7 +48,7 @@ def questionnaire(*, label=QUESTION, answer_ids=("weekends",)):
 
 def evaluate(answers, metadata=None, expected=None):
     profile = {"version": 1, "answers": answers}
-    return build_preflight_result(
+    return approved_preflight(
         profile, ROUTE, metadata or questionnaire(), {"resume"},
         expected_answer_review_fingerprints=expected,
     )
@@ -65,10 +69,10 @@ def test_question_bearing_approved_answer_is_gated_and_legacy_id_only_still_work
         "id": "weekends", "text": ANSWER, "source": "Synthetic provider slot",
         "confidence": 100, "verified": True, "user_approved": True,
     }]}
-    legacy = build_preflight_result(legacy_profile, ROUTE, questionnaire(), {"resume"})
+    legacy = approved_preflight(legacy_profile, ROUTE, questionnaire(), {"resume"})
     assert legacy["result"] == "PASS"
     assert "answer_review" not in legacy
-    legacy_with_expected_gate = build_preflight_result(
+    legacy_with_expected_gate = approved_preflight(
         legacy_profile, ROUTE, questionnaire(), {"resume"},
         expected_answer_review_fingerprints={},
     )
@@ -81,13 +85,13 @@ def test_raw_review_source_survives_normalization_and_binds_conflicts_changes_an
     normalized = saved()
     normalized.pop("question")
     profile = {"version": 1, "answers": [normalized]}
-    baseline = build_preflight_result(
+    baseline = approved_preflight(
         profile, ROUTE, questionnaire(), {"resume"},
         review_profile_answers=raw_answers,
     )
     assert baseline["result"] == "PASS"
 
-    conflict = build_preflight_result(
+    conflict = approved_preflight(
         profile, ROUTE, questionnaire(), {"resume"},
         review_profile_answers=[*raw_answers, saved("other", "No, I cannot work weekends.")],
     )
@@ -97,7 +101,7 @@ def test_raw_review_source_survives_normalization_and_binds_conflicts_changes_an
     changed_raw = [saved(text="No, I cannot work weekends.")]
     changed_normalized = [{**changed_raw[0]}]
     changed_normalized[0].pop("question")
-    changed = build_preflight_result(
+    changed = approved_preflight(
         {"version": 1, "answers": changed_normalized}, ROUTE, questionnaire(), {"resume"},
         expected_answer_review_fingerprints={
             "weekends": baseline["answer_review"][0]["fingerprint"],
@@ -107,7 +111,7 @@ def test_raw_review_source_survives_normalization_and_binds_conflicts_changes_an
     assert changed["result"] == "UNKNOWN"
     assert changed["answer_review"][0]["reason"] == "CHANGED_ANSWER"
 
-    strict_policy = build_preflight_result(
+    strict_policy = approved_preflight(
         profile, ROUTE, questionnaire(), {"resume"},
         answer_confidence_policy={
             "minimum_saved_answer_confidence": 100,
@@ -126,7 +130,7 @@ def test_raw_review_source_survives_normalization_and_binds_conflicts_changes_an
         "minimum_saved_answer_confidence": 95,
         "minimum_question_match_confidence": 0.75,
     }
-    low_question_answer = build_preflight_result(
+    low_question_answer = approved_preflight(
         {"version": 1, "answers": low_confidence_normalized},
         ROUTE, questionnaire(), {"resume"},
         answer_confidence_policy=saved_threshold_policy,
@@ -135,7 +139,7 @@ def test_raw_review_source_survives_normalization_and_binds_conflicts_changes_an
     assert low_question_answer["result"] == "UNKNOWN"
     assert low_question_answer["answer_review"][0]["reason"] == "UNKNOWN_ANSWER"
 
-    low_legacy_answer = build_preflight_result(
+    low_legacy_answer = approved_preflight(
         {"version": 1, "answers": low_confidence_normalized},
         ROUTE, questionnaire(), {"resume"},
         answer_confidence_policy=saved_threshold_policy,
@@ -144,7 +148,7 @@ def test_raw_review_source_survives_normalization_and_binds_conflicts_changes_an
     assert low_legacy_answer["result"] == "FAIL"
     assert low_legacy_answer["missing"][0]["answer_ids"] == ["weekends"]
 
-    malformed = build_preflight_result(
+    malformed = approved_preflight(
         profile, ROUTE, questionnaire(), {"resume"},
         review_profile_answers=[*raw_answers, "malformed row"],
     )
@@ -152,7 +156,7 @@ def test_raw_review_source_survives_normalization_and_binds_conflicts_changes_an
     assert malformed["answer_review"][0]["reason"] == "UNKNOWN_ANSWER"
 
     raw_legacy = [{key: value for key, value in raw_answers[0].items() if key != "question"}]
-    legacy = build_preflight_result(
+    legacy = approved_preflight(
         profile, ROUTE, questionnaire(), {"resume"}, review_profile_answers=raw_legacy,
     )
     assert legacy["result"] == "PASS"
@@ -185,7 +189,7 @@ def test_conflict_sensitive_and_changed_answers_require_review():
     assert changed["answer_review"][0]["reason"] == "CHANGED_ANSWER"
     assert changed["answer_review"][0]["review_required"] is True
 
-    policy_gated = build_preflight_result(
+    policy_gated = approved_preflight(
         {"version": 1, "answers": [saved()]}, ROUTE, questionnaire(), {"resume"},
         answer_confidence_policy={
             "minimum_saved_answer_confidence": 100,

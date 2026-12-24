@@ -33,6 +33,9 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
+from tests.answer_approval_fixtures import approvals_for, seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 def _track_fixture_store_disposal(monkeypatch, fixture_function):
@@ -494,6 +497,8 @@ def test_review_bindings_select_ashby_policy_only_for_ashby():
         },
         "reviewed_fields": ({"field_key": "email", "answer_id": "custom-email-1"},),
     }
+    reviewed_inputs["answer_approvals"] = approvals_for(reviewed_inputs["profile"]["answers"],
+                                                        "Custom email prompt")
     for provider in ("greenhouse", "lever", "ashby"):
         contract = freeze_fixture(
             provider=provider,

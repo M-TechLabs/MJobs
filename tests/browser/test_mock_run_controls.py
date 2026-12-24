@@ -26,6 +26,11 @@ from services.applications.attempt_history import read_attempt_history
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import record_approvals
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -38,7 +43,7 @@ class MockRunBrowserHarness(unittest.TestCase):
         self.fixture = self.enterContext(fixture_server())
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.addCleanup(self.store.engine.dispose)
-        self.store.migrate(); self.store.bind_workspace_mode("FIXTURE"); self.store.save_profile(dict(PROFILE))
+        self.store.migrate(); self.store.bind_workspace_mode("FIXTURE"); self.store.save_profile(dict(PROFILE)); record_approvals(self.store, "fixture")
         self.seed_workflow()
         app = create_app(self.store, self.fixture, self.root, "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
         self.socket = bound_browser_socket()

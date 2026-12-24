@@ -10,6 +10,10 @@ from packages.persistence import models as m
 from tests.integration import test_application_form_review_flow as base_flow
 from workers.tasks import execute_operation
 from services.applications import controlled_dry_run as service
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class ControlledApplicationDryRunTests(unittest.TestCase):

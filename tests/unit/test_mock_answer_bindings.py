@@ -1,9 +1,16 @@
 import unittest
 
 from services.applications.mock_answer_bindings import (
-    bind_mock_answer_slots,
+    bind_mock_answer_slots as bind_with_approvals,
     preflight_profile_answers,
 )
+from tests.answer_approval_fixtures import approvals_for
+
+
+def bind_mock_answer_slots(answers):
+    """Bind as if the user had approved each listed answer."""
+    return bind_with_approvals(answers, approvals_for(answers))
+
 
 
 def answer(answer_id, question="Country", **overrides):

@@ -17,6 +17,11 @@ from services.documents.answers import (
     match_answer_question,
     validate_answer_confidence_policy,
 )
+from services.documents.answer_approvals import is_answer_approved, question_key
+from services.documents.answer_confidence import (
+    confidence_allowed,
+    saved_match_confidence,
+)
 from services.documents.sensitive_answer_policy import classify_sensitive_category
 
 
@@ -124,9 +129,21 @@ def _snapshot_value(value):
     return {"invalid_type": type(value).__name__}
 
 
-def assess_answer_review(question, profile_answers, policy=None, *, expected_fingerprint=None):
+def _approval_binding(approvals, question):
+    """Bind a fingerprint to this question's approval so revocation changes it."""
+    key = question_key(question)
+    bound = sorted(item["text"] for item in approvals or ()
+                   if key and isinstance(item, dict) and item.get("question_key") == key
+                   and isinstance(item.get("text"), str))
+    return {"approved": bound} if bound else {}
+
+
+def assess_answer_review(question, profile_answers, policy=None, *, expected_fingerprint=None,
+                         approvals=()):
     """Assess one question against a bounded immutable saved-answer snapshot.
 
+    Only answers whose exact text the user approved for this question are
+    returned; anything else is APPROVAL_REQUIRED.
     ``matches`` contains IDs and matching evidence, never answer values. A
     conflicting, unknown, sensitive, or changed snapshot returns no reusable IDs.
     Consumers can bind a pending review to ``fingerprint`` and re-evaluate on
@@ -143,7 +160,9 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
     encoded_rows = sorted(json.dumps(row, sort_keys=True, ensure_ascii=True) for row in bindings)
     encoded = json.dumps({"schema": 1, "question": question if valid_question else None,
                           "answers": encoded_rows, "policy": policy,
-                          "valid_rows": valid_rows}, sort_keys=True, ensure_ascii=True)
+                          "valid_rows": valid_rows,
+                          **_approval_binding(approvals, question)},
+                         sort_keys=True, ensure_ascii=True)
     fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     def decision(reason, matches=None):
@@ -161,6 +180,8 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
         return decision("SENSITIVE_QUESTION")
 
     matches = []
+    approved = []
+    approved_values = set()
     values = set()
     ids = set()
     for row in rows:
@@ -176,6 +197,8 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
         match = match_answer_question(question, row["question"], policy["minimum_question_match_confidence"])
         if match is None:
             continue
+        if not confidence_allowed(saved_match_confidence(match), policy):
+            continue
         if row.get("requires_review") is True or row.get("allowed_for_auto_use") is False:
             return decision("CHANGED_ANSWER")
         if row["id"] in ids:
@@ -183,9 +206,14 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
         ids.add(row["id"])
         values.add(" ".join(row["text"].split()))
         matches.append({"answer_id": row["id"], **match})
-    if len(values) > 1:
+        if is_answer_approved(approvals, question, row["text"]):
+            approved.append(matches[-1])
+            approved_values.add(" ".join(row["text"].split()))
+    if not approved:
+        if len(values) > 1:
+            return decision("CONFLICTING_ANSWERS")
+        return decision("APPROVAL_REQUIRED" if matches else "UNKNOWN_ANSWER")
+    if len(approved_values) > 1:
         return decision("CONFLICTING_ANSWERS")
-    if not matches:
-        return decision("UNKNOWN_ANSWER")
-    matches.sort(key=lambda item: (-item["score"], item["answer_id"]))
-    return decision(None, matches)
+    approved.sort(key=lambda item: (-item["score"], item["answer_id"]))
+    return decision(None, approved)

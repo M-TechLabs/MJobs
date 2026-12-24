@@ -7,6 +7,9 @@ from sqlalchemy import update
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.answers.review import assess_answer_review
+from tests.answer_approval_fixtures import approvals_for, seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 QUESTION = "Can you work weekends?"
@@ -23,7 +26,8 @@ def test_answer_review_reopens_and_detects_durable_edit(tmp_path):
                      "user_approved": True, "confidence": 100}],
     })
     original = store.profile("synthetic-t13")
-    pending = assess_answer_review(QUESTION, original["answers"])
+    approvals = approvals_for(original["answers"], QUESTION)
+    pending = assess_answer_review(QUESTION, original["answers"], approvals=approvals)
     assert pending["review_required"] is False
     store.engine.dispose()
 
@@ -31,7 +35,8 @@ def test_answer_review_reopens_and_detects_durable_edit(tmp_path):
     try:
         current = reopened.profile("synthetic-t13")
         assert assess_answer_review(QUESTION, current["answers"],
-                                    expected_fingerprint=pending["fingerprint"]) == pending
+                                    expected_fingerprint=pending["fingerprint"],
+                                    approvals=approvals) == pending
 
         # A write interrupted before commit must leave the old snapshot intact.
         interrupted = deepcopy(current["answers"])
@@ -45,7 +50,8 @@ def test_answer_review_reopens_and_detects_durable_edit(tmp_path):
         intact = reopened.profile("synthetic-t13")
         assert intact["answers"][0]["text"] == "Yes"
         assert assess_answer_review(QUESTION, intact["answers"],
-                                    expected_fingerprint=pending["fingerprint"]) == pending
+                                    expected_fingerprint=pending["fingerprint"],
+                                    approvals=approvals) == pending
 
         # A committed user edit clears approval in the real profile store.
         edited = {**current, "answers": interrupted}
@@ -53,7 +59,8 @@ def test_answer_review_reopens_and_detects_durable_edit(tmp_path):
         changed = reopened.profile("synthetic-t13")
         assert changed["answers"][0]["user_approved"] is False
         resumed = assess_answer_review(QUESTION, changed["answers"],
-                                       expected_fingerprint=pending["fingerprint"])
+                                       expected_fingerprint=pending["fingerprint"],
+                                    approvals=approvals)
         assert resumed["reason"] == "CHANGED_ANSWER"
         assert resumed["matches"] == []
         assert assess_answer_review(QUESTION, changed["answers"])["reason"] == "UNKNOWN_ANSWER"

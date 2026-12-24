@@ -28,6 +28,10 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -710,11 +714,13 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                         ("PUT", "/profiles"),
                         ("POST", f"/profiles/fixture/applications/{application_ids['fixture']}/reprepare"),
                         ("PUT", "/profiles"),
+                        # Saving to the bank records approval of that exact answer.
+                        ("POST", "/profiles/fixture/answer-approvals"),
                         ("POST", f"/profiles/fixture/applications/{application_ids['fixture']}/reprepare"),
                         ("POST", f"/profiles/fixture/applications/{application_ids['fixture']}/reprepare"),
                         ("POST", f"/profiles/fixture/applications/{application_ids['fixture']}/answer-review-resumes"),
                     ])
-                    self.assertEqual(len(request_bodies), 6)
+                    self.assertEqual(len(request_bodies), 7)
                     for profile_id in ("fixture", "other-profile"):
                         self.assertFalse(any(
                             item.get("text") == "Synthetic application-only answer"
@@ -731,20 +737,20 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                             item.get("question") == QUESTION
                             and item.get("text") == MANUAL_ANSWER
                             for item in body["answers"]))
-                    self.assertEqual(set(request_bodies[3]), {
+                    self.assertEqual(set(request_bodies[4]), {
                         "expected_document_version", "expected_application_profile_version",
                         "expected_profile_version", "expected_state",
                     })
-                    self.assertEqual(request_bodies[3], request_bodies[4])
-                    self.assertEqual(set(request_bodies[5]), {
+                    self.assertEqual(request_bodies[4], request_bodies[5])
+                    self.assertEqual(set(request_bodies[6]), {
                         "request_id", "question_id", "question_fingerprint",
                         "form_fingerprint", "answer_id", "expected_profile_version",
                     })
-                    self.assertEqual(request_bodies[5]["question_id"], QUESTION_ID)
-                    self.assertEqual(request_bodies[5]["form_fingerprint"],
+                    self.assertEqual(request_bodies[6]["question_id"], QUESTION_ID)
+                    self.assertEqual(request_bodies[6]["form_fingerprint"],
                                      resumed_preflight["metadata_fingerprint"])
-                    self.assertEqual(request_bodies[5]["answer_id"], persisted["id"])
-                    self.assertEqual(request_bodies[5]["expected_profile_version"],
+                    self.assertEqual(request_bodies[6]["answer_id"], persisted["id"])
+                    self.assertEqual(request_bodies[6]["expected_profile_version"],
                                      saved_profile["version"])
                     self.assertGreater(store.count("documents"), documents_before)
                     self.assertEqual(store.count("application_attempts"), attempts_before + 3)

@@ -1,10 +1,44 @@
 import {describe,expect,it} from 'vitest';
-import {matchAnswerQuestion,suggestAnswers} from './answer-matching';
+import {
+  answerConfidenceAllowed,answerQuestionKey,matchAnswerQuestion,savedAnswerConfidence,suggestAnswers,
+  type AnswerApproval,type AnswerSuggestionPolicy,type ReusableAnswerCandidate,
+} from './answer-matching';
+
+const approval=(question:string,text:string):AnswerApproval=>
+  ({question,question_key:answerQuestionKey(question),text:text.trim(),fact_ids:[]});
+// Suggestions as they behave once the user has approved each listed answer for the asked question.
+const approvedSuggestions=(question:string,answers:ReusableAnswerCandidate[],policy?:AnswerSuggestionPolicy)=>
+  suggestAnswers(question,answers,policy,answers.map(answer=>approval(question,answer.text)));
 
 describe('application answer question matching',()=>{
   it('normalizes punctuation and case without upgrading the match method',()=>{
     expect(matchAnswerQuestion('How many years of experience?','HOW MANY YEARS OF EXPERIENCE!'))
-      .toEqual({method:'EXACT_NORMALIZATION',score:1});
+      .toEqual({method:'EXACT_NORMALIZATION',score:0.99});
+  });
+
+  it('keeps names for confidence tiers and their thresholds',()=>{
+    const confidence=savedAnswerConfidence(matchAnswerQuestion('Which tools do you use?','which tools do you use?'));
+    expect(confidence).toEqual({tier:'NORMALIZED_APPROVED',score:0.99,reason:'CASE_SPACING_OR_PUNCTUATION_VARIANT'});
+    expect(answerConfidenceAllowed(confidence,{tier_thresholds:{NORMALIZED_APPROVED:1}})).toBe(false);
+    expect(answerConfidenceAllowed({tier:'UNKNOWN',score:0.30,reason:'NO_MATCH_EVIDENCE'},
+      {tier_thresholds:{UNKNOWN:0}})).toBe(false);
+    expect(matchAnswerQuestion('Do you know C++?','Do you know C#?')).toBeNull();
+  });
+
+  it.each([
+    ['Which tools do you use for deployments?','I have PTSD.'],
+    ['Which tools do you use for deployments?','I use Terraform while I have asthma.'],
+    ['What is your salary?','900 USD a day'],
+    ['Are you 18+?','Yes'],
+    ['Which tools do you use?','Terraform'],
+  ])('never suggests an unapproved answer: %s / %s',(question,text)=>{
+    const bank=[{id:'saved',question,text,source:'synthetic',confidence:95,verified:true,user_approved:true}];
+    expect(suggestAnswers(question,bank)).toEqual([]);
+    expect(suggestAnswers(question,bank,undefined,[])).toEqual([]);
+    expect(suggestAnswers(question,bank,undefined,[approval(question,text+' changed')])).toEqual([]);
+    expect(suggestAnswers(question,bank,undefined,[approval('Another question?',text)])).toEqual([]);
+    expect(suggestAnswers(question.toUpperCase(),bank,undefined,[approval(question,text)])
+      .map(item=>item.answer.id)).toEqual(['saved']);
   });
 
   it('keeps symbol-bearing and non-ASCII subjects apart in every matching tier',()=>{
@@ -60,10 +94,10 @@ describe('application answer question matching',()=>{
     }];
     expect(matchAnswerQuestion(question,savedQuestion))
       .toEqual({method:'FUZZY',score:0.813});
-    expect(suggestAnswers(question,bank,{
+    expect(approvedSuggestions(question,bank,{
       minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.813,
     }).map(item=>[item.answer.id,item.match.score])).toEqual([['rounded',0.813]]);
-    expect(suggestAnswers(question,bank,{
+    expect(approvedSuggestions(question,bank,{
       minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.814,
     })).toEqual([]);
   });
@@ -122,7 +156,7 @@ describe('application answer question matching',()=>{
     const negative='Do you lack experience administering Linux servers in production?';
     expect(matchAnswerQuestion(positive,negative)).toBeNull();
     expect(matchAnswerQuestion(negative,positive)).toBeNull();
-    expect(suggestAnswers(positive,[{
+    expect(approvedSuggestions(positive,[{
       id:'lack-linux-experience',question:negative,
       text:'I lack Linux administration experience.',source:'Synthetic profile',
       confidence:95,verified:true,user_approved:true,
@@ -134,13 +168,13 @@ describe('application answer question matching',()=>{
     const negative='Are you not able to administer Linux servers in a production environment?';
     const unable='Are you unable to administer Linux servers in a production environment?';
     expect(matchAnswerQuestion(negative,positive)).toBeNull();
-    expect(suggestAnswers(negative,[{
+    expect(approvedSuggestions(negative,[{
       id:'linux-admin',question:positive,text:'I administer Linux servers.',
       source:'Synthetic profile',confidence:95,verified:true,user_approved:true,
     }])).toEqual([]);
     expect(matchAnswerQuestion(unable,positive)).toBeNull();
     expect(matchAnswerQuestion(positive,unable)).toBeNull();
-    expect(suggestAnswers(unable,[{
+    expect(approvedSuggestions(unable,[{
       id:'linux-admin',question:positive,text:'I administer Linux servers.',
       source:'Synthetic profile',confidence:95,verified:true,user_approved:true,
     }])).toEqual([]);
@@ -151,7 +185,7 @@ describe('application answer question matching',()=>{
     const negative='Are you incapable of administering Linux servers in production?';
     expect(matchAnswerQuestion(positive,negative)).toBeNull();
     expect(matchAnswerQuestion(negative,positive)).toBeNull();
-    expect(suggestAnswers(positive,[{
+    expect(approvedSuggestions(positive,[{
       id:'incapable-linux-admin',question:negative,
       text:'I am not capable of administering Linux servers.',source:'Synthetic profile',
       confidence:95,verified:true,user_approved:true,
@@ -190,7 +224,7 @@ describe('application answer question matching',()=>{
       'Can you administer Linux servers?',
       "Can't you administer Linux servers?",
     )).toBeNull();
-    expect(suggestAnswers('Have you not supported production systems?',[{
+    expect(approvedSuggestions('Have you not supported production systems?',[{
       id:'production-systems',question:'Have you supported production systems?',
       text:'I have supported synthetic production systems.',source:'Synthetic profile',
       confidence:95,verified:true,user_approved:true,
@@ -253,7 +287,7 @@ describe('application answer question matching',()=>{
       'Which ITSM tools have you used?',
       'Which IT service desk tools have you used?',
     )).toBeNull();
-    expect(suggestAnswers('Which ITSM tools have you used?',[{
+    expect(approvedSuggestions('Which ITSM tools have you used?',[{
       id:'itsm-tools',question:'Which IT service management tools have you used?',
       text:'Synthetic reviewed answer',source:'Synthetic IT operations inventory',
       confidence:93,verified:true,user_approved:true,
@@ -276,7 +310,7 @@ describe('application answer question matching',()=>{
     const expanded='Which customer relationship management systems have you used?';
     expect(matchAnswerQuestion(query,expanded)).toEqual({method:'CURATED_SEMANTIC',score:0.95});
     expect(matchAnswerQuestion(query,'Which customer response management systems have you used?')).toBeNull();
-    expect(suggestAnswers(query,[{
+    expect(approvedSuggestions(query,[{
       id:'crm-tools',question:expanded,text:'Synthetic reviewed answer',
       source:'Synthetic software inventory',confidence:93,verified:true,user_approved:true,
     }],{minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.97})).toEqual([]);
@@ -344,7 +378,7 @@ describe('application answer question matching',()=>{
       'Are you open to relocation?',
       'Are you willing to work in the office?',
     )).toBeNull();
-    expect(suggestAnswers('Are you open to relocation?',[{
+    expect(approvedSuggestions('Are you open to relocation?',[{
       id:'relocation',question:'Are you willing to relocate?',
       text:'Synthetic preference answer',source:'Synthetic profile',
       confidence:93,verified:true,user_approved:true,
@@ -408,12 +442,12 @@ describe('application answer question matching',()=>{
       {id:'unverified',question:'How many years of professional experience have you had?',text:'unreviewed',source:'synthetic profile',confidence:99,verified:false,user_approved:true},
       {id:'low-confidence',question:'How many years of professional experience have you had?',text:'uncertain',source:'synthetic profile',confidence:79,verified:true,user_approved:true},
     ];
-    const suggestions=suggestAnswers('How many years of professional experience have you had?',bank);
+    const suggestions=approvedSuggestions('How many years of professional experience have you had?',bank);
     expect(suggestions.map(item=>[item.answer.id,item.match.method,item.match.score])).toEqual([
       ['exact','EXACT_NORMALIZATION',1],
       ['fuzzy','FUZZY',0.9],
     ]);
-    expect(suggestAnswers('Are you authorized to work in the US?',bank)).toEqual([]);
-    expect(suggestAnswers('Have you ever been convicted of a crime?',bank)).toEqual([]);
+    expect(approvedSuggestions('Are you authorized to work in the US?',bank)).toEqual([]);
+    expect(approvedSuggestions('Have you ever been convicted of a crime?',bank)).toEqual([]);
   });
 });

@@ -11,18 +11,31 @@ from services.answers.review import assess_answer_review, is_review_sensitive_qu
 from services.answers.explicit_value_policy import recognize_explicit_question
 from services.career_profile.story_bank import StoryBankError, list_stories
 from services.documents import answers as answer_service
+from services.documents.answer_confidence import (
+    confidence_allowed,
+    saved_match_confidence,
+    unknown_confidence,
+)
+from services.documents.answer_approvals import (
+    active_answer_approvals,
+    approve_answer,
+    is_answer_approved,
+    revoke_answer_approval,
+)
+from services.documents.generated_answers import propose_generated_factual_answer
 from services.documents.tailor import target_fingerprint
 
 
 _EXPLANATIONS = {
-    "EXACT_NORMALIZATION": "The saved question matches after case and punctuation normalization.",
-    "CURATED_SEMANTIC": "The saved question matches a curated ordinary paraphrase.",
-    "FUZZY": "The saved question meets the configured high-confidence wording threshold.",
+    "EXACT_APPROVED": "The saved question is identical to this question.",
+    "NORMALIZED_APPROVED": "The saved question differs only in case, spacing, or punctuation.",
+    "STRONG_SEMANTIC": "The saved question matches a curated ordinary paraphrase.",
+    "FUZZY_APPROVED": "The saved question meets the configured high-confidence wording threshold.",
 }
 _MAX_CANDIDATES = 3
 
 
-def _candidate_matches(question, profile_answers, policy):
+def _candidate_matches(question, profile_answers, policy, approvals=()):
     candidates = []
     if not isinstance(profile_answers, (list, tuple)):
         return candidates
@@ -54,6 +67,11 @@ def _candidate_matches(question, profile_answers, policy):
         )
         if match is None:
             continue
+        tier = saved_match_confidence(match)
+        if tier["tier"] not in _EXPLANATIONS:
+            continue
+        if not confidence_allowed(tier, policy):
+            continue
         candidates.append({
             "answer_id": answer_id,
             "question": saved_question,
@@ -62,11 +80,15 @@ def _candidate_matches(question, profile_answers, policy):
             "confidence": confidence,
             "verified": True,
             "user_approved": True,
+            "approved": is_answer_approved(approvals, question, answer_text),
             "method": match["method"],
             "score": match["score"],
-            "explanation": _EXPLANATIONS[match["method"]],
+            "explanation": _EXPLANATIONS[tier["tier"]],
+            "confidence_tier": tier["tier"],
+            "confidence_reason": tier["reason"],
         })
-    candidates.sort(key=lambda candidate: (-candidate["score"], candidate["answer_id"]))
+    candidates.sort(key=lambda candidate: (
+        not candidate["approved"], -candidate["score"], candidate["answer_id"]))
     return candidates[:_MAX_CANDIDATES]
 
 
@@ -156,6 +178,36 @@ def create_application_answer_matching_router(store) -> APIRouter:
     """Build an advisory matching endpoint; selection and export remain separate."""
     router = APIRouter()
 
+    def _profile_or_404(profile_id):
+        try:
+            return store.profile(profile_id)
+        except NoResultFound:
+            raise HTTPException(404, {"code": "ANSWER_MATCH_PROFILE_NOT_FOUND"}) from None
+
+    @router.get("/profiles/{profile_id}/answer-approvals")
+    def list_answer_approvals(profile_id: str):
+        return {"approvals": active_answer_approvals(store, _profile_or_404(profile_id))}
+
+    @router.post("/profiles/{profile_id}/answer-approvals")
+    def create_answer_approval(profile_id: str, payload: object = Body(...)):
+        """Record the user's deliberate approval of one exact answer."""
+        if (not isinstance(payload, dict)
+                or set(payload) not in ({"question", "text"}, {"question", "text", "fact_ids"})):
+            raise HTTPException(422, {"code": "ANSWER_APPROVAL_INVALID"})
+        _profile_or_404(profile_id)
+        try:
+            approval = approve_answer(store, profile_id, payload["question"], payload["text"],
+                                      payload.get("fact_ids"))
+        except ValueError as error:
+            raise HTTPException(422, {"code": str(error)}) from None
+        return {"approval": approval, "external_submission": "OFF"}
+
+    @router.delete("/profiles/{profile_id}/answer-approvals/{approval_id}")
+    def delete_answer_approval(profile_id: str, approval_id: str):
+        if not revoke_answer_approval(store, profile_id, approval_id):
+            raise HTTPException(404, {"code": "ANSWER_APPROVAL_NOT_FOUND"})
+        return {"revoked": approval_id}
+
     @router.post("/profiles/{profile_id}/applications/{application_id}/answers/match")
     def match_application_answers(profile_id: str, application_id: str,
                                   payload: object = Body(...)):
@@ -200,17 +252,23 @@ def create_application_answer_matching_router(store) -> APIRouter:
         job_fingerprint = target_fingerprint(job)
 
         policy = answer_service.get_answer_confidence_policy(store, profile_id)
+        approvals = active_answer_approvals(store, profile)
         answer_review = assess_answer_review(
             question,
             profile.get("answers", []),
             policy,
             expected_fingerprint=payload.get("expected_fingerprint"),
+            approvals=approvals,
         )
         matching_answer_ids = {
             match["answer_id"] for match in answer_review["matches"]
         }
-        candidates = _candidate_matches(question, profile.get("answers", []), policy)
-        if answer_review["review_required"]:
+        candidates = _candidate_matches(
+            question, profile.get("answers", []), policy, approvals)
+        if answer_review["reason"] == "APPROVAL_REQUIRED":
+            # Offered for the user to approve; none is usable yet.
+            pass
+        elif answer_review["review_required"]:
             candidates = []
         else:
             candidates = [candidate for candidate in candidates
@@ -239,6 +297,7 @@ def create_application_answer_matching_router(store) -> APIRouter:
             current_profile.get("answers", []),
             current_policy,
             expected_fingerprint=answer_review["fingerprint"],
+            approvals=active_answer_approvals(store, current_profile),
         )
         if current_answer_review["reason"] == "CHANGED_ANSWER":
             raise HTTPException(
@@ -257,17 +316,92 @@ def create_application_answer_matching_router(store) -> APIRouter:
                 409, {"code": "ANSWER_MATCH_CONTEXT_STALE"},
             )
 
+        if answer_review["review_required"]:
+            answer_confidence = unknown_confidence(answer_review["reason"])
+        elif candidates:
+            answer_confidence = saved_match_confidence(candidates[0])
+        else:
+            answer_confidence = unknown_confidence("NO_ELIGIBLE_SAVED_ANSWER")
+
         return {
             "profile_id": profile_id,
             "application_id": application_id,
             "question": question,
             "candidates": candidates,
+            "answer_confidence": answer_confidence,
             "review_gate": {
                 "review_required": answer_review["review_required"],
                 "reason": answer_review["reason"],
                 "fingerprint": answer_review["fingerprint"],
             },
             "story_references": story_references,
+        }
+
+    @router.post("/profiles/{profile_id}/applications/{application_id}/answers/generate-factual")
+    def generate_factual_answer(profile_id: str, application_id: str,
+                                payload: object = Body(...)):
+        if (not isinstance(payload, dict)
+                or set(payload) not in ({"question"}, {"question", "fact_ids"})
+                or not isinstance(payload.get("question"), str)
+                or not payload["question"].strip()
+                or len(payload["question"]) > 2000):
+            raise HTTPException(422, {"code": "ANSWER_GENERATION_INVALID_REQUEST"})
+        fact_ids = payload.get("fact_ids")
+        if "fact_ids" in payload:
+            if (not isinstance(fact_ids, list) or not fact_ids or len(fact_ids) > 20
+                    or any(not isinstance(fact_id, str) or not fact_id.strip()
+                           or len(fact_id) > 128 for fact_id in fact_ids)
+                    or len(set(fact_ids)) != len(fact_ids)):
+                raise HTTPException(422, {"code": "ANSWER_GENERATION_INVALID_REQUEST"})
+        question = payload["question"].strip()
+        explicit_question = recognize_explicit_question(question)
+        if is_review_sensitive_question(question) and explicit_question is None:
+            raise HTTPException(422, {
+                "code": "ANSWER_GENERATION_SENSITIVE_QUESTION",
+                "review_gate": {"review_required": True, "reason": "SENSITIVE_QUESTION"},
+            })
+        try:
+            profile = store.profile(profile_id)
+        except NoResultFound:
+            raise HTTPException(404, {"code": "ANSWER_MATCH_PROFILE_NOT_FOUND"}) from None
+        try:
+            application = store.application(application_id)
+        except NoResultFound:
+            raise HTTPException(404, {"code": "ANSWER_MATCH_APPLICATION_NOT_FOUND"}) from None
+        if application["profile_id"] != profile_id:
+            raise HTTPException(404, {"code": "ANSWER_MATCH_APPLICATION_NOT_FOUND"})
+        job = _application_job(store, profile_id, application)
+        job_fingerprint = target_fingerprint(job)
+        policy = answer_service.get_answer_confidence_policy(store, profile_id)
+        proposal = propose_generated_factual_answer(
+            question, profile.get("facts", []), policy, fact_ids=fact_ids,
+            approvals=active_answer_approvals(store, profile))
+
+        try:
+            current_profile = store.profile(profile_id)
+            current_application = store.application(application_id)
+            current_job = _application_job(store, profile_id, current_application)
+        except NoResultFound:
+            raise HTTPException(409, {"code": "ANSWER_MATCH_CONTEXT_STALE"}) from None
+        if (current_application.get("profile_id") != profile_id
+                or current_application.get("job_id") != job["id"]
+                or current_profile.get("version") != profile.get("version")
+                or target_fingerprint(current_job) != job_fingerprint):
+            raise HTTPException(409, {"code": "ANSWER_MATCH_CONTEXT_STALE"})
+
+        return {
+            "profile_id": profile_id,
+            "application_id": application_id,
+            "question": question,
+            "generated_answer": proposal,
+            "answer_confidence": proposal["answer_confidence"],
+            "review_gate": {
+                "review_required": proposal["review_required"],
+                "reason": (proposal["answer_confidence"]["reason"]
+                           if not proposal["generated"]
+                           else "APPROVAL_REQUIRED" if proposal["review_required"] else None),
+            },
+            "external_submission": "OFF",
         }
 
     return router

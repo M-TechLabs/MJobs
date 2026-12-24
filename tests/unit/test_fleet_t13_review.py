@@ -3,7 +3,14 @@ from copy import deepcopy
 
 import pytest
 
-from services.answers.review import assess_answer_review
+from services.answers.review import assess_answer_review as assess_with_approvals
+from tests.answer_approval_fixtures import approvals_for
+
+
+def assess_answer_review(question, rows, *args, **kwargs):
+    """Assess as if the user had approved each listed answer for this question."""
+    return assess_with_approvals(question, rows, *args,
+                                 approvals=approvals_for(rows, question), **kwargs)
 
 
 QUESTION = "Can you work weekends?"

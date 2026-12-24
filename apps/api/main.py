@@ -53,6 +53,7 @@ from services.discovery.search_profiles import (
 )
 from services.discovery.jobs_query_policy import JobsMembershipContext, JobsMembershipQuery, resolve_jobs_membership
 from services.discovery.skill_taxonomy import SKILL_TAXONOMY
+from services.documents.answer_approvals import active_answer_approvals
 from services.documents.answers import (
     DEFAULT_ANSWER_CONFIDENCE_POLICY, get_answer_confidence_policy,
     save_answer_confidence_policy, validate_answer_export_application_id,
@@ -348,10 +349,22 @@ class AICostPolicyInput(BaseModel):
         return self
 
 
+class AnswerConfidenceTierThresholdsInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    EXACT_APPROVED: float = Field(default=1.0, ge=0, le=1)
+    NORMALIZED_APPROVED: float = Field(default=0.99, ge=0, le=1)
+    STRONG_SEMANTIC: float = Field(default=0.95, ge=0, le=1)
+    FUZZY_APPROVED: float = Field(default=0.75, ge=0, le=1)
+    GENERATED_FACTUAL: float = Field(default=0.85, ge=0, le=1)
+    UNKNOWN: float = Field(default=0.30, ge=0, le=1)
+
+
 class AnswerConfidencePolicyInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     minimum_saved_answer_confidence: int = Field(ge=80, le=100)
     minimum_question_match_confidence: float = Field(ge=0.75, le=1)
+    tier_thresholds: AnswerConfidenceTierThresholdsInput = Field(
+        default_factory=AnswerConfidenceTierThresholdsInput)
 
 
 class ProviderCredentialInput(BaseModel):
@@ -580,12 +593,20 @@ class ApplicationAnswerItem(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     text: str = Field(min_length=1, max_length=10000)
     answer_id: str | None = Field(default=None, min_length=1, max_length=128)
+    generated_fact_ids: list[Annotated[
+        str, Field(strict=True, min_length=1, max_length=128)
+    ]] | None = Field(default=None, min_length=1, max_length=20)
     reviewed: bool
 
     @model_validator(mode='after')
     def explicit_review_and_text(self):
         if not self.reviewed or not self.question.strip() or not self.text.strip():
             raise ValueError('Every answer must contain user text and deliberate review')
+        if self.answer_id is not None and self.generated_fact_ids is not None:
+            raise ValueError('An answer cannot be both reused and generated')
+        if (self.generated_fact_ids is not None
+                and len(set(self.generated_fact_ids)) != len(self.generated_fact_ids)):
+            raise ValueError('Generated factual evidence must be unique')
         return self
 
 
@@ -3288,7 +3309,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if application["profile_id"] != profile_id:
             raise NoResultFound("Application is not owned by this profile")
         # Expose only the active profile bank inside its profile-scoped route.
-        return {"answers": store.profile(profile_id).get("answers", [])}
+        profile = store.profile(profile_id)
+        return {"answers": profile.get("answers", []),
+                "approvals": active_answer_approvals(store, profile)}
 
     @app.post("/profiles/{profile_id}/applications/{application_id}/sensitive-answer-suggestion")
     def sensitive_answer_suggestion(profile_id: str, application_id: str,

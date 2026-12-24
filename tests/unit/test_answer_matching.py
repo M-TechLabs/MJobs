@@ -31,7 +31,7 @@ class AnswerMatchingTests(unittest.TestCase):
     def test_neutral_place_name_does_not_signal_a_lack_of_experience(self):
         question = "Have you supported clients in Lackawanna County offices?"
         self.assertEqual(self.matcher()(question, question.upper()), {
-            "method": "EXACT_NORMALIZATION", "score": 1.0,
+            "method": "EXACT_NORMALIZATION", "score": 0.99,
         })
         self.assertEqual(self.matcher()(
             "What cloud providers have you used in Lackawanna County?",
@@ -41,7 +41,7 @@ class AnswerMatchingTests(unittest.TestCase):
     def test_exact_normalization_matches_only_case_and_punctuation_variants(self):
         result = self.matcher()("How many years of experience?", "HOW MANY YEARS OF EXPERIENCE!")
 
-        self.assertEqual(result, {"method": "EXACT_NORMALIZATION", "score": 1.0})
+        self.assertEqual(result, {"method": "EXACT_NORMALIZATION", "score": 0.99})
 
     def test_symbols_and_non_ascii_letters_keep_different_subjects_apart(self):
         match = self.matcher()
@@ -119,7 +119,7 @@ class AnswerMatchingTests(unittest.TestCase):
         self.assertIsNone(match(" *", "*"))
         self.assertIsNone(match(" -", "-"))
         self.assertIsNone(match("* ?", "?"))
-        self.assertEqual(match("* ?", "*"), {"method": "EXACT_NORMALIZATION", "score": 1.0})
+        self.assertEqual(match("* ?", "*"), {"method": "EXACT_NORMALIZATION", "score": 0.99})
 
     def test_inserting_any_kept_character_changes_the_key(self):
         whitespace = set("\t\n\v\f\r \x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000")

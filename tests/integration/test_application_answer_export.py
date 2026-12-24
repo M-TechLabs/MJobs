@@ -16,6 +16,10 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from sqlalchemy import select, update
 from tests.integration.test_spine import PROFILE
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class ApplicationAnswerExportTests(unittest.TestCase):
@@ -32,6 +36,11 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.application_id = prepare(self.store, job['id'], 'fixture', self.root)
         self.export_url = f'/profiles/fixture/applications/{self.application_id}/answers/export'
         self.client = TestClient(create_app(self.store, 'http://127.0.0.1:1', self.root))
+
+    def approve(self, question, text):
+        response = self.client.post('/profiles/fixture/answer-approvals',
+                                    json={'question': question, 'text': text})
+        self.assertEqual(response.status_code, 200, response.text)
 
     def put_profile(self, profile):
         payload = dict(profile)
@@ -52,20 +61,23 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         other_endpoint = '/profiles/other/application-answer-confidence-thresholds'
         defaults = self.client.get(endpoint)
         self.assertEqual(defaults.status_code, 200, defaults.text)
-        self.assertEqual(defaults.json()['policy'], {
+        default_policy = {
             'minimum_saved_answer_confidence': 80,
             'minimum_question_match_confidence': 0.75,
-        })
+            'tier_thresholds': {
+                'EXACT_APPROVED': 1.0, 'NORMALIZED_APPROVED': 0.99,
+                'STRONG_SEMANTIC': 0.95, 'FUZZY_APPROVED': 0.75,
+                'GENERATED_FACTUAL': 0.85, 'UNKNOWN': 0.3,
+            },
+        }
+        self.assertEqual(defaults.json()['policy'], default_policy)
 
         saved = self.client.put(endpoint, json={
             'minimum_saved_answer_confidence': 90,
             'minimum_question_match_confidence': 0.9,
         })
         self.assertEqual(saved.status_code, 200, saved.text)
-        self.assertEqual(self.client.get(other_endpoint).json()['policy'], {
-            'minimum_saved_answer_confidence': 80,
-            'minimum_question_match_confidence': 0.75,
-        })
+        self.assertEqual(self.client.get(other_endpoint).json()['policy'], default_policy)
         self.assertEqual(self.client.get(
             '/profiles/missing/application-answer-confidence-thresholds').status_code, 404)
 
@@ -77,6 +89,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(self.client.get(endpoint).json()['policy'], {
             'minimum_saved_answer_confidence': 90,
             'minimum_question_match_confidence': 0.9,
+            'tier_thresholds': default_policy['tier_thresholds'],
         })
 
     def test_invalid_answer_confidence_thresholds_are_rejected(self):
@@ -128,6 +141,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
             'question': 'How many years of professional experience have you had?',
             'answer_id': 'years-experience', 'text': 'Five synthetic years', 'reviewed': True,
         }
+        self.approve(item['question'], item['text'])
         self.assertEqual(self.client.put(policy_url, json={
             'minimum_saved_answer_confidence': 85,
             'minimum_question_match_confidence': 0.9,
@@ -265,7 +279,13 @@ class ApplicationAnswerExportTests(unittest.TestCase):
                          'How many years of experience?')
         self.assertEqual(row['generation_context']['items'][0]['match_method'],
                          'EXACT_NORMALIZATION')
-        self.assertEqual(row['generation_context']['items'][0]['match_score'], 1.0)
+        # The export question differs from the saved one only in case.
+        self.assertEqual(row['generation_context']['items'][0]['match_score'], 0.99)
+        self.assertEqual(row['generation_context']['items'][0]['confidence_tier'],
+                         'NORMALIZED_APPROVED')
+        self.assertEqual(row['generation_context']['items'][0]['confidence_tier_score'], 0.99)
+        self.assertEqual(row['generation_context']['items'][0]['confidence_reason'],
+                         'CASE_SPACING_OR_PUNCTUATION_VARIANT')
         self.assertEqual(row['profile_version'], self.client.get('/profiles/fixture').json()['version'])
         before = [e for e in self.client.get('/profiles/fixture/audit-history').json()['events']
                   if e['type'] == 'APPLICATION_ANSWERS_EXPORTED']
@@ -342,6 +362,12 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         ])
         saved = self.put_profile(profile)
         self.assertEqual(saved.status_code, 200, saved.text)
+        for asked, answer in zip((
+                'How many years of professional experience have you had?',
+                'What coding languages have you worked with?',
+                'What cloud providers have you used?',
+                'Which ITSM tools have you used?'), profile['answers']):
+            self.approve(asked, answer['text'])
 
         response = self.client.post(self.export_url, json={
             'profile_id': 'fixture',
@@ -439,7 +465,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         saved = self.put_profile(profile)
         self.assertEqual(saved.status_code, 200, saved.text)
 
-        response = self.client.post(self.export_url, json={
+        request = {
             'profile_id': 'fixture',
             'items': [{
                 'question': 'Are you available to work weekends?',
@@ -447,7 +473,12 @@ class ApplicationAnswerExportTests(unittest.TestCase):
                 'text': profile['answers'][0]['text'],
                 'reviewed': True,
             }],
-        })
+        }
+        # A paraphrase of the approved question is a new question.
+        unapproved = self.client.post(self.export_url, json=request)
+        self.assertEqual(unapproved.status_code, 422, unapproved.text)
+        self.approve('Are you available to work weekends?', profile['answers'][0]['text'])
+        response = self.client.post(self.export_url, json=request)
         self.assertEqual(response.status_code, 201, response.text)
         document_id = response.json()['document_id']
         self.assertEqual(response.json()['external_submission'], 'OFF')

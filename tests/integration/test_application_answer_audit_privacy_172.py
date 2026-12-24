@@ -10,6 +10,10 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 import tests.integration.test_application_answer_export as answer_export_fixture
 from tests.integration.test_spine import PROFILE
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class TestApplicationAnswerAuditPrivacy(unittest.TestCase):

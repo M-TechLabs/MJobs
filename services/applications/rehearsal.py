@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from packages.persistence import models as m
 from services.applications.form_review_providers import normalize_application_route
+from services.documents.answer_approvals import active_answer_approvals, is_answer_approved
 from services.documents.answers import match_answer_question
 
 
@@ -247,7 +248,7 @@ def _contact_value(profile, key, field_type):
     return value
 
 
-def _approved_answer(profile, key):
+def _approved_answer(profile, key, approvals=()):
     question = _ANSWER_QUESTIONS.get(key)
     if question is None:
         return None, "UNKNOWN_FIELD"
@@ -266,6 +267,8 @@ def _approved_answer(profile, key):
     value = answer.get("text")
     if not isinstance(value, str) or not value.strip() or len(value) > _MAX_VALUE_LENGTH:
         return None, "ANSWER_NOT_VERIFIED"
+    if not is_answer_approved(approvals, question, value):
+        return None, "ANSWER_APPROVAL_REQUIRED"
     return value, None
 
 
@@ -367,6 +370,7 @@ def build_rehearsal(store, profile_id, application_id, *, _controlled=None) -> d
     elif not analysis["fields"]:
         blockers.append("FORM_HAS_NO_REVIEWABLE_FIELDS")
     docs, selected = _documents(store, application, profile["version"], _controlled_fixture=_controlled is not None)
+    approvals = active_answer_approvals(store, profile)
     preview_fields = []
     for field in analysis["fields"]:
         key = field["name"] or field["id"] or "unidentified_field"
@@ -395,7 +399,7 @@ def build_rehearsal(store, profile_id, application_id, *, _controlled=None) -> d
             if value is not None:
                 source = "CONTACT"
             else:
-                value, reason_code = _approved_answer(profile, key)
+                value, reason_code = _approved_answer(profile, key, approvals)
                 if value is not None:
                     source = "VERIFIED_ANSWER"
 

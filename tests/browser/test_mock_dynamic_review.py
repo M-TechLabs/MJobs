@@ -19,6 +19,11 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from services.applications.attempt_history import read_attempt_history
 from tests.browser import test_mock_run_controls as flow
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import approved_preflight
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 _THREAD_ERROR_CLASS_ENUMS = {
@@ -505,7 +510,7 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                 question.update({"type": "select", "tag": "select",
                                  "input_type": "select-one",
                                  "options": ["United States", "Canada"]})
-        preflight = build_preflight_result(self.store.profile("fixture"), route, questionnaire,
+        preflight = approved_preflight(self.store.profile("fixture"), route, questionnaire,
             {"resume", "cover-letter"}, application_id=self.app_id)
         preflight["metadata_fingerprint"] = questionnaire_fingerprint(questionnaire)
         mock_adapter._include_question_shape(

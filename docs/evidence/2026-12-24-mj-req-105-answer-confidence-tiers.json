@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-105-ANSWER-CONFIDENCE-TIERS-LOCAL-20261224",
+  "recorded_at_utc": "2026-12-24T03:06:34Z",
+  "result": "PARTIAL",
+  "issue": 106,
+  "requirement_id": "MJ-REQ-105",
+  "base_main": "64aa8f6f30a697969a78efa10113a1502f9c16d5",
+  "original_tested_commit": "7082c4bb96e8f2bde2fa76dc1f990385b5204b30",
+  "original_tested_tree": "c79b29fc188c2f9e015155e519d3fe73746ffbc1",
+  "prior_tested_commit": "7f13ae3ad364757f81e2cb8e67bfe5da6829fb84",
+  "prior_tested_tree": "c1d66de6ada41aee6ba7ae35a7861097b0f3b016",
+  "tested_commit": "01053f095394c2c490320728dcaadba50ed7d419",
+  "tested_tree": "a55fae5b1a9658dddfecd8f9e2e1b0939b0fb9b3",
+  "chained_migration_dependency": "Migration 20261224aa01 now revises 20261223ak01. PR #2004 was still open in the merge queue at position 11 when this fix was committed, so its 20261223ak01 migration file and its robust single-head audit migration test were copied byte-identically from #2004 head ab4f631fc7eed9999b2451150b201bdaa2f0d5ef; one Alembic head remains 20261224aa01.",
+  "source_blobs": {
+    "apps/api/application_answer_matching.py": "95789a9f24acdb54aca0876c049144687c006117",
+    "apps/api/main.py": "5f0672fa4bf78decb684b4de104df2a77f30d6c6",
+    "apps/web/src/answer-automatic-policy.ts": "959465c763041f395556b8ea9d76bc1af2bd066d",
+    "apps/web/src/answer-matching.ts": "0e6c515f8f17f2a5dfcbf3351315cb3189d74a40",
+    "apps/web/src/answer-question-classifier-corpus.v1.json": "fd5a5b2ef4c96a008a07c210357d5665e806c48b",
+    "apps/web/src/application-answer-matching-client.ts": "dd717e70e50192bad1e5c6812cd5e26cf2653e44",
+    "apps/web/src/application-answer-matching.tsx": "7ee764fddc99adcda4e9b93873a499a8fdf08760",
+    "apps/web/src/document-history.tsx": "b1575007716a55c1f5fb7e0eecf5d2e1239777a3",
+    "apps/web/src/main.tsx": "e5fc5d0f6a7c3d7184d3492de195b751ad4fa9cb",
+    "migrations/versions/20261223ak01_application_kit_manifests.py": "addb7c4eca05f285cc27a9595574aedcdede8b7f",
+    "migrations/versions/20261224aa01_answer_confidence_tier_thresholds.py": "c2e54f918e9f3d356b1ba86f3cfb55947c35c1af",
+    "packages/persistence/models.py": "27b9b456ed24c23f8d5362005f204b5ff30e2bbe",
+    "packages/persistence/profile_restore.py": "6c0aace8150000024a00d4baa824513d05b62807",
+    "apps/web/src/saved-answer-question-policy.ts": "b79af0602e76e0401b66b14ede87a0711474c4a3",
+    "services/answers/review.py": "35978ff5587a0b2e161ae1266d5bec670b05a0bb",
+    "services/data_export.py": "7ba72e8af910811f3cbe620c7b875a94bc71bff1",
+    "services/documents/answer_automatic_policy.py": "1e69c2220defd91ba926b65402527a1139986855",
+    "services/documents/answer_confidence.py": "bbc7be541aaa3e1e66364bdbb814a53ee375ad2e",
+    "services/documents/answers.py": "2cf1d13f3ec7f37ee6a74349c1791dd27adb1121",
+    "services/documents/generated_answers.py": "161fddc385a412b55d93bf1616fbab1926fdc7e3",
+    "services/documents/sensitive_answer_policy.py": "4f823958fa4f3f1ee319bd25b6927a670fec8401"
+  },
+  "checklist": {
+    "exact_approved_1_00": "DONE: identical trimmed question text keeps 1.00 EXACT_APPROVED with IDENTICAL_QUESTION reason",
+    "normalized_approved_0_99": "DONE: case, spacing, or sentence punctuation variant scores 0.99 NORMALIZED_APPROVED with CASE_SPACING_OR_PUNCTUATION_VARIANT; symbols such as C++/C# and non-ASCII letters no longer collide; Python and browser matchers agree",
+    "strong_semantic_0_95": "UNCHANGED: curated rewrites remain 0.95 STRONG_SEMANTIC with CURATED_PARAPHRASE",
+    "generated_factual_0_85": "DONE: deterministic producer services/documents/generated_answers.py composes review-only responses only from cited verified approved facts and calls generated_factual_confidence; POST /profiles/{profile_id}/applications/{application_id}/answers/generate-factual exposes it; export accepts generated_fact_ids and revalidates against current profile facts before recording GENERATED_FACTUAL 0.85 in the manifest; automatic use now requires the question and every cited fact to positively match the narrow safe professional topic allowlist, and non-matching or sensitive content returns UNKNOWN with SENSITIVE_QUESTION, SENSITIVE_EVIDENCE, QUESTION_TYPE_NOT_ALLOWLISTED or EVIDENCE_TYPE_NOT_ALLOWLISTED for review",
+    "unknown_0_30": "DONE: match response answer_confidence, generated proposals, and export manifest report UNKNOWN 0.30 with reason codes (for example UNKNOWN_ANSWER, NO_ELIGIBLE_SAVED_ANSWER, NO_SAVED_ANSWER_EVIDENCE, NO_MATCHING_APPROVED_FACTS, CONFIGURED_TIER_THRESHOLD_NOT_MET, SENSITIVE_QUESTION)",
+    "configurable_thresholds_per_tier": "DONE: profile policy tier_thresholds covers EXACT_APPROVED, NORMALIZED_APPROVED, STRONG_SEMANTIC, FUZZY_APPROVED, GENERATED_FACTUAL, and UNKNOWN; persisted in profile_answer_confidence_policies.tier_thresholds (migration 20261224aa01), exposed in GET/PUT API and UI, round-trips profile backup/restore, defaults preserve legacy behavior, and raised thresholds fail closed in matching, preflight, export, and generation; UNKNOWN stays review-only",
+    "sensitive_salary_and_license_classifier": "DONE: shared Python classifier and browser saved-answer matcher now catch personal salary/pay questions, minimum acceptable salary, day rate, salary needs/history, looking-to-make pay questions, total compensation, age shorthand and personal statements (18+/21+/being 21+/I am 30 years old/I was born in 1995), birth dates, licensed attorney/CPA/PE/licensed professions (including electrician), first-person attorney/CPA credentials, licensed to practice law, bar admission/membership including state bar, green card status, cancer/being treated, mental health, depression, anxiety, ADHD, diabetes, epilepsy, hospitalized and pregnant anywhere in questions or fact texts, including experience wrappers; false positives narrowed for current rate limiters and depression screening software, while software license/licensing, base pay adjustments, compensation planning, salary trend/benchmark, pay equity, mental health EHR tools, cancer registry/research data, system age, age verification, differential privacy, medical software and ordinary numeric counts stay outside sensitive classification",
+    "default_deny_automatic_safe_topic_policy": "DONE: automatic use is now default-deny in both Python and browser. Generated factual scoring/production/export and saved-answer matching/review/API/suggestions/client filtering require the question and every cited fact (for generated answers) or both query and saved question (for saved answers) to positively match the shared narrow safe professional topic allowlist for tools, technologies, work tasks and experience; answer text carrying first-person health, pay, credential/licence, age/birth or citizenship statements never qualifies, including when wrapped in safe-looking wording. All 13 requested examples and wrapped variants are in the shared corpus must_review section (25 entries) and rejected; the shared safe corpus keeps 114/114 (100%: 101 safe questions + 13 safe facts) automatic; over-blocked role wording now simply waits for user review. The shared corpus moved to apps/web/src/answer-question-classifier-corpus.v1.json to keep browser imports inside the web root.",
+    "connected_browser_workflow": "NOT_RUN: isolated Playwright browser tests were not executed; full web component test suite ran",
+    "postgresql": "NOT_RUN: migration and persistence checks ran on SQLite only",
+    "hosted_ci_and_independent_audit": "NOT_RUN"
+  },
+  "checks": [
+    {
+      "command": "python -m pytest -q -p no:cacheprovider <focused answer confidence, matching, preflight, export, restore, migration files>",
+      "result": "PASS",
+      "observed": "157 passed, 407 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q -p no:cacheprovider <broad affected answer, preflight, export, restore, mock-binding, migration and database constraint files>",
+      "result": "PASS",
+      "observed": "308 passed, 6 skipped, 1270 subtests passed on 01053f095 including audit_events_scan_index_migration, default-deny API/wrapped-statement tests and the expanded shared corpus; prior runs on 7f13ae3ad, d91ae8cfc, da7f4527f, 239e79cd9 and 7082c4bb9 had 302/1058, 301/817, 297/623, 294/563 and 289/547 (skips are existing PostgreSQL-guarded cases)"
+    },
+    {
+      "command": "python -m pytest -q -p no:cacheprovider <focused sensitive/answer/matching/export tests after classifier and migration fixes>",
+      "result": "PASS",
+      "observed": "59 passed, 1082 subtests passed on 01053f095 for the final classifier/allowlist/default-deny/export subset; prior focused runs on 7f13ae3ad and d91ae8cfc had 53/870 and 117/624"
+    },
+    {
+      "command": "python -m alembic heads; python -m pytest -q -p no:cacheprovider tests/integration/test_audit_events_scan_index_migration.py tests/integration/test_migration_graph.py",
+      "result": "PASS",
+      "observed": "single head 20261224aa01; audit migration and migration graph tests pass with downgrade to 20261221cp01"
+    },
+    {
+      "command": "cd apps/web; node node_modules/vitest/vitest.mjs run",
+      "result": "PASS",
+      "observed": "257 test files, 2728 tests passed on 01053f095 including corpus must_review/safe-share assertions, wrapped-statement suggestion rejection and saved-prompt medical software boundaries; existing shared node_modules reused through a temporary junction, then removed"
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS",
+      "observed": "tsc --noEmit and vite production build passed"
+    },
+    {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check",
+      "result": "PASS",
+      "observed": "catalogue PASS, progress PASS, dashboard CURRENT, diff check clean"
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit 01053f095394c2c490320728dcaadba50ed7d419",
+      "result": "PASS",
+      "observed": "provenance complete for 15 source files on the final fix commit; prior commits 7f13ae3ad, d91ae8cfc, da7f4527f, 239e79cd9 and 7082c4bb9 passed"
+    },
+    {
+      "command": "python <shared corpus default-deny check>",
+      "result": "PASS",
+      "observed": "listed must_review examples all present; 25/25 must_review entries rejected by automatic question/fact gates; 114/114 safe corpus entries automatic (101 safe questions + 13 safe facts = 100%); sensitive list untouched and ordinary list not auto-rejected"
+    }
+  ],
+  "behavior_changes": [
+    "A case, spacing, or punctuation variant now scores 0.99 instead of 1.0, so a stored 100% question-match minimum accepts identical text only.",
+    "Questions that differ only by dropped symbols or non-ASCII letters, such as C++ and C#, no longer match at all.",
+    "Match candidates gained confidence_tier and confidence_reason; the match response gained answer_confidence; export manifest items gained confidence_tier, confidence_tier_score, confidence_reason, and generated_fact_ids for generated factual exports.",
+    "A generated factual export requires reviewed=true, no answer_id, matching verbatim approved fact texts, and current approved facts; sensitive/legal questions remain blocked from reuse and the producer.",
+    "GET /profiles/{profile_id}/application-answer-confidence-thresholds now includes tier_thresholds; legacy two-field PUT requests remain accepted and receive default tier thresholds.",
+    "A new migration adds nullable profile_answer_confidence_policies.tier_thresholds; legacy rows without it read as defaults and backup export omits the key when absent."
+    ,"Sensitive-question classification now also covers desired/target/current/expected salary and professional/occupational/license wording, closing the gap where these questions could receive GENERATED_FACTUAL 0.85 or be exported via generated_fact_ids; main had the same classifier gap for saved answers because both paths share is_review_sensitive_question.",
+    "Migration 20261224aa01 now revises 20261223ak01 instead of 20261222au01, leaving one Alembic head; the 20261223ak01 file and robust audit migration test match PR #2004 head ab4f631fc."
+    ,"Generated factual answers now require an explicit safe factual question allowlist (tool/technology usage and experience-with-topic forms); all other question types return UNKNOWN with QUESTION_TYPE_NOT_ALLOWLISTED or SENSITIVE_QUESTION and stay in review.",
+    "The saved-answer classifier and browser matcher now separate salary/license/age legal wording from ordinary software-license and compensation-analysis work, with regression tests covering all reported missed sensitive and over-blocked ordinary questions in Python and the browser matcher."
+    ,"Sensitive-topic content anywhere in a question or fact text now blocks generated factual answers and exports (SENSITIVE_QUESTION / SENSITIVE_EVIDENCE) and saved-answer reuse, including embedded experience/tool forms for licensed professions, cancer treatment, mental health, personal salary, and age shorthands.",
+    "The numeric age rule is narrowed to actual age question forms and personal age phrases so ordinary numeric counts (years of experience, engineers, tickets, servers, projects) remain reusable.",
+    "The shared table-driven corpus fixture apps/web/src/answer-question-classifier-corpus.v1.json now drives both Python and browser classifier and default-deny tests, including must_review and safe_questions/safe_facts sections, so both stay in step."
+    ,"Sensitive-topic classification now includes depression, anxiety, ADHD, diabetes (excluding patient/clinical and registry/research contexts), hospitalized, pregnant, personal age statements such as I am 30 years old, PE/licensed professions and electricians, licensed to practice law, bar admission/membership, total compensation, looking-to-make pay questions, green card status and same-topic experience wrappers."
+    ,"Over-blocking was narrowed for software license management, base pay adjustments, compensation planning, mental health EHR tools, cancer registry/research data, system age, age verification, differential privacy, generic medical software questions and ordinary numeric counts."
+    ,"Automatic use is now default-deny: generated factual and saved-answer reuse require positive safe professional topic matches for the question and cited facts, and first-person health, pay, credential/licence, age/birth or citizenship statements never auto-qualify even when wrapped in safe-looking wording. Unlisted or over-blocked wording waits for deliberate user review."
+  ],
+  "limitations": [
+    "The generated factual producer is deterministic extractive composition of cited approved fact texts; it does not paraphrase or judge whether an approved fact answers the question, and every proposal remains review-only.",
+    "The generated factual proposal has an API producer and export consumer but is not wired into the web answer-draft UI this slice.",
+    "UNKNOWN is always review-only regardless of its configured display threshold.",
+    "The migration upgraded a fresh SQLite database in the migration graph test; PostgreSQL migration execution, isolated Chromium browser tests, hosted CI and independent non-author exact-head review are NOT_RUN.",
+    "PR #2004 was still queued in the merge queue when its migration file was copied identically into this branch; if #2004 changes its revision before merge, reconcile this chain.",
+    "The default-deny safe-topic allowlist is intentionally narrow: safe professional questions or facts outside tools, technologies, work tasks and experience wording still go to user review; the shared safe corpus keeps 114/114 (100%) automatic, while unlisted safe wording may ask the user.",
+    "A full tests/unit run executed 11,881 passing tests but had 16 host-environment failures unrelated to answer code (missing Playwright _impl._transport, installed RQ version not 2.12, and one protected-config test that passed in isolation); affected answer/matching/export suites above are the verification basis.",
+    "Issue #106 / MJ-REQ-105 stays OPEN/PARTIAL pending those gates; no canonical acceptance matrix entry was promoted."
+  ],
+  "external_application_submission": "OFF"
+}

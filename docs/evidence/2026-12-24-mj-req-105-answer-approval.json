@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-105-ANSWER-APPROVAL-LOCAL-20261224",
+  "recorded_at_utc": "2026-12-24T04:17:51-06:00",
+  "result": "PARTIAL",
+  "issue": 106,
+  "requirement_id": "MJ-REQ-105",
+  "tested_commit": "46c2b8b03f6115fd36c05bb198b8aeda4f30b31b",
+  "tested_tree": "bdf781beed9f1a414c384258a0f7ff3a69f37506",
+  "supersedes": "The default-deny topic allowlist behaviour described in MJ-REQ-105-ANSWER-CONFIDENCE-TIERS-LOCAL-20261224 was replaced by explicit per-question approval.",
+  "checks": [
+    {
+      "command": "python -m pytest -q <62 changed unit and integration test files>",
+      "result": "PARTIAL",
+      "observed": "666 passed, 76 skipped, 3 failed (two fake-store path tests and one fixture conflict rule); after fixture and test fixes the affected files passed: 8 of 8 path tests, and 71 passed in the rerun set whose only failures were those two path tests"
+    },
+    {
+      "command": "python -m pytest -q <edited browser modules>",
+      "result": "PARTIAL",
+      "observed": "80 passed, 3 skipped, 1 failed: test_unresolved_question_routes_to_review_and_saves_only_with_explicit_consent expects two saved wordings to match, and the merge-base matcher does not match them"
+    },
+    {
+      "command": "npx vitest run (full web suite), then the changed answer-matching files again",
+      "result": "PASS",
+      "observed": "257 files / 2730 tests; later 7 files / 184 tests"
+    },
+    {
+      "command": "npm --prefix apps/web run build; npm --prefix apps/web run lint",
+      "result": "PASS",
+      "observed": "tsc, vite build and lint passed"
+    },
+    {
+      "command": "python -m tools.ci.check_repository; catalogue; progress validate; progress_dashboard --check; python -m alembic heads",
+      "result": "PASS",
+      "observed": "all passed; single head 20261224aa01, also on the merge with origin/main"
+    }
+  ],
+  "limitations": [
+    "The full unit, integration and browser suites were not completed locally: the coordinator stopped full local runs because the machine was overloaded.",
+    "Four discovery browser tests fail on this machine because installed Playwright 1.66.1 has no _impl._connection module; this change does not touch discovery.",
+    "PostgreSQL migration and persistence paths were not executed.",
+    "Profile restore never reinstates approvals; the user approves again.",
+    "An approval revives if a cited fact edit is reverted to its exact previous content.",
+    "The AI task agent context still receives user_approved answers as background; it is not an employer-question entry point.",
+    "Independent non-author review and hosted CI are NOT_RUN for this head."
+  ],
+  "external_application_submission": "OFF"
+}

@@ -17,6 +17,10 @@ from services.documents.generate import prepare
 from tests.browser.test_mock_run_controls import MockRunBrowserHarness
 from tests.integration.private_storage_fixture import _create_windows_directory
 from tests.integration.test_spine import PROFILE
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class MockProfileReadmissionBrowserTests(MockRunBrowserHarness):

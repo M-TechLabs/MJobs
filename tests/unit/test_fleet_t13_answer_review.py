@@ -1,13 +1,19 @@
 """Connected answer-review gate coverage for Team 13's public API surface."""
 import unittest
 
+import pytest
+
 from packages.persistence.store import Store
 from services.answers.review import assess_answer_review
 from services.documents.answers import (
     get_answer_confidence_policy,
     save_answer_confidence_policy,
 )
+from services.documents.answer_approvals import active_answer_approvals
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
 from tests.integration import test_application_answer_matching_api as answer_fixture
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class FleetT13AnswerReviewApiTests(unittest.TestCase):
@@ -58,6 +64,7 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
             policy = get_answer_confidence_policy(reopened, "fixture")
             readback = assess_answer_review(
                 body["question"], persisted_profile["answers"], policy,
+                approvals=active_answer_approvals(reopened, persisted_profile),
             )
             self.assertEqual(readback["fingerprint"], review["fingerprint"])
             self.assertFalse(readback["review_required"])

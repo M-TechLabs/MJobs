@@ -13,6 +13,7 @@ from packages.persistence.store import identity
 from services.applications.attempt_history import AttemptConflict
 from services.applications.preflight import latest_preflight
 from services.applications.run_requests import queue_mock_run, read_mock_run
+from services.documents.answer_approvals import active_answer_approvals, is_answer_approved
 
 
 _HASH = re.compile(r"[0-9a-f]{64}")
@@ -52,7 +53,7 @@ def _question(preflight, question_id):
     return next(iter(questions))
 
 
-def _answer(profile, answer_id, question):
+def _answer(profile, answer_id, question, approvals=()):
     matches = [row for row in profile.get("answers", [])
                if row.get("id") == answer_id]
     if len(matches) != 1:
@@ -60,6 +61,8 @@ def _answer(profile, answer_id, question):
     answer = matches[0]
     if (answer.get("user_approved") is not True or not answer.get("text", "").strip()
             or _normalized(answer.get("question")) != _normalized(question)):
+        raise AttemptConflict("APPLICATION_ANSWER_NOT_APPROVED")
+    if not is_answer_approved(approvals, question, answer["text"]):
         raise AttemptConflict("APPLICATION_ANSWER_NOT_APPROVED")
     return answer
 
@@ -115,7 +118,8 @@ def _binding(store, profile_id, application_id, value):
             )
             != value["question_fingerprint"]):
         raise AttemptConflict("APPLICATION_ANSWER_REVIEW_STALE")
-    answer = _answer(profile, value["answer_id"], question)
+    answer = _answer(profile, value["answer_id"], question,
+                     active_answer_approvals(store, profile))
     return {
         "profile_id": profile_id,
         "application_id": application_id,
@@ -172,7 +176,8 @@ def complete_resume_result(store, connection, operation):
     if profile_head is None:
         raise NoResultFound("PROFILE_NOT_FOUND")
     profile = store.profile(binding["profile_id"], connection=connection)
-    answer = _answer(profile, binding["answer_id"], binding["question"])
+    answer = _answer(profile, binding["answer_id"], binding["question"],
+                     active_answer_approvals(store, profile, connection=connection))
     preflight_row = connection.execute(select(m.audit).where(
         m.audit.c.entity_id == binding["application_id"],
         m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",

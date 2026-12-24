@@ -19,9 +19,24 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from services.applications.mock_dynamic_review import (
-    _fields, _normalize_shape_choice, _shape_authority, _shape_choice_details,
+    _fields as fields_with_approvals, _normalize_shape_choice, _shape_authority, _shape_choice_details as details_with_approvals,
     _shape_observations,
 )
+from tests.answer_approval_fixtures import approvals_for
+def _approvals(profile, preflight):
+    """Approve each seeded answer for the questions the preflight maps."""
+    mappings = preflight.get("mappings", []) if isinstance(preflight, dict) else []
+    return approvals_for(profile.get("answers", []), *[
+        row.get("question") for row in mappings if isinstance(row, dict)])
+
+
+def _fields(profile, preflight, controls):
+    return fields_with_approvals(profile, preflight, controls, _approvals(profile, preflight))
+
+
+def _shape_choice_details(profile, preflight, controls):
+    return details_with_approvals(profile, preflight, controls, _approvals(profile, preflight))
+
 
 
 class MockDynamicFieldContractTests(unittest.TestCase):

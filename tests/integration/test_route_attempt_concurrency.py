@@ -26,6 +26,9 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.operations import OperationControlUnavailable, recover_expired
 from workers.tasks import execute_operation
+import pytest
+from tests.answer_approval_fixtures import record_approvals
+
 
 
 def _retry_transient_control_read(original, *, peer_exited, budget=5.0, interval=0.05):
@@ -68,6 +71,7 @@ class RouteAttemptConcurrencyTests(unittest.TestCase):
             profile = deepcopy(PROFILE)
             profile['id'] = profile_id
             self.store.save_profile(profile)
+            record_approvals(self.store, profile["id"])
             discover(self.store, self.origin, profile_id)
             self.app_ids.append(prepare(self.store, self.store.jobs(profile_id)[0]['id'],
                                         profile_id, self.root))

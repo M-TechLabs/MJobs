@@ -18,6 +18,8 @@ export type ApplicationAnswerMatchingProps = {
   minimumMatchScore?: number;
   onFindMatches: () => void;
   onSelectDraft: (draft: ApplicationAnswerSuggestionDraft) => void;
+  /** Records the user's approval of this exact text for the current question. */
+  onApprove?: (candidate: ApplicationAnswerMatchCandidate) => void;
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
@@ -49,6 +51,7 @@ export function ApplicationAnswerMatching({
   minimumMatchScore,
   onFindMatches,
   onSelectDraft,
+  onApprove,
   loading = false,
   error = null,
   onRetry,
@@ -95,7 +98,7 @@ export function ApplicationAnswerMatching({
         : response !== null && !scopeMatches
           ? <div role="alert"><p>These matches could not be safely matched to this profile, application, and question. Run the lookup again.</p></div>
           : response !== null && candidates.length === 0
-            ? <p className="muted">No eligible saved answer matches were found.</p>
+            ? <><p className="muted">No eligible saved answer matches were found.</p>{response.answer_confidence&&<p className="muted">Confidence: {response.answer_confidence.tier} · {Math.round(response.answer_confidence.score*100)}% · {response.answer_confidence.reason}</p>}</>
             : response !== null
               ? <ol aria-label="Saved answer match candidates">
                 {candidates.map((candidate, index) => {
@@ -104,19 +107,29 @@ export function ApplicationAnswerMatching({
                   return <li key={`${candidate.answer_id}-${index}`} aria-label={`Answer match ${index + 1}`}>
                   <h4>Rank {index + 1}</h4>
                   <p><strong>{methods[candidate.method]}</strong> · match score {Math.round(candidate.score * 100)}%</p>
+                  {candidate.confidence_tier&&<p><strong>Confidence tier:</strong> {candidate.confidence_tier}{candidate.confidence_reason?` · ${candidate.confidence_reason}`:''}</p>}
                   <h5>Why it matched</h5>
                   <p>{candidate.explanation}</p>
                   <p>Matched against saved question: <q>{candidate.question}</q></p>
                   <p><strong>Suggested answer:</strong> {candidate.text}</p>
                   <p><strong>Source:</strong> {candidate.source}</p>
                   <p><strong>Confidence:</strong> {candidate.confidence}% (saved Answer Bank confidence)</p>
-                  <p><strong>Approval status:</strong> Verified and approved for reuse</p>
+                  <p><strong>Approval status:</strong> {candidate.approved
+                    ? 'You approved this exact answer for this question'
+                    : 'Not yet approved for this question'}</p>
+                  {!candidate.approved && onApprove && <button
+                    type="button"
+                    aria-label={`Approve this exact answer: ${candidate.text}`}
+                    onClick={() => onApprove(candidate)}
+                  >
+                    Approve this exact answer for this question
+                  </button>}
                   {!meetsThresholds && <p id={thresholdNoteId}>This candidate does not meet the active saved-answer thresholds and cannot be selected.</p>}
                   <button
                     type="button"
                     aria-label={`Select answer as draft: ${candidate.text}`}
                     aria-describedby={!meetsThresholds ? thresholdNoteId : undefined}
-                    disabled={!meetsThresholds}
+                    disabled={!meetsThresholds || candidate.approved !== true}
                     onClick={() => selectCandidate(candidate)}
                   >
                     Select answer as draft

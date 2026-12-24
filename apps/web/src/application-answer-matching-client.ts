@@ -14,10 +14,16 @@ export type ApplicationAnswerMatchCandidate={
   confidence:number;
   verified:boolean;
   user_approved:boolean;
+  /** True only when the user approved this exact text for the asked question. */
+  approved?:boolean;
   method:ApplicationAnswerMatchMethod;
   score:number;
   explanation:string;
+  confidence_tier?:string;
+  confidence_reason?:string;
 };
+
+export type ApplicationAnswerConfidence={tier:string;score:number;reason:string};
 
 export type ApplicationAnswerStoryFactProvenance={fact_id:string;fingerprint:string};
 
@@ -40,6 +46,7 @@ export type ApplicationAnswerMatchResponse={
   application_id:string;
   question:string;
   candidates:ApplicationAnswerMatchCandidate[];
+  answer_confidence?:ApplicationAnswerConfidence;
   /** Optional only for existing view fixtures; the network client requires this field. */
   story_references?:ApplicationAnswerStoryReference[];
 };
@@ -67,7 +74,7 @@ export type ApplicationAnswerSuggestionDraft={
 
 export type ApplicationAnswerSelectionResult=
   | {ok:true;draft:ApplicationAnswerSuggestionDraft}
-  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'};
+  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'|'APPROVAL_REQUIRED'};
 
 export type ApplicationAnswerSelectionThresholds={minimumConfidence?:number;minimumMatchScore?:number};
 
@@ -195,7 +202,11 @@ export async function matchApplicationAnswers(
       profile_id:payload.profile_id,
       application_id:payload.application_id,
       question:payload.question,
-      candidates:payload.candidates.filter(candidate=>!isSensitiveSavedAnswerQuestion(candidate.question)),
+      candidates:payload.candidates.filter(candidate=>
+        !isSensitiveSavedAnswerQuestion(candidate.question)),
+      ...(isRecord(payload.answer_confidence)&&typeof payload.answer_confidence.tier==='string'&&
+          typeof payload.answer_confidence.score==='number'&&typeof payload.answer_confidence.reason==='string'
+        ?{answer_confidence:{tier:payload.answer_confidence.tier,score:payload.answer_confidence.score,reason:payload.answer_confidence.reason}}:{}),
       story_references:payload.story_references,
     };
   }, fetcher);
@@ -212,6 +223,7 @@ export function selectApplicationAnswerSuggestion(
   if(isSensitiveAnswerQuestion(activeScope.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
   if(!isCandidate(candidate))return {ok:false,reason:'INVALID_CANDIDATE'};
   if(isSensitiveSavedAnswerQuestion(candidate.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
+  if(candidate.approved!==true)return {ok:false,reason:'APPROVAL_REQUIRED'};
   const minimumConfidence=Math.max(80,thresholds.minimumConfidence??80);
   const minimumMatchScore=Math.max(0.75,thresholds.minimumMatchScore??0.75);
   if(!Number.isFinite(minimumConfidence)||minimumConfidence>100||

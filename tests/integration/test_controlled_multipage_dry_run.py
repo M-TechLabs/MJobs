@@ -11,6 +11,10 @@ from packages.persistence.store import identity
 from apps.api.main import create_app
 from tests.integration import test_controlled_application_dry_run as base
 from services.applications import controlled_dry_run as service
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 CONTACT_PAGE = {

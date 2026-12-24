@@ -24,6 +24,11 @@ from services.applications.preflight import (
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import approved_preflight
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -603,7 +608,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     },
                 ],
             }
-            sensitive_preflight = build_preflight_result(
+            sensitive_preflight = approved_preflight(
                 fixture_profile,
                 route_row(sensitive_app["route_id"]),
                 sensitive_questionnaire,
@@ -622,7 +627,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
             self.assertTrue(latest_preflight(store, sensitive_app_id)["is_current"])
 
             unsupported_app = store.application(unsupported_app_id)
-            unsupported_preflight = build_preflight_result(
+            unsupported_preflight = approved_preflight(
                 fixture_profile,
                 route_row(unsupported_app["route_id"]),
                 None,
@@ -640,7 +645,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
             self.assertTrue(latest_preflight(store, unsupported_app_id)["is_current"])
 
             metadata_app = store.application(metadata_app_id)
-            metadata_preflight = build_preflight_result(
+            metadata_preflight = approved_preflight(
                 fixture_profile,
                 route_row(metadata_app["route_id"]),
                 None,
@@ -673,7 +678,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     }
                 ],
             }
-            stale_sensitive_preflight = build_preflight_result(
+            stale_sensitive_preflight = approved_preflight(
                 fixture_profile,
                 route_row(stale_sensitive_app["route_id"]),
                 stale_sensitive_questionnaire,
@@ -690,7 +695,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
             self.assertFalse(latest_preflight(store, stale_sensitive_app_id)["is_current"])
 
             stale_auth_app = store.application(stale_auth_app_id)
-            stale_auth_preflight = build_preflight_result(
+            stale_auth_preflight = approved_preflight(
                 fixture_profile,
                 route_row(stale_auth_app["route_id"]),
                 None,
@@ -707,7 +712,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
             self.assertFalse(latest_preflight(store, stale_auth_app_id)["is_current"])
 
             other_app = store.application(other_app_id)
-            other_preflight = build_preflight_result(
+            other_preflight = approved_preflight(
                 other_profile,
                 route_row(other_app["route_id"]),
                 None,

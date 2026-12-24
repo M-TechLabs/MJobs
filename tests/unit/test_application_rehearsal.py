@@ -19,6 +19,10 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from services.applications.rehearsal import RehearsalError, build_rehearsal
 from workers.application_form_review import handle_form_review
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class ApplicationRehearsalTests(unittest.TestCase):
