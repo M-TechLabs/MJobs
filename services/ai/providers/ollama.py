@@ -155,6 +155,7 @@ class OllamaProvider:
             with engine.acquire_slot(
                 self.name, task, timeout_seconds=remaining,
                 cancellation_event=cancellation_event,
+                liability_usd=0.0,
             ):
                 try:
                     try:

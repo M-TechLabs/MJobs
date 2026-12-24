@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy.exc import NoResultFound
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from services.credentials.vault import CredentialCipher, CredentialConfigurationError
 from services.mailbox.gmail_verification import (
@@ -17,6 +21,7 @@ from services.mailbox.gmail_verification import (
 
 
 _CIPHER_PROVIDER = "gmail-readonly-mailbox"
+_LOG = logging.getLogger(__name__)
 
 
 class GmailCredentialInput(BaseModel):
@@ -38,6 +43,30 @@ def _cipher() -> CredentialCipher:
         return CredentialCipher.from_environment()
     except CredentialConfigurationError:
         raise HTTPException(503, {"code": "GMAIL_CREDENTIAL_STORE_UNAVAILABLE"}) from None
+
+
+class _PrivateErrorRoute(APIRoute):
+    """Replace unexpected failures so their text cannot reach server tracebacks.
+
+    These routes hold mailbox tokens and the OAuth client secret. The app's
+    catch-all handler hides a response body, but the server still logs the
+    original exception. BaseException is excluded so cancellation propagates.
+    """
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def private_handler(request):
+            try:
+                return await handler(request)
+            except (StarletteHTTPException, RequestValidationError):
+                raise
+            except Exception as error:  # noqa: BLE001 - deliberate privacy boundary
+                # Operators need a signal. Log the class only, never its text.
+                _LOG.warning("GMAIL_ROUTE_FAILED type=%s", type(error).__name__)
+                raise HTTPException(503, {"code": "GMAIL_CREDENTIAL_STORE_UNAVAILABLE"}) from None
+
+        return private_handler
 
 
 def _domain(value: str) -> str | None:
@@ -64,7 +93,7 @@ def _domain(value: str) -> str | None:
 
 
 def create_gmail_verification_router(store, *, client_factory=None) -> APIRouter:
-    router = APIRouter()
+    router = APIRouter(route_class=_PrivateErrorRoute)
     if client_factory is None:
         import httpx
         client_factory = httpx.Client

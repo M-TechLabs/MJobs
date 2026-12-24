@@ -17,9 +17,11 @@ from services.discovery.sources.contract import (
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.registry import (
     DEFAULT_SOURCE_ADAPTER_REGISTRY,
+    SourceAdapterRegistry,
     source_adapter,
 )
 from services.company_discovery.aggregator_assessment import (
+    ASSESSED_AGGREGATOR_PROVIDER_IDS,
     CIRCUMVENTION_MECHANISMS,
     PROVIDER_CLASSIFICATIONS,
     TRANSPORT_POLICY_KEYS,
@@ -521,3 +523,38 @@ def test_default_source_registry_refuses_every_assessed_aggregator_provider(prov
             "request_timeout": 10,
         }, transport=TripwireTransport())
     assert str(captured.value) == "SOURCE_UNSUPPORTED"
+
+
+@pytest.mark.parametrize("provider_id", sorted(ASSESSED_AGGREGATOR_PROVIDER_IDS))
+def test_assessed_aggregators_are_reserved_from_extension_registration(provider_id):
+    calls = []
+
+    def factory(source, **kwargs):
+        calls.append((dict(source), kwargs))
+        return object()
+
+    with pytest.raises(ValueError, match="SOURCE_ADAPTER_ID_RESERVED"):
+        SourceAdapterRegistry([(provider_id, factory)])
+
+    assert provider_id not in SourceAdapterRegistry().providers()
+    assert calls == []
+
+
+@pytest.mark.parametrize("provider_id", sorted(ASSESSED_AGGREGATOR_PROVIDER_IDS))
+def test_assessed_aggregators_are_not_disableable_extension_declarations(provider_id):
+    with pytest.raises(ValueError, match="SOURCE_ADAPTER_ID_RESERVED"):
+        SourceAdapterRegistry(disabled=(provider_id,))
+
+
+def test_unrelated_extension_registration_still_works_beside_reserved_aggregators():
+    calls = []
+
+    def factory(source, **kwargs):
+        calls.append(dict(source))
+        return object()
+
+    registry = SourceAdapterRegistry([("fixture_extension", factory)])
+
+    assert "fixture_extension" in registry.providers()
+    assert registry.create({"provider": "fixture_extension", "tenant": "fixture"}) is not None
+    assert calls == [{"provider": "fixture_extension", "tenant": "fixture"}]

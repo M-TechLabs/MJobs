@@ -69,6 +69,8 @@ const ENFORCEMENT_SCOPE_LABELS: Record<string, string> = {
     'Shared admission enforces concurrency and rate across workers only; monetary budget ceilings and warning gates remain process-local (not a shared cross-worker ledger).',
   SHARED_ADMISSION_BLOCKS_LOCAL_BUDGETS:
     'Shared admission is active for concurrency and rate, so local monetary ceilings block admission fail-closed (monetary spend is not shared across workers).',
+  SHARED_ADMISSION_LEDGER_BUDGETS:
+    'Shared admission ledger enforces concurrency, rate, and monetary budget ceilings and warning gates across worker processes, with spend and warning state retained across RQ fork resets.',
 };
 
 function count(value: unknown): value is number {

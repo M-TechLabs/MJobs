@@ -1,0 +1,175 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-017.F04",
+  "parent_requirement": "MJ-REQ-017",
+  "issue": 314,
+  "provider": "glassdoor",
+  "recorded_at_utc": "2026-12-23T23:58:47Z",
+  "result": "BLOCKED",
+  "scope": "Global job-source adapter evaluation for Glassdoor under MJ-REQ-017.F04; no adapter is registered because Glassdoor's Terms prohibit scraping, stripping, or mining data without express written permission, its public pages returned HTTP 403 security blocks, and its separate jobs API requires approved sites and credentials that MJobs does not have.",
+  "adapter": {
+    "registered": false,
+    "enabled": false,
+    "collection_strategy": "DISABLED",
+    "health_state": "DISABLED",
+    "normalization_state": "NOT_IMPLEMENTED",
+    "raw_provenance_state": "NOT_COLLECTED"
+  },
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "assessment": "No public unauthenticated outbound Glassdoor jobs API or feed contract for third-party collection was found. Glassdoor's Terms of Use pages returned HTTP 403 with a Humans only security page and were not bypassed. The publicly indexed official Terms of Use revision dated 2024-02-17 prohibits introducing software or automated agents to scrape, strip, or mine data from the services without express written permission, monetizing access or Content without express written permission, and deep-linking except via an API or formal embedding feature. robots.txt returned HTTP 200 and disallows /about/terms/, /api/, /api-web/, /graph/, /jobview/, /search/, /rss/*, many query/pagination paths, and many AI/LLM agents; crawler guidance is not a collection contract or permission. Glassdoor's separate API terms limit API content to reviewed and approved sites with Glassdoor-provided specifications and call limits; the prior 2026-12-06 evaluation recorded ACCEPTED_SITE_APPROVAL_REQUIRED, MJobs has no approval or credentials, and the current public API-terms PDF fetch was not text-extractable due to an unsupported content type. No jobs/API endpoint was requested, zero live jobs/API requests were made, and no scraping, retry, alternate headers, browser emulation, proxy, session state, or access-control bypass was attempted.",
+  "policy_findings": {
+    "terms_url": "https://www.glassdoor.com/about/terms/",
+    "terms_direct_fetch_http_status": 403,
+    "terms_blocked_by": "Humans only security/Cloudflare block",
+    "terms_text_source": "publicly indexed excerpt of official Glassdoor Terms of Use revision dated 2024-02-17",
+    "terms_revision_date": "February 17, 2024",
+    "scraping_prohibited": true,
+    "license_quote": "Introduce software or automated agents to the services, or access the services so as to produce multiple accounts, generate automated messages, or to scrape, strip, or mine data from the services without our express written permission;",
+    "prohibited_actions": [
+      "Introduce software or automated agents to scrape, strip, or mine data without express written permission",
+      "Sell, resell, rent, lease, loan, trade, or otherwise monetize access or Content without express written permission",
+      "Deep-link to any portion of the services without express written permission except via an API or formal embedding feature"
+    ],
+    "robots_url": "https://www.glassdoor.com/robots.txt",
+    "robots_txt_http_status": 200,
+    "robots_txt_grants_collection_rights": false,
+    "robots_txt_notes": "Disallows /about/terms/, /api/, /api-web/, /graph/, /jobview/, /search/, /rss/*, many query/pagination paths, and many AI/LLM crawler agents; crawler guidance is not a collection contract or permission.",
+    "public_api_terms_url": "https://www.glassdoor.com/crs/api/glassdoor-public-api-terms.pdf",
+    "public_api_terms_fetch_result": "Unsupported content type by the read-only fetch tool; not parsed in this pass.",
+    "public_api_approval_required": true,
+    "official_public_api_or_feed_contract_found": false,
+    "third_party_collection_grant_found": false,
+    "prior_assessment_reference": "docs/evidence/2026-12-06-aggregator-source-breadth.json classification ACCEPTED_SITE_APPROVAL_REQUIRED: API content limited to reviewed and approved sites with Glassdoor specifications and call limits; no MJobs approval or credentials."
+  },
+  "policy_review": {
+    "performed_at_utc": "2026-12-23T23:58:47Z",
+    "method": "Read-only review of public terms, robots.txt, API terms, and policy-history URLs via agent web fetch plus the recorded 2026-12-06 evaluation; no runtime adapter, collector, or live jobs/API request.",
+    "authentication": "none",
+    "failure_retry_count": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "live_provider_job_requests": 0,
+    "request_count": 7,
+    "requests": [
+      {
+        "url": "https://www.glassdoor.com/robots.txt",
+        "http_status": 200
+      },
+      {
+        "url": "https://www.glassdoor.com/about/terms/",
+        "http_status": 403,
+        "blocked_by": "Humans only security block"
+      },
+      {
+        "url": "https://www.glassdoor.com/terms/",
+        "http_status": 403,
+        "blocked_by": "Humans only security block"
+      },
+      {
+        "url": "https://www.glassdoor.com/about/terms-2024-02-17/",
+        "http_status": 403,
+        "blocked_by": "Humans only security block"
+      },
+      {
+        "url": "https://www.glassdoor.com/crs/api/glassdoor-public-api-terms.pdf",
+        "http_status": null,
+        "note": "Fetch tool reported unsupported content type; no terms text extracted."
+      },
+      {
+        "url": "https://www.glassdoor.com/about/terms-history/",
+        "http_status": 403,
+        "blocked_by": "Humans only security block"
+      },
+      {
+        "url": "https://www.glassdoor.com/about/terms-2024-02-17/",
+        "http_status": 403,
+        "blocked_by": "Humans only security block",
+        "note": "Identical policy URL re-read listed explicitly; no bypass or alternate-header retry was attempted."
+      }
+    ],
+    "terms_text_confirmation": "The official terms and history URLs returned HTTP 403 Humans only blocks; the quoted terms wording was confirmed from a publicly indexed excerpt of the official Glassdoor Terms of Use revision dated 2024-02-17, and no block was bypassed.",
+    "unique_policy_urls": 6
+  },
+  "evidence": [
+    {
+      "title": "Glassdoor Terms of Use",
+      "url": "https://www.glassdoor.com/about/terms/",
+      "finding": "HTTP 403 Humans only security block; not bypassed. Publicly indexed official Terms of Use revision dated 2024-02-17 prohibits introducing software or automated agents to scrape, strip, or mine data without express written permission, monetizing access or Content, and deep-linking except via an API or formal embedding feature."
+    },
+    {
+      "title": "Glassdoor Terms of Use indexed revision",
+      "url": "https://www.glassdoor.com/about/terms-2024-02-17/",
+      "finding": "HTTP 403 Humans only security block; not bypassed. Publicly indexed excerpt confirms the anti-scraping, anti-monetization, and deep-link clauses relied on in this evaluation."
+    },
+    {
+      "title": "Glassdoor robots.txt",
+      "url": "https://www.glassdoor.com/robots.txt",
+      "finding": "HTTP 200. Disallows /about/terms/, /api/, /api-web/, /graph/, /jobview/, /search/, /rss/*, many query/pagination paths, and many AI/LLM crawler agents. Crawler guidance is not a collection contract or permission."
+    },
+    {
+      "title": "Glassdoor API Terms of Use",
+      "url": "https://www.glassdoor.com/crs/api/glassdoor-public-api-terms.pdf",
+      "finding": "Read-only fetch returned an unsupported content type and was not parsed. Prior 2026-12-06 evaluation recorded that Glassdoor API content is limited to reviewed and approved sites with Glassdoor-provided specifications and call limits; no MJobs approval or credentials exist."
+    },
+    {
+      "title": "MJ-REQ-017.F04 issue #314",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/314",
+      "finding": "Child requirement acceptance requires exact capability declarations, deterministic fixtures/contract tests, safe bounded live read-only validation where appropriate, recorded limitations and evidence, and no anti-bot or access-control circumvention."
+    },
+    {
+      "title": "MJ-REQ-017 parent issue #18",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/18",
+      "finding": "Parent requirement lists future adapter architecture for Glassdoor and explicitly forbids implementing unsupported anti-bot workarounds merely to claim source coverage."
+    }
+  ],
+  "criteria": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior.",
+      "status": "PASS",
+      "evidence": "No glassdoor adapter is registered. All seven source capabilities are false, the collection strategy is DISABLED, and source_adapter rejects the provider with SOURCE_UNSUPPORTED."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests.",
+      "status": "PASS",
+      "evidence": "tests/fixtures/glassdoor_source_assessment.json and tests/unit/test_glassdoor_source.py verify the unregistered provider refusal, disabled capabilities, policy review limits, and absence of collection authority using synthetic metadata only."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe.",
+      "status": "PASS",
+      "evidence": "Seven read-only public policy fetches: robots.txt returned HTTP 200; terms, history, and revised terms URLs returned HTTP 403 Humans only; API-terms PDF was not text-extractable. Zero live jobs/API requests; no retries, alternate headers, browser emulation, proxy, session state, or circumvention; code and tests make no network calls."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence.",
+      "status": "PASS",
+      "evidence": "docs/sources/GLASSDOOR.md and this evidence record document the blocker, capability state, limits, and re-evaluation condition."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
+      "status": "PASS",
+      "evidence": "No retry, alternate headers, browser emulation, proxy, cookie/session state, challenge bypass, scraping, or jobs/API endpoint request was attempted, and no adapter or collection path was added."
+    }
+  ],
+  "verification": {
+    "focused_command": "python -m pytest -q tests/unit/test_glassdoor_source.py tests/unit/test_company_source_capabilities.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py",
+    "focused_result": "PASS: 45 passed, 65 subtests passed",
+    "tested_revision": "fddcf34b1f8d46917322031cf75b4dcf10e38aef",
+    "policy_check": "python -m tools.ci.check_repository -> PASS",
+    "live_source": "BLOCKED: Glassdoor Terms prohibit scraping/stripping/mining without express written permission; public policy pages returned HTTP 403 Humans only blocks; jobs API requires approved sites/specs/credentials; zero live jobs/API requests"
+  },
+  "limitations": [
+    "No Glassdoor jobs can be collected, normalized, or persisted while the Terms prohibit scraping, stripping, or mining data without express written permission and no permitted public API/feed or approval exists.",
+    "The official terms and history URLs returned HTTP 403 Humans only security blocks; the quoted terms rely on the publicly indexed excerpt of the official revision dated 2024-02-17, and no block was bypassed.",
+    "The separate Glassdoor jobs API requires reviewed and approved sites, Glassdoor-provided specifications, call limits, and credentials that MJobs does not have; the public API-terms PDF was not text-extractable in this pass.",
+    "robots.txt disallows the terms page and API/search/job paths and does not override the Terms or grant collection rights.",
+    "No live job data was retrieved, retained, normalized, or persisted; implementation, fixtures, and tests make no network calls, and all capabilities remain unsupported and undeclared.",
+    "Re-evaluate only if Glassdoor publishes first-party documentation for a public permitted jobs API/feed with an accessible specification and approved access path, or grants MJobs express written permission."
+  ]
+}

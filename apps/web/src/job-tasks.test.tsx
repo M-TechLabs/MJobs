@@ -31,7 +31,7 @@ describe('job tasks component', () => {
       read: vi.fn().mockResolvedValue([task]),
       readReminders: vi.fn().mockResolvedValue([]),
       acknowledgeReminder: vi.fn().mockResolvedValue(undefined),
-      create: vi.fn(), edit: vi.fn(), snooze: vi.fn(), complete: vi.fn(),
+      create: vi.fn(), edit: vi.fn(), snooze: vi.fn(), complete: vi.fn(), cancel: vi.fn(),
     };
     const html = renderToStaticMarkup(<JobTasks profileId="fixture" jobId="job-1" client={client}/>);
     expect(html).toContain('Tasks and reminders');
@@ -92,6 +92,7 @@ describe('job tasks component', () => {
               timestamp: '2026-12-14T12:03:00+00:00', sequence: 3 }] };
           saved = saved.map(item => item.id === updated.id ? updated : item); return updated;
         }),
+        cancel: vi.fn(),
         complete: vi.fn(async (_profile: string, _job: string, _id: string,
           _value: Parameters<JobTaskClient['complete']>[3]) => {
           const updated = { ...saved[0], status: 'COMPLETED' as const,

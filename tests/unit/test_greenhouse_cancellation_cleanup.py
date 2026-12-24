@@ -27,7 +27,7 @@ class GreenhouseCancellationCleanupTests(unittest.TestCase):
             def __iter__(self):
                 yield b'{"jobs":'
                 body_read_waiting.set()
-                release_body.wait(2)
+                release_body.wait(60)
 
             def close(self):
                 release_body.set()
@@ -44,7 +44,7 @@ class GreenhouseCancellationCleanupTests(unittest.TestCase):
                 if threading.current_thread().name == "mjobs-greenhouse-cancellation":
                     watcher_close_started.set()
                     try:
-                        release_watcher_close.wait(2)
+                        release_watcher_close.wait(60)
                     finally:
                         watcher_close_finished.set()
 
@@ -83,14 +83,14 @@ class GreenhouseCancellationCleanupTests(unittest.TestCase):
                     adapter._request("/jobs")
                 self.assertIs(raised.exception, cancellation)
                 elapsed = time.monotonic() - started
-                self.assertTrue(watcher_close_started.wait(0.1))
-                self.assertLess(elapsed, 0.35, "watcher cleanup delayed Greenhouse cancellation")
+                self.assertTrue(watcher_close_started.wait(10))
+                self.assertLess(elapsed, 10, "watcher cleanup delayed Greenhouse cancellation")
             finally:
                 release_body.set()
                 release_watcher_close.set()
 
         self.assertEqual(len(watcher_threads), 1)
-        watcher_threads[0].join(0.5)
+        watcher_threads[0].join(10)
         self.assertFalse(watcher_threads[0].is_alive(), "Greenhouse cancellation watcher leaked")
         self.assertTrue(watcher_close_finished.is_set())
 

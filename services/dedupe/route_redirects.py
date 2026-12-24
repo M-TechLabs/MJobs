@@ -295,6 +295,11 @@ def _blocked_ats_hint(location, target):
     return _canonical_blocked_ats_hint(host, value.path)
 
 
+def blocked_ats_hint_from_redirect(location, target):
+    """Return a canonical unverified ATS hint for one denied Location/target pair."""
+    return _blocked_ats_hint(location, target)
+
+
 def qualified_ats_tenant(url, tenants):
     """Bind current tenant evidence to the complete public destination URL."""
     parsed = _parse_url(url)
@@ -329,7 +334,7 @@ class RouteRedirectProbeClient(PublicCompanyClient):
         self._blocked_ats_hint = None
         if duplicate_location:
             return
-        self._blocked_ats_hint = _blocked_ats_hint(location, target)
+        self._blocked_ats_hint = blocked_ats_hint_from_redirect(location, target)
 
     def allowed(self, url):
         parsed = _parse_url(url)

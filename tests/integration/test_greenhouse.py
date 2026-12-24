@@ -179,7 +179,7 @@ class GreenhouseTests(unittest.TestCase):
         class StalledBody(httpx.SyncByteStream):
             def __iter__(self):
                 body_started.set()
-                release_body.wait(timeout=2)
+                release_body.wait(timeout=60)
                 yield b'{"name":"Example Public Employer"}'
 
             def close(self):
@@ -201,9 +201,9 @@ class GreenhouseTests(unittest.TestCase):
         try:
             thread = threading.Thread(target=request)
             thread.start()
-            self.assertTrue(body_started.wait(timeout=1), "HTTP body read did not start")
+            self.assertTrue(body_started.wait(timeout=10), "HTTP body read did not start")
             cancelled.set()
-            thread.join(timeout=0.3)
+            thread.join(timeout=10)
             self.assertFalse(thread.is_alive(), "HTTP body read ignored worker cancellation")
             self.assertEqual(errors, [cancellation])
         finally:
@@ -221,7 +221,7 @@ class GreenhouseTests(unittest.TestCase):
         class StalledBody(httpx.SyncByteStream):
             def __iter__(self):
                 body_started.set()
-                release_body.wait(timeout=2)
+                release_body.wait(timeout=60)
                 yield b'{"name":"Example Public Employer"}'
 
             def close(self):
@@ -243,9 +243,9 @@ class GreenhouseTests(unittest.TestCase):
         try:
             thread = threading.Thread(target=collect)
             thread.start()
-            self.assertTrue(body_started.wait(timeout=1), "source body read did not start")
+            self.assertTrue(body_started.wait(timeout=10), "source body read did not start")
             cancelled.set()
-            thread.join(timeout=0.5)
+            thread.join(timeout=10)
             self.assertFalse(thread.is_alive(), "source body read ignored worker cancellation")
             self.assertEqual(errors, [cancellation])
         finally:

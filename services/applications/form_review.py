@@ -11,6 +11,7 @@ from services.applications.form_analysis import (
     MAX_OPTIONS,
     analyze_controls,
 )
+from services.applications.form_html_context import StaticFormContext
 
 
 MAX_FORM_HTML_BYTES = 2 * 1024 * 1024
@@ -39,6 +40,7 @@ class _FormMetadataParser(HTMLParser):
         self._label_text = {}
         self._option = None
         self._select = None
+        self._context = StaticFormContext()
 
     def _challenge(self, value):
         text = str(value or "").casefold()
@@ -62,12 +64,17 @@ class _FormMetadataParser(HTMLParser):
         if tag == "form":
             self.form_count += 1
             self._active_form = self.form_count == 1
+            if self._active_form:
+                self._context.start_form()
             return
         if tag == "label":
             self._labels.append({"for": values.get("for"), "parts": []})
+            if self._active_form:
+                self._context.start_tag(tag, values)
             return
         if not self._active_form:
             return
+        control = None
         if tag in {"input", "select", "textarea"}:
             input_type = values.get("type", "text").casefold() if tag == "input" else tag
             if tag == "input" and input_type in {"hidden", "submit", "button", "reset", "image"}:
@@ -75,7 +82,7 @@ class _FormMetadataParser(HTMLParser):
             if len(self.controls) >= MAX_CONTROLS + 1:
                 self.invalid = True
                 return
-            self.controls.append({
+            control = {
                 "tag": tag,
                 "labels": [],
                 "name": values.get("name"),
@@ -84,12 +91,13 @@ class _FormMetadataParser(HTMLParser):
                 "aria_label": values.get("aria-label"),
                 "input_type": input_type,
                 "required": "required" in values or values.get("aria-required", "").casefold() == "true",
-            })
+            }
+            self.controls.append(control)
             if tag == "select":
-                self._select = self.controls[-1]
-            return
+                self._select = control
         if tag == "option" and self._select is not None:
             self._option = {"parts": []}
+        self._context.start_tag(tag, values, control=control)
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
@@ -97,6 +105,8 @@ class _FormMetadataParser(HTMLParser):
 
     def handle_data(self, data):
         self._challenge(data)
+        if self._active_form:
+            self._context.data(data)
         for label in self._labels:
             if sum(map(len, label["parts"])) <= MAX_METADATA_LENGTH:
                 label["parts"].append(data)
@@ -119,7 +129,6 @@ class _FormMetadataParser(HTMLParser):
                 self._label_text.setdefault(label["for"], []).append(text)
                 if label["for"] is None and self.controls:
                     self.controls[-1]["labels"].append(text)
-            return
         if tag == "option" and self._option is not None:
             text = " ".join(" ".join(self._option["parts"]).split())
             if text and self._select is not None:
@@ -129,12 +138,15 @@ class _FormMetadataParser(HTMLParser):
                 else:
                     options.append(text)
             self._option = None
-            return
         if tag == "select":
             self._select = None
-            return
         if tag == "form":
+            if self._active_form:
+                self._context.end_form()
             self._active_form = False
+            return
+        if self._active_form:
+            self._context.end_tag(tag)
 
     def finish(self):
         if self._labels or self._option is not None or self.invalid:
@@ -143,10 +155,14 @@ class _FormMetadataParser(HTMLParser):
             return {"status": "UNKNOWN", "reason": "NO_FORM", "fields": []}
         if self.form_count != 1:
             return {"status": "UNKNOWN", "reason": "AMBIGUOUS_FORM", "fields": []}
+        ready, _reason = self._context.finish()
+        if not ready:
+            return {"status": "UNKNOWN", "reason": "INVALID_FORM_METADATA", "fields": []}
         for control in self.controls:
             field_id = control.get("id")
             if field_id:
                 control["labels"].extend(self._label_text.get(field_id, []))
+            control.update(self._context.metadata_for(control))
         required = [control.get("required") is True for control in self.controls]
         controls = [{key: value for key, value in control.items() if key != "required"}
                     for control in self.controls]

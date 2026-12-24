@@ -86,7 +86,69 @@
           <pre id="draft-review-before"></pre>
           <h3>Latest saved revision</h3>
           <pre id="draft-review-after"></pre>
+          <h3>Changes</h3>
+          <pre id="draft-review-diff" aria-label="Changes between the saved resume revisions"></pre>
           <p id="draft-review-facts" class="hint"></p>
+        </div>
+      </section>
+
+      <section aria-labelledby="resume-edit-title">
+        <h2 id="resume-edit-title">Edit resume draft</h2>
+        <p class="hint">Available only after the page matches one saved MJobs job. Loads the latest saved resume layout or starts a first layout from your approved profile facts, previews your edits against the current approved facts, and lets you save one explicitly reviewed revision. Page content is never used and nothing is submitted.</p>
+        <button id="resume-edit-load-button" type="button" disabled>Load resume draft for editing</button>
+        <p id="resume-edit-status" class="hint" role="status" aria-live="polite">Match this page to a saved job to enable editing.</p>
+        <div id="resume-edit-fields" hidden>
+          <label for="resume-template-select">Resume template</label>
+          <select id="resume-template-select"></select>
+          <div id="resume-sections"></div>
+          <button id="resume-preview-button" type="button" disabled>Preview edited resume</button>
+          <p id="resume-preview-status" class="hint" role="status" aria-live="polite">Adjust the layout, then preview before saving.</p>
+          <div id="resume-preview-result" hidden>
+            <h3>Previously saved resume</h3>
+            <pre id="resume-preview-before"></pre>
+            <h3>Edited resume preview</h3>
+            <pre id="resume-preview-after"></pre>
+            <h3>Changes</h3>
+            <pre id="resume-preview-diff" aria-label="Changes between the saved resume and the edited preview"></pre>
+            <p id="resume-preview-facts" class="hint"></p>
+            <label class="field-use" for="resume-edit-reviewed"><input id="resume-edit-reviewed" type="checkbox" disabled> I reviewed this exact resume preview and want to save it as a new revision</label>
+            <button id="resume-save-button" class="primary" type="button" disabled>Save reviewed resume revision</button>
+            <p id="resume-save-status" class="hint" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="cover-letter-title">
+        <h2 id="cover-letter-title">Review cover letter preview</h2>
+        <p class="hint">Available only after the page matches one saved MJobs job. Builds a read-only cover letter draft from the saved job and your approved profile facts, verifies every cited fact, and compares it with your previous preview for the same job. Nothing is saved or submitted.</p>
+        <label for="cover-style">Cover letter style</label>
+        <select id="cover-style">
+          <option value="professional">Professional</option>
+          <option value="warm">Warm</option>
+          <option value="technical">Technical</option>
+          <option value="direct">Direct</option>
+          <option value="conversational">Conversational</option>
+          <option value="formal">Formal</option>
+        </select>
+        <label for="cover-length">Cover letter length</label>
+        <select id="cover-length">
+          <option value="normal">Normal</option>
+          <option value="concise">Concise</option>
+          <option value="very short">Very short</option>
+          <option value="detailed">Detailed</option>
+        </select>
+        <button id="cover-preview-button" type="button" disabled>Preview cover letter draft</button>
+        <p id="cover-status" class="hint" role="status" aria-live="polite">Match this page to a saved job to enable a cover letter preview.</p>
+        <div id="cover-result" hidden>
+          <p id="cover-baseline-note" class="hint"></p>
+          <h3>Previously previewed cover letter</h3>
+          <pre id="cover-before"></pre>
+          <h3>Cover letter preview</h3>
+          <pre id="cover-after"></pre>
+          <h3>Changes</h3>
+          <pre id="cover-diff" aria-label="Changes between the previous and current cover letter previews"></pre>
+          <h3>Verified fact provenance</h3>
+          <pre id="cover-facts"></pre>
         </div>
       </section>
 

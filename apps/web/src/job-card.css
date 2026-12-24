@@ -171,13 +171,19 @@
 
 .job-ledger-grade {
   grid-area: grade;
+  display: grid;
+  justify-items: end;
+  align-content: start;
+  gap: 2px;
+  padding-top: 2px;
+}
+
+.job-ledger-score-row {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
-  flex-wrap: nowrap;
   white-space: nowrap;
-  padding-top: 2px;
 }
 
 .job-ledger-grade .score {
@@ -190,6 +196,16 @@
 .job-ledger-grade .score.is-unscored {
   color: var(--color-muted);
   font-weight: var(--weight-control);
+}
+
+.job-ledger-score-reason {
+  max-width: 190px;
+  font-size: var(--type-xs);
+  font-weight: var(--weight-body);
+  line-height: 1.35;
+  color: var(--color-muted);
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .job-ledger-pay {
@@ -338,7 +354,14 @@
     left: 2px;
   }
   .job-ledger-grade {
+    justify-items: start;
+  }
+  .job-ledger-score-row {
     justify-content: flex-start;
+  }
+  .job-ledger-score-reason {
+    max-width: none;
+    text-align: left;
   }
   .job-ledger-pay {
     justify-self: start;
