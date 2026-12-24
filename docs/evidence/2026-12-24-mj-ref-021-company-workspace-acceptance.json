@@ -1,20 +1,21 @@
 {
   "schema_version": 1,
   "evidence_id": "MJ-REF-021-COMPANY-WORKSPACE-20261224",
-  "recorded_at_utc": "2026-12-24T12:34:51Z",
+  "recorded_at_utc": "2026-12-24T12:46:39Z",
   "requirement_id": "MJ-REF-021",
   "github_issue": 391,
   "issue_title": "[MJ-REF-021] Company intelligence and advisor workspace with revision history",
   "result": "PARTIAL",
-  "scope": "Verify the five MJ-REF-021 functional acceptance criteria and the reference-matrix/feature-completeness guardrail on current origin/main using merged PRs #1156, #1210, #1806, #1911 and #2032, targeted local Python and Vitest suites, the three connected headless Chromium browser witnesses, and one additional headless synthetic local throwaway instance run exercising the built web app and API together. Overall matrix result remains PARTIAL because required real live-deployment acceptance and a PostgreSQL/Redis connected workspace run remain NOT_RUN; no real deployment, hosted acceptance, or external submission is claimed.",
+  "scope": "Verify the five MJ-REF-021 functional acceptance criteria and the reference-matrix/feature-completeness guardrail on current origin/main ebc5f98ac282849cf04cdb13198861c9dbb7a55c (includes merged PRs #2042 and #2044) using merged PRs #1156, #1210, #1806, #1911 and #2032, targeted local Python and Vitest suites after a clean npm ci install from apps/web/package-lock.json (locked Vite 8.4.4), the three connected headless Chromium browser witnesses, and one additional headless synthetic local throwaway instance run exercising the built web app and API together. Overall matrix result remains PARTIAL because required real live-deployment acceptance and a PostgreSQL/Redis connected workspace run remain NOT_RUN; no real deployment, hosted acceptance, or external submission is claimed.",
   "tested_revision": {
     "branch": "MulattoTech/evidence-391",
-    "base_commit": "5da895f515d39ac8ee535070b563b12401799aad",
-    "tested_commit": "5da895f515d39ac8ee535070b563b12401799aad",
-    "tested_tree": "b00767acccb8615e3b69eb5eacde9276176c258b",
-    "origin_main": "5da895f515d39ac8ee535070b563b12401799aad",
-    "tested_at_utc": "2026-12-24T12:34:51Z",
+    "base_commit": "ebc5f98ac282849cf04cdb13198861c9dbb7a55c",
+    "tested_commit": "ebc5f98ac282849cf04cdb13198861c9dbb7a55c",
+    "tested_tree": "634bad57acff0104400797eddd365073d18019b4",
+    "origin_main": "ebc5f98ac282849cf04cdb13198861c9dbb7a55c",
+    "tested_at_utc": "2026-12-24T12:46:39Z",
     "evidence_only_on_top": true,
+    "base_note": "Current origin/main at recording time, including merged PRs #2042 (iCIMS control review) and #2044 (saved destination explanation). Product source and test files in this PR branch are identical to this tested commit; the PR adds evidence/planning documentation only after merging origin/main.",
     "workspace": "C:\\Users\\Dylan\\orca\\workspaces\\MJobs\\evidence-391"
   },
   "merged_work": [
@@ -135,7 +136,7 @@
     "matrix_update": {
       "matrix": "planning/REFERENCE_GAP_MATRIX.json result_by_id MJ-REF-021 updated from stale 2026-12-14 evidence/note to this dated evidence record with result PARTIAL; generated_at refreshed.",
       "derived_index": "planning/REQUIREMENT_INDEX.json regenerated with python tools/mjobs_reconcile_planning.py --apply.",
-      "dashboard_and_card": "docs/PROGRESS_DASHBOARD.md, docs/PROGRESS_CARD.json and docs/PROGRESS_CARD.svg refreshed with python -m tools.verification.progress_dashboard --write and verified CURRENT.",
+      "dashboard_and_card": "docs/PROGRESS_DASHBOARD.md and docs/PROGRESS_CARD.json refreshed with python -m tools.verification.progress_dashboard --write and verified CURRENT; docs/PROGRESS_CARD.svg was unchanged because reference PASS/PARTIAL/NOT_RUN counts did not change (only the reference as_of timestamp advanced).",
       "feature_completeness_report": "docs/FEATURE_COMPLETENESS.md updated with the MJ-REF-021 status note, executed evidence summary, and remaining live-deployment gap.",
       "previous_ui_evidence_preserved": "docs/evidence/2026-12-22-mj-ref-021-ui-workspace-evidence.json and docs/design/screenshots/391/README.md remain unchanged historical evidence."
     },
@@ -146,12 +147,12 @@
   "deployment_evidence": {
     "local_throwaway_instance": {
       "result": "PASS_LOCAL_SUPPLEMENTARY",
-      "method": "A fresh temporary directory was created under ignored outputs/test-tmp. A separate Python subprocess (real uvicorn server bound to 127.0.0.1 on an ephemeral port, not a GUI and not Docker) seeded a temporary SQLite database via Store.migrate/bind_workspace_mode PERSONAL with synthetic PROFILE data, workspaces, sources, advisor milestones and notes, then served the normal create_app wiring with built apps/web/dist static assets. MJOBS_DEPLOY_SHA was set to the tested commit so GET /__deployment reported deployment identity. Synthetic first-party fetch and structured-output provider fakes were injected exactly as in the merged connected browser witnesses; no network egress or provider call occurred. A parent process ran httpx endpoint checks and headless Chromium (Playwright, viewport 1365x1000 plus a 390x844 overflow check), then terminated the subprocess, removed the temporary directory, and confirmed the port was closed.",
-      "tested_source_revision": "5da895f515d39ac8ee535070b563b12401799aad",
+      "method": "After merging current origin/main and rebuilding with a clean npm ci install from apps/web/package-lock.json (locked Vite 8.4.4), a fresh temporary directory was created under ignored outputs/test-tmp. A separate Python subprocess (real uvicorn server bound to 127.0.0.1 on an ephemeral port, not a GUI and not Docker) seeded a temporary SQLite database via Store.migrate/bind_workspace_mode PERSONAL with synthetic PROFILE data, workspaces, sources, advisor milestones and notes, then served the normal create_app wiring with built apps/web/dist static assets. MJOBS_DEPLOY_SHA was set to the tested commit so GET /__deployment reported deployment identity. Synthetic first-party fetch and structured-output provider fakes were injected exactly as in the merged connected browser witnesses; no network egress or provider call occurred. A parent process ran httpx endpoint checks and headless Chromium (Playwright, viewport 1365x1000 plus a 390x844 overflow check), then terminated the subprocess, removed the temporary directory, and confirmed the port was closed.",
+      "tested_source_revision": "ebc5f98ac282849cf04cdb13198861c9dbb7a55c",
       "built_web_assets": {
-        "apps/web/dist/index.html": "758ec15ef8a0bb6ffbeb1a4aff30b4fa6b661030f9a1f4f1e10f586644cf619b",
-        "apps/web/dist/assets/index-Cwkzlomg.css": "012385fbb5fdd99e972cd6d2f221ed759ba84f440e7eff3f767621562d4c8b8c",
-        "apps/web/dist/assets/index-BqThgpIf.js": "19d6d69b1266b0d92a7e5cf4f4155d54d808ffef1f17c3c57137208277ebb43a"
+        "apps/web/dist/index.html": "357ae03d085db7a882be0d6c39c215913a4f53971105f6ba07f39ea8df098329",
+        "apps/web/dist/assets/index-B_v_R5_B.css": "d18f46d90f6c2024292b66028fa000b2ea4ec926566af508e073441e2aa56794",
+        "apps/web/dist/assets/index-DaxAj5JI.js": "ba8e8c6bad1d5c4e847547fde6b285224c7c4a4d76daafb57a570f61e513ee5c"
       },
       "http_observations": {
         "GET /health": {
@@ -167,7 +168,7 @@
         "GET /__deployment": {
           "status": 200,
           "body": {
-            "commit": "5da895f515d39ac8ee535070b563b12401799aad",
+            "commit": "ebc5f98ac282849cf04cdb13198861c9dbb7a55c",
             "version": "0.1.0-dev",
             "operation_mode": "PERSONAL"
           }
@@ -199,10 +200,10 @@
           "content_type": "text/html; charset=utf-8",
           "bytes": 411
         },
-        "GET /assets/index-BqThgpIf.js": {
+        "GET /assets/index-DaxAj5JI.js": {
           "status": 200,
           "content_type": "text/javascript; charset=utf-8",
-          "bytes": 1700957
+          "bytes": 1667264
         }
       },
       "browser_journey": {
@@ -229,7 +230,8 @@
         "First-party fetch, structured-output provider, and synthetic data were injected fakes in the server process; no real external network or paid provider was contacted.",
         "GET /ready returned 503 degraded because queue, scheduler and required workers were absent; external submission remained disabled.",
         "The transient harness lived in gitignored outputs/test-tmp and was removed after execution; the merged browser and integration tests are the committed reproducible counterparts."
-      ]
+      ],
+      "built_web_assets_note": "SHA-256 of clean Vite 8.4.4 build outputs produced from a fresh npm ci install with Node v27.0.0-alpha.0.0.0; index.html 411 bytes, CSS 251796 bytes, JS 1667264 bytes."
     },
     "postgres_redis_connected_workspace_acceptance": {
       "result": "NOT_RUN",
@@ -250,32 +252,37 @@
     }
   },
   "executed_validation": {
-    "runtime": "Windows; pinned H:\\DEV\\MJobs\\.venv Python 3.12.10; local Node v27.0.0-alpha.0.0.0 and npm 12.2.3 with workspace apps/web/node_modules junction to shared installed dependencies; local Playwright headless Chromium; TEMP/TMP under gitignored outputs/test-tmp. No package installs, no Docker containers for the throwaway instance, no Docker Desktop start, no GUI window/dialog.",
+    "runtime": "Windows; pinned H:\\DEV\\MJobs\\.venv Python 3.12.10; local Node v27.0.0-alpha.0.0.0 and npm 12.2.3 with a clean apps/web/node_modules created by npm ci from apps/web/package-lock.json (232 packages; locked Vite 8.4.4; no shared/out-of-lock node_modules); local Playwright headless Chromium; TEMP/TMP under gitignored outputs/test-tmp. No package installs beyond lockfile npm ci, no Docker containers for the throwaway instance, no Docker Desktop start, no GUI window/dialog.",
     "commands": [
+      {
+        "command": "npm ci --no-audit --no-fund (workdir apps/web)",
+        "result": "PASS",
+        "details": "Removed the shared node_modules junction and installed 232 packages in 2s from apps/web/package-lock.json; vite resolves to locked 8.4.4."
+      },
       {
         "command": "npm --prefix apps/web run build",
         "result": "PASS",
-        "details": "TypeScript tsc --noEmit and Vite 8.3.3 production build succeeded; 236 modules transformed; existing >500kB chunk advisory only; dist assets hashed above."
+        "details": "Clean lockfile build: TypeScript tsc --noEmit and Vite 8.4.4 production build succeeded; 237 modules transformed; build reported 239ms; existing >500kB chunk advisory only; dist assets hashed above."
       },
       {
         "command": "npm --prefix apps/web test -- --run src/company-intelligence-workspace.test.tsx src/company-generated-context.test.tsx src/company-advisor-report.test.tsx src/company-context-history.test.tsx",
         "result": "PASS",
-        "details": "4 test files passed; 29 tests passed; 0 failures; 0 skips; reported duration 1.61s."
+        "details": "4 test files passed; 29 tests passed; 0 failures; 0 skips; reported duration 1.77s."
       },
       {
         "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -m pytest -q -rs tests/integration/test_company_workspace.py tests/integration/test_company_context.py tests/integration/test_company_context_refresh.py tests/integration/test_company_context_refresh_mount.py tests/integration/test_advisor_company_report.py",
         "result": "PASS",
-        "details": "58 passed, 12 subtests passed in 44.04s."
+        "details": "58 passed, 12 subtests passed in 35.46s on the current-main merged tree with clean npm ci build."
       },
       {
         "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -m pytest -q -rs tests/browser/test_company_intelligence_workspace_connected_391.py tests/browser/test_company_generated_context_connected_391.py tests/browser/test_company_advisor_report_connected_391.py",
         "result": "PASS",
-        "details": "3 passed in 12.50s; each test launched its own isolated loopback SQLite uvicorn instance serving built dist and headless Chromium with loopback-only routing."
+        "details": "3 passed in 11.17s; each test launched its own isolated loopback SQLite uvicorn instance serving the clean-built dist and headless Chromium with loopback-only routing."
       },
       {
-        "command": "H:/DEV/MJobs/.venv/Scripts/python.exe outputs/test-tmp/instance_391_driver.py 5da895f515d39ac8ee535070b563b12401799aad",
+        "command": "H:/DEV/MJobs/.venv/Scripts/python.exe outputs/test-tmp/instance_391_driver.py ebc5f98ac282849cf04cdb13198861c9dbb7a55c",
         "result": "PASS",
-        "details": "Local throwaway loopback instance smoke completed all endpoint and browser assertions; summary above; temp dir removed and port closed."
+        "details": "Local throwaway loopback instance smoke completed all endpoint and browser assertions on current-main source revision with clean-built dist; summary above; temp dir removed and port closed."
       },
       {
         "command": "python tools/mjobs_reconcile_planning.py --apply",
@@ -319,9 +326,9 @@
       "services/tracking/advisor_company_report.py": "84af555b6f258dbd1f898df2d519315c1379f57ae37d42398a4f5dcc3b0ae8ba",
       "apps/api/company_workspace.py": "de8f5a1c088d6bcce06a9db99803d1ecd3fa1a2451581e5121dde8272bcacc22",
       "apps/api/company_context_refresh.py": "30dede3006e928599c27267e21beace767a8e65a3a814167ceb1461fa120d87e",
-      "apps/web/src/company-intelligence-workspace.tsx": "bf2b6efa113b8e6d5c18b62c8cdef6cce4fb6868e04b2badababbf1ae433655b",
-      "apps/web/src/company-generated-context.tsx": "ef64cbd28845fd4b0ae34b8bfc64c5ad426df9a31cd9734b174b570aacbbc3f3",
-      "apps/web/src/company-advisor-report.tsx": "5822de4402ab880aecc3b9990446ab722330e8559e617f2d23dbd25fd4c3960a",
+      "apps/web/src/company-intelligence-workspace.tsx": "7a54aec05f3a32707e37e26bfb64d9fbf6989d817934700bee7f6855f4232661",
+      "apps/web/src/company-generated-context.tsx": "7eec3a8259ad6d0abf80dcdf701c378c4cdf7023711a95b3bcb554e0198cc132",
+      "apps/web/src/company-advisor-report.tsx": "9f7e4940039634df5958a773d08595df2ccbd59eda851ef83b85328eb7e7e797",
       "tests/integration/test_company_workspace.py": "1ab2e0067b15beee4e083a4665ce5e7d0b178e461709927019dd026d6647e510",
       "tests/integration/test_company_context.py": "d16c5fa02b1ee88455236235539df59c594e0eca9e324fe3ec4d10bef535ac0f",
       "tests/integration/test_company_context_refresh.py": "9d38855058a65641816659388fbb9ffe0a3eae7c47467cf213dab14137ab0fbc",
@@ -330,12 +337,15 @@
       "tests/browser/test_company_intelligence_workspace_connected_391.py": "c1d7c75f1d659050c0ccb9050879539e05a5ea1a0059ea3d69e1383860f44b87",
       "tests/browser/test_company_generated_context_connected_391.py": "f0cd33181ef9d954536d7f7e02f42d1f31cf13700ccf0eea2a45428a14c410f0",
       "tests/browser/test_company_advisor_report_connected_391.py": "f93768dd03e34e64d9fd60ca0af87dc00731786221295c7c9c23bac6a4cc51f0"
-    }
+    },
+    "source_hash_method": "All source_sha256 values are SHA-256 of the LF-normalized Git blob bytes at tested commit ebc5f98ac282849cf04cdb13198861c9dbb7a55c via git cat-file blob, not working-tree CRLF bytes."
   },
   "remaining": [
     "Overall matrix result remains PARTIAL and issue #391 remains OPEN because real live-deployment acceptance is NOT_RUN; it requires an authorized deployment of the exact reviewed commit with healthy PostgreSQL/Redis/workers and deployment identity plus the synthetic company-workspace journey against that deployed origin, as detailed in deployment_evidence.live_deployment_acceptance.",
     "PostgreSQL/Redis connected workspace acceptance is NOT_RUN; the local throwaway instance used temporary SQLite and its /ready correctly returned 503 degraded without Redis or workers.",
     "Hosted CI / required on the evidence PR, fresh independent non-author review, and protected merge are NOT_RUN at recording time; no PR was armed or auto-merged by this work.",
     "Generated company context inference uses deterministic synthetic in-process fakes in tests/local instance; no paid provider or real employer page was used, and external application submission remains OFF."
-  ]
+  ],
+  "supersedes_evidence_commit": "b03224463d80dd75e5b240bf96594614c215d0b1",
+  "correction_note": "Re-executed and re-recorded after independent review NO-GO: builds/tests now use a clean npm ci install from the lockfile (locked Vite 8.4.4 instead of out-of-lock shared node_modules Vite 8.3.3), the tested base is the current origin/main ebc5f98ac282849cf04cdb13198861c9dbb7a55c including merged PRs #2042 and #2044, all source_sha256 values are SHA-256 of LF-normalized Git blob bytes at the tested commit (not working-tree CRLF bytes), and the dashboard/card statement is corrected: docs/PROGRESS_CARD.svg did not change because reference counts did not change."
 }
