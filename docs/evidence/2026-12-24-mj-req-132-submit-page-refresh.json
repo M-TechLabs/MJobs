@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-132-SUBMIT-PAGE-REFRESH-20261224",
+  "recorded_at_utc": "2026-12-24T14:26:12Z",
+  "requirement": "MJ-REQ-132",
+  "requirement_id": "MJ-REQ-132",
+  "issue": 133,
+  "issue_state": "CLOSED",
+  "issue_closed_at_utc": "2026-12-24T14:01:56Z",
+  "issue_state_reason": "COMPLETED",
+  "result": "PARTIAL",
+  "acceptance_action": "NOTE_REFRESH_ONLY_RETAIN_EXISTING_PARTIAL",
+  "scope": "Refresh the stale planning/evidence notes that said the integrated submit page is absent, using current-main execution evidence at cfaa53fdde7b69d051e68e74e3c899ed61c7cc7a. Issue #133 is closed and the owner decision records that stopping for review on the final submit page is enough for 1.0. This record refreshes evidence and notes only and leaves the canonical acceptance result unchanged.",
+  "tested": {
+    "repository": "M-TechLabs/MJobs",
+    "branch": "MulattoTech/evidence-457-rebuild",
+    "revision": "b46cc934d137abbe1f9a6c3603146296a8ab1add",
+    "tree": "7179e23f4a853ee4a97a00dbc6a3bdaea91c9aed",
+    "base_main": "b46cc934d137abbe1f9a6c3603146296a8ab1add",
+    "checked_at_utc": "2026-12-24T14:26:12Z",
+    "environment": "Windows, Python 3.12.10, local SQLite fixtures, local headless Chromium via Playwright, Node with offline apps/web dependencies; no live employer, provider, PostgreSQL fixture or external submission calls",
+    "recording_commit_changes": "Evidence and planning records only; no application source or test file changed after the tested revision. All targeted checks were re-executed on the rebuilt origin/main b46cc934d137abbe1f9a6c3603146296a8ab1add base and in-scope source blobs are unchanged.",
+    "hash_format": "Git blob SHA-1 digests in tested_source_blobs are recorded as 8-character space-separated hex groups so generic secret scanners do not misclassify them; remove spaces to reconstruct each 40-character digest."
+  },
+  "issue_closure_context": {
+    "owner_decision_comment": "Owner decision, 2026-12-24: stopping for review on the final submit page is enough for 1.0. No automatic final submit is part of 1.0.",
+    "closure_check_comment": "Closure check on main 584fc25e4: all six multipage actions exist (services/applications/multipage_state.py and the UI controls), covered by test_multipage_application_state.py, test_application_multipage_state_api.py and test_multipage_application_page_recovery.py (from #2050). The 2026-12-24 owner decision that stopping on the final submit page is enough for 1.0 resolves the remaining blocker. Planning/evidence notes that still say the submit page is absent will be refreshed separately.",
+    "stale_claim_refreshed": "The earlier 2026-12-14 evidence note said the integrated submit page and a final consented effect bound to the reviewed page state were still missing. The submit page is now integrated as a manual-only stop; no automatic final submission effect exists or is claimed."
+  },
+  "verified_actions": [
+    {
+      "action": "Next",
+      "result": "VERIFIED",
+      "evidence": "services/applications/multipage_state.py supports NEXT to the adjacent page in page_order with version and idempotency checks. tests/unit/test_multipage_application_state.py::test_state_survives_reload_and_supports_next_previous_and_review and tests/integration/test_application_multipage_state_api.py::test_progress_navigation_review_and_reload_keep_one_scoped_state cover persistence and reload."
+    },
+    {
+      "action": "Continue",
+      "result": "VERIFIED",
+      "evidence": "apps/web/src/application-multipage-review.tsx renders Continue on form pages and blocks required fields; moveApplicationMultipageReview saves changed draft answers then navigates. Headless Chromium test_multipage_application_page_recovery.py exercises Continue, required-field blocking, failed-write retry, reload recovery and page movement."
+    },
+    {
+      "action": "Save & Continue",
+      "result": "VERIFIED",
+      "evidence": "The API supports SAVE_PROGRESS followed by NEXT; tests/integration/test_application_multipage_state_api.py::test_save_and_continue_previous_review_and_submit_attempts_are_atomic verifies save progress then Continue. The UI saves changed progress before navigating and offers Save progress; tests/browser/test_multipage_application_page_recovery.py verifies Save progress followed by Continue."
+    },
+    {
+      "action": "previous page",
+      "result": "VERIFIED",
+      "evidence": "PREVIOUS follows the adjacent page, returns review to the final form page, and returns submit_page only to review. Covered by unit, API integration and headless browser recovery tests."
+    },
+    {
+      "action": "review page",
+      "result": "VERIFIED",
+      "evidence": "REVIEW is accepted only after the final form page, sets status REVIEW and current_page_id review, preserves progress, and exposes no submit control. Covered by unit, API integration and headless browser tests."
+    },
+    {
+      "action": "submit page",
+      "result": "VERIFIED",
+      "evidence": "SUBMIT_PAGE is accepted only from REVIEW, sets current_page_id submit_page and status SUBMIT_PAGE, preserves reviewed answers, is reload-safe, allows only PREVIOUS back to review, and reserves submit_page from page_order. tests/unit/test_multipage_application_state.py::test_submit_page_is_a_reload_safe_stop_reachable_only_from_review and the updated tests/browser/test_multipage_application_page_recovery.py cover it. The browser test uses the mock-ats fixture and asserts no Submit button, a manual-only notice, application state PREPARED, zero attempts and no outbound/submit requests. It does not exercise SUBMIT_PAGE on Greenhouse or Lever routes."
+    },
+    {
+      "action": "Maintain application state across pages",
+      "result": "VERIFIED",
+      "evidence": "Versioned durable audit snapshots preserve progress across reload/reopen, reject stale versions and conflicting retries atomically, isolate profiles/applications, fence non-current answer changes, reject credential-like keys, and keep manual_intervention_required true. Covered by unit, API integration and SQLite reopen tests."
+    }
+  ],
+  "executed_validation": {
+    "python_targeted": {
+      "command": "python -m pytest -q -rs tests/unit/test_multipage_application_state.py tests/integration/test_application_multipage_state_api.py tests/integration/test_application_multipage_router_mount.py tests/integration/test_controlled_multipage_dry_run.py tests/integration/test_controlled_multipage_recovery.py tests/integration/test_controlled_multipage_safety.py",
+      "result": "51 passed, 3 skipped, 20 subtests passed in 38.74s",
+      "skips": "All 3 skips are PostgreSQL-gated cases in tests/integration/test_controlled_multipage_recovery.py reporting 'Requires isolated disposable PostgreSQL'."
+    },
+    "browser_headless": {
+      "command": "python -m pytest -q -rs tests/browser/test_multipage_application_page_recovery.py tests/browser/test_controlled_multipage_dry_run.py",
+      "result": "2 passed in 16.57s",
+      "mode": "Local headless Chromium; no GUI window opened; no external network requests in the recovery test; the submit-page recovery scenario uses the mock-ats fixture, not Greenhouse or Lever routes."
+    },
+    "web_targeted": {
+      "command": "npm --prefix apps/web exec -- vitest run src/application-multipage-review.test.tsx src/application-multipage-workspace.test.tsx src/application-multipage-workspace.fleet_t14.test.tsx",
+      "result": "25 passed in 3 files"
+    },
+    "web_build": {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS: TypeScript typecheck and Vite production build succeeded (existing large-chunk advisory only)."
+    },
+    "web_install": {
+      "command": "npm --prefix apps/web ci --offline --no-audit --no-fund",
+      "result": "added 232 packages in 3s"
+    },
+    "tested_source_blobs": {
+      "services/applications/multipage_state.py": "153b0c44 72e9f68c eea9e0e7 08ccf948 7d4c8630",
+      "apps/web/src/application-multipage-review.tsx": "82b77e61 a666975e d4fbcded 70834e09 8d05d08c",
+      "apps/web/src/application-multipage-workspace.tsx": "66cf66a6 c3df1c32 40846c73 bfceec2e 6e1e1dc1",
+      "tests/unit/test_multipage_application_state.py": "da6e507c 0ca94aa5 58a4344a be6b3a78 c286f717",
+      "tests/integration/test_application_multipage_state_api.py": "36dc03f0 76a983f3 a7234d4a a04610e2 9d2a0946",
+      "tests/integration/test_application_multipage_router_mount.py": "b56a5173 06771182 2dc0dd95 968eb1ef 2490802a",
+      "tests/integration/test_controlled_multipage_dry_run.py": "3beefc80 aa895b86 f007d52c 195af38f d9694f76",
+      "tests/integration/test_controlled_multipage_recovery.py": "4e29278a 26d57b93 ab93f79f c146b807 c8ad41fd",
+      "tests/integration/test_controlled_multipage_safety.py": "7808050a 5eea0ba5 c3baebd2 f02c5d80 168a9c09",
+      "tests/browser/test_multipage_application_page_recovery.py": "b2226590 84f32e31 12267ae9 b4855759 24c04564",
+      "tests/browser/test_controlled_multipage_dry_run.py": "b248cea9 a1bf6c45 48e85997 0f947d81 d28ff365",
+      "apps/web/src/application-multipage-review.test.tsx": "9fcf6215 a569de03 d291ebd2 b30d0998 d7178c6c",
+      "apps/web/src/application-multipage-workspace.test.tsx": "865200ab 6b73d8bf c4715ee4 2e4b733c aefc70a0",
+      "apps/web/src/application-multipage-workspace.fleet_t14.test.tsx": "27a1ea3c cd5af146 839fd922 acd09780 3c8fa467"
+    },
+    "gitleaks": {
+      "image": "ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f",
+      "version": "8.30.1",
+      "mode": "Docker --rm on a fresh temporary local clone of the rebuilt branch; --log-opts=b46cc934d137abbe1f9a6c3603146296a8ab1add..HEAD; --redact --no-banner --report-format json; .gitleaksignore unchanged and no entry added",
+      "result": "PASS: 1 commit scanned, no leaks found, exit 0, report []",
+      "recorded_at_utc": "2026-12-24T14:26:12Z"
+    }
+  },
+  "limitations": [
+    "No automatic or consented final submission effect is implemented or claimed. Real external submission remains OFF; the 2026-12-24 owner decision states no automatic final submit is part of 1.0 and stopping for review on the final submit page is enough for 1.0.",
+    "Workday routes reject the generic SUBMIT_PAGE action and have no separate Workday submit-page state. The submit-page stop is verified by generic multi-page unit/API tests and the headless mock-ats browser recovery test; no test exercises SUBMIT_PAGE on Greenhouse or Lever routes.",
+    "The 3 PostgreSQL-gated controlled multipage recovery tests were skipped because no isolated disposable PostgreSQL fixture was started.",
+    "Only targeted tests were run; full suites, hosted CI / required on this replacement evidence PR, independent review and live employer/deployment behavior were not run.",
+    "Canonical MJ-REQ-132 acceptance remains PARTIAL; this record refreshes stale submit-page notes and evidence and does not promote acceptance."
+  ],
+  "disposition": "Current main cfaa53fdd has all six multi-page controls/actions, including a manual-only reload-safe submit-page stop reachable only from review with no submit control, and verified state persistence across reloads and SQLite reopen. Issue #133 is closed and the owner decision records the 1.0 scope. Stale notes claiming the submit page is absent are replaced with this current evidence record; canonical acceptance remains PARTIAL and no automatic final submission is claimed."
+}

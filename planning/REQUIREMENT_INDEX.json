@@ -407,7 +407,7 @@
       "priority": "P4",
       "area": "company_ats_discovery",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REF-047",
@@ -3444,8 +3444,8 @@
   ],
   "summary": {
     "PASS": 323,
-    "NOT_RUN": 42,
-    "PARTIAL": 60
+    "NOT_RUN": 41,
+    "PARTIAL": 61
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

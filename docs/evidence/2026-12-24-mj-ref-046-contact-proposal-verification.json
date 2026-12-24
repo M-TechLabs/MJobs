@@ -1,0 +1,159 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-046-CONTACT-PROPOSAL-VERIFICATION-20261224",
+  "recorded_at_utc": "2026-12-24T14:26:12Z",
+  "requirement_id": "MJ-REF-046",
+  "issue": 457,
+  "result": "PARTIAL",
+  "scope": "Verify each acceptance criterion and the test strategy for issue #457 (MJ-REF-046) against current origin/main at cfaa53fdde7b69d051e68e74e3c899ed61c7cc7a after merged PRs #1692, #1939 and #2049, using focused executed tests only. Update planning/REFERENCE_GAP_MATRIX.json from NOT_RUN to PARTIAL and state the remaining open scope truthfully.",
+  "tested": {
+    "repository": "M-TechLabs/MJobs",
+    "branch": "MulattoTech/evidence-457-rebuild",
+    "revision": "b46cc934d137abbe1f9a6c3603146296a8ab1add",
+    "tree": "7179e23f4a853ee4a97a00dbc6a3bdaea91c9aed",
+    "base_main": "b46cc934d137abbe1f9a6c3603146296a8ab1add",
+    "checked_at_utc": "2026-12-24T14:26:12Z",
+    "issue_457_state": "OPEN",
+    "environment": "Windows, Python 3.12.10, local SQLite fixtures, Node with offline apps/web dependencies; no live provider, browser, deployment or external submission calls",
+    "recording_commit_changes": "Evidence and planning records only; no application source or test file changed after the tested revision. All targeted checks were re-executed on the rebuilt origin/main b46cc934d137abbe1f9a6c3603146296a8ab1add base and in-scope source blobs are unchanged.",
+    "hash_format": "Git blob SHA-1 digests in tested_source_blobs are recorded as 8-character space-separated hex groups so generic secret scanners do not misclassify them; remove spaces to reconstruct each 40-character digest."
+  },
+  "merged_implementation_history": [
+    {
+      "pull_request": 1692,
+      "title": "Add contact proposal evidence layer (#457 partial, Item 60 recovery)",
+      "merged_at_utc": "2026-12-16T23:59:24Z",
+      "reviewed_head": "a4d0b27a15e57c76f253e9544610b52610d063a1",
+      "merge_commit": "f72b5ff4d83c5383cfe950204f4ffd068524bf52"
+    },
+    {
+      "pull_request": 1939,
+      "title": "[MJ-REF-046] Cross-request contact proposal conflict checks (Refs #457)",
+      "merged_at_utc": "2026-12-24T04:43:17Z",
+      "reviewed_head": "6dac6efca060f6b37be99a846f3f3b5ef575f7c0",
+      "merge_commit": "f6780af661d1836454712c037d1bc3ae409a352b"
+    },
+    {
+      "pull_request": 2049,
+      "title": "[MJ-REF-046] Resolve conflicting contact proposals by user dismissal (Refs #457)",
+      "merged_at_utc": "2026-12-24T13:16:02Z",
+      "reviewed_head": "55dd823851bfc953ed93cb04464a5b70ea913cc4",
+      "merge_commit": "dcfdaf3b77283bbe9fd7c9ed0c03173b9b6a6a25"
+    }
+  ],
+  "acceptance_criteria": [
+    {
+      "id": "AC1",
+      "criterion": "Use explicitly enabled bounded public sources or user-provided evidence to propose relevant contacts.",
+      "result": "PARTIAL",
+      "verified": "The integrated API/UI accepts explicit user-provided evidence for scoped proposals. POST /profiles/{profile_id}/contact-proposals and the mounted ContactProposals form persist exact supplied scope, name, role excerpt, source reference and observation time. MAX_EVIDENCE_ITEMS=20 and MAX_FIELD_LENGTH=2000 bound the evidence bundle; role excerpts are limited to 200 characters; unsupported identity/contact fields such as email and profile_url are rejected. Tests executed: unit tests for bounds/exactness, mount API tests for create/replay/conflict/review/expiry/migration, and frontend ContactProposals tests for load-error/retry, dialog save-error scoping, review error/readback failure and blocked-proposal dismissal. The frontend Vitest tests do not exercise a successful create or successful review UI path.",
+      "not_verified": "No public-source proposal path or explicitly enabled source-fetch path exists in the merged implementation or tests. Blocked-source and public-source request-limit fixtures required by the test strategy are absent. Only user-provided evidence is accepted."
+    },
+    {
+      "id": "AC2",
+      "criterion": "Record source URL, observation time, role evidence and uncertainty; conflicting identities require review.",
+      "result": "PASS",
+      "verified": "Stored proposals retain source_reference (HTTP/HTTPS URL without credentials), observed_at (timezone-aware ISO timestamp), role_excerpt and attributed_name exactly as supplied. Missing provenance, missing name, missing role excerpt and foreign scope produce explicit review reasons and REVIEW_REQUIRED dispositions. Differing names within one request move non-foreign proposals in that request to REVIEW_REQUIRED with CONFLICTING_IDENTITIES. Across requests for the same profile/company/job, the new request's proposals receive CONFLICTING_IDENTITIES and prior still-AWAITING_USER_REVIEW proposals from other requests are moved to REVIEW_REQUIRED with CONFLICTING_IDENTITIES; a prior proposal already in REVIEW_REQUIRED (for example MISSING_ROLE_EXCERPT) keeps its existing reasons and does not gain CONFLICTING_IDENTITIES, remaining blocked from CRM review. Review-time conflict checks refuse review when another non-dismissed name differs. Dismissal retains evidence and review reasons, blocks CRM entry for the dismissed candidate, and releases remaining proposals to AWAITING_USER_REVIEW only when at most one name remains and no other review reason exists.",
+      "limitation": "Any two differing names for one job are treated as a conflict, so a recruiter and a hiring manager with different names cannot both remain eligible. Distinguishing contact roles is an open product decision. A prior proposal already in REVIEW_REQUIRED with another reason (such as MISSING_ROLE_EXCERPT) does not gain CONFLICTING_IDENTITIES when a differing name later arrives; it remains REVIEW_REQUIRED with its original reason."
+    },
+    {
+      "id": "AC3",
+      "criterion": "Never fabricate names/contact details, bypass restrictions or automatically send messages; reviewed candidates can enter the CRM.",
+      "result": "PASS",
+      "verified": "Names and role evidence are copied from supplied evidence; no generation, fetching or identity-resolution step exists in the merged code. Unsupported contact-detail fields are rejected. The router exposes only create/list/read/review/dismiss paths and no send/outreach/submit operation. The pure build and mark-reviewed helpers and the review and dismiss API responses include outbound_action NONE; the persisted create, list and read responses do not include an outbound_action field. Review requires user_reviewed=true, rejects foreign or unavailable profile links, and on explicit user review saves the candidate as a profile-scoped professional_contact with company and job links. Tests executed: API mount test verifies review returns outbound_action NONE, the reviewed candidate is readable in professional contacts with empty email, foreign-profile access returns 404, invalid review and prohibited send_outreach fields return 422, and missing-company review fails without CRM mutation. Unit and dismiss tests also assert outbound_action NONE on build/review/dismiss results."
+    }
+  ],
+  "test_strategy": [
+    {
+      "item": "Public-source fixtures with conflicting/missing identities, blocked sources and request limits.",
+      "result": "PARTIAL",
+      "verified": "Conflicting and missing identity fixtures are exercised, as are bounded evidence-bundle count (21 items rejected) and malformed/expired/foreign input. No public-source implementation or blocked-source fixture exists; the request limit is an evidence-bundle input limit, not an external source request limit."
+    },
+    {
+      "item": "Proposal-to-reviewed-contact workflow with no outbound messaging.",
+      "result": "PASS",
+      "verified": "SQLite API/integration tests exercise create, idempotent replay, conflicting names, review refusal, dismissal conflict resolution, explicit review into CRM, profile isolation and no outbound capability. Targeted frontend Vitest tests cover proposal load errors, save-error scoping, review error/readback-failure states and blocked-proposal dismissal; they do not cover a successful create or successful review UI path."
+    }
+  ],
+  "prerequisites": [
+    {
+      "requirement_id": "MJ-REQ-054",
+      "issue": 55,
+      "issue_state": "CLOSED",
+      "canonical_result": "PASS",
+      "note": "Reference only; no new execution is claimed for this prerequisite by this record."
+    },
+    {
+      "requirement_id": "MJ-REQ-062",
+      "issue": 63,
+      "issue_state": "CLOSED",
+      "canonical_result": "PASS",
+      "note": "Reference only; no new execution is claimed for this prerequisite by this record."
+    },
+    {
+      "requirement_id": "MJ-REQ-080",
+      "issue": 81,
+      "issue_state": "CLOSED",
+      "canonical_result": "PASS",
+      "note": "Reference only; no new execution is claimed for this prerequisite by this record."
+    },
+    {
+      "requirement_id": "MJ-REF-045",
+      "issue": 456,
+      "issue_state": "CLOSED",
+      "canonical_result": "PASS",
+      "note": "Reference only; no new execution is claimed for this prerequisite by this record. Evidence: docs/evidence/2026-12-14-mj-ref-045-professional-contacts.json and docs/evidence/2026-12-21-mj-ref-045-prerequisite-reconciliation.json."
+    }
+  ],
+  "executed_validation": {
+    "python_targeted": {
+      "command": "python -m pytest -q -rs tests/unit/test_contact_proposals_457.py tests/unit/test_contact_proposals_workflow_457.py tests/integration/test_contact_proposals_cross_request_457.py tests/integration/test_contact_proposals_dismiss_457.py tests/integration/test_contact_proposals_mount_457.py tests/integration/test_contact_proposals_review_conflict_457.py tests/integration/test_professional_contacts_mount.py tests/unit/test_professional_contacts_contract.py",
+      "result": "34 passed in 8.19s",
+      "failures": 0,
+      "skips": 0
+    },
+    "web_build": {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS: TypeScript typecheck and Vite production build succeeded (existing large-chunk advisory only)."
+    },
+    "web_targeted": {
+      "command": "npm --prefix apps/web exec -- vitest run src/professional-contacts.test.tsx",
+      "result": "17 passed in 1 file; React act(...) warnings were emitted on stderr but no test failed. ContactProposals tests cover error/readback-failure and dismissal paths only, not a successful create or successful review UI path."
+    },
+    "tested_source_blobs": {
+      "services/company_discovery/contact_proposals.py": "5181adf4 2469c1c9 1ef44ccd 9fe3ece0 e653f946",
+      "apps/api/contact_proposals.py": "c691c1e4 d40b4222 46bd80f0 5f7c4819 fed06a50",
+      "apps/web/src/contact-proposals.tsx": "0bcdbee9 f9aa7069 3dc53091 6a3527ae 560d7f18",
+      "tests/unit/test_contact_proposals_457.py": "e572fe87 0824ba5e e9177a85 443ab3a5 30e22502",
+      "tests/unit/test_contact_proposals_workflow_457.py": "fc021126 ce6ca8f2 ca848d0e b4412971 cd73a442",
+      "tests/integration/test_contact_proposals_cross_request_457.py": "c5ec5a4b 6dd44558 85faacfb b157d048 54ced849",
+      "tests/integration/test_contact_proposals_dismiss_457.py": "df8e9d2d 0fec04f4 707c3347 594a0682 ece52024",
+      "tests/integration/test_contact_proposals_mount_457.py": "19843152 7dfee268 5faafb0d 8863c786 20092d27",
+      "tests/integration/test_contact_proposals_review_conflict_457.py": "303fb189 0d3c6984 6f683564 1397615f c2e97790",
+      "apps/web/src/professional-contacts.test.tsx": "d189b0ef 65c76a41 2dc1da13 5ea5c99a 598ba150"
+    },
+    "gitleaks": {
+      "image": "ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f",
+      "version": "8.30.1",
+      "mode": "Docker --rm on a fresh temporary local clone of the rebuilt branch; --log-opts=b46cc934d137abbe1f9a6c3603146296a8ab1add..HEAD; --redact --no-banner --report-format json; .gitleaksignore unchanged and no entry added",
+      "result": "PASS: 1 commit scanned, no leaks found, exit 0, report []",
+      "recorded_at_utc": "2026-12-24T14:26:12Z"
+    }
+  },
+  "open_items": [
+    "No public-source proposal path: the implementation accepts only explicit user-provided evidence and has no enabled-source fetch path.",
+    "Blocked-source and public-source request-limit fixtures from the issue test strategy do not exist.",
+    "Two differing names for one job conflict: any recruiter and hiring manager with different attributed names for the same profile/company/job are both blocked until one is dismissed; whether and how to distinguish roles remains undecided.",
+    "The frontend tests do not cover a successful proposal create or successful review UI path.",
+    "PostgreSQL concurrency behavior for proposal create/review/dismiss was not executed (SQLite fixtures only).",
+    "Issue #457 remains OPEN; this record changes MJ-REF-046 from NOT_RUN to PARTIAL only."
+  ],
+  "not_run": [
+    "PostgreSQL concurrent proposal write/review/dismiss tests",
+    "Full Python or frontend suites",
+    "Hosted CI / required on this replacement evidence PR head",
+    "Independent non-author review of this replacement evidence PR",
+    "Live public-source fetching, real contact data, external outreach and production behavior"
+  ],
+  "disposition": "MJ-REF-046 is PARTIAL on current main cfaa53fdd. Merged PRs #1692, #1939 and #2049 record required provenance, review reasons and conflicts, block fabrication and outbound messaging, resolve conflicting identities by user dismissal, and let an explicitly reviewed candidate enter the profile-scoped CRM. It remains PARTIAL because there is no public-source proposal path and the issue's blocked-source/request-limit fixtures are absent; any two differing names for one job still conflict."
+}
