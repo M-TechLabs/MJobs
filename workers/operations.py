@@ -12,6 +12,9 @@ from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeoutError
 
 from services.discovery.pause import discovery_pause_reason
+from services.automation.queue_pause import (
+    QUEUE_PAUSE_KINDS, filter_paused_queue_rows, queue_pause_reason,
+)
 from packages.domain.operation_types import validate_operation_type
 from packages.persistence import models as m
 from packages.persistence.store import now, identity
@@ -285,6 +288,10 @@ def claim(store, operation_id, *, _return_diagnostic_refusal=False):
                 store, connection, kind, row["entity_id"], row["params"]) is not None:
             # A paused saved search, source or profile stays queued without an attempt.
             return None
+        if kind in QUEUE_PAUSE_KINDS and queue_pause_reason(
+                store, connection, kind, row["entity_id"], row["params"]) is not None:
+            # A paused preparation or AI queue stays queued without an attempt.
+            return None
         from workers.browser_quiet_hours import should_defer_browser_diagnostic
         if should_defer_browser_diagnostic(row):
             # A diagnostic delivered before quiet hours began stays queued;
@@ -361,6 +368,9 @@ def claim(store, operation_id, *, _return_diagnostic_refusal=False):
                 m.operations.c.cancel_requested.is_(False),
                 or_(m.operations.c.next_attempt_at.is_(None), m.operations.c.next_attempt_at <= timestamp),
             )).mappings().all()
+            candidates = filter_paused_queue_rows(connection, candidates)
+            if not candidates:
+                return None
             # A stale FIFO delivery does not consume an attempt. The outbox
             # redispatches it after the RQ delivery finishes, preserving its ID.
             if min(candidates, key=lambda candidate: scheduling_key(candidate, timestamp))["id"] != operation_id:
@@ -831,6 +841,11 @@ def retry_dead_letter(store, operation_id):
         if row["kind"] == "APPLY_MOCK":
             from services.applications.run_requests import application_retry_blocker
             blocker = application_retry_blocker(connection, row)
+            if blocker:
+                raise OperationActionError(blocker)
+        elif row["kind"] == "APPLICATION_DRY_RUN":
+            from services.applications.automation_mode_gate import dry_run_retry_blocker
+            blocker = dry_run_retry_blocker(connection, row)
             if blocker:
                 raise OperationActionError(blocker)
         values = {"state": "QUEUED", "cancel_requested": False,

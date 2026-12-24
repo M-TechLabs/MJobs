@@ -89,6 +89,13 @@ def _load_taxonomy():
 
 
 _FIELDS, _CONTEXT_POLICY = _load_taxonomy()
+_SENSITIVE_ALIASES = tuple(sorted({
+    alias
+    for item in _FIELDS.values()
+    if item["classification"] == "sensitive"
+    for alias in item["aliases"]
+    if alias
+}))
 
 
 def semantic_contract_version() -> int:
@@ -143,6 +150,32 @@ def semantic_context_sensitivity(metadata: Mapping) -> str:
     if declared == "SENSITIVE" or _CONTEXT_POLICY["sensitive"].search(text):
         return "SENSITIVE"
     return "STANDARD"
+
+
+def metadata_contains_sensitive_taxonomy_alias(metadata: Mapping) -> bool:
+    """Detect sensitive taxonomy aliases in bounded metadata values.
+
+    This is used only when merging the non-authoritative static context sources
+    so an extra conflicting context alias cannot erase a sensitive signal.
+    """
+    if not isinstance(metadata, Mapping):
+        return False
+    values = list(_metadata_values(metadata))
+    options = metadata.get("options", [])
+    if isinstance(options, (list, tuple)):
+        for option in options:
+            if isinstance(option, str):
+                values.append(option)
+            elif isinstance(option, Mapping) and isinstance(option.get("label"), str):
+                values.append(option["label"])
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        text = _normalize(_CAMEL_BOUNDARY.sub(_split_camel_match, value))
+        padded = f" {text} "
+        if any(f" {alias} " in padded for alias in _SENSITIVE_ALIASES):
+            return True
+    return False
 
 
 def map_semantic_field(metadata: Mapping) -> dict | None:

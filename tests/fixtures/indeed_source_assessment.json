@@ -1,0 +1,32 @@
+{
+  "fixture_only": true,
+  "provider": "indeed",
+  "expected_registration": false,
+  "expected_error_code": "SOURCE_UNSUPPORTED",
+  "collection_strategy": "DISABLED",
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "policy": {
+    "max_retries": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "scraping_prohibited": true,
+    "robots_conditional_crawl_only": true,
+    "official_public_api_or_feed_contract_found": false,
+    "third_party_collection_grant_found": false
+  },
+  "policy_responses": {
+    "synthetic": true,
+    "terms_page_http_status": 200,
+    "robots_txt_http_status": 200,
+    "docs_mcp_http_status": 403,
+    "docs_home_http_status": 403
+  }
+}

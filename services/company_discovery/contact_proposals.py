@@ -57,6 +57,27 @@ def _source_reference(value):
     return raw
 
 
+def _unreviewed_handoff(scope, item):
+    """The not-yet-reviewed CRM handoff for one eligible proposal."""
+    return {
+        "contract": CRM_HANDOFF_CONTRACT,
+        "status": "NOT_REVIEWED",
+        "candidate": {
+            "profile_id": scope["profile_id"],
+            "company_id": scope["company_id"],
+            "company_purpose": scope["company_purpose"],
+            "job_id": scope["job_id"],
+            "job_role": scope["job_role"],
+            "name": item["attributed_name"],
+            "role_evidence": item["role_excerpt"],
+            "source_reference": item["source_reference"],
+            "observed_at": item["observed_at"],
+            "user_reviewed": False,
+            "reviewed_at": None,
+        },
+    }
+
+
 def build_contact_proposals(*, profile_id, company_id, company_purpose, job_id, job_role, evidence,
                             other_request_names=()):
     """Return scoped proposals and an explicit later-CRM review handoff.
@@ -141,23 +162,7 @@ def build_contact_proposals(*, profile_id, company_id, company_purpose, job_id, 
             "observed_at": item["observed_at"],
             "disposition": "AWAITING_USER_REVIEW" if eligible else "REVIEW_REQUIRED",
             "review_reasons": reasons,
-            "crm_handoff": ({
-                "contract": CRM_HANDOFF_CONTRACT,
-                "status": "NOT_REVIEWED",
-                "candidate": {
-                    "profile_id": scope["profile_id"],
-                    "company_id": scope["company_id"],
-                    "company_purpose": scope["company_purpose"],
-                    "job_id": scope["job_id"],
-                    "job_role": scope["job_role"],
-                    "name": item["attributed_name"],
-                    "role_evidence": item["role_excerpt"],
-                    "source_reference": item["source_reference"],
-                    "observed_at": item["observed_at"],
-                    "user_reviewed": False,
-                    "reviewed_at": None,
-                },
-            } if eligible else None),
+            "crm_handoff": _unreviewed_handoff(scope, item) if eligible else None,
         })
     return {"scope": scope, "proposals": proposals, "outbound_action": "NONE"}
 
@@ -222,6 +227,7 @@ def _proposal_dict(row):
     proposal["profile_id"] = row["profile_id"]
     proposal["request_id"] = row["request_id"]
     proposal["expires_at"] = row["expires_at"]
+    proposal.setdefault("dismissed_at", None)
     proposal["reviewed_at"] = row["reviewed_at"]
     proposal["crm_contact_id"] = row["crm_contact_id"]
     return proposal
@@ -230,7 +236,7 @@ def _proposal_dict(row):
 def _proposal_name(row):
     """Return the exact attributed name of a stored proposal row, if any."""
     proposal = json.loads(row["proposal_json"])
-    if "FOREIGN_SCOPE" in proposal.get("review_reasons", []):
+    if proposal.get("dismissed_at") or "FOREIGN_SCOPE" in proposal.get("review_reasons", []):
         return None
     return proposal.get("attributed_name")
 
@@ -489,3 +495,82 @@ def review_contact_proposal(store, profile_id, proposal_id, *, user_reviewed,
         })
         result["outbound_action"] = "NONE"
         return result
+
+
+def _encode(proposal):
+    return json.dumps(proposal, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def _release_resolved_conflicts(connection, scope, timestamp):
+    """Lift CONFLICTING_IDENTITIES once at most one name remains for this scope.
+
+    A released proposal still needs its own explicit user review; any other
+    review reason keeps it in REVIEW_REQUIRED.
+    """
+    rows = list(connection.execute(select(m.contact_proposals).where(
+        m.contact_proposals.c.profile_id == scope["profile_id"],
+        m.contact_proposals.c.company_id == scope["company_id"],
+        m.contact_proposals.c.job_id == scope["job_id"],
+    )).mappings())
+    if len({_proposal_name(row) for row in rows} - {None}) > 1:
+        return
+    for row in rows:
+        proposal = json.loads(row["proposal_json"])
+        if (row["disposition"] != "REVIEW_REQUIRED" or proposal.get("dismissed_at")
+                or "CONFLICTING_IDENTITIES" not in proposal["review_reasons"]):
+            continue
+        proposal["review_reasons"].remove("CONFLICTING_IDENTITIES")
+        if not proposal["review_reasons"]:
+            proposal["disposition"] = "AWAITING_USER_REVIEW"
+            proposal["crm_handoff"] = _unreviewed_handoff(proposal["scope"], proposal)
+        connection.execute(m.contact_proposals.update().where(
+            m.contact_proposals.c.profile_id == row["profile_id"],
+            m.contact_proposals.c.id == row["id"],
+        ).values(
+            disposition=proposal["disposition"],
+            proposal_json=_encode(proposal),
+            updated_at=timestamp,
+        ))
+
+
+def dismiss_contact_proposal(store, profile_id, proposal_id, *, user_reviewed,
+                             dismissed_at):
+    """Record the user's rejection of a proposal and resolve conflicts it caused.
+
+    The evidence and review reasons are retained. A dismissed proposal can no
+    longer be reviewed into the CRM and no longer counts as a competing name.
+    Expired proposals can be dismissed so they stop blocking newer evidence.
+    """
+    if user_reviewed is not True:
+        raise ValueError("CONTACT_PROPOSAL_REVIEW_REQUIRED")
+    dismissed_at = _timestamp(dismissed_at)
+    store.profile(profile_id)
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        connection.execute(select(m.profiles.c.id).where(
+            m.profiles.c.id == profile_id).with_for_update()).one()
+        row = _proposal_row(connection, profile_id, proposal_id)
+        if row is None:
+            raise LookupError("Contact proposal is not available in this profile")
+        if row["disposition"] == "USER_REVIEWED":
+            raise ContactProposalConflict(
+                "A reviewed proposal is already in the CRM and cannot be dismissed")
+        proposal = json.loads(row["proposal_json"])
+        if not proposal.get("dismissed_at"):
+            timestamp = now()
+            proposal["dismissed_at"] = dismissed_at
+            proposal["disposition"] = "REVIEW_REQUIRED"
+            proposal["crm_handoff"] = None
+            connection.execute(m.contact_proposals.update().where(
+                m.contact_proposals.c.profile_id == profile_id,
+                m.contact_proposals.c.id == proposal_id,
+            ).values(
+                disposition="REVIEW_REQUIRED",
+                proposal_json=_encode(proposal),
+                updated_at=timestamp,
+            ))
+            _release_resolved_conflicts(connection, _row_scope(row), timestamp)
+        result = _proposal_dict(_proposal_row(connection, profile_id, proposal_id))
+    result["outbound_action"] = "NONE"
+    return result

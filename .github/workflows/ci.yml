@@ -47,13 +47,22 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-          cache: ${{ runner.environment == 'github-hosted' && 'pip' || '' }}
-          cache-dependency-path: |
-            requirements.lock
-            requirements.txt
-            .github/test-requirements.txt
-            .github/docs-requirements.txt
-      - run: python -m pip install -r requirements.lock -r .github/test-requirements.txt
+      # Only main writes GitHub caches; pull request and merge queue runs restore only.
+      - name: Restore pip download cache
+        id: cache-pip-restore
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-py3.12-${{ hashFiles('requirements.lock', 'requirements.txt', '.github/test-requirements.txt', '.github/docs-requirements.txt') }}
+      - name: Install locked Python dependencies
+        run: python -m tools.ci.preinstalled python -- python -m pip install -r requirements.lock -r .github/test-requirements.txt
+      - name: Save pip download cache on main
+        if: github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' && steps.cache-pip-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-py3.12-${{ hashFiles('requirements.lock', 'requirements.txt', '.github/test-requirements.txt', '.github/docs-requirements.txt') }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
@@ -70,7 +79,7 @@ jobs:
           PYTEST_PLUGINS: tools.ci.unit_shard_selection
           MJOBS_CI_UNIT_SHARD_INDEX: '0'
           MJOBS_CI_UNIT_SHARD_COUNT: '1'
-        run: python -m pytest -q tests/unit --junitxml=outputs/ci/unit.xml
+        run: python -m pytest -q tests/unit -n 6 --junitxml=outputs/ci/unit.xml
       - name: Reconcile complete unit inventory
         run: python -m tools.ci.unit_shard_evidence --directory outputs/ci --count 1 --output outputs/ci/unit.xml --single --hosted
       # Scope, thresholds, exclusions and artifact contract: docs/CI_COVERAGE_POLICY.md
@@ -116,9 +125,21 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
-          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
-          cache-dependency-path: apps/web/package-lock.json
-      - run: npm ci --prefix apps/web --no-audit --no-fund
+      - name: Restore npm download cache
+        id: cache-npm-restore
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('apps/web/package-lock.json') }}
+      - name: Install locked frontend dependencies
+        run: python -m tools.ci.preinstalled npm --prefix apps/web -- npm ci --prefix apps/web --no-audit --no-fund
+      - name: Save npm download cache on main
+        if: github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' && steps.cache-npm-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('apps/web/package-lock.json') }}
       - name: Lint frontend source policy
         run: npm run lint --prefix apps/web
       - name: Check frontend formatter and quality-tool rejection cases
@@ -162,7 +183,8 @@ jobs:
           python-version: '3.12'
       # This runner only checks repository policy and builds static docs.
       # Keep PyYAML aligned with the full pinned test toolchain.
-      - run: python -m pip install PyYAML==6.0.3 -r .github/docs-requirements.txt
+      - name: Install locked documentation dependencies
+        run: python -m tools.ci.preinstalled python -- python -m pip install PyYAML==6.0.3 -r .github/docs-requirements.txt
       - run: python -m tools.ci.check_repository
       - run: python -m tools.site.build
       - name: Whitespace check
@@ -174,53 +196,79 @@ jobs:
             echo 'Unresolved merge-conflict marker found.'
             exit 1
           fi
-  required:
-    # The single check to require in the ruleset. It passes only when the local
-    # gates succeeded and every sibling hosted gate for the exact head succeeded
-    # or was explicitly deferred on a PR (pre-GO or documentation-only).
-    # Merge groups require full execution and never accept heavy deferral.
-    name: CI / required
-    needs: [changes, python, web, repository]
-    if: always()
-    runs-on: ubuntu-24.04
-    # The merge queue waits 120 minutes for checks.
-    timeout-minutes: 115
+  integration:
+    name: Integration worker
+    needs: changes
+    if: >-
+      (github.event_name == 'merge_group') ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.draft == false &&
+       contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) &&
+       needs.changes.outputs.heavy == 'true')
+    uses: ./.github/workflows/integration.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+  connected_acceptance:
+    name: Connected acceptance worker
+    needs: changes
+    if: >-
+      (github.event_name == 'merge_group') ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.draft == false &&
+       contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) &&
+       needs.changes.outputs.heavy == 'true')
+    uses: ./.github/workflows/connected-acceptance.yml
     permissions:
       contents: read
+  dependency_review:
+    name: Dependency review worker
+    if: >-
+      (github.event_name == 'merge_group') ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.draft == false &&
+       github.event.action != 'labeled' &&
+       github.event.action != 'unlabeled')
+    uses: ./.github/workflows/dependency-review.yml
+    permissions:
+      contents: read
+  secret_scan:
+    name: Secret scan worker
+    if: >-
+      (github.event_name == 'merge_group') ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.draft == false &&
+       github.event.action != 'labeled' &&
+       github.event.action != 'unlabeled')
+    uses: ./.github/workflows/secret-scan.yml
+    permissions:
+      contents: read
+  required:
+    # The single check to require in the ruleset. It waits for its needed jobs through
+    # the Actions dependency graph (holding no runner while they execute) and passes
+    # only when every fast gate and sibling reusable-workflow result succeeded or had
+    # an explicit PR-only skip exception. Merge groups never accept heavy deferral.
+    name: CI / required
+    needs: [changes, python, web, repository, integration, connected_acceptance, dependency_review, secret_scan]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
       checks: read
+      contents: read
     env:
-      DEFER_HEAVY: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
       RESULTS: ${{ toJSON(needs) }}
-      GH_TOKEN: ${{ github.token }}
-      GATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      EVENT_NAME: ${{ github.event_name }}
+      ACTION: ${{ github.event.action }}
       IS_DRAFT: ${{ github.event.pull_request.draft }}
       HEAVY: ${{ github.event_name == 'merge_group' && 'true' || needs.changes.outputs.heavy }}
+      DEFER_HEAVY: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
+      GATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Require every local gate to have actually succeeded
-        run: |
-          python - <<'PY'
-          import json,os
-          from tools.ci.changed_scope import fast_gate_skip_allowed
-          results=json.loads(os.environ['RESULTS'])
-          if set(results) != {'changes','python','web','repository'}:
-              raise SystemExit('Required fast gate inventory mismatch')
-          draft=os.environ['IS_DRAFT']=='true'
-          heavy=os.environ['HEAVY']=='true'
-          failures={name:job['result'] for name,job in results.items()
-                    if job['result']!='success' and not (job['result']=='skipped' and
-                    fast_gate_skip_allowed(name,draft=draft,heavy=heavy))}
-          if failures:raise SystemExit('Required gates failed, skipped or cancelled: '+str(failures))
-          print('All required fast gates passed.')
-          PY
-      - name: Compute changed scope for this exact head
-        id: scope
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        run: python -m tools.ci.changed_scope
-      - name: Require sibling hosted gates (integration, Compose, dependencies, secret scan)
-        # Pull-request and merge-queue runs only; post-merge main CI and security checks are verified by the deployment gate.
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group'
-        run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --heavy "${{ github.event_name == 'merge_group' && 'true' || steps.scope.outputs.heavy }}" --defer-heavy "$DEFER_HEAVY" --timeout-seconds 6600
+      - name: Evaluate every required fast and sibling gate result
+        run: python -m tools.ci.sibling_gates

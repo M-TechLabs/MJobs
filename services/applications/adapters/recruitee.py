@@ -1,9 +1,10 @@
 """Review-first route and form metadata support for Recruitee postings.
 
-This adapter recognizes tenant-hosted public job routes and delegates form
-inspection to the shared value-free analyzer. Field fill and confirmation
-inspection are limited to explicitly owned synthetic fixtures; it cannot
-interact with public forms, upload documents, or submit applications.
+This adapter recognizes tenant-hosted public job routes (including the
+``/c/new`` application alias) and delegates form inspection to the shared
+value-free analyzer. Field fill and confirmation inspection are limited to
+explicitly owned synthetic fixtures; it cannot interact with public forms,
+upload documents, or submit applications.
 """
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ _KNOWN_FIELDS = {
     "last name", "linkedin", "linkedin profile", "linkedin url", "location", "mobile",
     "mobile phone", "name", "personal website", "phone", "phone number", "portfolio",
     "postal code", "preferred name", "resume", "state", "surname", "website", "zip code",
+    "your email address", "your phone number",
 }
 _CHALLENGE = re.compile(r"\b(captcha|recaptcha|hcaptcha|turnstile|challenge|verification)\b", re.I)
 _PROMPT_KEYS = ("labels", "aria_label", "placeholder")
@@ -207,7 +209,11 @@ class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
         return analysis
 
     def normalize_route(self, route: Mapping) -> dict | None:
-        """Normalize https://<tenant>.recruitee.com/o/<job-slug> routes only."""
+        """Normalize https://<tenant>.recruitee.com/o/<job-slug> routes.
+
+        The optional ``/c/new`` application suffix is accepted as an alias and
+        canonicalized back to the posting route; every other path is rejected.
+        """
         if not isinstance(route, Mapping):
             return None
         provider, url = route.get("provider"), route.get("url")
@@ -237,6 +243,8 @@ class RecruiteeApplicationAdapter(GreenhouseApplicationAdapter):
         if not _TENANT.fullmatch(tenant):
             return None
         parts = parsed.path.split("/")
+        if len(parts) == 5 and parts[3] == "c" and parts[4] == "new":
+            parts = parts[:3]
         if (len(parts) != 3 or parts[0] != "" or parts[1] != "o"
                 or not _JOB_SLUG.fullmatch(parts[2])):
             return None
