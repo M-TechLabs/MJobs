@@ -56,6 +56,10 @@ from services.ai.durable_evaluation import (
 )
 from services.ai.providers import AIProviderError, AIProviderDisabled
 from services.ai.structured_output import StructuredOutputError
+from services.automation.global_switches import (
+    GlobalAutomationSwitchDisabled,
+    require_operation_global_switches,
+)
 from services.discovery.search_history import record_search_history
 from services.discovery.search_history_events import build_search_history_record
 from services.discovery.search_profiles import FixtureSearchUnavailable
@@ -490,6 +494,7 @@ def execute_operation(operation_id, *, registry_module=None,
         deadline = None
         try:
             deadline = time.monotonic() + timeout()
+            require_operation_global_switches(store, operation)
 
             def remaining_seconds():
                 if time.monotonic() >= deadline:
@@ -903,6 +908,8 @@ def execute_operation(operation_id, *, registry_module=None,
                 state, pause_rescheduled = "QUEUED", True
             else:
                 state = "BLOCKED"
+        except GlobalAutomationSwitchDisabled as failure:
+            state, error = "BLOCKED", failure.code
         except OperationTimedOut:
             state, error = "FAILED", "OPERATION_TIMEOUT"
             if collection_budget is not None:
