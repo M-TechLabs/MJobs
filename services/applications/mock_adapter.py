@@ -59,32 +59,19 @@ from services.documents.answers import get_answer_confidence_policy, validate_an
 _DYNAMIC_QUESTION_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MAX_DYNAMIC_REQUIRED_FIELDS = 20
 FIXTURE_MOCK_SESSION_MAX_AGE = timedelta(minutes=2)
-_CONFIRMATION_INDICATORS = (
-    "thank you for applying",
-    "application received",
-    "we've received your application",
-    "confirmation id",
-    "application reference",
-)
 _RECEIPT_TIMESTAMP = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"
-    r"(?:\.\d+)?(?:Z|z|[+-]\d{2}:\d{2})$"
+    r"(?:\.\d+)?(?:Z|z|(?P<sign>[+-])(?P<offset_hour>\d{2}):(?P<offset_minute>\d{2}))$"
 )
-_NEGATED_CONFIRMATION_PATTERNS = (
-    re.compile(
-        r"\b(?:no|not|never|without|unable|failed|failure|missing|absent|pending|"
-        r"unconfirmed|incomplete|declined|rejected|cancelled|canceled)\b"
-        r".{0,64}\b(?:application|submission|confirmation|receipt|reference)\b"
-    ),
-    re.compile(
-        r"\b(?:application|submission|confirmation|receipt|reference)\b"
-        r".{0,64}\b(?:not\s+(?:found|received|submitted|confirmed|completed|available|issued)|"
-        r"missing|absent|pending|failed|failure|incomplete|declined|rejected|cancelled|canceled)\b"
-    ),
-    re.compile(
-        r"\b(?:not|never)\b.{0,48}\b(?:received|submitted|confirmed|found|completed)\b"
-        r".{0,48}\b(?:application|submission|confirmation|receipt|reference)\b"
-    ),
+_MOCK_CONFIRMATION_REFERENCE = re.compile(r"^MOCK-[A-Za-z0-9_-]{1,80}$")
+_MOCK_CONFIRMATION_PREFIXES = (
+    "thank you for applying. application received. application reference: ",
+    "thank you for applying. ",
+    "thank you for applying: ",
+    "application received: ",
+    "we've received your application: ",
+    "confirmation id: ",
+    "application reference: ",
 )
 _APOSTROPHE_TRANSLATION = str.maketrans({
     "\u2018": "'", "\u2019": "'", "\u02bc": "'",
@@ -302,8 +289,12 @@ def _receipt(client, application, requisition, *, observed_url=None,
             or not isinstance(captured_at, str)):
         return None
     try:
-        captured_at = captured_at.strip()
-        if not _RECEIPT_TIMESTAMP.fullmatch(captured_at):
+        timestamp_match = _RECEIPT_TIMESTAMP.fullmatch(captured_at)
+        if timestamp_match is None:
+            return None
+        offset_hour = timestamp_match.group("offset_hour")
+        offset_minute = timestamp_match.group("offset_minute")
+        if offset_hour is not None and (int(offset_hour) > 23 or int(offset_minute) > 59):
             return None
         if captured_at.endswith(("Z", "z")):
             captured_at = captured_at[:-1] + "+00:00"
@@ -315,9 +306,12 @@ def _receipt(client, application, requisition, *, observed_url=None,
     normalized_text = " ".join(
         confirmation_text.translate(_APOSTROPHE_TRANSLATION).split()
     ).casefold()
-    if any(pattern.search(normalized_text) for pattern in _NEGATED_CONFIRMATION_PATTERNS):
+    if not _MOCK_CONFIRMATION_REFERENCE.fullmatch(reference):
         return None
-    if not any(phrase in normalized_text for phrase in _CONFIRMATION_INDICATORS):
+    if not any(
+        normalized_text == prefix + reference.casefold()
+        for prefix in _MOCK_CONFIRMATION_PREFIXES
+    ):
         return None
     if reference.casefold() not in normalized_text:
         return None
