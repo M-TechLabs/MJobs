@@ -22,6 +22,8 @@ export const jobTasksClient: JobTaskClient = {
     post<JobTask>(`${jobBase(profileId, jobId)}/${encodeURIComponent(taskId)}/edit`, value),
   snooze: (profileId, jobId, taskId, value) =>
     post<JobTask>(`${jobBase(profileId, jobId)}/${encodeURIComponent(taskId)}/snooze`, value),
+  cancel: (profileId, jobId, taskId, value) =>
+    post<JobTask>(`${jobBase(profileId, jobId)}/${encodeURIComponent(taskId)}/cancel`, value),
   complete: (profileId, jobId, taskId, value) =>
     post<JobTask>(`${jobBase(profileId, jobId)}/${encodeURIComponent(taskId)}/complete`, value),
 };

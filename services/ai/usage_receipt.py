@@ -44,6 +44,11 @@ def capture_attempt(record):
         "cost_provenance": record.get("cost_provenance") if record.get("cost_provenance") in {
             "PRICE_TABLE_ESTIMATE", "LOCAL_ZERO", "UNAVAILABLE", "NOT_SENT"
         } else "UNAVAILABLE",
+        "actual_billed_cost_usd": _finite_nonnegative(record.get("actual_billed_cost_usd")),
+        "actual_billed_cost_provenance": record.get("actual_billed_cost_provenance") if record.get("actual_billed_cost_provenance") in {
+            "PROVIDER_REPORTED_USAGE_COST", "UNAVAILABLE", "NOT_SENT"
+        } else "UNAVAILABLE",
+        "provider_request_id": _optional_id(record.get("provider_request_id")),
         "latency_ms": _finite_nonnegative(record.get("latency_ms")) or 0.0,
     })
 
@@ -57,6 +62,12 @@ def _finite_nonnegative(value):
     return float(value) if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
 
 
+def _optional_id(value):
+    if not isinstance(value, str) or not value:
+        return None
+    return value if _DIMENSION.fullmatch(value) else None
+
+
 def combine_cost_bases(bases):
     """Merge estimate bases. Any unknown part makes the whole basis unknown."""
     present = set(bases) - {"NO_RECORDED_PROVIDER_ATTEMPT"}
@@ -67,14 +78,69 @@ def combine_cost_bases(bases):
     return present.pop() if len(present) == 1 else "MIXED_PRICE_TABLE_AND_LOCAL_ZERO"
 
 
-def cost_provenance_fields(basis):
-    """Separate the local estimate from provider billing, which is never recorded."""
+def cost_provenance_fields(basis, *, actual_billed_cost_usd=None,
+                           actual_billed_cost_provenance=None):
+    """Keep estimated cost basis separate from provider-billed cost provenance."""
+    if actual_billed_cost_provenance is None:
+        actual_billed_cost_usd = None
+        actual_billed_cost_provenance = (
+            basis if basis == "NO_RECORDED_PROVIDER_ATTEMPT" else "UNAVAILABLE"
+        )
     return {
         "estimated_cost_basis": basis,
-        "actual_billed_cost_usd": None,
-        "actual_billed_cost_provenance": (
-            basis if basis == "NO_RECORDED_PROVIDER_ATTEMPT" else "UNAVAILABLE"
-        ),
+        "actual_billed_cost_usd": actual_billed_cost_usd,
+        "actual_billed_cost_provenance": actual_billed_cost_provenance,
+    }
+
+
+def billed_cost_fields(sent_attempts, *, unrecorded=False):
+    """Sum only verified provider-billed costs; any unknown part stays unavailable."""
+    if unrecorded or not sent_attempts:
+        return {
+            "actual_billed_cost_usd": None,
+            "actual_billed_cost_provenance": (
+                "UNAVAILABLE" if unrecorded else "NO_RECORDED_PROVIDER_ATTEMPT"
+            ),
+        }
+    values = []
+    for row in sent_attempts:
+        value = _finite_nonnegative(row.get("actual_billed_cost_usd"))
+        if value is None or row.get("actual_billed_cost_provenance") != "PROVIDER_REPORTED_USAGE_COST":
+            return {
+                "actual_billed_cost_usd": None,
+                "actual_billed_cost_provenance": "UNAVAILABLE",
+            }
+        values.append(value)
+    return {
+        "actual_billed_cost_usd": round(sum(values), 6),
+        "actual_billed_cost_provenance": "PROVIDER_REPORTED_USAGE_COST",
+    }
+
+
+def combine_billed_costs(projected_rows):
+    """Combine per-run billed costs; incomplete or unrecorded runs make the total unknown."""
+    rows = list(projected_rows)
+    unrecorded = any(row.get("unrecorded_calls") for row in rows)
+    sent_rows = [row for row in rows if row.get("sent_attempt_count", 0) > 0]
+    if unrecorded or not sent_rows:
+        return {
+            "actual_billed_cost_usd": None,
+            "actual_billed_cost_provenance": (
+                "UNAVAILABLE" if unrecorded else "NO_RECORDED_PROVIDER_ATTEMPT"
+            ),
+        }
+    values = []
+    for row in sent_rows:
+        value = _finite_nonnegative(row.get("actual_billed_cost_usd"))
+        if value is None or row.get("actual_billed_cost_provenance") != "PROVIDER_REPORTED_USAGE_COST":
+            return {
+                "actual_billed_cost_usd": None,
+                "actual_billed_cost_provenance": "UNAVAILABLE",
+            }
+        values.append(value)
+    return {
+        "actual_billed_cost_usd": round(sum(values), 6),
+        "actual_billed_cost_provenance": "PROVIDER_REPORTED_USAGE_COST",
     }
 
 
@@ -109,8 +175,13 @@ def project_usage_receipts(candidate_states):
     basis = combine_cost_bases(
         [_attempt_cost_basis(row) for row in sent] + (["UNAVAILABLE"] if unrecorded else [])
     )
+    billed = billed_cost_fields(sent, unrecorded=unrecorded)
     return {
-        **cost_provenance_fields(basis),
+        **cost_provenance_fields(
+            basis,
+            actual_billed_cost_usd=billed["actual_billed_cost_usd"],
+            actual_billed_cost_provenance=billed["actual_billed_cost_provenance"],
+        ),
         "coverage": "COMPLETED_EVALUATION_ATTEMPTS_ONLY",
         "uncertain_calls_included": False,
         # Counts cover recorded receipts only when this is true.

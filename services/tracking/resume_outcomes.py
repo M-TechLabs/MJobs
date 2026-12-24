@@ -14,7 +14,7 @@ from packages.persistence.resume_outcomes import bindings, events, resume_varian
 from packages.persistence.store import identity, now
 
 OUTCOME_KINDS = frozenset({"RESPONSE", "SCREEN", "INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN"})
-_CATEGORIES = ("response", "screen", "interview", "outcome")
+_CATEGORIES = ("response", "screen", "interview", "offer", "rejected", "withdrawn")
 _SPARSE_MINIMUM = 5
 _CLOCK_SKEW = timedelta(minutes=5)
 _TEXT_SHA256 = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
@@ -222,9 +222,10 @@ def analyze_resume_outcomes(store, profile_id: str, since: str | None = None,
 
     observed = {row["id"]: set() for row in selected}
     for row in event_rows:
-        observed[row["binding_id"]].add(
-            row["kind"].lower() if row["kind"] in {"RESPONSE", "SCREEN", "INTERVIEW"}
-            else "outcome")
+        category = row["kind"].lower()
+        if category not in _CATEGORIES:
+            raise ValueError("Unsupported observed outcome")
+        observed[row["binding_id"]].add(category)
     grouped = {}
     for row in selected:
         hashes = row["document_sha256"] if isinstance(row["document_sha256"], dict) else {}

@@ -7,13 +7,18 @@ import os
 import re
 from types import MappingProxyType
 
+from services.company_discovery.aggregator_assessment import (
+    ASSESSED_AGGREGATOR_PROVIDER_IDS,
+)
 from services.discovery.sources.contract import SourceAdapter
 from services.discovery.sources.greenhouse import SourceError
 
 
 _ID = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _MODULE_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
-_RESERVED = frozenset({"disabled"})
+# HiringCafe's assessment is blocked (docs/sources/HIRINGCAFE.md), so a
+# deployment extension must not register it either.
+_RESERVED = frozenset({"disabled", "hiringcafe", "hiring_cafe"})
 
 
 def _factory(module_name, type_name, *, default_tenant=False, default_rate_limit=60):
@@ -36,6 +41,19 @@ def _browser_factory(source, *, transport=None, check=None):
         raise SourceError("SOURCE_TRANSPORT_UNSUPPORTED")
     from services.discovery.sources.browser import BrowserCollection
     return BrowserCollection(
+        source.get("tenant"), check=check,
+        request_timeout=source.get("request_timeout", 10),
+        rate_limit=source.get("rate_limit", 60),
+    )
+
+
+def _accessibility_factory(source, *, transport=None, check=None):
+    # The DOM/accessibility stage shares the browser collector's trusted-origin
+    # configuration and bounded runtime; callers still cannot select a URL.
+    if transport is not None:
+        raise SourceError("SOURCE_TRANSPORT_UNSUPPORTED")
+    from services.discovery.sources.accessibility_dom import AccessibilityDomCollection
+    return AccessibilityDomCollection(
         source.get("tenant"), check=check,
         request_timeout=source.get("request_timeout", 10),
         rate_limit=source.get("rate_limit", 60),
@@ -68,6 +86,7 @@ _BUILTINS = (
     ("usajobs", _factory("services.discovery.sources.usajobs", "USAJobs", default_tenant=True)),
     ("remoterocketship", _remote_rocketship_factory),
     ("browser", _browser_factory),
+    ("accessibility", _accessibility_factory),
 )
 
 
@@ -92,7 +111,8 @@ class SourceAdapterRegistry:
                 raise ValueError("SOURCE_ADAPTER_DECLARATION_INVALID")
             if provider_id in extension_ids:
                 raise ValueError("SOURCE_ADAPTER_ID_DUPLICATE")
-            if provider_id in factories or provider_id in _RESERVED:
+            if (provider_id in ASSESSED_AGGREGATOR_PROVIDER_IDS
+                    or provider_id in factories or provider_id in _RESERVED):
                 raise ValueError("SOURCE_ADAPTER_ID_RESERVED")
             extension_ids.add(provider_id)
             factories[provider_id] = factory
@@ -102,6 +122,8 @@ class SourceAdapterRegistry:
             provider_id = _source_id(provider)
             if provider_id is None or provider != provider_id:
                 raise ValueError("SOURCE_ADAPTER_ID_INVALID")
+            if provider_id in ASSESSED_AGGREGATOR_PROVIDER_IDS:
+                raise ValueError("SOURCE_ADAPTER_ID_RESERVED")
             if provider_id not in factories:
                 raise ValueError("SOURCE_ADAPTER_ID_UNKNOWN")
             disabled_ids.add(provider_id)
@@ -119,7 +141,8 @@ class SourceAdapterRegistry:
         if not isinstance(source, Mapping):
             raise SourceError("SOURCE_UNSUPPORTED")
         provider_id = _source_id(source.get("provider"))
-        if provider_id is None or provider_id in self._disabled:
+        if (provider_id is None or provider_id in ASSESSED_AGGREGATOR_PROVIDER_IDS
+                or provider_id in self._disabled):
             raise SourceError("SOURCE_UNSUPPORTED")
         factory = self._factories.get(provider_id)
         if factory is None:

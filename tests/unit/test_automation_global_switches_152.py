@@ -3,6 +3,11 @@ import unittest
 from pydantic import ValidationError
 
 from packages.domain.profile import AutomationGlobalSwitches, JobPreferences
+from services.automation.global_switches import (
+    GlobalAutomationSwitchDisabled,
+    company_discovery_profile_enabled,
+    require_global_switch,
+)
 
 
 class AutomationGlobalSwitchesTests(unittest.TestCase):
@@ -31,6 +36,44 @@ class AutomationGlobalSwitchesTests(unittest.TestCase):
             preferences.automation_switches,
             AutomationGlobalSwitches(),
         )
+
+    def test_each_off_switch_maps_to_its_stable_refusal_code(self):
+        expected = {
+            "discovery_enabled": "AUTOMATION_DISCOVERY_DISABLED",
+            "company_discovery_enabled": "AUTOMATION_COMPANY_DISCOVERY_DISABLED",
+            "ai_processing_enabled": "AUTOMATION_AI_PROCESSING_DISABLED",
+            "document_generation_enabled": "AUTOMATION_DOCUMENT_GENERATION_DISABLED",
+            "application_prep_enabled": "AUTOMATION_APPLICATION_PREP_DISABLED",
+            "auto_submit_enabled": "AUTOMATION_AUTO_SUBMIT_DISABLED",
+        }
+        for switch_name, code in expected.items():
+            with self.subTest(switch=switch_name):
+                profile = {"preferences": {"automation_switches": {switch_name: False}}}
+                with self.assertRaises(GlobalAutomationSwitchDisabled) as raised:
+                    require_global_switch(profile, switch_name)
+                self.assertEqual(raised.exception.code, code)
+
+    def test_missing_switch_state_fails_closed_to_safe_defaults(self):
+        # AI Processing defaults OFF, so a profile without stored switches refuses AI work.
+        with self.assertRaises(GlobalAutomationSwitchDisabled):
+            require_global_switch({"preferences": {}}, "ai_processing_enabled")
+        require_global_switch({"preferences": None}, "discovery_enabled")
+
+    def test_unknown_switch_name_is_a_programming_error(self):
+        with self.assertRaises(ValueError):
+            require_global_switch({"preferences": {}}, "real_submissions_enabled")
+
+    def test_company_discovery_predicate_skips_profiles_with_either_switch_off(self):
+        on = {"preferences": {"automation_switches": {"company_discovery_enabled": True},
+                              "company_discovery": {"company_discovery_enabled": True}}}
+        self.assertTrue(company_discovery_profile_enabled(on))
+        global_off = {"preferences": {"automation_switches": {"company_discovery_enabled": False}}}
+        self.assertFalse(company_discovery_profile_enabled(global_off))
+        profile_policy_off = {"preferences": {
+            "automation_switches": {"company_discovery_enabled": True},
+            "company_discovery": {"company_discovery_enabled": False},
+        }}
+        self.assertFalse(company_discovery_profile_enabled(profile_policy_off))
 
 
 if __name__ == "__main__":

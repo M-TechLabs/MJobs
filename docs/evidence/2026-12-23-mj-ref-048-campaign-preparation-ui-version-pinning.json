@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REF-048",
+  "github_issue": 459,
+  "status": "PARTIAL",
+  "scope": "Pin the campaign configuration version when a durable application PREPARE request is admitted, reject stale campaign edits before document generation, keep campaign-linked reprepare idempotent, and expose an explicit campaign policy selector in the job preparation UI.",
+  "base_commit": "26fb4eab71765a33f079fcd7ef80cbb2e545faa2",
+  "tested_commit": "d885d6dd06e33a65a68a5cd6834c181bed4db1d3",
+  "tested_tree": "a7f1efd18cffd974328cbc05d2835a32d5d7872c",
+  "implemented": [
+    "Application preparation accepts an optional expected campaign_configuration_version and rejects a version supplied without a campaign.",
+    "The admission route validates that the named campaign is enabled, belongs to the profile, and has a valid configuration, then pins its exact configuration_version in the durable PREPARE operation params.",
+    "The worker passes the pinned campaign version to document generation; a campaign edit after enqueue fails closed with APPLICATION_CAMPAIGN_POLICY_CHANGED before any documents or application receipt are created.",
+    "Identical campaign-linked reprepare remains idempotent without a new document revision or duplicate receipt, while a new campaign link or changed campaign policy still requires fresh preparation.",
+    "The job preparation UI lists enabled versioned campaigns for the active profile, displays each persisted document policy, sends the selected campaign id and exact configuration version, and resets selection when that observed version is no longer current.",
+    "The connected campaign browser test now exercises the Collect run action and the campaign policy selection request in isolated fixture mode."
+  ],
+  "files_changed": [
+    "apps/api/main.py",
+    "apps/web/src/job-application-actions.test.tsx",
+    "apps/web/src/job-application-actions.tsx",
+    "apps/web/src/main.tsx",
+    "apps/web/src/style.css",
+    "services/documents/generate.py",
+    "tests/browser/test_campaign_configuration_connected.py",
+    "tests/integration/test_campaign_policy_consumers.py",
+    "workers/tasks.py"
+  ],
+  "validation": {
+    "utc": "2026-12-23T22:45:00Z",
+    "python": "python -m pytest -q tests/unit/test_campaign_configuration.py tests/unit/test_campaign_policy.py tests/integration/test_campaign_configuration_snapshot.py tests/integration/test_campaign_discovery_lineage.py tests/integration/test_campaign_daily_limit_scheduler.py tests/integration/test_campaign_daily_limit_scheduler_postgres.py tests/integration/test_campaign_policy_consumers.py tests/integration/test_api_queue.py tests/integration/test_submission_route_preflight.py tests/integration/test_application_reprepare.py tests/integration/test_discovery_pause_race_154.py::CampaignPartialPutResumeTests -> 117 passed, 28 skipped, 101 subtests passed in 87.91s",
+    "browser": "python -m pytest -q tests/browser/test_campaign_configuration_connected.py -> 2 passed in 12.56s after npm run build",
+    "web": "npm test -> 257 test files, 2724 tests passed; npm run typecheck -> PASS; npm run build -> PASS",
+    "checks": {
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "PASS; dashboard current",
+      "repository_policy": "PASS (0 errors)",
+      "ownership_index": "CURRENT; no AREA.md changed",
+      "compileall": "PASS",
+      "git_diff_check": "PASS",
+      "commit_provenance": "PASS for d885d6dd06e33a65a68a5cd6834c181bed4db1d3; nine AI-authored source files"
+    }
+  },
+  "screenshots": {
+    "before": "docs/evidence/2026-12-23-mj-ref-048-campaign-preparation-before.png",
+    "after": "docs/evidence/2026-12-23-mj-ref-048-campaign-preparation-after.png",
+    "route": "Jobs -> first job detail -> Prepare and apply",
+    "server": "ephemeral loopback 127.0.0.1 fixture API serving the local built web app",
+    "viewport": "1280x900"
+  },
+  "not_run": [
+    "PostgreSQL campaign concurrency suite: NOT_RUN because MJOBS_TEST_POSTGRES_URL was absent and no heavy-test container slot was claimed.",
+    "Security secret scan: NOT_RUN because the pinned runner binary requires Linux x64 and this host is Windows.",
+    "Full Docker/browser end-to-end fixture, live provider calls, and external application submission: NOT_RUN; external submission remains OFF.",
+    "Hosted CI, independent DeepSeek exact-head review, and PR publication: NOT_RUN; hosted budget showed queued > 15 at completion."
+  ],
+  "remaining_gaps": [
+    "Issue #459 and MJ-REF-048 remain PARTIAL; canonical acceptance matrices, readiness counts and shared planning files were not changed.",
+    "Prerequisite acceptance evidence remains open for MJ-REQ-124, MJ-REQ-149, MJ-REQ-150 and MJ-REQ-155 as recorded by the canonical matrices.",
+    "Campaign selection is exposed on job-detail preparation actions; the separate pipeline workbench quick action still prepares with global policy.",
+    "Unlinked applications continue to use global policy; campaign hourly/daily limits govern discovery admission while only the per-company cap applies at submission admission.",
+    "Hosted CI and fresh independent exact-head review remain required after publication is permitted."
+  ],
+  "publication": "Local commit only. Hosted budget gate showed in_progress 10 (< 18) and queued 25 (> 15), so no push, draft PR, ready transition or auto-merge arm was performed.",
+  "recorded_at_utc": "2026-12-23T22:45:00Z"
+}

@@ -148,16 +148,63 @@ class JobTasksRoutes458Tests(unittest.TestCase):
             self.assertEqual(self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED"),
                              queue_count + 1)
 
-    def test_scan_and_pending_read_reject_profile_tasks_for_unowned_jobs(self):
+    def test_scan_and_pending_read_warn_for_unowned_jobs_without_exposing_tasks(self):
         self.create_task("fixture", "job-stale-match", "stale-task")
         queue_count = self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED")
         with self.client(lambda _profile_id: QuietHoursPolicy()) as client:
             pending = client.get("/profiles/fixture/task-reminders")
             scan = client.post("/profiles/fixture/task-reminders/scan")
-        self.assertEqual(pending.status_code, 404)
-        self.assertEqual(scan.status_code, 404)
+        for response in (pending, scan):
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json(), [{
+                "unavailable": True, "reminder_id": "unavailable:job-stale-match",
+                "profile_id": "fixture", "job_id": "job-stale-match",
+                "job_title": "Synthetic job-stale-match",
+                "company": response.json()[0]["company"]}])
+            self.assertNotIn("stale-task", response.text)
         self.assertEqual(self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED"),
                          queue_count)
+
+    def test_one_stale_job_among_good_ones_does_not_block_their_reminders(self):
+        good = [self.create_task("fixture", "job-current", "good-one"),
+                self.create_task("fixture", "job-current", "good-two"),
+                self.create_task("fixture", "job-application", "good-three")]
+        stale = self.create_task("fixture", "job-stale-match", "stale-one")
+        with self.client(lambda _profile_id: QuietHoursPolicy()) as client:
+            scan = client.post("/profiles/fixture/task-reminders/scan")
+            pending = client.get("/profiles/fixture/task-reminders")
+            self.assertEqual(scan.status_code, 200, scan.text)
+            self.assertEqual(pending.json(), scan.json())
+            readable = [row for row in scan.json() if not row.get("unavailable")]
+            warnings = [row for row in scan.json() if row.get("unavailable")]
+            self.assertEqual({row["task_id"] for row in readable},
+                             {task["id"] for task in good})
+            self.assertEqual([row["job_id"] for row in warnings], ["job-stale-match"])
+            self.assertNotIn(stale["id"], scan.text)
+            self.assertEqual(
+                self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED"), 3)
+            ack = client.post(
+                f"/profiles/fixture/task-reminders/{readable[0]['reminder_id']}/ack",
+                json={"request_id": "ack-beside-stale"})
+            self.assertEqual(ack.status_code, 200, ack.text)
+            self.assertEqual(len(client.get("/profiles/fixture/task-reminders").json()), 3)
+
+    def test_damaged_job_history_is_warned_without_blocking_other_jobs(self):
+        good = self.create_task("fixture", "job-current", "readable")
+        self.create_task("fixture", "job-application", "damaged")
+        with self.store.engine.begin() as connection:
+            row = next(row for row in connection.execute(select(m.audit).where(
+                m.audit.c.action == "JOB_TASK_CREATED")).mappings()
+                if row["payload"]["job_id"] == "job-application")
+            payload = {key: value for key, value in row["payload"].items()
+                       if key != "task"}
+            connection.execute(m.audit.update().where(
+                m.audit.c.id == row["id"]).values(payload=payload))
+        with self.client(lambda _profile_id: QuietHoursPolicy()) as client:
+            scan = client.post("/profiles/fixture/task-reminders/scan")
+        self.assertEqual(scan.status_code, 200, scan.text)
+        self.assertEqual([(row["job_id"], row.get("task_id")) for row in scan.json()],
+                         [("job-current", good["id"]), ("job-application", None)])
 
     def test_writer_rechecks_authority_inside_transaction_and_rolls_back_scan(self):
         self.create_task("fixture", "job-current", "stale-at-writer")
@@ -168,14 +215,15 @@ class JobTasksRoutes458Tests(unittest.TestCase):
             if job_id is None:
                 return self.job_authority(connection, profile_id, job_id)
             calls["job"] += 1
-            if calls["job"] >= 3:
+            if calls["job"] >= 2:
                 return False
             return self.job_authority(connection, profile_id, job_id)
 
         with self.client(lambda _profile_id: QuietHoursPolicy(), authority) as client:
             response = client.post("/profiles/fixture/task-reminders/scan")
-        self.assertEqual(response.status_code, 404)
-        self.assertGreaterEqual(calls["job"], 3)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([item.get("unavailable") for item in response.json()], [True])
+        self.assertGreaterEqual(calls["job"], 2)
         self.assertEqual(self.row_count(m.audit), before)
         self.assertEqual(self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED"), 0)
 
@@ -250,6 +298,7 @@ class JobTasksRoutes458Tests(unittest.TestCase):
                 ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/edit", "POST"),
                 ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/snooze", "POST"),
                 ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/complete", "POST"),
+                ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/cancel", "POST"),
                 ("/profiles/{profile_id}/task-reminders", "GET"),
                 ("/profiles/{profile_id}/task-reminders/scan", "POST"),
                 ("/profiles/{profile_id}/task-reminders/{reminder_id}/ack", "POST"),
@@ -323,6 +372,58 @@ class JobTasksRoutes458Tests(unittest.TestCase):
                 self.assertIn(client.post(base, json=bad).status_code, (422,), bad)
             self.assertEqual(self.row_count(m.audit), before)
             self.assertEqual(self.row_count(m.applications), 1)
+
+    def test_repeated_autumn_hour_is_saved_with_an_explicit_fold(self):
+        base = "/profiles/fixture/jobs/job-current/tasks"
+        body = {"title": "Fold", "due_local": "2999-11-03T01:30",
+                "timezone": "America/Chicago", "request_id": "fold-create"}
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            self.assertEqual(client.post(base, json=body).status_code, 422)
+            for bad in (2, "1", True):
+                self.assertEqual(client.post(base, json={**body, "fold": bad}).status_code,
+                                 422, bad)
+            earlier = client.post(base, json={**body, "fold": 0}).json()
+            self.assertEqual(earlier["due_at"], "2999-11-03T06:30:00+00:00")
+            task = f"{base}/{earlier['id']}"
+            edited = client.post(f"{task}/edit", json={
+                **body, "fold": 1, "request_id": "fold-edit"})
+            self.assertEqual(edited.status_code, 200, edited.text)
+            self.assertEqual(edited.json()["due_at"], "2999-11-03T07:30:00+00:00")
+            # an unchanged schedule keeps the saved choice
+            renamed = client.post(f"{task}/edit", json={
+                **body, "title": "Renamed", "request_id": "fold-rename"})
+            self.assertEqual(renamed.json()["due_at"], "2999-11-03T07:30:00+00:00")
+            snooze = {"until_local": "3000-11-02T01:30", "timezone": "America/Chicago",
+                      "request_id": "fold-snooze"}
+            self.assertEqual(client.post(f"{task}/snooze", json=snooze).status_code, 422)
+            snoozed = client.post(f"{task}/snooze", json={**snooze, "fold": 1})
+            self.assertEqual(snoozed.status_code, 200, snoozed.text)
+            self.assertEqual(snoozed.json()["snoozed_until"], "3000-11-02T07:30:00+00:00")
+
+    def test_cancel_closes_the_task_drops_its_reminder_and_keeps_history(self):
+        task = self.create_task("fixture", "job-current", "cancel-me")
+        base = f"/profiles/fixture/jobs/job-current/tasks/{task['id']}"
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            scanned = client.post("/profiles/fixture/task-reminders/scan").json()
+            self.assertEqual([item["task_id"] for item in scanned], [task["id"]])
+            self.assertTrue(scanned[0]["job_title"])
+            self.assertTrue(scanned[0]["company"])
+            self.assertEqual(client.get("/profiles/fixture/task-reminders").json(), scanned)
+            before = self.row_count(m.audit)
+            self.assertEqual(client.post(base.replace("fixture", "other") + "/cancel",
+                                         json={"request_id": "x"}).status_code, 404)
+            self.assertEqual(self.row_count(m.audit), before)
+            for _ in range(2):
+                cancelled = client.post(base + "/cancel", json={"request_id": "cancel"})
+                self.assertEqual(cancelled.status_code, 200, cancelled.text)
+                self.assertEqual(cancelled.json()["status"], "CANCELLED")
+            self.assertEqual([event["type"] for event in cancelled.json()["history"]],
+                             ["created", "cancelled"])
+            self.assertEqual(cancelled.json()["completion_history"], [])
+            self.assertEqual(client.get("/profiles/fixture/task-reminders").json(), [])
+            self.assertEqual(client.post("/profiles/fixture/task-reminders/scan").json(), [])
+            self.assertEqual(client.post(base + "/complete",
+                                         json={"request_id": "late"}).status_code, 422)
 
     def test_write_routes_fail_closed_without_authority(self):
         with self.client(None, authority=None) as client:

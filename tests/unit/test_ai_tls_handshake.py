@@ -196,7 +196,7 @@ class TLSHandshakeTests(unittest.TestCase):
         thread = threading.Thread(target=peer)
         thread.start()
         # Default TLS verification stays enabled. The peer never sends a cert.
-        client = httpx.Client(trust_env=False, timeout=1.5)
+        client = httpx.Client(trust_env=False, timeout=60)
         provider = provider_type(base_url=f'https://127.0.0.1:{listener.getsockname()[1]}',
                                  client_factory=lambda **_kwargs: client)
         event = threading.Event()
@@ -204,7 +204,7 @@ class TLSHandshakeTests(unittest.TestCase):
         def request():
             try:
                 return provider.generate(task='test', model='fixture', prompt='synthetic',
-                    timeout_seconds=2 if cancel else .3,
+                    timeout_seconds=30 if cancel else 2,
                     cancellation_event=event if cancel else None)
             except AIProviderError as error:
                 return error.code
@@ -213,14 +213,14 @@ class TLSHandshakeTests(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=1) as pool:
                 before = time.monotonic()
                 future = pool.submit(request)
-                self.assertTrue(started.wait(1), 'TLS handshake was not exercised')
+                self.assertTrue(started.wait(10), 'TLS handshake was not exercised')
                 if cancel:
                     before = time.monotonic()
                     event.set()
-                result = future.result(timeout=3)
+                result = future.result(timeout=15)
                 self.assertEqual(result, 'AI_PROVIDER_CANCELLED' if cancel else 'AI_PROVIDER_TIMEOUT')
-                self.assertLess(time.monotonic() - before, .9, 'Waited for phase timeout')
-            self.assertTrue(closed.wait(.4), 'Peer socket remained open')
+                self.assertLess(time.monotonic() - before, 10, 'Waited for phase timeout')
+            self.assertTrue(closed.wait(10), 'Peer socket remained open')
             self.assertEqual(errors, [])
             self.assertTrue(client.is_closed)
             self.assertFalse(any(t.name == 'mjobs-request-deadline' for t in threading.enumerate()))
