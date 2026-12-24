@@ -262,6 +262,22 @@ class MultipageApplicationRecoveryBrowserTests(unittest.TestCase):
             self.assertEqual(persisted["current_page_id"], "review")
             self.assertEqual(persisted["progress"]["experience"]["summary"],
                              "Synthetic experience answer for browser acceptance.")
+
+            # The submit page is a durable manual stop with no submit control.
+            review.get_by_role("button", name="Go to final step", exact=True).click()
+            expect(review.get_by_role("status")).to_contain_text(
+                "MJobs has not submitted anything.")
+            page.reload(wait_until="domcontentloaded")
+            review = self._open_application(page)
+            expect(review.get_by_role("status")).to_contain_text(
+                "MJobs has not submitted anything.")
+            expect(review.get_by_role("button", name="Submit", exact=False)).to_have_count(0)
+            expect(review.get_by_role("button", name="Continue", exact=True)).to_have_count(0)
+            final = self.client.get(self.application_url).json()
+            self.assertEqual(final["status"], "SUBMIT_PAGE")
+            self.assertEqual(final["progress"], persisted["progress"])
+            review.get_by_role("button", name="Previous", exact=True).click()
+            expect(review.get_by_role("button", name="Go to final step", exact=True)).to_be_visible()
             self.assertEqual(outside_requests, [])
             self.assertTrue(requests)
             self.assertFalse(any("submit" in path.lower() or path.startswith("/ats/")
