@@ -67,6 +67,8 @@ Use the intended local `MJOBS_DATABASE_URL` with `python -m cli.company_source_m
 
 Migration backfills no monitoring grants and refuses a populated downgrade. Sources exposes review, interval, run-now, status, last attempt and effective next check. The explicit Verify action uses the selected profile, source version and monitor revision to queue a bounded endpoint check. Its durable, profile-scoped result can report an available, changed or unavailable endpoint. Verification leaves job imports, source authority and monitoring health unchanged.
 
+A cross-origin career redirect denied by the bounded public client records review-only `COMPANY_ATS_DETECTION_REVIEW` evidence when the denied Location is a canonical public ATS URL. Detection uses only the supplied redirect evidence; the destination is never fetched, raw Location, query and body data are not persisted, and the prior source, jobs and history remain unchanged. Replacement enrollment stays review-gated; unsupported Workday replacement still requires a separately approved collector.
+
 ## Sampled application-link observations
 
 PUBLIC_HTTPS feed refreshes use the same robots-aware, origin-bound client for up to five distinct accepted posting identities. A UTC-day/hash ordering rotates samples without new clients, retry or submission. Exactly one bounded JSON-LD JobPosting must agree with the imported external identifier, title and full requested/final URL before declaring a match. HTTP 404/410 are observed negative link results; blocked, missing, conflicting and unsupported identity remains UNKNOWN. This proves declared identity only, not employer authority, a usable application form or current job availability.
