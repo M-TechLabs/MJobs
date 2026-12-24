@@ -119,5 +119,39 @@
     ],
     "reason": null,
     "status": "ANALYZED"
+  },
+  "unsupported_controls.html": {
+    "fields": [
+      {
+        "id": "email-note",
+        "name": "email",
+        "required": false,
+        "review_reason": "UNKNOWN_QUESTION",
+        "type": "textarea"
+      },
+      {
+        "id": "email-file",
+        "name": "email_file",
+        "required": false,
+        "review_reason": "UNKNOWN_QUESTION",
+        "type": "file"
+      },
+      {
+        "id": "email-hidden",
+        "name": "email_hidden",
+        "required": false,
+        "review_reason": "UNSUPPORTED_FIELD_TYPE",
+        "type": "other"
+      },
+      {
+        "id": "email-range",
+        "name": "email_range",
+        "required": false,
+        "review_reason": "UNSUPPORTED_FIELD_TYPE",
+        "type": "other"
+      }
+    ],
+    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "status": "REVIEW_REQUIRED"
   }
 }

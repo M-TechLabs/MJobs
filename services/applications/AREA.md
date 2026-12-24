@@ -135,7 +135,10 @@ only; document upload, mock fixture upload, live form interaction, and
 submission are false and no action entry points exist. Required, credential,
 sensitive, ambiguous, challenge-protected, and custom-prompt fields remain in
 review; every non-empty label, aria-label, and placeholder must normalize to a
-known contact prompt. Legacy `/careersection/` paths, custom career domains, and
+known contact prompt. Free-form textareas and non-contact or unsupported input
+controls remain in review even with known contact prompts, and markup with
+unsupported raw-text containers fails closed. Legacy `/careersection/` paths,
+custom career domains, and
 network fetch, browser interaction, or external submission are not implemented.
 Bounded live read-only validation was NOT_PERFORMED_SITE_RULES: the merged
 robots review
