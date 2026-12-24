@@ -46,7 +46,7 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
         before = self._state_digest()
 
         response = self.client.post(self._url(), json={
-            "question": "How many years of professional experience have you had?",
+            "question": "How many years of professional experience have you had with Python?",
         })
 
         self.assertEqual(response.status_code, 200, response.text)
@@ -85,7 +85,7 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
         profile = self.store.profile("fixture")
         profile["answers"].append({
             "id": "conflicting-experience",
-            "question": "How many years of professional experience have you had?",
+            "question": "How many years of professional experience have you had with Python?",
             "text": "A contradictory synthetic answer.",
             "source": "Synthetic user-authored example",
             "verified": True,
@@ -94,7 +94,7 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
         })
         self.store.save_profile(profile)
         conflict = self.client.post(self._url(), json={
-            "question": "How many years of professional experience have you had?",
+            "question": "How many years of professional experience have you had with Python?",
         })
         self.assertEqual(conflict.status_code, 200, conflict.text)
         self.assertEqual(conflict.json()["review_gate"]["reason"],
@@ -158,7 +158,7 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
         for fingerprint in (None, "A" * 64, "short", 123):
             with self.subTest(fingerprint=fingerprint):
                 response = self.client.post(self._url(), json={
-                    "question": "How many years of professional experience have you had?",
+                    "question": "How many years of professional experience have you had with Python?",
                     "expected_fingerprint": fingerprint,
                 })
                 self.assertEqual(response.status_code, 422, response.text)

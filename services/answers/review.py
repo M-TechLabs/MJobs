@@ -62,7 +62,8 @@ _LEGAL_OR_PRIVATE = re.compile(
     r"(?:at least |over |under )?\d{1,3}\s*(?:"
     # Require the plus before its whitespace so the two runs cannot overlap.
     r"(?:\+\s*)?years?\s*(?:of age|old|or older)|"
-    r"\+\s*years?\b(?!\s+(?:experience|of\s+(?:[\w.+#/-]+\s+)*experience)\b))|"
+    r"\+\s*years?\b(?!\s+(?:experience|working|work|"
+    r"of\s+(?:[\w.+#/-]+\s+)*(?:experience|working|work))\b))|"
     r"permi(?:tted|ssion) to work|allow\w* to work)\b", re.IGNORECASE,
 )
 # Bounded lexical concepts, kept identical to apps/web/src/answer-matching.ts:
@@ -78,13 +79,13 @@ _AGE_OR_BIRTH = re.compile(
     r"|\b(?:were|was)\s+you\s+born\b"
     r"|\byou\s+(?:were|was)\s+born\b"
     r"|\b(?:are|were)\s+you\s+(?:(?:legally\s+)?(?:an?\s+)?(?:adult|minor)|old\s+enough)\b"
-    r"|\b(?:are|were)\s+you\s+(?:(?:at\s+least|over|under|older\s+than|younger\s+than|above|below)\s+)?"
+    r"|(?:\b(?:are|were)\s+you\s+(?:(?:at\s+least|over|under|older\s+than|younger\s+than|above|below)\s+)?"
     r"(?:[0-9]{1,3}|eighteen|nineteen|twenty(?:[-\s]?one)?)\b"
     r"(?:\s*(?:\+|plus|or\s+(?:older|younger|more|over)|and\s+over|years?\b))?"
     r"|\b(?:at\s+least|over|under|older\s+than|younger\s+than|above|below|minimum\s+age(?:\s+of)?)\s+"
     r"(?:[0-9]{1,3}|eighteen|nineteen|twenty(?:[-\s]?one)?)\b"
     r"|\b(?:1[0-9]|[2-9][0-9])\s*(?:\+|plus)(?=\s*(?:years?\b|or\s+(?:older|more)\b|[?.!]|$))"
-    r")(?!\s*(?:years?\s+)?(?:of\s+)?(?:[\w.+#/-]+\s+)*experience\b)",
+    r")(?!\s*(?:years?\s+)?(?:of\s+)?(?:[\w.+#/-]+\s+)*(?:experience|working|work)\b))",
     re.IGNORECASE,
 )
 _TRUTH_OR_ACCURACY = (
@@ -107,6 +108,58 @@ _ATTESTATION = re.compile(
     rf")",
     re.IGNORECASE,
 )
+_FIRST_PERSON = re.compile(
+    r"\b(?:i|i['’]m|i['’]ve|i['’]d|me|my|mine|myself)\b", re.IGNORECASE)
+_HEALTH_TOPIC = re.compile(
+    r"\b(?:ptsd|post[-\s]?traumatic\s+stress(?:\s+disorder)?|asthma|epilepsy|"
+    r"seizures?|diabetes|cancer\w*|depression|anxiety|adhd|"
+    r"mental\s+(?:health|illness|condition|disorder)|pregnan\w*|hospitaliz\w*|"
+    r"medical\s+(?:condition|history|diagnosis|treatment|issue)|diagnos\w*|"
+    r"illness\w*|disease\w*|medication\w*|treatment\w*|blood\s+pressure|"
+    r"migraines?|disabilit\w*|chronic\s+(?:pain|illness|condition)|fatigue|"
+    r"recovery|symptoms?|tumou?r\w*|chemotherapy|being\s+treated|"
+    r"treated\s+(?:for|with))\b", re.IGNORECASE)
+_PROFESSIONAL_HEALTH_CONTEXT = re.compile(
+    r"\b(?:medical\s+software|ehr|emr|electronic\s+health\s+records?|"
+    r"health\s+records?|patients?|clinical|clinic|research|stud(?:y|ies)|trials?|"
+    r"registry|registries|epidemiolog\w*|public\s+health|"
+    r"mental\s+health\s+(?:software|ehr|emr|platforms?|tools?|systems?|records?|"
+    r"data))\b", re.IGNORECASE)
+_PAY_TOPIC = re.compile(
+    r"\b(?:salary|pay|compensation|wage|income|earnings|day\s+rate|daily\s+rate|"
+    r"hourly\s+rate|weekly\s+rate|monthly\s+rate|annual\s+rate|"
+    r"minimum\s+acceptable\s+salary|total\s+compensation|"
+    r"earn(?:s|ed|ing)?|paid|remuneration|stipend|usd|dollars?)\b",
+    re.IGNORECASE)
+_CREDENTIAL_TOPIC = re.compile(
+    r"\b(?:attorney|lawyer|cpa|pe\s+license|professional\s+license|"
+    r"licensed\s+(?:attorney|lawyer|cpa|nurse|physician|doctor|therapist|"
+    r"engineer|electrician|plumber|architect|accountant|teacher|pharmacist|"
+    r"social\s+worker|psychologist|dentist|veterinarian|realtor)|"
+    r"licensed\s+to\s+practice|admitted\s+to\s+(?:the\s+)?(?:state\s+)?bar|"
+    r"member\s+of\s+(?:the\s+)?(?:state\s+)?bar|bar\s+(?:admission|membership|exam)|"
+    r"professional\s+certification|legal\s+certifications?|"
+    r"certified\s+public\s+accountant|admitted\s+to\s+practice|"
+    r"(?:i\s+am|i['’]m)\s+(?:an?\s+)?(?:certified|licensed)\b)\b",
+    re.IGNORECASE)
+_AGE_BIRTH_TOPIC = re.compile(
+    r"\b(?:born|birthdate|birthday|birth\s+date|date\s+of\s+birth|birth\s+year|"
+    r"year\s+of\s+birth|how\s+old\s+are\s+you|your\s+age|my\s+age|minimum\s+age|"
+    r"age\s+requirement|(?:i\s+am|i['’]m|being|aged?)\s+\d{1,3}\s+years?\s+old|"
+    r"(?:are|were)\s+you\s+\d{1,3}\s+years?\s+old|being\s+(?:1[3-9]|2[0-1])|"
+    r"(?:i\s+am|i['’]m|aged?)\s+\d{1,3}\b(?!\s*(?:years?\s+of\s+experience|"
+    r"years?\s+experienced|people|engineers|projects|servers|users|clients)))\b",
+    re.IGNORECASE)
+_CITIZENSHIP_TOPIC = re.compile(
+    r"\b(?:citizenship|citizen|green\s+card|permanent\s+residen\w*|"
+    r"work\s+authorization|authorized\s+to\s+work|eligible\s+to\s+work|"
+    r"right\s+to\s+work|legally\s+authorized|visa|sponsorship|national\s+origin|"
+    r"work\s+permit|residency\s+status|immigration\s+status|nationality|"
+    r"naturalized)\b", re.IGNORECASE)
+_FIRST_PERSON_CREDENTIAL_STATEMENT = re.compile(
+    r"\b(?:i\s+(?:have|hold|held|possess|obtained|received|earned)|i['’]m)\b"
+    r"[^.!?]{0,40}\b(?:licen[cs]e|licen[cs]ed|certification|certified|credential|"
+    r"degree|diploma|bachelors?|masters?|ph\.?d)\b", re.IGNORECASE)
 _BINDING_FIELDS = ("id", "question", "text", "source", "confidence", "verified",
                    "user_approved", "requires_review", "allowed_for_auto_use")
 
@@ -150,6 +203,26 @@ def _is_professional_medical_software_question(question):
     return first in {"clinical", "clinic"} and subject in _SOFTWARE_CLINICAL_TARGETS
 
 
+def is_restricted_personal_content(text):
+    """True when free text contains a personal restricted statement or topic."""
+    if not isinstance(text, str) or not text.strip() or len(text) > 4000:
+        return True
+    if _CREDENTIAL_TOPIC.search(text):
+        return True
+    if _FIRST_PERSON_CREDENTIAL_STATEMENT.search(text):
+        return True
+    if _AGE_BIRTH_TOPIC.search(text):
+        return True
+    if _CITIZENSHIP_TOPIC.search(text):
+        return True
+    if _HEALTH_TOPIC.search(text):
+        if _FIRST_PERSON.search(text) or not _PROFESSIONAL_HEALTH_CONTEXT.search(text):
+            return True
+    if _PAY_TOPIC.search(text) and _FIRST_PERSON.search(text):
+        return True
+    return False
+
+
 def is_review_sensitive_question(question):
     """Recognize known private, demographic and legal wording without inference."""
     return isinstance(question, str) and bool(
@@ -158,6 +231,7 @@ def is_review_sensitive_question(question):
         or _LEGAL_OR_PRIVATE.search(question)
         or _AGE_OR_BIRTH.search(question)
         or _ATTESTATION.search(question)
+        or is_restricted_personal_content(question)
         or classify_sensitive_category(question) is not None
         or (_MEDICAL_SOFTWARE.search(question) and not _is_professional_medical_software_question(question))
     )
@@ -183,7 +257,7 @@ def _approval_binding(approvals, question):
 
 
 def assess_answer_review(question, profile_answers, policy=None, *, expected_fingerprint=None,
-                         approvals=()):
+                         approvals=(), field_type=None):
     """Assess one question against a bounded immutable saved-answer snapshot.
 
     Only answers whose exact text the user approved for this question are
@@ -222,6 +296,11 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
         return decision("UNKNOWN_ANSWER")
     if is_review_sensitive_question(question):
         return decision("SENSITIVE_QUESTION")
+    from services.documents.answer_auto_reuse import (
+        classify_auto_reuse_question,
+        is_safe_auto_reuse_answer,
+    )
+    allowlisted_question = classify_auto_reuse_question(question, field_type) is not None
 
     matches = []
     approved = []
@@ -243,6 +322,11 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
             continue
         if not confidence_allowed(saved_match_confidence(match), policy):
             continue
+        if (not allowlisted_question
+                or classify_auto_reuse_question(row["question"], field_type) is None):
+            return decision("REVIEW_REQUIRED")
+        if not is_safe_auto_reuse_answer(question, row["text"], field_type):
+            return decision("REVIEW_REQUIRED")
         if row.get("requires_review") is True or row.get("allowed_for_auto_use") is False:
             return decision("CHANGED_ANSWER")
         if row["id"] in ids:

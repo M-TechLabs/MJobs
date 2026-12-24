@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from packages.persistence import models as m
 from services.documents.answer_approvals import active_answer_approvals, is_answer_approved
+from services.documents.answer_auto_reuse import is_automatic_fact_allowed
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS, _eligible_fact, bind_mock_answer_slots, same_mock_question,
 )
@@ -139,6 +140,7 @@ def _shape_choice_details(profile, preflight, controls, approvals=()):
                 or not isinstance(answer_question, str)
                 or not same_mock_question(answer_question, row.get("question", ""))
                 or not is_answer_approved(approvals, row.get("question"), fact.text)
+                or not is_automatic_fact_allowed(fact.text)
                 or not isinstance(row.get("options"), list)
                 or fact.text not in row["options"]):
             return None
@@ -551,6 +553,7 @@ def preview(store, profile_id, application_id):
             if (fact is None or not isinstance(answer.get("question"), str)
                     or not same_mock_question(answer["question"], field["label"])
                     or not is_answer_approved(approvals, field["label"], fact.text)
+                    or not is_automatic_fact_allowed(fact.text)
                     or fact.text not in [item["label"] for item in field["options"]]):
                 blockers.append("MOCK_DYNAMIC_APPROVED_ANSWER_REQUIRED")
                 value = None

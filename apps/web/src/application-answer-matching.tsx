@@ -1,5 +1,6 @@
 import React from 'react';
 import { isSensitiveSavedAnswerQuestion } from './saved-answer-question-policy';
+import { isAutoReuseQuestion, isSafeAutoReuseAnswer } from './answer-matching';
 import {
   selectApplicationAnswerSuggestion,
   type ApplicationAnswerMatchCandidate,
@@ -60,7 +61,9 @@ export function ApplicationAnswerMatching({
   const selectionThresholds: ApplicationAnswerSelectionThresholds = { minimumConfidence, minimumMatchScore };
   const scopeMatches = response !== null && responseScopeMatches(response, activeScope);
   const candidates = scopeMatches
-    ? response.candidates.filter(isSelectableCandidate)
+    ? response.candidates.filter(candidate=>isSelectableCandidate(candidate)&&
+        isAutoReuseQuestion(question)&&isAutoReuseQuestion(candidate.question)&&
+        isSafeAutoReuseAnswer(question,candidate.text)&&isSafeAutoReuseAnswer(candidate.question,candidate.text))
     : [];
 
   const selectCandidate = (candidate: ApplicationAnswerMatchCandidate) => {

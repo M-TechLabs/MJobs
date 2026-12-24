@@ -159,6 +159,9 @@ def generated_factual_confidence(question, response, fact_ids, profile_facts,
         return unknown_confidence("QUESTION_MISSING")
     if is_review_sensitive_question(question):
         return unknown_confidence("SENSITIVE_QUESTION")
+    from services.documents.answer_auto_reuse import is_auto_reuse_question
+    if not is_auto_reuse_question(question):
+        return unknown_confidence("REVIEW_REQUIRED")
     if (not isinstance(response, str) or not response.strip()
             or len(response) > _MAX_RESPONSE_LENGTH):
         return unknown_confidence("RESPONSE_MISSING")
@@ -189,6 +192,9 @@ def generated_factual_confidence(question, response, fact_ids, profile_facts,
                 or not isinstance(text, str) or not text.strip()):
             return unknown_confidence("EVIDENCE_NOT_APPROVED")
         if is_review_sensitive_question(text):
+            return unknown_confidence("SENSITIVE_EVIDENCE")
+        from services.documents.answer_auto_reuse import is_automatic_fact_allowed
+        if not is_automatic_fact_allowed(text):
             return unknown_confidence("SENSITIVE_EVIDENCE")
         fact_texts.append(text.strip())
 

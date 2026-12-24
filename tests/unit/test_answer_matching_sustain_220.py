@@ -83,11 +83,11 @@ def approved_answer(answer_id, question, text="Synthetic approved answer"):
 class AnswerMatchingApiSustain220Tests(unittest.TestCase):
     def setUp(self):
         self.answers = [
-            approved_answer("exact", "How many years of experience?"),
-            approved_answer("normalized", "HOW MANY YEARS OF EXPERIENCE!"),
-            approved_answer("fuzzy", "How many years of professional experience have you had, please?"),
+            approved_answer("exact", "How many years of experience do you have with Python?"),
+            approved_answer("normalized", "HOW MANY YEARS OF EXPERIENCE DO YOU HAVE WITH PYTHON!"),
+            approved_answer("fuzzy", "How many years of professional experience have you had with Python, please?"),
             approved_answer("semantic", "Which programming languages have you used?"),
-            approved_answer("conflict", "How many years of professional experience have you had?", "A different synthetic experience answer"),
+            approved_answer("conflict", "How many years of professional experience have you had with Python?", "A different synthetic experience answer"),
             approved_answer("sensitive", "Do you have a medical condition?", "synthetic only"),
         ]
         self.store = MemoryStore(self.answers)
@@ -98,8 +98,8 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
             "/profiles/profile-synthetic/applications/application-synthetic/"
             "answers/match"
         )
-        asked = ("How many years of experience?", "how many years of experience.",
-                 "How many years of professional experience have you had?",
+        asked = ("How many years of experience do you have with Python?", "how many years of experience do you have with python.",
+                 "How many years of professional experience have you had with Python?",
                  "What coding languages have you worked with?")
         self.patches = (
             # The user has approved each saved text for the questions asked here.
@@ -127,10 +127,10 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
 
     def test_exact_normalized_fuzzy_and_semantic_methods_use_real_route(self):
         cases = (
-            ("How many years of experience?", "EXACT_NORMALIZATION"),
-            ("how many years of experience.", "EXACT_NORMALIZATION"),
+            ("How many years of experience do you have with Python?", "EXACT_NORMALIZATION"),
+            ("how many years of experience do you have with python.", "EXACT_NORMALIZATION"),
             (
-                "How many years of professional experience have you had?",
+                "How many years of professional experience have you had with Python?",
                 "FUZZY",
             ),
             (
@@ -159,16 +159,16 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
     def test_conflicting_answers_fail_closed_without_disclosing_either_value(self):
         self.store.answers = [
             approved_answer(
-                "shared", "How many years of professional experience have you had, please?",
+                "shared", "How many years of professional experience have you had with Python, please?",
                 "shared synthetic experience answer",
             ),
             approved_answer(
-                "conflict", "How many years of professional experience have you had?",
+                "conflict", "How many years of professional experience have you had with Python?",
                 "different synthetic experience answer",
             ),
         ]
         response = self.client.post(self.url, json={
-            "question": "How many years of professional experience have you had?",
+            "question": "How many years of professional experience have you had with Python?",
         })
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
@@ -179,7 +179,7 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
         self.assertNotIn("different synthetic experience answer", response.text)
 
     def test_real_review_gate_rejects_duplicate_ids_and_stale_fingerprint(self):
-        question = "How many years of professional experience have you had?"
+        question = "How many years of professional experience have you had with Python?"
         duplicate_ids = [
             approved_answer("duplicate", question, "One synthetic value"),
             approved_answer("duplicate", question, "Another synthetic value"),
@@ -348,7 +348,7 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
         self.assertEqual(invalid.status_code, 422, invalid.text)
         cross_profile = self.client.post(
             "/profiles/other-profile/applications/application-synthetic/answers/match",
-            json={"question": "How many years of experience?"},
+            json={"question": "How many years of experience do you have with Python?"},
         )
         self.assertEqual(cross_profile.status_code, 404, cross_profile.text)
         self.assertNotIn("Other profile private synthetic canary value", cross_profile.text)

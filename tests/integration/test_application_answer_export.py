@@ -104,7 +104,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
 
     def test_current_answer_threshold_is_rechecked_by_export(self):
         profile = dict(PROFILE, answers=[{
-            'id': 'years-experience', 'question': 'How many years of experience?',
+            'id': 'years-experience', 'question': 'How many years of experience do you have with Python?',
             'text': 'Five years', 'source': 'User review', 'verified': True,
             'user_approved': True, 'confidence': 85,
         }])
@@ -114,7 +114,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
             'minimum_saved_answer_confidence': 90,
             'minimum_question_match_confidence': 0.75,
         }).status_code, 200)
-        item = {'question': 'How many years of experience?', 'answer_id': 'years-experience',
+        item = {'question': 'How many years of experience do you have with Python?', 'answer_id': 'years-experience',
                 'text': 'Five years', 'reviewed': True}
         denied = self.client.post(self.export_url,
                                   json={'profile_id': 'fixture', 'items': [item]})
@@ -131,14 +131,14 @@ class ApplicationAnswerExportTests(unittest.TestCase):
     def test_confidence_boundaries_manual_answers_and_external_submission_control(self):
         profile = dict(PROFILE, answers=[{
             'id': 'years-experience',
-            'question': 'How many years of professional experience have you had, please?',
+            'question': 'How many years of professional experience have you had with Python, please?',
             'text': 'Five synthetic years', 'source': 'Synthetic user review',
             'verified': True, 'user_approved': True, 'confidence': 85,
         }])
         self.assertEqual(self.put_profile(profile).status_code, 200)
         policy_url = '/profiles/fixture/application-answer-confidence-thresholds'
         item = {
-            'question': 'How many years of professional experience have you had?',
+            'question': 'How many years of professional experience have you had with Python?',
             'answer_id': 'years-experience', 'text': 'Five synthetic years', 'reviewed': True,
         }
         self.approve(item['question'], item['text'])
@@ -159,7 +159,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
             self.export_url, json={'profile_id': 'fixture', 'items': [item]}).status_code, 422)
         self.assertEqual(self.client.put(policy_url, json={
             'minimum_saved_answer_confidence': 85,
-            'minimum_question_match_confidence': 0.901,
+            'minimum_question_match_confidence': 0.918,
         }).status_code, 200)
         self.assertEqual(self.client.post(
             self.export_url, json={'profile_id': 'fixture', 'items': [item]}).status_code, 422)
@@ -177,7 +177,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
 
     def test_substantive_answer_edit_resets_approval_and_survives_reload(self):
         profile = dict(PROFILE, answers=[{
-            'id': 'years-experience', 'question': 'How many years of experience?',
+            'id': 'years-experience', 'question': 'How many years of experience do you have with Python?',
             'text': 'Five years', 'source': 'User review', 'verified': True,
             'user_approved': True, 'confidence': 95,
         }])
@@ -230,7 +230,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
 
     def test_export_requires_explicit_review_and_exact_approved_answer(self):
         profile = dict(PROFILE, answers=[{
-            'id': 'years-experience', 'question': 'How many years of experience?',
+            'id': 'years-experience', 'question': 'How many years of experience do you have with Python?',
             'text': 'Five years', 'source': 'User review', 'verified': True,
             'user_approved': True, 'confidence': 95,
         }])
@@ -241,7 +241,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(bank.json()['answers'][0]['question'], profile['answers'][0]['question'])
         self.assertEqual(self.client.get(f'/profiles/other/applications/{self.application_id}/answers').status_code, 404)
 
-        base = {'question': 'How many years of experience?', 'answer_id': 'years-experience',
+        base = {'question': 'How many years of experience do you have with Python?', 'answer_id': 'years-experience',
                 'text': 'Five years'}
         self.assertEqual(self.client.post(self.export_url,
                          json={'profile_id':'fixture','items': [dict(base, reviewed=False)]}).status_code, 422)
@@ -257,7 +257,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
             {'question':'What do you want?', 'text':'', 'reviewed':True}]}).status_code, 422)
 
         response = self.client.post(self.export_url,
-                                     json={'profile_id':'fixture','items': [dict(base, question='HOW MANY YEARS OF EXPERIENCE?', reviewed=True)]})
+                                     json={'profile_id':'fixture','items': [dict(base, question='HOW MANY YEARS OF EXPERIENCE DO YOU HAVE WITH PYTHON?', reviewed=True)]})
         self.assertEqual(response.status_code, 201, response.text)
         document_id = response.json()['document_id']
         exported = self.client.get(f'/profiles/fixture/documents/{document_id}/txt')
@@ -276,7 +276,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(row['sha256']['txt'], hashlib.sha256(exported.content).hexdigest())
         self.assertEqual(row['generation_context']['items'][0]['answer_id'], 'years-experience')
         self.assertEqual(row['generation_context']['items'][0]['saved_question'],
-                         'How many years of experience?')
+                         'How many years of experience do you have with Python?')
         self.assertEqual(row['generation_context']['items'][0]['match_method'],
                          'EXACT_NORMALIZATION')
         # The export question differs from the saved one only in case.
@@ -334,7 +334,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         profile = dict(PROFILE, answers=[
             {
                 'id': 'experience-years',
-                'question': 'How many years of professional experience have you had, please?',
+                'question': 'How many years of professional experience have you had with Python, please?',
                 'text': 'Seven synthetic years', 'source': 'Synthetic profile record',
                 'verified': True, 'user_approved': True, 'confidence': 94,
             },
@@ -363,7 +363,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         saved = self.put_profile(profile)
         self.assertEqual(saved.status_code, 200, saved.text)
         for asked, answer in zip((
-                'How many years of professional experience have you had?',
+                'How many years of professional experience have you had with Python?',
                 'What coding languages have you worked with?',
                 'What cloud providers have you used?',
                 'Which ITSM tools have you used?'), profile['answers']):
@@ -373,7 +373,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
             'profile_id': 'fixture',
             'items': [
                 {
-                    'question': 'How many years of professional experience have you had?',
+                    'question': 'How many years of professional experience have you had with Python?',
                     'answer_id': 'experience-years', 'text': 'Seven synthetic years',
                     'reviewed': True,
                 },
@@ -409,7 +409,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(entries[0]['match_method'], 'FUZZY')
         self.assertGreaterEqual(entries[0]['match_score'], 0.75)
         self.assertEqual(entries[0]['saved_question'],
-                         'How many years of professional experience have you had, please?')
+                         'How many years of professional experience have you had with Python, please?')
         self.assertEqual(entries[0]['source'], 'Synthetic profile record')
         self.assertEqual(entries[0]['confidence'], 94)
         self.assertEqual(entries[1]['answer_id'], 'programming-languages')
@@ -445,7 +445,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         stale_export = self.client.post(self.export_url, json={
             'profile_id': 'fixture',
             'items': [{
-                'question': 'How many years of professional experience have you had?',
+                'question': 'How many years of professional experience have you had with Python?',
                 'answer_id': 'experience-years', 'text': 'Seven synthetic years',
                 'reviewed': True,
             }],
@@ -552,14 +552,14 @@ class ApplicationAnswerExportTests(unittest.TestCase):
 
     def test_avoid_list_blocks_reviewed_answer_before_export_and_does_not_leak_other_answers(self):
         profile = dict(PROFILE, preferences={'avoid_terms': ['North Star']}, answers=[{
-            'id': 'years-experience', 'question': 'How many years of experience?',
+            'id': 'years-experience', 'question': 'How many years of experience do you have with Python?',
             'text': 'Five years supporting North Star systems.', 'source': 'Synthetic review',
             'verified': True, 'user_approved': True, 'confidence': 95,
         }])
         saved = self.put_profile(profile)
         self.assertEqual(saved.status_code, 200, saved.text)
         response = self.client.post(self.export_url, json={'profile_id': 'fixture', 'items': [{
-            'question': 'How many years of experience?',
+            'question': 'How many years of experience do you have with Python?',
             'answer_id': 'years-experience',
             'text': profile['answers'][0]['text'], 'reviewed': True,
         }]})
@@ -572,13 +572,13 @@ class ApplicationAnswerExportTests(unittest.TestCase):
 
     def test_current_avoid_list_disables_download_of_an_older_answer_export(self):
         profile = dict(PROFILE, answers=[{
-            'id': 'years-experience', 'question': 'How many years of experience?',
+            'id': 'years-experience', 'question': 'How many years of experience do you have with Python?',
             'text': 'Five years of user-confirmed experience.', 'source': 'Synthetic review',
             'verified': True, 'user_approved': True, 'confidence': 95,
         }])
         self.assertEqual(self.put_profile(profile).status_code, 200)
         payload = {'profile_id': 'fixture', 'items': [{
-            'question': 'How many years of experience?', 'answer_id': 'years-experience',
+            'question': 'How many years of experience do you have with Python?', 'answer_id': 'years-experience',
             'text': profile['answers'][0]['text'], 'reviewed': True,
         }]}
         exported = self.client.post(self.export_url, json=payload)
@@ -616,13 +616,13 @@ class ApplicationAnswerExportTests(unittest.TestCase):
 
     def test_unapproved_answer_cannot_be_reused(self):
         profile = dict(PROFILE, answers=[{
-            'id': 'years-experience', 'question': 'How many years of experience?',
+            'id': 'years-experience', 'question': 'How many years of experience do you have with Python?',
             'text': 'Five years', 'source': 'Manual entry', 'verified': False,
             'user_approved': False, 'confidence': 95,
         }])
         self.assertEqual(self.put_profile(profile).status_code, 200)
         response = self.client.post(self.export_url, json={'profile_id':'fixture','items':[{
-            'question':'How many years of experience?', 'answer_id':'years-experience',
+            'question':'How many years of experience do you have with Python?', 'answer_id':'years-experience',
             'text':'Five years', 'reviewed':True,
         }]})
         self.assertEqual(response.status_code, 422)
@@ -677,7 +677,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(after, before)
 
     def test_profile_edit_cannot_overtake_an_answer_export_snapshot(self):
-        question = 'How many years of experience?'
+        question = 'How many years of experience do you have with Python?'
         profile = dict(PROFILE, answers=[{
             'id': 'years-experience', 'question': question,
             'text': 'Five years', 'source': 'Synthetic test',
@@ -756,7 +756,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
 
     def test_stale_profile_save_cannot_restore_previously_approved_answer(self):
         approved = dict(PROFILE, answers=[{
-            'id': 'years-experience', 'question': 'How many years of experience?',
+            'id': 'years-experience', 'question': 'How many years of experience do you have with Python?',
             'text': 'Five years', 'source': 'Synthetic test',
             'verified': True, 'user_approved': True, 'confidence': 95,
         }])
@@ -814,7 +814,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
 
     def test_existing_profile_update_requires_a_version_to_preserve_revoked_approval(self):
         approved = dict(PROFILE, expected_version=self.store.profile('fixture')['version'], answers=[{
-            'id': 'years-experience', 'question': 'How many years of experience?',
+            'id': 'years-experience', 'question': 'How many years of experience do you have with Python?',
             'text': 'Five years', 'source': 'Synthetic test',
             'verified': True, 'user_approved': True, 'confidence': 95,
         }])

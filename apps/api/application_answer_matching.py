@@ -22,6 +22,10 @@ from services.documents.answer_approvals import (
     is_answer_approved,
     revoke_answer_approval,
 )
+from services.documents.answer_auto_reuse import (
+    is_auto_reuse_question,
+    is_safe_auto_reuse_answer,
+)
 from services.documents.generated_answers import propose_generated_factual_answer
 from services.documents.tailor import target_fingerprint
 
@@ -35,7 +39,7 @@ _EXPLANATIONS = {
 _MAX_CANDIDATES = 3
 
 
-def _candidate_matches(question, profile_answers, policy, approvals=()):
+def _candidate_matches(question, profile_answers, policy, approvals=(), field_type=None):
     candidates = []
     if not isinstance(profile_answers, (list, tuple)):
         return candidates
@@ -58,7 +62,9 @@ def _candidate_matches(question, profile_answers, policy, approvals=()):
                 or not 0 <= confidence <= 100
                 or not math.isfinite(confidence)
                 or confidence < policy["minimum_saved_answer_confidence"]
-                or is_review_sensitive_question(saved_question)):
+                or is_review_sensitive_question(saved_question)
+                or not is_auto_reuse_question(saved_question, field_type)
+                or not is_safe_auto_reuse_answer(saved_question, answer_text, field_type)):
             continue
         match = answer_service.match_answer_question(
             question,
@@ -212,7 +218,9 @@ def create_application_answer_matching_router(store) -> APIRouter:
     def match_application_answers(profile_id: str, application_id: str,
                                   payload: object = Body(...)):
         if (not isinstance(payload, dict)
-                or set(payload) not in ({"question"}, {"question", "expected_fingerprint"})
+                or set(payload) not in ({"question"}, {"question", "expected_fingerprint"},
+                                        {"question", "field_type"},
+                                        {"question", "expected_fingerprint", "field_type"})
                 or not isinstance(payload.get("question"), str)
                 or not payload["question"].strip() or len(payload["question"]) > 2000):
             raise HTTPException(422, {"code": "ANSWER_MATCH_INVALID_REQUEST"})
@@ -220,6 +228,11 @@ def create_application_answer_matching_router(store) -> APIRouter:
                 and (not isinstance(payload["expected_fingerprint"], str)
                      or re.fullmatch(r"[0-9a-f]{64}", payload["expected_fingerprint"]) is None)):
             raise HTTPException(422, {"code": "ANSWER_MATCH_INVALID_REVIEW_FINGERPRINT"})
+        field_type = payload.get("field_type")
+        if ("field_type" in payload
+                and (not isinstance(field_type, str) or not field_type.strip()
+                     or len(field_type) > 80)):
+            raise HTTPException(422, {"code": "ANSWER_MATCH_INVALID_REQUEST"})
         question = payload["question"].strip()
         explicit_question = recognize_explicit_question(question)
         if is_review_sensitive_question(question) and explicit_question is None:
@@ -259,12 +272,13 @@ def create_application_answer_matching_router(store) -> APIRouter:
             policy,
             expected_fingerprint=payload.get("expected_fingerprint"),
             approvals=approvals,
+            field_type=field_type,
         )
         matching_answer_ids = {
             match["answer_id"] for match in answer_review["matches"]
         }
         candidates = _candidate_matches(
-            question, profile.get("answers", []), policy, approvals)
+            question, profile.get("answers", []), policy, approvals, field_type)
         if answer_review["reason"] == "APPROVAL_REQUIRED":
             # Offered for the user to approve; none is usable yet.
             pass
@@ -298,6 +312,7 @@ def create_application_answer_matching_router(store) -> APIRouter:
             current_policy,
             expected_fingerprint=answer_review["fingerprint"],
             approvals=active_answer_approvals(store, current_profile),
+            field_type=field_type,
         )
         if current_answer_review["reason"] == "CHANGED_ANSWER":
             raise HTTPException(
@@ -341,10 +356,17 @@ def create_application_answer_matching_router(store) -> APIRouter:
     def generate_factual_answer(profile_id: str, application_id: str,
                                 payload: object = Body(...)):
         if (not isinstance(payload, dict)
-                or set(payload) not in ({"question"}, {"question", "fact_ids"})
+                or set(payload) not in ({"question"}, {"question", "fact_ids"},
+                                        {"question", "field_type"},
+                                        {"question", "fact_ids", "field_type"})
                 or not isinstance(payload.get("question"), str)
                 or not payload["question"].strip()
                 or len(payload["question"]) > 2000):
+            raise HTTPException(422, {"code": "ANSWER_GENERATION_INVALID_REQUEST"})
+        field_type = payload.get("field_type")
+        if ("field_type" in payload
+                and (not isinstance(field_type, str) or not field_type.strip()
+                     or len(field_type) > 80)):
             raise HTTPException(422, {"code": "ANSWER_GENERATION_INVALID_REQUEST"})
         fact_ids = payload.get("fact_ids")
         if "fact_ids" in payload:
@@ -375,7 +397,8 @@ def create_application_answer_matching_router(store) -> APIRouter:
         policy = answer_service.get_answer_confidence_policy(store, profile_id)
         proposal = propose_generated_factual_answer(
             question, profile.get("facts", []), policy, fact_ids=fact_ids,
-            approvals=active_answer_approvals(store, profile))
+            approvals=active_answer_approvals(store, profile),
+            field_type=field_type)
 
         try:
             current_profile = store.profile(profile_id)

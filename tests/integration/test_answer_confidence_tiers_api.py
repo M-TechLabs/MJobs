@@ -191,7 +191,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         self.assertEqual(none_found.status_code, 200, none_found.text)
         self.assertEqual(none_found.json()["answer_confidence"], {
             "tier": "UNKNOWN", "score": 0.30,
-            "reason": "NO_MATCHING_APPROVED_FACTS"})
+            "reason": "REVIEW_REQUIRED"})
         allowlisted_none = self.client.post(self.generate_url, json={
             "question": "Which programming languages have you used?"})
         self.assertEqual(allowlisted_none.status_code, 200, allowlisted_none.text)
@@ -390,6 +390,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
             ("Are you 18+?", "Yes, synthetic."),
             ("Which tools do you use for deployments?", "I have PTSD."),
             ("What tools do you use for asthma?", "Synthetic tools answer."),
+            ("Which tools do you use?", "I have PTSD and use tools"),
             ("Do you have experience with software license management?",
              "Synthetic license management answer."),
         )
@@ -408,17 +409,43 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
                     continue  # still hard-blocked as sensitive
                 self.approve(question, text)
                 after = self.client.post(self.match_url, json={"question": question})
-                self.assertFalse(after.json()["review_gate"]["review_required"])
-                self.assertTrue(after.json()["candidates"][0]["approved"])
+                self.assertTrue(after.json()["review_gate"]["review_required"])
+                self.assertFalse(any(row["approved"] for row in after.json()["candidates"]))
                 exported = self.client.post(self.export_url, json=request)
-                self.assertEqual(exported.status_code, 201, exported.text)
+                self.assertEqual(exported.status_code, 422, exported.text)
 
-        # Changing the saved text withdraws automatic use until approved again.
-        question, text = rows[2]
-        answers[2] = {**answers[2], "text": "I have PTSD and use Terraform."}
+        # An allowlisted low-risk question becomes reusable only after approval
+        # and only while its stored free-text answer stays safe.
+        safe = {"id": "safe", "question": "How did you hear about this job?",
+                "text": "LinkedIn", "source": "Synthetic review", "verified": True,
+                "user_approved": True, "confidence": 95}
         self.assertEqual(self.put_profile(dict(
-            PROFILE, facts=FACTS, answers=answers)).status_code, 200)
-        self.assert_needs_approval(question, "saved-2", answers[2]["text"])
+            PROFILE, facts=FACTS, answers=[safe])).status_code, 200)
+        matched, request = self.assert_needs_approval(
+            safe["question"], "safe", safe["text"])
+        self.assertEqual(matched.status_code, 200, matched.text)
+        self.assertEqual(matched.json()["review_gate"]["reason"], "APPROVAL_REQUIRED")
+        self.approve(safe["question"], safe["text"])
+        after = self.client.post(self.match_url, json={"question": safe["question"]})
+        self.assertFalse(after.json()["review_gate"]["review_required"])
+        self.assertTrue(after.json()["candidates"][0]["approved"])
+        exported = self.client.post(self.export_url, json=request)
+        self.assertEqual(exported.status_code, 201, exported.text)
+
+        self.assertEqual(self.put_profile(dict(
+            PROFILE, facts=FACTS,
+            answers=[{**safe, "text": "I have PTSD and use tools"}])).status_code, 200)
+        self.approve(safe["question"], "I have PTSD and use tools")
+        after = self.client.post(self.match_url, json={"question": safe["question"]})
+        self.assertTrue(after.json()["review_gate"]["review_required"])
+        self.assertEqual(after.json()["candidates"], [])
+        rejected = self.client.post(self.export_url, json={
+            "profile_id": "fixture",
+            "items": [{"question": safe["question"],
+                       "answer_id": "safe", "text": "I have PTSD and use tools",
+                       "reviewed": True}],
+        })
+        self.assertEqual(rejected.status_code, 422, rejected.text)
 
     def test_sensitive_fact_text_blocks_generated_factual_answer(self):
         sensitive_fact = {

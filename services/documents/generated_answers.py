@@ -112,7 +112,7 @@ def _proposal(confidence, *, text=None, fact_ids=None, generated=False, approved
 
 
 def propose_generated_factual_answer(question, profile_facts, policy=None,
-                                     fact_ids=None, approvals=()):
+                                     fact_ids=None, approvals=(), field_type=None):
     """Compose a review-only factual answer proposal from approved facts.
 
     Supplying ``fact_ids`` cites exactly those facts; otherwise up to three
@@ -134,6 +134,9 @@ def propose_generated_factual_answer(question, profile_facts, policy=None,
         return _proposal(unknown_confidence("QUESTION_MISSING"))
     if is_review_sensitive_question(question):
         return _proposal(unknown_confidence("SENSITIVE_QUESTION"))
+    from services.documents.answer_auto_reuse import is_auto_reuse_question
+    if not is_auto_reuse_question(question, field_type):
+        return _proposal(unknown_confidence("REVIEW_REQUIRED"))
     if not isinstance(profile_facts, (list, tuple)):
         return _proposal(unknown_confidence("EVIDENCE_MISSING"))
 

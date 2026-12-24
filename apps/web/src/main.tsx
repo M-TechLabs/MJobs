@@ -54,7 +54,7 @@ import { JobDetailFacts } from './job-detail-facts';
 import { JobDecisionBrief } from './job-decision-brief';
 import { JobDetailActivity, type JobDetailActivityClient } from './job-detail-activity';
 import { JobSourceFilter } from './job-source-filter';
-import { isSensitiveAnswerQuestion, suggestAnswers, matchingSavedAnswers, isAnswerApproved, answerQuestionKey, type AnswerApproval, DEFAULT_ANSWER_TIER_THRESHOLDS, normalizeAnswerTierThresholds, type AnswerTierThresholds } from './answer-matching';
+import { isSensitiveAnswerQuestion, isAutoReuseQuestion, isSafeAutoReuseAnswer, suggestAnswers, matchingSavedAnswers, isAnswerApproved, answerQuestionKey, type AnswerApproval, DEFAULT_ANSWER_TIER_THRESHOLDS, normalizeAnswerTierThresholds, type AnswerTierThresholds } from './answer-matching';
 import { ApplicationAnswerMatching } from './application-answer-matching';
 import {
   createApplicationAnswerResumeClient,
@@ -2136,7 +2136,9 @@ function App() {
     const draft=answerDraftsRef.current[index];
     if(!draft||!hasCurrentApplicationReadback(suggestion.profile_id,suggestion.application_id)||
       profileRef.current!==suggestion.profile_id||selectedAppRef.current?.id!==suggestion.application_id||
-      draft.question!==suggestion.question||isSensitiveAnswerQuestion(draft.question)||!suggestion.verified||!suggestion.user_approved||
+      draft.question!==suggestion.question||isSensitiveAnswerQuestion(draft.question)||!isAutoReuseQuestion(draft.question)||
+      !isAutoReuseQuestion(suggestion.saved_question)||!isSafeAutoReuseAnswer(draft.question,suggestion.text)||
+      !isSafeAutoReuseAnswer(suggestion.saved_question,suggestion.text)||!suggestion.verified||!suggestion.user_approved||
       !isAnswerApproved(selectedAppRef.current?.answer_approvals,draft.question,suggestion.text)&&
         !draft.matchResponse?.candidates.some(candidate=>candidate.answer_id===suggestion.answer_id&&candidate.approved===true)||
       suggestion.confidence<answerConfidencePolicy.minimum_saved_answer_confidence||
@@ -3475,7 +3477,9 @@ function App() {
           </section>
           {answerDrafts.map((draft,index)=>{
             const sensitive=isSensitiveAnswerQuestion(draft.question);
-            const matching=sensitive||answerConfidencePolicyProfileId!==profileId?[]:matchingSavedAnswers(draft.question,selectedApp.answer_bank||[],answerConfidencePolicy).filter(({answer,match})=>answer.confidence>=answerConfidencePolicy.minimum_saved_answer_confidence&&match.score>=answerConfidencePolicy.minimum_question_match_confidence)
+            const autoReuse=isAutoReuseQuestion(draft.question);
+            const matching=sensitive||!autoReuse||answerConfidencePolicyProfileId!==profileId?[]:matchingSavedAnswers(draft.question,selectedApp.answer_bank||[],answerConfidencePolicy).filter(({answer,match})=>answer.confidence>=answerConfidencePolicy.minimum_saved_answer_confidence&&match.score>=answerConfidencePolicy.minimum_question_match_confidence&&
+              isAutoReuseQuestion(answer.question||'')&&isSafeAutoReuseAnswer(draft.question,answer.text)&&isSafeAutoReuseAnswer(answer.question||'',answer.text))
               .map(item=>({...item,approved:isAnswerApproved(selectedApp.answer_approvals,draft.question,item.answer.text)}))
               .sort((left,right)=>Number(right.approved)-Number(left.approved)).slice(0,3);
             const suggestions=matching.filter(item=>item.approved);

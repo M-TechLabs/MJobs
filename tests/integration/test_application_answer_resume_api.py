@@ -28,7 +28,7 @@ pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 QUESTION_ID = "manual-azure-review"
-QUESTION = "Describe your experience managing Azure subscriptions."
+QUESTION = "How many years of experience do you have with Azure?"
 ANSWER = {
     "id": "approved-azure-answer",
     "question": QUESTION,

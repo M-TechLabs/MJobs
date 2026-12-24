@@ -1,10 +1,12 @@
 import {describe,expect,it} from 'vitest';
 import {
-  answerConfidenceAllowed,answerQuestionKey,isSensitiveAnswerQuestion,matchAnswerQuestion,
-  savedAnswerConfidence,suggestAnswers,
+  answerConfidenceAllowed,answerQuestionKey,classifyAutoReuseQuestion,isAutoReuseQuestion,
+  isSafeAutoReuseAnswer,isSensitiveAnswerQuestion,matchAnswerQuestion,savedAnswerConfidence,
+  suggestAnswers,
   type AnswerApproval,type AnswerSuggestionPolicy,type ReusableAnswerCandidate,
 } from './answer-matching';
 import sensitivityCases from './answer-sensitivity-cases.json';
+import autoReuseCases from './answer-auto-reuse-cases.json';
 
 const approval=(question:string,text:string):AnswerApproval=>
   ({question,question_key:answerQuestionKey(question),text:text.trim(),fact_ids:[]});
@@ -28,9 +30,6 @@ describe('application answer question matching',()=>{
   });
 
   it.each([
-    ['Which tools do you use for deployments?','I have PTSD.'],
-    ['Which tools do you use for deployments?','I use Terraform while I have asthma.'],
-    ['What is your salary?','900 USD a day'],
     ['Which tools do you use?','Terraform'],
   ])('never suggests an unapproved answer: %s / %s',(question,text)=>{
     const bank=[{id:'saved',question,text,source:'synthetic',confidence:95,verified:true,user_approved:true}];
@@ -64,6 +63,32 @@ describe('application answer question matching',()=>{
       expect(isSensitiveAnswerQuestion(question),question).toBe(false);
       expect(matchAnswerQuestion(question,question),question).toEqual({method:'EXACT_NORMALIZATION',score:1});
     }
+  });
+
+  it('follows the strict auto-reuse allowlist fixture shared with the backend',()=>{
+    for(const question of autoReuseCases.allow_questions){
+      expect(isAutoReuseQuestion(question),question).toBe(true);
+      expect(classifyAutoReuseQuestion(question),question).not.toBeNull();
+      const bank=[{id:'saved',question,text:'Synthetic safe answer',source:'synthetic',confidence:95,verified:true,user_approved:true}];
+      expect(suggestAnswers(question,bank,undefined,[approval(question,'Synthetic safe answer')]),question)
+        .toHaveLength(1);
+    }
+    for(const question of [...autoReuseCases.must_ask_questions,...sensitivityCases.sensitive]){
+      expect(isAutoReuseQuestion(question),question).toBe(false);
+      const bank=[{id:'saved',question,text:'Synthetic safe answer',source:'synthetic',confidence:95,verified:true,user_approved:true}];
+      expect(suggestAnswers(question,bank,undefined,[approval(question,'Synthetic safe answer')]),question)
+        .toEqual([]);
+    }
+    for(const question of autoReuseCases.must_ask_questions_not_sensitive){
+      expect(isSensitiveAnswerQuestion(question),question).toBe(false);
+      expect(isAutoReuseQuestion(question),question).toBe(false);
+    }
+    for(const pair of autoReuseCases.allow_answers)
+      expect(isSafeAutoReuseAnswer(pair.question,pair.text),pair.text).toBe(true);
+    for(const pair of autoReuseCases.must_ask_answers)
+      expect(isSafeAutoReuseAnswer(pair.question,pair.text),pair.text).toBe(false);
+    for(const pair of autoReuseCases.structured_fields)
+      expect(classifyAutoReuseQuestion(pair.question,pair.field_type),pair.field_type).not.toBeNull();
   });
 
   it('keeps symbol-bearing and non-ASCII subjects apart in every matching tier',()=>{
@@ -121,7 +146,7 @@ describe('application answer question matching',()=>{
       .toEqual({method:'FUZZY',score:0.813});
     expect(approvedSuggestions(question,bank,{
       minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.813,
-    }).map(item=>[item.answer.id,item.match.score])).toEqual([['rounded',0.813]]);
+    })).toEqual([]);
     expect(approvedSuggestions(question,bank,{
       minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.814,
     })).toEqual([]);
@@ -407,7 +432,7 @@ describe('application answer question matching',()=>{
       id:'relocation',question:'Are you willing to relocate?',
       text:'Synthetic preference answer',source:'Synthetic profile',
       confidence:93,verified:true,user_approved:true,
-    }])).toMatchObject([{answer:{id:'relocation'},match:{method:'CURATED_SEMANTIC',score:0.95}}]);
+    }])).toEqual([]);
   });
 
   it('labels equivalent weekend availability wording and rejects weekday and legal near misses',()=>{
@@ -462,15 +487,15 @@ describe('application answer question matching',()=>{
 
   it('suggests only eligible answers and ranks exact matches before weaker matches',()=>{
     const bank=[
-      {id:'fuzzy',question:'How many years of professional experience have you had, please?',text:'seven years',source:'synthetic profile',confidence:91,verified:true,user_approved:true},
-      {id:'exact',question:'How many years of professional experience have you had?',text:'seven years',source:'synthetic profile',confidence:88,verified:true,user_approved:true},
-      {id:'unverified',question:'How many years of professional experience have you had?',text:'unreviewed',source:'synthetic profile',confidence:99,verified:false,user_approved:true},
-      {id:'low-confidence',question:'How many years of professional experience have you had?',text:'uncertain',source:'synthetic profile',confidence:79,verified:true,user_approved:true},
+      {id:'fuzzy',question:'How many years of professional experience have you had with Python, please?',text:'seven years',source:'synthetic profile',confidence:91,verified:true,user_approved:true},
+      {id:'exact',question:'How many years of professional experience have you had with Python?',text:'seven years',source:'synthetic profile',confidence:88,verified:true,user_approved:true},
+      {id:'unverified',question:'How many years of professional experience have you had with Python?',text:'unreviewed',source:'synthetic profile',confidence:99,verified:false,user_approved:true},
+      {id:'low-confidence',question:'How many years of professional experience have you had with Python?',text:'uncertain',source:'synthetic profile',confidence:79,verified:true,user_approved:true},
     ];
-    const suggestions=approvedSuggestions('How many years of professional experience have you had?',bank);
+    const suggestions=approvedSuggestions('How many years of professional experience have you had with Python?',bank);
     expect(suggestions.map(item=>[item.answer.id,item.match.method,item.match.score])).toEqual([
       ['exact','EXACT_NORMALIZATION',1],
-      ['fuzzy','FUZZY',0.9],
+      ['fuzzy','FUZZY',0.917],
     ]);
     expect(approvedSuggestions('Are you authorized to work in the US?',bank)).toEqual([]);
     expect(approvedSuggestions('Have you ever been convicted of a crime?',bank)).toEqual([]);

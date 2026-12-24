@@ -29,16 +29,16 @@ def _saved(answer_id, question, text):
     ("question", "saved_question", "method", "score"),
     [
         (
-            "How many years of experience?",
-            "HOW MANY YEARS OF EXPERIENCE!",
+            "How many years of experience do you have with Python?",
+            "HOW MANY YEARS OF EXPERIENCE DO YOU HAVE WITH PYTHON!",
             "EXACT_NORMALIZATION",
             0.99,
         ),
         (
-            "How many years of professional experience have you had?",
-            "How many years of professional experience have you had, please?",
+            "How many years of professional experience have you had with Python?",
+            "How many years of professional experience have you had with Python, please?",
             "FUZZY",
-            0.9,
+            0.917,
         ),
         (
             "What coding languages have you worked with?",

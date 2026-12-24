@@ -6,6 +6,7 @@ import re
 
 from packages.domain.safety import Fact
 from services.documents.answer_approvals import is_answer_approved
+from services.documents.answer_auto_reuse import is_safe_auto_reuse_answer
 from services.documents.answers import normalize_question
 
 
@@ -68,7 +69,8 @@ def bind_mock_answer_slots(answers, approvals=()) -> dict[str, Fact]:
         if len(candidates) != 1:
             continue
         fact = _eligible_fact(candidates[0])
-        if fact is not None and is_answer_approved(approvals, label, fact.text):
+        if (fact is not None and is_answer_approved(approvals, label, fact.text)
+                and is_safe_auto_reuse_answer(label, fact.text, field_type=slot_id)):
             bindings[slot_id] = fact
     counts = {}
     for fact in bindings.values():

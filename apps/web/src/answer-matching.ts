@@ -46,11 +46,11 @@ const abilityNegation = /\b(?:unable|incapable|lack(?:s|ed|ing)?)\b/i;
 const questionNegation = /\b(?:no|not|never|without|neither|nor|unavailable|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|couldn['’]t|didn['’]t|doesn['’]t|don['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|mustn['’]t)\b/i;
 const fuzzyFillerWords=new Set(['a','an','the','please']);
 
-const privateOrLegalQuestion = /\b(?:national origin|military service|served in the armed forces|social security(?: number)?|ssn|national id|arrest\w*|expected salary|expected compensation|salary requirements?|restrictive covenants?|legal certifications?|(?:at least |over |under )?\d{1,3}\s*(?:(?:\+\s*)?years?\s*(?:of age|old|or older)|\+\s*years?\b(?!\s+(?:experience|of\s+(?:[\w.+#/-]+\s+)*experience)\b))|permi(?:tted|ssion) to work|allow\w* to work|medical\w*|health(?:care)?\s+(?:condition|status|history)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
+const privateOrLegalQuestion = /\b(?:national origin|military service|served in the armed forces|social security(?: number)?|ssn|national id|arrest\w*|expected salary|expected compensation|salary requirements?|restrictive covenants?|legal certifications?|(?:at least |over |under )?\d{1,3}\s*(?:(?:\+\s*)?years?\s*(?:of age|old|or older)|\+\s*years?\b(?!\s+(?:experience|working|work|of\s+(?:[\w.+#/-]+\s+)*(?:experience|working|work))\b))|permi(?:tted|ssion) to work|allow\w* to work|medical\w*|health(?:care)?\s+(?:condition|status|history)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
 // Keep these bounded lexical concepts aligned with services/answers/review.py:
 // any applicant age/birth question, and any attestation that information is
 // true, accurate, correct or complete.
-const ageOrBirthQuestion = /(?:\bhow\s+old\s+(?:are|were)\s+you\b|\bhow\s+old\s+is\s+(?:the\s+)?(?:applicant|candidate)\b|\bbirth\w*\b|\bdob\b|\bages?\b|\baged\b|\b(?:were|was)\s+you\s+born\b|\byou\s+(?:were|was)\s+born\b|\b(?:are|were)\s+you\s+(?:(?:legally\s+)?(?:an?\s+)?(?:adult|minor)|old\s+enough)\b|\b(?:are|were)\s+you\s+(?:(?:at\s+least|over|under|older\s+than|younger\s+than|above|below)\s+)?(?:[0-9]{1,3}|eighteen|nineteen|twenty(?:[-\s]?one)?)\b(?:\s*(?:\+|plus|or\s+(?:older|younger|more|over)|and\s+over|years?\b))?|\b(?:at\s+least|over|under|older\s+than|younger\s+than|above|below|minimum\s+age(?:\s+of)?)\s+(?:[0-9]{1,3}|eighteen|nineteen|twenty(?:[-\s]?one)?)\b|\b(?:1[0-9]|[2-9][0-9])\s*(?:\+|plus)(?=\s*(?:years?\b|or\s+(?:older|more)\b|[?.!]|$)))(?!\s*(?:years?\s+)?(?:of\s+)?(?:[\w.+#/-]+\s+)*experience\b)/i;
+const ageOrBirthQuestion = /(?:\bhow\s+old\s+(?:are|were)\s+you\b|\bhow\s+old\s+is\s+(?:the\s+)?(?:applicant|candidate)\b|\bbirth\w*\b|\bdob\b|\bages?\b|\baged\b|\b(?:were|was)\s+you\s+born\b|\byou\s+(?:were|was)\s+born\b|\b(?:are|were)\s+you\s+(?:(?:legally\s+)?(?:an?\s+)?(?:adult|minor)|old\s+enough)\b|(?:\b(?:are|were)\s+you\s+(?:(?:at\s+least|over|under|older\s+than|younger\s+than|above|below)\s+)?(?:[0-9]{1,3}|eighteen|nineteen|twenty(?:[-\s]?one)?)\b(?:\s*(?:\+|plus|or\s+(?:older|younger|more|over)|and\s+over|years?\b))?|\b(?:at\s+least|over|under|older\s+than|younger\s+than|above|below|minimum\s+age(?:\s+of)?)\s+(?:[0-9]{1,3}|eighteen|nineteen|twenty(?:[-\s]?one)?)\b|\b(?:1[0-9]|[2-9][0-9])\s*(?:\+|plus)(?=\s*(?:years?\b|or\s+(?:older|more)\b|[?.!]|$)))(?!\s*(?:years?\s+)?(?:of\s+)?(?:[\w.+#/-]+\s+)*(?:experience|working|work)\b))/i;
 const truthOrAccuracy = '(?:true|truthful|untrue|accurate|inaccurate|correct|incorrect|complete|incomplete|factual|accuracy|correctness|truthfulness)';
 const informationTerms = '(?:information|answers?|responses?|application|details|statements?|particulars)';
 const attestationQuestion = new RegExp(
@@ -62,7 +62,26 @@ const attestationQuestion = new RegExp(
   'i',
 );
 
-export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value)||ageOrBirthQuestion.test(value)||attestationQuestion.test(value);
+// Bounded restricted personal-content cues, aligned with services/answers/review.py.
+const restrictedFirstPerson = /\b(?:i|i['’]m|i['’]ve|i['’]d|me|my|mine|myself)\b/i;
+const restrictedHealthTopic = /\b(?:ptsd|post[-\s]?traumatic\s+stress(?:\s+disorder)?|asthma|epilepsy|seizures?|diabetes|cancer\w*|depression|anxiety|adhd|mental\s+(?:health|illness|condition|disorder)|pregnan\w*|hospitaliz\w*|medical\s+(?:condition|history|diagnosis|treatment|issue)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*|blood\s+pressure|migraines?|disabilit\w*|chronic\s+(?:pain|illness|condition)|fatigue|recovery|symptoms?|tumou?r\w*|chemotherapy|being\s+treated|treated\s+(?:for|with))\b/i;
+const restrictedProfessionalHealthContext = /\b(?:medical\s+software|ehr|emr|electronic\s+health\s+records?|health\s+records?|patients?|clinical|clinic|research|stud(?:y|ies)|trials?|registry|registries|epidemiolog\w*|public\s+health|mental\s+health\s+(?:software|ehr|emr|platforms?|tools?|systems?|records?|data))\b/i;
+const restrictedPayTopic = /\b(?:salary|pay|compensation|wage|income|earnings|day\s+rate|daily\s+rate|hourly\s+rate|weekly\s+rate|monthly\s+rate|annual\s+rate|minimum\s+acceptable\s+salary|total\s+compensation|earn(?:s|ed|ing)?|paid|remuneration|stipend|usd|dollars?)\b/i;
+const restrictedCredentialTopic = /\b(?:attorney|lawyer|cpa|pe\s+license|professional\s+license|licensed\s+(?:attorney|lawyer|cpa|nurse|physician|doctor|therapist|engineer|electrician|plumber|architect|accountant|teacher|pharmacist|social\s+worker|psychologist|dentist|veterinarian|realtor)|licensed\s+to\s+practice|admitted\s+to\s+(?:the\s+)?(?:state\s+)?bar|member\s+of\s+(?:the\s+)?(?:state\s+)?bar|bar\s+(?:admission|membership|exam)|professional\s+certification|legal\s+certifications?|certified\s+public\s+accountant|admitted\s+to\s+practice|(?:i\s+am|i['’]m)\s+(?:an?\s+)?(?:certified|licensed)\b)\b/i;
+const restrictedAgeBirthTopic = /\b(?:born|birthdate|birthday|birth\s+date|date\s+of\s+birth|birth\s+year|year\s+of\s+birth|how\s+old\s+are\s+you|your\s+age|my\s+age|minimum\s+age|age\s+requirement|(?:i\s+am|i['’]m|being|aged?)\s+\d{1,3}\s+years?\s+old|(?:are|were)\s+you\s+\d{1,3}\s+years?\s+old|being\s+(?:1[3-9]|2[0-1])|(?:i\s+am|i['’]m|aged?)\s+\d{1,3}\b(?!\s*(?:years?\s+of\s+experience|years?\s+experienced|people|engineers|projects|servers|users|clients)))\b/i;
+const restrictedCitizenshipTopic = /\b(?:citizenship|citizen|green\s+card|permanent\s+residen\w*|work\s+authorization|authorized\s+to\s+work|eligible\s+to\s+work|right\s+to\s+work|legally\s+authorized|visa|sponsorship|national\s+origin|work\s+permit|residency\s+status|immigration\s+status|nationality|naturalized)\b/i;
+const restrictedFirstPersonCredential = /\b(?:i\s+(?:have|hold|held|possess|obtained|received|earned)|i['’]m)\b[^.!?]{0,40}\b(?:licen[cs]e|licen[cs]ed|certification|certified|credential|degree|diploma|bachelors?|masters?|ph\.?d)\b/i;
+
+export const isRestrictedPersonalContent = (text:string) => {
+  if(typeof text!=='string'||!text.trim()||text.length>4000)return true;
+  if(restrictedCredentialTopic.test(text)||restrictedFirstPersonCredential.test(text))return true;
+  if(restrictedAgeBirthTopic.test(text)||restrictedCitizenshipTopic.test(text))return true;
+  if(restrictedHealthTopic.test(text)&&(restrictedFirstPerson.test(text)||!restrictedProfessionalHealthContext.test(text)))return true;
+  if(restrictedPayTopic.test(text)&&restrictedFirstPerson.test(text))return true;
+  return false;
+};
+
+export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value)||ageOrBirthQuestion.test(value)||attestationQuestion.test(value)||isRestrictedPersonalContent(value);
 const isNegatedQuestion = (value:string) => questionNegation.test(value);
 
 // Fold case, spacing and label punctuation; keep everything else. Quotes and
@@ -107,6 +126,78 @@ export const normalizeAnswerQuestion = (value:string) => {
   if(normalized.startsWith('* '))normalized=normalized.slice(2);
   return normalized;
 };
+
+// Strict whole-question allowlist for automatic reuse, aligned with
+// services/documents/answer_auto_reuse.py.
+const autoReuseFieldTypes = new Map<string,string>([
+  ...['how_heard','how_heard_about_job','how_heard_about_us','how_did_you_hear_about_us','referral_source','application_source','source'].map(value=>[value,'how_heard_about_job'] as [string,string]),
+  ...['portfolio','portfolio_url','portfolio_link','personal_website','website','website_url','linkedin','linkedin_url','linkedin_profile','github','github_url','github_profile','professional_profile_url','professional_profile','profile_url','profile_link'].map(value=>[value,'portfolio_or_profile_link'] as [string,string]),
+  ...['preferred_name','preferred_first_name'].map(value=>[value,'preferred_name'] as [string,string]),
+  ...['years_with_technical_tool','technical_tool_years','years_experience_with_technical_tool'].map(value=>[value,'years_with_technical_tool'] as [string,string]),
+  ...['technical_tools','technical_tools_used','tools_used','programming_languages','languages_used'].map(value=>[value,'technical_tools_used'] as [string,string]),
+  ...['weekend_availability','availability_weekends','can_work_weekends'].map(value=>[value,'weekend_availability'] as [string,string]),
+  ...['country','remote'].map(value=>[value,'structured_application_field'] as [string,string]),
+  ['fixture_question','structured_fixture_field'],
+]);
+const howHeardQuestion = /^(?:how|where)\s+(?:(?:did|do|does|have)\s+)?(?:you\s+)?(?:hear|heard|find\s+out|found\s+out|learn|learned)\s+(?:about|of)\s+(?:this\s+|the\s+|our\s+)?(?:job|position|role|opening|opportunity|vacancy|posting|employer|company|us)(?:\s+(?:posting|opening|opportunity|position|role|vacancy))?$|^(?:what\s+is\s+)?(?:your\s+)?(?:referral\s+source|source\s+of\s+application)$/i;
+const portfolioProfileQuestion = /^(?:(?:what\s+is|what\s+are|what\s+s|please\s+(?:share|provide|enter|add|paste)|share|provide|enter|add|paste)\s+)?(?:(?:a\s+|the\s+|your\s+)?(?:link|url)s?\s+(?:to\s+)?)?(?:your\s+|the\s+)?(?:portfolio|personal\s+website|website|linkedin(?:\s+(?:profile|url|profile\s+url))?|github(?:\s+(?:profile|url|profile\s+url))?|professional\s+(?:profile|profile\s+url|profile\s+link)|profile\s+(?:url|link))(?:\s+(?:url|link|address|profile))?$|^links?\s+to\s+(?:your\s+)?(?:portfolio|profile)(?:\s+or\s+(?:profile|portfolio))?$/i;
+const preferredNameQuestion = /^(?:(?:what\s+is|what\s+s|please\s+(?:enter|provide|share))\s+)?(?:your\s+)?preferred\s+(?:first\s+)?name(?:\s+(?:optional|if\s+any))?$|^(?:what|how)\s+(?:should|would|can|do)\s+(?:we|you\s+want\s+us\s+to)\s+(?:call|address)\s+you$|^what\s+would\s+you\s+like\s+to\s+be\s+called$|^how\s+would\s+you\s+like\s+to\s+be\s+addressed$|^name\s+you\s+prefer(?:\s+to\s+be\s+called)?$/i;
+const technicalToolsQuestion = /^(?:which|what)\s+(?:(?:technical|software|development|devops|cloud|data|programming|coding|itsm|it\s+service\s+management|crm|customer\s+relationship\s+management|orchestration)\s+)?(?:tools?|technologies|technology|programming\s+languages?|coding\s+languages?|languages?|frameworks?|libraries|platforms?|providers?|systems?|software|tech\s+stack|stacks?)\s+(?:do\s+you\s+use|have\s+you\s+used|have\s+you\s+worked\s+with|are\s+you\s+using|did\s+you\s+use|do\s+you\s+have\s+experience\s+with)(?:\s+for\s+[a-z0-9][a-z0-9 /-]{0,60})?$/i;
+const weekendAvailabilityQuestion = /^(?:weekend\s+availability|availability\s+(?:on\s+|for\s+)?weekends?)$|^(?:can|could|are|would)\s+you\s+(?:(?:able|available)\s+to\s+(?:work\s+)?|available\s+(?:on\s+)?)?(?:work\s+)?(?:on\s+)?weekends?$|^(?:are\s+you\s+)?available\s+(?:to\s+work\s+|on\s+|for\s+)?weekends?$|^(?:do\s+you\s+have\s+)?weekend\s+availability$/i;
+const autoReuseDeny = /\b(?:salary|pay|payroll|compensation|wage|income|bonus|equity|earn\w*|day\s+rate|hourly\s+rate|annual\s+rate|age|aged|birth\w*|born|medical|health|healthcare|patient|clinical|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*|disab\w*|race|racial|ethnic\w*|gender|sex|sexual|relig\w*|veteran\w*|marital|citizen\w*|visa|sponsor\w*|criminal|convict\w*|felon\w*|arrest\w*|ssn|social\s+security|national\s+id|attest\w*|certif\w*|swear\w*|affirm\w*|declar\w*|legal|attorney|lawyer|cpa|licen[cs]\w*|identity)\b/i;
+const toolToken='\\.?[a-z0-9][a-z0-9+#./-]{0,29}';
+const toolPattern=`${toolToken}(?:\\s+${toolToken}){0,2}`;
+const toolBanned=new Set(['a','an','the','this','that','these','those','i','me','my','mine','myself','we','our','us','you','your','yours','they','them','their','and','or','but','with','without','for','of','to','in','at','by','from','as','is','are','was','were','be','been','having','have','has','had','do','does','did','experience','years','year','tools','tool','ptsd','professional','relevant','hands','work','working']);
+const yearsPatterns = [
+  new RegExp(`^(?:how\\s+many|what\\s+number\\s+of)\\s+years(?:\\s+of)?\\s+(?:(?:professional|work|hands\\s+on|relevant)\\s+)?(?:(?:experience\\s+)?(?:(?:do\\s+you\\s+have|have\\s+you\\s+had)\\s+)?(?:with|in|using)\\s+(${toolPattern})|(${toolPattern})\\s+experience)(?:\\s+(?:do\\s+you\\s+have|have\\s+you\\s+had))?$`,'i'),
+  new RegExp(`^how\\s+many\\s+years\\s+(?:have\\s+you|did\\s+you)\\s+(?:worked|work|used|use|been\\s+using)\\s+(?:with|in|on)?\\s*(${toolPattern})$`,'i'),
+  new RegExp(`^(?:do|did)\\s+you\\s+have\\s+(?:(?:at\\s+least|over|more\\s+than)\\s+)?[0-9]{1,2}(?:\\s*(?:\\+|plus))?\\s*years(?:\\s+of)?\\s+(?:(?:professional|work|hands\\s+on|relevant)\\s+)?(?:(?:experience\\s+)?(?:(?:working|work)\\s+)?(?:with|in|using)\\s+(${toolPattern})|(${toolPattern})\\s+experience)$`,'i'),
+  new RegExp(`^years?(?:\\s+of)?(?:\\s+experience)?\\s+(?:with|in|using)\\s+(${toolPattern})$`,'i'),
+  new RegExp(`^years?\\s+(?:with|in|using)\\s+(${toolPattern})$`,'i'),
+];
+const safeTool = (match:RegExpExecArray) => {
+  for(const value of match.slice(1)){
+    if(!value||value.length>40||value.split(' ').some(token=>toolBanned.has(token)))continue;
+    return value;
+  }
+  return null;
+};
+const matchesYearsWithTool = (normalized:string) =>
+  yearsPatterns.some(pattern=>{const match=pattern.exec(normalized);return Boolean(match&&safeTool(match));});
+const normalizeFieldType = (fieldType:unknown) =>
+  typeof fieldType==='string'?fieldType.trim().toLowerCase().replace(/[\s-]+/g,'_'):'';
+
+export function classifyAutoReuseQuestion(question:string,fieldType?:unknown):string|null {
+  if(typeof question!=='string'||!question.trim()||question.length>2000)return null;
+  if(isSensitiveAnswerQuestion(question)||isRestrictedPersonalContent(question)||autoReuseDeny.test(question))return null;
+  const normalizedField=normalizeFieldType(fieldType);
+  const fieldClass=autoReuseFieldTypes.get(normalizedField);
+  if(fieldClass)return fieldClass;
+  const normalized=normalizeAnswerQuestion(question);
+  const allowlistNormalized=normalized.endsWith(' please')?normalized.slice(0,-' please'.length):normalized;
+  if(!allowlistNormalized)return null;
+  if(howHeardQuestion.test(allowlistNormalized))return 'how_heard_about_job';
+  if(portfolioProfileQuestion.test(allowlistNormalized))return 'portfolio_or_profile_link';
+  if(preferredNameQuestion.test(allowlistNormalized))return 'preferred_name';
+  if(technicalToolsQuestion.test(allowlistNormalized))return 'technical_tools_used';
+  if(weekendAvailabilityQuestion.test(allowlistNormalized))return 'weekend_availability';
+  if(matchesYearsWithTool(allowlistNormalized))return 'years_with_technical_tool';
+  return null;
+}
+
+export const isAutoReuseQuestion = (question:string,fieldType?:unknown) =>
+  classifyAutoReuseQuestion(question,fieldType)!==null;
+
+export const isSafeAutoReuseAnswer = (question:string,answerText:string,fieldType?:unknown) => {
+  if(classifyAutoReuseQuestion(question,fieldType)===null)return false;
+  if(typeof answerText!=='string'||!answerText.trim()||answerText.length>4000)return false;
+  return !isSensitiveAnswerQuestion(answerText)&&!isRestrictedPersonalContent(answerText);
+};
+
+export const isAutomaticQuestionAllowed = isAutoReuseQuestion;
+export const isAutomaticFactAllowed = (factText:string) =>
+  typeof factText==='string'&&Boolean(factText.trim())&&factText.length<=2000&&
+  !isSensitiveAnswerQuestion(factText)&&!isRestrictedPersonalContent(factText);
 
 export const sameAnswerQuestion = (left:string,right:string) => {
   const key=normalizeAnswerQuestion(left);
@@ -274,8 +365,12 @@ export function matchingSavedAnswers(question:string,answers:ReusableAnswerCandi
 /** Automatically usable suggestions: only answers the user approved for this question. */
 export function suggestAnswers(question:string,answers:ReusableAnswerCandidate[],
   policy?:AnswerSuggestionPolicy,approvals:readonly AnswerApproval[]=[]):SuggestedAnswer[] {
+  if(!isAutoReuseQuestion(question))return [];
   const approved=matchingSavedAnswers(question,answers,policy)
-    .filter(({answer})=>isAnswerApproved(approvals,question,answer.text));
+    .filter(({answer})=>isAutoReuseQuestion(answer.question??'')&&
+      isSafeAutoReuseAnswer(answer.question??'',answer.text)&&
+      isSafeAutoReuseAnswer(question,answer.text)&&
+      isAnswerApproved(approvals,question,answer.text));
   // One approval exists per question; differing approved values are never usable.
   if(new Set(approved.map(({answer})=>answer.text.trim().replace(/\s+/g,' '))).size>1)return [];
   return approved.slice(0,3);

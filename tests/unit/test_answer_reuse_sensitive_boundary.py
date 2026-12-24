@@ -7,11 +7,90 @@ import sys
 import unittest
 
 from services.documents.answers import match_answer_question
-from services.answers.review import assess_answer_review, is_review_sensitive_question
+from services.answers.review import (
+    assess_answer_review,
+    is_restricted_personal_content,
+    is_review_sensitive_question,
+)
 from services.documents.answer_approvals import question_key
+from services.documents.answer_auto_reuse import (
+    classify_auto_reuse_question,
+    is_safe_auto_reuse_answer,
+)
 
 
 class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
+    def test_shared_auto_reuse_allowlist_table(self):
+        root = Path(__file__).resolve().parents[2]
+        web = root / "apps" / "web" / "src"
+        cases = json.loads((web / "answer-auto-reuse-cases.json").read_text(encoding="utf-8"))
+        sensitivity = json.loads((web / "answer-sensitivity-cases.json").read_text(encoding="utf-8"))
+        row = {"id": "saved", "question": "", "text": "Synthetic safe answer",
+               "source": "Synthetic", "confidence": 100, "verified": True, "user_approved": True}
+        for question in cases["allow_questions"]:
+            with self.subTest(allow=question):
+                self.assertIsNotNone(classify_auto_reuse_question(question))
+                result = assess_answer_review(
+                    question, [{**row, "question": question}],
+                    approvals=[{"question_key": question_key(question),
+                                "text": row["text"], "fact_ids": []}],
+                )
+                self.assertFalse(result["review_required"])
+                self.assertIsNone(result["reason"])
+        for question in [*cases["must_ask_questions"], *sensitivity["sensitive"]]:
+            with self.subTest(must_ask=question):
+                self.assertIsNone(classify_auto_reuse_question(question))
+        for question in cases["must_ask_questions_not_sensitive"]:
+            with self.subTest(ordinary_not_allowlisted=question):
+                self.assertFalse(is_review_sensitive_question(question))
+                self.assertIsNone(classify_auto_reuse_question(question))
+        for pair in cases["allow_answers"]:
+            with self.subTest(allow_answer=pair):
+                self.assertTrue(is_safe_auto_reuse_answer(pair["question"], pair["text"]))
+        for pair in cases["must_ask_answers"]:
+            with self.subTest(must_ask_answer=pair):
+                self.assertFalse(is_safe_auto_reuse_answer(pair["question"], pair["text"]))
+                self.assertTrue(is_restricted_personal_content(pair["text"]))
+        for pair in cases["structured_fields"]:
+            with self.subTest(structured=pair):
+                self.assertIsNotNone(
+                    classify_auto_reuse_question(pair["question"], pair["field_type"]))
+
+    def test_shared_auto_reuse_fixture_matches_browser(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node unavailable for cross-language auto-reuse parity")
+        root = Path(__file__).resolve().parents[2]
+        web = root / "apps" / "web" / "src"
+        cases = json.loads((web / "answer-auto-reuse-cases.json").read_text(encoding="utf-8"))
+        matcher_path = web / "answer-matching.ts"
+        questions = [*cases["allow_questions"], *cases["must_ask_questions"]]
+        answers = [*cases["allow_answers"], *cases["must_ask_answers"]]
+        script = (
+            "import fs from 'node:fs';\n"
+            f"import {{classifyAutoReuseQuestion, isSafeAutoReuseAnswer}} from {json.dumps(matcher_path.as_uri())};\n"
+            "const input = JSON.parse(fs.readFileSync(0, 'utf8'));\n"
+            "process.stdout.write(JSON.stringify({"
+            "questions: input.questions.map(q => classifyAutoReuseQuestion(q)),"
+            "answers: input.answers.map(a => isSafeAutoReuseAnswer(a.question, a.text))}));\n"
+        )
+        result = subprocess.run(
+            [node, "--no-warnings", "--experimental-strip-types",
+             "--input-type=module", "-e", script],
+            cwd=root, input=json.dumps({"questions": questions, "answers": answers}),
+            capture_output=True, text=True, encoding="utf-8", timeout=30, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        browser = json.loads(result.stdout)
+        self.assertEqual(
+            [classify_auto_reuse_question(question) for question in questions],
+            browser["questions"],
+        )
+        self.assertEqual(
+            [is_safe_auto_reuse_answer(pair["question"], pair["text"]) for pair in answers],
+            browser["answers"],
+        )
+
     def test_shared_age_and_attestation_table(self):
         root = Path(__file__).resolve().parents[2]
         cases = json.loads((root / "apps" / "web" / "src" /

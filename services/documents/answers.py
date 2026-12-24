@@ -527,6 +527,18 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                         raise ValueError("Reusable answer needs deliberate verification and approval first")
                     if reusable["text"].strip() != answer:
                         raise ValueError("Review the saved answer text before exporting it")
+                    from services.documents.answer_auto_reuse import (
+                        classify_auto_reuse_question,
+                        is_safe_auto_reuse_answer,
+                    )
+                    if (classify_auto_reuse_question(question) is None
+                            or classify_auto_reuse_question(reusable["question"]) is None):
+                        raise ValueError(
+                            "Only allowlisted low-risk questions can reuse a saved answer; "
+                            "review this question for this application")
+                    if not is_safe_auto_reuse_answer(question, answer):
+                        raise ValueError(
+                            "This saved answer needs review for this application")
                     if not is_answer_approved(approvals, question, answer):
                         raise ValueError(
                             "Approve this exact answer for this question before exporting it")
@@ -537,6 +549,11 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                     if (_requires_individual_answer_review(question)):
                         raise ValueError(
                             "Sensitive or legal questions require an answer entered for this application")
+                    from services.documents.answer_auto_reuse import is_auto_reuse_question
+                    if not is_auto_reuse_question(question):
+                        raise ValueError(
+                            "Only allowlisted low-risk questions can reuse a saved answer; "
+                            "review this question for this application")
                     if (isinstance(generated_fact_ids, (list, tuple))
                             and len(set(generated_fact_ids)) != len(generated_fact_ids)):
                         raise ValueError("Generated factual evidence must be unique")

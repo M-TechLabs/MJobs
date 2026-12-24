@@ -244,9 +244,9 @@ describe('application answer matching picker', () => {
   });
 
   it.each([
-    'Which clinical software have you used at work?',
     'Which programming languages have you used?',
-    'Which color palettes have you used for interface design?',
+    'Which tools do you use for deployments?',
+    'What is your preferred name?',
   ])('keeps an ordinary professional saved prompt visible and selectable: %s', question => {
     const ordinaryCandidate = { ...candidate, question };
     const onSelectDraft = vi.fn<(draft: ApplicationAnswerSuggestionDraft) => void>();
@@ -276,7 +276,7 @@ describe('application answer approval', () => {
     const markup = renderToStaticMarkup(<ApplicationAnswerMatching
       {...scope}
       response={{scope, profile_id: 'p', application_id: 'a', question: scope.question, candidates: [{
-        answer_id: 'saved', question: scope.question, text: 'I have PTSD.', source: 'Synthetic',
+        answer_id: 'saved', question: scope.question, text: 'Terraform', source: 'Synthetic',
         confidence: 95, verified: true, user_approved: true, approved: false,
         method: 'EXACT_NORMALIZATION', score: 1, explanation: 'Identical.',
       }]}}

@@ -1,5 +1,5 @@
 import { isRequestTimeout, withRequestDeadline } from './api';
-import {isSensitiveAnswerQuestion} from './answer-matching';
+import {isAutoReuseQuestion, isSafeAutoReuseAnswer, isSensitiveAnswerQuestion} from './answer-matching';
 import {isSensitiveSavedAnswerQuestion} from './saved-answer-question-policy';
 
 export type ApplicationAnswerMatchMethod='EXACT_NORMALIZATION'|'FUZZY'|'CURATED_SEMANTIC';
@@ -74,7 +74,7 @@ export type ApplicationAnswerSuggestionDraft={
 
 export type ApplicationAnswerSelectionResult=
   | {ok:true;draft:ApplicationAnswerSuggestionDraft}
-  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'|'APPROVAL_REQUIRED'};
+  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'REVIEW_REQUIRED'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'|'APPROVAL_REQUIRED'};
 
 export type ApplicationAnswerSelectionThresholds={minimumConfidence?:number;minimumMatchScore?:number};
 
@@ -203,7 +203,9 @@ export async function matchApplicationAnswers(
       application_id:payload.application_id,
       question:payload.question,
       candidates:payload.candidates.filter(candidate=>
-        !isSensitiveSavedAnswerQuestion(candidate.question)),
+        !isSensitiveSavedAnswerQuestion(candidate.question)&&
+        isAutoReuseQuestion(scope.question)&&isAutoReuseQuestion(candidate.question)&&
+        isSafeAutoReuseAnswer(scope.question,candidate.text)&&isSafeAutoReuseAnswer(candidate.question,candidate.text)),
       ...(isRecord(payload.answer_confidence)&&typeof payload.answer_confidence.tier==='string'&&
           typeof payload.answer_confidence.score==='number'&&typeof payload.answer_confidence.reason==='string'
         ?{answer_confidence:{tier:payload.answer_confidence.tier,score:payload.answer_confidence.score,reason:payload.answer_confidence.reason}}:{}),
@@ -223,6 +225,10 @@ export function selectApplicationAnswerSuggestion(
   if(isSensitiveAnswerQuestion(activeScope.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
   if(!isCandidate(candidate))return {ok:false,reason:'INVALID_CANDIDATE'};
   if(isSensitiveSavedAnswerQuestion(candidate.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
+  if(!isAutoReuseQuestion(activeScope.question)||!isAutoReuseQuestion(candidate.question)||
+     !isSafeAutoReuseAnswer(activeScope.question,candidate.text)||
+     !isSafeAutoReuseAnswer(candidate.question,candidate.text))
+    return {ok:false,reason:'REVIEW_REQUIRED'};
   if(candidate.approved!==true)return {ok:false,reason:'APPROVAL_REQUIRED'};
   const minimumConfidence=Math.max(80,thresholds.minimumConfidence??80);
   const minimumMatchScore=Math.max(0.75,thresholds.minimumMatchScore??0.75);

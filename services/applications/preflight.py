@@ -318,6 +318,7 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             assessment = assess_answer_review(
                 question["label"], review_answers, effective_answer_policy,
                 expected_fingerprint=expected, approvals=answer_approvals,
+                field_type=question["id"],
             )
             matched_ids = {match["answer_id"] for match in assessment["matches"]}
             missing_mapped_match = bool(mapped_question_answer_ids - matched_ids)
@@ -723,7 +724,7 @@ def _safe_answer_review_metadata(rows):
     """Keep only value-free answer-review gate evidence in the audit record."""
     allowed_reasons = {
         None, "CHANGED_ANSWER", "UNKNOWN_ANSWER", "SENSITIVE_QUESTION",
-        "CONFLICTING_ANSWERS", "APPROVAL_REQUIRED",
+        "CONFLICTING_ANSWERS", "APPROVAL_REQUIRED", "REVIEW_REQUIRED",
     }
     if not isinstance(rows, list) or len(rows) > MAX_QUESTIONS:
         return []

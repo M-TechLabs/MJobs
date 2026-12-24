@@ -16,6 +16,7 @@ from sqlalchemy import select
 from packages.persistence import models as m
 from services.applications.form_review_providers import normalize_application_route
 from services.documents.answer_approvals import active_answer_approvals, is_answer_approved
+from services.documents.answer_auto_reuse import is_safe_auto_reuse_answer
 from services.documents.answers import match_answer_question
 
 
@@ -269,6 +270,8 @@ def _approved_answer(profile, key, approvals=()):
         return None, "ANSWER_NOT_VERIFIED"
     if not is_answer_approved(approvals, question, value):
         return None, "ANSWER_APPROVAL_REQUIRED"
+    if not is_safe_auto_reuse_answer(question, value, field_type=key):
+        return None, "ANSWER_REVIEW_REQUIRED"
     return value, None
 
 
