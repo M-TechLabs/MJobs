@@ -77,6 +77,26 @@ host does not establish employer or ATS authority. The exact public-access scope
 two-request limits, manual routes and qualification state are documented in
 docs/sources/USAJOBS.md.
 
+## HiringCafe blocked evaluation — MJ-REQ-017.S04
+
+No `hiringcafe` source is registered. HiringCafe publishes no documented public
+unauthenticated jobs API or feed for third-party collection; its Terms and
+Conditions (effective August 28, 2024) restrict material to personal use and
+prohibit republishing, reproducing/duplicating/copying, selling, or
+redistributing it. Its Privacy Policy describes public job-search tools inside
+HiringCafe's own Claude Connector and ChatGPT app, but the connector
+documentation page returned HTTP 403 Cloudflare challenge and no third-party
+collection grant was found. `https://hiringcafe.com/robots.txt` returned HTTP
+200 crawler guidance (not a collection contract); the terms page returned HTTP
+403 Cloudflare challenge. No retries, alternate headers, browser emulation,
+proxies, session state, or jobs/API endpoint requests were attempted, and code,
+fixtures, and tests make no network calls. All capabilities remain unsupported
+and undeclared. Deterministic contract fixtures live in
+`tests/fixtures/hiringcafe_source_assessment.json` and
+`tests/unit/test_hiringcafe_source.py`; the full blocker and re-evaluation
+condition are documented in `docs/sources/HIRINGCAFE.md` and
+`docs/evidence/2026-12-23-mj-req-017-s04-hiringcafe-evaluation.json`.
+
 ## Built In blocked evaluation — MJ-REQ-017.S09
 
 No `builtin` source is registered. No first-party documented public
