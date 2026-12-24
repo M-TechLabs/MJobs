@@ -101,7 +101,7 @@ class WorkLocationMatchExplanationBrowserTests(unittest.TestCase):
                     expect(factors).to_contain_text("within the job's stated remote-work regions")
                     expect(factors).not_to_contain_text("Oklahoma")
                     expect(factors).not_to_contain_text("Ontario")
-                    expect(detail.locator(".big-score")).to_contain_text("100%")
+                    expect(detail.locator(".big-score")).to_have_text("100/100 — Exceptional Match")
                     coverage = detail.get_by_role("group", name="Base skill evidence coverage")
                     expect(coverage).to_be_visible()
                     expect(coverage).to_contain_text("100%")
@@ -118,7 +118,7 @@ class WorkLocationMatchExplanationBrowserTests(unittest.TestCase):
                     expect(other_factors).to_contain_text(
                         "Remote work region — NO DIRECT MATCH",
                     )
-                    expect(page.locator(".job-detail .big-score")).to_contain_text("100%")
+                    expect(page.locator(".job-detail .big-score")).to_have_text("100/100 — Exceptional Match")
                     expect(other_factors).to_contain_text("does not reduce the score")
                     self.assertEqual(external, [])
                     browser.close()

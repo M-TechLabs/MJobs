@@ -198,7 +198,7 @@ def test_private_file_rejects_same_handle_ctime_change_even_when_content_is_unch
     monkeypatch.setattr(configuration.os, "fstat", fstat_with_change)
     with pytest.raises(NotificationError, match="NOTIFICATION_CREDENTIAL_UNAVAILABLE"):
         read_token(config)
-    assert len(calls) == 2
+    assert len(calls) == (3 if os.name == "nt" else 2)
 
 
 @pytest.mark.parametrize("explicit_factory", [False, True])

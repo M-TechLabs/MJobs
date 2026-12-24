@@ -51,6 +51,28 @@
     return version > 1 ? version - 1 : version;
   }
 
+  // Keep the diff bounded to the changed middle block. Resume previews can be large,
+  // so avoid a quadratic LCS table in the side panel; unchanged leading/trailing lines
+  // are implicit and the complete before/after text remains available beside it.
+  function textDiff(beforeText, afterText) {
+    if (!validText(beforeText) || !validText(afterText)) return '';
+    const before = beforeText.split('\n');
+    const after = afterText.split('\n');
+    let prefix = 0;
+    while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix += 1;
+    let beforeEnd = before.length;
+    let afterEnd = after.length;
+    while (beforeEnd > prefix && afterEnd > prefix && before[beforeEnd - 1] === after[afterEnd - 1]) {
+      beforeEnd -= 1;
+      afterEnd -= 1;
+    }
+    if (beforeEnd === prefix && afterEnd === prefix) return 'No text changes.';
+    return [
+      ...before.slice(prefix, beforeEnd).map(line => `− ${line}`),
+      ...after.slice(prefix, afterEnd).map(line => `+ ${line}`),
+    ].join('\n');
+  }
+
   function validPreview(preview, identity, workspaceVersion) {
     return preview && preview.profile_id === identity.profileId
       && preview.job_id === identity.canonicalJobId
@@ -228,7 +250,7 @@
     return issued;
   }
 
-  const api = { adaptResumeDraftReview, buildApprovedFacts, issuedFingerprints, factFingerprints };
+  const api = { adaptResumeDraftReview, buildApprovedFacts, issuedFingerprints, factFingerprints, textDiff };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.MJobsCompanionDraftReview = api;
 })(globalThis);

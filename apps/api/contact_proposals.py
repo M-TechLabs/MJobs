@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from services.company_discovery.contact_proposals import (
     ContactProposalConflict,
     create_contact_proposals,
+    dismiss_contact_proposal,
     list_contact_proposals,
     read_contact_proposal,
     review_contact_proposal,
@@ -40,6 +41,11 @@ class ContactProposalReview(_Input):
     user_reviewed: bool
     reviewed_at: str = Field(min_length=1, max_length=64)
     request_id: str = Field(min_length=1, max_length=128)
+
+
+class ContactProposalDismiss(_Input):
+    user_reviewed: bool
+    dismissed_at: str = Field(min_length=1, max_length=64)
 
 
 def _call(operation):
@@ -81,5 +87,12 @@ def create_contact_proposals_router(store) -> APIRouter:
             user_reviewed=body["user_reviewed"],
             reviewed_at=body["reviewed_at"],
             request_id=body["request_id"]))
+
+    @router.post("/profiles/{profile_id}/contact-proposals/{proposal_id}/dismiss")
+    def dismiss_proposal(profile_id: str, proposal_id: str, value: ContactProposalDismiss):
+        return _call(lambda: dismiss_contact_proposal(
+            store, profile_id, proposal_id,
+            user_reviewed=value.user_reviewed,
+            dismissed_at=value.dismissed_at))
 
     return router

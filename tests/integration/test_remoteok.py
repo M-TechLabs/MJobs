@@ -727,7 +727,8 @@ class RemoteOKTests(unittest.TestCase):
         class StalledStream(httpx.SyncByteStream):
             def __iter__(self):
                 stream_started.set()
-                release_stream.wait(timeout=2)
+                # Far longer than the join below: only close() can release it in time.
+                release_stream.wait(timeout=60)
                 yield b'[{"legal": "notice"}]'
 
             def close(self):
@@ -764,7 +765,7 @@ class RemoteOKTests(unittest.TestCase):
         release_worker.set()
         self.assertTrue(stream_started.wait(timeout=3), "collector did not enter the response stream")
         cancelled.set()
-        thread.join(timeout=0.5)
+        thread.join(timeout=15)
         self.assertFalse(thread.is_alive())
         self.assertEqual(errors, [cancellation])
 

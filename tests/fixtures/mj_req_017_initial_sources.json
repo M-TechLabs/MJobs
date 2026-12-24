@@ -1,0 +1,309 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-017",
+  "parent_issue": 18,
+  "baseline_commit": "b25defc9df647e168befbaf5b8b49bf1990691d6",
+  "observed_utc": "2026-12-24T03:45:00Z",
+  "required_initial_providers": [
+    {
+      "provider": "dice",
+      "name": "Dice",
+      "child_requirement": "MJ-REQ-017.S01",
+      "issue": 302,
+      "disposition": "MANUAL_PREVIEW_ONLY",
+      "registered": false,
+      "strategy": "MANUAL",
+      "features": ["DISCOVERY"],
+      "evidence": [
+        "docs/sources/DICE.md",
+        "docs/evidence/2026-12-13-mj-req-017-s01-dice-preview-acceptance.json",
+        "services/discovery/sources/dice.py",
+        "tests/unit/test_dice_source_capabilities.py"
+      ],
+      "pending_prs": []
+    },
+    {
+      "provider": "wwr",
+      "name": "We Work Remotely",
+      "child_requirement": "MJ-REQ-017.S02",
+      "issue": 303,
+      "disposition": "SUPPORTED_PUBLIC_FEED",
+      "registered": true,
+      "strategy": "FEED",
+      "features": ["APPLICATION_REDIRECT", "DISCOVERY", "JOB_DETAIL", "REMOTE_METADATA"],
+      "evidence": [
+        "docs/evidence/2026-10-06-we-work-remotely-job-source-adapter.json",
+        "services/discovery/sources/wwr.py",
+        "tests/integration/test_wwr.py"
+      ],
+      "pending_prs": []
+    },
+    {
+      "provider": "wellfound",
+      "name": "Wellfound",
+      "child_requirement": "MJ-REQ-017.S03",
+      "issue": 304,
+      "disposition": "BLOCKED_PENDING_EVALUATION",
+      "registered": false,
+      "strategy": "DISABLED",
+      "features": [],
+      "evidence": [],
+      "pending_prs": [1963]
+    },
+    {
+      "provider": "hiringcafe",
+      "name": "HiringCafe",
+      "child_requirement": "MJ-REQ-017.S04",
+      "issue": 305,
+      "disposition": "BLOCKED",
+      "registered": false,
+      "strategy": "DISABLED",
+      "features": [],
+      "evidence": [
+        "docs/sources/HIRINGCAFE.md",
+        "docs/evidence/2026-12-23-mj-req-017-s04-hiringcafe-evaluation.json",
+        "tests/unit/test_hiringcafe_source.py"
+      ],
+      "pending_prs": []
+    },
+    {
+      "provider": "workingnomads",
+      "name": "Working Nomads",
+      "child_requirement": "MJ-REQ-017.S05",
+      "issue": 306,
+      "disposition": "BLOCKED_PENDING_EVALUATION",
+      "registered": false,
+      "strategy": "DISABLED",
+      "features": [],
+      "evidence": [],
+      "pending_prs": [1970]
+    },
+    {
+      "provider": "remoterocketship",
+      "name": "Remote Rocketship",
+      "child_requirement": "MJ-REQ-017.S06",
+      "issue": 307,
+      "disposition": "MANUAL_SANDBOX_PREVIEW_ONLY",
+      "registered": true,
+      "strategy": "MANUAL",
+      "features": ["DISCOVERY"],
+      "evidence": [
+        "docs/evidence/2026-12-13-verified-cookie-acls-and-source-sandbox.json",
+        "services/discovery/sources/remoterocketship.py",
+        "tests/unit/test_remoterocketship_sandbox.py"
+      ],
+      "pending_prs": [2006]
+    },
+    {
+      "provider": "remoteok",
+      "name": "Remote OK",
+      "child_requirement": "MJ-REQ-017.S07",
+      "issue": 308,
+      "disposition": "SUPPORTED_PUBLIC_JSON",
+      "registered": true,
+      "strategy": "PUBLIC_JSON",
+      "features": ["APPLICATION_REDIRECT", "DISCOVERY", "JOB_DETAIL", "REMOTE_METADATA", "SALARY"],
+      "evidence": [
+        "docs/evidence/2026-10-06-remote-ok-job-source-adapter.json",
+        "docs/evidence/2026-12-20-mj-req-017-remoteok-inventory.md",
+        "services/discovery/sources/remoteok.py",
+        "tests/integration/test_remoteok.py"
+      ],
+      "pending_prs": []
+    },
+    {
+      "provider": "remotive",
+      "name": "Remotive",
+      "child_requirement": "MJ-REQ-017.S08",
+      "issue": 309,
+      "disposition": "SUPPORTED_PUBLIC_JSON",
+      "registered": true,
+      "strategy": "PUBLIC_JSON",
+      "features": ["APPLICATION_REDIRECT", "DISCOVERY", "JOB_DETAIL", "REMOTE_METADATA", "SALARY"],
+      "evidence": [
+        "docs/evidence/2026-10-06-remotive-job-source-adapter.json",
+        "services/discovery/sources/remotive.py",
+        "tests/integration/test_remotive.py"
+      ],
+      "pending_prs": []
+    },
+    {
+      "provider": "builtin",
+      "name": "Built In",
+      "child_requirement": "MJ-REQ-017.S09",
+      "issue": 310,
+      "disposition": "BLOCKED",
+      "registered": false,
+      "strategy": "DISABLED",
+      "features": [],
+      "evidence": ["docs/sources/BUILTIN.md"],
+      "pending_prs": [1986]
+    }
+  ],
+  "discovered_sources": [
+    {
+      "provider": "arbeitnow",
+      "child_requirement": "MJ-REQ-017.F07",
+      "issue": 317,
+      "disposition": "SUPPORTED_PUBLIC_JSON",
+      "registered": true,
+      "strategy": "PUBLIC_JSON",
+      "features": ["APPLICATION_REDIRECT", "DISCOVERY", "REMOTE_METADATA"],
+      "evidence": [
+        "docs/sources/ARBEITNOW.md",
+        "docs/evidence/2026-11-14-arbeitnow-acceptance.json",
+        "tests/integration/test_arbeitnow.py"
+      ],
+      "pending_prs": []
+    },
+    {
+      "provider": "usajobs",
+      "child_requirement": "MJ-REQ-017.F06",
+      "issue": 316,
+      "disposition": "SUPPORTED_PUBLIC_JSON",
+      "registered": true,
+      "strategy": "PUBLIC_JSON",
+      "features": ["APPLICATION_REDIRECT", "DISCOVERY"],
+      "evidence": [
+        "docs/sources/USAJOBS.md",
+        "docs/evidence/2026-11-13-usajobs-source.json",
+        "tests/integration/test_usajobs.py"
+      ],
+      "pending_prs": []
+    },
+    {
+      "provider": "yubhub",
+      "child_requirement": null,
+      "issue": null,
+      "disposition": "SUPPORTED_PUBLIC_JSON",
+      "registered": true,
+      "strategy": "PUBLIC_JSON",
+      "features": ["DISCOVERY"],
+      "evidence": [
+        "services/discovery/sources/yubhub.py",
+        "tests/unit/test_yubhub_source.py"
+      ],
+      "pending_prs": []
+    },
+    {
+      "provider": "testedrecruits",
+      "child_requirement": null,
+      "issue": null,
+      "disposition": "SUPPORTED_PUBLIC_HTML",
+      "registered": true,
+      "strategy": "PUBLIC_HTML",
+      "features": ["DISCOVERY"],
+      "evidence": [
+        "services/discovery/sources/testedrecruits.py",
+        "tests/integration/test_testedrecruits_source.py"
+      ],
+      "pending_prs": []
+    },
+    {
+      "provider": "browser",
+      "child_requirement": null,
+      "issue": null,
+      "disposition": "SUPPORTED_CONFIGURED_BROWSER",
+      "registered": true,
+      "strategy": "BROWSER",
+      "features": ["DISCOVERY"],
+      "evidence": [
+        "services/discovery/sources/browser.py",
+        "tests/unit/test_source_adapter_contract_223.py"
+      ],
+      "pending_prs": []
+    },
+    {
+      "provider": "accessibility",
+      "child_requirement": null,
+      "issue": null,
+      "disposition": "SUPPORTED_CONFIGURED_ACCESSIBILITY_DOM",
+      "registered": true,
+      "strategy": "ACCESSIBILITY",
+      "features": ["DISCOVERY"],
+      "evidence": [
+        "services/discovery/sources/accessibility_dom.py",
+        "tests/unit/test_accessibility_dom_stage_018.py",
+        "docs/evidence/2026-12-24-mj-req-018-accessibility-dom-stage.md"
+      ],
+      "pending_prs": []
+    }
+  ],
+  "employer_boards": [
+    {
+      "provider": "greenhouse",
+      "disposition": "SUPPORTED_EMPLOYER_BOARD",
+      "registered": true,
+      "strategy": "API",
+      "features": ["APPLICATION_REDIRECT", "DISCOVERY", "JOB_DETAIL", "REMOTE_METADATA", "SALARY"],
+      "evidence": ["tests/integration/test_greenhouse.py"],
+      "pending_prs": []
+    },
+    {
+      "provider": "lever",
+      "disposition": "SUPPORTED_EMPLOYER_BOARD",
+      "registered": true,
+      "strategy": "API",
+      "features": ["APPLICATION_REDIRECT", "DISCOVERY", "JOB_DETAIL", "REMOTE_METADATA", "SALARY"],
+      "evidence": ["tests/unit/test_lever_source.py"],
+      "pending_prs": []
+    }
+  ],
+  "future_providers": [
+    {
+      "provider": "linkedin",
+      "child_requirement": "MJ-REQ-017.F01",
+      "issue": 311,
+      "disposition": "BLOCKED",
+      "registered": false,
+      "strategy": "DISABLED",
+      "features": [],
+      "evidence": ["docs/evidence/2026-12-06-aggregator-source-breadth.json"],
+      "pending_prs": [2011]
+    },
+    {
+      "provider": "indeed",
+      "child_requirement": "MJ-REQ-017.F02",
+      "issue": 312,
+      "disposition": "BLOCKED",
+      "registered": false,
+      "strategy": "DISABLED",
+      "features": [],
+      "evidence": ["docs/evidence/2026-12-06-aggregator-source-breadth.json"],
+      "pending_prs": [2011]
+    },
+    {
+      "provider": "ziprecruiter",
+      "child_requirement": "MJ-REQ-017.F03",
+      "issue": 313,
+      "disposition": "BLOCKED",
+      "registered": false,
+      "strategy": "DISABLED",
+      "features": [],
+      "evidence": ["docs/evidence/2026-12-06-aggregator-source-breadth.json"],
+      "pending_prs": [2011]
+    },
+    {
+      "provider": "glassdoor",
+      "child_requirement": "MJ-REQ-017.F04",
+      "issue": 314,
+      "disposition": "BLOCKED",
+      "registered": false,
+      "strategy": "DISABLED",
+      "features": [],
+      "evidence": ["docs/evidence/2026-12-06-aggregator-source-breadth.json"],
+      "pending_prs": [2011]
+    },
+    {
+      "provider": "monster",
+      "child_requirement": "MJ-REQ-017.F05",
+      "issue": 315,
+      "disposition": "BLOCKED",
+      "registered": false,
+      "strategy": "DISABLED",
+      "features": [],
+      "evidence": ["docs/evidence/2026-12-06-aggregator-source-breadth.json"],
+      "pending_prs": [2011]
+    }
+  ]
+}

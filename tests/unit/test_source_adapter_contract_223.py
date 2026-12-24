@@ -76,7 +76,7 @@ HTTP_TRANSPORT_FIXTURE_PROVIDERS = frozenset({
     "arbeitnow", "greenhouse", "lever", "remotive", "remoteok",
     "testedrecruits", "usajobs", "wwr", "yubhub",
 })
-BROWSER_SOURCE_PROVIDERS = frozenset({"browser"})
+BROWSER_SOURCE_PROVIDERS = frozenset({"browser", "accessibility"})
 SANDBOX_PREVIEW_SOURCE_PROVIDERS = frozenset({"remoterocketship"})
 
 

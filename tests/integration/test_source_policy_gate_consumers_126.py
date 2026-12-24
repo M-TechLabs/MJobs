@@ -220,7 +220,7 @@ class RealSubmissionSourcePolicyTests(unittest.TestCase):
         self.assertIn("SOURCE_POLICY_BLOCKED", decision.reasons)
         self.assertEqual(fixture.consumption_count(), 0)
 
-    def test_revoked_new_profile_version_denies_existing_prepared_application(self):
+    def test_revoked_current_policy_denies_existing_prepared_application(self):
         allowed = {
             "automation_switches": {"auto_submit_enabled": True},
             "source_submission_policy": {
@@ -229,7 +229,10 @@ class RealSubmissionSourcePolicyTests(unittest.TestCase):
                 "unknown": {"autofill": True, "autosubmit": False},
             },
         }
-        for revoked, expected in (
+        # Main versions automation switches independently from profile content,
+        # so a source-row revocation creates a new profile version while a
+        # switch-only revocation updates the current version in place.
+        for revoked, expected, new_version in (
                 ({
                     "automation_switches": {"auto_submit_enabled": True},
                     "source_submission_policy": {
@@ -237,7 +240,7 @@ class RealSubmissionSourcePolicyTests(unittest.TestCase):
                             "autofill": True, "autosubmit": False}},
                         "unknown": {"autofill": True, "autosubmit": False},
                     },
-                }, "SOURCE_AUTOSUBMIT_DISABLED"),
+                }, "SOURCE_AUTOSUBMIT_DISABLED", True),
                 ({
                     "automation_switches": {"auto_submit_enabled": False},
                     "source_submission_policy": {
@@ -245,16 +248,25 @@ class RealSubmissionSourcePolicyTests(unittest.TestCase):
                             "autofill": True, "autosubmit": True}},
                         "unknown": {"autofill": True, "autosubmit": False},
                     },
-                }, "AUTOMATION_AUTO_SUBMIT_DISABLED")):
+                }, "AUTOMATION_AUTO_SUBMIT_DISABLED", False)):
             with self.subTest(expected=expected):
                 fixture = _RealAdmissionFixture(
                     self, allowed, provider="greenhouse")
                 fixture.store.save_profile(
                     dict(PROFILE) | {"preferences": revoked})
-                self.assertNotEqual(
-                    fixture.store.profile("fixture")["version"],
-                    fixture.application["profile_version"],
-                )
+                current = fixture.store.profile("fixture")
+                if new_version:
+                    self.assertNotEqual(
+                        current["version"],
+                        fixture.application["profile_version"],
+                    )
+                else:
+                    self.assertEqual(
+                        current["version"],
+                        fixture.application["profile_version"],
+                    )
+                    self.assertFalse(current["preferences"][
+                        "automation_switches"]["auto_submit_enabled"])
                 decision = fixture.authorize()
                 self.assertFalse(decision.allowed)
                 self.assertEqual(decision.reasons, (expected,))

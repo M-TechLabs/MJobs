@@ -8,7 +8,11 @@ capability configuration is supplied. The default mock adapter never executes
 page work; opting into ``MJOBS_BROWSER_MCP_RUNTIME=fixture`` selects the owned
 headless local fixture runtime, where read tools inspect bounded value-free DOM
 metadata and navigation/fill remain single-use review proposals. No external
-site access or application submission is available here.
+site access or application submission is available here. With
+``MJOBS_BROWSER_MCP_PROFILE_KIND=configured-private`` the fixture runtime
+launches the application's pinned persistent BrowserProfile selected by
+``MJOBS_BROWSER_MCP_APPLICATION_ROOT`` under the existing ownership lifecycle;
+its sidecar metadata is written only after a clean owned-session end.
 """
 from __future__ import annotations
 
@@ -74,6 +78,7 @@ _KNOWN_TOOL_ERRORS = frozenset({
     "BROWSER_MCP_PROPOSAL_ALREADY_REVIEWED",
     "BROWSER_MCP_OPERATION_TIMEOUT",
     "BROWSER_MCP_RUNTIME_UNAVAILABLE",
+    "BROWSER_MCP_PROFILE_UNAVAILABLE",
     "BROWSER_MCP_CONFIGURATION_INVALID",
 })
 _KNOWN_CONFIGURATION_ERRORS = frozenset({
@@ -85,6 +90,7 @@ _KNOWN_CONFIGURATION_ERRORS = frozenset({
     "BROWSER_MCP_ADAPTER_INVALID",
     "BROWSER_MCP_ADAPTER_REQUIRED",
     "BROWSER_MCP_RUNTIME_UNAVAILABLE",
+    "BROWSER_MCP_PROFILE_UNAVAILABLE",
     "BROWSER_MCP_OPERATION_TIMEOUT",
     "BROWSER_MCP_CONFIGURATION_INVALID",
 })
@@ -361,11 +367,6 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
                 browser_profile=profile,
             )
         elif runtime_mode in {"fixture", "local-fixture"}:
-            if kind != "ephemeral":
-                code = "BROWSER_MCP_PROFILE_BINDING_INVALID"
-                error_stream.write(code + "\n")
-                error_stream.flush()
-                return 2
             from services.applications.browser_mcp_runtime import (
                 FixtureBrowserMcpRuntime, PlaywrightFixtureSession,
             )
@@ -374,6 +375,7 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
                 capabilities=capabilities,
                 policy=policy,
                 browser_profile=profile,
+                application_root=env.get("MJOBS_BROWSER_MCP_APPLICATION_ROOT"),
             )
         else:
             error_stream.write("BROWSER_MCP_CONFIGURATION_INVALID\n")

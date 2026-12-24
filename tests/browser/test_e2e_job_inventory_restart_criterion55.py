@@ -194,9 +194,9 @@ class JobInventoryRestartCriterion55BrowserTests(unittest.TestCase):
         data_card = cards.filter(has_text="Data Engineer")
         expect(python_card).to_be_visible()
         expect(data_card).to_be_visible()
-        expect(python_card).to_contain_text("100%")
+        expect(python_card).to_contain_text("100/100 — Exceptional Match")
         expect(python_card).to_contain_text("3 postings")
-        expect(data_card).to_contain_text("100%")
+        expect(data_card).to_contain_text("100/100 — Exceptional Match")
         expect(data_card).to_contain_text("1 posting")
 
     def test_jobs_and_source_copies_survive_full_stack_restart(self):

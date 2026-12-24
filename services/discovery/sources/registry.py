@@ -16,7 +16,9 @@ from services.discovery.sources.greenhouse import SourceError
 
 _ID = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _MODULE_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
-_RESERVED = frozenset({"disabled"})
+# HiringCafe's assessment is blocked (docs/sources/HIRINGCAFE.md), so a
+# deployment extension must not register it either.
+_RESERVED = frozenset({"disabled", "hiringcafe", "hiring_cafe"})
 
 
 def _factory(module_name, type_name, *, default_tenant=False, default_rate_limit=60):
@@ -39,6 +41,19 @@ def _browser_factory(source, *, transport=None, check=None):
         raise SourceError("SOURCE_TRANSPORT_UNSUPPORTED")
     from services.discovery.sources.browser import BrowserCollection
     return BrowserCollection(
+        source.get("tenant"), check=check,
+        request_timeout=source.get("request_timeout", 10),
+        rate_limit=source.get("rate_limit", 60),
+    )
+
+
+def _accessibility_factory(source, *, transport=None, check=None):
+    # The DOM/accessibility stage shares the browser collector's trusted-origin
+    # configuration and bounded runtime; callers still cannot select a URL.
+    if transport is not None:
+        raise SourceError("SOURCE_TRANSPORT_UNSUPPORTED")
+    from services.discovery.sources.accessibility_dom import AccessibilityDomCollection
+    return AccessibilityDomCollection(
         source.get("tenant"), check=check,
         request_timeout=source.get("request_timeout", 10),
         rate_limit=source.get("rate_limit", 60),
@@ -71,6 +86,7 @@ _BUILTINS = (
     ("usajobs", _factory("services.discovery.sources.usajobs", "USAJobs", default_tenant=True)),
     ("remoterocketship", _remote_rocketship_factory),
     ("browser", _browser_factory),
+    ("accessibility", _accessibility_factory),
 )
 
 

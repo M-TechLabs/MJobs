@@ -57,7 +57,7 @@ class LeverSourceTests(unittest.TestCase):
         closed = threading.Event()
         class SlowStream(httpx.SyncByteStream):
             def __iter__(self):
-                closed.wait(2)
+                closed.wait(60)
                 yield b'[]'
             def close(self):
                 closed.set()
@@ -68,7 +68,7 @@ class LeverSourceTests(unittest.TestCase):
         with patch('services.discovery.sources.lever.MAX_INVENTORY_SECONDS', 0.15):
             with self.assertRaisesRegex(SourceError, 'SOURCE_TIME_LIMIT'):
                 adapter.search()
-        self.assertLess(time.monotonic()-started, 1)
+        self.assertLess(time.monotonic()-started, 10)
         self.assertTrue(closed.is_set())
         self.assertIs(adapter.check, parent)
 

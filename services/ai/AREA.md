@@ -12,6 +12,12 @@ remains UNKNOWN. The UI verifies only quotations, not the generated rationale,
 candidate qualifications, or a complete explanation of fit. No migration or
 additional provider call is needed for historical readback.
 
+The job-description summary (`services/matching/job_description_summary.py`) is
+a second quote-only consumer. A provider returns statement numbers and sections,
+never text; invalid output is discarded whole in favour of the deterministic
+summary. It uses the `job_parsing` task, sends no profile data, and no route
+injects a router into it yet.
+
 ## Boundaries
 
 - Provider integrations live under `services/ai/providers` and implement the shared provider contract.
