@@ -1528,13 +1528,14 @@
       "status": "INTEGRATED_PARTIAL",
       "branch": "codex/root-solo-121-feedback-ranking-20261009",
       "draft_until_verified": true,
-      "notes": "Issue #121 / MJ-REQ-120 remains OPEN/PARTIAL. Earlier local slices added reviewed advisory application-priority weighting/sorting and exact TOO_SENIOR level binding. The 2026-12-24 slice applies reviewed feedback preferences deterministically in saved-search/profile scoring, the MJ-REQ-112 component engine, persisted ordinary/selected-search recalculation, draft previews, AI candidate snapshots, explanation reads and job comparison with explicit UNKNOWN handling and reproducible ordinary receipts; source and evidence are recorded in active_slice and docs/evidence/2026-12-24-mj-req-120-feedback-scoring.md. Prior evidence remains docs/evidence/2026-10-09-reviewed-feedback-priority.json and docs/evidence/2026-10-09-feedback-seniority-priority.json. Focused exact-source checks: 308 passed and 120 subtests plus 31 passed/33 subtests across consumers; new slice 22 tests pass; catalogue/progress/dashboard/repository/ownership/provenance/diff checks PASS. PostgreSQL, full unit, browser, web build, live/provider acceptance and hosted checks NOT_RUN; external submission OFF; canonical acceptance matrices unchanged.",
+      "notes": "Issue #121 / MJ-REQ-120 remains OPEN/PARTIAL. Earlier local slices added reviewed advisory application-priority weighting/sorting and exact TOO_SENIOR level binding. The 2026-12-24 slice applies reviewed feedback preferences deterministically in saved-search/profile scoring, the MJ-REQ-112 component engine, persisted ordinary/selected-search recalculation, collection/worker refreshes, manual/pipeline writers, preparation admission, draft previews, AI candidate snapshots, explanation reads and job comparison with explicit UNKNOWN handling and reproducible ordinary receipts; follow-up commit 48c40be66300cd185589c6df3ed61ab3f596ee55 fixes the collection-refresh score reset blocker, fails closed on stale legacy rows, fixes manual/pipeline legacy receipts, preparation/collect scoring, job comparison freshness and legacy saved-search context compatibility, and updates misleading feedback UI copy. Evidence: docs/evidence/2026-12-24-mj-req-120-feedback-scoring.md; prior evidence docs/evidence/2026-10-09-reviewed-feedback-priority.json and docs/evidence/2026-10-09-feedback-seniority-priority.json. Focused exact-source checks: 419 passed and 182 subtests (19 PostgreSQL skips), 150 source/worker passed and 418 subtests (17 skips), Vitest 15 passed and web typecheck/Vite build PASS; catalogue/progress/dashboard/repository/ownership/provenance/diff checks PASS. PostgreSQL/browser screenshots/full unit/live provider/hosted checks NOT_RUN; external submission OFF; canonical acceptance matrices unchanged.",
       "active_slice": {
         "name": "Apply reviewed feedback preferences deterministically in saved-search and job-match scoring",
         "issue": 121,
         "requirement_id": "MJ-REQ-120",
         "status": "LOCAL_VERIFIED_PARTIAL",
-        "publication_state": "LOCAL_VERIFIED_PENDING_DRAFT_PR",
+        "publication_state": "DRAFT_PR_OPEN_PENDING_HEAD_PUSH",
+        "pr_number": 2024,
         "depends_on": [],
         "parent_dependencies_preserved": [
           "MJ-PR-032",
@@ -1556,14 +1557,21 @@
           "services/ai/selected_search_candidates.py",
           "apps/api/matching_explanations.py",
           "apps/api/job_comparison.py",
+          "services/dedupe/source_values.py",
+          "services/discovery/sources/collect.py",
+          "services/matching/preparation_priority.py",
+          "apps/api/main.py",
+          "apps/web/src/match-feedback.tsx",
+          "apps/web/src/match-feedback.test.tsx",
           "tests/unit/test_feedback_scoring.py",
-          "tests/integration/test_feedback_preference_scoring.py"
+          "tests/integration/test_feedback_preference_scoring.py",
+          "tests/integration/test_feedback_preference_collection_refresh.py"
         ],
-        "acceptance": "Reviewed feedback preferences apply deterministically to match/saved-search scoring with explicit evidence and UNKNOWN handling for all six dimensions; company/overall/seniority bind only exact reviewed identities; persisted scores, explanation reads, breakdowns, job comparison and saved-search capture context stay fail-closed and deterministic while hard filters, eligibility, profile preferences, saved-search criteria and application state remain unchanged.",
-        "source_commit": "7401d153cd48ee1ec9b7b8d84ee12141b595a9ba",
+        "acceptance": "Reviewed feedback preferences apply deterministically to match/saved-search scoring with explicit evidence and UNKNOWN handling for all six dimensions; company/overall/seniority bind only exact reviewed identities; collection/worker refreshes, manual/pipeline writers, preparation admission and aggregator bootstrap scoring preserve feedback receipts; persisted scores, explanation reads, breakdowns, job comparison and saved-search capture context stay fail-closed and deterministic including legacy context compatibility while hard filters, eligibility, profile preferences, saved-search criteria and application state remain unchanged; feedback UI copy states both priority and match scoring effects.",
+        "source_commit": "48c40be66300cd185589c6df3ed61ab3f596ee55",
         "base_main": "c5bf45f221422129391decd976b843bbe36d02b1",
         "evidence_path": "docs/evidence/2026-12-24-mj-req-120-feedback-scoring.md",
-        "verification": "New slice tests 14 unit + 8 integration PASS; affected unit/integration 308 passed and 120 subtests plus 31 passed/33 subtests; catalogue, progress, dashboard, check_repository, ownership index, commit provenance and git diff --check PASS. PostgreSQL/full unit/browser/web build/live provider/hosted checks NOT_RUN; external submission OFF.",
+        "verification": "New slice tests 14 unit + 13 integration (27 total) PASS; affected Python suites 419 passed/182 subtests with 19 PostgreSQL skips plus 150 source/worker passed/418 subtests with 17 skips; Vitest 15 passed and web typecheck/Vite build PASS; catalogue, progress, dashboard, check_repository, ownership index, commit provenance and git diff --check PASS. PostgreSQL/browser screenshots/full unit/live provider/hosted checks NOT_RUN; external submission OFF.",
         "issue_state": "OPEN/PARTIAL"
       }
     },
