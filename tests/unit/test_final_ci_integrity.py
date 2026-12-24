@@ -167,13 +167,30 @@ def test_all_hosted_workflows_enforce_skip_contract():
 
 
 def test_cancel_sensitive_pr_workflows_rerun_when_draft_becomes_ready():
-    for workflow in ("ci.yml", "integration.yml", "connected-acceptance.yml",
+    ci = yaml.load(
+        (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    events = ci["on"]["pull_request"]
+    assert "ready_for_review" in events.get("types", [])
+    assert {"labeled", "unlabeled", "synchronize"} <= set(events.get("types", []))
+    for workflow in ("integration.yml", "connected-acceptance.yml",
                      "dependency-review.yml", "secret-scan.yml"):
-        events = yaml.load(
+        doc = yaml.load(
             (ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8"),
             Loader=yaml.BaseLoader,
-        )["on"]["pull_request"]
-        assert "ready_for_review" in events.get("types", [])
+        )
+        assert "workflow_call" in doc["on"], workflow
+        assert "pull_request" not in doc["on"] and "merge_group" not in doc["on"], workflow
+    for job_id in ("integration", "connected_acceptance"):
+        condition = " ".join(ci["jobs"][job_id]["if"].split())
+        assert "github.event.pull_request.draft == false" in condition
+        assert "github.event.action !=" not in condition
+    for job_id in ("dependency_review", "secret_scan"):
+        condition = " ".join(ci["jobs"][job_id]["if"].split())
+        assert "github.event.action != 'labeled'" in condition
+        assert "github.event.action != 'unlabeled'" in condition
+        assert "ready_for_review" not in condition
 
 
 def test_only_main_writes_github_caches_and_setup_actions_do_not_cache():
