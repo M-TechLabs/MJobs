@@ -261,6 +261,65 @@ class ApplicationKnowledgeTests(unittest.TestCase):
         self.assertIsNone(weak["adapter_key"])
         self.assertIsNone(weak["adapter_capabilities"])
 
+    def test_casefold_route_provider_still_enforces_discovered_tenant(self):
+        tenant = self.tenant(provider="greenhouse", tenant="different-board")
+        with self.store.engine.begin() as c:
+            c.execute(update(m.routes).values(
+                provider="Greenhouse",
+                tenant="acme",
+                requisition="1",
+                url="https://boards.greenhouse.io/acme/jobs/1",
+            ))
+        result = self.knowledge()
+        self.assertEqual(result["basis"], "COMPANY_DISCOVERY")
+        self.assertEqual(result["provider"], "greenhouse")
+        self.assertEqual(result["tenant_identifier"], "different-board")
+        self.assertEqual(result["ats_tenant_id"], tenant["id"])
+        self.assertEqual(result["adapter_status"], "UNSUPPORTED")
+        self.assertIsNone(result["adapter_key"])
+        self.assertIsNone(result["adapter_capabilities"])
+        self.assertFalse(result["external_submission_enabled"])
+
+        with self.store.engine.begin() as c:
+            c.execute(update(m.company_ats_tenants).values(tenant_identifier="acme"))
+        matched = self.knowledge()
+        self.assertEqual(matched["basis"], "ROUTE_AND_DISCOVERY")
+        self.assertEqual(matched["provider"], "greenhouse")
+        self.assertEqual(matched["tenant_identifier"], "acme")
+        self.assertEqual(matched["adapter_key"], "greenhouse")
+        self.assertEqual(matched["adapter_status"], "REVIEW_REQUIRED")
+
+    def test_unicode_authorities_never_resolve_installed_adapters(self):
+        cases = (
+            ("workday", "scme", "R123",
+             "https://\u017fcme.wd1.myworkdayjobs.com/en-US/board/job/Title_R123"),
+            ("recruitee", "strasse", "job-1",
+             "https://stra\u00dfe.recruitee.com/o/job-1"),
+            ("greenhouse", "acme", "1",
+             "https://boards.greenhou\u017fe.io/acme/jobs/1"),
+            ("lever", "acme", "123e4567-e89b-12d3-a456-426614174000",
+             "https://job\u017f.lever.co/acme/123e4567-e89b-12d3-a456-426614174000"),
+            ("ashby", "acme", "abc12s",
+             "https://job\u017f.ashbyhq.com/acme/abc12s"),
+        )
+        for provider, tenant, _requisition, _url in cases:
+            self.tenant(provider=provider, tenant=tenant)
+        for provider, tenant, requisition, url in cases:
+            with self.subTest(provider=provider):
+                with self.store.engine.begin() as c:
+                    c.execute(update(m.routes).values(
+                        provider=provider,
+                        tenant=tenant,
+                        requisition=requisition,
+                        url=url,
+                    ))
+                result = self.knowledge()
+                self.assertEqual(result["basis"], "ROUTE_AND_DISCOVERY")
+                self.assertEqual(result["provider"], provider)
+                self.assertEqual(result["adapter_status"], "UNSUPPORTED")
+                self.assertIsNone(result["adapter_key"])
+                self.assertIsNone(result["adapter_capabilities"])
+
     def test_discovery_identity_fails_closed_for_disabled_or_autofill_adapters(self):
         from services.applications.knowledge import application_adapter_knowledge
         from services.applications.provider_registry import ApplicationAdapterRegistry

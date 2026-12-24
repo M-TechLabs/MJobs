@@ -24,13 +24,14 @@ def _review_adapter(route, provider, registry, *, discovery_tenant=None):
             or provider == "mock-ats"):
         return None, None
     route_provider = route.get("provider")
+    expected_tenant = (discovery_tenant
+                       if isinstance(discovery_tenant, str) and discovery_tenant
+                       else None)
     if (isinstance(route_provider, str)
             and route_provider.casefold() == provider.casefold()):
         candidate = route
-        expected_tenant = None
-    elif isinstance(discovery_tenant, str) and discovery_tenant:
+    elif expected_tenant is not None:
         candidate = {"provider": provider, "url": route.get("url")}
-        expected_tenant = discovery_tenant
     else:
         # Company discovery alone never turns an aggregator URL into an ATS route.
         return None, None
@@ -128,8 +129,7 @@ def application_adapter_knowledge_many(connection, routes, *, operation_mode=Non
         provider = provider or (selected["provider"] if selected else None)
         fixture_adapter = (route["provider"] == "mock-ats" and bound_mode == "FIXTURE"
                            and operation_mode in (None, "FIXTURE"))
-        discovery_tenant = (selected["tenant_identifier"]
-                            if basis == "COMPANY_DISCOVERY" and selected else None)
+        discovery_tenant = selected["tenant_identifier"] if selected else None
         adapter_key, adapter_capabilities = _review_adapter(
             route, provider, selected_registry, discovery_tenant=discovery_tenant,
         )
