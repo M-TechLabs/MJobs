@@ -234,7 +234,8 @@ def test_ci_and_sibling_workflows_rerun_on_ready_for_review():
     post_shard = [step for step in integration_required['steps']
                   if step.get('uses', '').startswith(('actions/checkout@', 'actions/download-artifact@'))
                   or step.get('name', '').startswith('Reconcile every exact integration')]
-    assert len(post_shard) == 3
+    # Trusted-policy checkout (local PR routing) plus candidate inventory, artifacts and reconcile.
+    assert len(post_shard) == 4
     assert all("env.DRAFT != 'true'" in step.get('if', '') for step in post_shard)
 
 
@@ -486,7 +487,8 @@ def test_heavy_aggregate_shell_requires_success_unless_pr_scope_exception():
     bash = shutil.which('bash') if os.name != 'nt' else r'C:\Program Files\Git\bin\bash.exe'
     docs = dict(_workflows())
     for name in ('integration.yml', 'connected-acceptance.yml'):
-        script = docs[name]['jobs']['required']['steps'][0]['run']
+        script = next(step['run'] for step in docs[name]['jobs']['required']['steps']
+                      if step.get('name', '').startswith('Require'))
         for result, heavy, draft, expected in (
                 ('success', 'true', '', 0), ('failure', 'true', '', 1),
                 ('cancelled', 'true', '', 1), ('skipped', 'true', '', 1),

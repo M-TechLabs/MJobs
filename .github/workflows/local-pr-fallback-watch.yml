@@ -1,0 +1,31 @@
+name: Local PR fallback watchdog
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: local-pr-fallback-controller
+  cancel-in-progress: false
+jobs:
+  watch:
+    # Disabled until the operator qualifies the ephemeral pool and fallback.
+    if: vars.MJOBS_LOCAL_PR_ENABLED == 'true' || vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Observe or replace wholly unstarted local runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          MJOBS_LOCAL_PR_FALLBACK_ENABLED: ${{ vars.MJOBS_LOCAL_PR_FALLBACK_ENABLED }}
+        run: python -m tools.local_runner.pr_fallback_watch --repo "$REPOSITORY" --apply
