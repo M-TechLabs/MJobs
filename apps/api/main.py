@@ -3471,6 +3471,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if application["target"] != "MOCK":
             raise HTTPException(409, "External submission is disabled; this application supports manual preparation only")
         from services.applications.attempt_history import AttemptConflict
+        from services.applications.automation_mode_gate import automation_mode_blocker
         from services.applications.run_requests import (
             intervention_run_blocker,
             queue_mock_run,
@@ -3496,6 +3497,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     require_application_unpaused(
                         connection, profile_id, application_id, lock=True,
                     )
+                    blocker = automation_mode_blocker(
+                        connection, application_id, submit=value.submit)
+                    if blocker:
+                        raise HTTPException(409, {"code": blocker})
                     return queued("APPLY_MOCK", application_id,
                                   {"submit": value.submit}, connection=connection)
             except RehearsalStoreError as error:

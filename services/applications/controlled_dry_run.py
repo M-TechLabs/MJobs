@@ -27,6 +27,7 @@ from services.applications.upload_integrity import (
     attach_verified_files, snapshot_prepared, snapshot_supporting, MAX_TOTAL_BYTES,
 )
 from services.applications.debug_capture import capture_browser_failure, subscribe_debug_events
+from services.applications.automation_mode_gate import automation_mode_blocker
 from workers.dispatch import enqueue_operation
 from workers.operations import OperationCancelled, OperationTimedOut
 
@@ -149,11 +150,18 @@ def _controlled_store_error(error):
     return ControlledDryRunError(codes.get(error.code, error.code))
 
 
+def _require_mode_allows_fill(connection, application_id):
+    blocker = automation_mode_blocker(connection, application_id, submit=False)
+    if blocker:
+        raise ControlledDryRunError(blocker)
+
+
 def _execution_check(store, profile_id, application_id, operation_id, check):
     """Fence each execution checkpoint against durable pause/admission controls."""
     check()
     try:
         with store.engine.begin() as connection:
+            _require_mode_allows_fill(connection, application_id)
             require_controlled_execution(
                 connection, profile_id, application_id, operation_id,
             )
@@ -195,6 +203,7 @@ def queue(store, profile_id, application_id, request_id, fingerprint, *, retry_o
                     raise ControlledDryRunError('CONTROLLED_DRY_RUN_RETRY_INVALID')
             elif any(row['params'].get('fingerprint') == fingerprint for row in prior_runs):
                 raise ControlledDryRunError('CONTROLLED_DRY_RUN_RETRY_REVIEW_REQUIRED')
+            _require_mode_allows_fill(connection, application_id)
             operation_id = enqueue_operation(store, KIND, application_id, params, connection=connection)
             try:
                 record_controlled_admission(
