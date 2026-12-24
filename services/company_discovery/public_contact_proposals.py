@@ -45,6 +45,7 @@ MAX_NAME_LENGTH = 200
 MAX_ROLE_LENGTH = 200
 MAX_JSON_LD_BLOCKS = 20
 MAX_JSON_NODES = 500
+MAX_JSON_DEPTH = 64
 MAX_URL_LENGTH = 2000
 
 ALLOWED_PUBLIC_SOURCE_TYPES = frozenset({
@@ -275,6 +276,33 @@ def _collect_person_nodes(document):
     return found, bool(queue)
 
 
+def _json_nesting_exceeds(raw, maximum):
+    """Lexically bound JSON nesting before a parser can recurse differently."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for char in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > maximum:
+                return True
+        elif char in "]}":
+            depth -= 1
+            if depth < 0:
+                return False
+    return False
+
+
 def extract_public_person_evidence(content):
     """Extract exact JSON-LD Person name/jobTitle values from one page.
 
@@ -303,6 +331,9 @@ def extract_public_person_evidence(content):
         raw = script.string
         if not isinstance(raw, str) or not raw.strip():
             continue
+        if _json_nesting_exceeds(raw, MAX_JSON_DEPTH):
+            return {"status": "REJECTED", "reason": "PUBLIC_SOURCE_JSON_DEPTH_LIMIT",
+                    "observations": []}
         try:
             document = json.loads(raw)
         except RecursionError:

@@ -7,6 +7,7 @@ import pytest
 from apps.api.contact_proposals import ContactProposalPublicSourcesCreate
 from fixtures.public_contact_source_client import FixturePublicSourceFactory
 from services.company_discovery.public_contact_proposals import (
+    MAX_JSON_DEPTH,
     MAX_PAGE_BYTES,
     MAX_PUBLIC_SOURCES,
     discover_public_source_proposals,
@@ -324,6 +325,27 @@ class PublicContactProposal457Tests(unittest.TestCase):
         self.assertEqual(result["proposals"], [])
         self.assertEqual(result["evidence_count"], 0)
         self.assertEqual(factory.closed, [url])
+
+    def test_jsonld_nesting_depth_bound_is_explicit_and_deterministic(self):
+        person = '{"@type":"Person","name":"Nested Example","jobTitle":"Recruiter"}'
+        allowed = "[" * (MAX_JSON_DEPTH - 1) + person + "]" * (MAX_JSON_DEPTH - 1)
+        allowed_content = (
+            '<!doctype html><html><head><script type="application/ld+json">'
+            + allowed + "</script></head><body></body></html>"
+        ).encode("utf-8")
+        extracted = extract_public_person_evidence(allowed_content)
+        self.assertEqual(extracted["status"], "FETCHED")
+        self.assertEqual(extracted["observations"][0]["attributed_name"], "Nested Example")
+
+        rejected = "[" * MAX_JSON_DEPTH + person + "]" * MAX_JSON_DEPTH
+        rejected_content = (
+            '<!doctype html><html><head><script type="application/ld+json">'
+            + rejected + "</script></head><body></body></html>"
+        ).encode("utf-8")
+        self.assertEqual(extract_public_person_evidence(rejected_content), {
+            "status": "REJECTED", "reason": "PUBLIC_SOURCE_JSON_DEPTH_LIMIT",
+            "observations": [],
+        })
 
     def test_page_size_limit_is_enforced_before_extraction(self):
         url = "https://careers.example.test/oversized"
