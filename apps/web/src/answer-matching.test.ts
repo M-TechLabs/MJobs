@@ -1,8 +1,10 @@
 import {describe,expect,it} from 'vitest';
 import {
-  answerConfidenceAllowed,answerQuestionKey,matchAnswerQuestion,savedAnswerConfidence,suggestAnswers,
+  answerConfidenceAllowed,answerQuestionKey,isSensitiveAnswerQuestion,matchAnswerQuestion,
+  savedAnswerConfidence,suggestAnswers,
   type AnswerApproval,type AnswerSuggestionPolicy,type ReusableAnswerCandidate,
 } from './answer-matching';
+import sensitivityCases from './answer-sensitivity-cases.json';
 
 const approval=(question:string,text:string):AnswerApproval=>
   ({question,question_key:answerQuestionKey(question),text:text.trim(),fact_ids:[]});
@@ -49,6 +51,19 @@ describe('application answer question matching',()=>{
     const bank=[{id:'saved',question,text:'Yes',source:'synthetic',confidence:95,verified:true,user_approved:true}];
     expect(suggestAnswers(question,bank,undefined,[approval(question,'Yes')])).toEqual([]);
     expect(matchAnswerQuestion(question,question)).toBeNull();
+  });
+
+  it('follows the age and attestation sensitivity table shared with the backend',()=>{
+    for(const question of sensitivityCases.sensitive){
+      expect(isSensitiveAnswerQuestion(question),question).toBe(true);
+      expect(matchAnswerQuestion(question,question),question).toBeNull();
+      const bank=[{id:'saved',question,text:'Yes',source:'synthetic',confidence:95,verified:true,user_approved:true}];
+      expect(suggestAnswers(question,bank,undefined,[approval(question,'Yes')]),question).toEqual([]);
+    }
+    for(const question of sensitivityCases.ordinary){
+      expect(isSensitiveAnswerQuestion(question),question).toBe(false);
+      expect(matchAnswerQuestion(question,question),question).toEqual({method:'EXACT_NORMALIZATION',score:1});
+    }
   });
 
   it('keeps symbol-bearing and non-ASCII subjects apart in every matching tier',()=>{

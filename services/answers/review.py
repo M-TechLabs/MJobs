@@ -65,16 +65,46 @@ _LEGAL_OR_PRIVATE = re.compile(
     r"\+\s*years?\b(?!\s+(?:experience|of\s+(?:[\w.+#/-]+\s+)*experience)\b))|"
     r"permi(?:tted|ssion) to work|allow\w* to work)\b", re.IGNORECASE,
 )
-_AGE_OR_ATTESTATION = re.compile(
+# Bounded lexical concepts, kept identical to apps/web/src/answer-matching.ts:
+# any applicant age/birth question, and any attestation that information is
+# true, accurate, correct or complete.
+_AGE_OR_BIRTH = re.compile(
     r"(?:"
-    r"\b(?:at least|over|under|older than)\s+(?:18|eighteen)\b"
-    r"|\b(?:18|eighteen)\s*(?:\+|plus)(?=\W|$)"
-    r"|\b(?:18|eighteen)\s*(?:years?\s*)?(?:or\s+(?:older|more|over)|and\s+over)\b"
-    r"|\b(?:are|were)\s+you\s+(?:(?:at least|over|under|older than)\s+)?(?:18|eighteen)\b"
-    r")(?!\s*(?:years?\s+)?(?:of\s+)?(?:[\w.+#/-]+\s+)*experience\b)"
-    r"|\b(?:attest\w*|certif(?:y|ies)|legal\s+certif\w*|under\s+penalty|sworn|affidavit|"
-    r"true\s+and\s+(?:complete|correct)|accurate\s+and\s+complete|"
-    r"(?:acknowledg\w*|confirm)\s+(?:that\s+)?(?:all\s+)?(?:the\s+)?information)\b",
+    r"\bhow\s+old\s+(?:are|were)\s+you\b"
+    r"|\bhow\s+old\s+is\s+(?:the\s+)?(?:applicant|candidate)\b"
+    r"|\bbirth\w*\b"
+    r"|\bdob\b"
+    r"|\bages?\b|\baged\b"
+    r"|\b(?:were|was)\s+you\s+born\b"
+    r"|\byou\s+(?:were|was)\s+born\b"
+    r"|\b(?:are|were)\s+you\s+(?:(?:legally\s+)?(?:an?\s+)?(?:adult|minor)|old\s+enough)\b"
+    r"|\b(?:are|were)\s+you\s+(?:(?:at\s+least|over|under|older\s+than|younger\s+than|above|below)\s+)?"
+    r"(?:[0-9]{1,3}|eighteen|nineteen|twenty(?:[-\s]?one)?)\b"
+    r"(?:\s*(?:\+|plus|or\s+(?:older|younger|more|over)|and\s+over|years?\b))?"
+    r"|\b(?:at\s+least|over|under|older\s+than|younger\s+than|above|below|minimum\s+age(?:\s+of)?)\s+"
+    r"(?:[0-9]{1,3}|eighteen|nineteen|twenty(?:[-\s]?one)?)\b"
+    r"|\b(?:1[0-9]|[2-9][0-9])\s*(?:\+|plus)(?=\s*(?:years?\b|or\s+(?:older|more)\b|[?.!]|$))"
+    r")(?!\s*(?:years?\s+)?(?:of\s+)?(?:[\w.+#/-]+\s+)*experience\b)",
+    re.IGNORECASE,
+)
+_TRUTH_OR_ACCURACY = (
+    r"(?:true|truthful|untrue|accurate|inaccurate|correct|incorrect|"
+    r"complete|incomplete|factual|accuracy|correctness|truthfulness)"
+)
+_INFORMATION = (
+    r"(?:information|answers?|responses?|application|details|statements?|particulars)"
+)
+_ATTESTATION = re.compile(
+    rf"(?:"
+    rf"\b(?:declar\w*|swear\w*|swore|sworn|affirm\w*|attest\w*|certif\w*|"
+    rf"acknowledg\w*|confirm\w*|agree\w*|warrant\w*|represent\w*|assur\w*|assert\w*|vouch\w*)\b"
+    rf"[\s\S]*\b{_TRUTH_OR_ACCURACY}\b"
+    rf"|\b(?:is|are|was|were)\s+(?:all\s+)?(?:the\s+|your\s+|my\s+|our\s+)?{_INFORMATION}\b"
+    rf"[\s\S]*\b{_TRUTH_OR_ACCURACY}\b"
+    rf"|\b{_INFORMATION}\b[\s\S]*\b(?:is|are|was|were)\b[\s\S]*\b{_TRUTH_OR_ACCURACY}\b"
+    rf"|\b(?:attest\w*|certif(?:y|ies)|under\s+penalty|sworn|affidavit|legal\s+certif\w*)\b"
+    rf"|\b(?:true\s+and\s+(?:complete|correct)|accurate\s+and\s+complete)\b"
+    rf")",
     re.IGNORECASE,
 )
 _BINDING_FIELDS = ("id", "question", "text", "source", "confidence", "verified",
@@ -126,7 +156,8 @@ def is_review_sensitive_question(question):
         _SENSITIVE_TERMS.search(question) or _MEDICAL.search(question)
         or _PERSONAL_HEALTH_CONTEXT.search(question)
         or _LEGAL_OR_PRIVATE.search(question)
-        or _AGE_OR_ATTESTATION.search(question)
+        or _AGE_OR_BIRTH.search(question)
+        or _ATTESTATION.search(question)
         or classify_sensitive_category(question) is not None
         or (_MEDICAL_SOFTWARE.search(question) and not _is_professional_medical_software_question(question))
     )

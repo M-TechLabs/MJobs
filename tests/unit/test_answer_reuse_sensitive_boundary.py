@@ -1,5 +1,7 @@
 """Sensitive reuse follows the same boundary regardless of the caller."""
 from pathlib import Path
+import json
+import shutil
 import subprocess
 import sys
 import unittest
@@ -10,6 +12,58 @@ from services.documents.answer_approvals import question_key
 
 
 class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
+    def test_shared_age_and_attestation_table(self):
+        root = Path(__file__).resolve().parents[2]
+        cases = json.loads((root / "apps" / "web" / "src" /
+                            "answer-sensitivity-cases.json").read_text(encoding="utf-8"))
+        row = {"id": "saved", "text": "Yes", "source": "Synthetic",
+               "confidence": 100, "verified": True, "user_approved": True}
+        for question in cases["sensitive"]:
+            with self.subTest(question=question):
+                self.assertTrue(is_review_sensitive_question(question))
+                self.assertIsNone(match_answer_question(question, question))
+                result = assess_answer_review(
+                    question, [{**row, "question": question}],
+                    approvals=[{"question_key": question_key(question),
+                                "text": "Yes", "fact_ids": []}],
+                )
+                self.assertTrue(result["review_required"])
+                self.assertEqual(result["reason"], "SENSITIVE_QUESTION")
+                self.assertEqual(result["matches"], [])
+        for question in cases["ordinary"]:
+            with self.subTest(question=question):
+                self.assertFalse(is_review_sensitive_question(question))
+                self.assertEqual(match_answer_question(question, question), {
+                    "method": "EXACT_NORMALIZATION", "score": 1.0,
+                })
+
+    def test_shared_age_and_attestation_table_matches_browser(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node unavailable for cross-language sensitivity parity")
+        root = Path(__file__).resolve().parents[2]
+        cases = json.loads((root / "apps" / "web" / "src" /
+                            "answer-sensitivity-cases.json").read_text(encoding="utf-8"))
+        questions = [*cases["sensitive"], *cases["ordinary"]]
+        matcher_path = root / "apps" / "web" / "src" / "answer-matching.ts"
+        script = (
+            "import fs from 'node:fs';\n"
+            f"import {{isSensitiveAnswerQuestion}} from {json.dumps(matcher_path.as_uri())};\n"
+            "const cases = JSON.parse(fs.readFileSync(0, 'utf8'));\n"
+            "process.stdout.write(JSON.stringify(cases.map(isSensitiveAnswerQuestion)));\n"
+        )
+        result = subprocess.run(
+            [node, "--no-warnings", "--experimental-strip-types",
+             "--input-type=module", "-e", script],
+            cwd=root, input=json.dumps(questions), capture_output=True,
+            text=True, encoding="utf-8", timeout=30, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            [is_review_sensitive_question(question) for question in questions],
+            json.loads(result.stdout),
+        )
+
     def test_age_and_attestation_questions_fail_closed_through_shared_review(self):
         row = {"id": "saved", "question": "Are you over 18?",
                "text": "Yes", "source": "Synthetic", "confidence": 100,

@@ -46,11 +46,23 @@ const abilityNegation = /\b(?:unable|incapable|lack(?:s|ed|ing)?)\b/i;
 const questionNegation = /\b(?:no|not|never|without|neither|nor|unavailable|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|couldn['’]t|didn['’]t|doesn['’]t|don['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|mustn['’]t)\b/i;
 const fuzzyFillerWords=new Set(['a','an','the','please']);
 
-const privateOrLegalQuestion = /\b(?:national origin|military service|served in the armed forces|social security(?: number)?|ssn|national id|arrest\w*|expected salary|expected compensation|salary requirements?|restrictive covenants?|legal certifications?|(?:at least |over |under )?\d{1,3}\s*(?:years?\s*(?:of age|old|or older)|\+\s*years?)|permi(?:tted|ssion) to work|allow\w* to work|medical\w*|health(?:care)?\s+(?:condition|status|history)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
-// Keep the age/attestation cues aligned with services/answers/review.py.
-const ageOrAttestationQuestion = /(?:(?:\b(?:at least|over|under|older than)\s+(?:18|eighteen)\b|\b(?:18|eighteen)\s*(?:\+|plus)(?=\W|$)|\b(?:18|eighteen)\s*(?:years?\s*)?(?:or\s+(?:older|more|over)|and\s+over)\b|\b(?:are|were)\s+you\s+(?:(?:at least|over|under|older than)\s+)?(?:18|eighteen)\b)(?!\s*(?:years?\s+)?(?:of\s+)?(?:[\w.+#/-]+\s+)*experience\b)|\b(?:attest\w*|certif(?:y|ies)|legal\s+certif\w*|under\s+penalty|sworn|affidavit|true\s+and\s+(?:complete|correct)|accurate\s+and\s+complete|(?:acknowledg\w*|confirm)\s+(?:that\s+)?(?:all\s+)?(?:the\s+)?information)\b)/i;
+const privateOrLegalQuestion = /\b(?:national origin|military service|served in the armed forces|social security(?: number)?|ssn|national id|arrest\w*|expected salary|expected compensation|salary requirements?|restrictive covenants?|legal certifications?|(?:at least |over |under )?\d{1,3}\s*(?:(?:\+\s*)?years?\s*(?:of age|old|or older)|\+\s*years?\b(?!\s+(?:experience|of\s+(?:[\w.+#/-]+\s+)*experience)\b))|permi(?:tted|ssion) to work|allow\w* to work|medical\w*|health(?:care)?\s+(?:condition|status|history)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
+// Keep these bounded lexical concepts aligned with services/answers/review.py:
+// any applicant age/birth question, and any attestation that information is
+// true, accurate, correct or complete.
+const ageOrBirthQuestion = /(?:\bhow\s+old\s+(?:are|were)\s+you\b|\bhow\s+old\s+is\s+(?:the\s+)?(?:applicant|candidate)\b|\bbirth\w*\b|\bdob\b|\bages?\b|\baged\b|\b(?:were|was)\s+you\s+born\b|\byou\s+(?:were|was)\s+born\b|\b(?:are|were)\s+you\s+(?:(?:legally\s+)?(?:an?\s+)?(?:adult|minor)|old\s+enough)\b|\b(?:are|were)\s+you\s+(?:(?:at\s+least|over|under|older\s+than|younger\s+than|above|below)\s+)?(?:[0-9]{1,3}|eighteen|nineteen|twenty(?:[-\s]?one)?)\b(?:\s*(?:\+|plus|or\s+(?:older|younger|more|over)|and\s+over|years?\b))?|\b(?:at\s+least|over|under|older\s+than|younger\s+than|above|below|minimum\s+age(?:\s+of)?)\s+(?:[0-9]{1,3}|eighteen|nineteen|twenty(?:[-\s]?one)?)\b|\b(?:1[0-9]|[2-9][0-9])\s*(?:\+|plus)(?=\s*(?:years?\b|or\s+(?:older|more)\b|[?.!]|$)))(?!\s*(?:years?\s+)?(?:of\s+)?(?:[\w.+#/-]+\s+)*experience\b)/i;
+const truthOrAccuracy = '(?:true|truthful|untrue|accurate|inaccurate|correct|incorrect|complete|incomplete|factual|accuracy|correctness|truthfulness)';
+const informationTerms = '(?:information|answers?|responses?|application|details|statements?|particulars)';
+const attestationQuestion = new RegExp(
+  `(?:\\b(?:declar\\w*|swear\\w*|swore|sworn|affirm\\w*|attest\\w*|certif\\w*|acknowledg\\w*|confirm\\w*|agree\\w*|warrant\\w*|represent\\w*|assur\\w*|assert\\w*|vouch\\w*)\\b[\\s\\S]*\\b${truthOrAccuracy}\\b` +
+  `|\\b(?:is|are|was|were)\\s+(?:all\\s+)?(?:the\\s+|your\\s+|my\\s+|our\\s+)?${informationTerms}\\b[\\s\\S]*\\b${truthOrAccuracy}\\b` +
+  `|\\b${informationTerms}\\b[\\s\\S]*\\b(?:is|are|was|were)\\b[\\s\\S]*\\b${truthOrAccuracy}\\b` +
+  `|\\b(?:attest\\w*|certif(?:y|ies)|under\\s+penalty|sworn|affidavit|legal\\s+certif\\w*)\\b` +
+  `|\\b(?:true\\s+and\\s+(?:complete|correct)|accurate\\s+and\\s+complete)\\b)`,
+  'i',
+);
 
-export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value)||ageOrAttestationQuestion.test(value);
+export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value)||ageOrBirthQuestion.test(value)||attestationQuestion.test(value);
 const isNegatedQuestion = (value:string) => questionNegation.test(value);
 
 // Fold case, spacing and label punctuation; keep everything else. Quotes and
