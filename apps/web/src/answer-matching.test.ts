@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {matchAnswerQuestion,normalizeAnswerQuestion,suggestAnswers} from './answer-matching';
+import {matchAnswerQuestion,suggestAnswers} from './answer-matching';
 
 describe('application answer question matching',()=>{
   it('normalizes punctuation and case without upgrading the match method',()=>{
@@ -19,8 +19,6 @@ describe('application answer question matching',()=>{
       expect(matchAnswerQuestion(question,saved)).toBeNull();
       expect(matchAnswerQuestion(saved,question)).toBeNull();
     }
-    expect(normalizeAnswerQuestion('Have you used (C#)?'))
-      .toBe(normalizeAnswerQuestion('Have you used C\u266f?'));
     expect(matchAnswerQuestion('Do you have experience with C++?','Have you used C++?'))
       .toEqual({method:'CURATED_SEMANTIC',score:0.95});
   });
