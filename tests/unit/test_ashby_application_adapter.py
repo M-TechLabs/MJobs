@@ -340,6 +340,87 @@ class AshbyApplicationAdapterTests(unittest.TestCase):
                     "PRIVATE_ANSWER", "PRIVATE_ID", "PRIVATE_NAME", "PRIVATE_VALUE",
                 ):
                     self.assertNotIn(secret, serialized)
+
+    def test_malformed_raw_text_comments_and_nested_markup_never_leak_values(self):
+        raw_tags = (
+            "textarea", "title", "xmp", "iframe", "noembed", "noframes",
+            "style", "script", "noscript", "template",
+        )
+        malformed = (
+            ("space", "</ {tag}>"),
+            ("vt", "</{tag}\x0b>"),
+            ("nul", "</{tag}\x00>"),
+            ("attr", '</{tag} attr=">">'),
+        )
+        probes = []
+        for tag in raw_tags:
+            for variant, template in malformed:
+                markup = (
+                    f'<form><{tag} name="cover">PRIVATE_ANSWER '
+                    f'{template.format(tag=tag)}'
+                    f'<input id="PRIVATE_ID" name="PRIVATE_NAME"></{tag}>'
+                    '<input id="email" name="email" type="email"></form>'
+                )
+                probes.append((f"{tag}_{variant}", markup, tag, variant))
+        comment_cases = (
+            (
+                "comment_dash_space",
+                '<form><!-- -- ><input id="PRIVATE_ID" name="PRIVATE_NAME">-->'
+                '<input id="email" name="email" type="email"></form>',
+            ),
+            (
+                "comment_unclosed",
+                '<form><!-- unclosed <input id="PRIVATE_ID" name="PRIVATE_NAME">',
+            ),
+            (
+                "nested_template",
+                '<form><template><template></template><input id="PRIVATE_ID" '
+                'name="PRIVATE_NAME"></template>'
+                '<input id="email" name="email" type="email"></form>',
+            ),
+            (
+                "nested_noscript",
+                '<form><noscript><noscript></noscript><input id="PRIVATE_ID" '
+                'name="PRIVATE_NAME"></noscript>'
+                '<input id="email" name="email" type="email"></form>',
+            ),
+            (
+                "script_escaped",
+                '<form><script><!-- escaped <input id="PRIVATE_ID" '
+                'name="PRIVATE_NAME"> --></script>'
+                '<input id="email" name="email" type="email"></form>',
+            ),
+        )
+        for name, markup in comment_cases:
+            probes.append((name, markup, None, None))
+
+        for name, markup, tag, variant in probes:
+            with self.subTest(name=name):
+                report = self.adapter.analyze_form(markup, route_url=self.route)
+                serialized = json.dumps(report)
+                for secret in (
+                    "PRIVATE_ANSWER", "PRIVATE_ID", "PRIVATE_NAME", "PRIVATE_VALUE",
+                ):
+                    self.assertNotIn(secret, serialized)
+                if tag is None or tag in {"noscript", "template"} or variant == "attr":
+                    self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                    self.assertEqual(report["reason"], "MARKUP_PARSE_FAILED")
+                    self.assertEqual(report["fields"], [])
+                elif tag == "textarea":
+                    self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                    self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                    self.assertEqual(
+                        [field["name"] for field in report["fields"]],
+                        ["cover", "email"],
+                    )
+                else:
+                    self.assertEqual(report["status"], "ANALYZED")
+                    self.assertIsNone(report["reason"])
+                    self.assertEqual(
+                        [field["name"] for field in report["fields"]],
+                        ["email"],
+                    )
+
     def test_custom_prompt_combinations_require_review_and_known_contacts_pass(self):
         blocked = (
             '<form><label for="email">Email</label>'

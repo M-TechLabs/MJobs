@@ -115,6 +115,79 @@ class LeverMarkupTests(unittest.TestCase):
         self.assertEqual([field["name"] for field in closed["fields"]], ["email"])
         self.assertNotIn("PRIVATE", json.dumps(closed))
 
+    def test_malformed_raw_text_end_tags_never_leak_applicant_values(self):
+        raw_tags = (
+            "textarea", "title", "xmp", "iframe", "noembed", "noframes",
+            "style", "script", "noscript", "template",
+        )
+        malformed = (
+            ("space", "</ {tag}>"),
+            ("vt", "</{tag}\x0b>"),
+            ("nul", "</{tag}\x00>"),
+            ("attr", '</{tag} attr=">">'),
+        )
+        for tag in raw_tags:
+            for variant, template in malformed:
+                markup = (
+                    f'<form><{tag} name="cover">PRIVATE_ANSWER '
+                    f'{template.format(tag=tag)}'
+                    f'<input id="PRIVATE_ID" name="PRIVATE_NAME"></{tag}>'
+                    '<input id="email" name="email" type="email"></form>'
+                )
+                with self.subTest(tag=tag, variant=variant):
+                    result = analyze_lever_markup(markup)
+                    serialized = json.dumps(result)
+                    for secret in (
+                        "PRIVATE_ANSWER", "PRIVATE_ID", "PRIVATE_NAME",
+                    ):
+                        self.assertNotIn(secret, serialized)
+                    if tag in {"noscript", "template"} or variant == "attr":
+                        self.assertEqual(result["status"], "UNKNOWN")
+                        self.assertEqual(result["reason"], "MARKUP_PARSE_FAILED")
+                        self.assertEqual(result["fields"], [])
+                    elif tag == "textarea":
+                        self.assertEqual(result["status"], "PASS")
+                        self.assertEqual(
+                            [field["name"] for field in result["fields"]],
+                            ["cover", "email"],
+                        )
+                    else:
+                        self.assertEqual(result["status"], "PASS")
+                        self.assertEqual(
+                            [field["name"] for field in result["fields"]],
+                            ["email"],
+                        )
+
+    def test_malformed_comments_and_nested_ignored_elements_fail_closed(self):
+        cases = (
+            '<form><!-- -- ><input id="PRIVATE_ID" name="PRIVATE_NAME">-->'
+            '<input id="email" name="email" type="email"></form>',
+            '<form><!-- unclosed <input id="PRIVATE_ID" name="PRIVATE_NAME">',
+            '<form><template><template></template><input id="PRIVATE_ID" '
+            'name="PRIVATE_NAME"></template>'
+            '<input id="email" name="email" type="email"></form>',
+            '<form><noscript><noscript></noscript><input id="PRIVATE_ID" '
+            'name="PRIVATE_NAME"></noscript>'
+            '<input id="email" name="email" type="email"></form>',
+            '<form><script><!-- escaped <input id="PRIVATE_ID" '
+            'name="PRIVATE_NAME"> --></script>'
+            '<input id="email" name="email" type="email"></form>',
+        )
+        for markup in cases:
+            with self.subTest(markup=markup[:40]):
+                result = analyze_lever_markup(markup)
+                self.assertEqual(result["status"], "UNKNOWN")
+                self.assertEqual(result["reason"], "MARKUP_PARSE_FAILED")
+                self.assertEqual(result["fields"], [])
+                self.assertNotIn("PRIVATE", json.dumps(result))
+
+        simple = analyze_lever_markup(
+            '<form><!-- simple note --><input id="email" name="email" '
+            'type="email"></form>'
+        )
+        self.assertEqual(simple["status"], "PASS")
+        self.assertEqual([field["name"] for field in simple["fields"]], ["email"])
+
     def test_markup_sensitive_labels_are_classified_without_answer_text(self):
         result = analyze_lever_markup(
             '<form><label for="ssn">Social Security number</label>'
