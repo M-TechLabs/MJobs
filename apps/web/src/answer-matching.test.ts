@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {answerConfidenceAllowed,matchAnswerQuestion,savedAnswerConfidence,suggestAnswers} from './answer-matching';
+import {answerConfidenceAllowed,isSensitiveAnswerQuestion,matchAnswerQuestion,savedAnswerConfidence,suggestAnswers} from './answer-matching';
 
 describe('application answer question matching',()=>{
   it('normalizes punctuation and case without upgrading the match method',()=>{
@@ -34,6 +34,26 @@ describe('application answer question matching',()=>{
     expect(answerConfidenceAllowed(confidence,{tier_thresholds:{NORMALIZED_APPROVED:0.99}})).toBe(true);
     expect(answerConfidenceAllowed({tier:'UNKNOWN',score:0.30,reason:'NO_MATCH_EVIDENCE'},
       {tier_thresholds:{UNKNOWN:0}})).toBe(false);
+  });
+
+  it('treats desired salary and professional license questions as sensitive',()=>{
+    for(const question of [
+      'What is your desired salary?',
+      'What is your target salary?',
+      'Do you hold a professional license?',
+      'Do you have a professional engineering license?',
+      'Are you licensed to practice?',
+    ]) {
+      expect(isSensitiveAnswerQuestion(question)).toBe(true);
+      expect(matchAnswerQuestion(question,question)).toBeNull();
+    }
+    for(const question of [
+      'Do you have experience with software license management?',
+      'Do you have a software license management background?',
+      'How have you used salary benchmarking reports in workforce analytics?',
+    ]) {
+      expect(isSensitiveAnswerQuestion(question)).toBe(false);
+    }
   });
 
   it('matches fuzzily only when the remaining tokens match after dropping fillers',()=>{

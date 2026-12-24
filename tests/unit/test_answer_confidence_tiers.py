@@ -16,6 +16,7 @@ from services.documents.answers import (
     validate_answer_confidence_policy,
 )
 from services.documents.generated_answers import propose_generated_factual_answer
+from services.answers.review import is_review_sensitive_question
 
 
 QUESTION = "Which tools do you use for deployments?"
@@ -197,6 +198,12 @@ class GeneratedFactualTierTests(unittest.TestCase):
         self.assertUnknown("SENSITIVE_QUESTION", generated_factual_confidence(
             "Are you authorized to work in the US?", RESPONSE,
             ["terraform", "ansible"], FACTS))
+        for question in ("What is your desired salary?",
+                         "Do you hold a professional license?"):
+            with self.subTest(question=question):
+                self.assertTrue(is_review_sensitive_question(question))
+                self.assertUnknown("SENSITIVE_QUESTION", generated_factual_confidence(
+                    question, RESPONSE, ["terraform", "ansible"], FACTS))
         self.assertUnknown("SENSITIVE_EVIDENCE", generated_factual_confidence(
             QUESTION, "I am a US citizen", ["status"],
             [fact("status", "I am a US citizen")]))
@@ -266,6 +273,15 @@ class GeneratedFactualProducerTests(unittest.TestCase):
             "What is your ethnicity?", FACTS, policy)
         self.assertEqual(sensitive["answer_confidence"]["reason"],
                          "SENSITIVE_QUESTION")
+        for question in ("What is your desired salary?",
+                         "Do you hold a professional license?"):
+            with self.subTest(question=question):
+                proposal = propose_generated_factual_answer(question, FACTS, policy)
+                self.assertFalse(proposal["generated"])
+                self.assertIsNone(proposal["text"])
+                self.assertEqual(proposal["answer_confidence"], {
+                    "tier": "UNKNOWN", "score": 0.30,
+                    "reason": "SENSITIVE_QUESTION"})
 
         blocked_policy = validate_answer_confidence_policy({
             "minimum_saved_answer_confidence": 80,

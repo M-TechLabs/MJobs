@@ -343,6 +343,57 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
             "tier_thresholds": tightened,
         })
 
+    def test_desired_salary_and_professional_license_require_review_everywhere(self):
+        questions = (
+            ("What is your desired salary?", "saved-desired-salary"),
+            ("Do you hold a professional license?", "saved-professional-license"),
+        )
+        saved = self.put_profile(dict(
+            PROFILE, facts=FACTS, answers=[{
+                "id": answer_id, "question": question,
+                "text": "Saved synthetic answer", "source": "Synthetic review",
+                "verified": True, "user_approved": True, "confidence": 95,
+            } for question, answer_id in questions]))
+        self.assertEqual(saved.status_code, 200, saved.text)
+        for question, answer_id in questions:
+            with self.subTest(question=question):
+                matched = self.client.post(self.match_url, json={"question": question})
+                self.assertEqual(matched.status_code, 422, matched.text)
+                self.assertEqual(matched.json()["detail"]["code"],
+                                 "ANSWER_MATCH_SENSITIVE_QUESTION")
+                self.assertNotIn("Saved synthetic answer", matched.text)
+
+                generated = self.client.post(
+                    self.generate_url, json={"question": question})
+                self.assertEqual(generated.status_code, 422, generated.text)
+                self.assertEqual(generated.json()["detail"]["code"],
+                                 "ANSWER_GENERATION_SENSITIVE_QUESTION")
+                explicit = self.client.post(self.generate_url, json={
+                    "question": question, "fact_ids": ["deploy-terraform"]})
+                self.assertEqual(explicit.status_code, 422, explicit.text)
+                self.assertNotIn("Terraform", explicit.text)
+
+                denied_generated_export = self.client.post(self.export_url, json={
+                    "profile_id": "fixture",
+                    "items": [{
+                        "question": question,
+                        "text": "I use Terraform for deployments",
+                        "generated_fact_ids": ["deploy-terraform"],
+                        "reviewed": True,
+                    }],
+                })
+                self.assertEqual(denied_generated_export.status_code, 422,
+                                 denied_generated_export.text)
+                denied_saved_export = self.client.post(self.export_url, json={
+                    "profile_id": "fixture",
+                    "items": [{
+                        "question": question, "answer_id": answer_id,
+                        "text": "Saved synthetic answer", "reviewed": True,
+                    }],
+                })
+                self.assertEqual(denied_saved_export.status_code, 422,
+                                 denied_saved_export.text)
+
 
 if __name__ == "__main__":
     unittest.main()

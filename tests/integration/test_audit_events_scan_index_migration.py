@@ -29,7 +29,12 @@ class AuditEventsScanIndexMigrationTests(unittest.TestCase):
             url = f"sqlite:///{(Path(directory) / 'audit-index.db').as_posix()}"
             config = self._config(url)
             script = ScriptDirectory.from_config(config)
-            self.assertEqual(script.get_heads(), [MIGRATION])
+            heads = script.get_heads()
+            self.assertEqual(len(heads), 1)
+            self.assertIn(MIGRATION, {
+                revision.revision
+                for revision in script.walk_revisions(base="base", head=heads[0])
+            })
             self.assertEqual(script.get_revision(MIGRATION).down_revision, PARENT)
 
             engine = create_engine(url)
@@ -39,7 +44,7 @@ class AuditEventsScanIndexMigrationTests(unittest.TestCase):
                     indexes = {index["name"]: index for index in inspect(engine).get_indexes("audit_events")}
                     self.assertEqual(indexes[INDEX]["column_names"], ["action", "entity_id", "timestamp"])
 
-                    command.downgrade(config, "-1")
+                    command.downgrade(config, PARENT)
                     names = {index["name"] for index in inspect(engine).get_indexes("audit_events")}
                     self.assertNotIn(INDEX, names)
                     with engine.connect() as connection:

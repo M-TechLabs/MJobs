@@ -33,7 +33,9 @@ def test_conflicting_approved_answers_are_not_selectable():
 @pytest.mark.parametrize("question", ["What is your military service?", "What is your national origin?",
                                       "Are you legally authorized to work?", "Do you have a medical condition?",
                                       "What is your social security number?", "Have you been arrested?",
-                                      "Are you 18 years or older?", "What is your expected salary?"])
+                                      "Are you 18 years or older?", "What is your expected salary?",
+                                      "What is your desired salary?",
+                                      "Do you hold a professional license?"])
 def test_sensitive_and_legal_answers_cannot_be_reused(question):
     answer = {**saved(), "question": question}
     result = assess_answer_review(question, [answer])

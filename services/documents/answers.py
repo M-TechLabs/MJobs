@@ -39,6 +39,20 @@ _SENSITIVE_TERMS = re.compile(
     r"eligible to work|work eligibility|right to work|"
     r"visa|sponsorship|criminal|convict\w*|felon\w*|background check|legally authorized|"
     r"salary expectation\w*|salary range|desired compensation|compensation expectation\w*|"
+    r"(?:expected|desired|target|current|minimum|base|annual)\s+(?:salary|compensation|pay)|"
+    r"salary\s+(?:expectation\w*|requirements?|desired|expected|requested)|"
+    r"salary\s+(?:do|would|will)\s+you\s+(?:expect|desire|want|require|need)|"
+    r"compensation\s+(?:expectation\w*|requirements?|desired|expected)|"
+    r"compensation\s+(?:do|would|will)\s+you\s+(?:expect|desire|want|require|need)|"
+    r"(?:professional|occupational|trade)(?:\s+[\w-]+){0,3}\s+licens(?:e|es|ure|ed|ing)?|"
+    r"licens(?:e|es|ure)\s+(?:to\s+)?(?:practice|work|provide|perform|operate|teach|drive|sell)|"
+    r"(?:are|were)\s+you\s+licens(?:ed|ure)|"
+    r"licens(?:e|es|ure)\s+(?:do|did)\s+you\s+(?:hold|have|possess|need|require)|"
+    r"(?:do|does|did|will|would|can)\s+you\s+(?:currently\s+)?"
+    r"(?:hold|have|possess|obtain|maintain|need|require)\s+(?:a\s+|an\s+|any\s+)?"
+    r"(?:professional\s+|occupational\s+|trade\s+|state\s+|government\s+|driver'?s?\s+|"
+    r"medical\s+|nursing\s+|teaching\s+|engineering\s+|legal\s+|financial\s+|insurance\s+|"
+    r"real\s+estate\s+|pilot\s+)?licens(?:e|es|ure)|"
     r"non[ -]?compete|conflict\w* of interest|minimum age|attest\w*|certif\w* under penalty)\b", re.IGNORECASE)
 # Keep the existing guard independent so "not unable" still differs from "unable".
 _ABILITY_NEGATION = re.compile(r"\b(?:unable|incapable|lack(?:s|ed|ing)?)\b", re.IGNORECASE)

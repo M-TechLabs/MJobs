@@ -5,9 +5,31 @@ import sys
 import unittest
 
 from services.documents.answers import match_answer_question
+from services.answers.review import assess_answer_review, is_review_sensitive_question
 
 
 class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
+    def test_desired_salary_and_professional_license_require_saved_answer_review(self):
+        for question in (
+            "What is your desired salary?",
+            "Do you hold a professional license?",
+            "What is your target salary?",
+            "Do you have a professional engineering license?",
+            "Are you licensed to practice?",
+        ):
+            with self.subTest(question=question):
+                self.assertTrue(is_review_sensitive_question(question))
+                row = {
+                    "id": "saved-sensitive", "question": question,
+                    "text": "SYNTHETIC_SAVED_ANSWER", "source": "Synthetic fixture",
+                    "verified": True, "user_approved": True, "confidence": 95,
+                }
+                result = assess_answer_review(question, [row])
+                self.assertTrue(result["review_required"])
+                self.assertEqual(result["reason"], "SENSITIVE_QUESTION")
+                self.assertEqual(result["matches"], [])
+                self.assertNotIn("SYNTHETIC_SAVED_ANSWER", str(result))
+
     def test_sensitive_and_legal_paraphrases_never_become_exact_reuse(self):
         questions = (
             "What is your race or ethnicity?",
@@ -29,6 +51,10 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
             "Do you have conflicts of interest?",
             "What legal certifications do you hold?",
             "What is your expected salary?",
+            "What is your desired salary?",
+            "Do you hold a professional license?",
+            "Do you have a professional engineering license?",
+            "Are you licensed to practice?",
             "Do you have restrictive covenants?",
             "What is your medical history?",
             "Which medical software have you used to track your own medical condition?",
@@ -110,6 +136,7 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
         for question in (
             "Describe the origin tracking you implemented for data pipelines.",
             "How have you used salary benchmarking reports in workforce analytics?",
+            "Do you have experience with software license management?",
             "Have you implemented military-grade encryption for stored data?",
             "Which tools have you used for orchestration service monitoring?",
             "Have you built permission controls for internal services?",
