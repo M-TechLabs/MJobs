@@ -20,6 +20,8 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 import httpx
 
 from services.company_discovery.dns_resolver import ResolverFailure, ResolverProcess
+from services.discovery.sources.errors import SourceError
+from services.discovery.sources.http_client import RequestPolicy, SourceHttpClient
 
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -32,6 +34,9 @@ DEADLINE = 30.0
 DNS_POLL_INTERVAL = 0.05
 MIN_REQUEST_INTERVAL = 1.0
 USER_AGENT = "MJobs/1.0 (+public-company-discovery)"
+ACCEPT = "text/html,application/xhtml+xml,*/*;q=0.1"
+SOURCE_WATCHER_NAME = "mjobs-public-fetch-cancellation"
+SOURCE_LOG_LABEL = "company-public-fetch"
 _DNS_SLOTS = threading.BoundedSemaphore(4)
 
 
@@ -90,6 +95,183 @@ def _parse_url(value: str):
 
 def _origin(parsed, host: str, port: int):
     return (parsed.scheme.casefold(), host, port)
+
+
+class _CapturedResponse(Exception):
+    """Carry one bounded HTTP response through SourceHttpClient status policy."""
+
+    def __init__(self, response):
+        self.response = response
+        super().__init__()
+
+
+class _PinnedPublicTransport(httpx.BaseTransport):
+    """One public request over a validated, numerically pinned TLS socket.
+
+    SourceHttpClient owns the shared request contract (headers, identity-only
+    encoding, bounded body, cancellation watcher, logging). This transport keeps
+    PublicCompanyClient's SSRF boundary: DNS resolution stays inside the
+    bounded resolver child, every answer is checked for global reachability, and
+    the connection uses the first validated numeric address while TLS verifies
+    the original hostname.
+    """
+
+    def __init__(self, client, url, host, port, deadline):
+        self._client = client
+        self._url = url
+        self._host = host
+        self._port = port
+        self._deadline = deadline
+        self._request_timeout = client._request_timeout
+        self._policy = client._policy
+        self._lock = threading.Lock()
+        self._active = set()
+        self.last_response = None
+
+    def status_error(self, response):
+        return _CapturedResponse(response)
+
+    def _track(self, item):
+        self._client._track(item)
+        with self._lock:
+            self._active.add(item)
+
+    def close(self):
+        with self._lock:
+            active = tuple(self._active)
+        for item in active:
+            shutdown = getattr(item, "shutdown", None)
+            if callable(shutdown):
+                try:
+                    shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            try:
+                item.close()
+            except OSError:
+                pass
+
+    def handle_request(self, request):
+        client = self._client
+        host, port = self._host, self._port
+        deadline = self._deadline
+        policy = self._policy
+        request_timeout = self._request_timeout
+        last_error = None
+        client._check()
+        addresses = client._resolve(
+            host, port, timeout=max(0.01, deadline - time.monotonic()))[:1]
+        for family, sockaddr in addresses:
+            client._check()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise PublicFetchError("FETCH_DEADLINE")
+            sock = None
+            tls = None
+            response = None
+            try:
+                sock = socket.socket(family, socket.SOCK_STREAM)
+                sock.settimeout(min(request_timeout, remaining))
+                self._track(sock)
+                sock.connect(sockaddr)
+                context = ssl.create_default_context()
+                context.minimum_version = ssl.TLSVersion.TLSv1_2
+                if policy is None:
+                    tls = context.wrap_socket(sock, server_hostname=host)
+                else:
+                    # Retain the SSLSocket before handshake detaches the raw FD.
+                    # The cancellation watcher can then interrupt TLS too.
+                    tls = context.wrap_socket(
+                        sock, server_hostname=host, do_handshake_on_connect=False)
+                self._track(tls)
+                if policy is not None:
+                    tls.do_handshake()
+                tls_remaining = deadline - time.monotonic()
+                if tls_remaining <= 0:
+                    raise PublicFetchError("FETCH_DEADLINE")
+                tls.settimeout(min(request_timeout, tls_remaining))
+                host_header = f"[{host}]" if ":" in host else host
+                target = request.url.raw_path
+                wire = (b"GET " + target + b" HTTP/1.1\r\n"
+                        + f"Host: {host_header}:{port}\r\n".encode("ascii")
+                        + f"User-Agent: {USER_AGENT}\r\nAccept: {ACCEPT}\r\n".encode("ascii")
+                        + b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n")
+                tls.sendall(wire)
+                response = http.client.HTTPResponse(tls, method="GET", url=self._url)
+                response.begin()
+                raw_headers = response.getheaders()
+                header_size = sum(len(str(key)) + len(str(value)) + 4 for key, value in raw_headers)
+                if len(raw_headers) > MAX_HEADER_COUNT or header_size > MAX_HEADER_BYTES:
+                    raise PublicFetchError("RESPONSE_HEADERS_TOO_LARGE")
+                encodings = [str(value).strip().casefold() for key, value in raw_headers
+                             if str(key).casefold() == "content-encoding"]
+                if len(encodings) > 1 or (encodings and encodings[0] != "identity"):
+                    raise PublicFetchError("CONTENT_ENCODING_UNSUPPORTED")
+                lengths = [str(value).strip() for key, value in raw_headers
+                           if str(key).casefold() == "content-length"]
+                transfers = [str(value).strip().casefold() for key, value in raw_headers
+                             if str(key).casefold() == "transfer-encoding"]
+                if (len(lengths) > 1 or (lengths and (len(lengths[0]) > 10 or not lengths[0].isascii() or not lengths[0].isdigit()))
+                        or (lengths and transfers) or len(transfers) > 1 or (transfers and transfers[0] != 'chunked')):
+                    raise PublicFetchError('RESPONSE_LENGTH_INVALID')
+                expected_length = int(lengths[0]) if lengths else None
+                if expected_length is not None and expected_length > MAX_RESPONSE_BYTES:
+                    raise PublicFetchError('RESPONSE_TOO_LARGE')
+                body = bytearray()
+                while True:
+                    client._check()
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise PublicFetchError("FETCH_DEADLINE")
+                    tls.settimeout(min(request_timeout, remaining))
+                    chunk = response.read(min(65536, MAX_RESPONSE_BYTES + 1 - len(body)))
+                    if not chunk:
+                        break
+                    body.extend(chunk)
+                    if len(body) > MAX_RESPONSE_BYTES:
+                        raise PublicFetchError("RESPONSE_TOO_LARGE")
+                client._check()
+                if expected_length is not None and len(body) != expected_length:
+                    raise PublicFetchError('RESPONSE_LENGTH_INVALID')
+                result = httpx.Response(response.status, headers=raw_headers,
+                                        content=bytes(body), request=request)
+                self.last_response = result
+                return result
+            except PublicFetchError:
+                raise
+            except (OSError, ssl.SSLError, http.client.HTTPException) as error:
+                if time.monotonic() >= deadline:
+                    raise PublicFetchError("FETCH_DEADLINE")
+                # SSL errors (including certificate verification) inherit from
+                # OSError. Never infer retryability from that broad base or
+                # remote-controlled diagnostic text. Unknown/protocol failures
+                # retain the conservative terminal classification.
+                transient = not isinstance(error, (ssl.SSLError, http.client.HTTPException)) and isinstance(error, (
+                    TimeoutError, ConnectionResetError, ConnectionRefusedError,
+                    ConnectionAbortedError, BrokenPipeError,
+                ))
+                last_error = PublicFetchError("TRANSPORT_TRANSIENT" if transient else "NETWORK_FAILED")
+            finally:
+                try:
+                    if policy is not None and response is not None:
+                        # Preserve the request outcome if the response-file
+                        # close fails; owned sockets are still closed below.
+                        with suppress(OSError):
+                            response.close()
+                finally:
+                    # Even an unexpected response cleanup error must reach every
+                    # socket owned by this request.
+                    for item in (tls, sock):
+                        if item is not None:
+                            with self._lock:
+                                self._active.discard(item)
+                            with client._resources_lock:
+                                client._sockets.discard(item)
+                            try:
+                                item.close()
+                            except OSError:
+                                pass
+        raise last_error or PublicFetchError("NETWORK_FAILED")
 
 
 class PublicCompanyClient:
@@ -246,167 +428,61 @@ class PublicCompanyClient:
         self._wait(deadline)
         self._budget()
         deadline = min(deadline, time.monotonic() + self._request_timeout)
-        addresses = self._resolve(host, port, timeout=max(0.01, deadline - time.monotonic()))[:1]
-        last_error = None
-        for family, sockaddr in addresses:
-            self._check()
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise PublicFetchError("FETCH_DEADLINE")
-            sock = None
-            tls = None
-            deadline_timer = None
-            response = None
-            cancellation_stop = threading.Event()
-            cancellation_error = []
+        transport = _PinnedPublicTransport(self, value, host, port, deadline)
+        source_client = SourceHttpClient(
+            check=self._check,
+            transport=transport,
+            request_timeout=self._source_request_timeout(),
+            rate_limit=self._source_rate_limit(),
+            user_agent=USER_AGENT,
+            accept=ACCEPT,
+            identity_encoding_only=True,
+            max_body_bytes=MAX_RESPONSE_BYTES,
+            watcher_name=SOURCE_WATCHER_NAME,
+            log_label=SOURCE_LOG_LABEL,
+            # Public admission stays in _wait below: it includes robots crawl
+            # delay, the one-second floor and any durable worker rate reservation.
+            admit_rate_limit=False,
+            policy=RequestPolicy(status_error=transport.status_error),
+        )
+        try:
+            with source_client:
+                source_client.get_bytes(
+                    url,
+                    poll_interval=DNS_POLL_INTERVAL,
+                    absolute_deadline=deadline,
+                    redirect_error_code="SOURCE_REDIRECT_BLOCKED",
+                )
+        except _CapturedResponse as captured:
+            return captured.response
+        except SourceError as error:
+            if error.code == "SOURCE_REDIRECT_BLOCKED" and transport.last_response is not None:
+                return transport.last_response
+            mapped = {
+                "SOURCE_TIME_LIMIT": "FETCH_DEADLINE",
+                "SOURCE_PAYLOAD_LIMIT": "RESPONSE_TOO_LARGE",
+                "SOURCE_PAYLOAD_INVALID": "RESPONSE_LENGTH_INVALID",
+                "SOURCE_HTTP_CLIENT_CLOSED": "CLIENT_CLOSED",
+            }.get(error.code)
+            if mapped is not None:
+                raise PublicFetchError(mapped) from None
+            raise PublicFetchError("NETWORK_FAILED") from None
+        response = transport.last_response
+        if response is None:
+            raise PublicFetchError("NETWORK_FAILED")
+        return response
 
-            def abort_request():
-                for active in (tls, sock):
-                    if active is not None:
-                        try:
-                            active.shutdown(socket.SHUT_RDWR)
-                        except OSError:
-                            pass
-                        try:
-                            active.close()
-                        except OSError:
-                            pass
+    def _source_request_timeout(self):
+        timeout = self._request_timeout
+        if type(timeout) is not int:
+            timeout = int(math.ceil(float(timeout)))
+        return max(2, min(60, timeout))
 
-            def watch_cancellation():
-                while not cancellation_stop.wait(DNS_POLL_INTERVAL):
-                    try:
-                        self._check()
-                        if time.monotonic() >= deadline:
-                            raise PublicFetchError("FETCH_DEADLINE")
-                    except BaseException as error:
-                        cancellation_error.append(error)
-                        abort_request()
-                        return
-
-            cancellation_watcher = threading.Thread(
-                target=watch_cancellation,
-                name="mjobs-public-fetch-cancellation",
-                daemon=True,
-            )
-            try:
-                sock = socket.socket(family, socket.SOCK_STREAM)
-                sock.settimeout(min(self._request_timeout, remaining))
-                self._track(sock)
-                cancellation_watcher.start()
-                sock.connect(sockaddr)
-                context = ssl.create_default_context()
-                context.minimum_version = ssl.TLSVersion.TLSv1_2
-                if self._policy is None:
-                    tls = context.wrap_socket(sock, server_hostname=host)
-                else:
-                    # Retain the SSLSocket before handshake detaches the raw FD.
-                    # The owned cancellation watcher can then interrupt TLS too.
-                    tls = context.wrap_socket(sock, server_hostname=host, do_handshake_on_connect=False)
-                self._track(tls)
-                if self._policy is not None:
-                    tls.do_handshake()
-                tls_remaining = deadline - time.monotonic()
-                if tls_remaining <= 0:
-                    raise PublicFetchError("FETCH_DEADLINE")
-                tls.settimeout(min(self._request_timeout, tls_remaining))
-                def abort_at_deadline():
-                    for active in (tls, sock):
-                        if active is not None:
-                            try:
-                                active.shutdown(socket.SHUT_RDWR)
-                            except OSError:
-                                pass
-                deadline_timer = threading.Timer(max(0.0, deadline - time.monotonic()), abort_at_deadline)
-                deadline_timer.daemon = True
-                deadline_timer.start()
-                request = httpx.Request("GET", url)
-                host_header = f"[{host}]" if ":" in host else host
-                target = request.url.raw_path
-                wire = (b"GET " + target + b" HTTP/1.1\r\n"
-                        + f"Host: {host_header}:{port}\r\n".encode("ascii")
-                        + f"User-Agent: {USER_AGENT}\r\nAccept: text/html,application/xhtml+xml,*/*;q=0.1\r\n".encode("ascii")
-                        + b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n")
-                tls.sendall(wire)
-                response = http.client.HTTPResponse(tls, method="GET", url=url)
-                response.begin()
-                raw_headers = response.getheaders()
-                header_size = sum(len(str(key)) + len(str(value)) + 4 for key, value in raw_headers)
-                if len(raw_headers) > MAX_HEADER_COUNT or header_size > MAX_HEADER_BYTES:
-                    raise PublicFetchError("RESPONSE_HEADERS_TOO_LARGE")
-                encodings = [str(value).strip().casefold() for key, value in raw_headers
-                             if str(key).casefold() == "content-encoding"]
-                if len(encodings) > 1 or (encodings and encodings[0] != "identity"):
-                    raise PublicFetchError("CONTENT_ENCODING_UNSUPPORTED")
-                lengths = [str(value).strip() for key, value in raw_headers if str(key).casefold() == 'content-length']
-                transfers = [str(value).strip().casefold() for key, value in raw_headers if str(key).casefold() == 'transfer-encoding']
-                if (len(lengths) > 1 or (lengths and (len(lengths[0]) > 10 or not lengths[0].isascii() or not lengths[0].isdigit()))
-                        or (lengths and transfers) or len(transfers) > 1 or (transfers and transfers[0] != 'chunked')):
-                    raise PublicFetchError('RESPONSE_LENGTH_INVALID')
-                expected_length = int(lengths[0]) if lengths else None
-                if expected_length is not None and expected_length > MAX_RESPONSE_BYTES:
-                    raise PublicFetchError('RESPONSE_TOO_LARGE')
-                body = bytearray()
-                while True:
-                    self._check()
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise PublicFetchError("FETCH_DEADLINE")
-                    tls.settimeout(min(self._request_timeout, remaining))
-                    chunk = response.read(min(65536, MAX_RESPONSE_BYTES + 1 - len(body)))
-                    if not chunk:
-                        break
-                    body.extend(chunk)
-                    if len(body) > MAX_RESPONSE_BYTES:
-                        raise PublicFetchError("RESPONSE_TOO_LARGE")
-                self._check()
-                if expected_length is not None and len(body) != expected_length:
-                    raise PublicFetchError('RESPONSE_LENGTH_INVALID')
-                if cancellation_error:
-                    raise cancellation_error[0]
-                return httpx.Response(response.status, headers=raw_headers, content=bytes(body), request=request)
-            except PublicFetchError:
-                if cancellation_error:
-                    raise cancellation_error[0]
-                raise
-            except (OSError, ssl.SSLError, http.client.HTTPException) as error:
-                if cancellation_error:
-                    raise cancellation_error[0]
-                if time.monotonic() >= deadline:
-                    raise PublicFetchError("FETCH_DEADLINE")
-                # SSL errors (including certificate verification) inherit from
-                # OSError. Never infer retryability from that broad base or
-                # remote-controlled diagnostic text. Unknown/protocol failures
-                # retain the conservative terminal classification.
-                transient = not isinstance(error, (ssl.SSLError, http.client.HTTPException)) and isinstance(error, (
-                    TimeoutError, ConnectionResetError, ConnectionRefusedError,
-                    ConnectionAbortedError, BrokenPipeError,
-                ))
-                last_error = PublicFetchError("TRANSPORT_TRANSIENT" if transient else "NETWORK_FAILED")
-            finally:
-                cancellation_stop.set()
-                if cancellation_watcher.is_alive():
-                    cancellation_watcher.join(timeout=1)
-                if deadline_timer is not None:
-                    deadline_timer.cancel()
-                    deadline_timer.join()
-                try:
-                    if self._policy is not None and response is not None:
-                        # Preserve the request outcome if the response-file
-                        # close fails; owned sockets are still closed below.
-                        with suppress(OSError):
-                            response.close()
-                finally:
-                    # Even an unexpected response cleanup error must reach every
-                    # socket owned by this request.
-                    for item in (tls, sock):
-                        if item is not None:
-                            with self._resources_lock:
-                                self._sockets.discard(item)
-                            try:
-                                item.close()
-                            except OSError:
-                                pass
-        raise last_error or PublicFetchError("NETWORK_FAILED")
+    def _source_rate_limit(self):
+        limit = self._policy.rate_limit if self._policy is not None else 60
+        if type(limit) is not int:
+            limit = int(math.ceil(float(limit)))
+        return max(1, min(600, limit))
 
     def _load_robots(self, deadline):
         self._acquire(self._robots_lock, deadline)
