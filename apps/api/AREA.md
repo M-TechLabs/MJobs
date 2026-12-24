@@ -36,6 +36,13 @@ discovery runs by campaign, source, and UTC day, with optional `start_at` and
 `end_at` bounds. Each run keeps the campaign configuration captured when the
 collection was queued. Match and application outcomes stay unknown until they
 have direct campaign attribution; these observed counts do not establish cause.
+`GET /profiles/{profile_id}/source-submission-policy` returns the profile's
+MJ-REQ-125 source table (Greenhouse/Lever/Workday examples plus the unknown
+fallback), with an optional `provider` query for effective resolution; `PUT`
+requires the current profile version and the complete table. Its `autofill`
+and `autosubmit` values are preferences only: the global Auto Submit switch and
+the external-submission gate remain authoritative and external submission
+stays OFF.
 Depends on domain/services/persistence; browser work belongs in workers. Contact
 and facts are bounded and strict; cross-origin mutations are rejected; default
 deployment publishes only localhost. Test: python -m unittest
