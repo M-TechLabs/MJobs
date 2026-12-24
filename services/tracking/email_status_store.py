@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import logging
 import re
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
@@ -37,6 +39,7 @@ _REASONS = {
 }
 _STATUS_SET = {"APPLIED", "REJECTED", "INTERVIEW", "RECRUITER_CONTACT", "OFFER"}
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_LOGGER = logging.getLogger(__name__)
 _FIXED_ERRORS = {
     "EMAIL_STATUS_NOT_APPLICABLE": 409,
     "EMAIL_STATUS_PREVIEW_ALREADY_APPLIED": 409,
@@ -173,9 +176,9 @@ def _receipt_result(payload: dict, *, idempotent: bool) -> dict:
     }
 
 
-def apply_email_status(store, profile_id: str, application_id: str, preview_id: str,
-                       request_id: str, status: str, expected_tracking_sequence: int,
-                       reviewed: bool) -> dict:
+def _apply_email_status_event(store, profile_id: str, application_id: str, preview_id: str,
+                              request_id: str, status: str, expected_tracking_sequence: int,
+                              reviewed: bool) -> dict:
     """Atomically append a compatible user-reported tracking event and receipt."""
     if (not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id)
             or not isinstance(preview_id, str) or not preview_id or len(preview_id) > 128
@@ -278,6 +281,24 @@ def apply_email_status(store, profile_id: str, application_id: str, preview_id: 
             "timestamp": now(),
         })
     return _receipt_result(receipt_payload, idempotent=False)
+
+
+def apply_email_status(store, profile_id: str, application_id: str, preview_id: str,
+                       request_id: str, status: str, expected_tracking_sequence: int,
+                       reviewed: bool) -> dict:
+    """Apply/replay reviewed status, then refresh matching source priorities."""
+    result = _apply_email_status_event(
+        store, profile_id, application_id, preview_id, request_id, status,
+        expected_tracking_sequence, reviewed)
+    try:
+        from services.company_discovery.source_priority import (
+            recompute_application_company_source_priorities,
+        )
+        recompute_application_company_source_priorities(store, profile_id, application_id)
+    except (SQLAlchemyError, LookupError, ValueError, TypeError, KeyError, RuntimeError) as failure:
+        _LOGGER.warning("Company source priority refresh after reviewed email outcome failed (%s)",
+                        type(failure).__name__)
+    return result
 
 
 def list_email_status_history(store, profile_id: str, application_id: str) -> dict:

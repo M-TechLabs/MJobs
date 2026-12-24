@@ -12,18 +12,18 @@ const emptyMetrics = {
 
 const report = {
   profile_id: 'profile / one', since: null, until: null, sample_size: 1,
-  interpretation: 'OBSERVATIONAL' as const, warnings: ['SELECTION_BIAS', 'SPARSE_SAMPLE'],
+  interpretation: 'OBSERVATIONAL' as const, minimum_rate_sample_size: 5, warnings: ['SELECTION_BIAS', 'SPARSE_SAMPLE'],
   totals: {
     counts: { response: 1, screen: 0, interview: 0, outcome: 0 },
     unknown: { response: 0, screen: 1, interview: 1, outcome: 1 },
-    rates: { response: 1, screen: 0, interview: 0, outcome: 0 },
+    rates: { response: null, screen: null, interview: null, outcome: null },
   },
   versions: [{
     variant_id: 'private-variant-id', variant_identity: 'TEXT_SHA256' as const,
     document_versions: [2], sample_size: 1, warnings: ['SPARSE_SAMPLE'],
     counts: { response: 1, screen: 0, interview: 0, outcome: 0 },
     unknown: { response: 0, screen: 1, interview: 1, outcome: 1 },
-    rates: { response: 1, screen: 0, interview: 0, outcome: 0 },
+    rates: { response: null, screen: null, interview: null, outcome: null },
   }],
 };
 
@@ -38,7 +38,7 @@ type PendingOutcomeRead = {
 function reportFor(profile_id: string, sample_size: number): SyntheticReport {
   const counts = { response: sample_size, screen: 0, interview: 0, outcome: 0 };
   const unknown = { response: 0, screen: sample_size, interview: sample_size, outcome: sample_size };
-  const rates = { response: 1, screen: 0, interview: 0, outcome: 0 };
+  const rates = { response: null, screen: null, interview: null, outcome: null };
   return {
     ...report,
     profile_id,
@@ -104,13 +104,38 @@ describe('resume version outcome analytics', () => {
     );
     expect(container.textContent).toContain('Matching resume text');
     expect(container.textContent).toContain('2');
-    expect(container.textContent).toContain('1 / 0 unknown · 100.0%');
+    expect(container.textContent).toContain('1 observed · 0 unknown · rate withheld');
+    expect(container.textContent).not.toContain('%');
     expect(container.textContent).toContain('selection bias and sparse samples');
     expect(container.textContent).toContain('does not verify employer receipt or submission');
     expect(container.textContent).toMatch(/Outcome.{0,2} combines offer, rejection, and withdrawal reports\./);
     expect(container.textContent).not.toContain('private-variant-id');
     expect(container.querySelectorAll('.table-scroll').length).toBe(1);
     expect(container.querySelector('.table-wrap')).toBeNull();
+  });
+
+  it('shows a share only as a minimum and gives no percentage to an unreported milestone', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const metrics = {
+      counts: { response: 1, screen: 0, interview: 0, outcome: 0 },
+      unknown: { response: 4, screen: 5, interview: 5, outcome: 5 },
+      rates: { response: 0.2, screen: null, interview: null, outcome: null },
+    };
+    const eligible = { ...report, sample_size: 5, warnings: ['SELECTION_BIAS'], totals: metrics,
+      versions: [{ ...report.versions[0], ...metrics, sample_size: 5, warnings: [] }] };
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<ResumeOutcomeAnalytics profileId="profile / one" request={async () => eligible} />);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+
+    expect(container.textContent).toContain('1 observed · 4 unknown · at least 20.0%');
+    expect(container.textContent).toContain('0 observed · 5 unknown · no rate');
+    expect(container.textContent).not.toMatch(/\b0\.0%/);
+    expect(container.textContent).toContain('unknown rather than negative');
   });
 
   it('applies inclusive UTC day bounds and reports empty samples without dividing by zero', async () => {

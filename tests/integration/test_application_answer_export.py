@@ -118,7 +118,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
     def test_confidence_boundaries_manual_answers_and_external_submission_control(self):
         profile = dict(PROFILE, answers=[{
             'id': 'years-experience',
-            'question': 'How many years of professional experience do you have?',
+            'question': 'How many years of professional experience have you had, please?',
             'text': 'Five synthetic years', 'source': 'Synthetic user review',
             'verified': True, 'user_approved': True, 'confidence': 85,
         }])
@@ -130,7 +130,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         }
         self.assertEqual(self.client.put(policy_url, json={
             'minimum_saved_answer_confidence': 85,
-            'minimum_question_match_confidence': 0.778,
+            'minimum_question_match_confidence': 0.9,
         }).status_code, 200)
         accepted = self.client.post(self.export_url,
                                     json={'profile_id': 'fixture', 'items': [item]})
@@ -139,13 +139,13 @@ class ApplicationAnswerExportTests(unittest.TestCase):
 
         self.assertEqual(self.client.put(policy_url, json={
             'minimum_saved_answer_confidence': 86,
-            'minimum_question_match_confidence': 0.778,
+            'minimum_question_match_confidence': 0.9,
         }).status_code, 200)
         self.assertEqual(self.client.post(
             self.export_url, json={'profile_id': 'fixture', 'items': [item]}).status_code, 422)
         self.assertEqual(self.client.put(policy_url, json={
             'minimum_saved_answer_confidence': 85,
-            'minimum_question_match_confidence': 0.779,
+            'minimum_question_match_confidence': 0.901,
         }).status_code, 200)
         self.assertEqual(self.client.post(
             self.export_url, json={'profile_id': 'fixture', 'items': [item]}).status_code, 422)
@@ -314,7 +314,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         profile = dict(PROFILE, answers=[
             {
                 'id': 'experience-years',
-                'question': 'How many years of professional experience do you have?',
+                'question': 'How many years of professional experience have you had, please?',
                 'text': 'Seven synthetic years', 'source': 'Synthetic profile record',
                 'verified': True, 'user_approved': True, 'confidence': 94,
             },
@@ -383,7 +383,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(entries[0]['match_method'], 'FUZZY')
         self.assertGreaterEqual(entries[0]['match_score'], 0.75)
         self.assertEqual(entries[0]['saved_question'],
-                         'How many years of professional experience do you have?')
+                         'How many years of professional experience have you had, please?')
         self.assertEqual(entries[0]['source'], 'Synthetic profile record')
         self.assertEqual(entries[0]['confidence'], 94)
         self.assertEqual(entries[1]['answer_id'], 'programming-languages')

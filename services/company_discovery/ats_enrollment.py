@@ -9,6 +9,7 @@ from packages.persistence import models as m
 from packages.persistence.store import identity, now
 from services.ats_detection.board_links import greenhouse_board_tenants, lever_board_tenants
 from services.company_discovery.public_client import PublicFetchError
+from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
 from services.company_discovery.public_resolution import resolve_public_company
 from services.company_discovery.domains import normalize_domain
 from services.company_discovery.sources import register_ats_tenant, upsert_company_job_source
@@ -21,8 +22,11 @@ from services.discovery.sources.greenhouse import SourceError, tenant_identifier
 
 def greenhouse_tenant(career_url, html):
     """Use exact public board URLs in fetched markup, never names or script text."""
+    contract = public_ats_provider_contract('greenhouse')
+    if contract is None:
+        raise PublicFetchError('COMPANY_ATS_ENUMERATION_UNSUPPORTED')
     try:
-        tenants = greenhouse_board_tenants(career_url, html)
+        tenants = set(contract.tenant_candidates(career_url, html))
     except ValueError:
         raise PublicFetchError('COMPANY_ATS_TENANT_REVIEW_REQUIRED') from None
     if len(tenants) != 1:
@@ -30,11 +34,24 @@ def greenhouse_tenant(career_url, html):
     return tenants.pop()
 
 
-def _endpoint(tenant, provider='greenhouse'):
-    if provider == 'lever':
-        from services.discovery.sources.lever import endpoint
-        return endpoint(tenant)
+def _greenhouse_endpoint(tenant):
     return 'https://boards-api.greenhouse.io/v1/boards/' + tenant_identifier(tenant) + '/jobs'
+
+
+def _lever_endpoint(tenant):
+    from services.discovery.sources.lever import endpoint
+    return endpoint(tenant)
+
+
+def _endpoint(tenant, provider='greenhouse'):
+    contract = public_ats_provider_contract(provider)
+    from services.discovery.sources.registry import DEFAULT_SOURCE_ADAPTER_REGISTRY
+    if contract is None:
+        raise PublicFetchError('COMPANY_ATS_ENUMERATION_UNSUPPORTED')
+    try:
+        return contract.build_endpoint(tenant, DEFAULT_SOURCE_ADAPTER_REGISTRY)
+    except ValueError:
+        raise PublicFetchError('COMPANY_ATS_ENUMERATION_UNSUPPORTED') from None
 
 
 def _audit_instant(value):
@@ -422,6 +439,9 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
 
     native_apply_tenant = None
     aggregator_bootstrap_tenant = None
+    contract = public_ats_provider_contract(provider)
+    if contract is None:
+        raise PublicFetchError('COMPANY_ATS_ENUMERATION_UNSUPPORTED')
     if aggregator_bootstrap_authorization is not None:
         if provider != 'greenhouse':
             raise PublicFetchError('COMPANY_ATS_TENANT_REVIEW_REQUIRED')
@@ -448,13 +468,15 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
             tenant = greenhouse_tenant(career_url,html)
     elif provider=='lever':
         try:
-            tenants=lever_board_tenants(career_url,html)
+            tenants=set(contract.tenant_candidates(career_url,html))
         except ValueError:
             raise PublicFetchError('COMPANY_ATS_TENANT_REVIEW_REQUIRED') from None
         if len(tenants)!=1:
             raise PublicFetchError('COMPANY_ATS_TENANT_REVIEW_REQUIRED')
         tenant=tenants.pop()
     else:
+        # A future contract declaration alone cannot authorize tenant parsing;
+        # provider-specific evidence must be deliberately wired here as well.
         raise PublicFetchError('COMPANY_ATS_ENUMERATION_UNSUPPORTED')
     endpoint = _endpoint(tenant,provider)
     check()

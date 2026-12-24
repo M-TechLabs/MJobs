@@ -50,7 +50,14 @@ def main(argv=None) -> int:
     parser.add_argument('--poll-seconds', type=int, default=20)
     parser.add_argument('--heavy', choices=('true', 'false'), required=True,
                         help='changed-scope result for this exact head; false means documentation-only')
+    parser.add_argument('--defer-heavy', choices=('true', 'false'), default='false',
+                        help='PR without audit GO only; never enable for merge_group')
     args = parser.parse_args(argv)
+    deferred = args.defer_heavy == 'true'
+    if deferred and os.getenv('GITHUB_EVENT_NAME') != 'pull_request':
+        parser.error('Heavy deferral is allowed only for pull_request')
+    if deferred:
+        print('Heavy validation DEFERRED: no exact-head audit GO; this is light PR readiness only.')
     if not re.fullmatch(r'[0-9a-f]{40}', args.sha):
         parser.error('Expected a complete lowercase commit SHA')
     if not 0 <= args.timeout_seconds <= 7200 or not 5 <= args.poll_seconds <= 120:
@@ -79,9 +86,10 @@ def main(argv=None) -> int:
         if status != last:
             print(json.dumps({'commit': args.sha, 'checks': status}, sort_keys=True), flush=True)
             last = status
-        verdict = evaluate(status, docs_only=args.heavy == 'false')
+        verdict = evaluate(status, docs_only=args.heavy == 'false' or deferred)
         if verdict == 'pass':
-            print('Every sibling hosted gate succeeded or was legitimately skipped.')
+            print('Light sibling gates passed; heavy validation remains DEFERRED.' if deferred
+                  else 'Every sibling hosted gate succeeded or was legitimately skipped.')
             return 0
         if verdict == 'fail':
             print('A sibling hosted gate failed, was cancelled or ended without success.', file=sys.stderr)

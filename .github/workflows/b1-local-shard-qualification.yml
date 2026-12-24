@@ -1,0 +1,125 @@
+name: B1 local shard qualification (non-required)
+on:
+  workflow_dispatch:
+    inputs:
+      pilot_enabled:
+        description: Explicitly request the non-required local qualification pilot
+        type: boolean
+        required: true
+        default: false
+      requested_sha:
+        description: Exact full commit SHA to test, approved by the external runner release
+        type: string
+        required: false
+        default: ''
+      operator_release_sha256:
+        description: Public SHA-256 digest of the operator-approved release record
+        type: string
+        required: false
+        default: ''
+permissions: {}
+jobs:
+  admission:
+    name: B1 qualification / admission
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      enabled: ${{ steps.validate.outputs.enabled }}
+      requested_sha: ${{ steps.validate.outputs.requested_sha }}
+      operator_release_sha256: ${{ steps.validate.outputs.operator_release_sha256 }}
+    steps:
+      - id: validate
+        name: Validate the disabled-by-default dispatch envelope
+        env:
+          PILOT_ENABLED: ${{ inputs.pilot_enabled }}
+          REQUESTED_SHA: ${{ inputs.requested_sha }}
+          OPERATOR_RELEASE_SHA256: ${{ inputs.operator_release_sha256 }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          python -I - <<'PY'
+          import os
+          import re
+          import sys
+
+          values = os.environ
+          if values.get('EVENT_NAME') != 'workflow_dispatch':
+              sys.exit('Only workflow_dispatch is admitted')
+          if values.get('REPOSITORY') != 'M-TechLabs/MJobs':
+              sys.exit('Unexpected repository')
+          if values.get('REF') != 'refs/heads/main':
+              sys.exit('Dispatch must select refs/heads/main')
+          expected_workflow = (
+              'M-TechLabs/MJobs/.github/workflows/'
+              'b1-local-shard-qualification.yml@refs/heads/main'
+          )
+          if values.get('WORKFLOW_REF') != expected_workflow:
+              sys.exit('Unexpected workflow definition or ref')
+          if not re.fullmatch(r'[1-9][0-9]*', values.get('RUN_ID', '')):
+              sys.exit('Invalid GitHub run ID')
+          if not re.fullmatch(r'[1-9][0-9]*', values.get('RUN_ATTEMPT', '')):
+              sys.exit('Invalid GitHub run attempt')
+
+          enabled = values.get('PILOT_ENABLED')
+          if enabled == 'false':
+              with open(values['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+                  output.write('enabled=false\n')
+              raise SystemExit(0)
+          if enabled != 'true':
+              sys.exit('pilot_enabled must be the boolean true or false')
+          requested = values.get('REQUESTED_SHA', '')
+          release = values.get('OPERATOR_RELEASE_SHA256', '')
+          if not re.fullmatch(r'[0-9a-f]{40}', requested):
+              sys.exit('requested_sha must be exactly 40 lowercase hexadecimal characters')
+          if not re.fullmatch(r'[0-9a-f]{64}', release):
+              sys.exit('operator_release_sha256 must be exactly 64 lowercase hexadecimal characters')
+
+          # The digest is only an opaque public identifier here. The root-owned
+          # runtime resolves it against the external release and consumes its nonce.
+          with open(values['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('enabled=true\n')
+              output.write(f'requested_sha={requested}\n')
+              output.write(f'operator_release_sha256={release}\n')
+          PY
+  shard:
+    name: B1 qualification / shard ${{ matrix.shard }}
+    needs: admission
+    if: needs.admission.outputs.enabled == 'true'
+    runs-on: [self-hosted, linux, x64, mjobs-local-pr, mjobs-local-pool, mjobs-b1-pilot, "${{ matrix.runner_label }}"]
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - shard: 5
+            runner_label: mjobs-b1-shard-5
+          - shard: 4
+            runner_label: mjobs-b1-shard-4
+    env:
+      B1_REQUESTED_SHA: ${{ needs.admission.outputs.requested_sha }}
+      B1_OPERATOR_RELEASE_SHA256: ${{ needs.admission.outputs.operator_release_sha256 }}
+      B1_SHARD: ${{ matrix.shard }}
+      MJOBS_CI_POSTGRES_TEMPLATE: '0'
+    steps:
+      - name: Run the guarded, exact-source B1 qualification shard
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/local/bin/python -I /opt/mjobs/b1/runtime.py job \
+            --requested-sha "$B1_REQUESTED_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --shard "$B1_SHARD" \
+            --operator-release-sha256 "$B1_OPERATOR_RELEASE_SHA256"
+      - name: Upload the bounded sanitized B1 job receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: b1-pilot-receipt-${{ github.run_id }}-${{ github.run_attempt }}-shard-${{ matrix.shard }}
+          path: /work/listener/_work/_b1-receipt/b1-pilot-receipt.json
+          if-no-files-found: error

@@ -1,3 +1,21 @@
+# PR #1833 light base refresh - 2026-12-22 20:55 UTC
+
+Local tested merge source 2ba02c915234b839e47c1f3d49d053aff7db393f includes main 76d927eb3d792ecc97b15ebdc501daddd99067ba (two disjoint test files); guard and all services unchanged. Focused guard plus policy suite: 56 passed/97 subtests. Planning regeneration unchanged, dashboard CURRENT, catalogue/progress/provenance/diff PASS. Broader 128/114 evidence below is from the prior exact source; no heavy local gates rerun.
+
+Publication remains held; no push or remote metadata changes in this light-local-only task. Updated PR body is staged outside Git at H:/DEV/MJobs-campaign/handoffs/PR-1833-body-2026-12-22.md for publication. Coordinator must admit the push, apply prepared wording, and request fresh exact-head hosted CI and independent DeepSeek review. Evidence and queue updated in this documentation-only follow-up; no acceptance changes.
+
+---
+
+# PR #1833 audit HOLD repair - 2026-12-22
+
+Owned worktree: H:/DEV/MJobs-worktrees/refill-1833, branch MulattoTech/refill-298. Tested merged source f5490df7621f45d1695748d7889a85510a11e813 includes main dba1378a4fd9e55f4306bb8b9ae6df8cf214d9b7. Remote PR branch MulattoTech/finish-298-impl remains 26c91140c2e6d644def244035c4b1752b65bffe9 pending hosted-budget admission.
+
+Guard code and guard tests preserved. Derived index/card/dashboard reconciled without acceptance promotion; original 283 PASS/50 PARTIAL/33 NOT_RUN and reference 38/11/10. Corrected evidence lineage and nonexistent dated-history pointer. Focused suites 48/77, 128/114 and 8/20 pass; catalogue/progress/reference provenance pass; dashboard CURRENT; Windows Gitleaks 8.30.1 finds no leaks. Evidence: docs/evidence/2026-12-20-mj-req-297/verification.md.
+
+Next: coordinator admits non-force publication to the existing PR branch, then requests fresh exact-head CI / required and independent DeepSeek audit. Auto off; labels unchanged; live runtime observation NOT_RUN; no merge or settings action. This follow-up edits evidence/queue/handoff only after tested source. Existing historical handoff follows unchanged.
+
+---
+
 ## 2026-12-15 protected reconciliation checkpoint
 
 Protected product main before this checkpoint was `cc83c9351645f9922af762ec1b679bb1fb896b89`. The integration checkout and GitHub main matched after the last verified product merge. Orca item 11 tracks the retained work and remaining owners.
@@ -1164,3 +1182,9 @@ Current PR source head `ae649a8d05a513bb886d93d2fdcc125e7dce5762` is based on `o
 Exact-source local verification on `ae649a8d`: `C:\Tools\Dev\MJobs\.venv\Scripts\python.exe -m pytest tests/unit/test_role_lenses.py tests/unit/test_role_lens_document_generation.py tests/unit/test_secret_scan_sustain_176.py -q` — 13 passed, 9 subtests; `C:\Tools\Dev\MJobs\.venv\Scripts\python.exe -m tools.verification.commit_provenance --commit HEAD` — PASS; `git diff --check` — PASS. Current `gh pr checks 1154` reports all 20 hosted checks passing, including Security / secret scan, CI / required, integration shards 0–7 and PostgreSQL/Redis, Python, Web, and Compose. Earlier failures in runs `47718838810`, `47722226895`, and the first attempt of `47722537638` were superseded by passing checks on this head.
 
 The live PR queue is above its soft cap (83 development PRs, 16 drafts); #1154 is already counted, and this is a bounded update to that existing PR, not a new PR. Independent Batch E review `https://github.com/MulattoTech/MJobs/pull/1154#pullrequestreview-6213421877` is `COMMENTED` on old SHA `22cb628005a33dfb11bd602337a20130af8e98c8`; current-head independent review remains NOT_RUN and requested through the orchestrator. Canonical MJ-REF-001 remains PARTIAL; shared acceptance matrices/index remain untouched. Preserve the ACTIVE native goal until focused checks and independent review pass. No ephemeral AO review runner was triggered.
+### MJ-REQ-074 / #75 light-local continuation — 2026-12-22
+
+- Resumed existing branch `MulattoTech/finish-75-refill-luna` at clean `104a0da68c573e6f374012d0000cd8a897766d13`; merged `origin/main` `76d927eb3d792ecc97b15ebdc501daddd99067ba` normally. New current branch head before this documentation update: `67d84b378fddefec4951ff36dc131c40775e78de`. Planning regeneration produced files whose normalized Git blob hashes matched the existing index entries; no generated planning content changed. Catalogue and dashboard are current.
+- Focused exact-code suite: 24 passed, 6 subtests passed in 8.00s. Repository policy, scoped secret scan (0 findings), catalogue, progress validation, dashboard and commit provenance pass. Full unit, PG/Redis, browser, Compose, hosted CI and independent review were NOT_RUN in this light-local continuation. The earlier broad prepush timed out in `tests/unit` at 289.2s on the previous branch state. Full results: `docs/evidence/2026-12-22-mj-req-074-profile-priority-restart.json`.
+- Live issue #75 remains OPEN/PARTIAL. Seven signal dimensions have explicit focused coverage (relevant jobs, match score, new-job frequency, application success, interview outcomes, user preference and recency), and all five classes have tests (USER_PINNED, HIGH, NORMAL, LOW, DORMANT). Prepared body at `docs/evidence/2026-12-22-mj-req-074-pr-body.md` uses `Refs #75` and states local test limits; no PR was opened or pushed.
+- Do not touch #1913 migration `20261222sf01`; #75 migration `20261221cp01` stays first in sequence. Next: coordinator decides whether the prepared partial PR body and current local evidence are sufficient to publish; exact-head hosted checks/review remain pending.

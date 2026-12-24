@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: dependencies-${{ github.event.pull_request.number || github.ref }}
+  group: dependencies-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name != 'pull_request' && github.run_id || 'pr' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   review:

@@ -1,17 +1,24 @@
 """Offline tests for merge-queue gate aggregation and docs-only scoping."""
 import subprocess
+import time
 from pathlib import Path
 
+import pytest
 import yaml
 
 from tools.ci import changed_scope, sibling_gates
+from tools.ci.check_repository import ROUTED_DOCKER_RUNS_ON, ROUTED_JOBS, ROUTED_RUNS_ON
+from tools.ci import local_route
+from tools.ci.local_route import local_available
+
+NOW = 1_800_000_000
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_docs_only_skips_heavy_jobs_only_for_pr_and_queue():
     assert not changed_scope.heavy_required('pull_request', ['docs/A.md', 'README.md'])
-    assert not changed_scope.heavy_required('merge_group', ['docs/x/y.json'])
+    assert changed_scope.heavy_required('merge_group', ['docs/x/y.json'])
     assert changed_scope.heavy_required('push', ['docs/A.md'])
     assert changed_scope.heavy_required('schedule', None)
 
@@ -31,12 +38,12 @@ def test_heavy_jobs_skip_drafts_and_docs_but_run_for_ready_code_and_code_queue_h
         ('pull_request', False, True, True),
         ('pull_request', False, False, False),
         ('merge_group', False, True, True),
-        ('merge_group', False, False, False),
+        ('merge_group', False, False, True),
         ('push', False, False, True),
     )
     for event, draft, heavy, expected in cases:
-        assert changed_scope.heavy_job_should_run(event, draft=draft, heavy=heavy) is expected
-    assert not changed_scope.heavy_required('merge_group', ['docs/policy.md'])
+        assert changed_scope.heavy_job_should_run(event, draft=draft, heavy=heavy, audit_go=True) is expected
+    assert changed_scope.heavy_required('merge_group', ['docs/policy.md'])
 
 
 def test_scope_fails_safe():
@@ -156,18 +163,10 @@ def test_integration_runs_for_pr_queue_manual_and_nightly_only():
     assert doc["jobs"]["required"]["name"] == "Integration / PostgreSQL and Redis"
 
 
-def test_verification_comment_workflow_is_pr_success_only_and_runner_skips_pushes():
+def test_verification_comment_workflow_is_manual_only():
     doc = dict(_workflows())["verified-review.yml"]
-    trigger = doc["on"]["workflow_run"]
-    assert trigger["workflows"] == ["CI - fast"]
-    assert trigger["types"] == ["completed"]
-    condition = " ".join(doc["jobs"]["review"]["if"].split())
-    assert "github.event.workflow_run.conclusion == 'success'" in condition
-    assert "github.event.workflow_run.pull_requests[0].number != null" in condition
-    assert ".user.login" not in condition
-    assert ".head.repo.full_name" not in condition
-    assert 'pull_requests[0].number' in doc['concurrency']['group']
-    assert str(doc['concurrency']['cancel-in-progress']).lower() == 'false'
+    assert set(doc['on']) == {'workflow_dispatch'}
+    assert "github.event_name == 'workflow_dispatch'" in doc['jobs']['review']['if']
 
 
 def test_required_gate_checks_out_before_importing_repository_modules():
@@ -203,9 +202,9 @@ def test_cancel_in_progress_is_never_unconditional_for_push_or_queue_runs():
             continue
         cancel = str(concurrency.get('cancel-in-progress', '')).strip()
         if name == 'ci.yml':
-            assert cancel == "${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}"
+            assert cancel == "${{ github.event_name == 'pull_request' }}"
             group = concurrency['group']
-            assert "fast-pr-{0}" in group and "fast-{0}" in group
+            assert "fast-pr-{0}" in group and "fast-{0}-{1}" in group
         else:
             assert cancel in {'false', "${{ github.event_name == 'pull_request' }}"}, (name, cancel)
             if cancel == "${{ github.event_name == 'pull_request' }}":
@@ -242,5 +241,263 @@ def test_ci_and_sibling_workflows_rerun_on_ready_for_review():
 def test_merge_group_uses_separate_non_cancelling_ci_group():
     ci = dict(_workflows())['ci.yml']['concurrency']
     assert 'github.event_name == \'pull_request\'' in ci['cancel-in-progress']
-    assert "format('fast-{0}', github.ref)" in ci['group']
+    assert "format('fast-{0}-{1}', github.ref, github.run_id)" in ci['group']
     assert "format('fast-pr-{0}', github.event.pull_request.number)" in ci['group']
+
+
+def _condition(expression, *, event='pull_request', labels=(), head='a' * 40,
+               draft=False, heavy=True, fork=False):
+    """Evaluate the narrow workflow boolean subset using GitHub string semantics.
+
+    This is an offline scheduling oracle, not a hosted Actions engine test.
+    """
+    from tools.ci.check_repository import AUDIT_GO
+    values = {
+        AUDIT_GO: repr(('audit-go:' + head).lower() in [label.lower() for label in labels]),
+        'github.event_name': repr(event),
+        'github.event.pull_request.draft': repr(draft),
+        'needs.changes.outputs.heavy': repr(str(heavy).lower()),
+        'github.event.pull_request.head.repo.full_name == github.repository': repr(not fork),
+        'github.event.pull_request.head.repo.fork': repr(fork),
+        'github.event.pull_request.user.type': repr('User'),
+        'always()': 'True',
+        'false': 'False',
+    }
+    for token, value in values.items():
+        expression = expression.replace(token, value)
+    return eval(expression.replace('&&', ' and ').replace('||', ' or '), {'__builtins__': {}}, {})
+
+
+MAIN_INTEGRATION_REF = 'M-TechLabs/MJobs/.github/workflows/integration.yml@refs/heads/main'
+
+
+def _runner_labels(runner, *, event, fork=False, variable='', until=str(NOW + 900), template=False,
+                   ref='refs/heads/main', workflow_ref=MAIN_INTEGRATION_REF):
+    """Offline expression oracle for event-specific runner isolation assertions."""
+    import json
+    if not runner.startswith('${{'):
+        return {runner}
+    expression = runner[3:-2].strip()
+    values = {
+        '!inputs.postgres_template': repr(not template),
+        'github.event.pull_request.head.repo.full_name': repr('outside/fork' if fork else 'M-TechLabs/MJobs'),
+        'github.repository': repr('M-TechLabs/MJobs'),
+        'github.event_name': repr(event),
+        'github.ref': repr(ref),
+        'github.workflow_ref': repr(workflow_ref),
+        'needs.changes.outputs.local': repr('true' if local_available(variable, until, NOW) else 'false'),
+    }
+    for token, value in values.items():
+        expression = expression.replace(token, value)
+    labels = eval(expression.replace('&&', ' and ').replace('||', ' or '),
+                  {'__builtins__': {}, 'fromJSON': json.loads,
+                   'format': lambda text, *args: text.format(*args)}, {})
+    return {labels} if isinstance(labels, str) else set(labels)
+
+
+LOCAL_LABELS = {'self-hosted', 'linux', 'x64', 'mtl-local'}
+
+
+def _routed_jobs():
+    return [(name, job_id, job) for name, doc in _workflows() for job_id, job in doc['jobs'].items()
+            if 'needs.' in job['runs-on'] or 'vars.' in job['runs-on']]
+
+
+def test_only_light_ci_jobs_and_integration_shards_are_routed():
+    jobs = _routed_jobs()
+    found = {(name, job_id): job for name, job_id, job in jobs}
+    assert set(found) == set(ROUTED_JOBS) == {
+        ('ci.yml', 'python'), ('ci.yml', 'web'), ('ci.yml', 'repository'), ('integration.yml', 'shard')}
+    for key, job in found.items():
+        assert job['runs-on'] == ROUTED_JOBS[key]
+        assert 'changes' in job['needs']
+
+
+def test_integration_changes_job_uses_its_own_switch_and_heartbeat():
+    job = dict(_workflows())['integration.yml']['jobs']['changes']
+    assert job['runs-on'] == 'ubuntu-24.04'
+    assert job['outputs']['local'] == '${{ steps.route.outputs.local }}'
+    step = next(step for step in job['steps'] if step.get('id') == 'route')
+    assert step['env'] == {'MJOBS_LOCAL_SWITCH': '${{ vars.MJOBS_INTEGRATION_RUNS_ON }}',
+                           'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_DOCKER_UNTIL }}'}
+
+
+@pytest.mark.parametrize('event,fork,template,local', [
+    ('pull_request', False, False, True), ('pull_request', True, False, False),
+    ('workflow_dispatch', False, False, True), ('workflow_dispatch', False, True, False),
+    ('merge_group', False, False, False), ('schedule', False, False, False),
+])
+def test_integration_shard_routing(event, fork, template, local):
+    labels = _runner_labels(ROUTED_DOCKER_RUNS_ON, event=event, fork=fork, template=template,
+                            variable='mtl-local')
+    assert labels == ({'self-hosted', 'linux', 'x64', 'mtl-local-large'} if local else {'ubuntu-24.04'})
+    assert _runner_labels(ROUTED_DOCKER_RUNS_ON, event=event, fork=fork, template=template) == {'ubuntu-24.04'}
+
+
+@pytest.mark.parametrize('ref,workflow_ref', [
+    (ref, f'M-TechLabs/MJobs/.github/workflows/integration.yml@{ref}')
+    for ref in ('refs/heads/feature', 'refs/heads/main-copy', 'refs/tags/main', 'refs/tags/v1.0.0', 'refs/pull/1/merge')
+] + [
+    ('refs/heads/main', 'M-TechLabs/MJobs/.github/workflows/integration.yml@refs/heads/feature'),
+    ('refs/heads/main', 'M-TechLabs/MJobs/.github/workflows/other.yml@refs/heads/main'),
+    ('refs/heads/main', 'outside/fork/.github/workflows/integration.yml@refs/heads/main'),
+    ('refs/heads/feature', MAIN_INTEGRATION_REF),
+])
+def test_manual_dispatch_outside_main_stays_hosted(ref, workflow_ref):
+    assert _runner_labels(ROUTED_DOCKER_RUNS_ON, event='workflow_dispatch', variable='mtl-local',
+                          ref=ref, workflow_ref=workflow_ref) == {'ubuntu-24.04'}
+
+
+def test_changes_job_publishes_the_availability_answer():
+    job = dict(_workflows())['ci.yml']['jobs']['changes']
+    assert job['runs-on'] == 'ubuntu-24.04'
+    assert job['outputs']['local'] == '${{ steps.route.outputs.local }}'
+    step = next(step for step in job['steps'] if step.get('id') == 'route')
+    assert step['run'] == 'python -m tools.ci.local_route'
+    assert step['env'] == {'MJOBS_LOCAL_SWITCH': '${{ vars.MJOBS_PYTHON_RUNS_ON }}',
+                           'MJOBS_LOCAL_UNTIL': '${{ vars.MJOBS_LOCAL_UNTIL }}'}
+
+
+@pytest.mark.parametrize('until', ['', '0', 'soon', '-1', ' 1', str(NOW), str(NOW - 1), str(NOW + 3601), '²'])
+def test_missing_expired_or_implausible_heartbeat_stays_hosted(until):
+    assert _runner_labels(ROUTED_RUNS_ON, event='pull_request', variable='mtl-local', until=until) == {'ubuntu-24.04'}
+
+
+def test_route_writes_the_job_output(tmp_path, monkeypatch):
+    output = tmp_path / 'out'
+    monkeypatch.setenv('GITHUB_OUTPUT', str(output))
+    monkeypatch.setenv('MJOBS_LOCAL_SWITCH', 'mtl-local')
+    monkeypatch.setenv('MJOBS_LOCAL_UNTIL', str(int(time.time()) + 900))
+    assert local_route.main() == 0
+    monkeypatch.delenv('MJOBS_LOCAL_UNTIL')
+    assert local_route.main() == 0
+    assert output.read_text(encoding='utf-8') == 'local=true\nlocal=false\n'
+
+
+def test_configured_variable_selects_local_runners_for_same_repository_pull_requests():
+    assert _runner_labels(ROUTED_RUNS_ON, event='pull_request', variable='mtl-local') == LOCAL_LABELS
+
+
+def test_fork_pull_requests_never_reach_local_runners():
+    assert _runner_labels(ROUTED_RUNS_ON, event='pull_request', fork=True, variable='mtl-local') == {'ubuntu-24.04'}
+
+
+@pytest.mark.parametrize('event', ['merge_group', 'push', 'schedule', 'workflow_dispatch'])
+def test_other_events_stay_hosted(event):
+    assert _runner_labels(ROUTED_RUNS_ON, event=event, variable='mtl-local') == {'ubuntu-24.04'}
+
+
+@pytest.mark.parametrize('variable', [
+    '', 'hosted', 'ubuntu-24.04', '"ubuntu-24.04"', '123', 'junk', ' mtl-local', 'self-hosted',
+    '["self-hosted","linux","x64","mtl-local"]',
+])
+def test_unset_or_unknown_variable_stays_hosted(variable):
+    for event in ('pull_request', 'merge_group'):
+        assert _runner_labels(ROUTED_RUNS_ON, event=event, variable=variable) == {'ubuntu-24.04'}
+
+
+def test_required_gate_is_hosted_and_outlasts_the_queue_wait():
+    job = dict(_workflows())['ci.yml']['jobs']['required']
+    assert job['name'] == 'CI / required'
+    assert job['runs-on'] == 'ubuntu-24.04'
+    assert job['timeout-minutes'] == '115'
+    assert '--timeout-seconds 6600' in job['steps'][-1]['run']
+
+
+def test_exact_head_labels_and_inventory():
+    docs = dict(_workflows())
+    light = {'ci.yml', 'secret-scan.yml', 'dependency-review.yml'}
+    invalid = [(), ('audit-go',), ('audit-go:' + 'b' * 40,), ('audit-go:aaaaaaa',),
+               ('comment audit-go:' + 'a' * 40,), ('audit-go:' + 'a' * 41,),
+               ('audit-go:' + 'a' * 40 + ' ',)]
+    for labels in invalid:
+        active = set()
+        for name, doc in docs.items():
+            if 'pull_request' not in doc['on']:
+                continue
+            for job in doc['jobs'].values():
+                if _condition(job.get('if', 'True'), labels=labels):
+                    active.add(name)
+        assert active == light
+    for name in ('integration.yml', 'connected-acceptance.yml'):
+        for job in docs[name]['jobs'].values():
+            expr = job.get('if', 'True')
+            assert _condition(expr, labels=('audit-go:' + 'a' * 40,))
+            assert _condition(expr, labels=('AUDIT-GO:' + 'A' * 40,))  # documented limitation
+            assert not _condition(expr, labels=('audit-go:' + 'a' * 40,), head='b' * 40)
+            assert _condition(expr, labels=('audit-go:' + 'a' * 40,), fork=True)
+    for name, doc in docs.items():
+        if 'merge_group' not in doc['on']:
+            continue
+        for job_id, job in doc['jobs'].items():
+            # The scope job must emit true even for a documentation-only merge group.
+            queue_heavy = changed_scope.heavy_required('merge_group', ['docs/policy.md'])
+            assert queue_heavy
+            assert _condition(job.get('if', 'True'), event='merge_group', heavy=queue_heavy if name == 'ci.yml' and job_id in {'python', 'web'} else False), name
+            assert _runner_labels(job['runs-on'], event='merge_group') <= {'ubuntu-24.04', 'windows-latest'}
+            assert _runner_labels(job['runs-on'], event='pull_request', fork=True) <= {'ubuntu-24.04', 'windows-latest'}
+        assert 'github.run_id' in doc['concurrency']['group']
+        assert not _condition(doc['concurrency']['cancel-in-progress'][3:-2], event='merge_group')
+
+
+def test_audit_policy_rejects_missing_gate_extra_job_and_missing_queue(tmp_path):
+    from tools.ci.check_repository import check_pr_audit_contract
+    folder = tmp_path / '.github/workflows'
+    folder.mkdir(parents=True)
+    for name, _ in _workflows():
+        (folder / name).write_text((ROOT / '.github/workflows' / name).read_text('utf-8'), encoding='utf-8')
+    assert check_pr_audit_contract(tmp_path) == []
+    target = folder / 'integration.yml'
+    original = target.read_text('utf-8')
+    for mutated in (original.replace('    if: github.event_name', '    # if: github.event_name', 1),
+                    original.replace('  merge_group:\n', ''),
+                    original.replace('jobs:\n', 'jobs:\n  surprise:\n    runs-on: ubuntu-24.04\n'),
+                    original.replace('cancel-in-progress: ${{', 'cancel-in-progress: true # ${{')):
+        target.write_text(mutated, encoding='utf-8')
+        assert check_pr_audit_contract(tmp_path)
+    target.write_text(original, encoding='utf-8')
+
+
+def test_pre_go_sibling_deferral_is_pr_only_and_still_requires_light_checks(monkeypatch, capsys):
+    import pytest
+    monkeypatch.setattr(sibling_gates, 'retrieve_checks', lambda *a, **k: [])
+    status = {name: 'SKIPPED' if name in sibling_gates.HEAVY_GATES else 'SUCCESS'
+              for name in sibling_gates.SIBLING_GATES}
+    monkeypatch.setattr(sibling_gates, 'assess_checks', lambda *a, **k: status)
+    args = ['--sha', 'a' * 40, '--heavy', 'true', '--defer-heavy', 'true']
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'pull_request')
+    assert sibling_gates.main(args) == 0
+    assert 'heavy validation remains DEFERRED' in capsys.readouterr().out
+    status['Security / secret scan'] = 'FAILURE'
+    assert sibling_gates.main(args) == 1
+    status['Security / secret scan'] = 'SKIPPED'
+    assert sibling_gates.main(args) == 1
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'merge_group')
+    with pytest.raises(SystemExit):
+        sibling_gates.main(args)
+    # Queue cannot accept the same heavy SKIPPED statuses with deferral disabled.
+    status['Security / secret scan'] = 'SUCCESS'
+    assert sibling_gates.main(args[:-2]) == 1
+
+
+def test_heavy_aggregate_shell_requires_success_unless_pr_scope_exception():
+    import os
+    import shutil
+    bash = shutil.which('bash') if os.name != 'nt' else r'C:\Program Files\Git\bin\bash.exe'
+    docs = dict(_workflows())
+    for name in ('integration.yml', 'connected-acceptance.yml'):
+        script = docs[name]['jobs']['required']['steps'][0]['run']
+        for result, heavy, draft, expected in (
+                ('success', 'true', '', 0), ('failure', 'true', '', 1),
+                ('cancelled', 'true', '', 1), ('skipped', 'true', '', 1),
+                ('skipped', 'false', 'false', 0), ('skipped', 'true', 'true', 0)):
+            env = dict(os.environ, RESULT=result, HEAVY=heavy, DRAFT=draft)
+            run = subprocess.run([bash, '-c', script], env=env, capture_output=True, text=True, check=False)
+            assert run.returncode == expected, (name, result, heavy, draft, run.stdout)
+
+
+def test_web_caps_vitest_workers_only_on_the_local_runner():
+    steps = dict(_workflows())['ci.yml']['jobs']['web']['steps']
+    cap = next(i for i, step in enumerate(steps) if 'VITEST_MAX_WORKERS=2' in step.get('run', ''))
+    assert steps[cap]['if'] == "runner.environment == 'self-hosted'"
+    assert cap < next(i for i, step in enumerate(steps) if step.get('run') == 'npm test --prefix apps/web')

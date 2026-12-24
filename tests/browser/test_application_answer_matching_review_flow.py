@@ -42,7 +42,7 @@ class ApplicationAnswerMatchingReviewFlowBrowserTests(unittest.TestCase):
                 },
                 {
                     "id": "fuzzy-experience",
-                    "question": "How many years of professional experience do you have?",
+                    "question": "How many years of professional experience have you had, please?",
                     "text": "I have five years of synthetic professional experience.",
                     "source": "Synthetic user-authored fuzzy evidence",
                     "verified": True,
@@ -190,7 +190,7 @@ class ApplicationAnswerMatchingReviewFlowBrowserTests(unittest.TestCase):
                         "I have five years of synthetic professional experience.")
                     fuzzy = candidates.get_by_role("listitem", name="Answer match 2")
                     expect(fuzzy).to_contain_text("Fuzzy match")
-                    expect(fuzzy).to_contain_text("match score 78%")
+                    expect(fuzzy).to_contain_text("match score 90%")
                     expect(fuzzy).to_contain_text("Synthetic user-authored fuzzy evidence")
                     review = question_group.get_by_label(
                         "I reviewed this exact answer for this job", exact=True)

@@ -301,6 +301,22 @@ def _check_acl(handle, *, directory: bool):
         raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
 
 
+def file_handle_acl_verdict(handle) -> str:
+    """Read-only DACL verdict for an open Windows file handle: private, broad or unknown.
+
+    ``broad`` means the handle's effective grants could not be proven owner-private
+    (including inherited grants). ``unknown`` means the check itself could not run.
+    Nothing here changes an ACL, and no SIDs or paths are returned.
+    """
+    try:
+        _check_acl(handle, directory=False)
+    except PrivateStorageError:
+        return "broad"
+    except Exception:
+        return "unknown"
+    return "private"
+
+
 def require_private_directory(path: str | Path) -> None:
     """Prove the directory itself and its effective grants are owner-private."""
     if os.name != "nt":

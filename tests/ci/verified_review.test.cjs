@@ -47,10 +47,10 @@ test('workflow grants no broader permissions and never uses pull_request_target'
   assert.equal(yml.includes('pull_request_target'), false);
   assert.equal(/APPROVE/i.test(yml), false);
   assert.equal(/\bwrite-all\b/.test(yml), false);
-  for (const workflow of ['CI - fast']) {
-    assert.ok(yml.includes(`- ${workflow}`));
-  }
-  assert.match(yml, /workflow_run\.pull_requests\[0\]\.number != null/);
+  const triggers = yml.match(/^on:\r?\n([\s\S]*?)^permissions:/m)[1];
+  assert.deepEqual([...triggers.matchAll(/^  ([a-z_]+):/gm)].map(match => match[1]), ['workflow_dispatch']);
+  assert.doesNotMatch(yml, /workflow_run/);
+  assert.match(triggers, /pr_number:[\s\S]*required: true/);
 });
 
 // Offline mock of the GitHub client used by run(). Any approval call would be a TypeError,
@@ -168,10 +168,14 @@ test('mock: successful non-PR workflow_run returns before any API call', async (
   assert.equal(calls.createComment.length, 0);
   assert.equal(calls.getCount, 0);
 });
-test('workflow_run job guard uses only actual payload fields and skips absent PR associations', () => {
+test('manual workflow requires trusted main and groups dispatches by requested PR', () => {
   const yml = fs.readFileSync(path.join(__dirname, '../../.github/workflows/verified-review.yml'), 'utf8');
-  assert.match(yml, /workflow_run\.pull_requests\[0\]\.number != null/);
-  assert.doesNotMatch(yml, /pull_requests\[0\]\.(?:user|head\.repo)/);
+  assert.match(yml, /github\.repository == 'M-TechLabs\/MJobs' &&/);
+  assert.match(yml, /github\.ref == 'refs\/heads\/main' &&/);
+  assert.match(yml, /github\.event_name == 'workflow_dispatch'/);
+  assert.ok(yml.includes('group: verified-documentation-review-pr-${{ inputs.pr_number || github.run_id }}'));
+  assert.match(yml, /cancel-in-progress: false/);
+  assert.ok(yml.includes("PR_NUMBER: ${{ inputs.pr_number || '' }}"));
 });
 // Run fn with PR_NUMBER set, then restore the previous value (or remove it) even on failure.
 async function withPrNumber(value, fn) {

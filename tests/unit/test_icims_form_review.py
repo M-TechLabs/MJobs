@@ -1,11 +1,13 @@
 """Value-free, deterministic iCIMS static review projection tests."""
 import json
+from pathlib import Path
 import unittest
 
 from services.applications.form_review_providers import analyze_application_form
 
 
 ROUTE = "https://careers-example.icims.com/jobs/6534/hr-it--project-manager/job"
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "icims_application_form.html"
 
 
 class ICIMSFormReviewTests(unittest.TestCase):
@@ -85,6 +87,80 @@ class ICIMSFormReviewTests(unittest.TestCase):
         self.assertEqual(analyze_application_form(
             "icims", object(), route_url=ROUTE,
         ), {"status": "REVIEW_REQUIRED", "reason": "ANALYSIS_FAILED", "fields": []})
+
+    def test_custom_accessible_prompt_overrides_known_contact_identity(self):
+        base = (
+            '<form><label for="email">Email</label>'
+            '<input id="email" name="email" type="email" value="PRIVATE_EMAIL"'
+        )
+        cases = (
+            base + ' aria-label="Why do you want to work here?"></form>',
+            base + ' placeholder="Why do you want to work here?"></form>',
+            '<form><input id="email" name="email" type="email" value="PRIVATE_EMAIL"'
+            ' placeholder="Why do you want to work here?"></form>',
+            '<form><input id="email" name="email" type="email" value="PRIVATE_EMAIL"'
+            ' aria-label="هذا سؤال مخصص"></form>',
+        )
+        for html in cases:
+            with self.subTest(html=html):
+                report = analyze_application_form("icims", html, route_url=ROUTE)
+                self.assertEqual(report, {
+                    "status": "REVIEW_REQUIRED",
+                    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+                    "fields": [{
+                        "id": "email", "name": "email", "type": "email",
+                        "required": False, "review_reason": "UNKNOWN_QUESTION",
+                    }],
+                })
+                serialized = json.dumps(report)
+                self.assertNotIn("PRIVATE_EMAIL", serialized)
+                self.assertNotIn("Why do you want to work here?", serialized)
+                self.assertNotIn("هذا سؤال مخصص", serialized)
+
+    def test_known_visible_and_accessible_prompts_remain_standard_contact(self):
+        report = analyze_application_form(
+            "icims",
+            '<form><label for="email">Email</label>'
+            '<input id="email" name="email" type="email" '
+            'placeholder="Email" aria-label="Email address" '
+            'value="PRIVATE_EMAIL"></form>',
+            route_url=ROUTE,
+        )
+        self.assertEqual(report, {
+            "status": "ANALYZED", "reason": None,
+            "fields": [{
+                "id": "email", "name": "email", "type": "email",
+                "required": False, "review_reason": None,
+            }],
+        })
+
+    def test_synthetic_icims_fixture_requires_review_and_never_echoes_values(self):
+        markup = FIXTURE.read_text(encoding="utf-8")
+        first = analyze_application_form("icims", markup, route_url=ROUTE)
+        second = analyze_application_form("icims", markup, route_url=ROUTE)
+        self.assertEqual(first, second)
+        self.assertEqual(first, {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [
+                {"id": "candidate-email", "name": "email", "type": "email",
+                 "required": False, "review_reason": "UNKNOWN_QUESTION"},
+                {"id": "candidate-name", "name": "full_name", "type": "text",
+                 "required": False, "review_reason": None},
+                {"id": "candidate-phone", "name": "phone", "type": "tel",
+                 "required": False, "review_reason": None},
+                {"id": "candidate-auth", "name": "authorization", "type": "select",
+                 "required": True, "review_reason": "SENSITIVE_FIELD"},
+            ],
+        })
+        serialized = json.dumps(first)
+        for private in (
+            "SYNTHETIC-ICIMS-EMAIL", "SYNTHETIC-ICIMS-NAME",
+            "SYNTHETIC-ICIMS-PHONE", "Email address", "Full name",
+            "Are you legally authorized to work in this country?",
+            "Yes, I am authorized", "Why do you want to work here?",
+        ):
+            self.assertNotIn(private, serialized)
 
 
 if __name__ == "__main__":

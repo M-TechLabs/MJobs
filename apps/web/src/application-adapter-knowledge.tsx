@@ -6,6 +6,7 @@ export type ApplicationAdapterKnowledge = {
   basis?: string | null;
   adapter_status?: string | null;
   adapter_key?: string | null;
+  adapter_capabilities?: Record<string, boolean> | null;
   external_submission_enabled?: boolean;
 };
 
@@ -38,6 +39,9 @@ function capabilityDescription(knowledge: ApplicationAdapterKnowledge): string {
   if (knowledge.adapter_status === 'FIXTURE_ONLY'
       && knowledge.adapter_key === 'mock-ats') {
     return 'Fictional local mock adapter is available in fixture mode only; fixture only.';
+  }
+  if (knowledge.adapter_status === 'REVIEW_REQUIRED' && knowledge.adapter_key) {
+    return `The ${providerName(knowledge.provider)} application adapter is available for review-first checks only; human review is required and external submission remains OFF.`;
   }
   if (knowledge.adapter_status === 'UNSUPPORTED' && knowledge.provider) {
     return `No supported MJobs application adapter is available for ${providerName(knowledge.provider)}. Prepare documents for manual use.`;

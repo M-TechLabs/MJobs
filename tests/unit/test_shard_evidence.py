@@ -15,7 +15,7 @@ import yaml
 from fixtures.postgres_ci_template import require_template_inputs
 from tools.ci.check_repository import HEAVY_SCOPE_JOB_CONDITION
 from tools.ci.changed_scope import heavy_job_should_run
-from tools.ci.integration_split import RECOVERY_FILE, SPLIT_NODES
+from tools.ci.integration_split import CLOCK_FILES, RECOVERY_FILE, SPLIT_NODES
 from tools.ci.run_shard import select_files
 from tools.ci.shard_evidence import (
     PROOF_NAME,
@@ -89,20 +89,52 @@ def test_duplicate_or_missing_manifest_evidence_is_rejected(tmp_path, field):
         verify_shard(m, p, [target], split=False)
 
 
-def test_recovery_split_requires_only_its_two_declared_exclusions(tmp_path):
-    nodes = [RECOVERY_FILE+"::RqWorkhorseRecoveryTests::test_other", *SPLIT_NODES]
+def test_recovery_split_requires_only_its_declared_exclusions(tmp_path):
+    recovery_nodes = CLOCK_FILES[RECOVERY_FILE]
+    nodes = [RECOVERY_FILE+"::RqWorkhorseRecoveryTests::test_other", *recovery_nodes]
     p = tmp_path/"integration-0.xml"
-    m = evidence(nodes, SPLIT_NODES)
+    m = evidence(nodes, recovery_nodes)
     write_report(p, m)
     assert verify_shard(m, p, [RECOVERY_FILE], split=True)[0] == {nodes[0]}
-    for node in SPLIT_NODES:
+    for node in recovery_nodes:
         exact = evidence([node])
         write_report(p, exact)
         assert verify_shard(exact, p, [node], split=True)[0] == {node}
-    invalid = evidence(nodes, [nodes[0], *SPLIT_NODES[1:]])
+    invalid = evidence(nodes, [nodes[0], *recovery_nodes[1:]])
     write_report(p, invalid)
     with pytest.raises(ValueError, match="collection or completion"):
         verify_shard(invalid, p, [RECOVERY_FILE], split=True)
+
+
+def test_empty_remainder_split_file_is_covered_only_when_all_its_nodes_are_owned_elsewhere(tmp_path):
+    file = "tests/integration/test_rq_ack_redis_reconnect_sustain_009.py"
+    nodes = CLOCK_FILES[file]
+    p = tmp_path/"integration-0.xml"
+    m = evidence(nodes, nodes)
+    write_report(p, m)
+    assert verify_shard(m, p, [file], split=True) == (set(), set())
+    for node in nodes:
+        exact = evidence([node])
+        write_report(p, exact)
+        assert verify_shard(exact, p, [node], split=True)[0] == {node}
+    # Absent collection of an all-split file must never pass as a covered remainder.
+    empty = evidence([], [])
+    write_report(p, empty)
+    with pytest.raises(ValueError, match="collection or completion|outside its exact assigned targets"):
+        verify_shard(empty, p, [file], split=True)
+
+
+@pytest.mark.parametrize("file", [
+    RECOVERY_FILE,
+    "tests/integration/test_company_monitoring_policy_transport.py",
+])
+def test_mixed_split_file_cannot_be_collection_only(tmp_path, file):
+    nodes = CLOCK_FILES[file]
+    p = tmp_path/"integration-0.xml"
+    m = evidence(nodes, nodes)
+    write_report(p, m)
+    with pytest.raises(ValueError, match="collection or completion"):
+        verify_shard(m, p, [file], split=True)
 
 
 def test_full_matrix_fails_on_missing_shard_and_mismatched_metadata(tmp_path):
@@ -217,10 +249,10 @@ def test_ci_matrix_preserves_documented_cap_and_required_gate():
     assert jobs["required"]["name"] == "Integration / PostgreSQL and Redis"
     assert jobs["required"]["needs"] == ["changes", "shard"]
     assert jobs["shard"]["if"] == HEAVY_SCOPE_JOB_CONDITION
-    assert heavy_job_should_run("pull_request", draft=False, heavy=True)
+    assert heavy_job_should_run("pull_request", draft=False, heavy=True, audit_go=True)
     assert not heavy_job_should_run("pull_request", draft=False, heavy=False)
     assert heavy_job_should_run("merge_group", draft=False, heavy=True)
-    assert not heavy_job_should_run("merge_group", draft=False, heavy=False)
+    assert heavy_job_should_run("merge_group", draft=False, heavy=False)
     assert "tools.ci.shard_evidence" in jobs["required"]["steps"][-1]["run"]
     browser = yaml.load((ROOT/".github/workflows/browser-regression.yml").read_text(), Loader=yaml.BaseLoader)
     assert browser["jobs"]["reconcile"]["needs"] == "browser"
