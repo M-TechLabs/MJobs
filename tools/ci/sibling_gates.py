@@ -26,6 +26,7 @@ SIBLING_GATES = (
 # Only these may be skipped, and only for a documentation-only exact head (tools.ci.changed_scope).
 HEAVY_GATES = frozenset({'Integration / PostgreSQL and Redis', 'Disposable Compose / mock end-to-end'})
 SETTLED_BAD = {'FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STALE', 'STARTUP_FAILURE', 'NEUTRAL', 'UNKNOWN'}
+WAITING = frozenset({'MISSING', 'PENDING'})
 
 
 def _passes(name: str, value: str, docs_only: bool) -> bool:
@@ -35,7 +36,12 @@ def _passes(name: str, value: str, docs_only: bool) -> bool:
 def evaluate(status: dict[str, str], docs_only: bool = False) -> str:
     """Return 'pass', 'fail' or 'wait'. Any other skip fails; SKIPPED is legitimate only for
     heavy gates when the exact head is documentation-only."""
+    if not isinstance(status, dict) or set(status) != set(SIBLING_GATES):
+        return 'fail'
     if any(value in SETTLED_BAD or (value == 'SKIPPED' and not _passes(name, value, docs_only))
+           for name, value in status.items()):
+        return 'fail'
+    if any(value not in WAITING and not _passes(name, value, docs_only)
            for name, value in status.items()):
         return 'fail'
     if all(_passes(name, value, docs_only) for name, value in status.items()):
@@ -54,10 +60,12 @@ def main(argv=None) -> int:
                         help='PR without audit GO only; never enable for merge_group')
     args = parser.parse_args(argv)
     deferred = args.defer_heavy == 'true'
-    if deferred and os.getenv('GITHUB_EVENT_NAME') != 'pull_request':
+    event = os.getenv('GITHUB_EVENT_NAME')
+    if deferred and event != 'pull_request':
         parser.error('Heavy deferral is allowed only for pull_request')
     if deferred:
         print('Heavy validation DEFERRED: no exact-head audit GO; this is light PR readiness only.')
+    docs_only = (args.heavy == 'false' and event == 'pull_request') or deferred
     if not re.fullmatch(r'[0-9a-f]{40}', args.sha):
         parser.error('Expected a complete lowercase commit SHA')
     if not 0 <= args.timeout_seconds <= 7200 or not 5 <= args.poll_seconds <= 120:
@@ -86,7 +94,7 @@ def main(argv=None) -> int:
         if status != last:
             print(json.dumps({'commit': args.sha, 'checks': status}, sort_keys=True), flush=True)
             last = status
-        verdict = evaluate(status, docs_only=args.heavy == 'false' or deferred)
+        verdict = evaluate(status, docs_only=docs_only)
         if verdict == 'pass':
             print('Light sibling gates passed; heavy validation remains DEFERRED.' if deferred
                   else 'Every sibling hosted gate succeeded or was legitimately skipped.')

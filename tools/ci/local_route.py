@@ -4,16 +4,20 @@ Which events and repositories may use a local runner stays written in each
 job's ``runs-on``. This adds availability and, for a merge group, proof that
 the merge queue entry matches this run's merge commit, that every pull request
 in that commit range comes from this repository, that the queue holds no fork
-pull request, and that no older active merge-group integration run still holds
-a live merge queue entry after routing shards to a local runner. A dead or
-GitHub-hosted older run does not block later groups from using the local pool.
-Every uncertain case is hosted.
+pull request, and, for the Docker pool, that no older active merge-group
+integration run still holds a live merge queue entry after routing shards to a
+local runner. The light pool needs only the fork-free commit-range proof
+because its heartbeat already reports capacity. A dead or GitHub-hosted older
+run does not block later groups from using the local pool. Every uncertain
+case is hosted.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
+import sys
 import time
 import urllib.parse
 import urllib.request
@@ -409,13 +413,23 @@ def local_wave_available(queue_reply: object, runs_reply: object, current_run: i
         return False
 
 
-def merge_group_is_fork_free() -> bool:
+def _fork_free_merge_group_queue() -> object | None:
     group_pr = group_pr_number(os.environ.get('GITHUB_REF', ''))
     run_sha = os.environ.get('GITHUB_SHA', '')
     if group_pr is None or not _valid_sha(run_sha):
-        return False
+        return None
     queue_reply = fetch_queue()
-    if not queue_run_is_fork_free(queue_reply, group_pr, run_sha, commit_on_main):
+    return queue_reply if queue_run_is_fork_free(queue_reply, group_pr, run_sha, commit_on_main) else None
+
+
+def merge_group_fork_free() -> bool:
+    """True only when this merge commit binds to a fork-free commit range on main."""
+    return _fork_free_merge_group_queue() is not None
+
+
+def merge_group_is_fork_free() -> bool:
+    queue_reply = _fork_free_merge_group_queue()
+    if queue_reply is None:
         return False
     try:
         current_run = int(os.environ.get('GITHUB_RUN_ID', ''))
@@ -428,11 +442,15 @@ def merge_group_is_fork_free() -> bool:
                                 fetch_run_jobs)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--light-pool', action='store_true',
+                        help='check only the fork-free merge-group proof (no Docker wave listing)')
+    args = parser.parse_args([] if argv is None else argv)
     local = local_available(os.environ.get('MJOBS_LOCAL_SWITCH', ''),
                             os.environ.get('MJOBS_LOCAL_UNTIL', ''), time.time())
     if local and os.environ.get('GITHUB_EVENT_NAME') == 'merge_group':
-        local = merge_group_is_fork_free()
+        local = merge_group_fork_free() if args.light_pool else merge_group_is_fork_free()
     line = f'local={str(local).lower()}'
     print(line)
     output = os.environ.get('GITHUB_OUTPUT')
@@ -443,4 +461,4 @@ def main() -> int:
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))
