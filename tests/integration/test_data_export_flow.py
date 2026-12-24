@@ -31,7 +31,7 @@ _BACKUP_SECTIONS = {
     "company_discovery_history",
     "application_routes", "application_route_choices", "documents", "document_files",
     "attempts", "resume_revisions", "uploaded_resumes", "resume_workspace_revisions",
-    "interview_prep_packs",
+    "resume_outcome_bindings", "resume_outcome_events", "interview_prep_packs",
 }
 _PRIVATE_KEY_PARTS = (
     "password", "credential", "secret", "token", "cookie", "browser", "session",

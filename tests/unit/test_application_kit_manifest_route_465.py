@@ -4,6 +4,7 @@ from __future__ import annotations
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -105,6 +106,86 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
         artifact = self._get().json()["artifacts"]["tailored_resume"]
         self.assertIn("pending_fact", artifact["states"])
         self.assertTrue(artifact["review_required"])
+
+    def _answer_export(self, version, items, *, fingerprint=None):
+        context = {"mode": "REVIEWED_APPLICATION_ANSWERS", "items": items}
+        if fingerprint is not None:
+            context["job_fingerprint"] = fingerprint
+        with self.store.engine.begin() as c:
+            c.execute(m.documents.insert().values(
+                id=f"export-{version}", application_id="app",
+                kind="application-answer-export", version=version,
+                profile_version=self.version, files={"txt": "answers/x.txt"},
+                fact_ids=[], sha256={"txt": "0" * 64},
+                template="reviewed-application-answers-v1",
+                created_at="2026-12-18T00:00:00Z", generation_context=context))
+
+    def test_missing_answer_export_stays_missing(self):
+        artifact = self._get().json()["artifacts"]["draft_answers"]
+        self.assertEqual(artifact["state"], "missing")
+
+    def test_reviewed_answer_export_reports_real_status_without_answer_text(self):
+        self._answer_export(1, [
+            {"question": "Favorite language?", "answer_id": None,
+             "answer_mode": "USER_ENTERED", "source": "Entered"},
+            {"question": "Do you have a disability?", "answer_id": None,
+             "answer_mode": "USER_ENTERED", "source": "Entered"},
+        ])
+        self._answer_export(2, [
+            {"question": "Favorite language?", "answer_id": None,
+             "answer_mode": "USER_ENTERED", "source": "Entered"},
+        ])
+        body = self._get().json()
+        artifact = body["artifacts"]["draft_answers"]
+        # Latest export (version 2) is the one bound; the artifact is not missing.
+        self.assertNotEqual(artifact["state"], "missing")
+        self.assertEqual(artifact["version"], 2)
+        self.assertEqual(len(artifact["answers"]), 1)
+        self.assertTrue(artifact["review_required"])
+        # The job snapshot and fact fingerprints are not recorded, so the
+        # artifact must not be reported as ready.
+        self.assertIn("unsupported", artifact["states"])
+        self.assertNotEqual(artifact["state"], "ready")
+        self.assertIs(body["submission_authorized"], False)
+        self.assertNotIn("Favorite language", str(body))
+
+    def test_sensitive_entered_answer_is_flagged_for_review(self):
+        self._answer_export(1, [
+            {"question": "Do you have a disability?", "answer_id": None,
+             "answer_mode": "USER_ENTERED", "source": "Entered"},
+        ])
+        artifact = self._get().json()["artifacts"]["draft_answers"]
+        self.assertTrue(artifact["answers"][0]["review_required"])
+        self.assertIn("sensitive_review", artifact["states"])
+
+    def _with_tracking(self, history):
+        return patch(
+            "services.tracking.follow_up_drafts.list_application_tracking",
+            side_effect=lambda store, profile, ids: {app_id: {"history": history} for app_id in ids})
+
+    def test_follow_up_is_missing_without_a_user_reported_applied_status(self):
+        with self._with_tracking([]):
+            artifact = self._get().json()["artifacts"]["follow_up"]
+        self.assertEqual(artifact["state"], "missing")
+
+    def test_user_reported_applied_status_binds_content_addressed_follow_up(self):
+        history = [{"type": "status", "status": "APPLIED", "attribution": "USER_REPORTED",
+                    "timestamp": "2026-12-01T00:00:00+00:00", "sequence": 3}]
+        with self._with_tracking(history):
+            first = self._get().json()
+            second = self._get().json()
+        artifact = first["artifacts"]["follow_up"]
+        self.assertEqual(len(artifact["artifact_id"]), 64)
+        self.assertEqual(artifact["version"], 3)
+        # Drafts are never verified, so the artifact always needs review.
+        self.assertEqual(artifact["state"], "review_required")
+        self.assertIn("pending_fact", artifact["states"])
+        self.assertIs(first["submission_authorized"], False)
+        self.assertIs(first["send_authorized"], False)
+        # Identity is deterministic across reads and excludes the body text.
+        self.assertEqual(second["artifacts"]["follow_up"]["artifact_id"], artifact["artifact_id"])
+        self.assertEqual(second["manifest_id"], first["manifest_id"])
+        self.assertNotIn("Following up", str(first))
 
     def test_foreign_profile_or_unknown_application_is_404(self):
         self.assertEqual(self._get(profile="other-profile").status_code, 404)
