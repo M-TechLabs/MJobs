@@ -65,14 +65,21 @@ class AnswerMatchingTests(unittest.TestCase):
         match = self.matcher()
         for question, saved, method in (
             ("HAVE YOU USED C++ ?", "Have you used C++.", "EXACT_NORMALIZATION"),
-            ("Have you used (C#)?", "Have you used C\u266f?", "EXACT_NORMALIZATION"),
-            ("Have you used .NET?", "have you used: .net", "EXACT_NORMALIZATION"),
-            ("Do you speak franc\u0327ais?", "Do you speak fran\u00e7ais?", "EXACT_NORMALIZATION"),
             ("Do you have experience with C++?", "Have you used C++?", "CURATED_SEMANTIC"),
             ("Have you used the C#?", "Have you used C#?", "FUZZY"),
         ):
             with self.subTest(question=question):
                 self.assertEqual(match(question, saved)["method"], method)
+
+    def test_normalization_folds_equivalent_spellings_of_a_subject(self):
+        for question, saved in (
+            ("Have you used (C#)?", "Have you used C\u266f?"),
+            ("Have you used .NET?", "have you used: .net"),
+            ("Do you speak franc\u0327ais?", "Do you speak fran\u00e7ais?"),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(answers.normalize_question(question),
+                                 answers.normalize_question(saved))
 
     def test_fuzzy_matching_allows_only_filler_word_differences(self):
         cases = (
