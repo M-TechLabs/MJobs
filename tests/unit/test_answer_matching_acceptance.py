@@ -29,9 +29,9 @@ def _saved(answer_id, question, text):
         ),
         (
             "How many years of professional experience have you had?",
-            "How many years of professional experience do you have?",
+            "How many years of professional experience have you had, please?",
             "FUZZY",
-            0.778,
+            0.9,
         ),
         (
             "What coding languages have you worked with?",

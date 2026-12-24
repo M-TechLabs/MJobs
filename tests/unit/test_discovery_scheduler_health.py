@@ -38,6 +38,19 @@ class DiscoverySchedulerHealthTests(unittest.TestCase):
 
         publish.assert_not_called()
 
+    def test_reminder_stage_failure_does_not_block_tick_heartbeat(self):
+        at = datetime(2026, 10, 11, 12, 0, tzinfo=timezone.utc)
+        with patch("services.discovery.scheduler.schedule_due_sources", return_value={}), \
+                patch("services.discovery.scheduler.schedule_due_job_task_reminders",
+                      side_effect=RuntimeError("reminder storage unavailable")), \
+                patch("services.discovery.scheduler.publish_scheduler_heartbeat") as publish:
+            result = scheduler_tick(object(), object(), at=at)
+
+        self.assertEqual(result["job_task_reminders"], {
+            "status": "unavailable", "profiles": [],
+        })
+        publish.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

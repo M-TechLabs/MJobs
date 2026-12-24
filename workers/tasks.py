@@ -1,4 +1,5 @@
 """One durable operation claim per job, with sanitized failure persistence."""
+import json
 import os
 from pathlib import Path
 import time
@@ -60,6 +61,10 @@ from services.discovery.search_history import record_search_history
 from services.discovery.search_history_events import build_search_history_record
 from services.discovery.search_profiles import FixtureSearchUnavailable
 from services.operations.progress import record_running_operation_progress
+from services.discovery.pause import (
+    DISCOVERY_PAUSE_CODES, DiscoveryPaused, discovery_pause_reason,
+    saved_search_pause_reason,
+)
 from workers.operations import (
     claim, check_cancelled, check_source_transport_cancelled, company_refresh_saved, dry_run_saved,
     register_operation_cancellation, unregister_operation_cancellation,
@@ -81,6 +86,77 @@ from services.applications.rehearsal_store import (
 
 class FixtureOperationDisabled(Exception):
     """A queued fixture task must not run after switching to personal mode."""
+
+
+_RESUME_COLLECTION_CHECKPOINT = "resume_collection_checkpoint"
+
+
+def _resume_collection_checkpoint(collection_result, baseline_counts=None):
+    """Persist a small, JSON-safe summary after source collection commits."""
+    if not isinstance(collection_result, dict):
+        return None
+    jobs_seen = collection_result.get("jobs_seen")
+    duplicates = collection_result.get("duplicates")
+    posting_activity = collection_result.get("posting_activity")
+    validation = collection_result.get("collection_result")
+    if type(jobs_seen) is not int or jobs_seen < 0:
+        return None
+    if type(duplicates) is not int or duplicates < 0:
+        return None
+    if not isinstance(posting_activity, dict):
+        return None
+    if validation is not None and not isinstance(validation, dict):
+        return None
+    baseline = {}
+    if isinstance(baseline_counts, dict):
+        for profile_id, count in baseline_counts.items():
+            if (isinstance(profile_id, str) and profile_id
+                    and type(count) is int and count >= 0):
+                baseline[profile_id] = count
+    checkpoint = {
+        "jobs_seen": jobs_seen,
+        "duplicates": duplicates,
+        "posting_activity": posting_activity,
+        "collection_result": validation,
+        "baseline_match_counts": baseline,
+    }
+    try:
+        json.dumps(checkpoint, allow_nan=False)
+    except (TypeError, ValueError):
+        return None
+    return checkpoint
+
+
+def _validated_resume_collection_checkpoint(params):
+    """Return a trusted committed-collection checkpoint, or None if absent/invalid."""
+    if not isinstance(params, dict):
+        return None
+    checkpoint = params.get(_RESUME_COLLECTION_CHECKPOINT)
+    if not isinstance(checkpoint, dict):
+        return None
+    expected = {
+        "jobs_seen", "duplicates", "posting_activity",
+        "collection_result", "baseline_match_counts",
+    }
+    if set(checkpoint) != expected:
+        return None
+    if type(checkpoint.get("jobs_seen")) is not int or checkpoint["jobs_seen"] < 0:
+        return None
+    if type(checkpoint.get("duplicates")) is not int or checkpoint["duplicates"] < 0:
+        return None
+    if not isinstance(checkpoint.get("posting_activity"), dict):
+        return None
+    validation = checkpoint.get("collection_result")
+    if validation is not None and not isinstance(validation, dict):
+        return None
+    baseline = checkpoint.get("baseline_match_counts")
+    if not isinstance(baseline, dict):
+        return None
+    for profile_id, count in baseline.items():
+        if (not isinstance(profile_id, str) or not profile_id
+                or type(count) is not int or count < 0):
+            return None
+    return checkpoint
 
 
 def _profile_id_resolved(profile_id):
@@ -125,6 +201,58 @@ def _paused_application_operation(store, operation_id):
         except RehearsalStoreError as error:
             return error.code
     return None
+
+
+def _paused_discovery_operation(store, operation_id):
+    """Leave a queued DISCOVER operation untouched while its profile, search or source is paused."""
+    with store.engine.connect() as connection:
+        operation = connection.execute(select(
+            m.operations.c.kind, m.operations.c.entity_id,
+            m.operations.c.params, m.operations.c.state,
+            m.operations.c.cancel_requested,
+        ).where(m.operations.c.id == operation_id)).mappings().one_or_none()
+        if (operation is None or operation["kind"] != "DISCOVER"
+                or operation["state"] != "QUEUED" or operation["cancel_requested"]):
+            return None
+        return discovery_pause_reason(
+            store, connection, operation["kind"], operation["entity_id"], operation["params"])
+
+
+def _discovery_pause_now(store, operation):
+    with store.engine.connect() as connection:
+        return discovery_pause_reason(
+            store, connection, operation["kind"], operation["entity_id"], operation["params"])
+
+
+def _requeue_paused_discovery(store, operation_id, attempt_count, reason):
+    """Return a claimed DISCOVER to the queue, fenced on attempt and cancellation.
+
+    Returns QUEUED, CANCELLED (cancel arrived first, so the operation is terminal),
+    or OWNERSHIP_EXPIRED when another owner has taken over the attempt.
+    """
+    timestamp = now()
+    with store.engine.begin() as connection:
+        requeued = connection.execute(update(m.operations).where(
+            m.operations.c.id == operation_id, m.operations.c.state == "RUNNING",
+            m.operations.c.attempt_count == attempt_count,
+            m.operations.c.cancel_requested.is_(False),
+        ).values(
+            state="QUEUED", error=reason, lease_expires_at=None, next_attempt_at=None,
+            current_step="PAUSED", completed_at=None, updated_at=timestamp,
+            recovery_metadata={"action": "RESUME"},
+        )).rowcount
+        if requeued == 1:
+            return "QUEUED"
+        cancelled = connection.execute(update(m.operations).where(
+            m.operations.c.id == operation_id, m.operations.c.state == "RUNNING",
+            m.operations.c.attempt_count == attempt_count,
+            m.operations.c.cancel_requested.is_(True),
+        ).values(
+            state="CANCELLED", error="CANCEL_REQUESTED", lease_expires_at=None,
+            next_attempt_at=None, current_step="FINALIZING", completed_at=timestamp,
+            updated_at=timestamp, recovery_metadata={},
+        )).rowcount
+        return "CANCELLED" if cancelled == 1 else "OWNERSHIP_EXPIRED"
 
 
 def _classify_unexpected_failure(error):
@@ -223,7 +351,7 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
     if search_profile["profile_id"] != profile_id:
         raise ValueError("DISCOVER_SEARCH_PROFILE_PROFILE_MISMATCH")
     if not search_profile["enabled"]:
-        raise ValueError("DISCOVER_SEARCH_PROFILE_DISABLED")
+        raise DiscoveryPaused("DISCOVER_SEARCH_PROFILE_DISABLED")
     current_criteria = search_profile.get("criteria")
     current_configured = (isinstance(current_criteria, dict)
                           and "campaign_configuration" in current_criteria)
@@ -273,7 +401,9 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
             )
             failure.malformed_campaign_snapshot = True
             raise failure from None
-        if current_configured and campaign_snapshot != current_snapshot:
+        # updated_at alone changes on pause/resume edits; the campaign policy is unchanged.
+        if current_configured and {k: v for k, v in campaign_snapshot.items() if k != "updated_at"} != {
+                k: v for k, v in current_snapshot.items() if k != "updated_at"}:
             from services.discovery.search_profiles import FixtureSearchUnavailable
             raise FixtureSearchUnavailable(
                 "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
@@ -358,11 +488,13 @@ def execute_operation(operation_id, *, registry_module=None,
                 raise ValueError("FIXTURE_MOCK_SESSION_APPLY_MOCK_ONLY")
             if fixture_browser_session.operation_id != operation_id:
                 raise ValueError("FIXTURE_MOCK_SESSION_OPERATION_MISMATCH")
-        pause_refusal = _paused_application_operation(store, operation_id)
+        pause_refusal = (_paused_application_operation(store, operation_id)
+                         or _paused_discovery_operation(store, operation_id))
         if pause_refusal:
+            paused = (pause_refusal == "APPLICATION_AUTOMATION_PAUSED"
+                      or pause_refusal in DISCOVERY_PAUSE_CODES)
             return {"operation_id": operation_id,
-                    "status": ("PAUSED" if pause_refusal == "APPLICATION_AUTOMATION_PAUSED"
-                               else "BLOCKED"),
+                    "status": "PAUSED" if paused else "BLOCKED",
                     "error": pause_refusal}
         operation = claim(store, operation_id, _return_diagnostic_refusal=True)
         if operation is None:
@@ -376,6 +508,17 @@ def execute_operation(operation_id, *, registry_module=None,
                 "error_category": refusal_code,
                 "failure": {"code": refusal_code, "category": refusal_category},
             }
+        if operation["kind"] == "DISCOVER":
+            # A pause committed after the pre-claim check requeues before any search work.
+            claimed_pause = _discovery_pause_now(store, operation)
+            if claimed_pause:
+                outcome = _requeue_paused_discovery(
+                    store, operation_id, operation["attempt_count"], claimed_pause)
+                if outcome == "QUEUED":
+                    return {"operation_id": operation_id, "status": "PAUSED",
+                            "error": claimed_pause}
+                return {"operation_id": operation_id, "status": outcome,
+                        "error": "CANCEL_REQUESTED" if outcome == "CANCELLED" else None}
         local_cancellation = register_operation_cancellation(operation_id)
         started_at = time.monotonic()
         params = operation["params"] if isinstance(operation.get("params"), dict) else {}
@@ -420,6 +563,8 @@ def execute_operation(operation_id, *, registry_module=None,
         durable_ai_result = None
         diagnostic_outcome = None
         deadline = None
+        collection_checkpoint = None
+        resumed_history_baseline = None
         try:
             deadline = time.monotonic() + timeout()
 
@@ -429,6 +574,13 @@ def execute_operation(operation_id, *, registry_module=None,
                 check_cancelled(
                     store, operation_id, operation["attempt_count"], local_cancellation,
                 )
+                if (operation["kind"] == "DISCOVER"
+                        and isinstance(params.get("search_profile_id"), str)
+                        and params.get("search_profile_id")):
+                    with store.engine.connect() as connection:
+                        search_pause = saved_search_pause_reason(connection, params)
+                    if search_pause:
+                        raise DiscoveryPaused(search_pause)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise OperationTimedOut("OPERATION_TIMEOUT")
@@ -528,54 +680,74 @@ def execute_operation(operation_id, *, registry_module=None,
                                 or params["native_posting_id"] <= 0):
                             raise FixtureOperationDisabled()
                         collection_options["native_posting_id"] = params["native_posting_id"]
-                    collection_started_at = time.monotonic()
-                    revalidate_browser_discovery_admission(
-                        store,
-                        operation,
-                        source_registry=source_registry,
-                        check=check,
+                    resume_checkpoint = (
+                        _validated_resume_collection_checkpoint(params)
+                        if operation["attempt_count"] > 1 else None
                     )
-                    try:
-                        progress_recorded = record_running_operation_progress(
-                            store, operation_id,
-                            attempt_count=operation["attempt_count"],
-                            current_step="FETCHING_POSTINGS",
-                            progress=max(1, operation.get("progress") or 0))
-                    except DBAPIError:
-                        # Progress is optional. The transaction has rolled back;
-                        # only the durable authority check can decide whether
-                        # this worker may continue to its collector.
-                        progress_recorded = False
-                    if not progress_recorded:
-                        # This marker is ancillary. A declined monotonic update
-                        # does not revoke a still-current worker's authority.
-                        check_cancelled(store, operation_id, operation["attempt_count"])
-                    if search_profile is not None and "campaign_snapshot" in params:
-                        # Recheck immediately before provider access. Once this
-                        # admission check succeeds, later edits govern the next
-                        # admission; this operation keeps the admitted snapshot.
-                        check()
-                        search_profile = _load_saved_search_for_discovery(
-                            store, params["source_id"], primary,
-                            params["search_profile_id"],
-                            campaign_snapshot=params["campaign_snapshot"],
+                    if resume_checkpoint is not None:
+                        # Collection already committed before a saved-search pause.
+                        # Resume local scoring without re-collecting under cooldown.
+                        collection_validation = resume_checkpoint["collection_result"]
+                        if collection_validation is not None:
+                            collection_stop_reason = "SUCCESS_ARTIFACT_VERIFIED"
+                        history_results = resume_checkpoint["jobs_seen"]
+                        history_duplicate_count = resume_checkpoint["duplicates"]
+                        history_posting_activity = resume_checkpoint["posting_activity"]
+                        resumed_history_baseline = resume_checkpoint["baseline_match_counts"]
+                    else:
+                        collection_started_at = time.monotonic()
+                        revalidate_browser_discovery_admission(
+                            store,
+                            operation,
+                            source_registry=source_registry,
+                            check=check,
                         )
-                    collection_result = collect_source(
-                        store, params["source_id"], primary, check=check,
-                        profile_version=params.get("profile_version"),
-                        parent_operation_id=operation_id,
-                        parent_operation_attempt=operation["attempt_count"],
-                        refresh_matches=search_profile is None,
-                        **collection_options,
-                    )
-                    collection_validation = collection_result.get("collection_result")
-                    if collection_validation is not None:
-                        collection_stop_reason = "SUCCESS_ARTIFACT_VERIFIED"
-                    history_results = collection_result.get("jobs_seen")
-                    history_duplicate_count = collection_result.get("duplicates")
-                    history_posting_activity = collection_result.get("posting_activity")
-                    _record_supported_collection_candidates(
-                        store, operation_id, params["source_id"], profile_ids)
+                        try:
+                            progress_recorded = record_running_operation_progress(
+                                store, operation_id,
+                                attempt_count=operation["attempt_count"],
+                                current_step="FETCHING_POSTINGS",
+                                progress=max(1, operation.get("progress") or 0))
+                        except DBAPIError:
+                            # Progress is optional. The transaction has rolled back;
+                            # only the durable authority check can decide whether
+                            # this worker may continue to its collector.
+                            progress_recorded = False
+                        if not progress_recorded:
+                            # This marker is ancillary. A declined monotonic update
+                            # does not revoke a still-current worker's authority.
+                            check_cancelled(store, operation_id, operation["attempt_count"])
+                        if search_profile is not None and "campaign_snapshot" in params:
+                            # Recheck immediately before provider access. Once this
+                            # admission check succeeds, later edits govern the next
+                            # admission; this operation keeps the admitted snapshot.
+                            check()
+                            search_profile = _load_saved_search_for_discovery(
+                                store, params["source_id"], primary,
+                                params["search_profile_id"],
+                                campaign_snapshot=params["campaign_snapshot"],
+                            )
+                        collection_result = collect_source(
+                            store, params["source_id"], primary, check=check,
+                            profile_version=params.get("profile_version"),
+                            parent_operation_id=operation_id,
+                            parent_operation_attempt=operation["attempt_count"],
+                            refresh_matches=search_profile is None,
+                            **collection_options,
+                        )
+                        collection_validation = collection_result.get("collection_result")
+                        if collection_validation is not None:
+                            collection_stop_reason = "SUCCESS_ARTIFACT_VERIFIED"
+                        history_results = collection_result.get("jobs_seen")
+                        history_duplicate_count = collection_result.get("duplicates")
+                        history_posting_activity = collection_result.get("posting_activity")
+                        _record_supported_collection_candidates(
+                            store, operation_id, params["source_id"], profile_ids)
+                        collection_checkpoint = _resume_collection_checkpoint(
+                            collection_result,
+                            {profile_id: len(job_ids)
+                             for profile_id, job_ids in before_job_ids.items()},
+                        )
                     if search_profile is not None:
                         candidate_job_ids = _saved_search_candidate_job_ids(
                             store, params["source_id"], search_profile
@@ -755,6 +927,7 @@ def execute_operation(operation_id, *, registry_module=None,
                 )
             elif operation["kind"] == "PREPARE":
                 prepare(store, operation["params"]["job_id"], operation["entity_id"], Path(os.environ["MJOBS_OUTPUT_DIR"]),
+                        application_registry=application_registry,
                         ai_evaluation_run_id=operation['params'].get('ai_evaluation_run_id'),
                         expected_job_fingerprint=(operation["params"].get("preparation_priority") or {}).get("job_fingerprint"),
                         check=check, profile_version=operation["params"].get("profile_version"),
@@ -774,7 +947,8 @@ def execute_operation(operation_id, *, registry_module=None,
                             'cover_letter_story_job_fingerprint'),
                         resume_story_ids=operation['params'].get('resume_story_ids'),
                         resume_story_job_fingerprint=operation['params'].get(
-                            'resume_story_job_fingerprint'))
+                            'resume_story_job_fingerprint'),
+                        campaign_id=operation['params'].get('campaign_id'))
             elif operation['kind'] == AI_EVALUATION_KIND:
                 durable_ai_result = evaluate_for_operation(store, operation, check)
             elif operation["kind"] == COMPARISON_KIND:
@@ -812,10 +986,17 @@ def execute_operation(operation_id, *, registry_module=None,
                 for profile_id in history_profiles:
                     # Profile matching counts are an independent read and keep
                     # their existing unknown-on-failure behavior.
-                    history_counts[profile_id] = len(
-                        _profile_job_ids(store, profile_id)
-                        - before_job_ids.get(profile_id, set())
-                    )
+                    if (isinstance(resumed_history_baseline, dict)
+                            and type(resumed_history_baseline.get(profile_id)) is int):
+                        history_counts[profile_id] = max(
+                            0, len(_profile_job_ids(store, profile_id))
+                            - resumed_history_baseline[profile_id],
+                        )
+                    else:
+                        history_counts[profile_id] = len(
+                            _profile_job_ids(store, profile_id)
+                            - before_job_ids.get(profile_id, set())
+                        )
         except BrowserProfileUnsafe as failure:
             # The durable APPLY_MOCK request remains owned and reviewable, but a
             # failed profile privacy admission is terminal BLOCKED, never retried.
@@ -880,6 +1061,8 @@ def execute_operation(operation_id, *, registry_module=None,
                 "observed_count": result.observed_count,
                 "tail_matches": result.tail_matches,
             } if result is not None else None)
+        except DiscoveryPaused as failure:
+            state, error = "FAILED", failure.code
         except Exception as failure:
             retry_failure = failure
             state, error = "FAILED", failure.code if isinstance(
@@ -972,6 +1155,24 @@ def execute_operation(operation_id, *, registry_module=None,
                 history_counts = {}
                 if collection_budget is not None:
                     collection_stop_reason = error
+            if (operation["kind"] == "DISCOVER" and state in {"FAILED", "BLOCKED"}
+                    and not pause_rescheduled):
+                paused_now = None
+                if error == "SOURCE_DISABLED":
+                    candidate_pause = discovery_pause_reason(
+                        store, connection, operation["kind"], operation["entity_id"], operation["params"])
+                    if candidate_pause == "SOURCE_PAUSED":
+                        paused_now = candidate_pause
+                elif error in {"DISCOVER_SEARCH_PROFILE_DISABLED", "SAVED_SEARCH_PAUSED"}:
+                    paused_now = saved_search_pause_reason(connection, operation["params"])
+                if paused_now is not None:
+                    # A source or saved search paused mid-run requeues. The original failure is audited
+                    # first so the evidence survives the resume.
+                    store._audit(connection, operation_id, "DISCOVER_PAUSED_AFTER_FAILURE", {
+                        "original_error": error, "pause_reason": paused_now,
+                        "attempt_count": int(operation["attempt_count"]),
+                    })
+                    state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
             if retry is not None:
                 state, error = "QUEUED", retry["error"]
             if state == "FAILED":
@@ -988,8 +1189,25 @@ def execute_operation(operation_id, *, registry_module=None,
                       "recovery_metadata": ({"action": "NONE"} if state == "COMPLETED" else
                                             {"action": "RESUME"} if pause_rescheduled else
                                             {"action": "MANUAL_REVIEW"} if state in {"DEAD_LETTERED", "BLOCKED"} else {})}
+            current_params = current["params"] if isinstance(current.get("params"), dict) else {}
+            params_update = None
+            if state == "QUEUED" and collection_checkpoint is not None:
+                params_update = {
+                    **current_params,
+                    _RESUME_COLLECTION_CHECKPOINT: collection_checkpoint,
+                }
+            effective_params = params_update if params_update is not None else current_params
+            if (state in {"COMPLETED", "FAILED", "BLOCKED", "CANCELLED", "DEAD_LETTERED"}
+                    and _RESUME_COLLECTION_CHECKPOINT in effective_params):
+                params_update = {
+                    key: value for key, value in effective_params.items()
+                    if key != _RESUME_COLLECTION_CHECKPOINT
+                }
+                effective_params = params_update
             if resume_result is not None:
-                values["params"] = {**current["params"], "resume_result": resume_result}
+                params_update = {**effective_params, "resume_result": resume_result}
+            if params_update is not None:
+                values["params"] = params_update
             if retry is not None:
                 values.update(retry, current_step="RETRY_WAIT", retry_count=operation["retry_count"] + 1)
             if result_saved:

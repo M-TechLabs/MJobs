@@ -1,0 +1,5 @@
+# BuildKit config for the trusted one-shot main publisher. Only the private
+# layer cache write door is allowed over plain HTTP; no other registry settings.
+[registry."mjobs-layer-cache-backend:5000"]
+  http = true
+  insecure = true

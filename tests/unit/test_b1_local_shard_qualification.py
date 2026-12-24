@@ -104,12 +104,17 @@ def test_policy_rejects_identical_candidate_under_an_unapproved_path(tmp_path: P
                for error in errors)
 
 
-def test_required_integration_routes_and_names_remain_hosted():
+def test_required_integration_routes_default_to_hosted_and_names_are_unchanged():
     doc = yaml.load(
         (ROOT / '.github/workflows/integration.yml').read_text('utf-8'),
         Loader=yaml.BaseLoader,
     )
-    assert doc['jobs']['shard']['runs-on'] == 'ubuntu-24.04'
+    # Owner decision 2026-12-23: shards may use the local Docker pool on guarded events only;
+    # test_merge_queue_gates pins the exact expression. MJOBS_LINUX_RUNS_ON plays no part.
+    route = doc['jobs']['shard']['runs-on']
+    assert route.endswith("|| 'ubuntu-24.04' }}") and 'mtl-local-large' in route
+    assert 'needs.changes.outputs.local' in route and 'merge_group' not in route
+    assert 'MJOBS_LINUX_RUNS_ON' not in route
     assert doc['jobs']['shard']['name'] == 'Integration / shard ${{ matrix.shard }}'
     assert doc['jobs']['required']['name'] == 'Integration / PostgreSQL and Redis'
 

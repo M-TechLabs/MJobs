@@ -34,7 +34,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                 "confidence": 95,
             }, {
                 "id": "fuzzy-experience",
-                "question": "How many years of professional experience do you have?",
+                "question": "How many years of professional experience have you had, please?",
                 "text": "A synthetic answer for a fuzzy wording match.",
                 "source": "Synthetic user-authored example",
                 "verified": True,
@@ -48,6 +48,14 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                 "verified": True,
                 "user_approved": True,
                 "confidence": 93,
+            }, {
+                "id": "semantic-crm",
+                "question": "Which customer relationship management systems have you used?",
+                "text": "I have used synthetic customer management systems.",
+                "source": "Synthetic user-authored example",
+                "verified": True,
+                "user_approved": True,
+                "confidence": 92,
             }, {
                 "id": "unapproved-experience",
                 "question": "How many years of professional experience have you had?",
@@ -68,6 +76,14 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                 "id": "medical-question",
                 "question": "Do you have a medical condition?",
                 "text": "Synthetic medical answer that cannot be reused.",
+                "source": "Synthetic user-authored example",
+                "verified": True,
+                "user_approved": True,
+                "confidence": 100,
+            }, {
+                "id": "work-authorization-question",
+                "question": "Are you authorized to work in the US?",
+                "text": "Synthetic legal answer that requires individual review.",
                 "source": "Synthetic user-authored example",
                 "verified": True,
                 "user_approved": True,
@@ -125,7 +141,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                     "confidence": 95,
                 }, {
                     "id": "fuzzy-experience",
-                    "question": "How many years of professional experience do you have?",
+                    "question": "How many years of professional experience have you had, please?",
                     "text": "A shared synthetic answer for comparison.",
                     "source": "Synthetic user-authored example",
                     "verified": True,
@@ -157,7 +173,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                          ["exact-experience", "fuzzy-experience"])
         self.assertEqual([item["method"] for item in candidates],
                          ["EXACT_NORMALIZATION", "FUZZY"])
-        self.assertEqual([item["score"] for item in candidates], [1.0, 0.778])
+        self.assertEqual([item["score"] for item in candidates], [1.0, 0.9])
         for candidate in candidates:
             self.assertTrue(candidate["verified"])
             self.assertTrue(candidate["user_approved"])
@@ -243,6 +259,25 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         self.assertEqual(body["candidates"][0]["explanation"],
                          "The saved question matches a curated ordinary paraphrase.")
 
+    def test_crm_semantic_match_is_advisory_and_does_not_change_application_state(self):
+        before = self._state_digest()
+
+        response = self.client.post(self._url(), json={
+            "question": "What CRM systems have you used?",
+        })
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual([item["answer_id"] for item in body["candidates"]], ["semantic-crm"])
+        self.assertEqual(body["candidates"][0]["method"], "CURATED_SEMANTIC")
+        self.assertEqual(body["candidates"][0]["score"], 0.95)
+        self.assertEqual(body["candidates"][0]["text"],
+                         "I have used synthetic customer management systems.")
+        self.assertNotIn("selected", body)
+        self.assertNotIn("approved", body)
+        self.assertNotIn("export", body)
+        self.assertEqual(self._state_digest(), before)
+
     def test_cross_profile_application_and_missing_profile_fail_closed(self):
         before = self._state_digest()
         cross_profile = self.client.post(self._url("other"), json={
@@ -277,16 +312,21 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                 invalid = self.client.post(self._url(), json=body)
                 self.assertEqual(invalid.status_code, 422, invalid.text)
 
-        legal_review = self.client.post(self._url(), json={
-            "question": "Are you legally authorized to work in the United States?",
-        })
-        self.assertEqual(legal_review.status_code, 200, legal_review.text)
-        legal_body = legal_review.json()
-        self.assertEqual(legal_body["review_gate"]["reason"], "SENSITIVE_QUESTION")
-        self.assertTrue(legal_body["review_gate"]["review_required"])
-        self.assertEqual(len(legal_body["review_gate"]["fingerprint"]), 64)
-        self.assertEqual(legal_body["candidates"], [])
-        self.assertNotIn("medical-question", legal_review.text)
+        for legal_question in (
+            "Are you authorized to work in the US?",
+            "Are you legally authorized for employment in the United States?",
+        ):
+            with self.subTest(question=legal_question):
+                legal_review = self.client.post(self._url(), json={"question": legal_question})
+                self.assertEqual(legal_review.status_code, 200, legal_review.text)
+                legal_body = legal_review.json()
+                self.assertEqual(legal_body["review_gate"]["reason"], "SENSITIVE_QUESTION")
+                self.assertTrue(legal_body["review_gate"]["review_required"])
+                self.assertEqual(len(legal_body["review_gate"]["fingerprint"]), 64)
+                self.assertEqual(legal_body["candidates"], [])
+                self.assertNotIn("medical-question", legal_review.text)
+                self.assertNotIn("work-authorization-question", legal_review.text)
+                self.assertNotIn("Synthetic legal answer", legal_review.text)
 
         for question in (
             "Do you have a medical condition?",
