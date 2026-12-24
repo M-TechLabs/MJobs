@@ -100,11 +100,35 @@ describe('multi-page application review',()=>{
     }));
   });
 
-  it('keeps manual review terminal and rejects a missing manual-intervention flag',async()=>{
+  it('moves from review to the submit page and back without changing answers',async()=>{
+    const reviewState={...state,current_page_id:'review',status:'REVIEW' as const};
+    const submitState={...state,current_page_id:'submit_page',status:'SUBMIT_PAGE' as const,version:3};
+    const client={load:vi.fn(),transition:vi.fn().mockResolvedValueOnce(submitState)
+      .mockResolvedValueOnce({...reviewState,version:4})};
+    await moveApplicationMultipageReview(client,'profile-a','application-a',reviewState,pages,{},'NEXT');
+    expect(client.transition.mock.calls[0][2]).toMatchObject({action:'SUBMIT_PAGE',expected_version:2,page_id:'review',progress:state.progress});
+    await moveApplicationMultipageReview(client,'profile-a','application-a',submitState,pages,{},'PREVIOUS');
+    expect(client.transition.mock.calls[1][2]).toMatchObject({action:'PREVIOUS',expected_version:3,page_id:'submit_page',previous_page_id:'review',progress:state.progress});
+  });
+
+  it('shows the submit page as a manual stop with no forward or submit control',()=>{
+    const html=renderToStaticMarkup(<ApplicationMultipageReviewView pages={pages}
+      state={{...state,current_page_id:'submit_page',status:'SUBMIT_PAGE'}} draft={{}} pending={false} error={null}
+      onFieldChange={vi.fn()} onPrevious={vi.fn()} onContinue={vi.fn()} onSaveProgress={vi.fn()} onReload={vi.fn()}/>);
+    expect(html).toContain('Page 4 of 4');
+    expect(html).toContain('MJobs has not submitted anything');
+    expect(html).toContain('>Previous</button>');
+    expect(html).not.toContain('>Continue</button>');
+    expect(html).not.toContain('>Save progress</button>');
+    expect(html).not.toContain('Go to final step');
+  });
+
+  it('keeps the submit page terminal and rejects a missing manual-intervention flag',async()=>{
     const client={load:vi.fn(),transition:vi.fn()};
     const reviewState={...state,current_page_id:'review',status:'REVIEW' as const};
-    await expect(moveApplicationMultipageReview(client,'profile-a','application-a',reviewState,pages,state.progress,'NEXT'))
-      .rejects.toThrow('Manual review is the final step');
+    const submitState={...state,current_page_id:'submit_page',status:'SUBMIT_PAGE' as const};
+    await expect(moveApplicationMultipageReview(client,'profile-a','application-a',submitState,pages,state.progress,'NEXT'))
+      .rejects.toThrow('submit page is the final step');
     await expect(moveApplicationMultipageReview(client,'profile-a','application-a',
       {...reviewState,manual_intervention_required:false},pages,state.progress,'PREVIOUS')).rejects.toThrow('no longer matches');
     expect(client.transition).not.toHaveBeenCalled();
@@ -150,7 +174,7 @@ describe('multi-page application review',()=>{
   it('shows progress, previous/continue/save controls, and required-field guidance',()=>{
     const html=renderToStaticMarkup(<ApplicationMultipageReviewView pages={pages} state={state} draft={state.progress.contact}
       pending={false} error={null} onFieldChange={vi.fn()} onPrevious={vi.fn()} onContinue={vi.fn()} onSaveProgress={vi.fn()} onReload={vi.fn()}/>);
-    expect(html).toContain('Page 1 of 3');
+    expect(html).toContain('Page 1 of 4');
     expect(html).toContain('Contact information');
     expect(html).toContain('aria-label="Application progress"');
     expect(html).toContain('required');

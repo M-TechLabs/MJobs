@@ -201,7 +201,7 @@ export function MatchFeedbackView({
 
     {preferenceProposal && <section className="panel" aria-label="Preference proposal">
       <h3>Deterministic preference proposal</h3>
-      <p><strong>Review required.</strong> This editable proposal only changes advisory priority after you explicitly apply it.
+      <p><strong>Review required.</strong> This editable proposal changes advisory application priority and deterministic match scoring after you explicitly apply it.
         It never changes hard filters, match eligibility, or application readiness.</p>
       <dl>
         <dt>Proposed dimension</dt>
@@ -252,7 +252,7 @@ export function MatchFeedbackView({
           value={draftProposal.explanation}
           onChange={event => updateProposal({ explanation: event.currentTarget.value })}
         />
-        <p className="muted">Choose whether this factor should carry more or less weight in explainable application priority.</p>
+        <p className="muted">Choose whether this factor should carry more or less weight in explainable application priority and match scoring.</p>
       </fieldset>}
       {proposalEditing && savedFeedback && draftProposal
         && draftProposal.direction !== 'review' && <button type="button"
@@ -262,7 +262,7 @@ export function MatchFeedbackView({
           {preferenceApplyPhase === 'saving' ? 'Applying preference…' : 'Apply reviewed preference'}
         </button>}
       {preferenceApplyPhase === 'saving' && <p role="status">Saving and confirming this preference in profile history…</p>}
-      {preferenceApplyPhase === 'saved' && <p role="status">Reviewed preference saved and confirmed. Application priority will explain its effect.</p>}
+      {preferenceApplyPhase === 'saved' && <p role="status">Reviewed preference saved and confirmed. Future scoring and application priority will explain its effect.</p>}
       {preferenceApplyPhase === 'error' && <div role="alert">
         <p>{preferenceApplyError ?? 'Preference could not be confirmed.'}</p>
         {preferenceApplyRetryable && <button type="button" aria-label="Retry preference apply" onClick={onRetryPreference}>
@@ -271,7 +271,7 @@ export function MatchFeedbackView({
       </div>}
     </section>}
     {appliedPreferences.length > 0 && <section aria-label="Applied profile preferences">
-      <h4>Applied advisory preferences</h4>
+      <h4>Applied scoring and priority preferences</h4>
       <ul>{appliedPreferences.map(item => <li key={item.id}>
         {item.dimension}: {item.direction.toLowerCase()} weight ({feedbackLabel(item.category)} feedback)
         {' '}<time dateTime={item.created_at}>{item.created_at}</time>
