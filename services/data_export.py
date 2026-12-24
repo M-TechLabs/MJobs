@@ -16,6 +16,10 @@ from sqlalchemy import case, func, select, union
 
 from packages.persistence import models as m
 from packages.persistence import resume_workspace as _resume_workspace  # registers its table
+from packages.persistence.resume_outcomes import (
+    bindings as resume_outcome_bindings,
+    events as resume_outcome_events,
+)
 from packages.persistence.recovery_history import SAFE_DISCOVERY_REASON_CODES, read_recovery_history
 
 
@@ -539,6 +543,23 @@ def export_profile_backup(store, profile_id: str, *, output_dir=None) -> dict:
                 predicate).order_by(table.c.id).limit(MAX_EXPORT_ROWS + 1)
             related[name] = _collect_rows(connection, statement)
 
+        outcome_binding_rows = _profile_rows(
+            connection, resume_outcome_bindings, profile_id,
+            ("id", "application_id", "document_id", "document_version", "document_sha256",
+             "variant_id", "reported_at", "created_at"),
+        )
+        outcome_event_statement = (
+            select(resume_outcome_events.c.id, resume_outcome_events.c.binding_id,
+                   resume_outcome_events.c.kind, resume_outcome_events.c.observed_at,
+                   resume_outcome_events.c.created_at)
+            .join(resume_outcome_bindings,
+                  resume_outcome_events.c.binding_id == resume_outcome_bindings.c.id)
+            .where(resume_outcome_bindings.c.profile_id == profile_id)
+            .order_by(resume_outcome_events.c.id)
+            .limit(MAX_EXPORT_ROWS + 1)
+        )
+        outcome_event_rows = _collect_rows(connection, outcome_event_statement)
+
         snapshot = {
             "schema_version": 1,
             "export_type": "profile_backup",
@@ -622,6 +643,8 @@ def export_profile_backup(store, profile_id: str, *, output_dir=None) -> dict:
                 ("id", "job_id", "version", "profile_version", "job_fingerprint", "template_id",
                  "sections", "preview_fingerprint", "rendered_text", "source_refs", "created_at"),
             ),
+            "resume_outcome_bindings": outcome_binding_rows,
+            "resume_outcome_events": outcome_event_rows,
             "interview_prep_packs": _profile_rows(
                 connection, m.interview_prep_packs, profile_id,
                 ("id", "job_id", "pack_version", "profile_version", "job_fingerprint",

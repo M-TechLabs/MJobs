@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Synthetic generic HTML application form</title>
+</head>
+<body>
+  <main>
+    <form method="post" action="https://careers.example.test/jobs/42/apply">
+      <input type="hidden" name="application_token" value="PRIVATE-GENERIC-HIDDEN-TOKEN">
+      <label for="full-name">Full name</label>
+      <input id="full-name" name="full_name" type="text" required
+             value="PRIVATE-GENERIC-NAME">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" required
+             aria-label="Why do you want to work here?"
+             value="private-generic@example.invalid">
+      <label for="phone">Phone</label>
+      <input id="phone" name="phone" type="tel"
+             placeholder="Best number to reach you?"
+             value="PRIVATE-GENERIC-PHONE">
+      <label for="availability">What is your availability?</label>
+      <textarea id="availability" name="availability" required>PRIVATE-GENERIC-ANSWER</textarea>
+      <label for="ssn">Social Security number</label>
+      <input id="ssn" name="ssn" type="text" value="PRIVATE-GENERIC-SSN">
+      <label for="password">Portal password</label>
+      <input id="password" name="password" type="password"
+             value="PRIVATE-GENERIC-PASSWORD">
+      <label for="resume">Resume</label>
+      <input id="resume" name="resume" type="file">
+      <label for="country">Country</label>
+      <select id="country" name="country" required>
+        <option value="PRIVATE-OPTION-VALUE">Country One</option>
+      </select>
+      <button type="submit">Submit application</button>
+    </form>
+  </main>
+</body>
+</html>
