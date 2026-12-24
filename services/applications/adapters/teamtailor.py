@@ -25,9 +25,15 @@ _TEAMTAILOR_HOST = re.compile(
 )
 _JOB_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,119}\Z", re.I | re.ASCII)
 _CHALLENGE_SELECTORS = (
-    '[class*="captcha" i]', '[id*="captcha" i]', 'iframe[src*="captcha" i]',
-    '[class*="turnstile" i]', '[id*="turnstile" i]', '[data-sitekey]',
-    '[data-cf-chl]', 'iframe[src*="challenge" i]',
+    'iframe[src*="captcha" i]', 'iframe[title*="captcha" i]',
+    '[class*="captcha" i]', '[id*="captcha" i]', '[name*="captcha" i]',
+    'iframe[src*="turnstile" i]',
+    'iframe[src*="challenges.cloudflare.com" i]',
+    'iframe[src*="challenge" i]',
+    '[class*="turnstile" i]', '[id*="turnstile" i]',
+    '[class*="cf-chl-" i]', '[id*="cf-chl-" i]',
+    '[class*="challenge" i]', '[id*="challenge" i]',
+    '[data-sitekey]', '[data-cf-chl]',
 )
 _CONTROL_STATE_SCRIPT = r"""nodes => nodes.map(node => {
   const ancestors = [];
@@ -88,12 +94,20 @@ _CONTROL_STATE_SCRIPT = r"""nodes => nodes.map(node => {
     rect.top < window.innerHeight;
   const ariaDisabled = node.closest('[aria-disabled="true"]');
   const ariaReadonly = node.closest('[aria-readonly="true"]');
-  const inputType = node.tagName.toLowerCase() === 'input'
+  const tag = node.tagName.toLowerCase();
+  const inputType = tag === 'input'
     ? (node.getAttribute('type') || 'text').toLowerCase() : null;
-  const supportedControl = ['input', 'select', 'textarea'].includes(
-    node.tagName.toLowerCase()
-  );
+  const supportedControl = ['input', 'select', 'textarea'].includes(tag);
+  const normalized = value => {
+    if (value === null) return null;
+    const result = String(value).replace(/\s+/g, ' ').trim();
+    return result || null;
+  };
   return {
+    tag,
+    input_type: inputType,
+    name: normalized(node.getAttribute('name')),
+    id: normalized(node.getAttribute('id')),
     user_visible: userVisible,
     user_editable: userVisible && supportedControl &&
       !node.matches(':disabled') && node.readOnly !== true &&
@@ -245,6 +259,13 @@ class TeamtailorApplicationAdapter:
         if (control_count != len(fields) or not isinstance(control_states, list)
                 or len(control_states) != len(fields)
                 or any(not isinstance(state, Mapping)
+                       or not isinstance(state.get("tag"), str)
+                       or (state.get("input_type") is not None
+                           and not isinstance(state.get("input_type"), str))
+                       or (state.get("name") is not None
+                           and not isinstance(state.get("name"), str))
+                       or (state.get("id") is not None
+                           and not isinstance(state.get("id"), str))
                        or type(state.get("user_visible")) is not bool
                        or type(state.get("user_editable")) is not bool
                        or type(state.get("clip_geometry_transformed")) is not bool
@@ -253,6 +274,12 @@ class TeamtailorApplicationAdapter:
         for field, state in zip(fields, control_states):
             if not isinstance(field, dict):
                 return {"status": "UNKNOWN", "reason": "CONTROL_STATE_UNAVAILABLE", "fields": []}
+            field_type = field.get("input_type")
+            if isinstance(field_type, str):
+                field_type = field_type.casefold()
+            if (field.get("tag"), field_type, field.get("name"), field.get("id")) != (
+                    state["tag"], state["input_type"], state["name"], state["id"]):
+                return {"status": "UNKNOWN", "reason": "FORM_CONTROL_METADATA_CHANGED", "fields": []}
             user_visible = _is_effectively_user_visible(state)
             field["user_visible"] = user_visible
             field["user_editable"] = state["user_editable"] and user_visible

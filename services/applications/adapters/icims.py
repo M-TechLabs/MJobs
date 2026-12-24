@@ -1,4 +1,19 @@
-"""Review-first route and local form metadata support for iCIMS."""
+"""Review-first route and local form metadata support for iCIMS.
+
+Implemented surface: exact HTTPS job-route normalization on canonical
+``careers-<tenant>.icims.com/jobs/<requisition>/<slug>/job`` routes, bounded
+local static markup analysis, and a value-free human-review predicate.
+Capabilities declare route normalization, form metadata extraction, and human
+review for uncertainty as true.
+
+Limitations: mock fixture upload, public document upload, live form
+interaction, submission, and confirmation are unsupported and declared false.
+Unknown, custom, sensitive, credential, ambiguous, challenge-protected,
+malformed, multi-form, or unsupported-control forms always stop for human
+review; no applicant values or prompt copy are returned. This module performs
+no network request, browser navigation, credential handling, or
+anti-bot/access-control circumvention.
+"""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -21,10 +36,41 @@ _KNOWN_FIELDS = frozenset({
     "mobile phone", "name", "personal website", "phone", "phone number", "portfolio",
     "postal code", "preferred name", "resume", "state", "surname", "website", "zip code",
 })
+_CONTACT_INPUT_TYPES = {
+    "text", "email", "tel", "url", "number", "date", "datetime-local", "time",
+    "month", "week", "search", "checkbox", "radio",
+}
 
 
 def _normalized_prompt(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", value.casefold()).strip()
+
+
+def _supported_contact_control(field) -> bool:
+    """Reject free-form and non-contact controls for unattended review.
+
+    The analyzer always supplies a tag; handwritten legacy predicate inputs
+    without one keep name/id-only behavior. A visible label cannot make a
+    textarea, file upload, hidden input, submit button, or unknown control type
+    eligible for review-free handling.
+    """
+    if not isinstance(field, Mapping):
+        return False
+    tag = field.get("tag")
+    if tag is None:
+        return True
+    if not isinstance(tag, str):
+        return False
+    normalized_tag = tag.casefold()
+    if normalized_tag not in {"input", "select"}:
+        return False
+    input_type = field.get("input_type")
+    if normalized_tag == "select":
+        return input_type is None
+    if input_type is None:
+        return True
+    return (isinstance(input_type, str)
+            and input_type.casefold() in _CONTACT_INPUT_TYPES)
 
 
 def _known_contact_field(field) -> bool:
@@ -42,6 +88,7 @@ def _known_contact_field(field) -> bool:
         return prompt_signals_known(field, _KNOWN_FIELDS) is True
     tag = field.get("tag")
     if isinstance(tag, str) and tag.casefold() == "textarea":
+        # Free-form fields are custom questions even when their id looks familiar.
         return False
     prompt_state = prompt_signals_known(
         field, _KNOWN_FIELDS, ("aria_label", "placeholder")
@@ -134,7 +181,8 @@ class ICIMSApplicationAdapter:
             if (not isinstance(field, Mapping)
                     or field.get("ambiguous") is not False
                     or field.get("sensitivity") != "STANDARD"
-                    or not _known_contact_field(field)):
+                    or not _known_contact_field(field)
+                    or not _supported_contact_control(field)):
                 return True
         return False
 

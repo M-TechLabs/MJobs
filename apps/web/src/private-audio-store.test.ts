@@ -168,6 +168,35 @@ describe('private audio store', () => {
     expect(await store.get({profileId: 'other', jobId: 'job', sessionId: 'elsewhere'})).not.toBeNull();
   });
 
+  it('bumps the consent generation when reconcile deletes expired or orphaned clips', async () => {
+    const {factory} = fakeIndexedDb();
+    const store = createPrivateAudioStore(() => factory as unknown as IDBFactory);
+    const now = Date.parse('2027-02-01T00:00:00.000Z');
+    const expired = {profileId: 'profile', jobId: 'job', sessionId: 'expired'};
+    const orphan = {profileId: 'profile', jobId: 'job', sessionId: 'orphan'};
+    const fresh = {profileId: 'profile', jobId: 'job', sessionId: 'fresh'};
+    const other = {profileId: 'other', jobId: 'job', sessionId: 'elsewhere'};
+    await putAt(store, clip({...expired, savedAt: '2026-12-01T00:00:00.000Z', expiresAt: '2026-12-31T00:00:00.000Z'}));
+    await putAt(store, clip({...orphan, savedAt: '2027-01-31T00:00:00.000Z', expiresAt: null}));
+    await putAt(store, clip({...fresh, savedAt: '2027-01-31T00:00:00.000Z', expiresAt: '2027-03-02T00:00:00.000Z'}));
+    await putAt(store, clip({...other, savedAt: '2026-12-01T00:00:00.000Z', expiresAt: '2026-12-31T00:00:00.000Z'}));
+    const generations = await Promise.all([expired, orphan, fresh, other].map(scope => store.generation(scope)));
+    const [expiredGeneration, orphanGeneration, freshGeneration, otherGeneration] = generations;
+    const survivors = await store.reconcile('profile', 'job', new Set(['expired', 'fresh']), now);
+    expect(survivors.map(row => row.sessionId)).toEqual(['fresh']);
+    expect(await store.generation(expired)).toBe(expiredGeneration + 1);
+    expect(await store.generation(orphan)).toBe(orphanGeneration + 1);
+    expect(await store.generation(fresh)).toBe(freshGeneration);
+    expect(await store.generation(other)).toBe(otherGeneration);
+    // A clip write authorized before reconciliation must not resurrect deleted bytes.
+    await expect(store.put(clip({...expired, version: 'late-1'}), expiredGeneration))
+      .rejects.toBeInstanceOf(PrivateAudioSuperseded);
+    await expect(store.put(clip({...orphan, version: 'late-2'}), orphanGeneration))
+      .rejects.toBeInstanceOf(PrivateAudioSuperseded);
+    expect(await store.get(expired)).toBeNull();
+    expect(await store.get(orphan)).toBeNull();
+  });
+
   it('aborts a write whose readback mismatches, leaving the prior clip intact and nothing new committed', async () => {
     let corrupt = false;
     const {factory, stores} = fakeIndexedDb({mutatePut: row => corrupt ? {...row, bytes: Number(row.bytes) + 1} : row});

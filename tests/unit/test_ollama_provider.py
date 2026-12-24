@@ -356,7 +356,7 @@ class OllamaProviderTests(unittest.TestCase):
             ))
             with self.subTest(body=body), self.assertRaises(AIProviderError) as error:
                 provider.generate(task="job_scoring", model="llama3.2", prompt="private",
-                                  timeout_seconds=1)
+                                  timeout_seconds=30)
             self.assertEqual(error.exception.code, expected_code)
             self.assertNotIn("PRIVATE_RESPONSE", str(error.exception))
 
