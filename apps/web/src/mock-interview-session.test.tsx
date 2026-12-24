@@ -1266,6 +1266,43 @@ describe('a stale second tab never writes over the stored record (synthetic medi
     } finally { await tabs.close(); mic.restore(); }
   });
 
+  it.each(['the recording tab', 'another tab'] as const)('never exports audio deleted in %s from the recording tab memory', async deletedIn => {
+    const mic = stubMicrophone(true);
+    const store = memoryAudioStore();
+    const createObjectURL = vi.fn(() => 'blob:deleted-interview-audio');
+    const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+    Object.defineProperty(URL, 'createObjectURL', {configurable: true, value: createObjectURL});
+    Object.defineProperty(URL, 'revokeObjectURL', {configurable: true, value: vi.fn()});
+    const linkClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const tabs = await openTwoTabs({store, durable: true});
+    try {
+      await click(tabs.second, 'Request microphone and start audio recording');
+      await waitFor(() => expect(mic.recorders).toHaveLength(1));
+      await click(tabs.second, 'Stop audio recording');
+      await waitFor(() => expect(statusText(tabs.second).some(text => text.includes('Audio saved in this browser only'))).toBe(true));
+      if (deletedIn === 'another tab') {
+        await broadcastSessions();
+        await waitFor(() => getByRole(tabs.first, 'button', {name: 'Delete saved audio'}));
+        await click(tabs.first, 'Delete saved audio');
+        // Deleting saved audio raises no storage event, so the recording tab still offers its clip until used.
+        await click(tabs.second, 'Export audio recording');
+        await waitFor(() => expect(statusText(tabs.second).some(text => text.includes('was deleted, possibly in another tab'))).toBe(true));
+      } else {
+        await click(tabs.second, 'Delete saved audio');
+      }
+      await waitFor(() => expect(queryByRole(tabs.second, 'button', {name: 'Export audio recording'})).toBeNull());
+      expect(statusText(tabs.second).some(text => text.includes('Audio saved in this browser only'))).toBe(false);
+      expect(createObjectURL).not.toHaveBeenCalled();
+      expect(linkClick).not.toHaveBeenCalled();
+      expect(store.rows.size).toBe(0);
+    } finally {
+      await tabs.close(); mic.restore(); linkClick.mockRestore();
+      if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate); else delete (URL as {createObjectURL?: unknown}).createObjectURL;
+      if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke); else delete (URL as {revokeObjectURL?: unknown}).revokeObjectURL;
+    }
+  });
+
   it('does not store a durable clip finished after another tab stopped the session', async () => {
     const mic = stubMicrophone(true);
     const store = memoryAudioStore();
