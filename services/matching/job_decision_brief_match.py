@@ -168,9 +168,16 @@ def _binding_error(
     method_version = _method_version(components)
     if method_version is None:
         return "MATCH_RATIONALE_STALE_OR_UNBOUND"
+    selected_search = (
+        "scoring_contributions" in components or "scoring_profile" in components
+    )
     expected = build_explanation(
         snapshot["canonical_job"], profile,
-        scoring_method_version=method_version,
+        # Selected-search recalculate starts from the legacy skill baseline and
+        # applies the preferred-denial penalty once after composition.
+        scoring_method_version=(
+            LEGACY_SCORING_METHOD_VERSION if selected_search else method_version
+        ),
     )
     expected_components = expected.get("components")
     if not isinstance(expected_components, Mapping):
@@ -466,31 +473,35 @@ def _validate_contributions(
     connection, components: Mapping[str, Any], match: Mapping[str, Any],
     snapshot: Mapping[str, Any], profile: Mapping[str, Any],
     feedback_preferences: list[dict[str, Any]], method_version: str,
-) -> tuple[list[dict[str, Any]] | None, str | None]:
+) -> tuple[list[dict[str, Any]] | None, str | None, bool]:
     stored_raw = components.get("scoring_contributions")
     if not isinstance(stored_raw, list) or not stored_raw or len(stored_raw) > _MAX_ROWS:
-        return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID"
+        return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID", False
     if (components.get("scoring_method_scope") not in (None, "selected_search")):
-        return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID"
+        return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID", False
     stored: list[dict[str, Any]] = []
     seen: set[str] = set()
     for item in stored_raw:
         row = _normalize_contribution(item)
         if row is None or row["dimension"] in seen:
-            return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID"
+            return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID", False
         seen.add(row["dimension"])
         stored.append(row)
     job = snapshot["canonical_job"]
     try:
         base = build_explanation(
-            job, profile, scoring_method_version=method_version,
+            job, profile, scoring_method_version=LEGACY_SCORING_METHOD_VERSION,
         )
     except (AttributeError, TypeError, ValueError):
-        return None, "MATCH_RATIONALE_STALE_OR_UNBOUND"
+        return None, "MATCH_RATIONALE_STALE_OR_UNBOUND", False
 
     # Prefer exact recomposition from the stored search criteria. A match that
-    # is not reproduced fails closed unless its dimensions validate independently.
+    # names a saved scoring profile but is not reproduced fails closed. Without
+    # any saved criteria the fallback checks deterministic evidence and score
+    # arithmetic and explicitly marks profile weights as unverified.
     saved_profile = components.get("scoring_profile")
+    criteria_matched = False
+    profile_candidate_mismatch = False
     if connection is not None and isinstance(saved_profile, Mapping):
         try:
             candidates = connection.execute(
@@ -519,11 +530,15 @@ def _validate_contributions(
             expected_rows = composed.get("scoring_contributions")
             if isinstance(expected_rows, list) and _rows_match(stored, expected_rows):
                 expected_rows_list = expected_rows
+                criteria_matched = True
                 break
+            profile_candidate_mismatch = True
         else:
             expected_rows_list = None
     else:
         expected_rows_list = None
+    if expected_rows_list is None and profile_candidate_mismatch:
+        return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID", False
 
     if expected_rows_list is None:
         for row in stored:
@@ -532,14 +547,14 @@ def _validate_contributions(
                 base=base, feedback_preferences=feedback_preferences,
             )
             if expected is None:
-                return None, "MATCH_RATIONALE_STALE_OR_UNBOUND"
+                return None, "MATCH_RATIONALE_STALE_OR_UNBOUND", False
             if row["weight"] != float(expected["weight"]):
                 if row["dimension"] not in {"skills", "experience"}:
-                    return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID"
+                    return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID", False
             if row["raw_score"] != expected["raw_score"]:
-                return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID"
+                return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID", False
             if row["provenance"] != dict(expected["provenance"]):
-                return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID"
+                return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID", False
 
     active_weight = sum(
         row["weight"] for row in stored if row["raw_score"] is not None
@@ -558,11 +573,11 @@ def _validate_contributions(
                 # A configured threshold can zero a known positive raw score.
                 pass
             else:
-                return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID"
+                return None, "MATCH_RATIONALE_CONTRIBUTIONS_INVALID", False
         expected_score = round(effective_points / active_weight, 2)
     else:
         if not _number(base.get("score")):
-            return None, "MATCH_RATIONALE_STALE_OR_UNBOUND"
+            return None, "MATCH_RATIONALE_STALE_OR_UNBOUND", False
         expected_score = round(float(base["score"]), 2)
 
     if method_version == SCORING_METHOD_VERSION:
@@ -572,19 +587,19 @@ def _validate_contributions(
                 scope="selected_search",
             )
         except (AttributeError, TypeError, ValueError):
-            return None, "MATCH_RATIONALE_STALE_OR_UNBOUND"
+            return None, "MATCH_RATIONALE_STALE_OR_UNBOUND", False
         for field in (
             "scoring_method_version", "scoring_method_scope",
             "score_before_preferred_denial", "preferred_skill_deductions",
             "preferred_skill_deduction_points",
         ):
             if components.get(field) != expected_components.get(field):
-                return None, "MATCH_RATIONALE_STALE_OR_UNBOUND"
+                return None, "MATCH_RATIONALE_STALE_OR_UNBOUND", False
         if match.get("score") != expected_final:
-            return None, "MATCH_RATIONALE_STALE_OR_UNBOUND"
+            return None, "MATCH_RATIONALE_STALE_OR_UNBOUND", False
     elif match.get("score") != expected_score:
-        return None, "MATCH_RATIONALE_STALE_OR_UNBOUND"
-    return stored, None
+        return None, "MATCH_RATIONALE_STALE_OR_UNBOUND", False
+    return stored, None, criteria_matched
 
 
 def _supported_skill_evidence(
@@ -777,7 +792,7 @@ def _selected_search_rationale(
     method_version = _method_version(components)
     if method_version is None:
         return {"state": "UNKNOWN", "factors": []}, ["MATCH_RATIONALE_STALE_OR_UNBOUND"]
-    stored, error = _validate_contributions(
+    stored, error, criteria_matched = _validate_contributions(
         connection, components, match, snapshot, profile,
         feedback_preferences, method_version,
     )
@@ -789,6 +804,8 @@ def _selected_search_rationale(
     ]
     factors: list[dict[str, Any]] = []
     unknowns: set[str] = set()
+    if not criteria_matched:
+        unknowns.add("MATCH_RATIONALE_SCORING_PROFILE_UNVERIFIED")
     requirements = components.get("requirements")
     if isinstance(requirements, list) and requirements:
         ordinary, ordinary_unknowns = _ordinary_rationale(

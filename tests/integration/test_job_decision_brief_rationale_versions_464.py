@@ -326,12 +326,40 @@ class JobDecisionBriefRationaleVersionsTests(unittest.TestCase):
             ))
         without_search = self.client.get(self._url(job_id))
         self.assertEqual(without_search.status_code, 200, without_search.text)
+        self.assertIn("MATCH_RATIONALE_SCORING_PROFILE_UNVERIFIED",
+                      without_search.json()["unknowns"])
         self.assertEqual(
             {factor["dimension"]: factor for factor in
              without_search.json()["match_rationale"]["factors"]
              if factor["dimension"] != "skills"},
             by_dimension,
         )
+
+        # Without saved criteria the fallback checks evidence and arithmetic but
+        # explicitly marks scale-ambiguous weights as unverified.
+        with self.store.engine.begin() as connection:
+            original_components = dict(connection.execute(
+                select(m.matches.c.components).where(
+                    m.matches.c.job_id == job_id,
+                    m.matches.c.profile_id == "fixture",
+                )
+            ).scalar_one())
+            doubled = dict(original_components)
+            doubled["scoring_contributions"] = [
+                {**row, "weight": row["weight"] * 2}
+                for row in original_components["scoring_contributions"]
+            ]
+            connection.execute(m.matches.update().where(
+                m.matches.c.job_id == job_id,
+                m.matches.c.profile_id == "fixture",
+            ).values(components=doubled))
+        fallback = self.client.get(self._url(job_id))
+        self.assertEqual(fallback.status_code, 200, fallback.text)
+        fallback_body = fallback.json()
+        self.assertIn("MATCH_RATIONALE_SCORING_PROFILE_UNVERIFIED",
+                      fallback_body["unknowns"])
+        self.assertNotEqual(fallback_body["match_rationale"]["state"], "READY")
+        self.assertTrue(fallback_body["match_rationale"]["factors"])
 
         with self.store.engine.begin() as connection:
             match = dict(connection.execute(
@@ -368,6 +396,81 @@ class JobDecisionBriefRationaleVersionsTests(unittest.TestCase):
             _digest({key: value for key, value in fabricated_body.items()
                      if key != "content_sha256"}),
         )
+
+    def test_selected_search_preferred_denial_uses_legacy_baseline(self):
+        profile = deepcopy(PROFILE)
+        profile["preferences"] = {"desired_roles": ["Backend Engineer"]}
+        profile["facts"] = [
+            {
+                "id": "active-directory", "text": "Active Directory",
+                "kind": "skill", "source": "fictional-test-profile",
+                "verified": True, "user_approved": True, "confidence": 100,
+            },
+            {
+                "id": "preferred-kubernetes-denial",
+                "text": "No experience with Kubernetes",
+                "kind": "skill", "source": "fictional-test-profile",
+                "verified": True, "user_approved": True, "confidence": 100,
+            },
+        ]
+        self.store.save_profile(profile)
+        job_id = self._capture_job("brief-denied-preferred")
+        with self.store.engine.begin() as connection:
+            row = dict(connection.execute(
+                select(m.jobs).where(m.jobs.c.id == job_id)
+            ).mappings().one())
+            attributes = dict(row["attributes"])
+            attributes.update({
+                "skill_evidence": "structured_requirements",
+                "required_skills": ["Active Directory"],
+                "preferred_skills": ["K8s", "Kubernetes"],
+                "nice_to_have_skills": [],
+            })
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == job_id,
+            ).values(
+                skills=["Active Directory", "K8s", "Kubernetes"],
+                attributes=attributes,
+            ))
+        criteria = self._selected_search_criteria({"skills": 100, "title": 100})
+        recalculate(self.store, "fixture", scoring_criteria=criteria)
+        stored_match = self.store.job(job_id, profile_id="fixture")["match"]
+        self.assertEqual(
+            stored_match["components"]["score_before_preferred_denial"], 83.33,
+        )
+        self.assertEqual(stored_match["score"], 80.33)
+        skills_row = next(
+            row for row in stored_match["components"]["scoring_contributions"]
+            if row["dimension"] == "skills"
+        )
+        self.assertEqual(skills_row["raw_score"], 66.67)
+
+        response = self.client.get(self._url(job_id))
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertNotEqual(body["match_rationale"]["state"], "UNKNOWN")
+        self.assertNotIn("MATCH_RATIONALE_CONTRIBUTIONS_INVALID", body["unknowns"])
+        by_skill = {
+            factor.get("skill"): factor
+            for factor in body["match_rationale"]["factors"]
+            if factor.get("skill")
+        }
+        self.assertEqual(by_skill["Active Directory"]["state"],
+                         "POSITIVE_MATCH_INFERENCE")
+        denied = by_skill["K8s"]
+        self.assertEqual(denied["state"], "UNKNOWN")
+        self.assertEqual(
+            denied["reason"], "EXPLICIT_NEGATIVE_OR_UNCERTAIN_PROFILE_EVIDENCE",
+        )
+        self.assertIn("career_facts:preferred-kubernetes-denial",
+                      denied["profile_fact_refs"])
+        self.assertIn(denied["job_evidence_ref"], denied["inference"])
+        title = next(
+            factor for factor in body["match_rationale"]["factors"]
+            if factor["dimension"] == "title"
+        )
+        self.assertEqual(title["state"], "POSITIVE_MATCH_INFERENCE")
+        self.assertEqual(title["job_evidence_ref"], "/canonical_job/title")
 
     def test_cross_fact_conflict_cites_supporting_and_conflicting_facts(self):
         profile = deepcopy(PROFILE)
