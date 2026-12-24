@@ -6,6 +6,9 @@ from unittest.mock import patch
 
 from packages.domain.profile import JobPreferences
 from services.applications import source_policy_gate as gate
+from services.automation.source_submission_policy import (
+    resolve_source_submission_policy,
+)
 
 
 def profile_with(policy=None, *, switches=None):
@@ -193,6 +196,39 @@ class SourceAutosubmitGateTests(unittest.TestCase):
                 profile_with(), "greenhouse", external_submissions_enabled=True)
         self.assertFalse(decision.allowed)
         self.assertEqual(decision.reasons, (gate.SOURCE_AUTOSUBMIT_DISABLED,))
+
+    def test_present_falsy_non_mapping_stored_policy_is_invalid(self):
+        for stored in (None, [], "", False, 0):
+            with self.subTest(stored=stored):
+                preferences = JobPreferences().model_dump()
+                preferences["source_submission_policy"] = stored
+                profile = {
+                    "id": "fixture-profile",
+                    "preferences": {
+                        **preferences,
+                        "automation_switches": {"auto_submit_enabled": True},
+                    },
+                }
+                autofill = gate.evaluate_source_autofill(profile, "greenhouse")
+                self.assertFalse(autofill.allowed)
+                self.assertEqual(
+                    autofill.reasons, (gate.SOURCE_SUBMISSION_POLICY_INVALID,),
+                )
+                autosubmit = gate.evaluate_source_autosubmit(
+                    profile, "greenhouse", external_submissions_enabled=True)
+                self.assertFalse(autosubmit.allowed)
+                self.assertEqual(
+                    autosubmit.reasons, (gate.SOURCE_SUBMISSION_POLICY_INVALID,),
+                )
+                resolved = resolve_source_submission_policy(
+                    profile, "greenhouse", external_submissions_enabled=True)
+                self.assertEqual(resolved["matched"], "INVALID_POLICY")
+                self.assertIs(resolved["autofill"], False)
+                self.assertIs(resolved["autosubmit"], False)
+                self.assertIs(resolved["autosubmit_authorized"], False)
+                self.assertIn(
+                    gate.SOURCE_SUBMISSION_POLICY_INVALID, resolved["reasons"],
+                )
 
 
 if __name__ == "__main__":

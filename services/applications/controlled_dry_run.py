@@ -76,8 +76,7 @@ def template(provider):
 
 def preview(store, profile_id, application_id):
     with store.engine.connect() as connection:
-        route = connection.execute(select(
-            m.routes.c.provider, m.routes.c.url, m.applications.c.profile_version)
+        route = connection.execute(select(m.routes.c.provider, m.routes.c.url)
             .select_from(m.applications.join(m.routes, m.applications.c.route_id == m.routes.c.id))
             .where(m.applications.c.id == application_id,
                    m.applications.c.profile_id == profile_id)).mappings().one_or_none()
@@ -95,7 +94,7 @@ def preview(store, profile_id, application_id):
     result = build_rehearsal(store, profile_id, application_id, _controlled=fixture)
     selection = list_selection(store, profile_id, application_id, _controlled_fixture=True)
     try:
-        profile = store.profile(profile_id, route["profile_version"])
+        profile = store.profile(profile_id)
     except Exception:
         profile = None
     source_decision = evaluate_source_autofill(profile, route["provider"])
@@ -431,7 +430,7 @@ def execute(store, output_dir, operation, *, check):
                 "documents", "supporting_documents", "pages")):
             raise ControlledDryRunError("CONTROLLED_DRY_RUN_STALE")
         try:
-            profile = store.profile(params["profile_id"], params["profile_version"])
+            profile = store.profile(params["profile_id"])
         except Exception:
             raise ControlledDryRunError("SOURCE_SUBMISSION_POLICY_INVALID") from None
         source_decision = evaluate_source_autofill(profile, current["provider"])

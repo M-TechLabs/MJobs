@@ -709,7 +709,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         check()
         profile = store.profile(application["profile_id"], application["profile_version"])
         current_profile = store.profile(application["profile_id"])
-        if not _source_autofill_allowed(store, application, route, profile): return store.application(application_id)
+        if not _source_autofill_allowed(store, application, route, current_profile, native): return store.application(application_id)
         from services.applications.supporting_documents import (
             SupportingDocumentError, read_selected_files,
         )
@@ -1231,9 +1231,10 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         client.close()
 
 
-def _source_autofill_allowed(store, application, route, profile):
+def _source_autofill_allowed(store, application, route, profile, native=None):
     from services.applications.source_policy_gate import evaluate_source_autofill
-    decision = evaluate_source_autofill(profile, route.get("provider"))
+    provider = native.get("provider") if isinstance(native, dict) else route.get("provider")
+    decision = evaluate_source_autofill(profile, provider)
     if decision.allowed:
         return True
     store.transition(application["id"], [application["state"]], "REVIEW_REQUIRED",

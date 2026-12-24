@@ -954,8 +954,7 @@ def _authorize_transaction(
             )).scalar_one_or_none()
             try:
                 source_profile = store.profile(
-                    application["profile_id"], application["profile_version"],
-                    connection=connection,
+                    application["profile_id"], connection=connection,
                 )
             except Exception:
                 source_profile = None

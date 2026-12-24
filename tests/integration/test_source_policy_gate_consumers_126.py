@@ -8,9 +8,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 import fixtures.mock_server as mock_server
+from apps.api.main import create_app
 from packages.domain.safety import Policy
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
@@ -218,9 +220,68 @@ class RealSubmissionSourcePolicyTests(unittest.TestCase):
         self.assertIn("SOURCE_POLICY_BLOCKED", decision.reasons)
         self.assertEqual(fixture.consumption_count(), 0)
 
+    def test_revoked_new_profile_version_denies_existing_prepared_application(self):
+        allowed = {
+            "automation_switches": {"auto_submit_enabled": True},
+            "source_submission_policy": {
+                "sources": {"greenhouse": {
+                    "autofill": True, "autosubmit": True}},
+                "unknown": {"autofill": True, "autosubmit": False},
+            },
+        }
+        for revoked, expected in (
+                ({
+                    "automation_switches": {"auto_submit_enabled": True},
+                    "source_submission_policy": {
+                        "sources": {"greenhouse": {
+                            "autofill": True, "autosubmit": False}},
+                        "unknown": {"autofill": True, "autosubmit": False},
+                    },
+                }, "SOURCE_AUTOSUBMIT_DISABLED"),
+                ({
+                    "automation_switches": {"auto_submit_enabled": False},
+                    "source_submission_policy": {
+                        "sources": {"greenhouse": {
+                            "autofill": True, "autosubmit": True}},
+                        "unknown": {"autofill": True, "autosubmit": False},
+                    },
+                }, "AUTOMATION_AUTO_SUBMIT_DISABLED")):
+            with self.subTest(expected=expected):
+                fixture = _RealAdmissionFixture(
+                    self, allowed, provider="greenhouse")
+                fixture.store.save_profile(
+                    dict(PROFILE) | {"preferences": revoked})
+                self.assertNotEqual(
+                    fixture.store.profile("fixture")["version"],
+                    fixture.application["profile_version"],
+                )
+                decision = fixture.authorize()
+                self.assertFalse(decision.allowed)
+                self.assertEqual(decision.reasons, (expected,))
+                self.assertEqual(fixture.application_state(), "READY_TO_SUBMIT")
+                self.assertEqual(fixture.consumption_count(), 0)
+                fixture.route_probe.assert_not_called()
+
+    def test_present_falsy_non_mapping_stored_policy_fails_closed(self):
+        fixture = _RealAdmissionFixture(self, {
+            "automation_switches": {"auto_submit_enabled": True},
+            "source_submission_policy": ALLOW_UNKNOWN,
+        }, provider="greenhouse")
+        for stored in (None, [], "", False, 0):
+            with self.subTest(stored=stored):
+                fixture.tamper_stored_policy(stored)
+                decision = fixture.authorize()
+                self.assertFalse(decision.allowed)
+                self.assertEqual(
+                    decision.reasons, ("SOURCE_SUBMISSION_POLICY_INVALID",))
+                self.assertEqual(fixture.application_state(), "READY_TO_SUBMIT")
+                self.assertEqual(fixture.consumption_count(), 0)
+                fixture.route_probe.assert_not_called()
+
 
 class MockAdapterAutofillPolicyTests(unittest.TestCase):
-    def test_disabled_autofill_blocks_mock_fill_before_browser(self):
+    def _apply(self, preferences, *, native_provider=None,
+               revoke_preferences=None):
         temporary = tempfile.TemporaryDirectory(prefix="mjobs-source-autofill-")
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -228,28 +289,78 @@ class MockAdapterAutofillPolicyTests(unittest.TestCase):
         self.addCleanup(store.engine.dispose)
         store.migrate()
         store.bind_workspace_mode("FIXTURE")
-        store.save_profile(dict(PROFILE) | {"preferences": {
-            "source_submission_policy": {
-                "sources": {},
-                "unknown": {"autofill": False, "autosubmit": False},
-            },
-        }})
+        store.save_profile(dict(PROFILE) | {"preferences": preferences})
         with mock_server.fixture_server() as origin:
             discover(store, origin, "fixture")
             application_id = prepare(
                 store, store.jobs("fixture")[0]["id"], "fixture", root)
+            if native_provider is not None:
+                route_id = store.application(application_id)["route_id"]
+                with store.engine.begin() as connection:
+                    requisition = connection.execute(select(
+                        m.routes.c.requisition).where(
+                            m.routes.c.id == route_id)).scalar_one()
+                    connection.execute(update(m.routes).where(
+                        m.routes.c.id == route_id).values(
+                            provider="mock-ats", tenant="example",
+                            requisition=requisition,
+                            url=f"{origin}/ats/native/{native_provider}/{requisition}"))
+            if revoke_preferences is not None:
+                store.save_profile(
+                    dict(PROFILE) | {"preferences": revoke_preferences})
             with patch("services.applications.mock_adapter.sync_playwright",
                        side_effect=AssertionError("Browser must not start")):
-                result = apply_mock(store, application_id, origin, root)
+                return apply_mock(store, application_id, origin, root)
+
+    def test_disabled_autofill_blocks_mock_fill_before_browser(self):
+        result = self._apply({
+            "source_submission_policy": {
+                "sources": {},
+                "unknown": {"autofill": False, "autosubmit": False},
+            },
+        })
+        self.assertEqual(result["state"], "REVIEW_REQUIRED")
+        self.assertEqual(result["trace"][-1], "SOURCE_AUTOFILL_DISABLED")
+
+    def test_native_provider_source_row_blocks_autofill_before_browser(self):
+        for native_provider in ("greenhouse", "lever", "ashby"):
+            with self.subTest(native_provider=native_provider):
+                result = self._apply({
+                    "source_submission_policy": {
+                        "sources": {native_provider: {
+                            "autofill": False, "autosubmit": False}},
+                        "unknown": {"autofill": True, "autosubmit": False},
+                    },
+                }, native_provider=native_provider)
+                self.assertEqual(result["state"], "REVIEW_REQUIRED")
+                self.assertEqual(
+                    result["trace"][-1], "SOURCE_AUTOFILL_DISABLED")
+
+    def test_revoked_new_profile_version_blocks_existing_prepared_mock_fill(self):
+        result = self._apply({
+            "automation_switches": {"auto_submit_enabled": True},
+            "source_submission_policy": {
+                "sources": {"greenhouse": {
+                    "autofill": True, "autosubmit": True}},
+                "unknown": {"autofill": True, "autosubmit": False},
+            },
+        }, native_provider="greenhouse", revoke_preferences={
+            "automation_switches": {"auto_submit_enabled": False},
+            "source_submission_policy": {
+                "sources": {"greenhouse": {
+                    "autofill": False, "autosubmit": False}},
+                "unknown": {"autofill": False, "autosubmit": False},
+            },
+        })
         self.assertEqual(result["state"], "REVIEW_REQUIRED")
         self.assertEqual(result["trace"][-1], "SOURCE_AUTOFILL_DISABLED")
 
 
-class ControlledDryRunAutofillPolicyTests(unittest.TestCase):
+class _ControlledDryRunFixture(unittest.TestCase):
     _new_store = base_flow.ApplicationFormReviewFlowTests._new_store
     tearDown = base_flow.ApplicationFormReviewFlowTests.tearDown
 
-    def setUp(self):
+    def _start(self, preferences):
         profile = copy.deepcopy(PROFILE)
         profile["answers"].append({
             "id": "weekends", "question": "Can you work weekends?",
@@ -257,15 +368,26 @@ class ControlledDryRunAutofillPolicyTests(unittest.TestCase):
             "verified": True, "user_approved": True, "confidence": 100,
             "source": "fictional-test-profile",
         })
-        profile["preferences"] = {
+        profile["preferences"] = preferences
+        self.profile_payload = copy.deepcopy(profile)
+        with patch("tests.integration.test_application_form_review_flow.PROFILE",
+                   profile):
+            base_flow.ApplicationFormReviewFlowTests.setUp(self)
+
+    def _revoke(self, preferences):
+        payload = copy.deepcopy(self.profile_payload)
+        payload["preferences"] = preferences
+        self.store.save_profile(payload)
+
+
+class ControlledDryRunAutofillPolicyTests(_ControlledDryRunFixture):
+    def setUp(self):
+        self._start({
             "source_submission_policy": {
                 "sources": {},
                 "unknown": {"autofill": False, "autosubmit": False},
             },
-        }
-        with patch("tests.integration.test_application_form_review_flow.PROFILE",
-                   profile):
-            base_flow.ApplicationFormReviewFlowTests.setUp(self)
+        })
 
     def test_preview_and_queue_fail_closed_before_browser_interaction(self):
         with patch.object(controlled_dry_run_service, "run_browser",
@@ -281,6 +403,72 @@ class ControlledDryRunAutofillPolicyTests(unittest.TestCase):
                     "source-policy-run", preview["fingerprint"])
         self.assertEqual(
             caught.exception.code, "CONTROLLED_DRY_RUN_REVIEW_REQUIRED")
+
+class ControlledDryRunRevokedPolicyTests(_ControlledDryRunFixture):
+    def setUp(self):
+        self._start({
+            "automation_switches": {"auto_submit_enabled": True},
+            "source_submission_policy": {
+                "sources": {"greenhouse": {
+                    "autofill": True, "autosubmit": True}},
+                "unknown": {"autofill": True, "autosubmit": False},
+            },
+        })
+
+    def test_revoked_new_profile_version_blocks_existing_prepared_preview(self):
+        self._revoke({
+            "automation_switches": {"auto_submit_enabled": False},
+            "source_submission_policy": {
+                "sources": {"greenhouse": {
+                    "autofill": False, "autosubmit": False}},
+                "unknown": {"autofill": False, "autosubmit": False},
+            },
+        })
+        with patch.object(controlled_dry_run_service, "run_browser",
+                          side_effect=AssertionError("Browser must not start")):
+            preview = controlled_dry_run_service.preview(
+                self.store, "fixture", self.application_id)
+            self.assertFalse(preview["ready"])
+            self.assertIn("SOURCE_AUTOFILL_DISABLED", preview["blockers"])
+            with self.assertRaises(
+                    controlled_dry_run_service.ControlledDryRunError) as caught:
+                controlled_dry_run_service.queue(
+                    self.store, "fixture", self.application_id,
+                    "revoked-source-policy-run", preview["fingerprint"])
+        self.assertEqual(
+            caught.exception.code, "CONTROLLED_DRY_RUN_REVIEW_REQUIRED")
+
+
+class StoredPolicyApiReadTests(unittest.TestCase):
+    def test_present_falsy_non_mapping_stored_policy_read_fails_closed(self):
+        temporary = tempfile.TemporaryDirectory(prefix="mjobs-policy-read-")
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        store = Store(f"sqlite:///{(root / 'policy-read.db').as_posix()}")
+        self.addCleanup(store.engine.dispose)
+        store.migrate()
+        store.bind_workspace_mode("FIXTURE")
+        store.save_profile(dict(PROFILE) | {"preferences": {
+            "source_submission_policy": ALLOW_UNKNOWN,
+        }})
+        client = TestClient(create_app(
+            store, "http://127.0.0.1:1", root,
+            "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+        ))
+        self.addCleanup(client.close)
+        with store.engine.begin() as connection:
+            row = connection.execute(select(m.profile_versions).where(
+                m.profile_versions.c.profile_id == "fixture",
+            )).mappings().one()
+            contact = copy.deepcopy(row["contact"])
+            contact["preferences"]["source_submission_policy"] = None
+            connection.execute(update(m.profile_versions).where(
+                m.profile_versions.c.id == row["id"]).values(contact=contact))
+        response = client.get("/profiles/fixture/source-submission-policy")
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()["detail"]["code"], "SOURCE_SUBMISSION_POLICY_INVALID",
+        )
 
 
 if __name__ == "__main__":
