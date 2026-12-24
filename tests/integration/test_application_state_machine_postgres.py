@@ -20,6 +20,12 @@ from sqlalchemy import create_engine, select, update
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services import audit_history  # noqa: F401 - register the audit table
+from services.applications.attempt_history import (
+    AttemptConflict,
+    finish_attempt,
+    start_attempt,
+)
+from services.applications.run_requests import queue_mock_run
 from services.applications.state_machine import TERMINAL_STATES
 from tests.integration.test_lever_form_review_flow import _disposable_postgres_url
 from workers.operations import recover_expired
@@ -130,10 +136,21 @@ class ApplicationExpiryRecoveryPostgresTests(unittest.TestCase):
     def application(self):
         return self.store.application(self.application_id)
 
+    def route(self):
+        with self.store.engine.connect() as connection:
+            return dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == "pg-route")).mappings().one())
+
     def audit_count(self):
         with self.store.engine.connect() as connection:
             return len(connection.execute(select(m.audit.c.id).where(
                 m.audit.c.entity_id == self.application_id,
+            )).all())
+
+    def attempt_count(self):
+        with self.store.engine.connect() as connection:
+            return len(connection.execute(select(m.attempts.c.id).where(
+                m.attempts.c.application_id == self.application_id,
             )).all())
 
     def expire_apply_operation(self, identifier):
@@ -211,7 +228,7 @@ class ApplicationExpiryRecoveryPostgresTests(unittest.TestCase):
         self.assertEqual(self.application()["state"], "FAILED")
 
     def test_concurrent_transition_serializes_and_rejects_stale_writer(self):
-        """Two independent engines racing on one row commit at most one edge."""
+        """Two engines racing commit one edge even when both targets stay legal."""
         self.set_state("PREPARED")
         start = threading.Barrier(2)
         outcomes = []
@@ -236,7 +253,9 @@ class ApplicationExpiryRecoveryPostgresTests(unittest.TestCase):
 
         threads = [
             threading.Thread(target=writer, args=("FILLING", "NAVIGATE")),
-            threading.Thread(target=writer, args=("CANCELLED", "CANCEL")),
+            threading.Thread(
+                target=writer, args=("REVIEW_REQUIRED", "REVIEW_STOP"),
+            ),
         ]
         for thread in threads:
             thread.start()
@@ -253,7 +272,8 @@ class ApplicationExpiryRecoveryPostgresTests(unittest.TestCase):
         row = self.application()
         self.assertEqual(row["state"], winner)
         self.assertEqual(
-            row["trace"], ["NAVIGATE" if winner == "FILLING" else "CANCEL"],
+            row["trace"],
+            ["NAVIGATE" if winner == "FILLING" else "REVIEW_STOP"],
         )
         self.assertEqual(self.audit_count(), 1)
 
@@ -274,13 +294,22 @@ class ApplicationExpiryRecoveryPostgresTests(unittest.TestCase):
         self.assertEqual(self.audit_count(), audits)
 
     def test_restart_readback_and_replay_idempotence(self):
-        """Receipt, trace and audit survive reopen; exact replays stay no-ops."""
+        """Reopen preserves state; duplicate mock SUBMIT requests never add a run."""
         self.set_state("PREPARED")
         receipt = {
             "receipt": "PG-SYNTHETIC-RECEIPT-137",
             "reference_number": "PG-SYNTHETIC-RECEIPT-137",
             "timestamp": "2026-12-24T00:00:00Z",
         }
+        route = self.route()
+        submit_reservation = start_attempt(
+            self.store, self.application(), route, [], submit=True,
+            request_id="pg-submit-replay-1",
+        )
+        self.assertEqual(
+            submit_reservation["replayed"], False, submit_reservation,
+        )
+        self.assertEqual(self.attempt_count(), 1)
         self.store.transition(
             self.application_id, ["PREPARED"], "FILLING", step="NAVIGATE",
         )
@@ -300,9 +329,28 @@ class ApplicationExpiryRecoveryPostgresTests(unittest.TestCase):
             self.application_id, ["READY_TO_SUBMIT"], "SUBMITTING",
             step="SUBMIT",
         )
+        submitting = self.application()
+        submit_audits = self.audit_count()
+        # A stale duplicate SUBMIT request must be rejected, not replayed.
+        with self.assertRaisesRegex(
+                ValueError, "Unsafe application transition"):
+            self.store.transition(
+                self.application_id, ["READY_TO_SUBMIT"], "SUBMITTING",
+                step="SUBMIT",
+            )
+        self.assertEqual(self.application(), submitting)
+        self.assertEqual(self.audit_count(), submit_audits)
+        self.store.transition(
+            self.application_id, ["SUBMITTING"], "SUBMITTING", step="SUBMIT",
+        )
+        self.assertEqual(self.application(), submitting)
+        self.assertEqual(self.audit_count(), submit_audits)
         self.store.transition(
             self.application_id, ["SUBMITTING"], "CONFIRMED",
             step="VERIFY_CONFIRMATION", confirmation=receipt,
+        )
+        finish_attempt(
+            self.store, submit_reservation["id"], self.application(),
         )
         confirmed = self.application()
         confirmed_audits = self.audit_count()
@@ -312,6 +360,36 @@ class ApplicationExpiryRecoveryPostgresTests(unittest.TestCase):
             confirmed["trace"],
             ["NAVIGATE", "VALIDATE", "SUBMIT", "VERIFY_CONFIRMATION"],
         )
+        # Replaying the original mock SUBMIT request creates no second attempt.
+        submit_replay = start_attempt(
+            self.store, self.application(), route, [], submit=True,
+            request_id="pg-submit-replay-1",
+        )
+        self.assertEqual(
+            submit_replay,
+            {"id": submit_reservation["id"], "replayed": True},
+        )
+        self.assertEqual(self.attempt_count(), 1)
+        self.assertEqual(self.audit_count(), confirmed_audits)
+        # A fresh duplicate mock SUBMIT request is refused after CONFIRMED.
+        with self.assertRaisesRegex(
+                AttemptConflict, "APPLICATION_ALREADY_CONFIRMED"):
+            queue_mock_run(
+                self.store, "pg-profile", self.application_id,
+                submit=True, request_id="pg-submit-replay-2",
+            )
+        self.assertEqual(self.attempt_count(), 1)
+        self.assertEqual(self.store.count("worker_operations"), 0)
+        self.assertEqual(self.audit_count(), confirmed_audits)
+        # A direct second SUBMIT transition is rejected without durable change.
+        with self.assertRaisesRegex(
+                ValueError, "Unsafe application transition"):
+            self.store.transition(
+                self.application_id, ["CONFIRMED"], "SUBMITTING",
+                step="SUBMIT",
+            )
+        self.assertEqual(self.application(), confirmed)
+        self.assertEqual(self.audit_count(), confirmed_audits)
         # Exact confirmed replay is a no-op; conflicting replay fails closed.
         self.store.transition(
             self.application_id, ["CONFIRMED"], "CONFIRMED",
