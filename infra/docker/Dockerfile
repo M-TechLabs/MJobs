@@ -5,6 +5,9 @@ RUN npm ci --no-audit --no-fund
 COPY apps/web/ ./
 # The web mapper imports the shared taxonomy via its repository-root path.
 COPY contracts/ /contracts/
+# Shared legal-question classifier and parity fixture use repository-root paths.
+COPY services/answers/legal_question_classifier.json /services/answers/legal_question_classifier.json
+COPY tests/fixtures/legal_question_sensitivity.json /tests/fixtures/legal_question_sensitivity.json
 # Vitest's 5 s test timeout is too tight for jsdom suites on constrained Docker build hosts.
 RUN npm test -- --testTimeout=30000 && npm run build
 
