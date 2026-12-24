@@ -242,12 +242,6 @@ def capture_external_application(store, submitted: dict) -> dict:
         application = next(
             (row for row in applications if row["route_id"] == route_id), None,
         )
-        if application is None:
-            application = next(
-                (row for row in applications
-                 if row["id"] == identity(job_id, data["profile_id"])),
-                None,
-            )
         if application is None and len(applications) == 1:
             application = applications[0]
         if application is None and len(applications) > 1:
