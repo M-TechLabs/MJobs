@@ -2,10 +2,11 @@
 
 Owner decisions 2026-12-23: the CI Python, web and repository-policy jobs may run on M-TechLabs
 organization runners on MulattoTechBox for pull request runs, and the integration shards for pull
-request and manual runs. Privileged Docker-capable ephemeral runners are approved. Fork pull
-requests never use them. Merge groups stay hosted until recovering a stuck one has been tried live.
-Fork workflows from outside contributors need approval before they run; do not approve one that
-asks for a local runner.
+request, manual and merge-group runs. Privileged Docker-capable ephemeral runners are approved. Fork
+pull requests never use them. A merge group uses the local Docker runners only when the merge queue
+is readable, lists the group's own pull request and contains no fork pull request; otherwise it
+runs hosted. CI fast merge groups stay hosted. Fork workflows from outside contributors need
+approval before they run; do not approve one that asks for a local runner.
 
 ## Routing
 
@@ -13,7 +14,12 @@ A job takes local labels only when all of these hold; anything else is GitHub-ho
 
 - the event and repository guard written in its `runs-on`;
 - its switch is exactly `mtl-local`;
-- its heartbeat, an epoch time, is in the future and at most an hour ahead.
+- its heartbeat, an epoch time, is in the future and at most an hour ahead;
+- for an integration merge group, the `changes` job read the active merge queue with the workflow
+  token (`pull-requests: read`), found the pull request number from `GITHUB_REF` among the entries,
+  saw no fork pull request in the queue, and the shard is one of the first two (`matrix.shard` 0
+  or 1). The remaining shards are hosted, so concurrent queue groups stay within runner capacity.
+  Any lookup, permission, pagination or shape failure keeps every shard hosted.
 
 | Job | Label | Switch | Heartbeat |
 |---|---|---|---|
@@ -28,6 +34,10 @@ to GitHub instead of piling up. No secret is involved.
 A queued job is treated as stuck only when its pool has no runner online.
 
 A manual integration run is local only when dispatched from `main`; other branches and tags are hosted.
+
+Only the two local integration shards per merge group take `mtl-local-large`; the other shards are
+GitHub-hosted in the same run. The setup step and the aggregate still run hosted, so the single
+`CI / required` gate keeps the same names, dependencies and pass conditions.
 
 ## Runners
 
@@ -47,6 +57,11 @@ runner. Sizes are host settings and are tuned there.
 - With the watchdog or host down, nothing re-runs anything. Jobs queued before the heartbeat expired
   stay queued until someone re-runs the whole run (GitHub gives up after 24 hours).
 - "Re-run failed jobs" reuses the earlier routing answer. Re-run all jobs to decide again.
+- Jobs already queued with local labels cannot move to hosted without cancelling and re-running the
+  whole run. For a merge group that may eject the pull request from the queue, so the watchdog's
+  integration event scan excludes `merge_group`; a merge group whose local runners disappear keeps
+  waiting until GitHub's queue timeout. Old merge refs run the workflow from their own merge commit,
+  so routing changes apply only to groups built after the change reaches `main`.
 
 ## Start after a reboot
 

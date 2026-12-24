@@ -25,8 +25,10 @@ LINK = re.compile(r'!?\[[^\]\n]*\]\(([^)\n]+)\)')
 # An edit to any of these workflows needs a fresh review and a replacement of its pin.
 PUBLIC_HOSTED_RUNNERS = frozenset({'ubuntu-24.04', 'windows-latest'})
 # Owner decisions 2026-12-23: only these jobs may run on the org's local runners, never for a fork
-# pull request; merge groups stay hosted. The changes job reports whether the runner host is
-# available; without that the job is GitHub-hosted. See docs/runbooks/LOCAL_RUNNERS.md.
+# pull request. The changes job reports whether the runner host is available and, for an integration
+# merge group, that its queue is fork-free and lists the group's PR; without that the job is
+# GitHub-hosted. At most two integration shards per merge group take the large local pool so
+# concurrent queue groups cannot pile up past the merge-queue timeout. See docs/runbooks/LOCAL_RUNNERS.md.
 ROUTED_RUNS_ON = (
     "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
     "needs.changes.outputs.local == 'true' && "
@@ -36,7 +38,9 @@ ROUTED_DOCKER_RUNS_ON = (
     "${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' "
     "&& github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) "
     "&& !inputs.postgres_template || github.event_name == 'pull_request' "
-    "&& github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.local == 'true' && "
+    "&& github.event.pull_request.head.repo.full_name == github.repository "
+    "|| github.event_name == 'merge_group' && (matrix.shard == 0 || matrix.shard == 1)) "
+    "&& needs.changes.outputs.local == 'true' && "
     """fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}""")
 ROUTED_JOBS = {**{('ci.yml', job): ROUTED_RUNS_ON for job in ('python', 'web', 'repository')},
                ('integration.yml', 'shard'): ROUTED_DOCKER_RUNS_ON}
