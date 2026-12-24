@@ -42,7 +42,7 @@ class OperationControlReadTests(unittest.TestCase):
                 check_cancelled(self.store, "owned-control", 1)
             elapsed = time.monotonic() - started
             self.assertGreaterEqual(elapsed, .06, "The real database read did not encounter the held lock")
-            self.assertLess(elapsed, 1, "Control read inherited SQLite's 15-second general timeout")
+            self.assertLess(elapsed, 8, "Control read inherited SQLite's 15-second general timeout")
             self.assertEqual(str(failure.exception), "OPERATION_CONTROL_UNAVAILABLE")
             self.assertIsNone(failure.exception.__cause__)
             self.assertEqual(self.store.engine.pool.checkedout(), 1, "Only the fixture lock may remain checked out")

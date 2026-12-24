@@ -810,10 +810,15 @@ def schedule_due_job_task_reminders(store, at=None):
                     connection.exec_driver_sql("BEGIN IMMEDIATE")
                 if profile_job_authority(connection, profile_id, None) is not True:
                     continue
+                unreadable = set()
                 pending = queue_due_job_task_reminders(
                     store, profile_id, at=at, quiet_hours=policy,
-                    connection=connection, authorize=profile_job_authority)
-            profiles.append({"profile_id": profile_id, "pending": pending})
+                    connection=connection, authorize=profile_job_authority,
+                    unreadable=unreadable)
+            if unreadable:
+                logging.warning("JOB_TASK_REMINDER_JOB_UNAVAILABLE")
+            profiles.append({"profile_id": profile_id, "pending": pending,
+                             "unavailable_jobs": sorted(unreadable, key=str)})
         except Exception:
             # A stale task/job or one damaged profile must not block other profiles.
             failed_profiles += 1

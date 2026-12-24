@@ -4,11 +4,13 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import threading
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
 import pytest
 
+from services.discovery.sources import http_client
 from services.discovery.sources import usajobs as source
 from services.discovery.sources.contract import CollectionStrategy, SourceCapability
 from services.discovery.sources.errors import SourceError
@@ -866,7 +868,8 @@ def test_decode_is_charged_to_monotonic_request_budget(payloads):
         return result
 
     adapter = adapter_for(payloads, request_timeout=2)
-    with patch.object(source.time, "monotonic", side_effect=lambda: instant[0]), \
+    fake_time = SimpleNamespace(monotonic=lambda: instant[0], sleep=lambda _seconds: None)
+    with patch.object(source, "time", fake_time), \
             patch.object(source.json, "loads", side_effect=decode):
         with pytest.raises(SourceError, match="^SOURCE_TIME_LIMIT$"):
             adapter.search()
@@ -949,13 +952,17 @@ def test_real_request_path_reserves_both_starts_on_one_rate_schedule(payloads):
         sleeps.append(seconds)
         instant[0] += seconds
 
+    # Replace only the adapter and client view of `time`: patching the shared
+    # module would let any background thread's sleep advance this clock.
+    fake_time = SimpleNamespace(monotonic=lambda: instant[0], sleep=sleep)
+
     def respond(request):
         starts.append(instant[0])
         return response_for(request, payloads)
 
     adapter = source.USAJobs(clock=lambda: NOW, rate_limit=600)
-    with patch.object(source.time, "monotonic", side_effect=lambda: instant[0]), \
-            patch.object(source.time, "sleep", side_effect=sleep), \
+    with patch.object(source, "time", fake_time), \
+            patch.object(http_client, "time", fake_time), \
             patch("services.discovery.sources.http_client.SourceTransport",
                   side_effect=lambda _check: httpx.MockTransport(respond)):
         assert len(adapter.search().items) == 3
@@ -972,7 +979,8 @@ def test_rate_wait_is_cancellable_without_wall_clock_delay():
             raise stop
 
     adapter = source.USAJobs(check=check, rate_limit=1)
-    with patch.object(source.time, "monotonic", return_value=0):
+    fake_time = SimpleNamespace(monotonic=lambda: 0, sleep=lambda _seconds: None)
+    with patch.object(source, "time", fake_time):
         adapter._wait_for_rate_limit()
         stopped.append(True)
         with pytest.raises(OperationCancelled) as failure:

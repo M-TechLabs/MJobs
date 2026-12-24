@@ -16,7 +16,9 @@ from services.discovery.sources.greenhouse import SourceError
 
 _ID = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _MODULE_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
-_RESERVED = frozenset({"disabled"})
+# HiringCafe's assessment is blocked (docs/sources/HIRINGCAFE.md), so a
+# deployment extension must not register it either.
+_RESERVED = frozenset({"disabled", "hiringcafe", "hiring_cafe"})
 
 
 def _factory(module_name, type_name, *, default_tenant=False, default_rate_limit=60):

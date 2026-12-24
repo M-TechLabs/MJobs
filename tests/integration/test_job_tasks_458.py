@@ -205,8 +205,9 @@ class JobTasks458Tests(unittest.TestCase):
                    return_value=NotificationConfig()):
             unauthorized = scheduler_module.schedule_due_job_task_reminders(
                 self.store, at=now)
-        self.assertEqual(unauthorized["profiles"], [])
-        self.assertEqual(unauthorized["failed_profiles"], 1)
+        self.assertEqual(unauthorized["profiles"], [{
+            "profile_id": "fixture", "pending": [], "unavailable_jobs": ["task-job"]}])
+        self.assertEqual(unauthorized["failed_profiles"], 0)
         self.assertEqual(pending_job_task_reminders(self.store, "fixture"), [])
 
     def test_scheduler_reminder_profiles_are_ordered_and_processed_in_bounded_batches(self):
@@ -234,6 +235,7 @@ class JobTasks458Tests(unittest.TestCase):
         self.assertEqual([row["profile_id"] for row in second["profiles"]], ["other"])
 
     def test_scheduler_continues_after_one_profile_has_an_unauthorized_stale_job(self):
+        """The stale job is reported; neither it nor its profile blocks anything else."""
         now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
         due_local = (now - timedelta(minutes=5)).astimezone(
             ZoneInfo("America/Chicago")).replace(
@@ -251,8 +253,11 @@ class JobTasks458Tests(unittest.TestCase):
         with patch("services.notifications.configuration.load_config",
                    return_value=NotificationConfig()):
             result = scheduler_module.schedule_due_job_task_reminders(self.store, at=now)
-        self.assertEqual([row["profile_id"] for row in result["profiles"]], ["fixture"])
-        self.assertEqual(result["failed_profiles"], 1)
+        self.assertEqual([row["profile_id"] for row in result["profiles"]],
+                         ["fixture", "other"])
+        self.assertEqual(result["failed_profiles"], 0)
+        self.assertEqual(result["profiles"][1]["pending"], [])
+        self.assertEqual(result["profiles"][1]["unavailable_jobs"], ["task-job"])
         self.assertEqual(len(result["profiles"][0]["pending"]), 1)
 
     def test_validation_rejects_dst_gaps_ambiguous_times_and_invalid_edits(self):
