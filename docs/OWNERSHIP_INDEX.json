@@ -434,9 +434,10 @@
         "MJ-REQ-017.F06",
         "MJ-REQ-017.F07",
         "MJ-REQ-017.S04",
-        "MJ-REQ-017.S05"
+        "MJ-REQ-017.S05",
+        "MJ-REQ-017.S06"
       ],
-      "sha256": "1ce74b7d4f37468a8517a9d5604c9aebc708dbc8360056a7cfb33442132995ad"
+      "sha256": "17fbfd4312e81fec0824f534320e34ec33de07ec9a58de173d49b9ec8e53a68c"
     },
     {
       "path": "services/documents/AREA.md",
