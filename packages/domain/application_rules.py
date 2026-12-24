@@ -35,6 +35,17 @@ def is_finite_number(value) -> bool:
         return False
 
 
+def _has_non_finite(value) -> bool:
+    """True when NaN or an infinity appears anywhere inside a rule value."""
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, dict):
+        return any(_has_non_finite(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_has_non_finite(item) for item in value)
+    return False
+
+
 def validate_rules(rules) -> tuple[dict, ...]:
     """Validate and normalise a rule list; raises ``RuleConfigurationError``."""
     if not isinstance(rules, (list, tuple)) or not rules or len(rules) > MAX_RULES:
@@ -57,6 +68,8 @@ def validate_rules(rules) -> tuple[dict, ...]:
         if not isinstance(allow_unknown, bool):
             raise RuleConfigurationError("allow_unknown must be a boolean")
         value = rule.get("value")
+        if _has_non_finite(value):
+            raise RuleConfigurationError("rule values must not contain NaN or Infinity")
         if op in NO_VALUE_OPS:
             if "value" in rule:
                 raise RuleConfigurationError(f"op {op} takes no value")

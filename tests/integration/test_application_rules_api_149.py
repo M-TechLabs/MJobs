@@ -1,4 +1,5 @@
 """MJ-REQ-149 per-profile application rule configuration API."""
+import json
 import os
 import tempfile
 import unittest
@@ -135,6 +136,47 @@ class ApplicationRulesApiTests(unittest.TestCase):
         self.assertEqual(updated.status_code, 200, updated.text)
         self.assertEqual(self._read().json()["application_rules"],
                          {"enabled": True, "rules": NORMALIZED_RULES})
+
+    def test_profile_update_with_explicit_disabled_empty_rules_clears_saved_rules(self):
+        saved = self._put({"enabled": True, "rules": ISSUE_RULES}).json()
+        payload = self._profile_payload()
+        payload["preferences"]["application_rules"] = {"enabled": False, "rules": []}
+        updated = self.client.put("/profiles", json=payload)
+        self.assertEqual(updated.status_code, 200, updated.text)
+        current = self._read().json()
+        self.assertEqual(current["application_rules"], {"enabled": False, "rules": []})
+        self.assertEqual(current["effective"]["source"], "NONE")
+        self.assertNotEqual(current["version"], saved["version"])
+        self.assertNotIn("application_rules",
+                         self.store.profile(self.profile_id)["preferences"])
+
+    def test_non_finite_rule_values_are_rejected_before_anything_is_saved(self):
+        self.assertEqual(self._put({"enabled": True, "rules": ISSUE_RULES}).status_code, 200)
+        before = self.store.profile(self.profile_id)
+        cases = [(op, value) for op in ("eq", "ne") for value in
+                 ("NaN", "Infinity", "-Infinity", "1e400", "[1, NaN]", '{"a": Infinity}')]
+        cases += [(op, value) for op in ("in", "not_in") for value in
+                  ("[NaN]", "[1, Infinity]", "[[-Infinity]]", '[{"a": NaN}]')]
+        for op, value in cases:
+            settings = ('{"enabled": true, "rules": [{"id": "bad", "field": "match_score", '
+                        f'"op": "{op}", "value": {value}}}]}}')
+            payload = self._profile_payload()
+            payload["preferences"]["application_rules"] = "@RULES@"
+            requests = (
+                (f"/profiles/{self.profile_id}/application-rules",
+                 '{"expected_version": "%s", "application_rules": %s}'
+                 % (before["version"], settings)),
+                ("/profiles", json.dumps(payload).replace('"@RULES@"', settings)),
+            )
+            for path, body in requests:
+                with self.subTest(path=path, op=op, value=value):
+                    response = self.client.put(
+                        path, content=body, headers={"content-type": "application/json"})
+                    self.assertEqual(response.status_code, 422, response.text)
+                    self.assertEqual(self.store.profile(self.profile_id), before)
+                    self.assertEqual(self._read().status_code, 200)
+                    self.assertEqual(
+                        self.client.get(f"/profiles/{self.profile_id}").status_code, 200)
 
     def test_changed_rules_revoke_pending_lever_intent_but_identical_save_does_not(self):
         settings = {"enabled": True, "rules": ISSUE_RULES}

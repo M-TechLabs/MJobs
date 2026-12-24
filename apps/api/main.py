@@ -1738,9 +1738,14 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if ('preferences' in payload
                 and 'automation_switches' not in value.preferences.model_fields_set):
             payload['preferences'].pop('automation_switches')
-        if ('preferences' in payload
-                and 'application_rules' not in value.preferences.model_fields_set):
-            payload['preferences'].pop('application_rules', None)
+        if 'preferences' in payload:
+            # The model dump omits default rules, so restore an explicit value:
+            # disabled-and-empty must clear saved rules, not look like omission.
+            if 'application_rules' in value.preferences.model_fields_set:
+                payload['preferences']['application_rules'] = (
+                    value.preferences.application_rules.model_dump())
+            else:
+                payload['preferences'].pop('application_rules', None)
         if ('preferences' in payload
                 and 'source_submission_policy'
                 not in value.preferences.model_fields_set):
