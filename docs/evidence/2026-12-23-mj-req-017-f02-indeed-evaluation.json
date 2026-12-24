@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-017.F02",
+  "parent_requirement": "MJ-REQ-017",
+  "issue": 312,
+  "provider": "indeed",
+  "recorded_at_utc": "2026-12-23T23:58:47Z",
+  "result": "BLOCKED",
+  "scope": "Global job-source adapter evaluation for Indeed under MJ-REQ-017.F02; no adapter is registered because Indeed's Terms prohibit unauthorized automated access, scraping, and data mining, and no public unauthenticated backend jobs API or feed contract was found.",
+  "adapter": {
+    "registered": false,
+    "enabled": false,
+    "collection_strategy": "DISABLED",
+    "health_state": "DISABLED",
+    "normalization_state": "NOT_IMPLEMENTED",
+    "raw_provenance_state": "NOT_COLLECTED"
+  },
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "assessment": "No public unauthenticated outbound Indeed jobs API or feed contract for third-party collection was found. Indeed's official Terms of Service prohibit using automated systems (bots, scrapers, spiders, AI or Agentic AI) to access, data-mine, or submit content to the Site in bulk or otherwise without express written permission, with conditional crawling permission limited to robots.txt; they also prohibit crawling, scraping, extracting, reproducing, copying, trading, or reselling parts of the Site or using it to train third-party machine-learning models. The direct legal-page fetches returned HTTP 200 shells without the clause text in extraction; the quoted prohibition was confirmed from a publicly indexed excerpt of the official legal page without bypassing any block. robots.txt returned HTTP 200 and disallows many job-detail, search-query, API, RPC, GraphQL, and country job paths, but is crawler guidance rather than a collection contract. docs.indeed.com/mcp and docs.indeed.com returned HTTP 403 Security Check and were not bypassed; the prior 2026-12-06 evaluation recorded an MCP beta limited to Claude connectors with an Indeed account requirement, provisioned partner API access, and a publisher JavaScript plugin rather than a backend feed. No jobs/API endpoint was requested, zero live jobs/API requests were made, and no scraping, retry, alternate headers, browser emulation, proxy, session state, or access-control bypass was attempted.",
+  "policy_findings": {
+    "terms_url": "https://www.indeed.com/legal",
+    "terms_direct_fetch_http_status": 200,
+    "terms_body_extraction": "Direct fetch returned HTTP 200 but extraction exposed only the page shell; the quoted prohibition was confirmed from a publicly indexed excerpt of the same official legal page.",
+    "terms_effective_date": "not determined from the extracted page shell",
+    "scraping_prohibited": true,
+    "license_quote": "Use any automated system (bots, scrapers, spiders, AI or Agentic AI) to access, data-mine, or submit content to the Site, in bulk or otherwise, without Indeed’s express written permission (we conditionally grant permission to crawl the Site solely as outlined in our robots.txt file).",
+    "prohibited_actions": [
+      "Use automated systems to access, data-mine, or submit content in bulk without express written permission",
+      "Crawl or scrape beyond the conditional permission outlined in robots.txt",
+      "Extract, reproduce, duplicate, copy, trade, or resell any part of the Site",
+      "Access the Site to develop, fine-tune, or improve a third-party machine learning model"
+    ],
+    "robots_url": "https://www.indeed.com/robots.txt",
+    "robots_txt_http_status": 200,
+    "robots_txt_grants_collection_rights": false,
+    "robots_txt_notes": "Crawler guidance disallows many job-detail, search-query, API (/api/getrecjobs), RPC, GraphQL, and country job paths; conditional crawl permission is limited to robots.txt and is not a jobs API/feed or bulk collection grant.",
+    "robots_conditional_crawl_only": true,
+    "docs_urls": [
+      "https://docs.indeed.com/mcp",
+      "https://docs.indeed.com/"
+    ],
+    "docs_http_status": 403,
+    "docs_blocked_by": "Security Check - Indeed.com",
+    "official_public_api_or_feed_contract_found": false,
+    "third_party_collection_grant_found": false,
+    "prior_assessment_reference": "docs/evidence/2026-12-06-aggregator-source-breadth.json classification BETA_CLIENT_RESTRICTED: MCP beta limited to Claude connectors and requiring an Indeed account; partner API access provisioned; publisher surface is a JavaScript plugin rather than a backend collection feed."
+  },
+  "policy_review": {
+    "performed_at_utc": "2026-12-23T23:58:47Z",
+    "method": "Read-only review of public policy and official documentation pages via agent web fetch plus the recorded 2026-12-06 evaluation; no runtime adapter, collector, or live jobs/API request.",
+    "authentication": "none",
+    "failure_retry_count": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "live_provider_job_requests": 0,
+    "request_count": 6,
+    "requests": [
+      {
+        "url": "https://www.indeed.com/legal",
+        "http_status": 200,
+        "note": "Page shell only extracted; terms wording confirmed from publicly indexed excerpt."
+      },
+      {
+        "url": "https://www.indeed.com/robots.txt",
+        "http_status": 200
+      },
+      {
+        "url": "https://www.indeed.com/legal?hl=en_US",
+        "http_status": 200,
+        "note": "Page shell only extracted; no distinct terms body returned."
+      },
+      {
+        "url": "https://bh.indeed.com/legal?hl=en",
+        "http_status": 200,
+        "note": "Page shell only extracted; no distinct terms body returned."
+      },
+      {
+        "url": "https://docs.indeed.com/mcp",
+        "http_status": 403,
+        "blocked_by": "Security Check - Indeed.com"
+      },
+      {
+        "url": "https://docs.indeed.com/",
+        "http_status": 403,
+        "blocked_by": "Security Check - Indeed.com"
+      }
+    ],
+    "terms_text_confirmation": "The official legal-page fetches returned HTTP 200 shells without clause text in extraction; the quoted prohibition was confirmed from a publicly indexed excerpt of the official Indeed legal page and no block was bypassed."
+  },
+  "evidence": [
+    {
+      "title": "Indeed Terms of Service",
+      "url": "https://www.indeed.com/legal",
+      "finding": "HTTP 200 page shell; publicly indexed official excerpt prohibits automated systems (bots, scrapers, spiders, AI or Agentic AI) from accessing, data-mining, or submitting content without express written permission; conditional crawling permission is limited to robots.txt, and scraping, copying, trading, reselling, or third-party ML training use is prohibited."
+    },
+    {
+      "title": "Indeed robots.txt",
+      "url": "https://www.indeed.com/robots.txt",
+      "finding": "HTTP 200 crawler guidance; disallows many job-detail, search-query, API (/api/getrecjobs), RPC, GraphQL, and country job paths. It is not a jobs API/feed contract, collection permission, or redistribution license."
+    },
+    {
+      "title": "Indeed documentation home",
+      "url": "https://docs.indeed.com/",
+      "finding": "HTTP 403 Security Check - Indeed.com; not bypassed. Prior 2026-12-06 evaluation recorded provisioned partner API access and a publisher JavaScript plugin rather than a public backend jobs feed."
+    },
+    {
+      "title": "Indeed Model Context Protocol documentation",
+      "url": "https://docs.indeed.com/mcp",
+      "finding": "HTTP 403 Security Check - Indeed.com; not bypassed. Prior 2026-12-06 evaluation recorded the MCP server as beta, limited to Claude connectors, and requiring an Indeed account."
+    },
+    {
+      "title": "MJ-REQ-017.F02 issue #312",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/312",
+      "finding": "Child requirement acceptance requires exact capability declarations, deterministic fixtures/contract tests, safe bounded live read-only validation where appropriate, recorded limitations and evidence, and no anti-bot or access-control circumvention."
+    },
+    {
+      "title": "MJ-REQ-017 parent issue #18",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/18",
+      "finding": "Parent requirement lists future adapter architecture for Indeed and explicitly forbids implementing unsupported anti-bot workarounds merely to claim source coverage."
+    }
+  ],
+  "criteria": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior.",
+      "status": "PASS",
+      "evidence": "No indeed adapter is registered. All seven source capabilities are false, the collection strategy is DISABLED, and source_adapter rejects the provider with SOURCE_UNSUPPORTED."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests.",
+      "status": "PASS",
+      "evidence": "tests/fixtures/indeed_source_assessment.json and tests/unit/test_indeed_source.py verify the unregistered provider refusal, disabled capabilities, policy review limits, and absence of collection authority using synthetic metadata only."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe.",
+      "status": "PASS",
+      "evidence": "Six read-only public policy/documentation fetches: legal pages and robots.txt returned HTTP 200 (legal pages extracted as shells; clause confirmed from indexed official excerpt), docs pages returned HTTP 403 Security Check; zero live jobs/API requests; no retries, alternate headers, browser emulation, proxy, session state, or circumvention; code and tests make no network calls."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence.",
+      "status": "PASS",
+      "evidence": "docs/sources/INDEED.md and this evidence record document the blocker, capability state, limits, and re-evaluation condition."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
+      "status": "PASS",
+      "evidence": "No retry, alternate headers, browser emulation, proxy, cookie/session state, challenge bypass, scraping, or jobs/API endpoint request was attempted, and no adapter or collection path was added."
+    }
+  ],
+  "verification": {
+    "focused_command": "python -m pytest -q tests/unit/test_indeed_source.py tests/unit/test_company_source_capabilities.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py",
+    "focused_result": "PASS: 61 passed, 65 subtests passed",
+    "policy_check": "python -m tools.ci.check_repository -> PASS",
+    "live_source": "BLOCKED: Indeed Terms prohibit unauthorized automated access and scraping; no public unauthenticated backend jobs API/feed contract; zero live jobs/API requests; public policy pages reviewed read-only without circumvention"
+  },
+  "limitations": [
+    "No Indeed jobs can be collected, normalized, or persisted while the Terms prohibit unauthorized automated access and scraping and no documented permitted public API/feed or third-party collection grant exists.",
+    "The official docs endpoints returned HTTP 403 Security Check and were not bypassed; the prior 2026-12-06 evaluation's recorded findings were used for the restricted MCP/partner context.",
+    "The direct legal-page fetches returned HTTP 200 shells without clause text in extraction; the quoted prohibition relies on the publicly indexed excerpt of the official legal page, and no block was bypassed.",
+    "robots.txt is crawler guidance only and does not override the Terms or grant jobs API/feed or bulk redistribution rights.",
+    "No live job data was retrieved, retained, normalized, or persisted; implementation, fixtures, and tests make no network calls, and all capabilities remain unsupported and undeclared.",
+    "Re-evaluate only if Indeed publishes first-party documentation for a public, permitted backend jobs API or feed without restricted connector/account access, with applicable limits, or grants express written permission."
+  ]
+}

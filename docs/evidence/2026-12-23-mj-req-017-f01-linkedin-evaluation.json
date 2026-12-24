@@ -1,0 +1,170 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-017.F01",
+  "parent_requirement": "MJ-REQ-017",
+  "issue": 311,
+  "provider": "linkedin",
+  "recorded_at_utc": "2026-12-23T23:58:47Z",
+  "result": "BLOCKED",
+  "scope": "Global job-source adapter evaluation for LinkedIn under MJ-REQ-017.F01; no adapter is registered because LinkedIn prohibits unauthorized automated access and scraping, and no public unauthenticated outbound jobs retrieval API or feed contract was found.",
+  "adapter": {
+    "registered": false,
+    "enabled": false,
+    "collection_strategy": "DISABLED",
+    "health_state": "DISABLED",
+    "normalization_state": "NOT_IMPLEMENTED",
+    "raw_provenance_state": "NOT_COLLECTED"
+  },
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "assessment": "No public unauthenticated outbound LinkedIn jobs retrieval API or feed contract for third-party collection was found. The LinkedIn User Agreement (effective November 3, 2025) prohibits scraping or copying the Services and unauthorized automated access; the Prohibited software and extensions help page quotes Section 8.2 and directs integrations to official APIs, approved partner workflows, and authorized paths. robots.txt states that use of robots or other automated means to access LinkedIn without express permission is strictly prohibited and points to the Crawling Terms and Conditions (last revised May 25, 2017), which require express permission and confine approved crawling data to public search-engine indexing unless separately approved. The official Job Posting API is an approved-partner posting API requiring a signed agreement and OAuth, is not a retrieval/search feed, and LinkedIn states that new partnerships are not currently accepted. No jobs/API endpoint was requested, zero live jobs/API requests were made by this evaluation or by code/tests, and no scraping, retry, alternate headers, browser emulation, proxy, session state, or access-control bypass was attempted.",
+  "policy_findings": {
+    "user_agreement_url": "https://www.linkedin.com/legal/user-agreement",
+    "user_agreement_http_status": 200,
+    "user_agreement_effective_date": "November 3, 2025",
+    "crawling_terms_url": "https://www.linkedin.com/legal/crawling-terms",
+    "crawling_terms_http_status": 200,
+    "crawling_terms_last_revised": "May 25, 2017",
+    "robots_url": "https://www.linkedin.com/robots.txt",
+    "robots_txt_http_status": 200,
+    "robots_txt_grants_collection_rights": false,
+    "robots_txt_notice": "The use of robots or other automated means to access LinkedIn without the express permission of LinkedIn is strictly prohibited.",
+    "scraping_prohibited": true,
+    "license_quote": "Develop, support or use software, devices, scripts, robots or any other means or processes (such as crawlers, browser plugins and add-ons or any other technology) to scrape or copy the Services, including profiles and other data from the Services;",
+    "prohibited_actions": [
+      "Develop, support or use software, devices, scripts, robots or other means to scrape or copy the Services",
+      "Use bots or other unauthorized automated methods to access the Services",
+      "Copy, use, display or distribute information obtained from the Services without the content owner's consent",
+      "Override security features or bypass access controls or use limits"
+    ],
+    "help_prohibited_software_url": "https://www.linkedin.com/help/linkedin/answer/a1341387/prohibited-software-and-extensions?lang=en",
+    "help_prohibited_software_http_status": 200,
+    "crawling_terms_express_permission_required": true,
+    "crawling_terms_use_confined_to_public_search_indexing": true,
+    "official_partner_api_url": "https://learn.microsoft.com/en-us/linkedin/talent/job-postings/api/overview",
+    "official_partner_api_http_status": 200,
+    "official_partner_api_last_updated": "2026-12-04",
+    "official_partner_api_purpose": "posting jobs directly to LinkedIn on behalf of customers",
+    "official_partner_api_new_partnerships_open": false,
+    "official_public_api_or_feed_contract_found": false,
+    "third_party_collection_grant_found": false
+  },
+  "policy_review": {
+    "performed_at_utc": "2026-12-23T23:58:47Z",
+    "method": "Read-only review of public policy and official API documentation pages via agent web fetch; no runtime adapter, collector, or live jobs/API request.",
+    "authentication": "none",
+    "failure_retry_count": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "live_provider_job_requests": 0,
+    "request_count": 5,
+    "requests": [
+      {
+        "url": "https://www.linkedin.com/legal/user-agreement",
+        "http_status": 200
+      },
+      {
+        "url": "https://www.linkedin.com/robots.txt",
+        "http_status": 200
+      },
+      {
+        "url": "https://www.linkedin.com/legal/crawling-terms",
+        "http_status": 200
+      },
+      {
+        "url": "https://www.linkedin.com/help/linkedin/answer/a1341387/prohibited-software-and-extensions?lang=en",
+        "http_status": 200
+      },
+      {
+        "url": "https://learn.microsoft.com/en-us/linkedin/talent/job-postings/api/overview",
+        "http_status": 200,
+        "note": "Documentation server resolved to its versioned view; no jobs endpoint requested."
+      }
+    ],
+    "terms_text_confirmation": "LinkedIn User Agreement, robots.txt, Crawling Terms, help page, and Job Posting API overview all returned HTTP 200 directly; no indexed fallback was needed."
+  },
+  "evidence": [
+    {
+      "title": "LinkedIn User Agreement",
+      "url": "https://www.linkedin.com/legal/user-agreement",
+      "finding": "Effective November 3, 2025; HTTP 200. Prohibits unauthorized scraping/copying and automated access, and applies to visitors and members using LinkedIn services."
+    },
+    {
+      "title": "LinkedIn robots.txt",
+      "url": "https://www.linkedin.com/robots.txt",
+      "finding": "HTTP 200. States that robots or other automated means require LinkedIn's express permission, points to whitelist-crawl@linkedin.com and the Crawling Terms, and disallows many jobs/search/API-like paths. Crawler guidance is not a jobs API/feed contract or collection permission."
+    },
+    {
+      "title": "LinkedIn Crawling Terms and Conditions",
+      "url": "https://www.linkedin.com/legal/crawling-terms",
+      "finding": "Last revised May 25, 2017; HTTP 200. Automated Crawling & Indexing without express permission is strictly prohibited; approved crawling use is confined to public search-engine indexing unless separately approved and cannot be transferred in bulk or used for a competitive service."
+    },
+    {
+      "title": "LinkedIn Prohibited software and extensions",
+      "url": "https://www.linkedin.com/help/linkedin/answer/a1341387/prohibited-software-and-extensions?lang=en",
+      "finding": "HTTP 200. States unauthorized crawlers, bots, browser plug-ins/extensions, and AI agents that copy data or automate activity are not permitted; quotes User Agreement Section 8.2 and directs users to official APIs and approved partner workflows."
+    },
+    {
+      "title": "LinkedIn Job Posting API overview",
+      "url": "https://learn.microsoft.com/en-us/linkedin/talent/job-postings/api/overview",
+      "finding": "HTTP 200; last updated 2026-12-04. Describes posting jobs to LinkedIn on behalf of customers for approved partners with a signed API agreement and OAuth; LinkedIn is not accepting new Job Posting API partnerships. It is not an open job-search or retrieval feed."
+    },
+    {
+      "title": "MJ-REQ-017.F01 issue #311",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/311",
+      "finding": "Child requirement acceptance requires exact capability declarations, deterministic fixtures/contract tests, safe bounded live read-only validation where appropriate, recorded limitations and evidence, and no anti-bot or access-control circumvention."
+    },
+    {
+      "title": "MJ-REQ-017 parent issue #18",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/18",
+      "finding": "Parent requirement lists future adapter architecture for LinkedIn and explicitly forbids implementing unsupported anti-bot workarounds merely to claim source coverage."
+    }
+  ],
+  "criteria": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior.",
+      "status": "PASS",
+      "evidence": "No linkedin adapter is registered. All seven source capabilities are false, the collection strategy is DISABLED, and source_adapter rejects the provider with SOURCE_UNSUPPORTED."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests.",
+      "status": "PASS",
+      "evidence": "tests/fixtures/linkedin_source_assessment.json and tests/unit/test_linkedin_source.py verify the unregistered provider refusal, disabled capabilities, policy review limits, and absence of collection authority using synthetic metadata only."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe.",
+      "status": "PASS",
+      "evidence": "Five read-only public policy/documentation fetches returned HTTP 200; zero live jobs/API requests; no job endpoint, retries, alternate headers, browser emulation, proxy, session state, or circumvention; code and tests make no network calls."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence.",
+      "status": "PASS",
+      "evidence": "docs/sources/LINKEDIN.md and this evidence record document the blocker, capability state, limits, and re-evaluation condition."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
+      "status": "PASS",
+      "evidence": "No retry, alternate headers, browser emulation, proxy, cookie/session state, challenge bypass, scraping, or jobs/API endpoint request was attempted, and no adapter or collection path was added."
+    }
+  ],
+  "verification": {
+    "focused_command": "python -m pytest -q tests/unit/test_linkedin_source.py tests/unit/test_company_source_capabilities.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py",
+    "focused_result": "PASS: 61 passed, 65 subtests passed",
+    "policy_check": "python -m tools.ci.check_repository -> PASS",
+    "live_source": "BLOCKED: LinkedIn prohibits unauthorized automated access and scraping; no public unauthenticated jobs retrieval API/feed contract; zero live jobs/API requests; public policy/documentation pages reviewed read-only without circumvention"
+  },
+  "limitations": [
+    "No LinkedIn jobs can be collected, normalized, or persisted while LinkedIn prohibits unauthorized automated access and scraping and no documented permitted public API/feed or third-party collection grant exists.",
+    "The official Job Posting API is restricted to approved partners, is for posting jobs rather than retrieving job listings, and is not accepting new partnerships.",
+    "robots.txt and the Crawling Terms describe crawler restrictions and a permission application path, not a jobs API/feed contract or authorization for MJobs collection.",
+    "No live job data was retrieved, retained, normalized, or persisted; implementation, fixtures, and tests make no network calls, and all capabilities remain unsupported and undeclared.",
+    "Re-evaluate only if LinkedIn publishes first-party documentation for an unauthenticated public jobs API or feed with permitted automated collection terms and applicable request limits, or grants express written permission."
+  ]
+}

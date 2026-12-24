@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-017.F03",
+  "parent_requirement": "MJ-REQ-017",
+  "issue": 313,
+  "provider": "ziprecruiter",
+  "recorded_at_utc": "2026-12-23T23:58:47Z",
+  "result": "BLOCKED",
+  "scope": "Global job-source adapter evaluation for ZipRecruiter under MJ-REQ-017.F03; no adapter is registered because the Terms prohibit scraping and unauthorized automated access, robots.txt is deny-by-default except for an LLM manifest, and the documented read-only MCP endpoint rejected the prior bounded initialize probe with HTTP 403.",
+  "adapter": {
+    "registered": false,
+    "enabled": false,
+    "collection_strategy": "DISABLED",
+    "health_state": "DISABLED",
+    "normalization_state": "NOT_IMPLEMENTED",
+    "raw_provenance_state": "NOT_COLLECTED"
+  },
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "assessment": "ZipRecruiter's official Terms of Use prohibit “crawling” or “scraping”, whether automated, manual, or non-automated, and using any automated system or means, including bots, that sends more requests than a human could reasonably produce in the same period; the publicly indexed official excerpt shows an effective date of August 11, 2026 and restricts ingesting Services content into machine-learning or AI models. The .com terms page returned HTTP 403 Cloudflare challenge; the redirect target ziprecruiter.global/en/terms returned HTTP 200 as a shell, and the quoted terms wording comes from a publicly indexed excerpt without bypassing any block. robots.txt (HTTP 200) is deny-by-default for unspecified crawlers except /llms.txt, with limited named-search-bot allowances and /jobs/ or /jobs-search disallowed. The official llms.txt (HTTP 200) documents a read-only, no-auth Job Search MCP endpoint at https://api.ziprecruiter.com/mcp with a search_jobs tool, but states bot access and training permissions are governed by robots.txt; the prior 2026-12-06 bounded MCP initialize probe returned HTTP 403, so direct access is not established. The Partner Jobs API is for employer listing management, not job-seeker discovery. Partner documentation pages returned HTTP 403 Cloudflare challenge and were not bypassed. This evaluation made zero API calls and zero live job requests; no scraping, retry of the MCP endpoint, alternate headers, browser emulation, proxy, session state, or access-control bypass was attempted.",
+  "policy_findings": {
+    "terms_url": "https://www.ziprecruiter.com/terms",
+    "terms_redirect_target": "https://www.ziprecruiter.global/en/terms",
+    "terms_com_http_status": 403,
+    "terms_com_blocked_by": "Cloudflare challenge (Just a moment...)",
+    "terms_global_http_status": 200,
+    "terms_effective_date": "August 11, 2026",
+    "terms_text_source": "publicly indexed excerpt of the official terms page; global page fetch returned HTTP 200 shell",
+    "scraping_prohibited": true,
+    "license_quote": "“crawling” or \"scraping\", whether by automated, manual, non-automated means",
+    "quoted_phrases": [
+      "“crawling” or \"scraping\", whether by automated, manual, non-automated means",
+      "using any automated system or means, including without limitation “bots,”",
+      "than a human can reasonably produce in the same period of time by using a conventional on-line web browser"
+    ],
+    "prohibited_actions": [
+      "Crawl or scrape Services content whether by automated, manual, or non-automated means",
+      "Use automated systems or bots to send more requests than a human could reasonably produce",
+      "Ingest Services content into a machine-learning or AI model",
+      "Use personal information from the Services without authorization"
+    ],
+    "robots_url": "https://www.ziprecruiter.com/robots.txt",
+    "robots_txt_http_status": 200,
+    "robots_txt_grants_collection_rights": false,
+    "robots_txt_notes": "Default user-agent * is deny-by-default except /llms.txt; named search bots have limited allowances with /jobs/ and /jobs-search disallowed; AI training bots are limited to an allowlist with Disallow: /. Crawler guidance is not a jobs API/feed contract or bulk collection permission.",
+    "llms_txt_url": "https://www.ziprecruiter.com/llms.txt",
+    "llms_txt_http_status": 200,
+    "llms_txt_notes": "Official LLM manifest documents directory URL patterns, a Markdown representation for /c/* and /Jobs/* only with an explicit Accept header, and a read-only no-auth Job Search MCP endpoint at https://api.ziprecruiter.com/mcp with search_jobs tool; states bot access and training permissions are governed by robots.txt; does not grant bulk scraping or collection.",
+    "official_public_mcp_documented": true,
+    "official_public_mcp_endpoint": "https://api.ziprecruiter.com/mcp",
+    "direct_mcp_access_established": false,
+    "prior_mcp_initialize_probe_date": "2026-12-06",
+    "prior_mcp_initialize_probe_url": "https://api.ziprecruiter.com/mcp",
+    "prior_mcp_initialize_probe_http_status": 403,
+    "prior_assessment_reference": "docs/evidence/2026-12-06-aggregator-source-breadth.json classification DIRECT_MCP_ACCESS_BLOCKED: MCP initialize returned HTTP 403; partner Jobs API is for employer listing management, not job-seeker discovery.",
+    "third_party_collection_grant_found": false
+  },
+  "policy_review": {
+    "performed_at_utc": "2026-12-23T23:58:47Z",
+    "method": "Read-only review of public terms, robots.txt, llms.txt, and partner documentation pages via agent web fetch plus the recorded 2026-12-06 bounded MCP probe; no runtime adapter, collector, or live jobs/API request in this evaluation.",
+    "authentication": "none",
+    "failure_retry_count": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "live_provider_job_requests": 0,
+    "request_count": 9,
+    "requests": [
+      {
+        "url": "https://www.ziprecruiter.com/terms",
+        "http_status": 403,
+        "blocked_by": "Cloudflare challenge (Just a moment...)"
+      },
+      {
+        "url": "https://www.ziprecruiter.com/robots.txt",
+        "http_status": 200
+      },
+      {
+        "url": "https://www.ziprecruiter.com/terms-of-use",
+        "http_status": 403,
+        "blocked_by": "Cloudflare challenge (Just a moment...)"
+      },
+      {
+        "url": "https://www.ziprecruiter.global/en/terms",
+        "http_status": 200,
+        "note": "Page shell only extracted; terms wording confirmed from publicly indexed excerpt."
+      },
+      {
+        "url": "https://www.ziprecruiter.com/llms.txt",
+        "http_status": 200
+      },
+      {
+        "url": "https://www.ziprecruiter.com/partner/documentation/mcp-connector/",
+        "http_status": 403,
+        "blocked_by": "Cloudflare challenge (Just a moment...)"
+      },
+      {
+        "url": "https://www.ziprecruiter.com/partner/documentation/job-api/",
+        "http_status": 403,
+        "blocked_by": "Cloudflare challenge (Just a moment...)"
+      },
+      {
+        "url": "https://www.ziprecruiter.com/partner/",
+        "http_status": 403,
+        "blocked_by": "Cloudflare challenge (Just a moment...)"
+      },
+      {
+        "url": "https://www.ziprecruiter.com/terms-and-conditions",
+        "http_status": 403,
+        "blocked_by": "Cloudflare challenge (Just a moment...)"
+      }
+    ],
+    "terms_text_confirmation": "The .com terms URLs returned HTTP 403 Cloudflare challenges; the redirect target ziprecruiter.global/en/terms returned HTTP 200 as a shell. Quoted terms wording was confirmed from the publicly indexed excerpt of the official terms page; no block was bypassed.",
+    "api_endpoint_called": false,
+    "prior_mcp_probe_reused_not_repeated": true
+  },
+  "evidence": [
+    {
+      "title": "ZipRecruiter Terms of Use",
+      "url": "https://www.ziprecruiter.com/terms",
+      "finding": "HTTP 403 Cloudflare challenge; redirect target https://www.ziprecruiter.global/en/terms returned HTTP 200 shell. Publicly indexed official excerpt shows effective date August 11, 2026 and prohibits crawling/scraping by automated, manual, or non-automated means, automated systems/bots sending unreasonable request volumes, and AI/ML ingestion."
+    },
+    {
+      "title": "ZipRecruiter robots.txt",
+      "url": "https://www.ziprecruiter.com/robots.txt",
+      "finding": "HTTP 200. Deny-by-default for unspecified crawlers except /llms.txt; named search bots have limited allowances with /jobs/ and /jobs-search disallowed; AI training bots limited to an allowlist with Disallow: /. Crawler guidance is not a collection contract or permission."
+    },
+    {
+      "title": "ZipRecruiter llms.txt",
+      "url": "https://www.ziprecruiter.com/llms.txt",
+      "finding": "HTTP 200. Official LLM manifest documents directory URL patterns, a Markdown representation for /c/* and /Jobs/* with an explicit Accept header, and a read-only no-auth Job Search MCP endpoint at https://api.ziprecruiter.com/mcp with search_jobs tool; states bot access and training permissions are governed by robots.txt. No bulk feed or collection grant is documented."
+    },
+    {
+      "title": "ZipRecruiter MCP Connector partner documentation",
+      "url": "https://www.ziprecruiter.com/partner/documentation/mcp-connector/",
+      "finding": "HTTP 403 Cloudflare challenge; not bypassed. Prior 2026-12-06 evaluation recorded the MCP connector documentation and a bounded initialize probe returning HTTP 403, leaving direct MJobs access unestablished."
+    },
+    {
+      "title": "ZipRecruiter Partner Jobs API documentation",
+      "url": "https://www.ziprecruiter.com/partner/documentation/job-api/",
+      "finding": "HTTP 403 Cloudflare challenge; not bypassed. Prior 2026-12-06 evaluation recorded that the Partner Jobs API manages a partner's own employer listings, not public job-seeker discovery."
+    },
+    {
+      "title": "MJ-REQ-017.F03 issue #313",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/313",
+      "finding": "Child requirement acceptance requires exact capability declarations, deterministic fixtures/contract tests, safe bounded live read-only validation where appropriate, recorded limitations and evidence, and no anti-bot or access-control circumvention."
+    },
+    {
+      "title": "MJ-REQ-017 parent issue #18",
+      "url": "https://github.com/M-TechLabs/MJobs/issues/18",
+      "finding": "Parent requirement lists future adapter architecture for ZipRecruiter and explicitly forbids implementing unsupported anti-bot workarounds merely to claim source coverage."
+    }
+  ],
+  "criteria": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior.",
+      "status": "PASS",
+      "evidence": "No ziprecruiter adapter is registered. All seven source capabilities are false, the collection strategy is DISABLED, and source_adapter rejects the provider with SOURCE_UNSUPPORTED."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests.",
+      "status": "PASS",
+      "evidence": "tests/fixtures/ziprecruiter_source_assessment.json and tests/unit/test_ziprecruiter_source.py verify the unregistered provider refusal, disabled capabilities, policy review limits, and absence of collection authority using synthetic metadata only."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe.",
+      "status": "PASS",
+      "evidence": "Nine read-only public policy/documentation fetches: robots.txt and llms.txt returned HTTP 200, global terms page returned HTTP 200 shell, Cloudflare terms/partner pages returned HTTP 403. Zero live jobs/API requests and zero MCP calls in this evaluation; no retries, alternate headers, browser emulation, proxy, session state, or circumvention; code and tests make no network calls."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence.",
+      "status": "PASS",
+      "evidence": "docs/sources/ZIPRECRUITER.md and this evidence record document the blocker, capability state, limits, and re-evaluation condition."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported.",
+      "status": "PASS",
+      "evidence": "No retry of the MCP endpoint, alternate headers, browser emulation, proxy, cookie/session state, challenge bypass, scraping, or jobs/API endpoint request was attempted, and no adapter or collection path was added."
+    }
+  ],
+  "verification": {
+    "focused_command": "python -m pytest -q tests/unit/test_ziprecruiter_source.py tests/unit/test_company_source_capabilities.py tests/unit/test_company_source_contract_sustain_224.py tests/unit/test_source_adapter_contract_223.py",
+    "focused_result": "PASS: 61 passed, 65 subtests passed",
+    "policy_check": "python -m tools.ci.check_repository -> PASS",
+    "live_source": "BLOCKED: Terms prohibit scraping and unauthorized automated access; robots.txt is deny-by-default except llms.txt; documented MCP endpoint rejected prior bounded initialize probe HTTP 403; zero live jobs/API requests in this evaluation"
+  },
+  "limitations": [
+    "No ZipRecruiter jobs can be collected, normalized, or persisted while the Terms prohibit scraping and unauthorized automated access and no accessible permitted collection contract exists.",
+    "The official llms.txt documents a read-only no-auth MCP tool, but the prior bounded initialize probe returned HTTP 403; this evaluation did not call or retry the API and cannot claim direct MJobs access.",
+    "The .com terms URLs returned HTTP 403 Cloudflare challenges and the global terms page returned an HTTP 200 shell; the quoted terms rely on the publicly indexed official excerpt, and no block was bypassed.",
+    "The Partner Jobs API is for employer listing management, not public job-seeker discovery; partner documentation returned HTTP 403 and was not bypassed.",
+    "No live job data was retrieved, retained, normalized, or persisted; implementation, fixtures, and tests make no network calls, and all capabilities remain unsupported and undeclared.",
+    "Re-evaluate only if ZipRecruiter publishes an accessible permitted public jobs API/feed contract with explicit collection terms and limits, the documented MCP endpoint becomes reachable and expressly permits MJobs use, or ZipRecruiter grants express written permission."
+  ]
+}
