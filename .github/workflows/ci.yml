@@ -78,7 +78,7 @@ jobs:
           PYTEST_PLUGINS: tools.ci.unit_shard_selection
           MJOBS_CI_UNIT_SHARD_INDEX: '0'
           MJOBS_CI_UNIT_SHARD_COUNT: '1'
-        run: python -m pytest -q tests/unit --junitxml=outputs/ci/unit.xml
+        run: python -m pytest -q tests/unit -n 6 --junitxml=outputs/ci/unit.xml
       - name: Reconcile complete unit inventory
         run: python -m tools.ci.unit_shard_evidence --directory outputs/ci --count 1 --output outputs/ci/unit.xml --single --hosted
       # Scope, thresholds, exclusions and artifact contract: docs/CI_COVERAGE_POLICY.md
