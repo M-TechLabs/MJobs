@@ -5,7 +5,9 @@ temporary directory. No real .env, token or password file is read or changed.
 """
 import logging
 import os
+import stat
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -144,7 +146,7 @@ def test_init_env_acl_failure_leaves_no_configuration_and_reports_fixed_message(
     failure = OSError(f"{destination} SYNTHETIC_SECRET_CANARY synthetic ACL failure")
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.setattr(
-            init_env.private_storage, "restrict_file_descriptor_to_current_user",
+            init_env, "_restrict_windows_descriptor",
             _fail_with(failure),
         )
         with pytest.raises(init_env.PrivateConfigurationError) as raised:
@@ -174,10 +176,84 @@ def test_init_env_existing_acl_failure_preserves_bytes_and_fails(tmp_path):
     _broaden_acl(existing)
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.setattr(
-            init_env.private_storage, "restrict_file_descriptor_to_current_user",
+            init_env, "_restrict_windows_descriptor",
             _fail_with(OSError("synthetic")),
         )
         with pytest.raises(init_env.PrivateConfigurationError):
             init_env.initialize(existing)
     assert existing.read_bytes() == b"SYNTHETIC_EXISTING_BYTES\n"
     assert list(tmp_path.glob("existing.env.init-*.tmp")) == []
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hardlink", "directory"])
+def test_init_env_existing_windows_link_or_directory_fails_closed(tmp_path, capsys, kind):
+    destination = tmp_path / ".env"
+    target = tmp_path / "synthetic-target.env"
+    target.write_bytes(b"SYNTHETIC_TARGET_CONFIGURATION\n")
+    _broaden_acl(target)
+    if kind == "symlink":
+        try:
+            destination.symlink_to(target)
+        except OSError as error:
+            pytest.skip(f"symlink fixture unavailable: {type(error).__name__}")
+    elif kind == "hardlink":
+        os.link(target, destination)
+    else:
+        destination.mkdir()
+
+    message = (
+        "Unable to restrict .env Windows permissions to the current user account"
+    )
+    with pytest.raises(init_env.PrivateConfigurationError) as raised:
+        init_env.initialize(
+            destination,
+            secret_factory=_fail_with(AssertionError("must not generate")),
+            encryption_key_factory=_fail_with(AssertionError("must not generate")),
+        )
+    assert message in str(raised.value)
+    assert str(tmp_path) not in str(raised.value)
+    assert "SYNTHETIC_TARGET_CONFIGURATION" not in str(raised.value)
+    assert target.read_bytes() == b"SYNTHETIC_TARGET_CONFIGURATION\n"
+    if kind == "symlink":
+        assert destination.is_symlink()
+        assert _acl_state(target)[0] == "broad"
+    elif kind == "hardlink":
+        assert destination.samefile(target)
+        assert _acl_state(target)[0] == "broad"
+    else:
+        assert destination.is_dir()
+    assert list(tmp_path.glob(".env.init-*.tmp")) == []
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(init_env, "ROOT", tmp_path)
+        assert init_env.main() == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert message in captured.err
+    assert str(tmp_path) not in captured.err
+
+
+@pytest.mark.parametrize("changes", [
+    {"st_mode": stat.S_IFLNK | 0o777},
+    {"st_file_attributes": 0x400},
+    {"st_nlink": 2},
+    {"st_mode": stat.S_IFDIR | 0o700},
+])
+def test_init_env_windows_nonregular_metadata_fails_closed(tmp_path, changes):
+    destination = tmp_path / ".env"
+    destination.write_bytes(b"SYNTHETIC_EXISTING_CONFIGURATION\n")
+    real = destination.lstat()
+    fields = {name: getattr(real, name) for name in (
+        "st_mode", "st_nlink", "st_dev", "st_ino", "st_size", "st_uid",
+        "st_mtime_ns", "st_ctime_ns",
+    )}
+    fields["st_file_attributes"] = getattr(real, "st_file_attributes", 0)
+    synthetic = SimpleNamespace(**{**fields, **changes})
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(init_env.os, "lstat", lambda _path: synthetic)
+        with pytest.raises(init_env.PrivateConfigurationError) as raised:
+            init_env.initialize(destination)
+    assert "Unable to restrict .env Windows permissions" in str(raised.value)
+    assert str(tmp_path) not in str(raised.value)
+    assert destination.read_bytes() == b"SYNTHETIC_EXISTING_CONFIGURATION\n"
+    assert list(tmp_path.glob(".env.init-*.tmp")) == []
