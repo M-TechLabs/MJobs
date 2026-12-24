@@ -250,6 +250,7 @@ class JobTasksRoutes458Tests(unittest.TestCase):
                 ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/edit", "POST"),
                 ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/snooze", "POST"),
                 ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/complete", "POST"),
+                ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/cancel", "POST"),
                 ("/profiles/{profile_id}/task-reminders", "GET"),
                 ("/profiles/{profile_id}/task-reminders/scan", "POST"),
                 ("/profiles/{profile_id}/task-reminders/{reminder_id}/ack", "POST"),
@@ -323,6 +324,58 @@ class JobTasksRoutes458Tests(unittest.TestCase):
                 self.assertIn(client.post(base, json=bad).status_code, (422,), bad)
             self.assertEqual(self.row_count(m.audit), before)
             self.assertEqual(self.row_count(m.applications), 1)
+
+    def test_repeated_autumn_hour_is_saved_with_an_explicit_fold(self):
+        base = "/profiles/fixture/jobs/job-current/tasks"
+        body = {"title": "Fold", "due_local": "2999-11-03T01:30",
+                "timezone": "America/Chicago", "request_id": "fold-create"}
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            self.assertEqual(client.post(base, json=body).status_code, 422)
+            for bad in (2, "1", True):
+                self.assertEqual(client.post(base, json={**body, "fold": bad}).status_code,
+                                 422, bad)
+            earlier = client.post(base, json={**body, "fold": 0}).json()
+            self.assertEqual(earlier["due_at"], "2999-11-03T06:30:00+00:00")
+            task = f"{base}/{earlier['id']}"
+            edited = client.post(f"{task}/edit", json={
+                **body, "fold": 1, "request_id": "fold-edit"})
+            self.assertEqual(edited.status_code, 200, edited.text)
+            self.assertEqual(edited.json()["due_at"], "2999-11-03T07:30:00+00:00")
+            # an unchanged schedule keeps the saved choice
+            renamed = client.post(f"{task}/edit", json={
+                **body, "title": "Renamed", "request_id": "fold-rename"})
+            self.assertEqual(renamed.json()["due_at"], "2999-11-03T07:30:00+00:00")
+            snooze = {"until_local": "3000-11-02T01:30", "timezone": "America/Chicago",
+                      "request_id": "fold-snooze"}
+            self.assertEqual(client.post(f"{task}/snooze", json=snooze).status_code, 422)
+            snoozed = client.post(f"{task}/snooze", json={**snooze, "fold": 1})
+            self.assertEqual(snoozed.status_code, 200, snoozed.text)
+            self.assertEqual(snoozed.json()["snoozed_until"], "3000-11-02T07:30:00+00:00")
+
+    def test_cancel_closes_the_task_drops_its_reminder_and_keeps_history(self):
+        task = self.create_task("fixture", "job-current", "cancel-me")
+        base = f"/profiles/fixture/jobs/job-current/tasks/{task['id']}"
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            scanned = client.post("/profiles/fixture/task-reminders/scan").json()
+            self.assertEqual([item["task_id"] for item in scanned], [task["id"]])
+            self.assertTrue(scanned[0]["job_title"])
+            self.assertTrue(scanned[0]["company"])
+            self.assertEqual(client.get("/profiles/fixture/task-reminders").json(), scanned)
+            before = self.row_count(m.audit)
+            self.assertEqual(client.post(base.replace("fixture", "other") + "/cancel",
+                                         json={"request_id": "x"}).status_code, 404)
+            self.assertEqual(self.row_count(m.audit), before)
+            for _ in range(2):
+                cancelled = client.post(base + "/cancel", json={"request_id": "cancel"})
+                self.assertEqual(cancelled.status_code, 200, cancelled.text)
+                self.assertEqual(cancelled.json()["status"], "CANCELLED")
+            self.assertEqual([event["type"] for event in cancelled.json()["history"]],
+                             ["created", "cancelled"])
+            self.assertEqual(cancelled.json()["completion_history"], [])
+            self.assertEqual(client.get("/profiles/fixture/task-reminders").json(), [])
+            self.assertEqual(client.post("/profiles/fixture/task-reminders/scan").json(), [])
+            self.assertEqual(client.post(base + "/complete",
+                                         json={"request_id": "late"}).status_code, 422)
 
     def test_write_routes_fail_closed_without_authority(self):
         with self.client(None, authority=None) as client:

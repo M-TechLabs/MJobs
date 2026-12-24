@@ -13,6 +13,7 @@ from packages.persistence import models as m
 from services.notifications.quiet_hours import QuietHoursPolicy
 from services.tracking.job_tasks import (
     acknowledge_job_task_reminder,
+    cancel_job_task,
     complete_job_task,
     create_job_task,
     edit_job_task,
@@ -49,11 +50,14 @@ class TaskWriteInput(_TaskInput):
     title: str = Field(min_length=1, max_length=200)
     due_local: str = Field(min_length=1, max_length=32)
     timezone: str = Field(min_length=1, max_length=128)
+    # Selects the earlier (0) or later (1) instant of a repeated local hour.
+    fold: int | None = Field(default=None, ge=0, le=1)
 
 
 class TaskSnoozeInput(_TaskInput):
     until_local: str = Field(min_length=1, max_length=32)
     timezone: str = Field(min_length=1, max_length=128)
+    fold: int | None = Field(default=None, ge=0, le=1)
 
 
 def _not_found():
@@ -103,6 +107,19 @@ def profile_job_authority(connection, profile_id: str, job_id: str | None) -> bo
         m.applications.c.job_id == job_id).limit(1)).first() is not None
 
 
+def _with_job_labels(connection, reminders: list[dict]) -> list[dict]:
+    """Name each reminder's job so a profile-wide list is readable."""
+    if not reminders:
+        return []
+    rows = connection.execute(select(
+        m.jobs.c.id, m.jobs.c.title, m.companies.c.name,
+    ).join(m.companies, m.companies.c.id == m.jobs.c.company_id).where(
+        m.jobs.c.id.in_({item["job_id"] for item in reminders})))
+    labels = {job_id: (title, company) for job_id, title, company in rows}
+    return [{**item, "job_title": labels[item["job_id"]][0],
+             "company": labels[item["job_id"]][1]} for item in reminders]
+
+
 def create_job_tasks_router(
         store,
         quiet_hours_resolver: Callable[[str], QuietHoursPolicy] | None = None,
@@ -144,8 +161,8 @@ def create_job_tasks_router(
             with store.engine.begin() as connection:
                 begin_immediate(connection)
                 authorize(connection, profile_id, None)
-                return pending_job_task_reminders(
-                    store, profile_id, connection=connection, authorize=job_authority)
+                return _with_job_labels(connection, pending_job_task_reminders(
+                    store, profile_id, connection=connection, authorize=job_authority))
         except (NoResultFound, PermissionError, ValueError):
             _not_found()
 
@@ -156,9 +173,9 @@ def create_job_tasks_router(
             with store.engine.begin() as connection:
                 begin_immediate(connection)
                 authorize(connection, profile_id, None)
-                return queue_due_job_task_reminders(
+                return _with_job_labels(connection, queue_due_job_task_reminders(
                     store, profile_id, quiet_hours=policy, connection=connection,
-                    authorize=job_authority)
+                    authorize=job_authority))
         except (NoResultFound, PermissionError):
             _not_found()
         except ValueError:
@@ -209,20 +226,26 @@ def create_job_tasks_router(
     def job_task_create(profile_id: str, job_id: str, value: TaskWriteInput):
         return write(profile_id, job_id, lambda: create_job_task(
             store, profile_id, job_id, value.title, value.due_local, value.timezone,
-            value.request_id, authorize=job_authority))
+            value.request_id, fold=value.fold, authorize=job_authority))
 
     @router.post(base + "/{task_id}/edit")
     def job_task_edit(profile_id: str, job_id: str, task_id: str, value: TaskWriteInput):
         return write(profile_id, job_id, lambda: edit_job_task(
             store, profile_id, job_id, task_id, value.request_id, title=value.title,
             due_local=value.due_local, timezone_name=value.timezone,
-            authorize=job_authority))
+            fold=value.fold, authorize=job_authority))
 
     @router.post(base + "/{task_id}/snooze")
     def job_task_snooze(profile_id: str, job_id: str, task_id: str, value: TaskSnoozeInput):
         return write(profile_id, job_id, lambda: snooze_job_task(
             store, profile_id, job_id, task_id, value.until_local, value.timezone,
-            value.request_id, authorize=job_authority))
+            value.request_id, fold=value.fold, authorize=job_authority))
+
+    @router.post(base + "/{task_id}/cancel")
+    def job_task_cancel(profile_id: str, job_id: str, task_id: str, value: _TaskInput):
+        return write(profile_id, job_id, lambda: cancel_job_task(
+            store, profile_id, job_id, task_id, value.request_id,
+            authorize=job_authority))
 
     @router.post(base + "/{task_id}/complete")
     def job_task_complete(profile_id: str, job_id: str, task_id: str, value: _TaskInput):

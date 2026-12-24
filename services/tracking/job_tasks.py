@@ -11,7 +11,7 @@ from packages.persistence.store import identity, now, upsert
 
 
 TASK_ACTIONS = ("JOB_TASK_CREATED", "JOB_TASK_EDITED", "JOB_TASK_SNOOZED",
-                "JOB_TASK_COMPLETED", "JOB_TASK_REMINDER_QUEUED",
+                "JOB_TASK_COMPLETED", "JOB_TASK_CANCELLED", "JOB_TASK_REMINDER_QUEUED",
                 "JOB_TASK_REMINDER_ACKNOWLEDGED")
 TASK_ENTITY_PREFIX = "job-task-list"
 
@@ -128,6 +128,10 @@ def _project(rows) -> list[dict]:
                           "sequence": payload["sequence"]}
             task["completion_history"].append(completion)
             event = {"type": "completed", **completion}
+        elif row["action"] == "JOB_TASK_CANCELLED":
+            task["status"] = "CANCELLED"
+            event = {"type": "cancelled", "timestamp": row["timestamp"],
+                     "sequence": payload["sequence"]}
         else:
             continue
         task["history"].append(event)
@@ -203,7 +207,8 @@ def _require_open_task(store, profile_id: str, job_id: str, task_id: str, *,
     if task is None:
         raise LookupError("Task not found")
     if task["status"] != "OPEN":
-        raise ValueError("Completed tasks cannot be changed")
+        raise ValueError("Completed tasks cannot be changed" if task["status"] == "COMPLETED"
+                         else "Cancelled tasks cannot be changed")
     return task
 
 
@@ -252,6 +257,17 @@ def complete_job_task(store, profile_id: str, job_id: str, task_id: str,
                       request_id: str, authorize=None) -> dict:
     _append(store, profile_id, job_id, task_id, request_id,
             "JOB_TASK_COMPLETED", {}, authorize,
+            validate=lambda connection: _require_open_task(
+                store, profile_id, job_id, task_id, connection=connection))
+    return next(item for item in list_job_tasks(store, profile_id, job_id)
+                if item["id"] == task_id)
+
+
+def cancel_job_task(store, profile_id: str, job_id: str, task_id: str,
+                    request_id: str, authorize=None) -> dict:
+    """Close a task without completing it; its history stays readable."""
+    _append(store, profile_id, job_id, task_id, request_id,
+            "JOB_TASK_CANCELLED", {}, authorize,
             validate=lambda connection: _require_open_task(
                 store, profile_id, job_id, task_id, connection=connection))
     return next(item for item in list_job_tasks(store, profile_id, job_id)

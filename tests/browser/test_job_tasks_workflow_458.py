@@ -3,7 +3,6 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
-import socket
 import tempfile
 import threading
 import time
@@ -114,14 +113,9 @@ class JobTaskWorkflowBrowserTests(unittest.TestCase):
                 return panel.get_by_role("list", name=f"Task history for {title}").get_by_role(
                     "listitem")
 
-            # One origin across both server lifetimes, so reload is a true restart readback.
-            first_socket = bound_browser_socket()
-            port = first_socket.getsockname()[1]
-            origin = f"http://127.0.0.1:{port}"
-
-            with patch("services.notifications.configuration.load_config",
-                       lambda: settings["config"]), sync_playwright() as playwright:
-                browser = playwright.chromium.launch(headless=True)
+            def open_app(browser, sock):
+                """A new context per server lifetime: nothing cached survives the restart."""
+                origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
                 context = browser.new_context(viewport={"width": 1365, "height": 1000})
 
                 def local_only(route):
@@ -134,11 +128,20 @@ class JobTaskWorkflowBrowserTests(unittest.TestCase):
                 context.route("**/*", local_only)
                 page = context.new_page()
                 page.set_default_timeout(8000)
+                return context, page, origin
 
+            def start_on_jobs(page, origin):
+                page.goto(origin, wait_until="domcontentloaded")
+                page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
+                page.reload(wait_until="domcontentloaded")
+
+            with patch("services.notifications.configuration.load_config",
+                       lambda: settings["config"]), sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                first_socket = bound_browser_socket()
+                context, page, origin = open_app(browser, first_socket)
                 with self.serve(database_url, root, first_socket) as live:
-                    page.goto(origin, wait_until="domcontentloaded")
-                    page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
-                    page.goto(origin, wait_until="domcontentloaded")
+                    start_on_jobs(page, origin)
                     panel = open_job(page)
                     reminders = panel.get_by_role("list", name="Due reminders for this job")
 
@@ -180,12 +183,18 @@ class JobTaskWorkflowBrowserTests(unittest.TestCase):
                     check_reminders(page, panel)
                     expect(reminders.get_by_role("listitem")).to_have_count(1)
                     expect(reminders).to_contain_text("Send follow up")
-                    page.goto("about:blank")
+                    context.close()
 
-                restarted_socket = socket.socket()
-                restarted_socket.bind(("127.0.0.1", port))
+                restarted_socket = bound_browser_socket()
+                context, page, origin = open_app(browser, restarted_socket)
                 with self.serve(database_url, root, restarted_socket) as live:
-                    page.goto(origin, wait_until="domcontentloaded")
+                    start_on_jobs(page, origin)
+                    # The profile-wide list shows the reminder without opening its job first.
+                    page.get_by_role("navigation", name="Main navigation").get_by_role(
+                        "button", name="Dashboard", exact=True).click()
+                    everywhere = page.get_by_role("region", name="All task reminders")
+                    expect(everywhere).to_contain_text(f"{JOB_TITLE} at Synthetic Task Employer")
+                    everywhere.get_by_role("button", name="Open job for Send follow up").click()
                     panel = open_job(page)
                     reminders = panel.get_by_role("list", name="Due reminders for this job")
                     expect(panel).to_contain_text(f"Due 2026-03-10T10:15 ({ZONE})")
@@ -212,6 +221,23 @@ class JobTaskWorkflowBrowserTests(unittest.TestCase):
                     expect(prep).to_contain_text("Status: Completed")
                     expect(reminders).to_have_count(0)
 
+                    # The repeated autumn hour is refused until an occurrence is chosen.
+                    add_task(panel, "Call back", "2026-11-01T01:30")
+                    expect(panel.get_by_role("alert")).to_contain_text("could not be created")
+                    panel.get_by_label("New task repeated time choice").select_option("1")
+                    panel.get_by_role("button", name="Add task").click()
+                    call = panel.locator("li[data-task-id]").filter(
+                        has=page.get_by_label("Task title for Call back"))
+                    expect(call).to_contain_text(f"Due 2026-11-01T01:30 ({ZONE})")
+
+                    check_reminders(page, panel)
+                    expect(reminders.get_by_role("listitem")).to_have_count(1)
+                    call.get_by_role("button", name="Cancel task").click()
+                    expect(call).to_contain_text("Status: Cancelled")
+                    expect(reminders).to_have_count(0)
+                    expect(history(panel, "Call back")).to_have_text([
+                        re.compile("^created"), re.compile("^cancelled")])
+
                     page.reload(wait_until="domcontentloaded")
                     panel = open_job(page)
                     prep = panel.locator("li[data-task-id]").filter(
@@ -228,7 +254,7 @@ class JobTaskWorkflowBrowserTests(unittest.TestCase):
 
                     # A task never prepares or authorizes an application.
                     self.assertEqual(count(live, m.applications), 0)
-                    page.goto("about:blank")
+                    context.close()
 
                 browser.close()
             self.assertEqual(external, [])

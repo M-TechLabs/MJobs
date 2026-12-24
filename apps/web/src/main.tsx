@@ -65,6 +65,7 @@ import {
 import { ApplicationStoryReferenceWorkspace, type ApplicationStoryCitation } from './application-story-reference-workspace';
 import { JobTasks } from './job-tasks';
 import { jobTasksClient } from './job-tasks-client';
+import { TaskReminderList } from './task-reminder-list';
 import { JobRiskSignalsPanel, type JobRiskSignalsResponse } from './job-risk-signals';
 import { RecruiterClassificationCard, type RecruiterClassification } from './recruiter-classification';
 import {
@@ -2565,7 +2566,7 @@ function App() {
         onOpenReviewQueue={()=>setTab('Review Queue')}
         onOpenSources={()=>setTab('Sources')}
         onOpenProfile={()=>setTab('Profile')}
-      /></div>}
+      />{profileId&&<TaskReminderList key={`task-reminders:${profileId}`} profileId={profileId} client={jobTasksClient} onOpenJob={jobId=>{setTab('Jobs');void showJob(jobId).catch(e=>setError(String(e)));}}/>}</div>}
       {contentTab==='Review Queue'&&<>
         <ApplicationReviewQueue applications={reviewQueueApplications} profileId={profileId} operationMode={operationMode} loading={reviewQueueLoading} loadError={reviewQueueLoadError} onReview={applicationId=>void showApp(applicationId).catch(e=>setError(String(e)))}/>
         {profileId&&<DailyReviewInboxConnected profileId={profileId}/>}
