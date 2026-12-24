@@ -17,6 +17,11 @@ from packages.domain.safety import Fact
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
 from packages.persistence import resume_workspace as workspace
+from packages.persistence.resume_outcomes import (
+    bindings as outcome_binding_rows,
+    events as outcome_event_rows,
+    resume_variant_id,
+)
 from packages.persistence.recovery_history import (
     MAX_HISTORY_ROWS, insert_recovery_history, _safe_payload as _safe_recovery_payload,
 )
@@ -205,6 +210,7 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
         "job_matches": 10_000, "applications": 10_000,
         "application_route_choices": 10_000, "documents": 10_000, "attempts": 10_000,
         "career_stories": 10_000, "resume_workspace_revisions": 10_000,
+        "resume_outcome_bindings": 10_000, "resume_outcome_events": 10_000,
         "interview_prep_packs": 10_000,
         "ai_evaluation_runs": 10_000, "ai_job_evaluations": 10_000,
         "ai_document_reviews": 10_000,
@@ -260,6 +266,47 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
     for row in normalized_history["attempts"]:
         if row.get("application_id") not in application_ids:
             raise ProfileRestoreInvalidPlan("Restore attempt linkage is invalid")
+    binding_ids = {row.get("id") for row in normalized_history["resume_outcome_bindings"]}
+    if (None in binding_ids
+            or len(binding_ids) != len(normalized_history["resume_outcome_bindings"])):
+        raise ProfileRestoreInvalidPlan("Restore outcome history identity is invalid")
+    binding_fields = {"id", "application_id", "document_id", "document_version",
+                      "document_sha256", "variant_id", "reported_at", "created_at"}
+    documents_by_id = {row.get("id"): row for row in normalized_history["documents"]}
+    seen_binding_applications = set()
+    for row in normalized_history["resume_outcome_bindings"]:
+        if (set(row) - binding_fields
+                or row.get("application_id") not in application_ids
+                or not isinstance(row.get("document_id"), str)
+                or not row["document_id"] or len(row["document_id"]) > 128
+                or type(row.get("document_version")) is not int
+                or row["document_version"] < 1
+                or not isinstance(row.get("document_sha256"), dict)
+                or not row["document_sha256"]
+                or not isinstance(row.get("variant_id"), str)
+                or not row["variant_id"] or len(row["variant_id"]) > 128
+                or not isinstance(row.get("reported_at"), str)
+                or not isinstance(row.get("created_at"), str)):
+            raise ProfileRestoreInvalidPlan("Restore outcome binding is invalid")
+        source_document = documents_by_id.get(row["document_id"])
+        if (source_document is not None
+                and (source_document.get("application_id") != row["application_id"]
+                     or source_document.get("kind") != "resume"
+                     or source_document.get("version") != row["document_version"]
+                     or source_document.get("sha256") != row["document_sha256"])):
+            raise ProfileRestoreInvalidPlan("Restore outcome binding is invalid")
+        if row["application_id"] in seen_binding_applications:
+            raise ProfileRestoreInvalidPlan("Restore outcome binding is duplicated")
+        seen_binding_applications.add(row["application_id"])
+    event_fields = {"id", "binding_id", "kind", "observed_at", "created_at"}
+    for row in normalized_history["resume_outcome_events"]:
+        if (set(row) - event_fields
+                or row.get("binding_id") not in binding_ids
+                or row.get("kind") not in {
+                    "RESPONSE", "SCREEN", "INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN"}
+                or not isinstance(row.get("observed_at"), str)
+                or not isinstance(row.get("created_at"), str)):
+            raise ProfileRestoreInvalidPlan("Restore outcome event is invalid")
     upload_source_ids = {row["source_id"] for row in normalized_uploads}
     revision_ids = {row.get("id") for row in normalized_history["resume_revisions"]}
     if (None in revision_ids or len(revision_ids) != len(normalized_history["resume_revisions"])
@@ -716,6 +763,37 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                     id=identity("restored-attempt", profile["id"], fingerprint, row["id"]),
                     application_id=app_ids[row["application_id"]], state=state,
                     steps=[], started_at=row["started_at"],
+                ))
+            restored_binding_ids = {}
+            for row in history["resume_outcome_bindings"]:
+                target_application_id = app_ids[row["application_id"]]
+                target_binding_id = identity(
+                    "resume-outcome-binding", profile["id"], target_application_id)
+                restored_binding_ids[row["id"]] = target_binding_id
+                target_document_id = doc_ids.get(row["document_id"]) or identity(
+                    "restored-document-reference", profile["id"], fingerprint,
+                    row["document_id"],
+                )
+                connection.execute(outcome_binding_rows.insert().values(
+                    id=target_binding_id, profile_id=profile["id"],
+                    application_id=target_application_id,
+                    document_id=target_document_id,
+                    document_version=row["document_version"],
+                    document_sha256=row["document_sha256"],
+                    variant_id=resume_variant_id(
+                        profile["id"], target_binding_id, row["document_sha256"]),
+                    reported_at=row["reported_at"], request_id=target_binding_id,
+                    created_at=row["created_at"],
+                ))
+            for row in history["resume_outcome_events"]:
+                target_binding_id = restored_binding_ids[row["binding_id"]]
+                target_event_id = identity(
+                    "resume-outcome-event", target_binding_id, row["id"])
+                connection.execute(outcome_event_rows.insert().values(
+                    id=target_event_id,
+                    binding_id=target_binding_id, kind=row["kind"],
+                    observed_at=row["observed_at"], request_id=target_event_id,
+                    created_at=row["created_at"],
                 ))
             evaluation_run_ids = {
                 row["id"]: identity("restored-ai-evaluation-run", profile["id"], fingerprint, row["id"])

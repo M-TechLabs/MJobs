@@ -67,7 +67,6 @@ def route_underlying_key(route):
 def distinct_route_options(routes):
     if not isinstance(routes, list):
         raise ValueError("APPLICATION_ROUTES_INVALID")
-    groups = {}
     rank = {
         "UNKNOWN": 0,
         "AGGREGATOR": 10,
@@ -76,16 +75,69 @@ def distinct_route_options(routes):
         "VERIFIED_ATS": 30,
         "VERIFIED_EMPLOYER": 40,
     }
+    rows = []
+    parents = []
+    owners = {}
+    underlying_groups = {}
+
+    def find(index):
+        while parents[index] != index:
+            parents[index] = parents[parents[index]]
+            index = parents[index]
+        return index
+
+    def union(left, right):
+        left_root, right_root = find(left), find(right)
+        if left_root != right_root:
+            parents[max(left_root, right_root)] = min(left_root, right_root)
+
     for route in routes:
         if not isinstance(route, dict) or not route.get("id"):
             raise ValueError("APPLICATION_ROUTE_INVALID")
-        key = route_underlying_key(route)
-        authority = route_authority(route)
-        row = {**route, "underlying_key": key, "authority": authority}
-        group = groups.setdefault(key, [])
-        group.append(row)
+        underlying_key = route_underlying_key(route)
+        identity = _qualified_ats_identity(route)
+        ats_key = _ats_destination_key(identity) if identity is not None else None
+        index = len(rows)
+        rows.append({
+            **route,
+            "underlying_key": underlying_key,
+            "authority": route_authority(route),
+        })
+        parents.append(index)
+        underlying_groups.setdefault(underlying_key, []).append((index, ats_key))
+        if ats_key is not None:
+            token = ("ats", ats_key)
+            if token in owners:
+                union(index, owners[token])
+            else:
+                owners[token] = index
+    for members in underlying_groups.values():
+        ats_keys = {key for _, key in members if key is not None}
+        if len(ats_keys) <= 1:
+            first_index = members[0][0]
+            for index, _ in members[1:]:
+                union(first_index, index)
+
+    groups = {}
+    for index, row in enumerate(rows):
+        groups.setdefault(find(index), []).append(row)
     result = []
-    for key, group in groups.items():
+    for group in groups.values():
+        underlying_keys = {row["underlying_key"] for row in group}
+        ats_keys = sorted({
+            _ats_destination_key(identity)
+            for row in group
+            if (identity := _qualified_ats_identity(row)) is not None
+        })
+        has_unverified = any(
+            _qualified_ats_identity(row) is None for row in group
+        )
+        if len(underlying_keys) == 1 and (has_unverified or not ats_keys):
+            key = next(iter(underlying_keys))
+        elif ats_keys:
+            key = ats_keys[0]
+        else:
+            key = min(underlying_keys)
         preferred = max(group, key=lambda row: (
             rank[row["authority"]], bool(row.get("preferred_by_profile")), str(row.get("id"))))
         result.append({
@@ -476,11 +528,333 @@ def canonical_ats_identity(route):
         return None
     if norm_provider.casefold() != provider_key or norm_tenant.casefold() != tenant.casefold():
         return None
-    return {
+    identity = {
         "company_id": company_id,
         "provider": norm_provider,
         "tenant": norm_tenant,
         "requisition": norm_requisition,
+    }
+    if provider_key == "workday":
+        normalized_url = normalized.get("url")
+        if not isinstance(normalized_url, str):
+            return None
+        host = (urlsplit(normalized_url).hostname or "").casefold().rstrip(".")
+        labels = host.split(".")
+        if (len(labels) != 4 or labels[0] != norm_tenant.casefold()
+                or labels[2:] != ["myworkdayjobs", "com"]
+                or not labels[1].startswith("wd")
+                or not labels[1][2:].isdigit()
+                or labels[1][2:].startswith("0")):
+            return None
+        identity["host"] = host
+    return identity
+
+
+def _qualified_ats_identity(route):
+    if not isinstance(route, Mapping):
+        return None
+    candidate = dict(route)
+    if not candidate.get("authority"):
+        candidate["authority"] = route_authority(candidate)
+    return canonical_ats_identity(candidate)
+
+
+def _ats_destination_key(identity):
+    parts = [
+        str(identity["company_id"]).strip().casefold(),
+        str(identity["provider"]).strip().casefold(),
+        str(identity["tenant"]).strip().casefold(),
+        str(identity["requisition"]).strip().casefold(),
+    ]
+    if isinstance(identity.get("host"), str) and identity["host"]:
+        parts.append(identity["host"].strip().casefold())
+    return "ats:" + ":".join(parts)
+
+
+def canonical_destination_key(route):
+    """Resolve one route to a canonical destination key, falling back to its saved key."""
+    if not isinstance(route, Mapping) or not route.get("id"):
+        raise ValueError("APPLICATION_ROUTE_INVALID")
+    identity = _qualified_ats_identity(route)
+    if identity is not None:
+        return _ats_destination_key(identity)
+    return route_underlying_key(route)
+
+
+def _url_match_keys(value):
+    canonical = canonical_application_url(value)
+    if not canonical:
+        return set()
+    parsed = urlsplit(canonical)
+    return {
+        canonical,
+        parsed._replace(query="", fragment="").geturl(),
+    }
+
+
+def _destination_label(option):
+    for alias in [option["preferred_route"], *option["aliases"]]:
+        identity = _qualified_ats_identity(alias)
+        if identity is not None:
+            label = (
+                f"{identity['provider']} · {identity['tenant']} · "
+                f"{identity['requisition']}"
+            )
+            if identity.get("host"):
+                label += f" ({identity['host']})"
+            return {
+                "kind": "VERIFIED_ATS",
+                "company_id": identity["company_id"],
+                "provider": identity["provider"],
+                "tenant": identity["tenant"],
+                "requisition": identity["requisition"],
+                **({"host": identity["host"]} if identity.get("host") else {}),
+                "label": label,
+            }
+    preferred = option["preferred_route"]
+    authority = preferred.get("authority") or route_authority(preferred)
+    if authority == "VERIFIED_EMPLOYER":
+        host = (urlsplit(str(preferred.get("url") or "")).hostname or "").casefold()
+        return {
+            "kind": "VERIFIED_EMPLOYER",
+            "company_id": preferred.get("company_id"),
+            "host": host or None,
+            "label": host or "verified employer site",
+        }
+    return {
+        "kind": "ROUTE_KEY",
+        "authority": authority,
+        "label": option["underlying_key"],
+    }
+
+
+def application_destination_explanation(routes, postings):
+    """Explain how source listings resolve to one or more application destinations."""
+    options = distinct_route_options(routes)
+    postings = list(postings or [])
+    providers = sorted({
+        str(alias.get("provider") or "").casefold()
+        for option in options for alias in option["aliases"]
+        if alias.get("provider")
+    })
+    url_index = {}
+    for option_index, option in enumerate(options):
+        for alias in option["aliases"]:
+            keys = _url_match_keys(alias.get("url"))
+            raw_url = alias.get("url")
+            for provider in providers:
+                try:
+                    normalized = normalize_application_route(provider, raw_url)
+                except (TypeError, ValueError):
+                    normalized = None
+                if isinstance(normalized, Mapping):
+                    keys |= _url_match_keys(normalized.get("url"))
+            for key in keys:
+                url_index.setdefault(key, set()).add(option_index)
+
+    posting_ids_by_option = {index: [] for index in range(len(options))}
+    listings = []
+    unmatched = 0
+    for posting in postings:
+        raw_url = posting.get("application_url")
+        keys = _url_match_keys(raw_url)
+        for provider in providers:
+            try:
+                normalized = normalize_application_route(provider, raw_url)
+            except (TypeError, ValueError):
+                normalized = None
+            if isinstance(normalized, Mapping):
+                keys |= _url_match_keys(normalized.get("url"))
+        matches = set()
+        for key in keys:
+            matches |= url_index.get(key, set())
+        if len(matches) == 1:
+            option_index = next(iter(matches))
+            reason = "MATCHED_SAVED_ROUTE_URL"
+        elif len(matches) > 1:
+            option_index = None
+            reason = "AMBIGUOUS_SAVED_ROUTE_URL"
+        else:
+            option_index = None
+            reason = "UNMATCHED_SOURCE_RECORD"
+        if option_index is None:
+            unmatched += 1
+            destination_key = None
+        else:
+            destination_key = options[option_index]["underlying_key"]
+            posting_id = posting.get("id") or posting.get("posting_id")
+            if isinstance(posting_id, str) and posting_id:
+                posting_ids_by_option[option_index].append(posting_id)
+        listings.append({
+            "posting_id": posting.get("id") or posting.get("posting_id"),
+            "source": posting.get("source"),
+            "source_job_id": posting.get("source_job_id"),
+            "source_url": posting.get("source_url"),
+            "application_url": raw_url,
+            "destination_key": destination_key,
+            "reason": reason,
+        })
+
+    destinations = []
+    for index, option in enumerate(options):
+        destination = _destination_label(option)
+        posting_ids = sorted(posting_ids_by_option[index])
+        if destination["kind"] == "VERIFIED_ATS":
+            basis = "verified ATS identity (provider, tenant and requisition)"
+        elif destination["kind"] == "VERIFIED_EMPLOYER":
+            basis = "verified employer host"
+        else:
+            basis = "saved route identity"
+        destinations.append({
+            "destination_key": option["underlying_key"],
+            "destination": destination,
+            "route_ids": sorted(str(alias["id"]) for alias in option["aliases"]),
+            "route_providers": sorted({
+                str(alias.get("provider") or "") for alias in option["aliases"]
+            }),
+            "route_authorities": sorted({
+                str(alias.get("authority") or route_authority(alias))
+                for alias in option["aliases"]
+            }),
+            "source_listing_count": len(posting_ids),
+            "source_posting_ids": posting_ids,
+            "resolution_basis": basis,
+            "explanation": (
+                f"{len(posting_ids)} source listing(s) resolve to this destination via {basis}."
+            ),
+        })
+
+    destination_count = len(destinations)
+    source_listing_count = len(listings)
+    if destination_count == 0:
+        summary = "No application destination could be resolved from the saved routes."
+    elif destination_count == 1:
+        label = destinations[0]["destination"]["label"]
+        summary = (
+            f"{source_listing_count} source listing(s) resolved to 1 application destination "
+            f"({label}); preparation records one application bound to that destination."
+        )
+    else:
+        summary = (
+            f"{source_listing_count} source listing(s) resolved to {destination_count} distinct "
+            "application destinations; preparation records one application bound to the selected "
+            "route, with one route choice per selected destination option."
+        )
+    if unmatched:
+        summary += (
+            f" {unmatched} source listing(s) could not be matched to a saved route and are not "
+            "counted toward a destination."
+        )
+    return {
+        "schema_version": 1,
+        "destination_count": destination_count,
+        "source_listing_count": source_listing_count,
+        "unmatched_source_listing_count": unmatched,
+        "destinations": destinations,
+        "source_listings": listings,
+        "explanation": summary,
+    }
+
+
+def application_route_explanation(routes, postings, route_choices, selected_route_id):
+    """Explain one persisted application using its route choices and bound route."""
+    base = application_destination_explanation(routes, postings)
+    choices = []
+    for choice in route_choices or []:
+        if not isinstance(choice, Mapping):
+            continue
+        entry = {
+            "route_id": choice.get("route_id"),
+            "underlying_key": choice.get("underlying_key"),
+            "requested_mode": choice.get("requested_mode"),
+            "state": choice.get("state"),
+        }
+        choices.append(entry)
+    modes = sorted({
+        str(choice["requested_mode"]) for choice in choices
+        if isinstance(choice.get("requested_mode"), str) and choice["requested_mode"]
+    })
+    selected_route_id = (
+        selected_route_id if isinstance(selected_route_id, str) and selected_route_id else None
+    )
+    choices_by_destination = {}
+    for choice in choices:
+        for index, destination in enumerate(base["destinations"]):
+            if (choice.get("underlying_key") == destination["destination_key"]
+                    or choice.get("route_id") in destination["route_ids"]):
+                choices_by_destination.setdefault(index, []).append(choice)
+                break
+
+    selected_indexes = []
+    for index, destination in enumerate(base["destinations"]):
+        destination_choices = choices_by_destination.get(index, [])
+        selected = bool(selected_route_id) and (
+            selected_route_id in destination["route_ids"]
+            or any(choice.get("route_id") == selected_route_id
+                   for choice in destination_choices)
+        )
+        if selected:
+            selected_indexes.append(index)
+        destination["persisted_route_choice_count"] = len(destination_choices)
+        destination["persisted_route_choices"] = destination_choices
+        destination["selected_for_application"] = selected
+        destination["primary_for_application"] = selected
+        destination["explanation"] = (
+            f"{destination['source_listing_count']} source listing(s) resolve to this "
+            f"destination via {destination['resolution_basis']}; "
+            f"{len(destination_choices)} persisted route choice(s) map to this destination."
+        )
+
+    primary_destination_key = (
+        base["destinations"][selected_indexes[0]]["destination_key"]
+        if len(selected_indexes) == 1 else None
+    )
+    if len(selected_indexes) == 1:
+        destination = base["destinations"][selected_indexes[0]]
+        mode_suffix = f" in {modes[0]} mode" if len(modes) == 1 else ""
+        if base["destination_count"] == 1:
+            summary = (
+                f"{base['source_listing_count']} source listing(s) resolved to 1 application "
+                f"destination ({destination['destination']['label']}); the persisted "
+                f"application is bound to the selected route "
+                f"({destination['destination']['label']}) with {len(choices)} persisted route "
+                f"choice(s){mode_suffix}."
+            )
+        else:
+            summary = (
+                f"{base['source_listing_count']} source listing(s) resolved to "
+                f"{base['destination_count']} distinct application destinations; the persisted "
+                f"application is bound to the selected route "
+                f"({destination['destination']['label']}) with {len(choices)} persisted route "
+                f"choice(s){mode_suffix}."
+            )
+    elif len(selected_indexes) > 1:
+        summary = (
+            "The selected application route maps to more than one resolved destination; "
+            "no primary destination claim is made."
+        )
+    else:
+        summary = (
+            "The persisted application route is not present in the current resolved "
+            "destinations; no primary destination claim is made."
+        )
+    if base["unmatched_source_listing_count"]:
+        summary += (
+            f" {base['unmatched_source_listing_count']} source listing(s) could not be "
+            "matched to a saved route and are not counted toward a destination."
+        )
+    return {
+        **base,
+        "explanation_scope": "PERSISTED_APPLICATION_ROUTE_CHOICES",
+        "application_count": 1,
+        "route_choice_count": len(choices),
+        "route_choices": choices,
+        "requested_modes": modes,
+        "requested_mode": modes[0] if len(modes) == 1 else None,
+        "selected_route_id": selected_route_id,
+        "selected_route_known": len(selected_indexes) == 1,
+        "primary_destination_key": primary_destination_key,
+        "explanation": summary,
     }
 
 
