@@ -340,8 +340,8 @@ def validate_document_job_binding(document, job, *, profile_id=None):
         snapshot = context.get("job_snapshot")
         if not isinstance(snapshot, Mapping):
             raise PreparationError(
-                'DOCUMENT_JOB_MISMATCH',
-                'Cover letter has no job snapshot to validate',
+                'UNSUPPORTED_CLAIM',
+                'Cover letter has no validated job-evidence snapshot',
             )
         try:
             expected = _canonical_cover_letter_snapshot(job, profile_id)
