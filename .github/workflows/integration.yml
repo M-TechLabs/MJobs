@@ -56,7 +56,8 @@ jobs:
     needs: changes
     if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')
     # PR runs may use the local Docker runners. Merge groups use them only when the changes job
-    # proves the group's queue is fork-free, and only for two shards so concurrent groups stay bounded.
+    # proves the group's queue is fork-free and no older live queue run routed local, and only for
+    # two shards so concurrent groups stay bounded.
     runs-on: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) && !inputs.postgres_template || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'merge_group' && (matrix.shard == 0 || matrix.shard == 1)) && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}
     timeout-minutes: 35
     strategy:
@@ -110,23 +111,42 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-          cache: ${{ runner.environment == 'github-hosted' && 'pip' || '' }}
-          cache-dependency-path: |
-            requirements.lock
-            requirements.txt
-            .github/test-requirements.txt
-            .github/docs-requirements.txt
+      # Only main writes GitHub caches; pull request and merge queue runs restore only.
+      - name: Restore pip download cache
+        id: cache-pip-restore
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-py3.12-${{ hashFiles('requirements.lock', 'requirements.txt', '.github/test-requirements.txt', '.github/docs-requirements.txt') }}
       - name: Install locked Python dependencies
         run: python -m tools.ci.preinstalled python -- python -m pip install -r requirements.lock -r .github/test-requirements.txt
+      - name: Save pip download cache on main
+        if: github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' && steps.cache-pip-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-py3.12-${{ hashFiles('requirements.lock', 'requirements.txt', '.github/test-requirements.txt', '.github/docs-requirements.txt') }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
-          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
-          cache-dependency-path: apps/web/package-lock.json
+      - name: Restore npm download cache
+        id: cache-npm-restore
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('apps/web/package-lock.json') }}
       - name: Install locked frontend dependencies
         run: python -m tools.ci.preinstalled npm --prefix apps/web -- npm ci --prefix apps/web --no-audit --no-fund
       - name: Build the same SPA mounted by production API integration tests
         run: npm run build --prefix apps/web
+      - name: Save npm download cache on main
+        if: github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' && steps.cache-npm-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('apps/web/package-lock.json') }}
       - name: Create disposable recovery acceptance databases
         run: |
           psql -h 127.0.0.1 -U mjobs -d mjobs_test -v ON_ERROR_STOP=1 -c 'CREATE DATABASE mjobs_worker_recovery'

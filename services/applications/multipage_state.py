@@ -23,7 +23,9 @@ MAX_PROGRESS_BYTES = 256 * 1024
 _PAGE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _SECRET_KEY = re.compile(r"password|passcode|credential|cookie|session|token|secret", re.I)
-_ACTIONS = {"SAVE_PROGRESS", "NEXT", "PREVIOUS", "REVIEW"}
+_ACTIONS = {"SAVE_PROGRESS", "NEXT", "PREVIOUS", "REVIEW", "SUBMIT_PAGE"}
+# Stop states owned by this module; application pages cannot reuse their ids.
+_RESERVED_PAGE_IDS = ("review", "submit_page")
 _ENTITY_KIND = "multipage-application-state"
 _EVENT_ACTION = "MULTIPAGE_STATE_SNAPSHOT"
 _WORKDAY_PAGE_ORDER = tuple(step for step in WORKDAY_STEP_ORDER if step != "review")
@@ -53,9 +55,9 @@ def _event_id(profile_id: str, application_id: str, request_id: str) -> str:
     return identity(_ENTITY_KIND, profile_id, application_id, request_id)
 
 
-def _page_id(value, field="page_id", *, allow_review=False):
+def _page_id(value, field="page_id", *, allow=()):
     if (not isinstance(value, str) or not _PAGE_ID.fullmatch(value)
-            or (value == "review" and not allow_review)):
+            or (value in _RESERVED_PAGE_IDS and value not in allow)):
         raise MultipageStateError("INVALID_PAGE_ID", f"{field} must be a stable application page identifier")
     return value
 
@@ -163,7 +165,8 @@ def _normalize_request(payload):
     version = payload.get("expected_version")
     if type(version) is not int or version < 0:
         raise MultipageStateError("INVALID_VERSION", "expected_version must be a non-negative integer")
-    page = _page_id(payload.get("page_id"), allow_review=payload.get("action") == "PREVIOUS")
+    allowed_stop_pages = {"PREVIOUS": _RESERVED_PAGE_IDS, "SUBMIT_PAGE": ("review",)}.get(action, ())
+    page = _page_id(payload.get("page_id"), allow=allowed_stop_pages)
     progress = payload.get("progress")
     if not isinstance(progress, dict):
         raise MultipageStateError("INVALID_PROGRESS", "progress must be an object keyed by page identifier")
@@ -171,7 +174,7 @@ def _normalize_request(payload):
     page_order = payload.get("page_order")
     if page_order is not None:
         if (not isinstance(page_order, list) or not 1 <= len(page_order) <= MAX_PAGES
-                or any(not isinstance(item, str) or not _PAGE_ID.fullmatch(item) or item == "review"
+                or any(not isinstance(item, str) or not _PAGE_ID.fullmatch(item) or item in _RESERVED_PAGE_IDS
                        for item in page_order)
                 or len(set(page_order)) != len(page_order)):
             raise MultipageStateError("INVALID_PAGE_ORDER", "page_order must contain unique stable page identifiers")
@@ -181,10 +184,12 @@ def _normalize_request(payload):
     if next_page_id is not None:
         next_page_id = _page_id(next_page_id, "next_page_id")
     if previous_page_id is not None:
-        previous_page_id = _page_id(previous_page_id, "previous_page_id")
+        previous_page_id = _page_id(
+            previous_page_id, "previous_page_id",
+            allow=("review",) if action == "PREVIOUS" and page == "submit_page" else ())
     if ((action == "NEXT" and (next_page_id is None or previous_page_id is not None))
             or (action == "PREVIOUS" and (previous_page_id is None or next_page_id is not None))
-            or (action in {"SAVE_PROGRESS", "REVIEW"}
+            or (action in {"SAVE_PROGRESS", "REVIEW", "SUBMIT_PAGE"}
                 and (next_page_id is not None or previous_page_id is not None))):
         raise MultipageStateError("INVALID_REQUEST", "Navigation fields do not match the requested action")
     return {
@@ -362,7 +367,12 @@ def _validate_transition(current, request):
                 raise MultipageStateError("INVALID_TRANSITION", "Next must follow the adjacent page in page_order")
             current_page = destination
         elif action == "PREVIOUS":
-            if status == "REVIEW":
+            if status == "SUBMIT_PAGE":
+                if request["previous_page_id"] != "review":
+                    raise MultipageStateError("INVALID_TRANSITION", "Previous must return from the submit page to review")
+                current_page = "review"
+                status = "REVIEW"
+            elif status == "REVIEW":
                 expected_previous = order[-1]
                 if request["previous_page_id"] != expected_previous:
                     raise MultipageStateError("INVALID_TRANSITION", "Previous must return from review to the final application page")
@@ -380,6 +390,14 @@ def _validate_transition(current, request):
                 raise MultipageStateError("INVALID_TRANSITION", "Review is available after the final application page")
             current_page = "review"
             status = "REVIEW"
+        elif action == "SUBMIT_PAGE":
+            # A local stop marker for the employer's submit step. It has no
+            # submission effect, and the progress rule below keeps the reviewed
+            # answers unchanged.
+            if status != "REVIEW":
+                raise MultipageStateError("INVALID_TRANSITION", "The submit page is available only from review")
+            current_page = "submit_page"
+            status = "SUBMIT_PAGE"
 
     progress = _safe_progress(request["progress"], order)
     # Navigation snapshots may retain older pages, but only the current page may change.

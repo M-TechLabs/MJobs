@@ -570,11 +570,48 @@ def test_routed_workflows_use_the_preinstalled_dependency_wrapper():
                in run and '-r .github/docs-requirements.txt' in run for run in repo_runs)
     assert 'npm run build --prefix apps/web' in shard_runs
     assert 'npm run build --prefix apps/web' in web_runs
-    # Hosted runners still get the original install commands and cache scope.
-    assert "cache: ${{ runner.environment == 'github-hosted' && 'pip' || '' }}" in (
-        (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8'))
-    assert "cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}" in (
-        (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8'))
+    # Main-only hosted cache restore/save stays around the wrapped install steps.
+    for doc in (ci, integration):
+        steps = [step for job in doc['jobs'].values() for step in job.get('steps', [])]
+        restores = [step for step in steps
+                    if str(step.get('uses', '')).startswith('actions/cache/restore@')]
+        saves = [step for step in steps
+                 if str(step.get('uses', '')).startswith('actions/cache/save@')]
+        assert restores and len(restores) == len(saves)
+        assert all(step.get('if') == "runner.environment == 'github-hosted'"
+                   for step in restores)
+        assert all("github.ref == 'refs/heads/main'" in step.get('if', '')
+                   and "runner.environment == 'github-hosted'" in step.get('if', '')
+                   for step in saves)
+
+    def names(job):
+        return [step.get('name') or step.get('run', '') for step in job['steps']]
+
+    def ordered(job, sequence):
+        positions = [next(index for index, name in enumerate(names(job))
+                          if name == expected)
+                     for expected in sequence]
+        assert positions == sorted(positions), (sequence, names(job))
+
+    ordered(ci['jobs']['python'], [
+        'Restore pip download cache',
+        'Install locked Python dependencies',
+        'Save pip download cache on main',
+    ])
+    ordered(ci['jobs']['web'], [
+        'Restore npm download cache',
+        'Install locked frontend dependencies',
+        'Save npm download cache on main',
+    ])
+    ordered(integration['jobs']['shard'], [
+        'Restore pip download cache',
+        'Install locked Python dependencies',
+        'Save pip download cache on main',
+        'Restore npm download cache',
+        'Install locked frontend dependencies',
+        'Build the same SPA mounted by production API integration tests',
+        'Save npm download cache on main',
+    ])
 
 
 def test_local_runner_scripts_never_delete_images_volumes_or_build_cache():

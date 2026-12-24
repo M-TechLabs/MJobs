@@ -63,10 +63,11 @@ function parseState(
     && (uninitialized || JSON.stringify(pageOrder) === JSON.stringify(expectedOrder));
   const validCurrentPage = uninitialized
     || (status === 'REVIEW' && currentPageId === 'review')
+    || (status === 'SUBMIT_PAGE' && currentPageId === 'submit_page')
     || (status === 'IN_PROGRESS' && typeof currentPageId === 'string' && expectedOrder.includes(currentPageId));
 
   if (!Number.isInteger(version) || (version as number) < 0
-      || (status !== 'IN_PROGRESS' && status !== 'REVIEW')
+      || (status !== 'IN_PROGRESS' && status !== 'REVIEW' && status !== 'SUBMIT_PAGE')
       || typeof value.updated_at !== 'string' && value.updated_at !== null
       || value.manual_intervention_required !== true
       || !validOrder || !validCurrentPage || !validProgress) {

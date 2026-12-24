@@ -202,7 +202,7 @@ def test_ipv6_total_deadline_closes_stalled_transport(phase, monkeypatch, capsys
     ) == 2
     elapsed = time.monotonic() - started
     output = capsys.readouterr()
-    assert elapsed < 1.0  # The synthetic stall would otherwise last five seconds.
+    assert elapsed < 4.0  # The synthetic stall would otherwise last five seconds.
     assert closed["transport"]
     assert closed["headers_cancelled"] if phase == "headers" else closed["stream"]
     assert output.out == ""

@@ -29,6 +29,7 @@ export type ProfileAIUsage = {
   run_count: number;
   has_more_runs: boolean;
   uncertain_calls_included: boolean;
+  unrecorded_calls?: boolean;
   attempt_count: number;
   sent_attempt_count: number;
   fallback_attempt_count: number;
@@ -92,6 +93,11 @@ function formatUsd(value: number): string {
 
 function shownCount(value: unknown): string {
   return count(value) ? value.toLocaleString() : 'unavailable';
+}
+
+function shownAttempts(value: unknown, unrecorded: unknown): string {
+  if (unrecorded !== true) return shownCount(value);
+  return count(value) && value > 0 ? `at least ${value.toLocaleString()}` : 'unavailable';
 }
 
 function shownTokens(value: unknown, provenance: unknown, sentAttempts: unknown): string {
@@ -217,9 +223,9 @@ export function ProfileAIEvaluationUsage({ profileId, refreshToken = 0 }: { prof
     {!profileId && <p className="muted">Select a profile to view its AI usage.</p>}
     {error && <p role="alert">Profile AI usage is unavailable. Refresh the view to try again.</p>}
     {usage && <>
-      <p className="muted">Completed evaluation runs: {shownCount(usage.run_count)} of the latest {shownCount(usage.run_limit)}{usage.has_more_runs ? ' (more runs exist)' : ''}. Coverage excludes uncertain calls.</p>
+      <p className="muted">Completed evaluation runs: {shownCount(usage.run_count)} of the latest {shownCount(usage.run_limit)}{usage.has_more_runs ? ' (more runs exist)' : ''}. Coverage excludes uncertain calls.{usage.unrecorded_calls === true ? ' Some calls in this sample have no usage receipt.' : ''}</p>
       <p aria-label="Profile AI usage totals" className="muted">
-        Attempts: {shownCount(usage.attempt_count)} · Sent attempts: {shownCount(usage.sent_attempt_count)} · Fallback attempts: {shownCount(usage.fallback_attempt_count)}
+        Attempts: {shownAttempts(usage.attempt_count, usage.unrecorded_calls)} · Sent attempts: {shownAttempts(usage.sent_attempt_count, usage.unrecorded_calls)} · Fallback attempts: {shownAttempts(usage.fallback_attempt_count, usage.unrecorded_calls)}
         {' · '}Prompt tokens: {shownTokens(usage.prompt_tokens, usage.token_provenance, usage.sent_attempt_count)}
         {' · '}Completion tokens: {shownTokens(usage.completion_tokens, usage.token_provenance, usage.sent_attempt_count)}
         {' · '}Estimated cost: {shownCost(usage.estimated_cost_usd, usage.cost_provenance, usage.sent_attempt_count)}

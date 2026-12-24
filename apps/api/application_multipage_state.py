@@ -41,7 +41,7 @@ class MultipageStateRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
     request_id: str = Field(min_length=1, max_length=128)
-    action: Literal["SAVE_PROGRESS", "NEXT", "PREVIOUS", "REVIEW"]
+    action: Literal["SAVE_PROGRESS", "NEXT", "PREVIOUS", "REVIEW", "SUBMIT_PAGE"]
     expected_version: int = Field(ge=0)
     page_id: str = Field(min_length=1, max_length=128)
     page_order: list[str] | None = None
