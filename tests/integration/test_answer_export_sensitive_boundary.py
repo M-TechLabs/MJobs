@@ -53,6 +53,11 @@ PARAPHRASES = (
     "What is your salary?",
     "What is your desired salary?",
     "What compensation are you targeting?",
+    "What is your annual salary?",
+    "expected annual salary",
+    "base salary",
+    "What salary are you looking for?",
+    "current annual salary",
     "Which medical software have you used to track your own medical condition?",
 )
 

@@ -133,6 +133,54 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 self.assertEqual(result["result"], "PASS", result)
                 self.assertEqual(result["mappings"][0]["profile_paths"], ["email"])
 
+    def test_salary_expectation_paraphrases_fail_closed(self):
+        labels = (
+            "What is your annual salary?",
+            "expected annual salary",
+            "base salary",
+            "What salary are you looking for?",
+            "current annual salary",
+            "What is your expected annual salary?",
+            "What is your base salary?",
+            "What is your current annual salary?",
+            "What compensation are you looking for?",
+            "What annual salary are you seeking?",
+        )
+        preferences = {
+            path.split(".", 1)[1]: (
+                "NOT_REQUIRED" if path.endswith("sponsorship_needs") else SECRET
+            )
+            for path in FIXTURE["preflight_classes"]
+        }
+        profile = {**PROFILE, "preferences": preferences}
+        for index, label in enumerate(labels):
+            with self.subTest(label=label):
+                self.assertEqual(legal_question_classes(label), [])
+                self.assertTrue(is_sensitive_question(label))
+                self.assertTrue(is_review_sensitive_question(label))
+                self.assertIsNone(match_answer_question(label, label))
+                self.assertIsNone(match_answer_question(label.upper(), label))
+                for path in ("email", "preferences.salary_expectations"):
+                    for required in (True, False):
+                        path_key = path.replace(".", "-")
+                        item = {
+                            "id": f"salary-closed-{index}-{path_key}-{int(required)}",
+                            "label": label,
+                            "required": required,
+                            "requirements": {"profile_paths": [path]},
+                        }
+                        result = build_preflight_result(
+                            profile, ROUTE, questionnaire(item), {"resume", "cover-letter"},
+                        )
+                        self.assertEqual(result["result"], "UNKNOWN", result)
+                        self.assertEqual(
+                            result["reason"],
+                            "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION" if required
+                            else "UNMAPPED_REQUIRED_QUESTION",
+                        )
+                        self.assertEqual(result["mappings"], [])
+                        self.assertNotIn(SECRET, str(result))
+
 
 if __name__ == "__main__":
     unittest.main()
