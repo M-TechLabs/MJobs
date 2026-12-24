@@ -4,11 +4,11 @@
   "requirement_id": "MJ-REQ-122.A03",
   "parent_requirement_id": "MJ-REQ-122",
   "result": "PARTIAL",
-  "recorded_at_utc": "2026-12-23T23:34:52Z",
+  "recorded_at_utc": "2026-12-24T00:13:18Z",
   "branch": "MulattoTech/dsh-348-gitleaks-clean",
   "base_sha": "7bae7457ab1732f949973dc68f0306feb50549a5",
-  "source_commit": "891c9dd7d9d22c8caae023fd4ff5306d69951dfd",
-  "source_tree": "d340b178b0a85a5eac94522f240dd55c5ae73cca",
+  "source_commit": "15981a9b70c967c609b3741ea1708ace99c15649",
+  "source_tree": "f2c511c28a1cd21d36969dea1955844ec6409a0b",
   "scope": "Review-first Ashby application adapter under MJ-REQ-122: strict public route normalization, value-free static and loaded-DOM form metadata review, loopback-only fixture upload boundary, deterministic fixtures and offline contract tests, and one bounded read-only public-page validation. Public autofill, public document upload, live form interaction, submission, and confirmation remain unsupported and are declared false.",
   "capabilities": {
     "route_normalization": true,
@@ -28,7 +28,7 @@
     {
       "criterion": "Add deterministic fixtures/contract tests",
       "status": "MET",
-      "evidence": "Five synthetic HTML fixtures under tests/fixtures/ashby_adapter and extended tests/unit/test_ashby_application_adapter.py cover repeatable value-free analysis, route normalization, capability truthfulness, public-origin upload rejection, and inherited DOM analysis/validation failure modes without network or browser access."
+      "evidence": "Five synthetic HTML fixtures under tests/fixtures/ashby_adapter and extended tests/unit/test_ashby_application_adapter.py cover repeatable value-free analysis, route normalization, capability truthfulness, public-origin upload rejection, and inherited DOM analysis/validation failure modes without network or browser access; regression probes in tests/unit/test_lever_markup.py and tests/unit/test_ashby_application_adapter.py cover textarea markup, wrapped-label textarea values, self-closing textarea/style, and raw-text title/xmp/iframe content."
     },
     {
       "criterion": "Perform bounded live read-only validation where appropriate and safe",
@@ -50,7 +50,7 @@
     "Documented the Ashby adapter boundary and limitations in the provider module.",
     "Added deterministic synthetic fixtures for standard contact fields, an unknown custom question, a credential field, a Turnstile challenge, and malformed markup.",
     "Extended Ashby contract tests with fixture-backed exact reports, value-free privacy assertions, offline network/browser sentinels, capability/surface consistency, absent unsupported actions, public-origin fixture-upload rejection, and inherited DOM analysis/validation checks.",
-    "Kept changes to Ashby-specific files; shared contract-matrix tests modified by draft PR #1838 were not edited."
+    "Hardened shared Lever markup raw-text and self-closing parsing used by Ashby analyze_form so applicant values cannot leak as controls or labels; shared contract-matrix tests modified by draft PR #1838 were not edited."
   ],
   "deterministic_fixtures": {
     "tests/fixtures/ashby_adapter/ashby_standard_form.html": {
@@ -71,26 +71,26 @@
   },
   "validation": [
     {
-      "command": "python -m pytest -q tests/unit/test_ashby_application_adapter.py tests/unit/test_ashby_detection_contract_320.py",
-      "revision": "891c9dd7d9d22c8caae023fd4ff5306d69951dfd",
+      "command": "python -m pytest -q tests/unit/test_lever_markup.py tests/unit/test_ashby_application_adapter.py tests/unit/test_ashby_detection_contract_320.py tests/unit/test_application_form_review_providers.py",
+      "revision": "15981a9b70c967c609b3741ea1708ace99c15649",
       "result": "PASS",
-      "detail": "15 passed, 41 subtests passed in 1.25s. Python 3.12.10, pytest 9.2.0."
+      "detail": "47 passed, 57 subtests passed in 1.58s. Python 3.12.10, pytest 9.2.0."
     },
     {
       "command": "python -m pytest -q tests/integration/test_ashby_owned_dry_run_225.py -k \"native_route_and_capabilities or mock_server_ashby_fixture_form\"",
-      "revision": "891c9dd7d9d22c8caae023fd4ff5306d69951dfd",
+      "revision": "15981a9b70c967c609b3741ea1708ace99c15649",
       "result": "PASS",
-      "detail": "2 passed, 11 deselected in 2.09s. Light integration contract checks only; Playwright-backed Ashby dry-run cases were not run."
+      "detail": "2 passed, 11 deselected in 1.60s. Light integration contract checks only; Playwright-backed Ashby dry-run cases were not run."
     },
     {
-      "command": "python -m pytest -q tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_adapter_capability_225.py",
-      "revision": "891c9dd7d9d22c8caae023fd4ff5306d69951dfd",
+      "command": "python -m pytest -q tests/unit/test_icims_application_adapter.py tests/unit/test_icims_form_review.py tests/unit/test_breezy_application_adapter.py tests/unit/test_fleet_t06_breezy_projection.py tests/unit/test_lever_application_adapter.py tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_adapter_capability_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_adapter_inspection_failure_225.py",
+      "revision": "15981a9b70c967c609b3741ea1708ace99c15649",
       "result": "PASS",
-      "detail": "132 passed, 42 subtests passed in 2.76s. Offline registry and adapter contract checks."
+      "detail": "151 passed, 146 subtests passed in 4.86s. Shared parser consumers and adapter contract checks."
     },
     {
       "command": "git diff --check",
-      "revision": "891c9dd7d9d22c8caae023fd4ff5306d69951dfd",
+      "revision": "15981a9b70c967c609b3741ea1708ace99c15649",
       "result": "PASS"
     }
   ],
@@ -163,10 +163,12 @@
     "external_submission": "OFF",
     "hosted_validation": "NOT_RUN_BY_USER_POLICY",
     "secrets_or_settings_changed": false,
-    "pushed_or_pr_opened": false
+    "pushed_or_pr_opened": true
   },
   "source_sha256": {
     "services/applications/adapters/ashby.py": "230f4aaeac7c8c760b7570e1750cb68ebeb292ae59685ec1fca9de2d389b9eb0",
-    "tests/unit/test_ashby_application_adapter.py": "e62b622b976aee13e526fabb28a81f2a0b37dc76f5bdd35c4c998d1df1f1218f"
+    "services/applications/adapters/lever_markup.py": "98f58b7f49b9761e2a9683df4bf8d6320925d438eecb96bfebd2fc882ce5a7ba",
+    "tests/unit/test_ashby_application_adapter.py": "4b32226e4f4ff16cc2c706fc9243aafca8fb39acee1e24dd20f4b2d4280e5e5b",
+    "tests/unit/test_lever_markup.py": "7c1dc63dd567c02f86c8802bcfcd6f088cb09e941507ed9a5f4a102eeb5895cf"
   }
 }
