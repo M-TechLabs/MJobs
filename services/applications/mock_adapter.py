@@ -750,7 +750,11 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         letter = next(document for document in documents if document['kind']=='cover-letter')
         try:
             validate_document_job_binding(resume, job)
-            validate_document_job_binding(letter, job)
+            from services.documents.cover_letter_preview import approved_company_context_job
+            validation_job, _ = approved_company_context_job(
+                store, job, application['profile_id'])
+            validate_document_job_binding(
+                letter, validation_job, profile_id=profile.get('id'))
             resume_context = resume.get('generation_context') or {}
             resume_stories = []
             if resume_context.get('story_refs'):
@@ -782,7 +786,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 {ext:path for (kind,ext),path in files.items() if kind=='cover-letter'},
                 profile, letter['fact_ids'], letter['template'], letter['generation_model'],
                 generation_context=letter_context, selected_stories=letter_stories,
-                job_title=job['title'], job=job,
+                job_title=validation_job['title'], job=validation_job,
             )
         except PreparationError as error:
             store.transition(application_id, [application['state']], 'REVIEW_REQUIRED', error.code)

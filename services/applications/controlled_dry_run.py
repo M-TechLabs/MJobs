@@ -254,6 +254,11 @@ def _snapshots(store, output_dir, current):
     if application["profile_id"] != profile_id:
         raise ControlledDryRunError("CONTROLLED_DRY_RUN_STALE")
     job = store.job(application["job_id"], profile_id)
+    from services.documents.cover_letter_preview import approved_company_context_job
+    try:
+        validation_job, _ = approved_company_context_job(store, job, profile_id)
+    except PreparationError:
+        raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED") from None
     root = Path(output_dir).resolve()
     application_root = (root / application_id).resolve()
     if not application_root.is_relative_to(root):
@@ -273,7 +278,7 @@ def _snapshots(store, output_dir, current):
             if row is None or not isinstance(row["files"], dict) or not isinstance(row["files"].get("pdf"), str):
                 raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED")
             try:
-                validate_document_job_binding(dict(row), job)
+                validate_document_job_binding(dict(row), validation_job, profile_id=profile_id)
             except PreparationError:
                 raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED") from None
             path = (application_root / row["files"]["pdf"]).resolve()

@@ -96,6 +96,98 @@ class DocumentValidationTests(unittest.TestCase):
             self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
                              {"review": 0, "submit": 0})
 
+    def test_swapped_legacy_job_specific_cover_letter_is_flagged_and_rejected(self):
+        with fixture_server() as origin:
+            discover(self.store, origin, "fixture")
+            jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
+            app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
+            app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root)
+            self._replace_document_from_other_application(app_a, app_b, "cover-letter")
+            with self.store.engine.connect() as connection:
+                row = dict(connection.execute(select(m.documents).where(
+                    m.documents.c.application_id == app_a,
+                    m.documents.c.kind == "cover-letter",
+                )).mappings().one())
+            context = {**row["generation_context"]}
+            context.pop("job_id", None)
+            self.assertNotIn("id", context["job_snapshot"])
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.documents).where(
+                    m.documents.c.id == row["id"],
+                ).values(
+                    template="job-specific-approved-facts-v1",
+                    generation_context=context,
+                ))
+            legacy = next(
+                document for document in application_documents(self.store, app_a, self.root)
+                if document["kind"] == "cover-letter"
+            )
+            self.assertTrue(legacy["legacy_job_context_missing"])
+            with patch("services.applications.mock_adapter.sync_playwright") as browser:
+                with self.assertRaises(generate.PreparationError) as error:
+                    apply_mock(self.store, app_a, origin, self.root)
+                browser.assert_not_called()
+            self.assertEqual(error.exception.code, "DOCUMENT_JOB_IDENTITY_MISSING")
+            self.assertEqual(self.store.application(app_a)["state"], "REVIEW_REQUIRED")
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+
+    def test_rewritten_job_id_on_wrong_job_cover_letter_is_rejected_by_snapshot(self):
+        with fixture_server() as origin:
+            discover(self.store, origin, "fixture")
+            jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
+            app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
+            app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root)
+            self._replace_document_from_other_application(app_a, app_b, "cover-letter")
+            with self.store.engine.connect() as connection:
+                row = dict(connection.execute(select(m.documents).where(
+                    m.documents.c.application_id == app_a,
+                    m.documents.c.kind == "cover-letter",
+                )).mappings().one())
+            context = {**row["generation_context"]}
+            self.assertEqual(context["job_snapshot"]["title"], jobs["B"]["title"])
+            self.assertNotEqual(jobs["B"]["title"], jobs["A"]["title"])
+            context["job_id"] = jobs["A"]["id"]
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.documents).where(
+                    m.documents.c.id == row["id"],
+                ).values(generation_context=context))
+            with patch("services.applications.mock_adapter.sync_playwright") as browser:
+                with self.assertRaises(generate.PreparationError) as error:
+                    apply_mock(self.store, app_a, origin, self.root)
+                browser.assert_not_called()
+            self.assertEqual(error.exception.code, "DOCUMENT_JOB_MISMATCH")
+            self.assertEqual(self.store.application(app_a)["state"], "REVIEW_REQUIRED")
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+
+    def test_legacy_generic_cover_letter_without_job_identity_is_rejected_before_browser(self):
+        with fixture_server() as origin:
+            discover(self.store, origin, "fixture")
+            app = generate.prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.documents).where(
+                    m.documents.c.application_id == app,
+                    m.documents.c.kind == "cover-letter",
+                ).values(
+                    template="verified-facts-v1",
+                    generation_model="deterministic-fact-copy-v1",
+                    generation_context=None,
+                ))
+            legacy = next(
+                document for document in application_documents(self.store, app, self.root)
+                if document["kind"] == "cover-letter"
+            )
+            self.assertTrue(legacy["legacy_job_context_missing"])
+            with patch("services.applications.mock_adapter.sync_playwright") as browser:
+                with self.assertRaises(generate.PreparationError) as error:
+                    apply_mock(self.store, app, origin, self.root)
+                browser.assert_not_called()
+            self.assertEqual(error.exception.code, "DOCUMENT_JOB_IDENTITY_MISSING")
+            self.assertEqual(self.store.application(app)["state"], "REVIEW_REQUIRED")
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+
     def test_unicode_readback_and_validation_receipts(self):
         self.store.save_profile(dict(PROFILE, facts=[dict(PROFILE['facts'][0], text='Δοκιμή Python Система résumé')]))
         with fixture_server() as origin:

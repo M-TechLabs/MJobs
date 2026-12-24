@@ -8,7 +8,10 @@ from pypdf import PdfReader
 from services.documents.errors import PreparationError
 from services.documents.templates import (CONTRACTS, REPHRASE_TEMPLATE, LEGACY_REPHRASE_TEMPLATE,
     CONTACT_PAIRS, LEGACY_CONTACT_PAIRS, contact_header, contract_role, resume_layout)
-from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter
+from services.documents.cover_letter import (
+    COVER_LETTER_TEMPLATE, _approved_company_context, _responsibilities,
+    build_cover_letter,
+)
 
 
 def _resume_story_context(profile, paragraphs, expected, headings, context, selected_stories):
@@ -235,12 +238,73 @@ def validate_stored_resume(paths, profile, fact_ids, template='verified-facts-v1
     validate_formats(paths, paragraphs)
 
 
-def validate_document_job_binding(document, job):
-    """Reject a stored prepared document whose recorded job identity differs.
+def _cover_letter_job_identity(context):
+    context = context if isinstance(context, dict) else {}
+    recorded = []
+    if context.get("job_id") is not None:
+        recorded.append(context.get("job_id"))
+    lens = context.get("role_lens")
+    if isinstance(lens, dict) and lens.get("job_id") is not None:
+        recorded.append(lens.get("job_id"))
+    snapshot = context.get("job_snapshot")
+    if isinstance(snapshot, dict) and snapshot.get("id") is not None:
+        recorded.append(snapshot.get("id"))
+    return recorded
 
-    Legacy rows that predate job identity recording have no recorded identity
-    to compare; they remain supported without guessing their target job.
-    """
+
+def cover_letter_has_job_identity(context):
+    """Report whether a stored cover letter records any target-job identity."""
+    return bool(_cover_letter_job_identity(context))
+
+
+def _canonical_cover_letter_snapshot(job_like, profile_id):
+    if not isinstance(job_like, Mapping):
+        raise PreparationError('DOCUMENT_JOB_MISMATCH', 'The cover-letter job snapshot is unavailable')
+    job_like = dict(job_like)
+    title = " ".join(str(job_like.get("title") or "").split())
+    company = " ".join(str(job_like.get("company") or "").split())
+    skills = list(dict.fromkeys(
+        " ".join(str(value).split()) for value in (job_like.get("skills") or [])
+        if isinstance(value, str) and value.strip()
+    ))
+    attributes = job_like.get("attributes")
+    attributes = attributes if isinstance(attributes, dict) else {}
+    required = list(dict.fromkeys(
+        " ".join(str(value).split()) for value in (
+            attributes.get("required_skills")
+            or (skills if attributes.get("skill_evidence") == "structured_required_skills" else [])
+        )
+        if isinstance(value, str) and value.strip()
+    ))
+    preferred = list(dict.fromkeys(
+        " ".join(str(value).split()) for value in (attributes.get("preferred_skills") or [])
+        if isinstance(value, str) and value.strip()
+    ))
+    responsibilities = job_like.get("responsibility_evidence") or _responsibilities(
+        job_like.get("description"))
+    responsibilities = list(dict.fromkeys(
+        " ".join(str(value).split()) for value in responsibilities
+        if isinstance(value, str) and value.strip()
+    ))
+    company_context = _approved_company_context(job_like, profile_id)
+    return {
+        "title": title,
+        "company": company,
+        "skills": skills,
+        "responsibility_evidence": responsibilities,
+        "company_context": company_context,
+        "attributes": {
+            "skill_evidence": attributes.get("skill_evidence"),
+            "company_identity": attributes.get("company_identity", "SOURCE_LISTED"),
+            "required_skills": required,
+            "preferred_skills": preferred,
+            "approved_company_context": company_context,
+        },
+    }
+
+
+def validate_document_job_binding(document, job, *, profile_id=None):
+    """Reject a stored prepared document whose recorded job identity differs."""
     if (not isinstance(job, Mapping) or not isinstance(job.get("id"), str)
             or not job["id"].strip()):
         raise PreparationError('DOCUMENT_JOB_MISMATCH', 'The target job identity is unavailable')
@@ -250,10 +314,10 @@ def validate_document_job_binding(document, job):
     context = document.get("generation_context")
     context = context if isinstance(context, dict) else {}
     job_id = job["id"]
-    recorded = []
-    if context.get("job_id") is not None:
-        recorded.append(context.get("job_id"))
     if kind == "resume":
+        recorded = []
+        if context.get("job_id") is not None:
+            recorded.append(context.get("job_id"))
         audit = context.get("jd_quality_audit")
         if isinstance(audit, dict) and audit.get("job_id") is not None:
             recorded.append(audit.get("job_id"))
@@ -262,14 +326,38 @@ def validate_document_job_binding(document, job):
             recorded.append(lens.get("job_id"))
         if context.get("story_job_id") is not None:
             recorded.append(context.get("story_job_id"))
+        if any(value != job_id for value in recorded):
+            raise PreparationError('DOCUMENT_JOB_MISMATCH', 'Prepared document belongs to a different job')
     elif kind == "cover-letter":
+        recorded = _cover_letter_job_identity(context)
+        if not recorded:
+            raise PreparationError(
+                'DOCUMENT_JOB_IDENTITY_MISSING',
+                'Cover letter has no recorded job identity',
+            )
+        if any(value != job_id for value in recorded):
+            raise PreparationError('DOCUMENT_JOB_MISMATCH', 'Prepared document belongs to a different job')
         snapshot = context.get("job_snapshot")
-        if isinstance(snapshot, dict) and snapshot.get("id") is not None:
-            recorded.append(snapshot.get("id"))
+        if not isinstance(snapshot, Mapping):
+            raise PreparationError(
+                'DOCUMENT_JOB_MISMATCH',
+                'Cover letter has no job snapshot to validate',
+            )
+        try:
+            expected = _canonical_cover_letter_snapshot(job, profile_id)
+            actual = _canonical_cover_letter_snapshot(snapshot, profile_id)
+        except (PreparationError, TypeError, ValueError):
+            raise PreparationError(
+                'DOCUMENT_JOB_MISMATCH',
+                'Cover letter job snapshot cannot be validated',
+            ) from None
+        if actual != expected:
+            raise PreparationError(
+                'DOCUMENT_JOB_MISMATCH',
+                'Cover letter job snapshot differs from the target job',
+            )
     else:
         raise PreparationError('DOCUMENT_JOB_MISMATCH', 'The prepared document kind is unsupported')
-    if any(value != job_id for value in recorded):
-        raise PreparationError('DOCUMENT_JOB_MISMATCH', 'Prepared document belongs to a different job')
 
 
 def validate_stored_cover_letter(paths, profile, fact_ids, template=COVER_LETTER_TEMPLATE,
@@ -277,7 +365,9 @@ def validate_stored_cover_letter(paths, profile, fact_ids, template=COVER_LETTER
                                  job_title=None, job=None):
     if job is not None:
         validate_document_job_binding(
-            {"kind": "cover-letter", "generation_context": generation_context}, job)
+            {"kind": "cover-letter", "generation_context": generation_context}, job,
+            profile_id=profile.get("id") if isinstance(profile, Mapping) else None,
+        )
     if 'docx' not in paths:
         raise PreparationError('DOCUMENT_CONTENT_MISMATCH', 'DOCX is required for assertion validation')
     paragraphs = _paragraphs(paths['docx'])
