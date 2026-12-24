@@ -4,11 +4,13 @@ Status: **PARTIAL**. #108 stays open. Draft PR #1969 tracks this slice; it remai
 draft, is not ready for merge, and claims no acceptance promotion.
 
 Branch `MulattoTech/dsh-108` includes current `origin/main`
-`d69867f0e78f5230c43e32532c6c1cd7e2717f75` merged without rebase or force-push
-(merge `f02dcdd75d4f9304ca604eea22837121fd8b7e3a`, preserving both the legal
-declaration and source-submission-policy profile preferences). The latest review
-NO-GO was at `1bfa08fd5fd2facfe7eeb9d09839b959e24ab539`. The tested source commit is
-`db6460ea125c933f60e214c9aaa28fc49f03c2f9`; this docs-only follow-up records that
+`18df232475d8434bc1371013ba23842c6f72809d` merged without rebase or force-push
+(merge `2a6d5316340ef86e144c902500b7dc1eaa99d833`, resolving `apps/api/main.py`
+and `packages/persistence/store.py` by preserving both legal-declaration and
+application-rules/automation behavior) plus JSON import attribute parity fix
+`98db1617f3b7a318e1a936b08a057959d3cf936a`. The latest review NO-GO was at
+`98db1617f3b7a318e1a936b08a057959d3cf936a`; the tested source commit is
+`4011735176714a5483a86087b808703f01718b73`; this docs-only follow-up records that
 commit and its executed checks, and the PR body names the pushed head.
 
 ## What this slice does
@@ -45,7 +47,25 @@ commit and its executed checks, and the PR body names the pushed head.
 - Answer matching, export and story-citation review gates share the same recognition rules; no saved
   answer is suggested or reused for these legal/salary questions. External submission stays OFF.
 
-## Review follow-up (NO-GO at `1bfa08fd5`)
+## Latest review follow-up (NO-GO at `98db1617f`)
+- Independent review found salary-expectation wordings "What is your annual salary?",
+  "expected annual salary", "base salary", "What salary are you looking for?" and
+  "current annual salary" were non-sensitive in both Python and browser classifiers,
+  self-matched saved answers and passed preflight.
+- Expanded the shared salary rules in `services/answers/legal_question_classifier.json`
+  for expected/desired/target/asking/annual/base/current salary, compensation and pay
+  wording plus salary-looking-for phrasing. Python and browser compile the same rules;
+  these ambiguous salary wordings stay out of the exact `preferences.salary_expectations`
+  preflight class so mapped questions return UNKNOWN with no mappings, and answer
+  reuse/export/story-citation gates reject them without echoing values. Ordinary salary
+  benchmarking, current pay bands and compensation-system questions remain ordinary.
+- Added the five review examples and variants to
+  `tests/fixtures/legal_question_sensitivity.json` for shared Python/browser parity
+  coverage, added a fail-closed preflight test covering required/optional and `email`/
+  `preferences.salary_expectations` mappings, and added the five prompts to the API
+  export sensitive-boundary regression test.
+
+## Prior review follow-up (NO-GO at `1bfa08fd5`)
 - Independent review found bare `minor` in shared sensitive terms marked ordinary questions such as
   "Describe a minor production incident you resolved.", "How do you handle minor bugs during a
   release?" and "Have you worked with minor version upgrades?" sensitive. Removed bare `minor` from
@@ -92,26 +112,21 @@ commit and its executed checks, and the PR body names the pushed head.
   numeric/confirmation/scheduling controls, in Python preflight/answer-reuse/export tests and web
   Vitest tests.
 
-## Executed locally on tested commit `db6460ea125c933f60e214c9aaa28fc49f03c2f9` (Windows, Python 3.12.10)
-- Targeted classifier, gate and merge-area Python set:
-  `python -m pytest -q tests/unit/test_legal_question_shared_classifier.py
-  tests/unit/test_answer_reuse_sensitive_boundary.py
-  tests/integration/test_legal_question_categories_107.py
-  tests/integration/test_answer_export_sensitive_boundary.py
-  tests/integration/test_application_answer_story_citation_export.py
-  tests/unit/test_fleet_t13_answer_review.py
-  tests/integration/test_legal_declaration_profile_107.py
-  tests/unit/test_source_submission_policy_126.py
-  tests/integration/test_source_submission_policy_api_126.py`: 61 passed, 1099 subtests.
-- Web on the changed matcher/tests: `npx vitest run src/answer-matching.test.ts
-  src/fleet_t13_answer_matching.test.ts src/application-answer-matching.test.tsx
-  src/application-answer-matching-saved-prompts.test.tsx
-  src/application-story-reference-workspace.test.tsx
-  src/application-answer-matching-client.test.ts`: 6 files, 164 tests passed;
-  `npm run build` (including `npm run typecheck`) passed; targeted eslint passed.
+## Executed locally on tested commit `4011735176714a5483a86087b808703f01718b73` (Windows, Python 3.12.10)
+- Targeted legal classifier, answer reuse/export, preflight and matcher Python set
+  (`tests/unit/test_legal_question_shared_classifier.py`,
+  `tests/unit/test_answer_reuse_sensitive_boundary.py`,
+  `tests/integration/test_answer_export_sensitive_boundary.py`,
+  `tests/unit/test_fleet_t13_answer_review.py`,
+  `tests/integration/test_legal_question_categories_107.py`,
+  `tests/integration/test_legal_question_preflight.py`,
+  `tests/unit/test_answer_matching.py`): 104 passed, 1187 subtests.
+- Targeted Web Vitest on the shared matcher, fleet table and profile ledger
+  (`npm test -- src/answer-matching.test.ts src/fleet_t13_answer_matching.test.ts
+  src/profile-ledger.test.tsx`): 63 tests passed; `npm run typecheck` passed.
 - `tools.verification.catalogue`, `progress validate`, `progress_dashboard --check`, `py_compile`,
-  `git diff --check`: passed; commit provenance checked on the published code commit.
-- NOT_RUN: full Python/web suites (CPU-constrained targeted runs only), connected browser/Playwright,
+  `git diff --check`: passed; commit provenance passed on `4011735176714a5483a86087b808703f01718b73`.
+- NOT_RUN: full Python/web suites (targeted runs only), connected browser/Playwright,
   PostgreSQL, Redis, Docker/containers, hosted CI, live ATS.
 
 ## Checklist
@@ -129,6 +144,8 @@ commit and its executed checks, and the PR body names the pushed head.
       mismappings fail closed; reached/turned/attained age parity fixed.
 - [x] Second review NO-GO fixes: age-context-only minor, context-aware current pay/compensation,
       shared Unicode-safe experience token class with parity cases, and current main merged.
+- [x] Latest review NO-GO fixes: annual/base/current/expected/looking-for salary paraphrases fail
+      closed in shared Python/browser classifiers, preflight and answer gates with parity tests.
 - [ ] Connected browser run of the new inputs (save, reload, withdraw); API and component tests only.
 - [ ] Independent non-author review, hosted CI, integration.
 
@@ -142,5 +159,5 @@ suites, hosted CI, live ATS. External submission stays OFF.
 - There is no per-field "declared / not declared" indicator; the help text explains the rule.
 - Paraphrase recognition is bounded and conservative; some ordinary wording containing legal-category
   cues may require review, which is the preferred fail-closed behavior.
-- The current-pay and minor rules are bounded wording heuristics; ambiguous wording still fails
+- Salary wording and minor rules are bounded wording heuristics; ambiguous wording still fails
   closed for review.
