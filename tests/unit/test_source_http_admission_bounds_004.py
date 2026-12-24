@@ -26,8 +26,8 @@ def test_deadline_interrupts_rate_wait_without_dispatch(method, late):
     def sleep(seconds):
         clock[0] += seconds
 
-    with patch.object(http_client.time, "monotonic", side_effect=lambda: clock[0]), \
-            patch.object(http_client.time, "sleep", side_effect=sleep), \
+    fake_time = SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)
+    with patch.object(http_client, "time", fake_time), \
             patch.object(http_client, "SourceTransport", return_value=transport):
         with pytest.raises(SourceError) as raised:
             getattr(client, method)("https://example.invalid/jobs", absolute_deadline=100.12)
@@ -51,8 +51,11 @@ def test_worker_stop_wins_over_expired_deadline(method, late, error_type):
                               policy=RequestPolicy(late_rate_admission=late))
     client._last_request = clock[0]
     transport = httpx.MockTransport(lambda request: pytest.fail("stopped operation dispatched"))
-    with patch.object(http_client.time, "monotonic", side_effect=lambda: clock[0]), \
-            patch.object(http_client.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)), \
+    fake_time = SimpleNamespace(
+        monotonic=lambda: clock[0],
+        sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+    )
+    with patch.object(http_client, "time", fake_time), \
             patch.object(http_client, "SourceTransport", return_value=transport):
         with pytest.raises(error_type) as raised:
             getattr(client, method)("https://example.invalid/jobs", absolute_deadline=100.1)

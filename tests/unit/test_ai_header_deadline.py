@@ -5,6 +5,7 @@ import json
 import select
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import httpx
@@ -145,7 +146,11 @@ class AIHeaderDeadlineTests(unittest.TestCase):
                     ticks[0] += 2
                     return client
                 instance = provider(base_url='http://127.0.0.1:1', client_factory=factory)
-                with patch('services.ai.providers.transport.time.monotonic', side_effect=lambda: ticks[0]):
+                fake_time = SimpleNamespace(monotonic=lambda: ticks[0], sleep=lambda _seconds: None)
+                with patch('services.ai.providers.transport.time', fake_time), \
+                        patch('services.ai.providers.ollama.time', fake_time), \
+                        patch('services.ai.providers.openai_compatible.time', fake_time), \
+                        patch('services.ai.providers.azure_openai.time', fake_time):
                     with self.assertRaises(AIProviderError) as error:
                         instance.generate(task='test', model='fixture', prompt='synthetic', timeout_seconds=1)
                 self.assertEqual(error.exception.code, 'AI_PROVIDER_TIMEOUT')

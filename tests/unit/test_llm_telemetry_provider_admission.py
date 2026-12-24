@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -35,7 +36,8 @@ class ProviderTelemetryAdmissionTests(unittest.TestCase):
                 })
             ), **kw
         ))
-        with patch("services.ai.telemetry.time.monotonic", side_effect=lambda: now[0]), patch(
+        fake_time = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda _seconds: None, time=time.time)
+        with patch("services.ai.telemetry.time", fake_time), patch(
             "services.ai.providers.openai_compatible.get_default_telemetry_engine", return_value=engine
         ):
             self.assertEqual(provider.generate(task="score", model="gpt-4o", prompt="safe", timeout_seconds=1), "ok")
@@ -53,7 +55,8 @@ class ProviderTelemetryAdmissionTests(unittest.TestCase):
     def test_global_rate_cap_allows_independent_provider_until_global_limit(self):
         now = [1.0]
         engine = LLMTelemetryEngine(global_request_rate_limit=1, rate_window_seconds=10, budget_ceiling_usd=None)
-        with patch("services.ai.telemetry.time.monotonic", side_effect=lambda: now[0]):
+        fake_time = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda _seconds: None, time=time.time)
+        with patch("services.ai.telemetry.time", fake_time):
             with engine.acquire_slot("one"):
                 engine.mark_request_sent()
             with self.assertRaises(AIRequestRateLimitError) as error:

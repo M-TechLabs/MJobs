@@ -868,7 +868,8 @@ def test_decode_is_charged_to_monotonic_request_budget(payloads):
         return result
 
     adapter = adapter_for(payloads, request_timeout=2)
-    with patch.object(source.time, "monotonic", side_effect=lambda: instant[0]), \
+    fake_time = SimpleNamespace(monotonic=lambda: instant[0], sleep=lambda _seconds: None)
+    with patch.object(source, "time", fake_time), \
             patch.object(source.json, "loads", side_effect=decode):
         with pytest.raises(SourceError, match="^SOURCE_TIME_LIMIT$"):
             adapter.search()
@@ -978,7 +979,8 @@ def test_rate_wait_is_cancellable_without_wall_clock_delay():
             raise stop
 
     adapter = source.USAJobs(check=check, rate_limit=1)
-    with patch.object(source.time, "monotonic", return_value=0):
+    fake_time = SimpleNamespace(monotonic=lambda: 0, sleep=lambda _seconds: None)
+    with patch.object(source, "time", fake_time):
         adapter._wait_for_rate_limit()
         stopped.append(True)
         with pytest.raises(OperationCancelled) as failure:

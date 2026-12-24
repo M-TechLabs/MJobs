@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -892,7 +893,8 @@ class DurableAIEvaluationTests(unittest.TestCase):
                 ticks[0] += 121
                 return result
         self.router = LateRouter
-        with patch('services.ai.durable_evaluation.time.monotonic', side_effect=lambda: ticks[0]):
+        fake_time = SimpleNamespace(monotonic=lambda: ticks[0], sleep=lambda _seconds: None)
+        with patch('services.ai.durable_evaluation.time', fake_time):
             result = self.run_worker(response.json()['operation_id'])
         self.assertNotEqual(result['status'], 'COMPLETED')
         self.assertEqual(self.store.ai_evaluation_history('fixture'), [])

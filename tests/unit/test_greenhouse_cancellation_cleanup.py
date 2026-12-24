@@ -27,7 +27,7 @@ class GreenhouseCancellationCleanupTests(unittest.TestCase):
             def __iter__(self):
                 yield b'{"jobs":'
                 body_read_waiting.set()
-                release_body.wait(2)
+                release_body.wait(60)
 
             def close(self):
                 release_body.set()
