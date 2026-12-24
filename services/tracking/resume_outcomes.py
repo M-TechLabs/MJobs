@@ -179,6 +179,7 @@ def _binding_snapshot(row) -> dict:
         "variant_id": row["variant_id"],
         "reported_at": _utc(row["reported_at"]),
         "applied_on": _applied_on(row),
+        "retracted_at": _field(row, "retracted_at", None),
     }
 
 
@@ -187,6 +188,7 @@ def _event_snapshot(row) -> dict:
         "schema_version": 1,
         "kind": row["kind"],
         "observed_at": _utc(row["observed_at"]),
+        "retracted_at": _field(row, "retracted_at", None),
     }
 
 
@@ -267,7 +269,7 @@ def report_submitted_resume_version(store, profile_id: str, application_id: str,
     reported_at = _utc(reported_at)
     request_id = _request(request_id)
     if applied_on is None:
-        applied_on = _validate_applied_on(reported_at[:10], timezone_offset_minutes)
+        applied_on = _validate_applied_on(reported_at[:10])
     else:
         applied_on = _validate_applied_on(applied_on, timezone_offset_minutes)
     _reject_future_binding(reported_at)
@@ -307,6 +309,13 @@ def report_submitted_resume_version(store, profile_id: str, application_id: str,
                 bindings.c.id == binding_id)).mappings().one()
             return _public_binding(inserted)
         # Re-reporting after a retraction keeps the earlier tombstone and revisions.
+        timestamp = now()
+        _archive_revision(
+            connection, profile_id=profile_id, application_id=application_id,
+            binding_id=binding_id, record_kind="binding", record_id=binding_id,
+            revision=_revision(existing), action="RETRACTED",
+            snapshot=_binding_snapshot(existing), timestamp=timestamp,
+        )
         values = _binding_values(profile_id, binding_id, document, reported_at, applied_on)
         values.update(
             request_id=request_id,
@@ -349,6 +358,13 @@ def record_observed_outcome(store, profile_id: str, application_id: str,
                 raise ResumeOutcomeConflict("Outcome request identifier was already used for different content")
         elif existing is not None:
             _reject_future(observed_at)
+            timestamp = now()
+            _archive_revision(
+                connection, profile_id=profile_id, application_id=application_id,
+                binding_id=binding_id, record_kind="event", record_id=event_id,
+                revision=_revision(existing), action="RETRACTED",
+                snapshot=_event_snapshot(existing), timestamp=timestamp,
+            )
             connection.execute(events.update().where(events.c.id == event_id).values(
                 kind=kind, observed_at=observed_at, revision=_revision(existing) + 1,
                 retracted_at=None))
@@ -380,7 +396,7 @@ def correct_submitted_resume_version(store, profile_id: str, application_id: str
     if applied_on is not None:
         applied_on = _validate_applied_on(applied_on, timezone_offset_minutes)
     elif reported_at is not None:
-        applied_on = _validate_applied_on(reported_at[:10], timezone_offset_minutes)
+        applied_on = _validate_applied_on(reported_at[:10])
     store.profile(profile_id)
     binding_id = identity("resume-outcome-binding", profile_id, application_id)
     with store.engine.begin() as connection:
@@ -391,6 +407,7 @@ def correct_submitted_resume_version(store, profile_id: str, application_id: str
                 m.applications.c.id == application_id).with_for_update()).mappings().one_or_none()
         if application is None or application["profile_id"] != profile_id:
             raise LookupError("Application is unavailable for this profile")
+        _require_real(application)
         binding = connection.execute(select(bindings).where(
             bindings.c.id == binding_id,
             bindings.c.profile_id == profile_id,
@@ -525,6 +542,7 @@ def correct_observed_outcome(store, profile_id: str, application_id: str, event_
                 m.applications.c.id == application_id).with_for_update()).mappings().one_or_none()
         if application is None or application["profile_id"] != profile_id:
             raise LookupError("Application is unavailable for this profile")
+        _require_real(application)
         binding = connection.execute(select(bindings).where(
             bindings.c.id == binding_id,
             bindings.c.profile_id == profile_id,

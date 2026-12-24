@@ -553,6 +553,7 @@ def export_profile_backup(store, profile_id: str, *, output_dir=None) -> dict:
                 resume_outcome_bindings.c.document_sha256,
                 resume_outcome_bindings.c.variant_id,
                 resume_outcome_bindings.c.reported_at,
+                resume_outcome_bindings.c.applied_on,
                 resume_outcome_bindings.c.created_at,
             ).where(
                 resume_outcome_bindings.c.profile_id == profile_id,

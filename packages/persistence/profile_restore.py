@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import stat
 import tempfile
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select, text
@@ -33,6 +34,14 @@ from services.documents.uploads import validate_resume
 
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _valid_applied_on(value: str) -> bool:
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return False
+    return parsed <= (datetime.now(timezone.utc) + timedelta(days=1)).date()
 
 
 class ProfileRestoreError(ValueError):
@@ -271,7 +280,8 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
             or len(binding_ids) != len(normalized_history["resume_outcome_bindings"])):
         raise ProfileRestoreInvalidPlan("Restore outcome history identity is invalid")
     binding_fields = {"id", "application_id", "document_id", "document_version",
-                      "document_sha256", "variant_id", "reported_at", "created_at"}
+                      "document_sha256", "variant_id", "reported_at", "applied_on",
+                      "created_at"}
     documents_by_id = {row.get("id"): row for row in normalized_history["documents"]}
     seen_binding_applications = set()
     for row in normalized_history["resume_outcome_bindings"]:
@@ -286,6 +296,9 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
                 or not isinstance(row.get("variant_id"), str)
                 or not row["variant_id"] or len(row["variant_id"]) > 128
                 or not isinstance(row.get("reported_at"), str)
+                or not isinstance(row.get("applied_on"), str)
+                or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", row["applied_on"])
+                or not _valid_applied_on(row["applied_on"])
                 or not isinstance(row.get("created_at"), str)):
             raise ProfileRestoreInvalidPlan("Restore outcome binding is invalid")
         source_document = documents_by_id.get(row["document_id"])
@@ -783,6 +796,7 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                     variant_id=resume_variant_id(
                         profile["id"], target_binding_id, row["document_sha256"]),
                     reported_at=row["reported_at"], request_id=target_binding_id,
+                    applied_on=row["applied_on"],
                     created_at=row["created_at"],
                 ))
             for row in history["resume_outcome_events"]:

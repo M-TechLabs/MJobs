@@ -763,10 +763,63 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
         self.assertEqual([item["kind"] for item in restored_record["events"]], ["RESPONSE"])
         with self.store.engine.connect() as connection:
             rows = list(connection.execute(select(revisions).where(
-                revisions.c.record_kind == "binding")).mappings())
-            self.assertEqual(len(rows), 2)
+                revisions.c.record_kind == "binding").order_by(
+                    revisions.c.revision)).mappings())
+            self.assertEqual(len(rows), 3)
+            self.assertEqual([(row["revision"], row["action"]) for row in rows],
+                             [(1, "CORRECTED"), (2, "RETRACTED"), (3, "RETRACTED")])
+            self.assertEqual(rows[2]["snapshot"]["applied_on"], "2026-11-02")
+            self.assertIsNotNone(rows[2]["snapshot"]["retracted_at"])
             self.assertEqual(list(connection.execute(select(events).where(
                 events.c.id == event_id)).mappings())[0]["retracted_at"] is not None, True)
+
+    def test_event_revival_archives_tombstoned_event_revision(self):
+        self.bind()
+        base = f"/profiles/fixture/applications/{self.application_id}/resume-outcomes"
+        observed = record_observed_outcome(
+            self.store, "fixture", self.application_id, "SCREEN",
+            "2026-11-03T10:00:00+00:00", "revived-event")
+        event_id = observed["event_id"]
+        self.assertEqual(self.client.delete(base + f"/events/{event_id}").status_code, 200)
+        revived = record_observed_outcome(
+            self.store, "fixture", self.application_id, "OFFER",
+            "2026-11-05T10:00:00+00:00", "revived-event")
+        self.assertEqual(revived["event_id"], event_id)
+        with self.store.engine.connect() as connection:
+            event_row = connection.execute(select(events).where(
+                events.c.id == event_id)).mappings().one()
+            self.assertEqual(event_row["kind"], "OFFER")
+            self.assertEqual(event_row["revision"], 3)
+            self.assertIsNone(event_row["retracted_at"])
+            rows = list(connection.execute(select(revisions).where(
+                revisions.c.record_kind == "event",
+                revisions.c.record_id == event_id).order_by(
+                    revisions.c.revision)).mappings())
+            self.assertEqual([(row["revision"], row["action"]) for row in rows],
+                             [(1, "RETRACTED"), (2, "RETRACTED")])
+            self.assertEqual(rows[1]["snapshot"]["kind"], "SCREEN")
+            self.assertIsNotNone(rows[1]["snapshot"]["retracted_at"])
+        analysis = analyze_resume_outcomes(self.store, "fixture")
+        self.assertEqual(analysis["totals"]["counts"]["offer"], 1)
+        self.assertEqual(analysis["totals"]["counts"]["screen"], 0)
+
+    def test_negative_timezone_offset_without_applied_on_accepts_current_utc_day(self):
+        base = f"/profiles/fixture/applications/{self.application_id}/resume-outcomes"
+        now = datetime.now(timezone.utc)
+        response = self.client.post(base + "/binding", json={
+            "document_id": self.resume_document()["id"],
+            "reported_at": now.isoformat(),
+            "request_id": "negative-offset-omitted-day",
+            "timezone_offset_minutes": -840,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["applied_on"], now.date().isoformat())
+        corrected = self.client.patch(base + "/binding", json={
+            "reported_at": now.isoformat(),
+            "timezone_offset_minutes": -840,
+        })
+        self.assertEqual(corrected.status_code, 200, corrected.text)
+        self.assertEqual(corrected.json()["applied_on"], now.date().isoformat())
 
     def test_report_corrections_validate_profile_scope_documents_and_timestamps(self):
         base = f"/profiles/fixture/applications/{self.application_id}/resume-outcomes"
@@ -871,6 +924,16 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
                 # Existing reports remain readable only through owner-scope rules, but
                 # retraction must succeed after the application's target changes.
                 self.assertEqual(self.client.get(base).status_code, 422)
+                refused_correction = self.client.patch(base + "/binding", json={
+                    "applied_on": "2026-11-02"})
+                self.assertEqual(refused_correction.status_code, 422)
+                self.assertEqual(refused_correction.json()["detail"]["code"],
+                                 "RESUME_OUTCOME_NOT_REAL")
+                refused_event_correction = self.client.patch(
+                    base + f"/events/{event_id}", json={"kind": "OFFER"})
+                self.assertEqual(refused_event_correction.status_code, 422)
+                self.assertEqual(refused_event_correction.json()["detail"]["code"],
+                                 "RESUME_OUTCOME_NOT_REAL")
                 retracted_event = self.client.delete(base + f"/events/{event_id}")
                 self.assertEqual(retracted_event.status_code, 200, retracted_event.text)
                 retracted_binding = self.client.delete(base + "/binding")
