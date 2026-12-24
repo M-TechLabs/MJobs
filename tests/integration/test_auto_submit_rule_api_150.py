@@ -15,6 +15,7 @@ from packages.persistence import models as m
 from packages.persistence.resume_outcomes import bindings as resume_outcome_bindings
 from packages.persistence.store import Store, now
 from services.applications.preflight import build_preflight_result
+from services.data_export import export_profile_backup
 from services.discovery import pipeline
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
@@ -42,6 +43,7 @@ class AutoSubmitRuleApiTests(unittest.TestCase):
                 pipeline.discover(self.store, ORIGIN, "fixture")
         job = self.store.jobs("fixture")[0]
         self.application_id = prepare(self.store, job["id"], "fixture", root)
+        self.root = root
         client = TestClient(create_app(self.store, ORIGIN, root, operation_mode="FIXTURE"))
         client.__enter__()
         self.addCleanup(client.__exit__, None, None, None)
@@ -198,6 +200,40 @@ class AutoSubmitRuleApiTests(unittest.TestCase):
                 document_version=1, document_sha256="0" * 64, variant_id="variant",
                 reported_at=now(), request_id="resume-1", created_at=now()))
         self._assert_duplicate()
+
+    def test_externally_applied_job_stays_a_duplicate_after_restore(self):
+        response = self.client.post("/applications/external", json={
+            "profile_id": "fixture", "request_id": "external-restore",
+            "company": "Restore Company", "title": "Restore Role", "source": "MANUAL",
+            "applied_at": "2026-12-01T10:00:00Z",
+            "application_url": "https://jobs.example/restore-role"})
+        self.assertEqual(response.status_code, 201, response.text)
+        backup = export_profile_backup(self.store, "fixture", output_dir=self.root)
+
+        target_root = self.root / "restored"
+        target_root.mkdir()
+        target = Store(f"sqlite:///{(target_root / 'r.db').as_posix()}")
+        target.migrate()
+        self.addCleanup(target.engine.dispose)
+        target.bind_workspace_mode("FIXTURE")
+        with TestClient(create_app(target, ORIGIN, target_root,
+                                   operation_mode="FIXTURE")) as client:
+            preview = client.post("/profile-restores/preview", json={"backup": backup})
+            self.assertEqual(preview.status_code, 200, preview.text)
+            restored = client.post("/profile-restores", json={
+                "backup": backup, "request_id": "restore-1",
+                "expected_fingerprint": preview.json()["fingerprint"], "confirmed": True})
+            self.assertEqual(restored.status_code, 201, restored.text)
+            profile_id = restored.json()["profile_id"]
+            row = next(item for item in target.applications(profile_id)
+                       if item["target"] == "EXTERNAL_REPORTED")
+            self.assertEqual((row["state"], row["submitted_at"]), ("REVIEW_REQUIRED", None))
+            body = client.get(f"/profiles/{profile_id}/applications/{row['id']}"
+                              "/auto-submit-rule").json()
+        criterion = next(item for item in body["criteria"]
+                         if item["id"] == "duplicate_application")
+        self.assertIs(criterion["value"], True)
+        self.assertIs(criterion["passed"], False)
 
     def test_other_profile_and_unknown_application_are_not_found(self):
         for path in (f"/profiles/other/applications/{self.application_id}",

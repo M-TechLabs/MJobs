@@ -67,8 +67,10 @@ def _already_applied(connection, application) -> bool:
     A later tracking reset does not erase the earlier report: denying is safe,
     applying twice is not.
     """
+    # Restore rewrites state, submission time and tracking, but keeps target.
     if (application["state"] in _SUBMISSION_STATES
-            or application.get("submitted_at") is not None):
+            or application.get("submitted_at") is not None
+            or application["target"] == "EXTERNAL_REPORTED"):
         return True
     events = connection.execute(select(m.audit.c.action, m.audit.c.payload).where(
         m.audit.c.entity_id == identity(
