@@ -137,14 +137,17 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
         self.assertEqual(before["sample_size"], 1)
         self.assertEqual(before["versions"][0]["document_versions"], [original["version"]])
         self.assertEqual(before["versions"][0]["counts"], {
-            "response": 1, "screen": 1, "interview": 0, "outcome": 0,
+            "response": 1, "screen": 1, "interview": 0,
+            "offer": 0, "rejected": 0, "withdrawn": 0,
         })
         self.assertEqual(before["versions"][0]["unknown"], {
-            "response": 0, "screen": 0, "interview": 1, "outcome": 1,
+            "response": 0, "screen": 0, "interview": 1,
+            "offer": 1, "rejected": 1, "withdrawn": 1,
         })
         self.assertEqual(before["totals"]["counts"], before["versions"][0]["counts"])
         self.assertEqual(before["totals"]["rates"],
-                         {"response": None, "screen": None, "interview": None, "outcome": None})
+                         {"response": None, "screen": None, "interview": None,
+                          "offer": None, "rejected": None, "withdrawn": None})
         self.assertEqual(before["interpretation"], "OBSERVATIONAL")
         self.assertEqual(before["warnings"], ["SELECTION_BIAS", "SPARSE_SAMPLE"])
         self.assertEqual(before["versions"][0]["warnings"], ["SPARSE_SAMPLE"])
@@ -215,8 +218,56 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
         self.assertEqual(eligible["warnings"], ["SELECTION_BIAS"])
         for metrics in (eligible["totals"], eligible["versions"][0]):
             self.assertEqual(metrics["rates"], {
-                "response": 0.2, "screen": None, "interview": None, "outcome": None,
+                "response": 0.2, "screen": None, "interview": None,
+                "offer": None, "rejected": None, "withdrawn": None,
             })
+
+    def test_offer_rejection_and_withdrawal_are_counted_separately(self):
+        self.bind()
+        second_application_id, second_document_id = self.second_application_resume_document()
+        report_submitted_resume_version(
+            self.store, "fixture", second_application_id, second_document_id,
+            "2026-11-01T10:00:00+00:00", "bind-second",
+        )
+        record_observed_outcome(self.store, "fixture", self.application_id,
+                                "OFFER", "2026-11-02T10:00:00+00:00", "offer")
+        record_observed_outcome(self.store, "fixture", self.application_id,
+                                "REJECTED", "2026-11-03T10:00:00+00:00", "rejected")
+        record_observed_outcome(self.store, "fixture", second_application_id,
+                                "WITHDRAWN", "2026-11-04T10:00:00+00:00", "withdrawn")
+
+        analysis = analyze_resume_outcomes(self.store, "fixture")
+        expected_categories = {
+            "response", "screen", "interview", "offer", "rejected", "withdrawn",
+        }
+        self.assertEqual(set(analysis["totals"]["counts"]), expected_categories)
+        self.assertNotIn("outcome", analysis["totals"]["counts"])
+        self.assertEqual(analysis["sample_size"], 2)
+        self.assertEqual(analysis["totals"]["counts"], {
+            "response": 0, "screen": 0, "interview": 0,
+            "offer": 1, "rejected": 1, "withdrawn": 1,
+        })
+        self.assertEqual(analysis["totals"]["unknown"], {
+            "response": 2, "screen": 2, "interview": 2,
+            "offer": 1, "rejected": 1, "withdrawn": 1,
+        })
+        self.assertEqual(analysis["totals"]["rates"], {
+            "response": None, "screen": None, "interview": None,
+            "offer": None, "rejected": None, "withdrawn": None,
+        })
+        variant = analysis["versions"][0]
+        self.assertEqual(variant["sample_size"], 2)
+        self.assertEqual(variant["counts"], analysis["totals"]["counts"])
+        self.assertEqual(variant["unknown"], analysis["totals"]["unknown"])
+
+        response = self.client.get("/profiles/fixture/resume-outcomes")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["totals"]["counts"], {
+            "response": 0, "screen": 0, "interview": 0,
+            "offer": 1, "rejected": 1, "withdrawn": 1,
+        })
+        self.assertEqual(response.json()["interpretation"], "OBSERVATIONAL")
+        self.assertEqual(response.json()["warnings"], ["SELECTION_BIAS", "SPARSE_SAMPLE"])
 
     def test_future_observations_are_rejected_without_history(self):
         base = f"/profiles/fixture/applications/{self.application_id}/resume-outcomes"
@@ -232,7 +283,7 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
             "kind": "OFFER", "observed_at": future, "request_id": "future-offer"})
         self.assertEqual(rejected.status_code, 422)
         self.assertEqual(analyze_resume_outcomes(self.store, "fixture")
-                         ["totals"]["counts"]["outcome"], 0)
+                         ["totals"]["counts"]["offer"], 0)
 
     def test_rows_stored_without_microseconds_still_replay_and_meet_inclusive_bounds(self):
         bound = self.bind()
@@ -323,11 +374,14 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
         self.assertEqual(empty.json()["sample_size"], 0)
         self.assertEqual(empty.json()["versions"], [])
         self.assertEqual(empty.json()["totals"]["counts"],
-                         {"response": 0, "screen": 0, "interview": 0, "outcome": 0})
+                         {"response": 0, "screen": 0, "interview": 0,
+                          "offer": 0, "rejected": 0, "withdrawn": 0})
         self.assertEqual(empty.json()["totals"]["unknown"],
-                         {"response": 0, "screen": 0, "interview": 0, "outcome": 0})
+                         {"response": 0, "screen": 0, "interview": 0,
+                          "offer": 0, "rejected": 0, "withdrawn": 0})
         self.assertEqual(empty.json()["totals"]["rates"],
-                         {"response": None, "screen": None, "interview": None, "outcome": None})
+                         {"response": None, "screen": None, "interview": None,
+                          "offer": None, "rejected": None, "withdrawn": None})
 
         self.bind()
         zero_outcomes = self.client.get("/profiles/fixture/resume-outcomes").json()
@@ -335,7 +389,8 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
         self.assertEqual(len(zero_outcomes["versions"]), 1)
         self.assertEqual(zero_outcomes["totals"]["counts"], empty.json()["totals"]["counts"])
         self.assertEqual(zero_outcomes["totals"]["unknown"],
-                         {"response": 1, "screen": 1, "interview": 1, "outcome": 1})
+                         {"response": 1, "screen": 1, "interview": 1,
+                          "offer": 1, "rejected": 1, "withdrawn": 1})
         self.assertEqual(zero_outcomes["totals"]["rates"], empty.json()["totals"]["rates"])
         self.assertNotEqual(zero_outcomes, empty.json())
 

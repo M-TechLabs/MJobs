@@ -92,8 +92,13 @@ def _budget_tables_present(connection) -> bool:
             and inspector.has_table("ai_budget_scope_totals"))
 
 
-def _budget_scope(workspace_key: str, name: str, provider_key: str) -> str:
-    identity = provider_key if name == "provider" else "workspace"
+def _budget_scope(workspace_key: str, name: str, provider_key: str, task_key: str | None = None) -> str:
+    if name == "provider":
+        identity = provider_key
+    elif name == "task":
+        identity = task_key or ""
+    else:
+        identity = "workspace"
     return _digest(json.dumps(("budget", workspace_key, name, identity), separators=(",", ":")))
 
 
@@ -177,9 +182,10 @@ class SQLAlchemySharedAdmissionAuthority:
         budget_resolved = ()
         if budget is not None:
             budget_resolved = tuple(
-                (name, _budget_scope(workspace_key, name, provider_key), ceiling)
+                (name, _budget_scope(workspace_key, name, provider_key, budget.task), ceiling)
                 for name, ceiling in (("workspace", budget.workspace_ceiling_micros),
-                                      ("provider", budget.provider_ceiling_micros))
+                                      ("provider", budget.provider_ceiling_micros),
+                                      ("task", budget.task_ceiling_micros))
                 if ceiling is not None
             )
         deadline = time.monotonic() + timeout_seconds
@@ -250,7 +256,12 @@ class SQLAlchemySharedAdmissionAuthority:
                     totals = connection.execute(select(_budget_totals).where(
                         _budget_totals.c.scope_key == key).with_for_update()).mappings().one()
                     committed = totals["settled_micros"] + totals["held_micros"]
-                    if committed + budget.liability_micros > ceiling:
+                    blocked = connection.execute(select(func.count()).select_from(
+                        _budget_holds).where(
+                        _budget_holds.c.scope_key == key,
+                        _budget_holds.c.state.in_(("uncertain", "over_liability")),
+                    )).scalar_one()
+                    if blocked or committed + budget.liability_micros > ceiling:
                         raise SharedBudgetRejected(name, ceiling, committed)
                 for name, key, ceiling in budget_resolved:
                     connection.execute(update(_budget_totals).where(
@@ -292,6 +303,57 @@ class SQLAlchemySharedAdmissionAuthority:
             rate_limits={key: limit.request_rate_limit for limit, key in resolved},
             rate_window_seconds=window_seconds,
         )
+
+    def read_budget_totals(
+        self,
+        *,
+        workspace_id: str,
+        provider: str,
+        task: str | None = None,
+    ) -> dict[str, dict[str, object]]:
+        """Read committed micros for the workspace, provider and optional task scopes."""
+        if (not isinstance(workspace_id, str) or not workspace_id or len(workspace_id) > 512
+                or not isinstance(provider, str) or not provider or len(provider) > 64
+                or (task is not None and (not isinstance(task, str) or len(task) > 64))):
+            raise ValueError("Invalid shared admission request")
+        workspace_key = _digest("workspace:" + workspace_id)
+        provider_key = _digest("provider:" + provider.casefold())
+        scopes = {
+            "workspace": _budget_scope(workspace_key, "workspace", provider_key),
+            "provider": _budget_scope(workspace_key, "provider", provider_key),
+        }
+        if task is not None:
+            scopes["task"] = _budget_scope(workspace_key, "task", provider_key, task)
+        with self.engine.connect() as connection:
+            if not _budget_tables_present(connection):
+                raise SharedAdmissionUnavailableError()
+            rows = connection.execute(select(_budget_totals).where(
+                _budget_totals.c.scope_key.in_(tuple(scopes.values()))
+            )).mappings().all()
+            blocked_rows = connection.execute(select(
+                _budget_holds.c.scope_key, _budget_holds.c.state
+            ).where(
+                _budget_holds.c.scope_key.in_(tuple(scopes.values())),
+                _budget_holds.c.state.in_(("uncertain", "over_liability")),
+            )).mappings().all()
+        by_key = {row["scope_key"]: row for row in rows}
+        blocked_by_key: dict[str, set[str]] = {}
+        for row in blocked_rows:
+            blocked_by_key.setdefault(row["scope_key"], set()).add(row["state"])
+        result: dict[str, dict[str, object]] = {}
+        for name, key in scopes.items():
+            row = by_key.get(key)
+            settled = int(row["settled_micros"]) if row is not None else 0
+            held = int(row["held_micros"]) if row is not None else 0
+            states = blocked_by_key.get(key, set())
+            result[name] = {
+                "settled_micros": settled,
+                "held_micros": held,
+                "committed_micros": settled + held,
+                "blocked": bool(states),
+                "blocked_state": sorted(states)[0] if states else None,
+            }
+        return result
 
     @staticmethod
     def _recover_expired(connection, now, scope_keys, budget_present=True):
@@ -356,7 +418,12 @@ class SQLAlchemySharedAdmissionAuthority:
 
     @staticmethod
     def _settle_budget(connection, token, cost_micros: int) -> None:
-        """Move one dispatched owner's held liability to verified settled spend."""
+        """Move one dispatched owner's held liability to observed settled spend.
+
+        An observed cost above the reserved liability is still recorded in full
+        (never under-recorded) and its hold becomes ``over_liability`` so the
+        scopes reject further budgeted admission until explicit disposition.
+        """
         holds = connection.execute(select(_budget_holds).where(
             _budget_holds.c.owner_token == token, _budget_holds.c.state == "held"
         ).with_for_update()).mappings().all()
@@ -370,11 +437,18 @@ class SQLAlchemySharedAdmissionAuthority:
             )).rowcount
             if changed != 1:
                 raise SharedAdmissionUnavailableError()
-        if holds:
+        for hold in holds:
+            state = (
+                "over_liability"
+                if cost_micros > hold["liability_micros"]
+                else "settled"
+            )
             changed = connection.execute(update(_budget_holds).where(
-                _budget_holds.c.owner_token == token, _budget_holds.c.state == "held"
-            ).values(state="settled", settled_micros=cost_micros)).rowcount
-            if changed != len(holds):
+                _budget_holds.c.owner_token == token,
+                _budget_holds.c.scope_key == hold["scope_key"],
+                _budget_holds.c.state == "held",
+            ).values(state=state, settled_micros=cost_micros)).rowcount
+            if changed != 1:
                 raise SharedAdmissionUnavailableError()
 
 

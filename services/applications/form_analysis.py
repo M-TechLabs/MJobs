@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from services.applications.semantic_fields import (
     map_semantic_field,
+    metadata_contains_sensitive_taxonomy_alias,
     semantic_context_sensitivity,
     semantic_contract_version,
 )
@@ -170,6 +171,50 @@ def _sensitivity(field: dict) -> str:
     return semantic_context_sensitivity(field)
 
 
+_CONTEXT_SENSITIVITY_KEYS = ("nearby_text", "section_heading", "fieldset_legend")
+
+
+def _legacy_sensitivity(field: dict):
+    sensitivity = _sensitivity(field)
+    semantic = map_semantic_field(field)
+    if (sensitivity == "STANDARD" and semantic
+            and semantic["classification"] == "sensitive"):
+        sensitivity = "SENSITIVE"
+    return sensitivity, semantic
+
+
+def _combine_sensitivity(*values: str) -> str:
+    if "UNKNOWN" in values:
+        return "UNKNOWN"
+    if "CREDENTIAL" in values:
+        return "CREDENTIAL"
+    if "SENSITIVE" in values:
+        return "SENSITIVE"
+    return "STANDARD"
+
+
+def _merged_sensitivity(field: dict, semantic):
+    """Keep sensitivity monotonic when static context metadata is merged."""
+    sensitivity = _sensitivity(field)
+    if (sensitivity == "STANDARD" and semantic
+            and semantic["classification"] == "sensitive"):
+        sensitivity = "SENSITIVE"
+    base = {key: value for key, value in field.items()
+            if key not in _CONTEXT_SENSITIVITY_KEYS}
+    base_sensitivity, _base_semantic = _legacy_sensitivity(base)
+    context = {"input_type": field.get("input_type")}
+    context.update({key: field.get(key) for key in _CONTEXT_SENSITIVITY_KEYS
+                    if field.get(key) is not None})
+    context_sensitivity, _context_semantic = _legacy_sensitivity(context)
+    if metadata_contains_sensitive_taxonomy_alias(context):
+        context_sensitivity = _combine_sensitivity(
+            context_sensitivity, "SENSITIVE",
+        )
+    return _combine_sensitivity(
+        sensitivity, base_sensitivity, context_sensitivity,
+    )
+
+
 def analyze_controls(controls) -> dict:
     """Return safe metadata only; malformed or ambiguous inputs fail closed."""
     if not isinstance(controls, list):
@@ -229,11 +274,8 @@ def analyze_controls(controls) -> dict:
                         field["aria_label"], field["nearby_text"], field["section_heading"],
                         field["fieldset_legend"], field["options"])):
                 raise ValueError("UNIDENTIFIABLE_CONTROL")
-            field["sensitivity"] = _sensitivity(field)
             semantic = map_semantic_field(field)
-            if (semantic and semantic["classification"] == "sensitive"
-                    and field["sensitivity"] == "STANDARD"):
-                field["sensitivity"] = "SENSITIVE"
+            field["sensitivity"] = _merged_sensitivity(field, semantic)
             field["semantic_contract_version"] = semantic_contract_version()
             field["semantic_field_id"] = semantic["id"] if semantic else None
             field["semantic_classification"] = semantic["classification"] if semantic else None

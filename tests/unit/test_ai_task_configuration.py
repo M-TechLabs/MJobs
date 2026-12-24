@@ -166,5 +166,232 @@ class AITaskConfigurationTests(unittest.TestCase):
         self.assertEqual(summary["free_form_answers"]["fallback_mode"], "UNAVAILABLE")
 
 
+class AITaskFallbackChainBehaviourTests(unittest.TestCase):
+    def _configuration(self):
+        from services.ai.tasks import AITaskConfiguration
+
+        return AITaskConfiguration.from_mapping({
+            "job_scoring": {"provider": "openai", "model": "gpt-4o"},
+        })
+
+    def test_configuration_and_selection_validation_paths(self):
+        from services.ai.tasks import AITaskConfiguration, TaskModelSelection
+
+        with self.assertRaises(ValueError) as error:
+            TaskModelSelection(provider="INVALID PROVIDER", model="model-a")
+        self.assertEqual(str(error.exception), "AI_PROVIDER_NAME_INVALID")
+        with self.assertRaises(ValueError):
+            AITaskConfiguration({})
+        with self.assertRaises(ValueError):
+            AITaskConfiguration.from_mapping("not-a-mapping")
+        with self.assertRaises(ValueError) as error:
+            AITaskConfiguration.from_mapping({"unknown_task": {}})
+        self.assertEqual(str(error.exception), "AI_TASK_UNSUPPORTED")
+        with self.assertRaises(ValueError):
+            AITaskConfiguration.from_mapping({
+                "job_scoring": {"provider": "openai", "model": "gpt-4o", "extra": 1},
+            })
+        with self.assertRaises(ValueError):
+            AITaskConfiguration.default().with_update("not-a-mapping")
+        with self.assertRaises(ValueError):
+            AITaskConfiguration.default().with_update({"job_scoring": "not-a-mapping"})
+
+    def test_fallback_chain_validation_rejects_unsafe_or_ambiguous_chains(self):
+        from services.ai.tasks import AITaskConfiguration, AITaskRouter
+
+        config = self._configuration()
+        invalid_chains = (
+            ["not-a-mapping"],
+            {"unknown_task": [{"provider": "local", "model": "model-a"}]},
+            {"job_scoring": "not-a-sequence"},
+            {"job_scoring": {"provider": "local", "model": "model-a"}},
+            {"job_scoring": [{"provider": "local", "model": "model-a", "extra": 1}]},
+            {"job_scoring": [123]},
+            {"job_scoring": [{"provider": "disabled", "model": None}]},
+            {"job_scoring": [{"provider": "openai", "model": "gpt-4o"}]},
+            {"job_scoring": [
+                {"provider": "local", "model": "model-a"},
+                {"provider": "local", "model": "model-a"},
+            ]},
+            {"job_scoring": [{"provider": "local", "model": "model-a"}] * 5},
+        )
+        for chains in invalid_chains:
+            with self.subTest(chains=chains), self.assertRaises(ValueError):
+                AITaskRouter(config, fallback_chains=chains)
+        with self.assertRaises(ValueError) as error:
+            AITaskRouter(AITaskConfiguration.default(), fallback_chains={
+                "job_scoring": [{"provider": "local", "model": "model-a"}],
+            })
+        self.assertEqual(str(error.exception), "AI_TASK_CONFIG_INVALID")
+
+    def test_valid_fallback_chain_supports_selection_objects_and_summary(self):
+        from services.ai.tasks import AITaskRouter, TaskModelSelection
+
+        config = self._configuration()
+        fallback = TaskModelSelection(provider="local", model="local-a")
+        router = AITaskRouter(config, fallback_chains={"job_scoring": [fallback]})
+        self.assertEqual(
+            router.selections_for_task("job_scoring"),
+            (config.for_task("job_scoring"), fallback),
+        )
+        summary = router.get_task_summary()["job_scoring"]
+        self.assertEqual(
+            summary["provider_fallback_chain"],
+            [{"provider": "local", "model": "local-a"}],
+        )
+        self.assertEqual(summary["fallback_mode"], "DETERMINISTIC")
+
+    def test_generate_falls_back_only_on_not_sent_transient_failure(self):
+        from services.ai.providers import AIProviderNotSentError, ProviderCapabilities
+        from services.ai.tasks import AITaskRouter
+
+        class Provider:
+            capabilities = ProviderCapabilities(text_generation=True, structured_output=True)
+
+            def __init__(self, *, result=None, error=None):
+                self.result = result
+                self.error = error
+                self.calls = []
+
+            def generate(self, **kwargs):
+                self.calls.append(kwargs)
+                if self.error is not None:
+                    raise self.error
+                return self.result
+
+        primary = Provider(error=AIProviderNotSentError("AI_PROVIDER_RATE_LIMIT"))
+        fallback = Provider(result="fallback-output")
+        router = AITaskRouter(
+            self._configuration(),
+            provider_factory=lambda name: {"openai": primary, "local": fallback}[name],
+            fallback_chains={"job_scoring": [{"provider": "local", "model": "local-a"}]},
+        )
+        self.assertEqual(
+            router.generate(task="job_scoring", prompt="synthetic", timeout_seconds=1),
+            "fallback-output",
+        )
+        self.assertEqual((len(primary.calls), len(fallback.calls)), (1, 1))
+        self.assertEqual(fallback.calls[0]["model"], "local-a")
+
+        blocked_primary = Provider(
+            error=AIProviderNotSentError("AI_PROVIDER_BUDGET_EXCEEDED"))
+        blocked_fallback = Provider(result="must-not-run")
+        blocked_router = AITaskRouter(
+            self._configuration(),
+            provider_factory=lambda name: {
+                "openai": blocked_primary, "local": blocked_fallback,
+            }[name],
+            fallback_chains={"job_scoring": [{"provider": "local", "model": "local-a"}]},
+        )
+        with self.assertRaises(AIProviderNotSentError) as error:
+            blocked_router.generate(task="job_scoring", prompt="synthetic", timeout_seconds=1)
+        self.assertEqual(error.exception.code, "AI_PROVIDER_BUDGET_EXCEEDED")
+        self.assertEqual(blocked_fallback.calls, [])
+
+    def test_generate_structured_falls_back_with_cancellation_and_maps_failures(self):
+        import threading
+
+        from services.ai.providers import (
+            AIProviderError, AIProviderNotSentError, ProviderCapabilities,
+        )
+        from services.ai.structured_output import StrictAIResult, StructuredOutputError
+        from services.ai.tasks import AITaskRouter
+
+        class Score(StrictAIResult):
+            score: int
+
+        class Provider:
+            capabilities = ProviderCapabilities(text_generation=True, structured_output=True)
+
+            def __init__(self, *, result=None, error=None):
+                self.result = result
+                self.error = error
+                self.calls = []
+
+            def generate(self, **kwargs):
+                self.calls.append(kwargs)
+                if self.error is not None:
+                    raise self.error
+                return self.result
+
+        primary = Provider(error=AIProviderNotSentError("AI_PROVIDER_TIMEOUT"))
+        fallback = Provider(result='{"score": 7}')
+        cancel = threading.Event()
+        router = AITaskRouter(
+            self._configuration(),
+            provider_factory=lambda name: {"openai": primary, "local": fallback}[name],
+            fallback_chains={"job_scoring": [{"provider": "local", "model": "local-a"}]},
+        )
+        result = router.generate_structured(
+            task="job_scoring", prompt="synthetic", timeout_seconds=1,
+            result_model=Score, cancellation_event=cancel,
+        )
+        self.assertEqual(result.score, 7)
+        self.assertIs(fallback.calls[0]["cancellation_event"], cancel)
+
+        def factory_error(error):
+            def factory(_name):
+                raise error
+            return factory
+
+        with self.assertRaises(ValueError) as error:
+            AITaskRouter(
+                self._configuration(),
+                provider_factory=factory_error(ValueError("AI_PROVIDER_UNSUPPORTED")),
+            ).generate_structured(
+                task="job_scoring", prompt="synthetic", timeout_seconds=1, result_model=Score)
+        self.assertEqual(str(error.exception), "AI_PROVIDER_UNSUPPORTED")
+        for factory in (
+            factory_error(ValueError("other failure")),
+            factory_error(RuntimeError("private factory failure")),
+        ):
+            with self.subTest(factory=factory), self.assertRaises(StructuredOutputError) as error:
+                AITaskRouter(self._configuration(), provider_factory=factory).generate_structured(
+                    task="job_scoring", prompt="synthetic", timeout_seconds=1,
+                    result_model=Score,
+                )
+            self.assertEqual(error.exception.code, "AI_STRUCTURED_PROVIDER_FAILED")
+
+        class BrokenCapabilities:
+            @property
+            def capabilities(self):
+                raise RuntimeError("private capability failure")
+
+        with self.assertRaises(StructuredOutputError) as error:
+            AITaskRouter(
+                self._configuration(),
+                provider_factory=lambda _name: BrokenCapabilities(),
+            ).generate_structured(
+                task="job_scoring", prompt="synthetic", timeout_seconds=1, result_model=Score)
+        self.assertEqual(error.exception.code, "AI_STRUCTURED_OUTPUT_UNSUPPORTED")
+
+        for error, expected_code in (
+            (AIProviderError("AI_PROVIDER_TIMEOUT"), "AI_PROVIDER_TIMEOUT"),
+            (AIProviderError("AI_PROVIDER_HTTP_ERROR"), "AI_STRUCTURED_PROVIDER_FAILED"),
+            (RuntimeError("private provider failure"), "AI_STRUCTURED_PROVIDER_FAILED"),
+        ):
+            with self.subTest(error=type(error).__name__), self.assertRaises(
+                    (AIProviderError, StructuredOutputError)) as raised:
+                AITaskRouter(
+                    self._configuration(),
+                    provider_factory=lambda _name, error=error: Provider(error=error),
+                ).generate_structured(
+                    task="job_scoring", prompt="synthetic", timeout_seconds=1,
+                    result_model=Score,
+                )
+            self.assertEqual(
+                getattr(raised.exception, "code", str(raised.exception)), expected_code)
+
+        transient = AIProviderNotSentError("AI_PROVIDER_RATE_LIMIT")
+        with self.assertRaises(AIProviderNotSentError) as raised:
+            AITaskRouter(
+                self._configuration(),
+                provider_factory=lambda _name: Provider(error=transient),
+                fallback_chains={"job_scoring": [{"provider": "local", "model": "local-a"}]},
+            ).generate_structured(
+                task="job_scoring", prompt="synthetic", timeout_seconds=1, result_model=Score)
+        self.assertEqual(raised.exception.code, "AI_PROVIDER_RATE_LIMIT")
+
+
 if __name__ == "__main__":
     unittest.main()

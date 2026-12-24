@@ -45,3 +45,20 @@ Sampled from the live rendered `after/` DOM in a `1365×1000` viewport. All 12 s
 | Employer statement meta (14px) | `rgb(122,75,0)` / `rgb(251,239,213)` | 6.50:1 | `rgb(245,200,117)` / `rgb(76,55,13)` | 7.21:1 |
 | Pending review chip (12px) | `rgb(122,75,0)` / `rgb(251,239,213)` | 6.50:1 | `rgb(245,200,117)` / `rgb(76,55,13)` | 7.21:1 |
 | Generated revision heading (15px) | `rgb(22,38,46)` / `rgb(255,255,255)` | 15.55:1 | `rgb(232,240,237)` / `rgb(27,46,49)` | 12.23:1 |
+
+## Generated-context restore follow-up (issue #391)
+
+Before-and-after **element-crop** captures for the generated-context restore-as-new-proposal control on branch `MulattoTech/refill2-391`. All data is fictional (`Synthetic Context Employer`, `synthetic-context.example`, `Alex Fixture`); no real resume, job application, account, token, or personal data appears in any image.
+
+- **Before (`restore-before/`)**: built from `2ae6f35d8` (`origin/main` before this slice): two approved generated revisions with no restore control.
+- **After (`restore-after/`)**: built from `MulattoTech/refill2-391`: the same two approved revisions, with `Restore revision 1 as new proposal` on the older revision and copy stating that restore creates a new pending proposal from its saved source snapshot without fetching the source. The connected browser test confirms restore appends revision 3 as `PENDING` without a first-party fetch or provider call.
+- Captured with the same isolated loopback FastAPI/SQLite fixture, headless Chromium element-crop method, and `1365×1000` desktop / `390×844` mobile viewports as above.
+
+| Folder | Image | Dimensions (px) | Bytes | Capture type | Description |
+|---|---|---:|---:|---|---|
+| `restore-before/` | `generated-context-desktop-light.png` | `1031×1407` | 128186 | element crop (`1365×1000` viewport) | `GeneratedCompanyContextPanel` at `2ae6f35d8` (light): two approved revisions, no restore action. |
+| `restore-before/` | `generated-context-desktop-dark.png` | `1031×1407` | 129089 | element crop (`1365×1000` viewport) | Same panel crop (dark). |
+| `restore-before/` | `generated-context-mobile-light.png` | `318×2179` | 120785 | element crop (`390×844` viewport) | Same panel crop (light); includes clipped fixed mobile chrome overlay artifact. |
+| `restore-after/` | `generated-context-desktop-light.png` | `1031×1455` | 134821 | element crop (`1365×1000` viewport) | Same state at `MulattoTech/refill2-391` (light): older revision shows `Restore revision 1 as new proposal`; intro explains restore creates a new pending proposal from the saved snapshot without fetching. |
+| `restore-after/` | `generated-context-desktop-dark.png` | `1031×1455` | 135717 | element crop (`1365×1000` viewport) | Same panel crop (dark). |
+| `restore-after/` | `generated-context-mobile-light.png` | `318×2296` | 125600 | element crop (`390×844` viewport) | Same panel crop (light); includes clipped fixed mobile chrome overlay artifact. |

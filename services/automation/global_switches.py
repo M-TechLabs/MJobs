@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 from packages.domain.profile import AutomationGlobalSwitches
 
 
@@ -47,3 +50,16 @@ def require_global_switch(profile: dict, switch_name: str) -> None:
                 "company_discovery_enabled", True,
             ) is not True):
         raise GlobalAutomationSwitchDisabled("COMPANY_DISCOVERY_DISABLED")
+
+
+def automation_switches_version(profile_id: str, profile_version: str, switches) -> str:
+    """Return an opaque optimistic-concurrency token for profile automation switches."""
+    if (not isinstance(profile_id, str) or not profile_id
+            or not isinstance(profile_version, str) or not profile_version):
+        raise ValueError("Automation switch version identity is invalid")
+    normalized = AutomationGlobalSwitches.model_validate(switches or {}).model_dump()
+    encoded = json.dumps(
+        [profile_id, profile_version, normalized],
+        sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
