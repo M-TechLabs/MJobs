@@ -22,7 +22,7 @@ class TestApplicationAnswerAuditPrivacy(unittest.TestCase):
 
     def test_export_audit_is_value_free_after_reopen_and_access_remains_profile_scoped(self):
         fixture = self.fixture
-        private_question = "SYNTHETIC_PRIVATE_QUESTION_MARKER"
+        private_question = "Which tools do you use for SYNTHETIC_PRIVATE_QUESTION_MARKER?"
         private_answer = "SYNTHETIC_PRIVATE_ANSWER_MARKER"
         private_source = "SYNTHETIC_PRIVATE_SOURCE_MARKER"
         profile = dict(PROFILE, answers=[{

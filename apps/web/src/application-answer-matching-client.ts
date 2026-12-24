@@ -1,6 +1,7 @@
 import { isRequestTimeout, withRequestDeadline } from './api';
 import {isSensitiveAnswerQuestion} from './answer-matching';
 import {isSensitiveSavedAnswerQuestion} from './saved-answer-question-policy';
+import {isAutomaticQuestionAllowed, isRestrictedPersonalContent} from './answer-automatic-policy';
 
 export type ApplicationAnswerMatchMethod='EXACT_NORMALIZATION'|'FUZZY'|'CURATED_SEMANTIC';
 
@@ -200,7 +201,10 @@ export async function matchApplicationAnswers(
       profile_id:payload.profile_id,
       application_id:payload.application_id,
       question:payload.question,
-      candidates:payload.candidates.filter(candidate=>!isSensitiveSavedAnswerQuestion(candidate.question)),
+      candidates:payload.candidates.filter(candidate=>
+        !isSensitiveSavedAnswerQuestion(candidate.question)&&
+        isAutomaticQuestionAllowed(candidate.question)&&
+        !isRestrictedPersonalContent(candidate.text)),
       ...(isRecord(payload.answer_confidence)&&typeof payload.answer_confidence.tier==='string'&&
           typeof payload.answer_confidence.score==='number'&&typeof payload.answer_confidence.reason==='string'
         ?{answer_confidence:{tier:payload.answer_confidence.tier,score:payload.answer_confidence.score,reason:payload.answer_confidence.reason}}:{}),
@@ -218,8 +222,11 @@ export function selectApplicationAnswerSuggestion(
 ):ApplicationAnswerSelectionResult {
   if(!responseScope||!activeScope||!sameScope(responseScope,activeScope))return {ok:false,reason:'STALE_SCOPE'};
   if(isSensitiveAnswerQuestion(activeScope.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
+  if(!isAutomaticQuestionAllowed(activeScope.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
   if(!isCandidate(candidate))return {ok:false,reason:'INVALID_CANDIDATE'};
   if(isSensitiveSavedAnswerQuestion(candidate.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
+  if(!isAutomaticQuestionAllowed(candidate.question)||isRestrictedPersonalContent(candidate.text))
+    return {ok:false,reason:'SENSITIVE_QUESTION'};
   const minimumConfidence=Math.max(80,thresholds.minimumConfidence??80);
   const minimumMatchScore=Math.max(0.75,thresholds.minimumMatchScore??0.75);
   if(!Number.isFinite(minimumConfidence)||minimumConfidence>100||

@@ -10,6 +10,12 @@ describe its question match with :func:`saved_match_confidence`.
 import math
 import re
 
+from services.documents.answer_automatic_policy import (
+    is_automatic_fact_allowed,
+    is_automatic_question_allowed,
+    is_restricted_personal_content,
+)
+
 
 EXACT_APPROVED_SCORE = 1.0
 NORMALIZED_APPROVED_SCORE = 0.99
@@ -41,55 +47,9 @@ _MAX_EVIDENCE_FACTS = 20
 _MAX_PROFILE_FACTS = 1000
 
 
-_GENERATED_TOOL_USAGE_QUESTION = re.compile(
-    r"^(?:which|what)\s+(?:[\w/+#.-]+\s+){0,4}"
-    r"(?:tools?|technolog(?:y|ies)|tech\s+stack|technology\s+stack|"
-    r"programming\s+languages?|languages?|frameworks?|platforms?|software|"
-    r"libraries|databases?|systems?|services?|cloud\s+providers?|providers?|"
-    r"stacks?|tooling|applications?)\b.*\b(?:do|did|have|has|would|will|are|were)"
-    r"\s+you\b.*\b(?:use|used|using|work(?:ed)?\s+with|experience|experienced|"
-    r"familiar|proficien\w*|comfortable|know|known|prefer)\b.*[?.!]*$",
-    re.IGNORECASE,
-)
-_GENERATED_EXPERIENCE_QUESTION = re.compile(
-    r"^(?:"
-    r"(?:do|did|have)\s+you\s+(?:ever\s+)?(?:have\s+(?:any\s+)?experience\s+"
-    r"(?:with|using|in|on)|use|used|worked\s+(?:with|on)|built|implemented|deployed|"
-    r"managed|supported|maintained|tested|designed|developed|led|conducted|"
-    r"analy[sz]ed|applied|configured|administered|operated)\b.*"
-    r"|describe\s+your\s+(?:experience|work|background|work\s+experience)\s+"
-    r"(?:with|using|in|on|as)\b.*"
-    r"|(?:what|which)\s+(?:is|was|has\s+been)\s+your\s+(?:experience|background)\s+"
-    r"(?:with|using|in|on)\b.*"
-    r"|(?:what|which)\s+experience\s+(?:do\s+you\s+have|have\s+you\s+had)\s*"
-    r"(?:with|using|in|on)?\b.*"
-    r"|how\s+(?:have|did)\s+you\s+(?:use|used|work\s+with|worked\s+with|apply|"
-    r"applied|implement|implemented|conduct|conducted|manage|managed|approach|"
-    r"approached|handle|handled)\b.*"
-    r"|tell\s+(?:us|me)\s+about\s+your\s+(?:experience|background)\s+"
-    r"(?:with|using|in|on)\b.*"
-    r"|how\s+many\s+years\s+(?:of\s+[\w/+#.,\s-]{0,80}?\s+)?experience\s+"
-    r"(?:do\s+you\s+have|have\s+you\s+had)?\s*(?:with|using|in|on|working\s+with)?\b.*"
-    r")[?.!]*$",
-    re.IGNORECASE,
-)
-
-
 def is_generated_factual_question_allowed(question):
-    """Allow only explicit safe factual question types to receive 0.85 proposals.
-
-    Everything else, including compensation, age, credential, demographic,
-    sensitive and open-ended questions, stays in review with an explicit reason.
-    """
-    if not isinstance(question, str):
-        return False
-    text = " ".join(question.strip().split())
-    if not text or len(text) > _MAX_QUESTION_LENGTH:
-        return False
-    return bool(
-        _GENERATED_TOOL_USAGE_QUESTION.fullmatch(text)
-        or _GENERATED_EXPERIENCE_QUESTION.fullmatch(text)
-    )
+    """Default-deny automatic gate shared with saved-answer reuse."""
+    return is_automatic_question_allowed(question)
 
 
 def validate_tier_thresholds(value):
@@ -245,8 +205,10 @@ def generated_factual_confidence(question, response, fact_ids, profile_facts,
                 or not isinstance(source, str) or not source.strip()
                 or not isinstance(text, str) or not text.strip()):
             return unknown_confidence("EVIDENCE_NOT_APPROVED")
-        if is_review_sensitive_question(text):
+        if is_review_sensitive_question(text) or is_restricted_personal_content(text):
             return unknown_confidence("SENSITIVE_EVIDENCE")
+        if not is_automatic_fact_allowed(text):
+            return unknown_confidence("EVIDENCE_TYPE_NOT_ALLOWLISTED")
         fact_texts.append(text.strip())
 
     if not _is_supported_verbatim(response, fact_texts):

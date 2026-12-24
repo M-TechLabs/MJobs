@@ -15,6 +15,7 @@ from services.documents.answer_confidence import (
     is_generated_factual_question_allowed,
     unknown_confidence,
 )
+from services.documents.answer_automatic_policy import is_automatic_fact_allowed
 
 
 _QUESTION = re.compile(r"[A-Za-z0-9]+")
@@ -59,7 +60,8 @@ def _eligible_fact_rows(profile_facts, minimum_fact_confidence):
                 or isinstance(confidence, bool)
                 or not isinstance(confidence, (int, float))
                 or not math.isfinite(confidence)
-                or not minimum_fact_confidence <= confidence <= 100):
+                or not minimum_fact_confidence <= confidence <= 100
+                or not is_automatic_fact_allowed(text)):
             continue
         rows.append(row)
     return rows

@@ -1,7 +1,8 @@
 import {describe,expect,it} from 'vitest';
 import {answerConfidenceAllowed,isSensitiveAnswerQuestion,matchAnswerQuestion,savedAnswerConfidence,suggestAnswers} from './answer-matching';
 import {isSensitiveSavedAnswerQuestion} from './saved-answer-question-policy';
-import corpus from '../../../fixtures/answer_question_classifier_corpus.v1.json';
+import {isAutomaticFactAllowed,isAutomaticQuestionAllowed,isRestrictedPersonalContent} from './answer-automatic-policy';
+import corpus from './answer-question-classifier-corpus.v1.json';
 
 describe('application answer question matching',()=>{
   it('normalizes punctuation and case without upgrading the match method',()=>{
@@ -77,14 +78,38 @@ describe('application answer question matching',()=>{
       expect(isSensitiveAnswerQuestion(question),question).toBe(true);
       expect(isSensitiveSavedAnswerQuestion(question),question).toBe(true);
       expect(matchAnswerQuestion(question,question),question).toBeNull();
+      expect(isAutomaticQuestionAllowed(question),question).toBe(false);
+      expect(isAutomaticFactAllowed(question),question).toBe(false);
     }
     for(const question of corpus.ordinary) {
       expect(isSensitiveSavedAnswerQuestion(question),question).toBe(false);
-      if(!/\bmedical\s+software\b/i.test(question)) {
-        expect(matchAnswerQuestion(question,question),question)
-          .toEqual({method:'EXACT_NORMALIZATION',score:1});
-      }
+      expect(isAutomaticQuestionAllowed(question),question).toBe(true);
+      expect(matchAnswerQuestion(question,question),question)
+        .toEqual({method:'EXACT_NORMALIZATION',score:1});
     }
+    for(const question of corpus.must_review) {
+      expect(isAutomaticQuestionAllowed(question),question).toBe(false);
+      expect(isAutomaticFactAllowed(question),question).toBe(false);
+      expect(matchAnswerQuestion(question,question),question).toBeNull();
+    }
+    let safeTotal=0;
+    let safeAllowed=0;
+    for(const question of corpus.safe_questions) {
+      safeTotal++;
+      if(isAutomaticQuestionAllowed(question))safeAllowed++;
+      expect(isAutomaticQuestionAllowed(question),question).toBe(true);
+      expect(matchAnswerQuestion(question,question),question)
+        .toEqual({method:'EXACT_NORMALIZATION',score:1});
+    }
+    for(const fact of corpus.safe_facts) {
+      safeTotal++;
+      if(isAutomaticFactAllowed(fact))safeAllowed++;
+      expect(isAutomaticFactAllowed(fact),fact).toBe(true);
+      expect(isSensitiveSavedAnswerQuestion(fact),fact).toBe(false);
+    }
+    expect(safeTotal).toBeGreaterThan(0);
+    expect(safeAllowed/safeTotal).toBeGreaterThanOrEqual(0.95);
+    expect(isRestrictedPersonalContent('I use Terraform.')).toBe(false);
   });
 
   it('matches fuzzily only when the remaining tokens match after dropping fillers',()=>{
@@ -463,6 +488,23 @@ describe('application answer question matching',()=>{
       'Are you legally authorized for employment in the United States?',
       'Are you authorized to work in the US?',
     )).toBeNull();
+  });
+
+  it('never auto-suggests answers carrying first-person restricted statements',()=>{
+    const question='What tools do you use for deployments?';
+    for(const text of [
+      'I use Terraform for deployments while I have asthma.',
+      'I use Terraform for deployments. I am an attorney.',
+      'I use Terraform for deployments. My day rate is 900 USD.',
+      'I use Terraform for deployments. I was born in 1995.',
+      'I use Terraform for deployments. I have a bachelor\'s degree.',
+    ]) {
+      const candidates=suggestAnswers(question,[{
+        id:'saved-wrapped',question,text,source:'Synthetic fixture',confidence:95,
+        verified:true,user_approved:true,
+      }]);
+      expect(candidates,text).toEqual([]);
+    }
   });
 
   it('suggests only eligible answers and ranks exact matches before weaker matches',()=>{

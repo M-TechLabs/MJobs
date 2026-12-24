@@ -16,6 +16,7 @@ from services.documents.answer_confidence import (
     saved_match_confidence,
     unknown_confidence,
 )
+from services.documents.answer_automatic_policy import is_restricted_personal_content
 from services.documents.generated_answers import propose_generated_factual_answer
 from services.documents.tailor import target_fingerprint
 
@@ -52,7 +53,8 @@ def _candidate_matches(question, profile_answers, policy):
                 or not 0 <= confidence <= 100
                 or not math.isfinite(confidence)
                 or confidence < policy["minimum_saved_answer_confidence"]
-                or is_review_sensitive_question(saved_question)):
+                or is_review_sensitive_question(saved_question)
+                or is_restricted_personal_content(answer_text)):
             continue
         match = answer_service.match_answer_question(
             question,

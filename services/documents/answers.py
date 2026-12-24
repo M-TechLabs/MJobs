@@ -26,6 +26,10 @@ from services.documents.answer_confidence import (
     unknown_confidence,
     validate_tier_thresholds,
 )
+from services.documents.answer_automatic_policy import (
+    is_automatic_question_allowed,
+    is_restricted_personal_content,
+)
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.private_storage import (
     PrivateStorageError, create_private_directory, require_private_directory,
@@ -36,8 +40,8 @@ from services.documents.private_storage import (
 _SENSITIVE_SALARY_PATTERN = (
     r"(?:expected|desired|target|current|required|requested|anticipated|preferred|"
     r"minimum|maximum|base|annual|hourly|starting|asking|offered)\s+"
-    r"(?:(?:annual|hourly|base|total|monthly|gross|net)\s+)?"
-    r"(?:salary|pay|compensation|wage|rate)\b"
+    r"(?:(?:acceptable|annual|hourly|base|total|monthly|daily|day|weekly|gross|net)\s+)?"
+    r"(?:salary|pay|compensation|wage)\b"
     r"(?!\s*(?:trend|equity|benchmark|analysis|audit|survey|data|report|reports|"
     r"adjustment|adjustments|adjusting|planning|plans?|strategy|strategies|structure|"
     r"structures|framework|frameworks|policy|policies|philosophy|program|programs|"
@@ -57,6 +61,9 @@ _SENSITIVE_SALARY_PATTERN = (
     r"(?:what|how\s+much)\s+(?:are|do)\s+you\s+"
     r"(?:looking\s+to|expect\s+to|hoping\s+to|want\s+to|planning\s+to)\s+"
     r"(?:make|earn)\b|"
+    r"(?:day|daily|hourly|weekly|monthly|annual|bill)\s+rate\b(?!\s+limit)|"
+    r"(?:your|my)\s+(?:current\s+|expected\s+|desired\s+|required\s+)?rate\b"
+    r"(?!\s+limit)|"
     r"(?:your|my)\s+(?:salary|pay|compensation|wage)\b"
     r"(?!\s*(?:adjustment|adjustments|adjusting|analysis|analytics|audit|audits|"
     r"equity|trend|trends|benchmark|benchmarking|survey|data|report|reports))|"
@@ -85,8 +92,10 @@ _SENSITIVE_LICENSE_PATTERN = (
     r"cpa|teacher|social\s+worker|psychologist|dentist|veterinarian|realtor|"
     r"insurance\s+agent|financial\s+advisor|electrician|plumber|hvac|mechanic|"
     r"contractor|cosmetologist|barber)\b|"
-    r"(?:admitted|member)\s+(?:to|of)\s+(?:the\s+)?bar\b|"
+    r"(?:admitted|member)\s+(?:to|of)\s+(?:the\s+)?(?:state\s+)?bar\b|"
     r"bar\s+(?:admission|membership|exam)\b|"
+    r"(?:i\s+am|i['’]m|being)\s+(?:an?\s+)?(?:attorney|lawyer|cpa|"
+    r"licensed\s+[\w-]+|certified\s+[\w-]+)\b|"
     r"(?:are|were)\s+you\s+(?:currently\s+)?(?:a\s+|an\s+)?(?:[\w-]+\s+){0,3}"
     r"licens(?:ed|ure)\b(?!\s+to\s+(?:use|run|access|install|deploy|operate)\b)|"
     r"(?:do|does|did|will|would|can)\s+you\s+(?:currently\s+)?"
@@ -108,7 +117,8 @@ _SENSITIVE_AGE_PATTERN = (
     r"\b(?:1[3-9]|2[0-1])\s*(?:or\s+(?:older|younger)|and\s+(?:older|over))\b|"
     r"\b(?:1[3-9]|2[0-1])\s*(?:\+\s*|plus\s*)?years?\s+(?:old|of\s+age)\b|"
     r"\b(?:i\s+am|i['’]m|being|aged?)\s+(?:1[3-9]|2[0-1])\b|"
-    r"\b(?:i\s+am|i['’]m|being|aged?)\s+\d{1,3}\s+years?\s+(?:old|of\s+age)\b"
+    r"\b(?:i\s+am|i['’]m|being|aged?)\s+\d{1,3}\s+years?\s+(?:old|of\s+age)\b|"
+    r"\b(?:born|birth\s+year|year\s+of\s+birth|birthday|birthdate)\b"
 )
 _SENSITIVE_MEDICAL_TOPIC_PATTERN = (
     r"\bcancer\w*\b(?!\s*(?:registry|registries|research|data|database|datasets?|"
@@ -119,7 +129,9 @@ _SENSITIVE_MEDICAL_TOPIC_PATTERN = (
     r"clinic|ehr|emr|electronic\s+health\s+records?|health\s+records?|practice\s+"
     r"management|interoperability|billing|documentation|vendors?|products?|"
     r"solutions?|registry|registries|research))|"
-    r"\bdepression\b|\banxiety\b|\badhd\b|"
+    r"\b(?:depression|anxiety|adhd)\b(?!\s*(?:screening|research|registry|data|"
+    r"software|tools?|platforms?|apps?))|"
+    r"\bepilepsy\b|"
     r"(?<!patient )(?<!patients )(?<!patient with )(?<!patients with )"
     r"\bdiabetes\b(?!\s*(?:registry|registries|research|data|database|datasets?|"
     r"software|platforms?|tools?|systems?|management))|\bhospitaliz\w*|\bpregnan\w*"
@@ -418,6 +430,9 @@ def match_answer_question(question, saved_question, minimum_confidence=0.75):
         raise ValueError("ANSWER_CONFIDENCE_POLICY_INVALID")
     if not isinstance(question, str) or not isinstance(saved_question, str):
         return None
+    if (not is_automatic_question_allowed(question)
+            or not is_automatic_question_allowed(saved_question)):
+        return None
     if (_requires_individual_answer_review(question)
             or _requires_individual_answer_review(saved_question)):
         return None
@@ -557,6 +572,13 @@ def export_answers(store, application_id, output_dir, items):
                     if (_requires_individual_answer_review(question)
                             or _requires_individual_answer_review(reusable["question"])):
                         raise ValueError("Sensitive or legal questions require an answer entered for this application")
+                    if is_restricted_personal_content(reusable.get("text")):
+                        raise ValueError(
+                            "Reusable answer contains a restricted personal statement")
+                    if (not is_automatic_question_allowed(question)
+                            or not is_automatic_question_allowed(reusable["question"])):
+                        raise ValueError(
+                            "Reusable answer question is not an allowed automatic professional topic")
                     match = match_answer_question(
                         question, reusable["question"],
                         minimum_confidence=policy["minimum_question_match_confidence"])

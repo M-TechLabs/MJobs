@@ -22,6 +22,7 @@ from services.documents.answer_confidence import (
     saved_match_confidence,
 )
 from services.documents.sensitive_answer_policy import classify_sensitive_category
+from services.documents.answer_automatic_policy import is_restricted_personal_content
 
 
 _MEDICAL = re.compile(
@@ -31,7 +32,9 @@ _MEDICAL = re.compile(
     r"cancer\w*\b(?!\s*(?:registry|registries|research|data|database|datasets?|"
     r"analytics|screening|statistics|report|reports|policy|program|programs|center|"
     r"centre|institute|trial|trials))|tumou?r\w*|chemotherapy|"
-    r"being\s+treated|treated\s+(?:for|with)|depression|anxiety|adhd|"
+    r"being\s+treated|treated\s+(?:for|with)|epilepsy|"
+    r"(?:depression|anxiety|adhd)\b(?!\s*(?:screening|research|registry|data|"
+    r"software|tools?|platforms?|apps?))|"
     r"(?<!patient )(?<!patients )(?<!patient with )(?<!patients with )diabetes"
     r"\b(?!\s*(?:registry|registries|research|data|database|datasets?|software|"
     r"platforms?|tools?|systems?|management))|"
@@ -68,9 +71,11 @@ _SOFTWARE_NON_DESCRIPTORS = {
 }
 # Recognize an applicant's stated condition without treating a condition used
 # to describe patients, software, or professional work as personal disclosure.
-_KNOWN_HEALTH_TERM = r"(?:asthma|diabetes|migraines?|seizures?|symptoms?)"
+_KNOWN_HEALTH_TERM = r"(?:asthma|epilepsy|diabetes|migraines?|seizures?|symptoms?)"
 _PERSONAL_HEALTH_CONTEXT = re.compile(
     r"\b(?:(?:your|my)\s+(?:own\s+)?|"
+    r"i\s+(?:currently\s+)?(?:have|had|live with|suffer from|was diagnosed with)\s+|"
+    r"i['’]m\s+(?:living with|diagnosed with)\s+|"
     r"(?:do you (?:currently\s+)?(?:have|live with)|"
     r"have you (?:ever\s+)?(?:had|experienced|been treated for))\s+)"
     rf"{_KNOWN_HEALTH_TERM}\b"
@@ -195,7 +200,8 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
                 or not math.isfinite(row["confidence"])
                 or not policy["minimum_saved_answer_confidence"] <= row["confidence"] <= 100):
             continue
-        if is_review_sensitive_question(row["question"]):
+        if (is_review_sensitive_question(row["question"])
+                or is_restricted_personal_content(row["text"])):
             continue
         match = match_answer_question(question, row["question"], policy["minimum_question_match_confidence"])
         if match is None:

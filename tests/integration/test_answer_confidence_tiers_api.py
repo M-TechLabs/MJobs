@@ -468,7 +468,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
             license_generated.json()["generated_answer"]["generated"])
         self.assertEqual(license_generated.json()["answer_confidence"], {
             "tier": "UNKNOWN", "score": 0.30,
-            "reason": "QUESTION_TYPE_NOT_ALLOWLISTED"})
+            "reason": "NO_MATCHING_APPROVED_FACTS"})
 
         added_fact = {
             "id": "license-management", "kind": "skill",
@@ -514,6 +514,83 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
             }],
         })
         self.assertEqual(denied.status_code, 422, denied.text)
+
+    def test_default_deny_wrapped_personal_statements_and_must_review_examples(self):
+        wrapped_fact = {
+            "id": "wrapped-attorney",
+            "kind": "skill",
+            "text": "I use Terraform for deployments. I am an attorney.",
+            "source": "Synthetic profile", "verified": True,
+            "user_approved": True, "confidence": 95,
+        }
+        profile = dict(
+            PROFILE,
+            facts=[*FACTS, wrapped_fact],
+            answers=[{
+                "id": "wrapped-saved-attorney",
+                "question": "What tools do you use for deployments?",
+                "text": "I use Terraform for deployments. I am an attorney.",
+                "source": "Synthetic profile", "verified": True,
+                "user_approved": True, "confidence": 95,
+            }],
+        )
+        self.assertEqual(self.put_profile(profile).status_code, 200)
+
+        for question in (
+            "What is your minimum acceptable salary?",
+            "What is your day rate?",
+            "When were you born?",
+            "Are you a member of the state bar?",
+            "Do you have epilepsy?",
+        ):
+            with self.subTest(sensitive_saved_question=question):
+                response = self.client.post(self.match_url, json={"question": question})
+                self.assertEqual(response.status_code, 422, response.text)
+
+        for question in (
+            "How do you configure current rate limiters?",
+            "Have you built depression screening software?",
+            "What tools do you use for asthma?",
+        ):
+            with self.subTest(must_review_question=question):
+                response = self.client.post(self.match_url, json={"question": question})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["candidates"], [])
+                self.assertTrue(response.json()["review_gate"]["review_required"])
+
+        safe_question = "What tools do you use for deployments?"
+        matched = self.client.post(self.match_url, json={"question": safe_question})
+        self.assertEqual(matched.status_code, 200, matched.text)
+        self.assertEqual(matched.json()["candidates"], [])
+        self.assertTrue(matched.json()["review_gate"]["review_required"])
+
+        generated = self.client.post(self.generate_url, json={
+            "question": safe_question, "fact_ids": ["wrapped-attorney"],
+        })
+        self.assertEqual(generated.status_code, 200, generated.text)
+        self.assertFalse(generated.json()["generated_answer"]["generated"])
+        self.assertEqual(generated.json()["answer_confidence"]["reason"],
+                         "SENSITIVE_EVIDENCE")
+
+        asthma = self.client.post(self.generate_url, json={
+            "question": "What tools do you use for asthma?",
+            "fact_ids": ["deploy-terraform"],
+        })
+        self.assertEqual(asthma.status_code, 200, asthma.text)
+        self.assertFalse(asthma.json()["generated_answer"]["generated"])
+        self.assertEqual(asthma.json()["answer_confidence"]["reason"],
+                         "QUESTION_TYPE_NOT_ALLOWLISTED")
+
+        exported = self.client.post(self.export_url, json={
+            "profile_id": "fixture",
+            "items": [{
+                "question": safe_question,
+                "answer_id": "wrapped-saved-attorney",
+                "text": "I use Terraform for deployments. I am an attorney.",
+                "reviewed": True,
+            }],
+        })
+        self.assertEqual(exported.status_code, 422, exported.text)
 
 
 if __name__ == "__main__":
