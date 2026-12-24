@@ -10,6 +10,7 @@ from services.company_discovery.public_contact_proposals import (
     MAX_PAGE_BYTES,
     MAX_PUBLIC_SOURCES,
     discover_public_source_proposals,
+    extract_public_person_evidence,
 )
 
 
@@ -208,10 +209,37 @@ class PublicContactProposal457Tests(unittest.TestCase):
         for row in result["sources"][3:]:
             self.assertEqual(row["reason"], "PUBLIC_SOURCE_REQUEST_LIMIT")
             self.assertEqual(row["observations"], 0)
-        self.assertEqual(factory.client_creations, urls[:3])
+        self.assertEqual(factory.client_creations, [urls[0]])
         self.assertEqual(factory.get_calls, urls[:3])
+        self.assertEqual(factory.closed, [urls[0]])
         self.assertEqual(len(result["proposals"]), 3)
         self.assertEqual(len({p["attributed_name"] for p in result["proposals"]}), 1)
+
+    def test_enabled_sources_on_same_host_share_one_bounded_client(self):
+        urls = [f"https://careers.example.test/team-{index}" for index in range(1, 4)]
+        factory = FixturePublicSourceFactory({
+            url: "team_page_complete.html" for url in urls
+        })
+        result = self.propose(
+            factory, *[self.source(f"source-{index}", url)
+                       for index, url in enumerate(urls, start=1)])
+        self.assertEqual([row["status"] for row in result["sources"]],
+                         ["FETCHED", "FETCHED", "FETCHED"])
+        self.assertEqual(factory.client_creations, [urls[0]])
+        self.assertEqual(factory.get_calls, urls)
+        self.assertEqual(factory.closed, [urls[0]])
+
+        other_host = "https://jobs.example.test/team"
+        separate = FixturePublicSourceFactory({
+            urls[0]: "team_page_complete.html",
+            other_host: "team_page_complete.html",
+        })
+        separate_result = self.propose(
+            separate, self.source("careers", urls[0]), self.source("jobs", other_host))
+        self.assertEqual([row["status"] for row in separate_result["sources"]],
+                         ["FETCHED", "FETCHED"])
+        self.assertEqual(separate.client_creations, [urls[0], other_host])
+        self.assertEqual(separate.closed, [urls[0], other_host])
 
     def test_blocked_transport_reads_are_not_retried_and_produce_no_proposals(self):
         robots = "https://careers.example.test/robots-blocked"
@@ -236,9 +264,9 @@ class PublicContactProposal457Tests(unittest.TestCase):
                          ("FETCH_FAILED", "HTTP_STATUS_ERROR"))
         self.assertEqual(result["proposals"], [])
         self.assertEqual(result["evidence_count"], 0)
-        self.assertEqual(len(factory.client_creations), 3)
+        self.assertEqual(factory.client_creations, [robots])
         self.assertEqual(factory.get_calls, [robots, rate_limited, failed])
-        self.assertEqual(len(factory.closed), 3)
+        self.assertEqual(factory.closed, [robots])
 
     def test_cross_origin_redirect_is_blocked_by_the_bounded_transport(self):
         redirected = "https://careers.example.test/redirected"
@@ -274,6 +302,28 @@ class PublicContactProposal457Tests(unittest.TestCase):
         ])
         self.assertEqual(result["proposals"], [])
         self.assertEqual(result["evidence_count"], 0)
+
+    def test_deeply_nested_jsonld_is_rejected_instead_of_raising(self):
+        nested = "[" * 5000 + "]" * 5000
+        content = (
+            '<!doctype html><html><head><script type="application/ld+json">'
+            + nested
+            + "</script></head><body></body></html>"
+        ).encode("utf-8")
+        extracted = extract_public_person_evidence(content)
+        self.assertEqual(extracted, {
+            "status": "REJECTED", "reason": "PUBLIC_SOURCE_JSON_DEPTH_LIMIT",
+            "observations": [],
+        })
+        url = "https://careers.example.test/deep-jsonld"
+        factory = FixturePublicSourceFactory({url: content})
+        result = self.propose(factory, self.source(url=url))
+        self.assertEqual(result["sources"][0]["status"], "REJECTED")
+        self.assertEqual(result["sources"][0]["reason"], "PUBLIC_SOURCE_JSON_DEPTH_LIMIT")
+        self.assertEqual(result["sources"][0]["observations"], 0)
+        self.assertEqual(result["proposals"], [])
+        self.assertEqual(result["evidence_count"], 0)
+        self.assertEqual(factory.closed, [url])
 
     def test_page_size_limit_is_enforced_before_extraction(self):
         url = "https://careers.example.test/oversized"

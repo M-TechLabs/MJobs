@@ -305,6 +305,9 @@ def extract_public_person_evidence(content):
             continue
         try:
             document = json.loads(raw)
+        except RecursionError:
+            return {"status": "REJECTED", "reason": "PUBLIC_SOURCE_JSON_DEPTH_LIMIT",
+                    "observations": []}
         except (TypeError, ValueError):
             continue
         found, truncated = _collect_person_nodes(document)
@@ -340,18 +343,24 @@ def _close_client(client):
         close()
 
 
-def _fetch_public_source(source, host, client_factory, observed_at):
+def _fetch_public_source(source, host, client_factory, clients, observed_at):
     result = {
         "source_id": source["source_id"],
         "source_type": source["source_type"],
-        "url": source["url"],
+        "url": _safe_display_url(source["url"]),
         "status": None,
         "reason": None,
         "observations": 0,
     }
     client = None
     try:
-        client = client_factory(source["url"])
+        # Sources on the same origin share one client so the bounded client's
+        # rate gate, robots cache and request budget hold across all of them.
+        origin = ("https", host, 443)
+        client = clients.get(origin)
+        if client is None:
+            client = client_factory(source["url"])
+            clients[origin] = client
         response = bounded_get(client, source["url"])
     except PublicFetchError as exc:
         code = exc.code
@@ -367,9 +376,6 @@ def _fetch_public_source(source, host, client_factory, observed_at):
     except OSError:
         result.update(status="FETCH_FAILED", reason="PUBLIC_SOURCE_FETCH_FAILED")
         return result, []
-    finally:
-        if client is not None:
-            _close_client(client)
 
     status_code = getattr(response, "status_code", None)
     if status_code in {401, 403, 429}:
@@ -403,7 +409,7 @@ def _fetch_public_source(source, host, client_factory, observed_at):
             "issues": item["issues"],
             "source_id": source["source_id"],
             "source_type": source["source_type"],
-            "requested_url": source["url"],
+            "requested_url": _safe_display_url(source["url"]),
         }
         for item in extraction["observations"]
     ]
@@ -414,51 +420,56 @@ def _fetch_public_source(source, host, client_factory, observed_at):
 def _collect_public_evidence(scope, request_sources, client_factory, observed_at):
     factory = client_factory or default_public_source_client
     results, evidence, metadata = [], [], []
+    clients = {}
     requests = 0
-    for source in request_sources:
-        evaluated = _evaluate_source(source)
-        if not evaluated["pending"]:
-            results.append({
-                "source_id": evaluated["source_id"],
-                "source_type": evaluated["source_type"],
-                "url": evaluated["url"],
-                "status": evaluated["status"],
-                "reason": evaluated["reason"],
-                "observations": 0,
-            })
-            continue
-        if requests >= MAX_FETCH_REQUESTS:
-            results.append({
-                "source_id": source["source_id"],
-                "source_type": source["source_type"],
-                "url": source["url"],
-                "status": "REQUEST_LIMIT",
-                "reason": "PUBLIC_SOURCE_REQUEST_LIMIT",
-                "observations": 0,
-            })
-            continue
-        requests += 1
-        result, observations = _fetch_public_source(
-            source, evaluated["host"], factory, observed_at)
-        if observations and len(evidence) + len(observations) > MAX_PUBLIC_OBSERVATIONS:
-            result.update(status="REJECTED", reason="PUBLIC_SOURCE_OBSERVATION_LIMIT",
-                          observations=0)
-            observations = []
-        results.append(result)
-        for item in observations:
-            evidence.append({
-                **scope,
-                "source_reference": item["source_reference"],
-                "observed_at": item["observed_at"],
-                "attributed_name": item["attributed_name"],
-                "role_excerpt": item["role_excerpt"],
-            })
-            metadata.append({
-                "source_id": item["source_id"],
-                "source_type": item["source_type"],
-                "requested_url": item["requested_url"],
-                "issues": list(item["issues"]),
-            })
+    try:
+        for source in request_sources:
+            evaluated = _evaluate_source(source)
+            if not evaluated["pending"]:
+                results.append({
+                    "source_id": evaluated["source_id"],
+                    "source_type": evaluated["source_type"],
+                    "url": evaluated["url"],
+                    "status": evaluated["status"],
+                    "reason": evaluated["reason"],
+                    "observations": 0,
+                })
+                continue
+            if requests >= MAX_FETCH_REQUESTS:
+                results.append({
+                    "source_id": source["source_id"],
+                    "source_type": source["source_type"],
+                    "url": _safe_display_url(source["url"]),
+                    "status": "REQUEST_LIMIT",
+                    "reason": "PUBLIC_SOURCE_REQUEST_LIMIT",
+                    "observations": 0,
+                })
+                continue
+            requests += 1
+            result, observations = _fetch_public_source(
+                source, evaluated["host"], factory, clients, observed_at)
+            if observations and len(evidence) + len(observations) > MAX_PUBLIC_OBSERVATIONS:
+                result.update(status="REJECTED", reason="PUBLIC_SOURCE_OBSERVATION_LIMIT",
+                              observations=0)
+                observations = []
+            results.append(result)
+            for item in observations:
+                evidence.append({
+                    **scope,
+                    "source_reference": item["source_reference"],
+                    "observed_at": item["observed_at"],
+                    "attributed_name": item["attributed_name"],
+                    "role_excerpt": item["role_excerpt"],
+                })
+                metadata.append({
+                    "source_id": item["source_id"],
+                    "source_type": item["source_type"],
+                    "requested_url": item["requested_url"],
+                    "issues": list(item["issues"]),
+                })
+    finally:
+        for client in clients.values():
+            _close_client(client)
     return results, evidence, metadata
 
 
@@ -538,6 +549,11 @@ def _record_matches(value, request_record):
     return record is not None and record.get("request") == request_record
 
 
+def _storable_public_sources(sources):
+    """Request sources safe to persist and compare without echoing credentials."""
+    return [{**source, "url": _safe_display_url(source["url"])} for source in sources]
+
+
 def _public_response(store, profile_id, request_id, scope, source_results):
     listed = list_contact_proposals(store, profile_id,
                                     company_id=scope["company_id"],
@@ -569,7 +585,7 @@ def create_public_source_contact_proposals(store, profile_id, value, *, client_f
         "company_purpose": scope["company_purpose"],
         "job_id": scope["job_id"],
         "job_role": scope["job_role"],
-        "sources": request_sources,
+        "sources": _storable_public_sources(request_sources),
     }
     existing = existing_contact_proposal_rows(store, profile_id, request_id)
     if existing:

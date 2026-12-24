@@ -1,6 +1,9 @@
 """Bounded public-source proposal workflow for MJ-REF-046 (SQLite only)."""
+import json
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from apps.api.contact_proposals import create_contact_proposals_router
 from apps.api.professional_contacts import create_professional_contacts_router
@@ -281,7 +284,9 @@ def test_public_source_request_limit_via_api_and_validation(tmp_path):
     assert created.status_code == 201, created.text
     assert [row["status"] for row in created.json()["sources"]] == [
         "FETCHED", "FETCHED", "FETCHED", "REQUEST_LIMIT", "REQUEST_LIMIT"]
-    assert factory.client_creations == urls[:3]
+    assert factory.client_creations == [urls[0]]
+    assert factory.get_calls == urls[:3]
+    assert factory.closed == [urls[0]]
     assert len(created.json()["proposals"]) == 3
 
     assert client.post(f"{OWNER}/public-sources", json=_body("no-sources")).status_code == 422
@@ -297,4 +302,71 @@ def test_public_source_request_limit_via_api_and_validation(tmp_path):
     with_outbound = {
         **_body("outbound-field", _source("team", urls[0])), "send_outreach": True}
     assert client.post(f"{OWNER}/public-sources", json=with_outbound).status_code == 422
+    store.engine.dispose()
+
+
+def test_credential_source_url_is_not_persisted_when_mixed_with_valid_source(tmp_path):
+    store = _store(tmp_path)
+    valid_url = "https://careers.example.test/team"
+    credential_url = "https://synthetic-user:synthetic-pass@careers.example.test/private"
+    factory = FixturePublicSourceFactory({valid_url: "team_page_complete.html"})
+    client = _client(store, factory)
+    body = _body(
+        "credential-mixed",
+        _source("valid", valid_url),
+        _source("credential", credential_url),
+    )
+    created = client.post(f"{OWNER}/public-sources", json=body)
+    assert created.status_code == 201, created.text
+    result = created.json()
+    by_id = {row["source_id"]: row for row in result["sources"]}
+    assert (by_id["valid"]["status"], by_id["valid"]["reason"]) == ("FETCHED", None)
+    assert (by_id["credential"]["status"], by_id["credential"]["reason"]) == (
+        "BLOCKED", "SOURCE_URL_INVALID")
+    assert by_id["credential"]["url"] is None
+    assert len(result["proposals"]) == 1
+    response_text = json.dumps(result)
+    assert "synthetic-pass" not in response_text
+    assert "synthetic-user" not in response_text
+    assert credential_url not in response_text
+
+    with store.engine.connect() as connection:
+        rows = list(connection.execute(select(m.contact_proposals).where(
+            m.contact_proposals.c.request_id == "credential-mixed")).mappings())
+    assert rows
+    stored = "\n".join(row["evidence_json"] for row in rows)
+    assert "synthetic-pass" not in stored
+    assert "synthetic-user" not in stored
+    assert credential_url not in stored
+    assert valid_url in stored
+    assert all(row["proposal_json"].find("synthetic-pass") == -1 for row in rows)
+
+    replay = client.post(f"{OWNER}/public-sources", json=body)
+    assert replay.status_code == 201, replay.text
+    assert replay.json()["proposals"][0]["id"] == result["proposals"][0]["id"]
+    assert factory.client_creations == [valid_url]
+    assert factory.get_calls == [valid_url]
+    store.engine.dispose()
+
+
+def test_deeply_nested_jsonld_is_rejected_via_api_without_server_error(tmp_path):
+    store = _store(tmp_path)
+    url = "https://careers.example.test/deep-jsonld"
+    nested = "[" * 5000 + "]" * 5000
+    content = (
+        '<!doctype html><html><head><script type="application/ld+json">'
+        + nested + "</script></head><body></body></html>"
+    ).encode("utf-8")
+    factory = FixturePublicSourceFactory({url: content})
+    client = _client(store, factory)
+    response = client.post(
+        f"{OWNER}/public-sources",
+        json=_body("deep-jsonld", _source("deep", url)))
+    assert response.status_code == 201, response.text
+    result = response.json()
+    assert result["sources"][0]["status"] == "REJECTED"
+    assert result["sources"][0]["reason"] == "PUBLIC_SOURCE_JSON_DEPTH_LIMIT"
+    assert result["proposals"] == []
+    assert result["outbound_action"] == "NONE"
+    assert factory.closed == [url]
     store.engine.dispose()
