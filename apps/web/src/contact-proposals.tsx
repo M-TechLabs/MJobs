@@ -23,6 +23,7 @@ export type ContactProposal = {
   request_id: string;
   expires_at: string;
   reviewed_at: string | null;
+  dismissed_at?: string | null;
   crm_contact_id: string | null;
   disposition: string;
   review_reasons: string[];
@@ -59,7 +60,10 @@ function formatObservedTime(value: string): string {
   });
 }
 
-function renderDispositionChip(disposition: string) {
+function renderDispositionChip(disposition: string, dismissed: boolean) {
+  if (dismissed) {
+    return <StatusChip variant="attribute">Dismissed</StatusChip>;
+  }
   if (disposition === 'AWAITING_USER_REVIEW') {
     return <StatusChip variant="stale" icon="clock">Awaiting review</StatusChip>;
   }
@@ -201,6 +205,30 @@ export function ContactProposals({profileId}: {profileId: string}) {
     }
   }
 
+  async function dismiss(proposal: ContactProposal) {
+    setSaving(true);
+    setReviewError('');
+    setMessage('');
+    try {
+      await api(`/profiles/${encodeURIComponent(profileId)}/contact-proposals/${encodeURIComponent(proposal.id)}/dismiss`, {
+        method: 'POST',
+        body: JSON.stringify({user_reviewed: true, dismissed_at: new Date().toISOString()}),
+      });
+    } catch (reason) {
+      setReviewError(reason instanceof Error ? reason.message : 'The proposal could not be dismissed.');
+      setSaving(false);
+      return;
+    }
+    try {
+      await reload();
+      setMessage('Proposal dismissed. Its evidence is retained and no outreach was performed.');
+    } catch {
+      setMessage('');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function review(proposal: ContactProposal) {
     setSaving(true);
     setReviewError('');
@@ -245,9 +273,9 @@ export function ContactProposals({profileId}: {profileId: string}) {
       >
         {!dialogOpen && !loadError && reviewError && (
           <ErrorState
-            title="Proposal could not be reviewed"
+            title="Proposal could not be updated"
             problem={reviewError}
-            recovery="Check local service availability and try reviewing the proposal again."
+            recovery="Check local service availability and try the action again."
             action={
               <Button
                 type="button"
@@ -326,21 +354,36 @@ export function ContactProposals({profileId}: {profileId: string}) {
                     </div>
                   </RecordCell>
                   <RecordCell className="proposal-cell-disposition">
-                    {renderDispositionChip(proposal.disposition)}
+                    {renderDispositionChip(proposal.disposition, Boolean(proposal.dismissed_at))}
                   </RecordCell>
                   <RecordCell className="proposal-cell-action">
-                    {proposal.disposition === 'AWAITING_USER_REVIEW' ? (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="small"
-                        disabled={saving}
-                        onClick={() => void review(proposal)}
-                      >
-                        Review and save CRM candidate
-                      </Button>
-                    ) : (
+                    {proposal.dismissed_at ? (
+                      <span className="contacts-muted-inline">Dismissed</span>
+                    ) : proposal.disposition === 'USER_REVIEWED' ? (
                       <span className="contacts-muted-inline">Reviewed</span>
+                    ) : (
+                      <div className="proposal-cell-stack">
+                        {proposal.disposition === 'AWAITING_USER_REVIEW' && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="small"
+                            disabled={saving}
+                            onClick={() => void review(proposal)}
+                          >
+                            Review and save CRM candidate
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="small"
+                          disabled={saving}
+                          onClick={() => void dismiss(proposal)}
+                        >
+                          Dismiss proposal
+                        </Button>
+                      </div>
                     )}
                   </RecordCell>
                 </RecordRow>
