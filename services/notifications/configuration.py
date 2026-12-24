@@ -1,7 +1,7 @@
 """Strict private configuration; owned diagnostics omit all destination/secret values."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import ipaddress
 import json
@@ -12,7 +12,7 @@ import stat
 from urllib.parse import urlsplit
 
 from services.notifications.contract import NotificationError
-from services.notifications.credential_acl import warn_if_broad_windows_acl
+from services.notifications.credential_acl import restrict_windows_credential_file
 from services.notifications.quiet_hours import QuietHoursPolicy
 
 
@@ -38,20 +38,23 @@ class NotificationConfig:
     enabled: bool = False
     provider: str = "ntfy"
     profile_id: str = ""
-    server_url: str = ""
-    topic: str = ""
-    webhook_id: str = ""
-    slack_team_id: str = ""
-    slack_service_id: str = ""
-    smtp_host: str = ""
-    smtp_sender: str = ""
-    smtp_recipient: str = ""
-    smtp_username: str = ""
-    smtp_password_env: str = ""
-    smtp_password_file: str = ""
-    state_path: str = ""
-    token_env: str = ""
-    token_file: str = ""
+    # Destination identifiers, credential references and private state paths
+    # stay out of the dataclass repr so accidental config logging cannot export
+    # provider-specific destination or secret-location details.
+    server_url: str = field(default="", repr=False)
+    topic: str = field(default="", repr=False)
+    webhook_id: str = field(default="", repr=False)
+    slack_team_id: str = field(default="", repr=False)
+    slack_service_id: str = field(default="", repr=False)
+    smtp_host: str = field(default="", repr=False)
+    smtp_sender: str = field(default="", repr=False)
+    smtp_recipient: str = field(default="", repr=False)
+    smtp_username: str = field(default="", repr=False)
+    smtp_password_env: str = field(default="", repr=False)
+    smtp_password_file: str = field(default="", repr=False)
+    state_path: str = field(default="", repr=False)
+    token_env: str = field(default="", repr=False)
+    token_file: str = field(default="", repr=False)
     allow_loopback_http: bool = False
     poll_seconds: int = 10
     batch_size: int = 50
@@ -324,11 +327,17 @@ def _read_private_token_file(filename, label="credential file"):
         if (opened[:4] != before[:4]
                 or (os.name != "nt" and opened[4] != before[4])):
             raise ValueError()
+        # Restrict Windows access before any secret bytes are read. The ACL
+        # write can update ctime, so re-read stable handle metadata afterwards.
+        if os.name == "nt":
+            restrict_windows_credential_file(descriptor, label=label)
+            opened = _private_file_info(os.fstat(descriptor))
+            if opened[:4] != before[:4]:
+                raise ValueError()
         data = os.read(descriptor, 4097)
         after = _private_file_info(os.fstat(descriptor))
         if opened != after or len(data) != opened[2]:
             raise ValueError()
-        warn_if_broad_windows_acl(descriptor, label=label)
         return data
     finally:
         os.close(descriptor)

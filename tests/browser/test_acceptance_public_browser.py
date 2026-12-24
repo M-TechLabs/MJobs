@@ -18,6 +18,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwrig
 
 from apps.api.main import create_app
 from cli.acceptance_journey import join_public_browser
+from services.matching.engine import format_match_score
 from cli.acceptance_public_browser import _digest, _JobListEvidenceError, _observe_job_list, _scope_public_cards
 from cli.acceptance_public_browser import run as observe_public_browser
 from cli.acceptance_public_source import run as collect_public_jobs
@@ -75,7 +76,7 @@ class PublicJobListObservationTests(unittest.TestCase):
                             card.className = 'job-card'; card.dataset.jobId = job.id;
                             const score = document.createElement('span');
                             score.className = 'score';
-                            score.textContent = job.match_score === null ? 'Unscored' : job.match_score + '%';
+                            score.textContent = job.score_text;
                             card.append(score); return card;
                         }));
                         if (extra_card) {
@@ -123,6 +124,9 @@ class PublicJobListObservationTests(unittest.TestCase):
                 for row in matching:
                     if row["id"] == "public-c":
                         del row["match_score"]
+            for row in matching:
+                row["score_text"] = ("Unscored" if row.get("match_score") is None
+                                     else format_match_score(row["match_score"]))
             route.fulfill(json={"jobs": matching, "reverse_render": wrong_order, "extra_card": extra_card})
 
         with sync_playwright() as playwright:

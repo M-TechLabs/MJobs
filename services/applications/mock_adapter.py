@@ -32,8 +32,8 @@ from services.applications.form_classification_receipts import (
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
-    normalize_mock_question,
     preflight_profile_answers,
+    same_mock_question,
 )
 from services.applications.application_adapter import (
     ConfiguredPrivateBrowserProfile,
@@ -47,7 +47,11 @@ from services.applications.debug_capture import (
 )
 from services.documents.errors import PreparationError
 from services.applications.errors import ApplicationValidationError
-from services.documents.validation import validate_stored_resume, VALIDATOR
+from services.documents.validation import (
+    validate_stored_cover_letter,
+    validate_stored_resume,
+    VALIDATOR,
+)
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.answers import get_answer_confidence_policy, validate_answer_confidence_policy
 
@@ -446,7 +450,7 @@ def _questionnaire_with_mock_answer_bindings(questionnaire, bindings):
                             if isinstance(question.get("requirements"), dict) else {})
             label = question.get("label")
             if (isinstance(label, str)
-                    and normalize_mock_question(label) == normalize_mock_question(expected_label)):
+                    and same_mock_question(label, expected_label)):
                 fact = bindings.get(slot_id)
                 requirements["answer_ids"] = [fact.id] if fact is not None else [slot_id]
             else:
@@ -766,6 +770,31 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         with store.engine.begin() as connection:
             store._audit(connection, application_id, 'RESUME_VALIDATED_BEFORE_USE',
                          {'validator': VALIDATOR, 'document_id': resume['id'], 'sha256': resume['sha256']})
+        cover_letter = next(document for document in documents if document['kind']=='cover-letter')
+        try:
+            cover_context = cover_letter.get('generation_context') or {}
+            cover_stories = []
+            if cover_context.get('story_refs'):
+                from services.career_profile.story_selection import StorySelectionError, resolve_story_revisions
+                try:
+                    cover_stories = resolve_story_revisions(
+                        store, application['profile_id'], cover_context['story_refs'],
+                        cover_letter['profile_version'], 'COVER_LETTER',
+                    )
+                except StorySelectionError as error:
+                    raise PreparationError(error.code, str(error)) from error
+            validate_stored_cover_letter(
+                {ext:path for (kind,ext),path in files.items() if kind=='cover-letter'},
+                profile, cover_letter['fact_ids'], cover_letter['template'],
+                generation_context=cover_context, selected_stories=cover_stories,
+            )
+        except PreparationError as error:
+            store.transition(application_id, [application['state']], 'REVIEW_REQUIRED', error.code)
+            raise
+        with store.engine.begin() as connection:
+            store._audit(connection, application_id, 'COVER_LETTER_VALIDATED_BEFORE_USE',
+                         {'validator': VALIDATOR, 'document_id': cover_letter['id'],
+                          'sha256': cover_letter['sha256']})
         answer_bindings = bind_mock_answer_slots(profile.get("answers", []))
         preflight = _preflight(store, application, route, profile,
                                {document["kind"] for document in documents}, client,
@@ -931,6 +960,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             with sync_playwright() as playwright:
                 browser_profile = None
                 owned_session = None
+                profile_use = None
                 if application_context.browser_profile.scope == "OPERATION_EPHEMERAL_FIXTURE":
                     browser = playwright.chromium.launch(
                         headless=True, args=["--disable-gpu"],
@@ -958,9 +988,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 try:
                     if browser_profile is not None:
                         from services.applications.browser_profile_metadata import (
-                            record_browser_profile_auth_required, record_browser_profile_use,
+                            DeferredProfileUse,
                         )
-                        record_browser_profile_use(
+                        profile_use = DeferredProfileUse(
                             root, browser_profile, provider=route["provider"], site=client.origin)
                     record_execution_context_opened(store, attempt_id, application_id)
                     context.route("**/*", lambda route: route.continue_() if client.allowed(route.request.url) else route.abort())
@@ -983,9 +1013,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     if auth_required_detected:
                         store.transition(application_id, ["FILLING"], "AUTH_REQUIRED",
                                          "AUTH_REQUIRED")
-                        if browser_profile is not None:
-                            record_browser_profile_auth_required(
-                                root, browser_profile, provider=route["provider"], site=client.origin)
+                        # Written with the use record, after the browser is gone.
+                        if profile_use is not None:
+                            profile_use.auth_required = True
                         return store.application(application_id)
                     if intervention_detected:
                         store.transition(application_id, ["FILLING"], "USER_INTERVENTION_REQUIRED", "CHALLENGE_DETECTED")
@@ -1213,7 +1243,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                                 raise
                             # The persistent context has exited. End the session:
                             # remove only ACEs absent from the pre-launch baseline.
-                            owned_session.end()
+                            session_ended = owned_session.end()
+                            if profile_use is not None:
+                                profile_use.write_after(session_ended)
                         else:
                             context.close()
                     finally:

@@ -59,7 +59,7 @@ export type ApplicationAutomationModePreferenceProps = {
   request?: Request;
 };
 
-/** Stores an application-scoped preference; it does not alter execution controls. */
+/** Stores an application-scoped preference; the server only uses it to restrict runs. */
 export function ApplicationAutomationModePreference({
   profileId, applicationId, request = api,
 }: ApplicationAutomationModePreferenceProps) {
@@ -184,6 +184,6 @@ export function ApplicationAutomationModePreference({
     <button type="button" disabled={visible.saving || visible.draft === null || visible.draft === projection.mode}
       onClick={() => void save()}>{visible.saving ? 'Saving preference…' : 'Save preference'}</button>{' '}
     <button type="button" disabled={visible.saving} onClick={refresh}>Reload saved preference</button>
-    <p>This setting saves your preference. Application actions use their own approval controls.</p>
+    <p>This setting saves your preference. Manual refuses automated form runs; Assisted allows dry-runs but no submission; Review before submit allows a run you approve. Application actions still use their own approval controls.</p>
   </section>;
 }

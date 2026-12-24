@@ -269,6 +269,8 @@ def _semantic_job_postings(content: str, page_url: str, origin: str) -> list[dic
 class BrowserCollection:
     """Configured JSON-LD browser source; no caller-controlled browser surface."""
 
+    _provider_name = "browser"
+
     def __init__(self, tenant: str, *, check=None, trusted_origin: str | None = None,
                  request_timeout: int = 10, rate_limit: int = 60):
         if not isinstance(tenant, str) or not _TENANT.fullmatch(tenant):
@@ -361,6 +363,40 @@ class BrowserCollection:
                 return content, media_type
         except SourceError:
             raise
+
+    def _page_postings(self, content: str, script_values, page_url: str) -> list[dict]:
+        """Extract one page's postings from the rendered document.
+
+        ``BrowserCollection`` reads explicit JSON-LD first and then the narrow
+        Schema.org microdata card fallback. Lower strategies can override this
+        hook without relaxing the shared browser, origin, budget or item guards.
+        """
+        page_postings = []
+        malformed_json_ld = False
+        total_json_chars = 0
+        for script in script_values[:64]:
+            self.check()
+            if not isinstance(script, str):
+                continue
+            total_json_chars += len(script)
+            if total_json_chars > _MAX_JSON_LD_CHARS:
+                raise SourceError("BROWSER_ARTIFACT_TOO_LARGE")
+            try:
+                page_postings.extend(_job_postings(json.loads(script)))
+            except (TypeError, ValueError):
+                malformed_json_ld = True
+        if malformed_json_ld:
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+        if not page_postings:
+            page_postings = _semantic_job_postings(
+                content, page_url, self.origin,
+            )
+        if not page_postings:
+            # A dynamic shell or unsupported document is not evidence of an
+            # empty inventory. Never retire known jobs on the strength of an
+            # uninterpreted page.
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+        return page_postings
 
     def search(self) -> SearchBatch:
         if not callable(getattr(self.check, "consume_page", None)):
@@ -533,31 +569,10 @@ class BrowserCollection:
                                 raise SourceError("BROWSER_ARTIFACT_TOO_LARGE")
                             self.check()
                             refuse_crashed_page()
-                            page_postings = []
-                            malformed_json_ld = False
-                            total_json_chars = 0
-                            for script in script_values[:64]:
-                                self.check()
-                                if not isinstance(script, str):
-                                    continue
-                                total_json_chars += len(script)
-                                if total_json_chars > _MAX_JSON_LD_CHARS:
-                                    raise SourceError("BROWSER_ARTIFACT_TOO_LARGE")
-                                try:
-                                    page_postings.extend(_job_postings(json.loads(script)))
-                                except (TypeError, ValueError):
-                                    malformed_json_ld = True
-                            if malformed_json_ld:
-                                raise SourceError("SOURCE_PAYLOAD_INVALID")
+                            page_postings = self._page_postings(
+                                content, script_values, page_url,
+                            )
                             if not page_postings:
-                                page_postings = _semantic_job_postings(
-                                    content, page_url, self.origin,
-                                )
-                            if not page_postings:
-                                # With scripts disabled, a dynamic shell (or an
-                                # unsupported document) is not evidence of an
-                                # empty inventory. Never retire known jobs on
-                                # the strength of an uninterpreted page.
                                 raise SourceError("SOURCE_PAYLOAD_INVALID")
                             if len(page_postings) > _MAX_ITEMS_PER_PAGE:
                                 raise SourceError("BROWSER_ITEM_LIMIT")
@@ -663,7 +678,7 @@ class BrowserCollection:
             "remote_type": "UNKNOWN",
             "application_url": candidate_url,
             "attributes": {
-                "provider": "browser",
+                "provider": self._provider_name,
                 "tenant": self.tenant,
                 "company_name": company,
                 "native_posting_id": source_id,

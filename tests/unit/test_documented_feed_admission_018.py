@@ -233,11 +233,17 @@ def test_requirement_ladder_maps_automatic_strategies_without_ocr():
         CollectionStrategy.PUBLIC_JSON: ("PUBLIC_STRUCTURED_JSON", 4),
         CollectionStrategy.PUBLIC_HTML: ("STRUCTURED_HTML", 5),
         CollectionStrategy.BROWSER: ("BROWSER_RENDERING", 6),
+        CollectionStrategy.ACCESSIBILITY: ("ACCESSIBILITY_DOM", 7),
     }
     for strategy, (tier, order) in expected.items():
         assert collection_precedence_tier(strategy) == tier
         assert collection_precedence_order(tier) == order
     assert collection_precedence_order("DOCUMENTED_PUBLIC_FEED") == 2
+    assert collection_precedence_order("OCR_FALLBACK") == 8
+    assert all(
+        collection_precedence_tier(strategy) != "OCR_FALLBACK"
+        for strategy in CollectionStrategy
+    )
     assert collection_precedence_tier(CollectionStrategy.MANUAL) is None
     assert collection_precedence_tier(CollectionStrategy.DISABLED) is None
     assert collection_precedence_order("UNKNOWN") is None

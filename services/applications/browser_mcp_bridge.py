@@ -1,12 +1,18 @@
-"""Optional local-only JSON-RPC/stdio MCP bridge for proposal-only browser tools.
+"""Optional local-only JSON-RPC/stdio MCP bridge for least-privilege browser tools.
 
 The bridge is disabled by default and has no network listener. A host may
-inject an already-bound :class:`BrowserMcpAdapter` (currently only the mock
-proposal adapter) and pass local text streams to :meth:`LocalBrowserMcpBridge.serve`.
-The standalone module entrypoint is also disabled unless
-``MJOBS_BROWSER_MCP_ENABLED=1`` and an explicit profile/capability configuration
-is supplied. Even when enabled, every tool result is a value-free review
-proposal; no page read, navigation, fill or submission executes here.
+inject an already-bound :class:`BrowserMcpAdapter` and pass local text streams
+to :meth:`LocalBrowserMcpBridge.serve`. The standalone module entrypoint is
+disabled unless ``MJOBS_BROWSER_MCP_ENABLED=1`` and an explicit profile/
+capability configuration is supplied. The default mock adapter never executes
+page work; opting into ``MJOBS_BROWSER_MCP_RUNTIME=fixture`` selects the owned
+headless local fixture runtime, where read tools inspect bounded value-free DOM
+metadata and navigation/fill remain single-use review proposals. No external
+site access or application submission is available here. With
+``MJOBS_BROWSER_MCP_PROFILE_KIND=configured-private`` the fixture runtime
+launches the application's pinned persistent BrowserProfile selected by
+``MJOBS_BROWSER_MCP_APPLICATION_ROOT`` under the existing ownership lifecycle;
+its sidecar metadata is written only after a clean owned-session end.
 """
 from __future__ import annotations
 
@@ -62,6 +68,18 @@ _KNOWN_TOOL_ERRORS = frozenset({
     "BROWSER_MCP_PROTOCOL_VERSION_INVALID",
     "BROWSER_MCP_PROPOSAL_INVALID",
     "BROWSER_MCP_ADAPTER_REQUIRED",
+    "BROWSER_MCP_TARGET_NOT_ALLOWED",
+    "BROWSER_MCP_FIELD_NOT_ALLOWED",
+    "BROWSER_MCP_PAGE_UNAVAILABLE",
+    "BROWSER_MCP_NAVIGATION_FAILED",
+    "BROWSER_MCP_FILL_FAILED",
+    "BROWSER_MCP_PROPOSAL_LIMIT_REACHED",
+    "BROWSER_MCP_PROPOSAL_UNAVAILABLE",
+    "BROWSER_MCP_PROPOSAL_ALREADY_REVIEWED",
+    "BROWSER_MCP_OPERATION_TIMEOUT",
+    "BROWSER_MCP_RUNTIME_UNAVAILABLE",
+    "BROWSER_MCP_PROFILE_UNAVAILABLE",
+    "BROWSER_MCP_CONFIGURATION_INVALID",
 })
 _KNOWN_CONFIGURATION_ERRORS = frozenset({
     "BROWSER_MCP_CAPABILITIES_INVALID",
@@ -71,6 +89,10 @@ _KNOWN_CONFIGURATION_ERRORS = frozenset({
     "BROWSER_MCP_POLICY_MISMATCH",
     "BROWSER_MCP_ADAPTER_INVALID",
     "BROWSER_MCP_ADAPTER_REQUIRED",
+    "BROWSER_MCP_RUNTIME_UNAVAILABLE",
+    "BROWSER_MCP_PROFILE_UNAVAILABLE",
+    "BROWSER_MCP_OPERATION_TIMEOUT",
+    "BROWSER_MCP_CONFIGURATION_INVALID",
 })
 
 
@@ -308,6 +330,9 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         error_stream.write(_DISABLED_ERROR + "\n")
         error_stream.flush()
         return 2
+    runtime_mode = env.get("MJOBS_BROWSER_MCP_RUNTIME", "")
+    if not runtime_mode:
+        runtime_mode = "mock"
     kind = env.get("MJOBS_BROWSER_MCP_PROFILE_KIND")
     operation_id = env.get("MJOBS_BROWSER_MCP_OPERATION_ID", "")
     application_id = env.get("MJOBS_BROWSER_MCP_APPLICATION_ID", "")
@@ -333,12 +358,29 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         return 2
     policy = BrowserMcpPolicy(enabled=True)
     try:
-        adapter = MockOwnedBrowserMcpAdapter(
-            capabilities=_configured_capabilities(
-                env.get("MJOBS_BROWSER_MCP_CAPABILITIES")),
-            policy=policy,
-            browser_profile=profile,
-        )
+        capabilities = _configured_capabilities(
+            env.get("MJOBS_BROWSER_MCP_CAPABILITIES"))
+        if runtime_mode == "mock":
+            adapter = MockOwnedBrowserMcpAdapter(
+                capabilities=capabilities,
+                policy=policy,
+                browser_profile=profile,
+            )
+        elif runtime_mode in {"fixture", "local-fixture"}:
+            from services.applications.browser_mcp_runtime import (
+                FixtureBrowserMcpRuntime, PlaywrightFixtureSession,
+            )
+            adapter = FixtureBrowserMcpRuntime(
+                session_factory=PlaywrightFixtureSession,
+                capabilities=capabilities,
+                policy=policy,
+                browser_profile=profile,
+                application_root=env.get("MJOBS_BROWSER_MCP_APPLICATION_ROOT"),
+            )
+        else:
+            error_stream.write("BROWSER_MCP_CONFIGURATION_INVALID\n")
+            error_stream.flush()
+            return 2
         bridge = LocalBrowserMcpBridge(adapter=adapter, policy=policy)
     except ValueError as exc:
         code = str(exc)
@@ -347,7 +389,15 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         error_stream.write(code + "\n")
         error_stream.flush()
         return 2
-    bridge.serve(stdin, stdout)
+    try:
+        bridge.serve(stdin, stdout)
+    finally:
+        close = getattr(adapter, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
     return 0
 
 

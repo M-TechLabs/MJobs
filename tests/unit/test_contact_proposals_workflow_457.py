@@ -57,6 +57,7 @@ def test_contact_proposal_api_paths_do_not_expose_outbound_operations():
         "/profiles/{profile_id}/contact-proposals",
         "/profiles/{profile_id}/contact-proposals/{proposal_id}",
         "/profiles/{profile_id}/contact-proposals/{proposal_id}/review",
+        "/profiles/{profile_id}/contact-proposals/{proposal_id}/dismiss",
     }
     assert not any("send" in path or "outreach" in path or "submit" in path for path in paths)
 

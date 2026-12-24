@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REF-032",
+  "issue": 402,
+  "criterion": "AC5",
+  "title": "Persistent BrowserProfile lifecycle for FixtureBrowserMcpRuntime",
+  "acceptance_decision": "PARTIAL",
+  "recorded_at_utc": "2026-12-24T12:48:47Z",
+  "scope": "Implements the unmet #402 AC5 gap after merged PR #2041: FixtureBrowserMcpRuntime now accepts ConfiguredPrivateBrowserProfile as well as OperationEphemeralBrowserProfile, and PlaywrightFixtureSession launches the application's pinned persistent BrowserProfile headless while keeping the same fixture-only in-memory request interception. The persistent path uses browser_profiles.browser_profile_path(initialize=True) and begin_owned_browser_session before launch, calls OwnedBrowserSession.end after confirmed browser context closure or abandon on unconfirmed exit/launch failure, and records nonsecret browser_profile_metadata only after a clean end. It fails closed on missing, relative, or mismatched application roots, unsafe profile paths/ACLs, held profile ownership locks, profile launch failures, and context-close failures. Configuration exposes MJOBS_BROWSER_MCP_APPLICATION_ROOT for the standalone configured-private fixture runtime. No live sites, real applications, GUI, Docker Desktop, or submission paths were used; issue #402 remains PARTIAL because canonical reference-matrix acceptance and exact-head hosted CI/review are separate.",
+  "source": {
+    "repository": "M-TechLabs/MJobs",
+    "base_revision": "ebc5f98ac282849cf04cdb13198861c9dbb7a55c",
+    "branch": "MulattoTech/refill3-402-persistent-profile",
+    "tested_revision": "1d0065e1db2616565206c94c03ea27e8840b9956",
+    "tested_tree": "7690559f37c59e2f94b07b7cdda007d68f09c0fd",
+    "tested_revision_subject": "feat(applications): wire persistent BrowserProfile into fixture MCP runtime (Refs #402)",
+    "recording_commit_changes": "Documentation evidence only; no source or test file changed after the tested revision.",
+    "publication": "Draft PR planned; not armed, not merged, hosted CI / required NOT_RUN at recording time."
+  },
+  "merged_implementation_history": [
+    {
+      "pull_request": 2041,
+      "title": "feat(applications): add owned local fixture browser MCP runtime (Refs #402)",
+      "merged_at_utc": "2026-12-24T11:50:55Z",
+      "head": "3daa6d6bb66995a6c31007a037e1929cac8536c3",
+      "merge_commit": "99d3de6559af0aff61785e665d97fce460148954"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "AC5",
+      "criterion": "Persistent profiles follow existing BrowserProfile ownership and secret-redaction rules.",
+      "result": "PASS",
+      "evidence": "FixtureBrowserMcpRuntime accepts ConfiguredPrivateBrowserProfile and rejects mismatched or missing application-root bindings with BROWSER_MCP_PROFILE_BINDING_INVALID. PlaywrightFixtureSession resolves the pinned profile via browser_profile_path(initialize=True), holds begin_owned_browser_session ownership, launches headless Chromium with only the fixed fixture route, ends the owned session after context.close succeeds, abandons on launch/context-close failure, and writes nonsecret metadata (provider browser-mcp, fixture site, AUTHENTICATION_UNKNOWN) only after a clean end. Unit and real headless integration tests prove no profile path, operation id, application id (in MCP payloads), or synthetic fill value appears in payloads, errors, stderr, selection manifest, metadata, or profile files. The queued PR #1951 deferred-metadata timing is respected without editing its browser_profiles.py, browser_profile_metadata.py, mock_adapter.py, or manual_auth.py files."
+    }
+  ],
+  "implemented": [
+    "services/applications/browser_mcp_runtime.py: accept ConfiguredPrivateBrowserProfile in FixtureBrowserMcpRuntime, require a matching absolute application root for real persistent session factories, project CONFIGURED_PRIVATE_PROFILE without exposing ids, and add the owned persistent lifecycle to PlaywrightFixtureSession with fail-closed static error mapping.",
+    "services/applications/browser_mcp_bridge.py: allow configured-private fixture runtime when MJOBS_BROWSER_MCP_APPLICATION_ROOT is supplied, pass the root to the runtime, and recognize BROWSER_MCP_PROFILE_UNAVAILABLE as a static configuration/tool error.",
+    "tests/unit/test_browser_mcp_persistent_profile.py: mocked lifecycle ordering, profile metadata after clean end, launch/close/end failure abandonment, unsafe-profile and binding-root refusals, and secret/path redaction.",
+    "tests/integration/test_browser_mcp_runtime.py: real headless Chromium persistent-profile pinning/reuse/cleanup, sidecar metadata verification with no private material, standalone stdio configured-private path, held-lock fail-closed behavior, and locked/mismatched CLI error codes."
+  ],
+  "executed_validation": {
+    "environment": {
+      "python": "Python 3.12.10",
+      "worktree": "C:\\Users\\Dylan\\orca\\workspaces\\MJobs\\build-402",
+      "head_at_test": "1d0065e1db2616565206c94c03ea27e8840b9956",
+      "browser": "Playwright 1.66.1 headless Chromium; fixture-only in-memory route interception"
+    },
+    "targeted_mcp_unit_and_integration": {
+      "command": "python -m pytest -q tests/unit/test_browser_mcp_contract.py tests/unit/test_browser_mcp_bridge.py tests/unit/test_browser_mcp_runtime.py tests/unit/test_browser_mcp_persistent_profile.py tests/integration/test_browser_mcp_runtime.py",
+      "result": "46 passed, 29 subtests passed in 5.36s",
+      "failures": 0,
+      "skips": 0
+    },
+    "profile_regression": {
+      "command": "python -m pytest -q tests/unit/test_browser_profile_configuration.py tests/unit/test_browser_profile_metadata.py tests/unit/test_browser_profile_privacy.py tests/integration/test_mock_browser_profile_refusal_172.py tests/unit/test_browser_profile_acl.py tests/integration/test_browser_profile_acl_windows.py",
+      "result": "127 passed, 6 skipped, 31 subtests passed in 11.07s",
+      "skips": "6 POSIX-only FIFO/file-mode/directory-mode admission tests on Windows; no new persistent MCP tests skipped.",
+      "failures": 0
+    },
+    "validators": {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.verification.commit_provenance --commit HEAD; git diff --check",
+      "result": "Catalogue PASS; progress journal validation PASS; dashboard CURRENT; commit provenance PASS for 4 source files; git diff --check clean"
+    },
+    "tested_source_blobs": {
+      "services/applications/browser_mcp_runtime.py": "dd6d81df8a44c6c0ec6c39911b5fa2363f6f16f9",
+      "services/applications/browser_mcp_bridge.py": "9f06d61e68e33760b40a3177cec7988f4f9c08aa",
+      "tests/integration/test_browser_mcp_runtime.py": "93f478e26876a0705388dc1756d70ba544dcf454",
+      "tests/unit/test_browser_mcp_persistent_profile.py": "702dc16510d16079f175e7a8f2d68002b36c3bb5"
+    }
+  },
+  "known_limitations": [
+    "This slice closes only the AC5 persistent-profile gap; live external ATS behavior, deployment/hosted verification, and reference/completeness matrix acceptance remain separate NOT_RUN or PARTIAL items for #402.",
+    "Metadata provider is the factual fixture-runtime provider 'browser-mcp' with site http://mjobs.fixture.invalid; it does not claim a real external site or authentication.",
+    "A launch failure or unconfirmed context close abandons the owned session and leaves the existing operator recovery gate closed until verified recovery, matching the established mock and manual-auth ownership policy.",
+    "Queued PR #1951 also changes deferred profile metadata timing; this slice writes metadata only after a clean owned-session end but does not edit PR #1951's files.",
+    "Hosted CI / required, independent non-author review, gitleaks, PostgreSQL/Redis, live sites, headed browser, Docker Desktop, and GUI interaction: NOT_RUN."
+  ]
+}

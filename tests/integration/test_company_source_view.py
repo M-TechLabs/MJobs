@@ -410,12 +410,12 @@ class CompanySourceViewTests(unittest.TestCase):
         expected = {}
         for provider in registry.providers():
             refusal = ("SOURCE_PREVIEW_NOT_ENABLED" if provider == "remoterocketship" else
-                       "BROWSER_COLLECTION_DISABLED" if provider == "browser" else None)
+                       "BROWSER_COLLECTION_DISABLED" if provider in {"browser", "accessibility"} else None)
             if refusal:
                 with self.store.engine.connect() as connection:
                     before = connection.execute(select(m.job_sources.c.id).where(
                         m.job_sources.c.provider == provider)).all()
-                if provider == "browser":
+                if provider in {"browser", "accessibility"}:
                     with patch.dict(os.environ, {"MJOBS_BROWSER_COLLECTION_ORIGINS": ""}):
                         with self.assertRaisesRegex(SourceError, refusal):
                             configure_source(self.store, "acme", provider=provider, registry=registry)

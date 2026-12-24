@@ -33,10 +33,11 @@ class AuditEventsScanIndexMigrationTests(unittest.TestCase):
             script = ScriptDirectory.from_config(config)
             heads = script.get_heads()
             self.assertEqual(len(heads), 1)
-            self.assertEqual(script.get_revision(MIGRATION).down_revision, PARENT)
             self.assertIn(MIGRATION, {
-                revision.revision for revision in script.iterate_revisions(heads[0], "base")
+                revision.revision
+                for revision in script.walk_revisions(base="base", head=heads[0])
             })
+            self.assertEqual(script.get_revision(MIGRATION).down_revision, PARENT)
 
             engine = create_engine(url)
             try:
