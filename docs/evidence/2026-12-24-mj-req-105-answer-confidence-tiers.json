@@ -1,22 +1,22 @@
 {
   "schema_version": 1,
   "evidence_id": "MJ-REQ-105-ANSWER-CONFIDENCE-TIERS-LOCAL-20261224",
-  "recorded_at_utc": "2026-12-24T01:14:52Z",
+  "recorded_at_utc": "2026-12-24T02:00:28Z",
   "result": "PARTIAL",
   "issue": 106,
   "requirement_id": "MJ-REQ-105",
   "base_main": "64aa8f6f30a697969a78efa10113a1502f9c16d5",
   "original_tested_commit": "7082c4bb96e8f2bde2fa76dc1f990385b5204b30",
   "original_tested_tree": "c79b29fc188c2f9e015155e519d3fe73746ffbc1",
-  "prior_tested_commit": "239e79cd9e534f5ff8e2b5bb434b4066ed861652",
-  "prior_tested_tree": "e31dcc63cbf1a5fed23bba59eb339e65d563aabe",
-  "tested_commit": "da7f4527fbdac9012babbdc1b85bba1cca7dc6f5",
-  "tested_tree": "db3ba5017f6126c8db93e98dc5f4173bd7e7c0f0",
+  "prior_tested_commit": "da7f4527fbdac9012babbdc1b85bba1cca7dc6f5",
+  "prior_tested_tree": "db3ba5017f6126c8db93e98dc5f4173bd7e7c0f0",
+  "tested_commit": "d91ae8cfc5bd3b53a8d9e5836ed8cfc0336b6a6c",
+  "tested_tree": "a9c0b1b497a4805a601a4a0089fd2c4fb065d4be",
   "chained_migration_dependency": "Migration 20261224aa01 now revises 20261223ak01. PR #2004 was still open in the merge queue at position 11 when this fix was committed, so its 20261223ak01 migration file and its robust single-head audit migration test were copied byte-identically from #2004 head ab4f631fc7eed9999b2451150b201bdaa2f0d5ef; one Alembic head remains 20261224aa01.",
   "source_blobs": {
     "apps/api/application_answer_matching.py": "c972675db337cb291440cdeb5c3c094acb77a0d1",
     "apps/api/main.py": "5f0672fa4bf78decb684b4de104df2a77f30d6c6",
-    "apps/web/src/answer-matching.ts": "bfeb67f7da64eff77616fff2ae3685a08edd8ade",
+    "apps/web/src/answer-matching.ts": "9f3904fced3c5e5cf4035370da9f4338e3482631",
     "apps/web/src/application-answer-matching-client.ts": "828b57c5d94aede55cbf8e6fea9dd9047b3e0dda",
     "apps/web/src/application-answer-matching.tsx": "7ee764fddc99adcda4e9b93873a499a8fdf08760",
     "apps/web/src/document-history.tsx": "b1575007716a55c1f5fb7e0eecf5d2e1239777a3",
@@ -25,20 +25,21 @@
     "migrations/versions/20261224aa01_answer_confidence_tier_thresholds.py": "c2e54f918e9f3d356b1ba86f3cfb55947c35c1af",
     "packages/persistence/models.py": "27b9b456ed24c23f8d5362005f204b5ff30e2bbe",
     "packages/persistence/profile_restore.py": "6c0aace8150000024a00d4baa824513d05b62807",
-    "services/answers/review.py": "ec3ec8f2a6ea2dbaebc4a0afd4c3c9edbdab0768",
+    "fixtures/answer_question_classifier_corpus.v1.json": "efbff831e98cc8df5bc8618cccdff2cc10784fa8",
+    "services/answers/review.py": "58312d17c79c44d012afe70edc6c02e4a7e52fb9",
     "services/data_export.py": "7ba72e8af910811f3cbe620c7b875a94bc71bff1",
     "services/documents/answer_confidence.py": "31a5f89fc4079719f1d441f73c9ece019b94d3a8",
-    "services/documents/answers.py": "f3058fc15771c52fa042e97597c40685ff4912a7",
+    "services/documents/answers.py": "1c7bbfb3059858f01a25270c923144c8b4baa729",
     "services/documents/generated_answers.py": "a2644f5636a99461a671ae8d8b3f2101258435c6"
   },
   "checklist": {
     "exact_approved_1_00": "DONE: identical trimmed question text keeps 1.00 EXACT_APPROVED with IDENTICAL_QUESTION reason",
     "normalized_approved_0_99": "DONE: case, spacing, or sentence punctuation variant scores 0.99 NORMALIZED_APPROVED with CASE_SPACING_OR_PUNCTUATION_VARIANT; symbols such as C++/C# and non-ASCII letters no longer collide; Python and browser matchers agree",
     "strong_semantic_0_95": "UNCHANGED: curated rewrites remain 0.95 STRONG_SEMANTIC with CURATED_PARAPHRASE",
-    "generated_factual_0_85": "DONE: deterministic producer services/documents/generated_answers.py composes review-only responses only from cited verified approved facts and calls generated_factual_confidence; POST /profiles/{profile_id}/applications/{application_id}/answers/generate-factual exposes it; export accepts generated_fact_ids and revalidates against current profile facts before recording GENERATED_FACTUAL 0.85 in the manifest; an explicit narrow safe-factual-question allowlist now gates generation so every other question returns UNKNOWN with SENSITIVE_QUESTION or QUESTION_TYPE_NOT_ALLOWLISTED for review",
+    "generated_factual_0_85": "DONE: deterministic producer services/documents/generated_answers.py composes review-only responses only from cited verified approved facts and calls generated_factual_confidence; POST /profiles/{profile_id}/applications/{application_id}/answers/generate-factual exposes it; export accepts generated_fact_ids and revalidates against current profile facts before recording GENERATED_FACTUAL 0.85 in the manifest; an explicit narrow safe-factual-question allowlist gates generation, and sensitive-topic content anywhere in the question or any cited fact text now returns UNKNOWN with SENSITIVE_QUESTION, SENSITIVE_EVIDENCE or QUESTION_TYPE_NOT_ALLOWLISTED for review",
     "unknown_0_30": "DONE: match response answer_confidence, generated proposals, and export manifest report UNKNOWN 0.30 with reason codes (for example UNKNOWN_ANSWER, NO_ELIGIBLE_SAVED_ANSWER, NO_SAVED_ANSWER_EVIDENCE, NO_MATCHING_APPROVED_FACTS, CONFIGURED_TIER_THRESHOLD_NOT_MET, SENSITIVE_QUESTION)",
     "configurable_thresholds_per_tier": "DONE: profile policy tier_thresholds covers EXACT_APPROVED, NORMALIZED_APPROVED, STRONG_SEMANTIC, FUZZY_APPROVED, GENERATED_FACTUAL, and UNKNOWN; persisted in profile_answer_confidence_policies.tier_thresholds (migration 20261224aa01), exposed in GET/PUT API and UI, round-trips profile backup/restore, defaults preserve legacy behavior, and raised thresholds fail closed in matching, preflight, export, and generation; UNKNOWN stays review-only",
-    "sensitive_salary_and_license_classifier": "DONE: shared Python classifier and browser matcher now catch salary looking-for/pay expectations/required salary, 18 or older, licensed attorney, CPA/professional/occupational/state license and related legal wording, while no longer overblocking software license management, salary trend analysis, pay equity audits, trade show licensing, or a license for the software; both lists have regression tests in Python and the browser matcher; main's shared classifier had the prior gap for saved answers too",
+    "sensitive_salary_and_license_classifier": "DONE: shared Python classifier and browser matcher now catch personal salary/pay questions, salary needs/history, age shorthand (18+/21+/18 or older/being 21+), licensed attorney/CPA/licensed professions, cancer/being treated, and mental health anywhere in questions or fact texts, while narrowing numeric age matching so ordinary counts, software license/licensing, salary trend/benchmark, pay equity and pay adjustment questions stay reusable; a shared table-driven corpus fixture is consumed by both Python and browser tests so the classifiers remain in step; main had the prior saved-answer gap too",
     "connected_browser_workflow": "NOT_RUN: isolated Playwright browser tests were not executed; full web component test suite ran",
     "postgresql": "NOT_RUN: migration and persistence checks ran on SQLite only",
     "hosted_ci_and_independent_audit": "NOT_RUN"
@@ -52,12 +53,12 @@
     {
       "command": "python -m pytest -q -p no:cacheprovider <broad affected answer, preflight, export, restore, mock-binding, migration and database constraint files>",
       "result": "PASS",
-      "observed": "297 passed, 6 skipped, 623 subtests passed on da7f4527f including audit_events_scan_index_migration; prior runs on 239e79cd9 and 7082c4bb9 had 294/563 and 289/547 (skips are existing PostgreSQL-guarded cases)"
+      "observed": "301 passed, 6 skipped, 817 subtests passed on d91ae8cfc including audit_events_scan_index_migration and the shared corpus; prior runs on da7f4527f, 239e79cd9 and 7082c4bb9 had 297/623, 294/563 and 289/547 (skips are existing PostgreSQL-guarded cases)"
     },
     {
       "command": "python -m pytest -q -p no:cacheprovider <focused sensitive/answer/matching/export tests after classifier and migration fixes>",
       "result": "PASS",
-      "observed": "113 passed, 426 subtests passed on the final redesign; prior focused run on 239e79cd9 had 160 passed, 423 subtests passed"
+      "observed": "117 passed, 624 subtests passed on d91ae8cfc; prior focused runs on da7f4527f and 239e79cd9 had 113/426 and 160/423"
     },
     {
       "command": "python -m alembic heads; python -m pytest -q -p no:cacheprovider tests/integration/test_audit_events_scan_index_migration.py tests/integration/test_migration_graph.py",
@@ -67,7 +68,7 @@
     {
       "command": "cd apps/web; node node_modules/vitest/vitest.mjs run",
       "result": "PASS",
-      "observed": "257 test files, 2726 tests passed on the final allowlist/classifier redesign; existing shared node_modules reused through a temporary junction, then removed"
+      "observed": "257 test files, 2727 tests passed on d91ae8cfc including the shared corpus browser test; existing shared node_modules reused through a temporary junction, then removed"
     },
     {
       "command": "npm --prefix apps/web run build",
@@ -80,9 +81,9 @@
       "observed": "catalogue PASS, progress PASS, dashboard CURRENT, diff check clean"
     },
     {
-      "command": "python -m tools.verification.commit_provenance --commit da7f4527fbdac9012babbdc1b85bba1cca7dc6f5",
+      "command": "python -m tools.verification.commit_provenance --commit d91ae8cfc5bd3b53a8d9e5836ed8cfc0336b6a6c",
       "result": "PASS",
-      "observed": "provenance complete for 9 source files on the final fix commit; prior commits 239e79cd9 and 7082c4bb9 passed for 11 and 21 source files"
+      "observed": "provenance complete for 7 source files on the final fix commit; prior commits da7f4527f, 239e79cd9 and 7082c4bb9 passed"
     }
   ],
   "behavior_changes": [
@@ -96,6 +97,9 @@
     "Migration 20261224aa01 now revises 20261223ak01 instead of 20261222au01, leaving one Alembic head; the 20261223ak01 file and robust audit migration test match PR #2004 head ab4f631fc."
     ,"Generated factual answers now require an explicit safe factual question allowlist (tool/technology usage and experience-with-topic forms); all other question types return UNKNOWN with QUESTION_TYPE_NOT_ALLOWLISTED or SENSITIVE_QUESTION and stay in review.",
     "The saved-answer classifier and browser matcher now separate salary/license/age legal wording from ordinary software-license and compensation-analysis work, with regression tests covering all reported missed sensitive and over-blocked ordinary questions in Python and the browser matcher."
+    ,"Sensitive-topic content anywhere in a question or fact text now blocks generated factual answers and exports (SENSITIVE_QUESTION / SENSITIVE_EVIDENCE) and saved-answer reuse, including embedded experience/tool forms for licensed professions, cancer treatment, mental health, personal salary, and age shorthands.",
+    "The numeric age rule is narrowed to actual age question forms and personal age phrases so ordinary numeric counts (years of experience, engineers, tickets, servers, projects) remain reusable.",
+    "A shared table-driven corpus fixture fixtures/answer_question_classifier_corpus.v1.json now drives both Python and browser classifier regression tests so both stay in step."
   ],
   "limitations": [
     "The generated factual producer is deterministic extractive composition of cited approved fact texts; it does not paraphrase or judge whether an approved fact answers the question, and every proposal remains review-only.",
