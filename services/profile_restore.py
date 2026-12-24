@@ -955,10 +955,20 @@ def _restore_history(payload, source_id, versions, generated_documents):
         if source_document is None or document_sha256 != source_document.get("sha256"):
             _fail("RESTORE_LINKAGE_INVALID")
         _string(row.get("variant_id"), max_length=128)
+        reported_at = _utc_timestamp(row.get("reported_at"))
+        if "applied_on" in row:
+            applied_on = _applied_on_day(row.get("applied_on"))
+        elif payload.get("schema_version") == SUPPORTED_BACKUP_SCHEMA_VERSION:
+            # Schema-2 backups exported before applied_on existed stay
+            # restorable; derive the applied day the same way the migration
+            # backfills existing rows from the UTC reported timestamp.
+            applied_on = _applied_on_day(reported_at[:10])
+        else:
+            _fail("RESTORE_LINKAGE_INVALID")
         outcome_bindings.append({
             **row,
-            "reported_at": _utc_timestamp(row.get("reported_at")),
-            "applied_on": _applied_on_day(row.get("applied_on")),
+            "reported_at": reported_at,
+            "applied_on": applied_on,
             "created_at": _string(row.get("created_at"), max_length=64),
         })
     outcome_binding_ids = {row["id"] for row in outcome_bindings}

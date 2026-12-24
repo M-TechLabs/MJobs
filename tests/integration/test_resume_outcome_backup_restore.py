@@ -230,7 +230,7 @@ class ResumeOutcomeBackupRestoreTests(unittest.TestCase):
         forged["resume_outcome_bindings"][0]["applied_on"] = "not-a-day"
         mutations.append(forged)
         forged = copy.deepcopy(backup)
-        forged["resume_outcome_bindings"][0].pop("applied_on")
+        forged["resume_outcome_bindings"][0]["applied_on"] = None
         mutations.append(forged)
         forged = copy.deepcopy(backup)
         forged["resume_outcome_events"][0]["observed_at"] = (
@@ -348,6 +348,34 @@ class ResumeOutcomeBackupRestoreTests(unittest.TestCase):
             restored_store, profile_id, "2026-11-01T00:00:00+00:00",
             "2026-11-01T23:59:59+00:00")
         self.assertEqual(outside_window["sample_size"], 0)
+
+    def test_schema2_backup_without_applied_on_restores_derived_day(self):
+        backup = export_profile_backup(
+            self.store, "fixture", output_dir=self.root)
+        self.assertEqual(backup["schema_version"], 2)
+        binding = backup["resume_outcome_bindings"][0]
+        reported_day = binding["reported_at"][:10]
+        self.assertEqual(reported_day, "2026-11-01")
+        binding.pop("applied_on")
+        self.assertNotIn("applied_on", binding)
+
+        preview = preview_profile_restore(backup)
+        self.assertEqual(preview["counts"]["resume_outcome_bindings"], 1)
+        restored_store, profile_id = self._restore(backup, "legacy-schema2")
+        applications, _documents, binding_rows, _event_rows = self._restored_graph(
+            restored_store, profile_id)
+        self.assertEqual(len(binding_rows), 1)
+        self.assertEqual(binding_rows[0]["applied_on"], reported_day)
+        self.assertEqual(binding_rows[0]["reported_at"],
+                         self.binding["reported_at"])
+        record = read_resume_outcome_record(
+            restored_store, profile_id, applications[0]["id"])
+        self.assertEqual(record["binding"]["applied_on"], reported_day)
+        analysis = analyze_resume_outcomes(
+            restored_store, profile_id, "2026-11-01T00:00:00+00:00",
+            "2026-11-05T00:00:00+00:00")
+        self.assertEqual(analysis["sample_size"], 1)
+        self.assertEqual(analysis["totals"]["counts"]["response"], 1)
 
 
 if __name__ == "__main__":

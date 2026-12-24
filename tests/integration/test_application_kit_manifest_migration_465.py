@@ -68,8 +68,14 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
             url = f"sqlite:///{(Path(directory) / 'kit-migration.db').as_posix()}"
             config = self._config(url)
             script = ScriptDirectory.from_config(config)
-            self.assertEqual(script.get_heads(), [MIGRATION])
+            heads = script.get_heads()
+            self.assertEqual(len(heads), 1, f"expected one migration head, found {heads}")
+            head = heads[0]
             self.assertEqual(script.get_revision(MIGRATION).down_revision, PARENT)
+            self.assertIn(MIGRATION, {
+                revision.revision
+                for revision in script.iterate_revisions(head, "base")
+            })
             engine = self._engine(url)
             try:
                 self._upgrade(config, url)
@@ -125,6 +131,14 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             url = f"sqlite:///{(Path(directory) / 'kit-preserve.db').as_posix()}"
             config = self._config(url)
+            script = ScriptDirectory.from_config(config)
+            heads = script.get_heads()
+            self.assertEqual(len(heads), 1, f"expected one migration head, found {heads}")
+            head = heads[0]
+            self.assertIn(MIGRATION, {
+                revision.revision
+                for revision in script.iterate_revisions(head, "base")
+            })
             engine = self._engine(url)
             try:
                 self._upgrade(config, url)
@@ -143,7 +157,7 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
                     ))
                     self.assertEqual(connection.execute(text(
                         "SELECT version_num FROM alembic_version")).scalar_one(),
-                        MIGRATION)
+                        head)
             finally:
                 engine.dispose()
 

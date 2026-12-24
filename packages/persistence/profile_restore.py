@@ -9,7 +9,6 @@ import stat
 import tempfile
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
-from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, text
 
@@ -391,7 +390,9 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
                       "created_at"}
     documents_by_id = {row.get("id"): row for row in normalized_history["documents"]}
     seen_binding_applications = set()
+    normalized_bindings = []
     for row in normalized_history["resume_outcome_bindings"]:
+        row = dict(row)
         if (set(row) - binding_fields
                 or row.get("application_id") not in application_ids
                 or not isinstance(row.get("document_id"), str)
@@ -403,11 +404,21 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
                 or not isinstance(row.get("variant_id"), str)
                 or not row["variant_id"] or len(row["variant_id"]) > 128
                 or not isinstance(row.get("reported_at"), str)
-                or not isinstance(row.get("applied_on"), str)
-                or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", row["applied_on"])
-                or not _valid_applied_on(row["applied_on"])
                 or not isinstance(row.get("created_at"), str)):
             raise ProfileRestoreInvalidPlan("Restore outcome binding is invalid")
+        if "applied_on" in row:
+            applied_on = row.get("applied_on")
+        elif source_schema_version == 2:
+            # Schema-2 backups exported before applied_on existed stay
+            # restorable; derive the UTC day like the migration backfill.
+            applied_on = row["reported_at"][:10]
+        else:
+            applied_on = None
+        if (not isinstance(applied_on, str)
+                or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", applied_on)
+                or not _valid_applied_on(applied_on)):
+            raise ProfileRestoreInvalidPlan("Restore outcome binding is invalid")
+        row["applied_on"] = applied_on
         source_document = documents_by_id.get(row["document_id"])
         if (source_document is not None
                 and (source_document.get("application_id") != row["application_id"]
@@ -418,6 +429,8 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
         if row["application_id"] in seen_binding_applications:
             raise ProfileRestoreInvalidPlan("Restore outcome binding is duplicated")
         seen_binding_applications.add(row["application_id"])
+        normalized_bindings.append(row)
+    normalized_history["resume_outcome_bindings"] = normalized_bindings
     event_fields = {"id", "binding_id", "kind", "observed_at", "created_at"}
     for row in normalized_history["resume_outcome_events"]:
         if (set(row) - event_fields
