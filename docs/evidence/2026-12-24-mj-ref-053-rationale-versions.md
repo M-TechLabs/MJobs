@@ -1,0 +1,66 @@
+# MJ-REF-053 (Refs #464): source-bound match rationale and retained brief versions
+
+Status: implementation evidence for a draft PR; **no acceptance record is
+changed**. #464 stays open and MJ-REF-053 acceptance is not promoted here.
+Base: `origin/main` `b46cc934d`; code/test revision:
+`48a5f710c039774bf4d602d1ea366879c2cb7984`. Synthetic fixtures only; no live
+provider call, container, PostgreSQL instance, external submission or GUI
+window was started.
+
+## What changed
+
+- `services/matching/job_decision_brief_match.py` completes the persisted brief
+  without editing the files listed in open PR #2058. It verifies that the
+  persisted ordinary match components equal the deterministic explanation for
+  the current canonical job and profile snapshot, then cites each skill factor
+  to its exact job source pointer and approved `career_facts:<id>` evidence.
+  Unsupported, conflicting, denied/uncertain, zero-weight and legacy unbound
+  rows stay explicit UNKNOWN/PARTIAL states and never become qualification
+  claims. Existing selected-search contribution logic is reused once bound.
+- `packages/persistence/job_decision_briefs.py` and migration
+  `20261224jd01` add immutable `job_decision_brief_versions` rows keyed by
+  profile, job, source version, profile version and `content_sha256`, with
+  per-scope sequence. `services/matching/job_decision_brief_versions.py`
+  validates hashes and scopes, appends idempotently, lists history and reads
+  retained briefs.
+- `apps/api/job_decision_brief.py` retains the current brief after a successful
+  read and exposes `GET .../decision-brief/versions` and
+  `GET .../decision-brief/versions/{sequence}`. The current endpoint keeps its
+  schema-3 brief shape.
+- New targeted tests:
+  `tests/integration/test_job_decision_brief_rationale_versions_464.py` and
+  `tests/browser/test_job_decision_brief_panel_464.py`. The existing API test
+  snapshot helper now excludes only the append-only version ledger; its own
+  new tests assert the ledger contents.
+
+## Acceptance checklist (evidence only, not promotion)
+
+| Criterion | Implementation evidence | Limits |
+| --- | --- | --- |
+| Concise brief with responsibilities, requirements, compensation, risks, unknowns and match rationale | Deterministic summary and decision support from #1933 plus persisted match factors now cite job fields and approved profile facts; tested through the mounted API and panel. | Free-text requirements remain listed, not judged; structured skill coverage only. |
+| Separate source facts from inferences and cite job/profile snapshot evidence for pursue/skip reasons | Each factor states its inference, job source pointer and profile fact references; fit/gap rows keep their job/profile refs; prompt-injection text is not copied into a claim. | Education, experience years, location and pay preferences are not assessed; decision wording remains open for product review. |
+| Retain brief versions when descriptions or profile facts change; no unsupported salary or qualification claims | Version 1/2/3 retained across description revision, profile fact change and recalculated match; old briefs read back byte-identical; repeated read is idempotent; missing/conflicting pay and non-evidenced skills stay explicit. | Legacy match rows without current source binding keep UNKNOWN rationale; version history is exposed by API, not a separate panel history list. |
+
+## Executed on revision `48a5f710c039774bf4d602d1ea366879c2cb7984`
+
+- `python -m pytest -q tests/integration/test_job_decision_brief_rationale_versions_464.py tests/integration/test_job_decision_brief_api_464.py tests/unit/test_job_decision_brief_464.py tests/unit/test_job_decision_support_464.py tests/browser/test_job_decision_brief_panel_464.py`
+  -> `38 passed, 16 subtests passed` (includes headless Chromium at 1280x900
+  against the built app and local SQLite).
+- `npm --prefix apps/web run build` -> typecheck and Vite production build
+  passed (only the existing large-chunk warning).
+- `python -m alembic upgrade head` on a fresh temporary SQLite database ->
+  reached `20261224jd01` successfully.
+- `python -m tools.verification.commit_provenance --commit 48a5f710c` ->
+  PASS.
+- `python -m tools.ownership_index --check` -> current.
+- `git diff --check` -> clean.
+
+## NOT_RUN / limitations
+
+- Full unit/integration/browser suites, PostgreSQL migration execution, Docker
+  Compose, live providers and hosted `CI / required` were not run here.
+- gitleaks was not run locally; it runs only through the pinned Docker image
+  on a fresh temporary clone or in the CI secret-scan job.
+- Browser history is verified via the API `versions` endpoints called inside
+  the browser page; the existing panel files were left untouched to avoid open
+  PR #2058.
