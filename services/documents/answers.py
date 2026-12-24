@@ -40,12 +40,12 @@ _QUESTION_NEGATION = re.compile(
 )
 _FUZZY_FILLER_WORDS = frozenset({"a", "an", "the", "please"})
 _FOLDABLE_RUN = re.compile(r"[\x00-\u052f]+")
-_QUESTION_SEPARATOR = re.compile(
-    r"[\x00-\x22\x24-\x2a\x2c\x2d\x2f\x3a-\x60\x7b-\xa1\xa7\xab\xad\xb6\xb7\xbb\xbf\u1680"
-    r"\u2000-\u200b\u2010-\u2060\u3000-\u3003\u3008-\u3011\u3014-\u301f"
-    r"\ufeff\uff01\uff02\uff04-\uff0a\uff0c\uff0d\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]")
-# A word, with its "+"/"#" suffix and a leading "." only where it starts a name.
-_QUESTION_TOKEN = re.compile(r"(?:(?<![^ ])\.)?[^ +#.]+[+#]*")
+# The only characters a question key may discard: quotes, whitespace, and
+# sentence punctuation at the very end. Keep identical to the browser matcher.
+_QUESTION_QUOTES = re.compile(r"[\"'\xab\xbb\u2018-\u201f\u2039\u203a\u300c-\u300f\uff02\uff07]")
+_QUESTION_SPACE = "\t\n\v\f\r \x85\xa0\u1680" + "".join(map(chr, range(0x2000, 0x200B))) + "\u2028\u2029\u202f\u205f\u3000"
+_QUESTION_ENDING = ".?!\u2026\u3002\uff1f\uff01"
+_QUESTION_GAP = re.compile(f"[{_QUESTION_SPACE}]+")
 
 _EXPORT_LOCKS_GUARD = Lock()
 _EXPORT_LOCKS = {}
@@ -198,17 +198,19 @@ def _answer_export_path(application_root, version, file_name):
 
 
 def normalize_question(value):
-    """Fold case and listed punctuation; keep every other character.
+    """Fold case and spacing; discard nothing that could change the question.
 
-    Python and browsers ship different Unicode versions, so nothing here asks
-    for a character's category: a character neither side knows must not be
-    dropped, or two different questions would become equal. Case and NFC are
-    folded only below U+0530. Keep this identical to the browser matcher.
+    Only quotes, listed whitespace and sentence punctuation at the end are
+    dropped. Every other character stays, joined to its neighbour or as its own
+    token, so "C ++", "C" and ". NET" remain different. No Unicode category is
+    consulted, because Python and browsers ship different versions; case and
+    NFC are folded only below U+0530. Keep this identical to the browser matcher.
     """
     folded = _FOLDABLE_RUN.sub(
         lambda run: unicodedata.normalize("NFC", run[0]).lower(), value)
-    text = _QUESTION_SEPARATOR.sub(" ", folded.replace("\u266f", "#"))
-    return " ".join(_QUESTION_TOKEN.findall(text))
+    text = _QUESTION_QUOTES.sub(" ", folded.replace("\u266f", "#"))
+    text = text.rstrip(_QUESTION_SPACE + _QUESTION_ENDING)
+    return _QUESTION_GAP.sub(" ", text).strip(" ")
 
 
 _SEMANTIC_QUESTION_REWRITES = (
@@ -325,8 +327,8 @@ def match_answer_question(question, saved_question, minimum_confidence=0.75):
         score = 0.95
         return {"method": "CURATED_SEMANTIC", "score": score} if score >= minimum_confidence else None
 
-    left = normalized.split()
-    right = saved_normalized.split()
+    left = normalized.split(" ")
+    right = saved_normalized.split(" ")
     # Fuzzy matching allows only no-meaning filler word differences; token
     # substitutions, insertions and deletions of anything else are rejected.
     left_core = _fuzzy_core_tokens(left)

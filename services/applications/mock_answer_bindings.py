@@ -5,6 +5,7 @@ import math
 import re
 
 from packages.domain.safety import Fact
+from services.documents.answers import normalize_question
 
 
 MOCK_ANSWER_SLOTS = {
@@ -16,8 +17,8 @@ _ANSWER_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 
 
 def normalize_mock_question(value: str) -> str:
-    """Normalize punctuation and case only; do not apply semantic or fuzzy matching."""
-    return " ".join(re.findall(r"[a-z0-9]+", value.lower()))
+    """Use the shared question key; do not apply semantic or fuzzy matching."""
+    return normalize_question(value)
 
 
 def _matches_slot(answer: dict, slot_id: str, label: str) -> bool:

@@ -84,7 +84,7 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
         self.answers = [
             approved_answer("exact", "How many years of experience?"),
             approved_answer("normalized", "HOW MANY YEARS OF EXPERIENCE!"),
-            approved_answer("fuzzy", "How many years of professional experience have you had, please?"),
+            approved_answer("fuzzy", "How many years of professional experience have you had please?"),
             approved_answer("semantic", "Which programming languages have you used?"),
             approved_answer("conflict", "How many years of professional experience have you had?", "A different synthetic experience answer"),
             approved_answer("sensitive", "Do you have a medical condition?", "synthetic only"),
@@ -150,7 +150,7 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
     def test_conflicting_answers_fail_closed_without_disclosing_either_value(self):
         self.store.answers = [
             approved_answer(
-                "shared", "How many years of professional experience have you had, please?",
+                "shared", "How many years of professional experience have you had please?",
                 "shared synthetic experience answer",
             ),
             approved_answer(

@@ -118,7 +118,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
     def test_confidence_boundaries_manual_answers_and_external_submission_control(self):
         profile = dict(PROFILE, answers=[{
             'id': 'years-experience',
-            'question': 'How many years of professional experience have you had, please?',
+            'question': 'How many years of professional experience have you had please?',
             'text': 'Five synthetic years', 'source': 'Synthetic user review',
             'verified': True, 'user_approved': True, 'confidence': 85,
         }])
@@ -314,7 +314,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         profile = dict(PROFILE, answers=[
             {
                 'id': 'experience-years',
-                'question': 'How many years of professional experience have you had, please?',
+                'question': 'How many years of professional experience have you had please?',
                 'text': 'Seven synthetic years', 'source': 'Synthetic profile record',
                 'verified': True, 'user_approved': True, 'confidence': 94,
             },
@@ -383,7 +383,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(entries[0]['match_method'], 'FUZZY')
         self.assertGreaterEqual(entries[0]['match_score'], 0.75)
         self.assertEqual(entries[0]['saved_question'],
-                         'How many years of professional experience have you had, please?')
+                         'How many years of professional experience have you had please?')
         self.assertEqual(entries[0]['source'], 'Synthetic profile record')
         self.assertEqual(entries[0]['confidence'], 94)
         self.assertEqual(entries[1]['answer_id'], 'programming-languages')

@@ -1,0 +1,98 @@
+{
+ "different": [
+  [
+   "Have you used C ++?",
+   "Have you used C?"
+  ],
+  [
+   "Have you used C #?",
+   "Have you used C?"
+  ],
+  [
+   "Have you used C ++?",
+   "Have you used C #?"
+  ],
+  [
+   "Have you used F #?",
+   "Have you used F?"
+  ],
+  [
+   "Have you used . NET?",
+   "Have you used NET?"
+  ],
+  [
+   "Have you used ..NET?",
+   "Have you used NET?"
+  ],
+  [
+   "Have you used ..NET?",
+   "Have you used .NET?"
+  ],
+  [
+   "Have you used . NET?",
+   "Have you used .NET?"
+  ],
+  [
+   "Have you used C ++ ?",
+   "Have you used C?"
+  ],
+  [
+   "Have you used C + +?",
+   "Have you used C?"
+  ],
+  [
+   "Have you used # channels?",
+   "Have you used channels?"
+  ],
+  [
+   "Have you used A -B testing?",
+   "Have you used A B testing?"
+  ],
+  [
+   "Do you have C -- experience?",
+   "Do you have C experience?"
+  ],
+  [
+   "Are you level 5 +?",
+   "Are you level 5?"
+  ],
+  [
+   "Have you used R & D tools?",
+   "Have you used R D tools?"
+  ],
+  [
+   "Have you used (C)?",
+   "Have you used C?"
+  ],
+  [
+   "Country++",
+   "Country"
+  ],
+  [
+   "Country ++",
+   "Country"
+  ]
+ ],
+ "same": [
+  [
+   "HAVE YOU USED C++ ?",
+   "have you used c++"
+  ],
+  [
+   "Have you used \"C#\"?",
+   "Have you used C#."
+  ],
+  [
+   "Have you used  .NET?!",
+   "have you used\t.net"
+  ],
+  [
+   "Have you used C\u266f\u2026",
+   "Have you used C#"
+  ],
+  [
+   "Do you have a bachelor\u2019s degree?",
+   "do you have a bachelor's degree"
+  ]
+ ]
+}

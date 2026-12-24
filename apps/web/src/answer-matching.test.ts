@@ -27,7 +27,7 @@ describe('application answer question matching',()=>{
     const cases: [string,string,number][] = [
       [
         'How many years of professional experience have you had?',
-        'How many years of professional experience have you had, please?',
+        'How many years of professional experience have you had please?',
         0.9,
       ],
       [
@@ -214,27 +214,19 @@ describe('application answer question matching',()=>{
         'Have you completed your bachelor\u2019s degree?',
         'Have you earned a bachelor\u2019s degree?',
       ],
-      [
-        'What tech-stack have you worked with?',
-        'Which technology stack have you used?',
-      ],
-      [
-        'What job-title do you currently have?',
-        'What position do you currently have?',
-      ],
-      [
-        'Do you have experience, with Python in production?',
-        'Have you used Python in production?',
-      ],
-      [
-        'Do you have experience, using Python in production?',
-        'Have you used Python in production?',
-      ],
     ];
     for (const [question,saved] of cases) {
       expect(matchAnswerQuestion(question,saved))
         .toEqual({method:'CURATED_SEMANTIC',score:0.95});
     }
+  });
+
+  it('does not fold punctuation inside a question into a rewrite',()=>{
+    for(const [question,saved] of [
+      ['What tech-stack have you worked with?','Which technology stack have you used?'],
+      ['What job-title do you currently have?','What position do you currently have?'],
+      ['Do you have experience, with Python in production?','Have you used Python in production?'],
+    ]) expect(matchAnswerQuestion(question,saved)).toBeNull();
   });
 
   it('labels a safe cloud provider/platform paraphrase as curated semantic',()=>{
@@ -403,7 +395,7 @@ describe('application answer question matching',()=>{
 
   it('suggests only eligible answers and ranks exact matches before weaker matches',()=>{
     const bank=[
-      {id:'fuzzy',question:'How many years of professional experience have you had, please?',text:'seven years',source:'synthetic profile',confidence:91,verified:true,user_approved:true},
+      {id:'fuzzy',question:'How many years of professional experience have you had please?',text:'seven years',source:'synthetic profile',confidence:91,verified:true,user_approved:true},
       {id:'exact',question:'How many years of professional experience have you had?',text:'seven years',source:'synthetic profile',confidence:88,verified:true,user_approved:true},
       {id:'unverified',question:'How many years of professional experience have you had?',text:'unreviewed',source:'synthetic profile',confidence:99,verified:false,user_approved:true},
       {id:'low-confidence',question:'How many years of professional experience have you had?',text:'uncertain',source:'synthetic profile',confidence:79,verified:true,user_approved:true},

@@ -73,13 +73,46 @@ class AnswerMatchingTests(unittest.TestCase):
 
     def test_normalization_folds_equivalent_spellings_of_a_subject(self):
         for question, saved in (
-            ("Have you used (C#)?", "Have you used C\u266f?"),
-            ("Have you used .NET?", "have you used: .net"),
+            ("Have you used C#?", "Have you used C\u266f?"),
+            ("Have you used .NET?", "have you used .net"),
             ("Do you speak franc\u0327ais?", "Do you speak fran\u00e7ais?"),
         ):
             with self.subTest(question=question):
                 self.assertEqual(answers.normalize_question(question),
                                  answers.normalize_question(saved))
+
+    def test_shared_key_table(self):
+        root = Path(__file__).resolve().parents[2]
+        table = json.loads((root / "apps" / "web" / "src" / "answer-question-key-cases.json")
+                           .read_text(encoding="utf-8"))
+        for expected_same, name in ((False, "different"), (True, "same")):
+            for left, right in table[name]:
+                with self.subTest(left=left, right=right):
+                    self.assertEqual(answers.normalize_question(left)
+                                     == answers.normalize_question(right), expected_same)
+                    if not expected_same:
+                        self.assertIsNone(self.matcher()(left, right))
+                        self.assertIsNone(self.matcher()(right, left))
+
+    def test_inserting_any_kept_character_changes_the_key(self):
+        whitespace = set("\t\n\v\f\r \x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000")
+        whitespace.update(map(chr, range(0x2000, 0x200B)))
+        quotes = set("\"'\xab\xbb\u2039\u203a\u300c\u300d\u300e\u300f\uff02\uff07")
+        quotes.update(map(chr, range(0x2018, 0x2020)))
+        ending = set(".?!\u2026\u3002\uff1f\uff01")
+        key = answers.normalize_question
+        base = key("used c now")
+        unchanged = []
+        for point in range(0x110000):
+            char = chr(point)
+            if 0xD800 <= point <= 0xDFFF or char in whitespace or char in quotes:
+                continue
+            variants = [f"used c{char} now", f"used c {char} now", f"used {char}c now"]
+            if char not in ending:
+                variants.append(f"used c now{char}")
+            if any(key(variant) == base for variant in variants):
+                unchanged.append(hex(point))
+        self.assertEqual(unchanged[:20], [])
 
     def test_characters_unknown_to_either_runtime_stay_distinct(self):
         # Assigned after Unicode 15.0 (CJK extension I, new emoji, new case
@@ -111,7 +144,7 @@ class AnswerMatchingTests(unittest.TestCase):
             "const keys = [];\n"
             "for (let point = 0; point <= 0x10ffff; point++) {\n"
             "  if (point >= 0xd800 && point <= 0xdfff) continue;\n"
-            "  keys.push(normalizeAnswerQuestion('a' + String.fromCodePoint(point) + 'b'));\n"
+            "  const c = String.fromCodePoint(point); keys.push(['a' + c + 'b', 'a ' + c + ' b', 'a b' + c].map(normalizeAnswerQuestion));\n"
             "}\n"
             "process.stdout.write(JSON.stringify(keys));\n"
         )
@@ -124,7 +157,8 @@ class AnswerMatchingTests(unittest.TestCase):
         points = [point for point in range(0x110000) if not 0xD800 <= point <= 0xDFFF]
         different = [
             hex(point) for point, key in zip(points, json.loads(result.stdout.decode("utf-8")), strict=True)
-            if answers.normalize_question(f"a{chr(point)}b") != key
+            if [answers.normalize_question(text) for text in
+                (f"a{chr(point)}b", f"a {chr(point)} b", f"a b{chr(point)}")] != key
         ]
         self.assertEqual(different[:20], [])
 
@@ -132,7 +166,7 @@ class AnswerMatchingTests(unittest.TestCase):
         cases = (
             (
                 "How many years of professional experience have you had?",
-                "How many years of professional experience have you had, please?",
+                "How many years of professional experience have you had please?",
                 0.9,
             ),
             (
@@ -257,20 +291,24 @@ class AnswerMatchingTests(unittest.TestCase):
 
         self.assertEqual(result, {"method": "CURATED_SEMANTIC", "score": 0.95})
 
-    def test_semantic_matching_normalizes_punctuation_before_curated_rewrites(self):
-        cases = (
-            ("Have you completed your bachelor\u2019s degree?",
-             "Have you earned a bachelor's degree?"),
-            ("Have you completed your bachelor\u2019s degree?",
-             "Have you earned a bachelor\u2019s degree?"),
+    def test_punctuation_inside_a_question_is_not_folded_into_a_rewrite(self):
+        for question, saved_question in (
             ("What tech-stack have you worked with?",
              "Which technology stack have you used?"),
             ("What job-title do you currently have?",
              "What position do you currently have?"),
             ("Do you have experience, with Python in production?",
              "Have you used Python in production?"),
-            ("Do you have experience, using Python in production?",
-             "Have you used Python in production?"),
+        ):
+            with self.subTest(question=question):
+                self.assertIsNone(self.matcher()(question, saved_question))
+
+    def test_semantic_matching_folds_quotes_before_curated_rewrites(self):
+        cases = (
+            ("Have you completed your bachelor\u2019s degree?",
+             "Have you earned a bachelor's degree?"),
+            ("Have you completed your bachelor\u2019s degree?",
+             "Have you earned a bachelor\u2019s degree?"),
         )
         for question, saved_question in cases:
             with self.subTest(question=question):
@@ -327,7 +365,7 @@ class AnswerMatchingTests(unittest.TestCase):
             ["Have you supported clients in Lackawanna County offices?",
              "Have you supported clients in county offices?"],
             ["How many years of professional experience have you had?",
-             "How many years of professional experience have you had, please?"],
+             "How many years of professional experience have you had please?"],
             ["Please describe the tools and skills that you use.",
              "Describe tools and skills that you use."],
             ["Have you used a Python framework?",

@@ -42,7 +42,7 @@ class ApplicationAnswerMatchingReviewFlowBrowserTests(unittest.TestCase):
                 },
                 {
                     "id": "fuzzy-experience",
-                    "question": "How many years of professional experience have you had, please?",
+                    "question": "How many years of professional experience have you had please?",
                     "text": "I have five years of synthetic professional experience.",
                     "source": "Synthetic user-authored fuzzy evidence",
                     "verified": True,

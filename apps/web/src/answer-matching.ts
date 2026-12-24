@@ -32,16 +32,23 @@ const privateOrLegalQuestion = /\b(?:national origin|military service|served in 
 export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value);
 const isNegatedQuestion = (value:string) => questionNegation.test(value);
 
-// Fold case and listed punctuation; keep every other character. Browsers and
-// Python ship different Unicode versions, so nothing here asks for a character's
-// category: an unknown character must never make two questions equal. Case and
-// NFC are folded only below U+0530. Identical to the backend's normalize_question.
+// Fold case and spacing; discard nothing that could change the question. Only
+// quotes, listed whitespace and sentence punctuation at the end are dropped, so
+// "C ++", "C" and ". NET" remain different. No Unicode category is consulted,
+// because Python and browsers ship different versions; case and NFC are folded
+// only below U+0530. Identical to the backend's normalize_question.
 const foldableRun = /[\x00-\u052f]+/gu;
-const questionSeparator = /[\x00-\x22\x24-\x2a\x2c\x2d\x2f\x3a-\x60\x7b-\xa1\xa7\xab\xad\xb6\xb7\xbb\xbf\u1680\u2000-\u200b\u2010-\u2060\u3000-\u3003\u3008-\u3011\u3014-\u301f\ufeff\uff01\uff02\uff04-\uff0a\uff0c\uff0d\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/gu;
-export const normalizeAnswerQuestion = (value:string) => value
-  .replace(foldableRun,run=>run.normalize('NFC').toLowerCase())
-  .replace(/\u266f/g,'#').replace(questionSeparator,' ')
-  .match(/(?:(?<![^ ])\.)?[^ +#.]+[+#]*/g)?.join(' ')||'';
+const questionQuotes = /["'\xab\xbb\u2018-\u201f\u2039\u203a\u300c-\u300f\uff02\uff07]/gu;
+const questionSpace = '\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000';
+const questionEnding = '.?!\u2026\u3002\uff1f\uff01';
+const questionGap = new RegExp(`[${questionSpace}]+`,'u');
+export const normalizeAnswerQuestion = (value:string) => {
+  const text=value.replace(foldableRun,run=>run.normalize('NFC').toLowerCase())
+    .replace(/\u266f/g,'#').replace(questionQuotes,' ');
+  let end=text.length;
+  while(end&&(questionSpace+questionEnding).includes(text[end-1]))end--;
+  return text.slice(0,end).split(questionGap).filter(Boolean).join(' ');
+};
 
 export const sameAnswerQuestion = (left:string,right:string) => {
   const key=normalizeAnswerQuestion(left);
