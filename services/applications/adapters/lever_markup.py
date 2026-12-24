@@ -18,7 +18,14 @@ _DISCARDED_KEYS = {
     "current_answer", "selected_answer",
 }
 _HTML_ATTRIBUTES = {"name", "id", "for", "placeholder", "aria-label", "type"}
-_IGNORED_CONTENT = {"script", "style", "noscript", "template"}
+# Elements whose contents are raw text (or inert template/noscript content).
+# HTMLParser only treats script/style as CDATA, and only when written with a
+# start tag rather than self-closing syntax. Track the rest here so markup-like
+# applicant values are never parsed as form metadata.
+_IGNORED_CONTENT = {
+    "script", "style", "noscript", "template", "title", "xmp", "iframe",
+    "noembed", "noframes", "plaintext",
+}
 _CHALLENGE_MARKERS = (
     "captcha", "recaptcha", "hcaptcha", "turnstile", "challenge", "cloudflare",
     "cf-chl-", "datadome", "perimeterx", "arkose", "funcaptcha", "geetest", "bot-check",
@@ -102,10 +109,10 @@ class _StaticFormParser(HTMLParser):
 
         all_attrs = {str(key).casefold(): str(value or "") for key, value in attrs}
 
+        if self.ignored_stack:
+            return
         if tag in _IGNORED_CONTENT:
             self.ignored_stack.append(tag)
-            return
-        if self.ignored_stack:
             return
 
         if tag == "form":
@@ -115,6 +122,8 @@ class _StaticFormParser(HTMLParser):
         if not self.active_form:
             if tag in {"input", "select", "textarea"}:
                 self.outside_form_controls = True
+            if tag == "textarea":
+                self.ignored_stack.append("textarea")
             return
 
         role = all_attrs.get("role", "").casefold()
@@ -142,6 +151,11 @@ class _StaticFormParser(HTMLParser):
                     self.select_index = len(self.controls) - 1
                 for label in self.label_stack:
                     label["wrapped_index"] = len(self.controls) - 1
+            if tag == "textarea":
+                # A textarea's initial content is its value, not a label or
+                # markup. Consume it until the matching end tag. Self-closing
+                # textarea syntax does not close the element in HTML.
+                self.ignored_stack.append("textarea")
 
         if tag == "label":
             self.label_stack.append({
@@ -152,9 +166,17 @@ class _StaticFormParser(HTMLParser):
             if self.option_index < len(self.controls):
                 self.controls[self.option_index]["options"].append("")
 
+    def handle_startendtag(self, tag, attrs):
+        # HTML ignores the trailing slash on non-void start tags. Treat
+        # self-closing syntax as an opening tag so raw-text elements are not
+        # immediately closed and their contents are never parsed as controls.
+        self.handle_starttag(tag, attrs)
+
     def handle_endtag(self, tag):
         tag = tag.casefold()
         if self.ignored_stack:
+            if self.ignored_stack[-1] == "plaintext":
+                return
             if tag == self.ignored_stack[-1]:
                 self.ignored_stack.pop()
             return

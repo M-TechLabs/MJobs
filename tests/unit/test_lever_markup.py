@@ -41,6 +41,80 @@ class LeverMarkupTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_ANSWER", serialized)
         self.assertNotIn('"value"', serialized)
 
+    def test_raw_text_textarea_content_never_leaks_into_metadata_or_labels(self):
+        markup = (
+            '<form><textarea name="cover">PRIVATE <input id="PRIVATE_ID" '
+            'name="PRIVATE_NAME" value="PRIVATE_VALUE"></textarea>'
+            '<input name="email"></form>'
+        )
+
+        result = analyze_lever_markup(markup)
+
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual([field["name"] for field in result["fields"]],
+                         ["cover", "email"])
+        serialized = json.dumps(result)
+        for secret in ("PRIVATE", "PRIVATE_ID", "PRIVATE_NAME", "PRIVATE_VALUE"):
+            self.assertNotIn(secret, serialized)
+
+        wrapped = analyze_lever_markup(
+            '<form><label>Cover letter <textarea name="cover">PRIVATE_ANSWER'
+            '</textarea></label><input name="email"></form>'
+        )
+        self.assertEqual(wrapped["status"], "PASS")
+        self.assertEqual(wrapped["fields"][0]["labels"], ["Cover letter"])
+        self.assertNotIn("PRIVATE_ANSWER", json.dumps(wrapped))
+
+    def test_self_closing_textarea_is_treated_as_open_raw_text(self):
+        unclosed = analyze_lever_markup(
+            '<form><textarea name="cover"/><input id="PRIVATE_ID" '
+            'name="PRIVATE_NAME"><input name="email"></form>'
+        )
+        self.assertEqual(unclosed["status"], "UNKNOWN")
+        self.assertEqual(unclosed["reason"], "MARKUP_PARSE_FAILED")
+        self.assertEqual(unclosed["fields"], [])
+        self.assertNotIn("PRIVATE", json.dumps(unclosed))
+
+        closed = analyze_lever_markup(
+            '<form><textarea name="cover"/>PRIVATE <input id="PRIVATE_ID" '
+            'name="PRIVATE_NAME"></textarea><input name="email"></form>'
+        )
+        self.assertEqual(closed["status"], "PASS")
+        self.assertEqual([field["name"] for field in closed["fields"]],
+                         ["cover", "email"])
+        self.assertNotIn("PRIVATE", json.dumps(closed))
+
+    def test_raw_text_title_xmp_and_iframe_contents_are_ignored(self):
+        for tag in ("title", "xmp", "iframe"):
+            with self.subTest(tag=tag):
+                markup = (
+                    f'<form><{tag}><input id="PRIVATE_ID" name="PRIVATE_NAME">'
+                    f'</{tag}><input name="email"></form>'
+                )
+                result = analyze_lever_markup(markup)
+                self.assertEqual(result["status"], "PASS")
+                self.assertEqual([field["name"] for field in result["fields"]],
+                                 ["email"])
+                self.assertNotIn("PRIVATE", json.dumps(result))
+
+    def test_self_closing_style_is_raw_text_and_fails_closed_when_unclosed(self):
+        unclosed = analyze_lever_markup(
+            '<form><style/><input id="PRIVATE_ID" name="PRIVATE_NAME">'
+            '<input name="email"></form>'
+        )
+        self.assertEqual(unclosed["status"], "UNKNOWN")
+        self.assertEqual(unclosed["reason"], "MARKUP_PARSE_FAILED")
+        self.assertEqual(unclosed["fields"], [])
+        self.assertNotIn("PRIVATE", json.dumps(unclosed))
+
+        closed = analyze_lever_markup(
+            '<form><style/><input id="PRIVATE_ID" name="PRIVATE_NAME"></style>'
+            '<input name="email"></form>'
+        )
+        self.assertEqual(closed["status"], "PASS")
+        self.assertEqual([field["name"] for field in closed["fields"]], ["email"])
+        self.assertNotIn("PRIVATE", json.dumps(closed))
+
     def test_markup_sensitive_labels_are_classified_without_answer_text(self):
         result = analyze_lever_markup(
             '<form><label for="ssn">Social Security number</label>'

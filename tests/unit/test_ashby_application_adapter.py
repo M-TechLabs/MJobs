@@ -285,6 +285,62 @@ class AshbyApplicationAdapterTests(unittest.TestCase):
                 for secret in ("PRIVATE_ANSWER", "PRIVATE_CHALLENGE", "work authorization"):
                     self.assertNotIn(secret, json.dumps(report))
 
+    def test_raw_text_and_self_closing_markup_never_leak_applicant_values(self):
+        probes = {
+            "textarea markup": (
+                '<form><textarea name="cover">PRIVATE_ANSWER <input '
+                'id="PRIVATE_ID" name="PRIVATE_NAME" value="PRIVATE_VALUE">'
+                '</textarea><input id="email" name="email" type="email"></form>',
+                "REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW",
+                ["cover", "email"],
+            ),
+            "self-closing textarea": (
+                '<form><textarea name="cover"/><input id="PRIVATE_ID" '
+                'name="PRIVATE_NAME"><input id="email" name="email" '
+                'type="email"></form>',
+                "REVIEW_REQUIRED", "MARKUP_PARSE_FAILED", [],
+            ),
+            "wrapped-label textarea": (
+                '<form><label>Cover letter <textarea name="cover">'
+                'PRIVATE_ANSWER</textarea></label><input id="email" '
+                'name="email" type="email"></form>',
+                "REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW",
+                ["cover", "email"],
+            ),
+            "raw title": (
+                '<form><title><input id="PRIVATE_ID" name="PRIVATE_NAME">'
+                '</title><input id="email" name="email" type="email"></form>',
+                "ANALYZED", None, ["email"],
+            ),
+            "raw xmp": (
+                '<form><xmp><input id="PRIVATE_ID" name="PRIVATE_NAME"></xmp>'
+                '<input id="email" name="email" type="email"></form>',
+                "ANALYZED", None, ["email"],
+            ),
+            "raw iframe": (
+                '<form><iframe><input id="PRIVATE_ID" name="PRIVATE_NAME">'
+                '</iframe><input id="email" name="email" type="email"></form>',
+                "ANALYZED", None, ["email"],
+            ),
+            "self-closing style": (
+                '<form><style/><input id="PRIVATE_ID" name="PRIVATE_NAME">'
+                '<input id="email" name="email" type="email"></form>',
+                "REVIEW_REQUIRED", "MARKUP_PARSE_FAILED", [],
+            ),
+        }
+
+        for name, (markup, status, reason, names) in probes.items():
+            with self.subTest(name=name):
+                report = self.adapter.analyze_form(markup, route_url=self.route)
+                self.assertEqual(report["status"], status)
+                self.assertEqual(report["reason"], reason)
+                self.assertEqual([field["name"] for field in report["fields"]], names)
+                serialized = json.dumps(report)
+                for secret in (
+                    "PRIVATE_ANSWER", "PRIVATE_ID", "PRIVATE_NAME", "PRIVATE_VALUE",
+                ):
+                    self.assertNotIn(secret, serialized)
+
     def test_unsupported_route_and_invalid_markup_return_fixed_value_free_reports(self):
         self.assertEqual(self.adapter.analyze_form(
             "<form></form>", route_url="https://jobs.ashbyhq.com.attacker.test/example/job",
