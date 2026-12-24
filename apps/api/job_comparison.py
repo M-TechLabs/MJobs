@@ -59,12 +59,18 @@ def _comparison_service():
         raise HTTPException(status_code=503, detail={"code": "JOB_COMPARISON_SERVICE_UNAVAILABLE"}) from exc
 
 
-def _scoring_snapshot(search_criteria: Any, match: Mapping[str, Any]) -> list[dict]:
+def _scoring_snapshot(search_criteria: Any, match: Mapping[str, Any], *,
+                      job: Mapping[str, Any] | None = None,
+                      profile: Mapping[str, Any] | None = None,
+                      feedback_preferences=None) -> list[dict]:
     """Project and validate immutable contribution provenance for a saved match."""
     from apps.api.matching_explanations import (
         _current_resolution,
+        _number,
+        _scoring_method_receipt,
         _stored_contributions,
         _validate_contribution_score,
+        _validate_current_evidence,
     )
 
     score = match["score"]
@@ -73,11 +79,23 @@ def _scoring_snapshot(search_criteria: Any, match: Mapping[str, Any]) -> list[di
     components = match["components"]
     if not isinstance(components, dict):
         _error(409, "JOB_COMPARISON_STALE_CONTEXT")
-    allow_feedback = components.get("scoring_method_version") == SCORING_METHOD_VERSION
+    method_version, method_scope, deduction_points = _scoring_method_receipt(components)
+    allow_feedback = method_version == SCORING_METHOD_VERSION
     resolution = _current_resolution(search_criteria)
     saved_profile = components.get("scoring_profile")
     if saved_profile is not None and not isinstance(saved_profile, dict):
         _error(409, "JOB_COMPARISON_STALE_CONTEXT")
+    if (resolution.profile is not None or method_version == SCORING_METHOD_VERSION
+            or bool(feedback_preferences)
+            or (method_scope == "ordinary"
+                and "feedback_preference_score" in components)):
+        if not isinstance(job, Mapping) or not isinstance(profile, Mapping):
+            _error(409, "JOB_COMPARISON_STALE_CONTEXT")
+        _validate_current_evidence(
+            job, profile, search_criteria, match,
+            method_version=method_version, scope=method_scope,
+            feedback_preferences=feedback_preferences,
+        )
     if resolution.profile is None:
         if saved_profile is not None and saved_profile.get("selection") != "LEGACY_DEFAULT":
             _error(409, "JOB_COMPARISON_STALE_CONTEXT")
@@ -85,9 +103,15 @@ def _scoring_snapshot(search_criteria: Any, match: Mapping[str, Any]) -> list[di
             components, resolution, allow_feedback=allow_feedback,
         )
         if not contributions:
+            baseline = (
+                components.get("score_before_preferred_denial")
+                if method_version == SCORING_METHOD_VERSION else score
+            )
+            if not _number(baseline):
+                _error(409, "JOB_COMPARISON_STALE_CONTEXT")
             contributions = [{
-                "dimension": "skills", "weight": 100.0, "raw_score": score,
-                "weighted_contribution": score,
+                "dimension": "skills", "weight": 100.0, "raw_score": baseline,
+                "weighted_contribution": baseline,
                 "explanation": "The saved deterministic match score is preserved because no scoring profile was selected.",
                 "provenance": {"source": "LEGACY_MATCH_BASELINE"},
             }]
@@ -103,7 +127,16 @@ def _scoring_snapshot(search_criteria: Any, match: Mapping[str, Any]) -> list[di
             components, resolution, allow_feedback=allow_feedback,
         )
     _validate_contribution_score(
-        score, contributions, resolution, allow_feedback=allow_feedback,
+        score, contributions, resolution,
+        deduction_points=deduction_points, allow_feedback=allow_feedback,
+        feedback_receipt=(
+            components.get("feedback_preference_score")
+            if method_scope == "ordinary" and method_version == SCORING_METHOD_VERSION
+            else None
+        ),
+        feedback_scope=(
+            "ordinary" if method_version == SCORING_METHOD_VERSION else "legacy"
+        ),
     )
     return contributions
 
@@ -218,6 +251,12 @@ def create_job_comparison_router(
             matches_by_job = {}
             for match in match_rows:
                 matches_by_job.setdefault(match["job_id"], []).append(match)
+            from services.matching.user_match_feedback import (
+                list_feedback_preferences_on,
+            )
+            feedback_preferences = list_feedback_preferences_on(
+                connection, profile_id,
+            )["items"]
 
             snapshots = []
             for job_id in request.job_ids:
@@ -239,7 +278,10 @@ def create_job_comparison_router(
                     contributions = []
                 else:
                     try:
-                        contributions = _scoring_snapshot(search["criteria"], match)
+                        contributions = _scoring_snapshot(
+                            search["criteria"], match, job=job, profile=profile,
+                            feedback_preferences=feedback_preferences,
+                        )
                     except HTTPException as exc:
                         if exc.status_code == 409:
                             _error(409, "JOB_COMPARISON_STALE_CONTEXT")

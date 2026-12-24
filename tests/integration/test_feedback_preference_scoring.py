@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from apps.api.matching_explanations import create_matching_explanations_router
-from apps.api.job_comparison import _scoring_snapshot
+from apps.api.job_comparison import _scoring_snapshot, create_job_comparison_router
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from services.discovery.matching import recalculate
@@ -25,7 +25,7 @@ from services.matching.saved_search_results import (
     read_latest_captured_results,
 )
 from services.matching.user_match_feedback import (
-    apply_feedback_preference, record_feedback,
+    apply_feedback_preference, list_feedback_preferences, record_feedback,
 )
 
 
@@ -77,6 +77,7 @@ class FeedbackPreferenceScoringIntegrationTests(unittest.TestCase):
         recalculate(self.store, "other")
         app = FastAPI()
         app.include_router(create_matching_explanations_router(self.store))
+        app.include_router(create_job_comparison_router(self.store))
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
 
@@ -359,6 +360,7 @@ class FeedbackPreferenceScoringIntegrationTests(unittest.TestCase):
         self.assertEqual(breakdown["negative_factors"][0]["points"], -6.52)
 
     def test_match_explanation_api_readback_is_current_and_detects_preference_changes(self):
+        profile = self.store.profile("fixture")
         self._apply("aligned-job", "BAD_SALARY", "salary", "increase", "api-salary")
         self._rescore_selected_search()
         url = (
@@ -376,6 +378,13 @@ class FeedbackPreferenceScoringIntegrationTests(unittest.TestCase):
         self.assertEqual(self._matches(), before_read)
         snapshot = _scoring_snapshot(
             self._criteria(), before_read["mismatch-job"],
+            job=next(
+                job for job in self._raw_jobs() if job["id"] == "mismatch-job"
+            ),
+            profile=profile,
+            feedback_preferences=list_feedback_preferences(
+                self.store, "fixture",
+            )["items"],
         )
         assert any(
             row["dimension"] == "feedback_preference_salary" for row in snapshot
@@ -385,6 +394,15 @@ class FeedbackPreferenceScoringIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(breakdown["state"], "READY")
         self.assertEqual(breakdown["total_score"], body["score"])
+
+        compare_url = (
+            "/profiles/fixture/search-profiles/feedback-search/jobs/compare"
+        )
+        compared = self.client.post(compare_url, json={
+            "job_ids": ["aligned-job", "mismatch-job"],
+        })
+        self.assertEqual(compared.status_code, 200, compared.text)
+        self.assertIn("jobs", compared.json())
 
         # A new reviewed preference without rescoring makes the saved
         # explanation fail closed as stale instead of claiming a current score.
@@ -398,6 +416,14 @@ class FeedbackPreferenceScoringIntegrationTests(unittest.TestCase):
             stale.json()["detail"]["code"], "MATCH_EXPLANATION_STALE_CONTEXT",
         )
         self.assertEqual(self._matches(), before_read)
+        stale_compare = self.client.post(compare_url, json={
+            "job_ids": ["aligned-job", "mismatch-job"],
+        })
+        self.assertEqual(stale_compare.status_code, 409, stale_compare.text)
+        self.assertEqual(
+            stale_compare.json()["detail"]["code"],
+            "JOB_COMPARISON_STALE_CONTEXT",
+        )
 
         self._rescore_selected_search()
         refreshed = self.client.get(url)
@@ -443,6 +469,22 @@ class FeedbackPreferenceScoringIntegrationTests(unittest.TestCase):
         self.assertEqual(
             read_latest_captured_results(self.store, "fixture", "feedback-search"),
             {key: value for key, value in persisted.items() if key != "replayed"},
+        )
+
+        legacy_context = {
+            key: value for key, value in context_before.items()
+            if key != "feedback_preferences_sha256"
+        }
+        legacy_results = deepcopy(results)
+        legacy_persisted = persist_captured_results(
+            self.store, context=legacy_context, request_id="legacy-context",
+            evaluated_at=datetime(2026, 12, 20, 12, 0, 0, 500000, tzinfo=timezone.utc),
+            results=legacy_results,
+        )
+        self.assertEqual(legacy_persisted["context"], legacy_context)
+        self.assertEqual(
+            read_latest_captured_results(self.store, "fixture", "feedback-search"),
+            {key: value for key, value in legacy_persisted.items() if key != "replayed"},
         )
 
         self._apply("aligned-job", "BAD_SALARY", "salary", "increase", "context-salary")
@@ -512,11 +554,14 @@ class FeedbackPreferenceScoringIntegrationTests(unittest.TestCase):
         job_id = captured["job"]["id"]
         match = captured["job"]["match"]
         receipt = match["components"]["feedback_preference_score"]
-        self.assertEqual(receipt["scope"], "legacy")
+        self.assertEqual(receipt["scope"], "ordinary")
+        self.assertEqual(
+            match["components"]["scoring_method_version"], "preferred-denial-points-v1",
+        )
         self.assertEqual(
             validate_feedback_receipt(
                 receipt["score_before_feedback_preferences"], receipt,
-                expected_scope="legacy",
+                expected_scope="ordinary",
             ),
             match["score"],
         )
@@ -531,6 +576,34 @@ class FeedbackPreferenceScoringIntegrationTests(unittest.TestCase):
         self.assertEqual(body["score"], match["score"])
         self.assertEqual(
             body["scoring_contributions"][0]["raw_score"], match["score"],
+        )
+
+    def test_preparation_admission_snapshot_uses_feedback_adjusted_score(self):
+        from services.matching.preparation_priority import admission_snapshot
+
+        profile = self.store.profile("fixture")
+        job = next(
+            row for row in self._raw_jobs() if row["id"] == "mismatch-job"
+        )
+        baseline = admission_snapshot(
+            job, profile, "2026-12-24T01:00:00+00:00",
+        )
+        self.assertEqual(baseline["match_score"], 50.0)
+        self._apply(
+            "aligned-job", "BAD_SALARY", "salary", "increase",
+            "preparation-salary",
+        )
+        recalculate(self.store, "fixture")
+        adjusted = admission_snapshot(
+            job, profile, "2026-12-24T01:00:00+00:00",
+            feedback_preferences=list_feedback_preferences(
+                self.store, "fixture",
+            )["items"],
+        )
+        self.assertEqual(adjusted["match_score"], 43.48)
+        self.assertEqual(
+            adjusted["match_score"],
+            self._matches()["mismatch-job"]["score"],
         )
 
 

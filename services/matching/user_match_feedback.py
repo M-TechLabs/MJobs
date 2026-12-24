@@ -315,12 +315,13 @@ def list_feedback_preferences(store, profile_id: str, *, connection=None) -> dic
     """
     profile_id = _required_identifier(profile_id, "profile_id")
     if connection is not None:
-        return _list_feedback_preferences_on(connection, profile_id)
+        return list_feedback_preferences_on(connection, profile_id)
     with store.engine.connect() as owned_connection:
-        return _list_feedback_preferences_on(owned_connection, profile_id)
+        return list_feedback_preferences_on(owned_connection, profile_id)
 
 
-def _list_feedback_preferences_on(connection, profile_id: str) -> dict:
+def list_feedback_preferences_on(connection, profile_id: str) -> dict:
+    """Return profile-scoped reviewed preferences using one supplied connection."""
     exists = connection.execute(select(m.profiles.c.id).where(
         m.profiles.c.id == profile_id)).scalar_one_or_none()
     if exists is None:

@@ -572,7 +572,8 @@ def _prepare_aggregator_bootstrap_hints(store, source, profile, normalized, chec
     )
     from services.company_discovery.requests import _authorize_discovery_request
     from services.company_discovery.public_client import PublicFetchError
-    from services.discovery.matching import build_explanation
+    from services.discovery.matching import score_ordinary_match
+    from services.matching.user_match_feedback import list_feedback_preferences_on
 
     # YubHub supplies the exact outbound link in its bounded response.
     # Skip unsupported ATS links before allocating the same two child slots.
@@ -591,6 +592,9 @@ def _prepare_aggregator_bootstrap_hints(store, source, profile, normalized, chec
         if connection.execute(select(m.profiles.c.version).where(
                 m.profiles.c.id == profile['id'])).scalar_one_or_none() != profile['version']:
             return {}
+        feedback_preferences = list_feedback_preferences_on(
+            connection, profile['id'],
+        )["items"]
         existing = set(connection.execute(select(m.companies.c.id).where(
             m.companies.c.id.in_(sorted(company_ids)))).scalars())
         terminal = _terminal_bootstrap_heads(connection, source, profile, company_ids)
@@ -603,7 +607,9 @@ def _prepare_aggregator_bootstrap_hints(store, source, profile, normalized, chec
             if company_id in attempted_companies or job['attributes'].get('fictional'):
                 continue
             if company_id in existing:
-                score = build_explanation(job, profile)['score']
+                score = score_ordinary_match(
+                    job, profile, feedback_preferences=feedback_preferences,
+                )['score']
                 minimum = policy.get('minimum_match_for_discovery', 60)
                 # An unavailable score cannot satisfy an admission threshold.
                 # Preserve a measured zero when a caller explicitly sets zero.

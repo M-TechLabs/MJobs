@@ -601,6 +601,7 @@ def create_matching_explanations_router(store) -> APIRouter:
                 }]
         if (resolution.profile is not None
                 or method_version == SCORING_METHOD_VERSION
+                or bool(feedback_preferences)
                 or (method_scope == "ordinary"
                     and "feedback_preference_score" in components)):
             _validate_current_evidence(

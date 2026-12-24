@@ -705,6 +705,31 @@ def build_explanation(
     }
 
 
+def score_ordinary_match(job, profile, *, feedback_preferences=None):
+    """Build one persisted ordinary match explanation with reviewed feedback.
+
+    All persisted ordinary match writers use this single current-method path so
+    refreshes and rescoring cannot silently replace a feedback-adjusted score
+    with the raw skill baseline or drop its reproducible receipt.
+    """
+    from services.matching.feedback_scoring import (
+        apply_feedback_preferences_to_ordinary_score,
+    )
+
+    explanation = build_explanation(
+        job, profile, scoring_method_version=SCORING_METHOD_VERSION,
+    )
+    if feedback_preferences is not None:
+        score, components = apply_feedback_preferences_to_ordinary_score(
+            job, profile, explanation["score"], explanation["components"],
+            feedback_preferences, scope="ordinary",
+        )
+        explanation = {
+            **explanation, "score": score, "components": components,
+        }
+    return explanation
+
+
 MAX_CANDIDATE_JOB_IDS = 10_000
 MAX_JOB_ID_LENGTH = 128
 JOB_ID_QUERY_CHUNK_SIZE = 500
@@ -744,29 +769,28 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
                 m.profiles.c.id == profile_id
             ).with_for_update()).scalar_one()
         profile = store.profile(profile_id, profile_version, connection=connection)
-        from services.matching.user_match_feedback import list_feedback_preferences
-        from services.matching.feedback_scoring import (
-            apply_feedback_preferences_to_ordinary_score,
-        )
-        feedback_preferences = list_feedback_preferences(
-            store, profile_id, connection=connection,
+        from services.matching.user_match_feedback import list_feedback_preferences_on
+        feedback_preferences = list_feedback_preferences_on(
+            connection, profile_id,
         )["items"]
         job_ids = []
         for job in _candidate_jobs(connection, candidate_job_ids):
             check()
-            explanation = build_explanation(
-                job, profile,
-                scoring_method_version=(
-                    LEGACY_SCORING_METHOD_VERSION
-                    if scoring_criteria is not None else SCORING_METHOD_VERSION
-                ),
-            )
-            baseline_score = explanation["score"]
-            has_numeric_baseline = (type(baseline_score) in (int, float)
-                                    and isfinite(baseline_score))
-            selected_search_unavailable = (scoring_criteria is not None
-                                           and not has_numeric_baseline)
-            if scoring_criteria is not None and has_numeric_baseline:
+            if scoring_criteria is None:
+                explanation = score_ordinary_match(
+                    job, profile, feedback_preferences=feedback_preferences,
+                )
+                baseline_score = explanation["score"]
+                selected_search_unavailable = False
+            else:
+                explanation = build_explanation(
+                    job, profile, scoring_method_version=LEGACY_SCORING_METHOD_VERSION,
+                )
+                baseline_score = explanation["score"]
+                has_numeric_baseline = (type(baseline_score) in (int, float)
+                                        and isfinite(baseline_score))
+                selected_search_unavailable = not has_numeric_baseline
+            if scoring_criteria is not None and not selected_search_unavailable:
                 from services.matching.selected_search_scoring import compose_selected_search_match
                 composed = compose_selected_search_match(
                     job, {"score": baseline_score}, scoring_criteria,
@@ -783,15 +807,6 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
                     "scoring_profile": composed["scoring_profile"],
                     "scoring_contributions": composed["scoring_contributions"],
                 }
-            elif has_numeric_baseline and feedback_preferences:
-                final_score, versioned_components = (
-                    apply_feedback_preferences_to_ordinary_score(
-                        job, profile, explanation["score"], explanation["components"],
-                        feedback_preferences, scope="ordinary",
-                    )
-                )
-                explanation["score"] = final_score
-                explanation["components"] = versioned_components
             had_profile_match = connection.execute(select(m.matches.c.id).where(
                 m.matches.c.job_id == job["id"],
                 m.matches.c.profile_id == profile_id,
