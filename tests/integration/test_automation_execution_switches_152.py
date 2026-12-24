@@ -291,6 +291,59 @@ class QueuedCompanyMonitoringSwitchTests(unittest.TestCase):
         self.assertEqual(self.store.count("source_quality_observations"), 0)
         self.assertIsNone(self.fixture.monitor()["completed_operation_id"])
 
+    def queued_automatic_rediscovery(self):
+        self.fixture.configure()
+        self.fixture.pages["/careers"] = (
+            '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
+        )
+        from services.company_discovery.monitoring import schedule_company_sources
+        scheduled = schedule_company_sources(self.store)["scheduled"]
+        self.assertEqual(len(scheduled), 1)
+        with patch.dict(os.environ, self.fixture.env), patch.object(
+            PublicCompanyClient, "_request_once", self.fixture.fetch,
+        ):
+            refresh_result = execute_operation(scheduled[0]["operation_id"])
+        self.assertEqual(refresh_result["status"], "BLOCKED", refresh_result)
+        monitor = self.fixture.monitor()
+        self.assertEqual(monitor["status"], "REDISCOVERY_REQUIRED")
+        operation_id = monitor["rediscovery_operation_id"]
+        self.assertIsNotNone(operation_id)
+        with self.store.engine.connect() as connection:
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one()
+        self.assertEqual(operation["kind"], "COMPANY_DISCOVER")
+        self.assertIsNone(operation["params"].get("profile_id"))
+        return operation_id
+
+    def assert_automatic_rediscovery_fails_closed(self, operation_id):
+        with patch.dict(os.environ, self.fixture.env), patch.object(
+            PublicCompanyClient, "_request_once",
+            side_effect=AssertionError("automatic rediscovery must not fetch without a profile binding"),
+        ) as fetch:
+            result = execute_operation(operation_id)
+
+        self.assertEqual(result["status"], "BLOCKED", result)
+        self.assertEqual(result["error_category"], "AUTOMATION_COMPANY_DISCOVERY_DISABLED")
+        fetch.assert_not_called()
+        with self.store.engine.connect() as connection:
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one()
+        self.assertEqual(operation["state"], "BLOCKED")
+        self.assertEqual(operation["error"], "AUTOMATION_COMPANY_DISCOVERY_DISABLED")
+
+    def test_automatic_rediscovery_without_profile_binding_fails_closed_before_egress(self):
+        operation_id = self.queued_automatic_rediscovery()
+
+        self.assert_automatic_rediscovery_fails_closed(operation_id)
+
+    def test_automatic_rediscovery_without_profile_binding_fails_closed_when_switch_is_off(self):
+        operation_id = self.queued_automatic_rediscovery()
+        save_switches(self.store, company_discovery_enabled=False)
+
+        self.assert_automatic_rediscovery_fails_closed(operation_id)
+
 
 if __name__ == "__main__":
     unittest.main()

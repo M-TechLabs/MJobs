@@ -82,9 +82,12 @@ def require_operation_global_switches(store, operation: dict) -> None:
         return
     profile_ids = _operation_profile_ids(operation)
     if not profile_ids:
-        # Legacy malformed operations without a profile binding keep their
-        # existing validation outcome instead of being mislabeled.
-        return
+        # Without a profile binding, a profile-scoped switch cannot be proven
+        # ON for this switch-governed operation. Fail closed before any work.
+        code = switch_names[0].removesuffix("_enabled").upper()
+        raise GlobalAutomationSwitchDisabled(
+            f"AUTOMATION_{code}_DISABLED",
+        )
     for profile_id in profile_ids:
         try:
             profile = store.profile(profile_id)

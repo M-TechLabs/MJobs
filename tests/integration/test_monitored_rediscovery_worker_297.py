@@ -92,7 +92,14 @@ class MonitoredRediscoveryWorkerTests(unittest.TestCase):
                 m.company_source_monitoring.c.source_id == self.source["id"])).mappings().one())
         self.assertEqual(monitor["status"], "REDISCOVERY_REQUIRED")
         self.assertIsNotNone(monitor["rediscovery_operation_id"])
-        return monitor["rediscovery_operation_id"]
+        rediscovery_id = monitor["rediscovery_operation_id"]
+        with self.store.engine.begin() as connection:
+            params = connection.execute(select(m.operations.c.params).where(
+                m.operations.c.id == rediscovery_id)).scalar_one()
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == rediscovery_id).values(
+                    params={**params, "profile_id": "fixture"}))
+        return rediscovery_id
 
     def test_rediscovery_worker_revalidates_at_enrollment_and_imports_without_name_error(self):
         rediscovery_id = self._queue_broken_rediscovery()

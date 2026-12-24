@@ -218,6 +218,12 @@ class CompanySourceMonitoringTests(unittest.TestCase):
 
         rediscovery_id = self.monitor()['rediscovery_operation_id']
         self.assertIsNotNone(rediscovery_id, 'the third retryable failure should queue rediscovery')
+        with self.store.engine.begin() as connection:
+            params = connection.execute(select(m.operations.c.params).where(
+                m.operations.c.id == rediscovery_id)).scalar_one()
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == rediscovery_id).values(
+                    params={**params, 'profile_id': 'fixture'}))
         with self.store.engine.connect() as connection:
             rediscovery = dict(connection.execute(select(m.operations).where(
                 m.operations.c.id == rediscovery_id)).mappings().one())

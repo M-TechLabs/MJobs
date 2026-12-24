@@ -187,7 +187,14 @@ class MonitoredRediscoveryPostgresTests(unittest.TestCase):
         sibling_result = self._run_with_fetch(sibling_op, monitored_fetch)
         self.assertEqual(sibling_result["status"], "COMPLETED", sibling_result)
         self.assertEqual(self._monitor(self.store, self.sibling_source["id"])["status"], "HEALTHY")
-        return monitor["rediscovery_operation_id"]
+        rediscovery_id = monitor["rediscovery_operation_id"]
+        with self.store.engine.begin() as connection:
+            params = connection.execute(select(m.operations.c.params).where(
+                m.operations.c.id == rediscovery_id)).scalar_one()
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == rediscovery_id).values(
+                    params={**params, "profile_id": "fixture"}))
+        return rediscovery_id
 
     def _v2_fetch(self, careers_html):
         def fetch(url, _deadline):
