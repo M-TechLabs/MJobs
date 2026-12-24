@@ -143,19 +143,175 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
             with engine.acquire_slot("openai-compatible", "job_scoring"):
                 self.fail("an unknown attempt liability must fail closed")
 
+    def test_ledger_over_liability_settles_full_cost_but_blocks_scope(self):
+        lease = self.authority.acquire(
+            workspace_id="workspace", provider="openai-compatible", owner_token="owner-over",
+            timeout_seconds=0, lease_seconds=30, limits=WIDE, rate_window_seconds=60,
+            cancellation_event=None,
+            budget=AdmissionBudget(
+                liability_micros=2_000_000, task="job_scoring", task_ceiling_micros=5_000_000),
+        )
+        lease.mark_dispatched()
+        lease.settle(3_000_000)
+        self.assertEqual(
+            next(iter(self._totals().values())), (3_000_000, 0))
+        hold = self._holds()[0]
+        self.assertEqual((hold[1], hold[2]), ("over_liability", 3_000_000))
+        totals = self.authority.read_budget_totals(
+            workspace_id="workspace", provider="openai-compatible", task="job_scoring")
+        self.assertTrue(totals["task"]["blocked"])
+        self.assertEqual(totals["task"]["blocked_state"], "over_liability")
+        # 3M settled + 1M new liability would fit the 5M ceiling, but the
+        # over-liability hold blocks the scope fail-closed.
+        with self.assertRaises(SharedBudgetRejected):
+            self.authority.acquire(
+                workspace_id="workspace", provider="openai-compatible", owner_token="owner-next",
+                timeout_seconds=0, lease_seconds=30, limits=WIDE, rate_window_seconds=60,
+                cancellation_event=None,
+                budget=AdmissionBudget(
+                    liability_micros=1_000_000, task="job_scoring", task_ceiling_micros=5_000_000),
+            )
+
+    def test_over_liability_provider_cost_is_recorded_in_full_flagged_and_blocks_budget(self):
+        events = []
+        engine = LLMTelemetryEngine(
+            budget_ceiling_usd=None,
+            task_budget_ceilings_usd={"job_scoring": 0.10},
+            shared_admission=self.authority,
+            budget_warning_listener=events.append,
+        )
+        liability = estimate_attempt_liability_usd(
+            "gpt-4o", "synthetic", provider="openai-compatible", max_output_tokens=4096)
+        self.assertIsNotNone(liability)
+        self.assertLess(liability, 0.10)
+        provider, requests = self._provider([
+            httpx.Response(200, json={
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 1_000_000.0},
+            }),
+            httpx.Response(200, json={
+                "choices": [{"message": {"content": "must not be sent"}}],
+            }),
+        ])
+        with patch(
+            "services.ai.providers.openai_compatible.get_default_telemetry_engine",
+            return_value=engine,
+        ):
+            self.assertEqual(provider.generate(
+                task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+            ), "ok")
+            summary = engine.get_summary()
+            attempt = summary["recent_attempts"][-1]
+            self.assertEqual(attempt["actual_billed_cost_usd"], 1_000_000.0)
+            self.assertEqual(attempt["budget_settlement_status"], "OVER_LIABILITY")
+            self.assertIsNotNone(attempt["reserved_liability_usd"])
+            self.assertGreater(attempt["reserved_liability_usd"], 0)
+            self.assertLess(attempt["reserved_liability_usd"], 0.10)
+            self.assertEqual(summary["actual_billed_cost_usd"], 1_000_000.0)
+            totals = self._totals()
+            self.assertEqual(len(totals), 1)
+            self.assertEqual(next(iter(totals.values())), (1_000_000_000_000, 0))
+            holds = self._holds()
+            self.assertEqual(len(holds), 1)
+            self.assertEqual(holds[0][1], "over_liability")
+            self.assertEqual(holds[0][2], 1_000_000_000_000)
+            ledger_totals = self.authority.read_budget_totals(
+                workspace_id="workspace", provider="openai-compatible", task="job_scoring")
+            self.assertTrue(ledger_totals["task"]["blocked"])
+            self.assertEqual(ledger_totals["task"]["blocked_state"], "over_liability")
+            self.assertTrue(any(
+                event.get("event") == "AI_BUDGET_OVER_LIABILITY" for event in events))
+            self.assertTrue(any(
+                event.get("observed_cost_usd") == 1_000_000.0 for event in events))
+            with self.assertRaises(AIProviderError) as blocked:
+                provider.generate(
+                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                )
+        self.assertEqual(blocked.exception.code, "AI_PROVIDER_BUDGET_EXCEEDED")
+        self.assertEqual(len(requests), 1)
+
+    def test_over_liability_from_provider_token_counts_is_flagged_and_blocks_budget(self):
+        events = []
+        engine = LLMTelemetryEngine(
+            budget_ceiling_usd=None,
+            task_budget_ceilings_usd={"job_scoring": 1.0},
+            shared_admission=self.authority,
+            budget_warning_listener=events.append,
+        )
+        provider, requests = self._provider([httpx.Response(200, json={
+            "choices": [{"message": {"content": "ok"}}],
+            "usage": {"prompt_tokens": 1_000_000, "completion_tokens": 0},
+        })])
+        with patch(
+            "services.ai.providers.openai_compatible.get_default_telemetry_engine",
+            return_value=engine,
+        ):
+            self.assertEqual(provider.generate(
+                task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+            ), "ok")
+            attempt = engine.get_summary()["recent_attempts"][-1]
+            self.assertIsNone(attempt["actual_billed_cost_usd"])
+            self.assertEqual(attempt["actual_billed_cost_provenance"], "UNAVAILABLE")
+            self.assertEqual(attempt["estimated_cost"], 2.5)
+            self.assertEqual(attempt["budget_settlement_status"], "OVER_LIABILITY")
+            self.assertEqual(next(iter(self._totals().values())), (2_500_000, 0))
+            self.assertEqual(self._holds()[0][1], "over_liability")
+            self.assertTrue(any(
+                event.get("event") == "AI_BUDGET_OVER_LIABILITY" for event in events))
+            with self.assertRaises(AIProviderError) as blocked:
+                provider.generate(
+                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                )
+        self.assertEqual(blocked.exception.code, "AI_PROVIDER_BUDGET_EXCEEDED")
+        self.assertEqual(len(requests), 1)
+
+    def test_uncertain_cost_warns_and_blocks_budget_even_with_remaining_capacity(self):
+        events = []
+        engine = LLMTelemetryEngine(
+            budget_ceiling_usd=None,
+            task_budget_ceilings_usd={"job_scoring": 1.0},
+            shared_admission=self.authority,
+            budget_warning_listener=events.append,
+        )
+        provider, requests = self._provider([
+            httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]}),
+            httpx.Response(200, json={"choices": [{"message": {"content": "unused"}}]}),
+        ])
+        with patch(
+            "services.ai.providers.openai_compatible.get_default_telemetry_engine",
+            return_value=engine,
+        ):
+            self.assertEqual(provider.generate(
+                task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+            ), "ok")
+            attempt = engine.get_summary()["recent_attempts"][-1]
+            self.assertEqual(attempt["budget_settlement_status"], "UNCERTAIN")
+            holds = self._holds()
+            self.assertEqual(holds[0][1], "uncertain")
+            held_micros = next(iter(self._totals().values()))[1]
+            self.assertLess(held_micros, 500_000)
+            self.assertTrue(any(
+                event.get("event") == "AI_BUDGET_UNCERTAIN" for event in events))
+            with self.assertRaises(AIProviderError) as blocked:
+                provider.generate(
+                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                )
+        self.assertEqual(blocked.exception.code, "AI_PROVIDER_BUDGET_EXCEEDED")
+        self.assertEqual(len(requests), 1)
+
     def test_provider_billed_cost_settles_shared_budget_and_emits_safe_warning(self):
         events = []
         engine = LLMTelemetryEngine(
             budget_ceiling_usd=None,
             task_budget_ceilings_usd={"job_scoring": 0.5},
-            budget_warning_threshold=0.1,
+            budget_warning_threshold=0.01,
             shared_admission=self.authority,
             budget_warning_listener=events.append,
         )
         provider, requests = self._provider([httpx.Response(200, json={
             "id": "chatcmpl-123",
             "choices": [{"message": {"content": "ok"}}],
-            "usage": {"prompt_tokens": 1000, "completion_tokens": 10, "cost": 0.123456},
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 10, "cost": 0.02},
         })])
         with patch(
             "services.ai.providers.openai_compatible.get_default_telemetry_engine",
@@ -170,32 +326,33 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
         payload = json.loads(requests[0].content.decode("utf-8"))
         self.assertEqual(payload["max_tokens"], 4096)
         attempt = engine.get_summary()["recent_attempts"][-1]
-        self.assertEqual(attempt["actual_billed_cost_usd"], 0.123456)
+        self.assertEqual(attempt["actual_billed_cost_usd"], 0.02)
         self.assertEqual(attempt["actual_billed_cost_provenance"], "PROVIDER_REPORTED_USAGE_COST")
         self.assertEqual(attempt["provider_request_id"], "chatcmpl-123")
         self.assertEqual(attempt["cost_provenance"], "PRICE_TABLE_ESTIMATE")
         self.assertEqual(attempt["estimated_cost"], 0.0026)
+        self.assertEqual(attempt["budget_settlement_status"], "SETTLED")
         totals = self._totals()
         self.assertEqual(len(totals), 1)
-        self.assertEqual(next(iter(totals.values())), (123_456, 0))
+        self.assertEqual(next(iter(totals.values())), (20_000, 0))
         holds = self._holds()
         self.assertEqual(len(holds), 1)
         self.assertEqual(holds[0][1], "settled")
-        self.assertEqual(holds[0][2], 123_456)
+        self.assertEqual(holds[0][2], 20_000)
         self.assertEqual(len(events), 1)
         event = events[0]
         self.assertEqual(event["event"], "AI_BUDGET_WARNING")
         self.assertEqual(event["scope"], "task")
         self.assertEqual(event["task"], "job_scoring")
-        self.assertEqual(event["spend_usd"], 0.123456)
+        self.assertEqual(event["spend_usd"], 0.02)
         self.assertNotIn("private prompt", repr(event))
         self.assertNotIn("gpt-4o", repr(event))
         projected = project_usage_receipts({"job": {"usage_receipt": receipt}})
-        self.assertEqual(projected["actual_billed_cost_usd"], 0.123456)
+        self.assertEqual(projected["actual_billed_cost_usd"], 0.02)
         self.assertEqual(projected["actual_billed_cost_provenance"], "PROVIDER_REPORTED_USAGE_COST")
         self.assertEqual(projected["estimated_cost_basis"], "PRICE_TABLE_ESTIMATE")
         self.assertEqual(projected["estimated_cost_usd"], 0.0026)
-        self.assertEqual(engine.get_summary()["actual_billed_cost_usd"], 0.123456)
+        self.assertEqual(engine.get_summary()["actual_billed_cost_usd"], 0.02)
         self.assertEqual(
             engine.get_summary()["actual_billed_cost_provenance"],
             "PROVIDER_REPORTED_USAGE_COST",
@@ -335,6 +492,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
                 "MJOBS_AI_SHARED_ADMISSION_REQUIRED": "true",
                 "MJOBS_DATABASE_URL": self.url,
                 "MJOBS_AI_TASK_BUDGETS_USD": '{"job_scoring": 0.05}',
+                "MJOBS_AI_PROVIDER_BUDGETS_USD": '{"openai-compatible": 0.05}',
                 "MJOBS_AI_BUDGET_WARNING_THRESHOLD": "0.4",
             }, clear=True):
                 telemetry._DEFAULT_ENGINE = None
@@ -348,7 +506,8 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
                 self.assertTrue(first.budget_warning_triggered_for(
                     task="job_scoring", provider="openai-compatible"))
                 settled = self._totals()
-                self.assertEqual(list(settled.values()), [(25_000, 0)])
+                self.assertEqual(len(settled), 2)
+                self.assertTrue(all(value == (25_000, 0) for value in settled.values()))
 
                 # RQ work horses discard process-local engine state at fork.
                 inherited_pool = first.shared_admission.engine.pool
@@ -363,6 +522,15 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
                 # The warning state and committed spend survive the fork via the ledger.
                 self.assertTrue(second.budget_warning_triggered_for(
                     task="job_scoring", provider="openai-compatible"))
+                summary = second.get_summary()
+                self.assertEqual(
+                    summary["by_task"]["job_scoring"]["budget_spend_usd"], 0.025)
+                self.assertTrue(
+                    summary["by_task"]["job_scoring"]["budget_warning_triggered"])
+                self.assertEqual(
+                    summary["by_provider"]["openai-compatible"]["budget_spend_usd"], 0.025)
+                self.assertTrue(
+                    summary["by_provider"]["openai-compatible"]["budget_warning_triggered"])
                 with self.assertRaises(AIProviderError) as blocked:
                     provider.generate(
                         task="job_scoring", model="gpt-4o",

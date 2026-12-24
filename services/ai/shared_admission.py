@@ -116,7 +116,12 @@ class SharedAdmissionLease(Protocol):
         ...
 
     def settle(self, cost_micros: int) -> None:
-        """Settle a dispatched attempt with verified integer USD-micro cost."""
+        """Settle a dispatched attempt with verified integer USD-micro cost.
+
+        A cost above the reserved liability is recorded in full, marks the
+        hold as over_liability, and blocks further budgeted admission on every
+        scope it covered until an explicit disposition.
+        """
         ...
 
 
@@ -156,6 +161,6 @@ class SharedBudgetLedger(Protocol):
         workspace_id: str,
         provider: str,
         task: str | None = None,
-    ) -> dict[str, dict[str, int]]:
+    ) -> dict[str, dict[str, object]]:
         """Return committed, settled and held micros for each requested scope."""
         ...

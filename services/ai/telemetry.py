@@ -176,6 +176,10 @@ class AttemptRecord(TypedDict):
         "PROVIDER_REPORTED_USAGE_COST", "UNAVAILABLE", "NOT_SENT"
     ]
     provider_request_id: str | None
+    budget_settlement_status: Literal[
+        "NOT_APPLICABLE", "REFUNDED", "SETTLED", "UNCERTAIN", "OVER_LIABILITY"
+    ]
+    reserved_liability_usd: float | None
     request_sent: bool
     fallback_reason: str | None
     error_code: str | None
@@ -415,8 +419,8 @@ class LLMTelemetryEngine:
         )
 
     def _read_shared_budget_totals(
-        self, task_key: str, provider_key: str
-    ) -> dict[str, dict[str, int]] | None:
+        self, task_key: str | None, provider_key: str
+    ) -> dict[str, dict[str, object]] | None:
         reader = getattr(self.shared_admission, "read_budget_totals", None)
         if not callable(reader):
             return None
@@ -470,8 +474,12 @@ class LLMTelemetryEngine:
                 return True
             task_ceiling = self.task_budget_ceilings_usd.get(task_key)
             provider_ceiling = self.provider_budget_ceilings_usd.get(provider_key)
-            task_spend = totals.get("task", {}).get("committed_micros", 0) / 1_000_000
-            provider_spend = totals.get("provider", {}).get("committed_micros", 0) / 1_000_000
+            task_totals = totals.get("task", {})
+            provider_totals = totals.get("provider", {})
+            if task_totals.get("blocked") or provider_totals.get("blocked"):
+                return True
+            task_spend = task_totals.get("committed_micros", 0) / 1_000_000
+            provider_spend = provider_totals.get("committed_micros", 0) / 1_000_000
             return (
                 task_ceiling is not None
                 and task_spend >= task_ceiling * self.budget_warning_threshold
@@ -612,6 +620,9 @@ class LLMTelemetryEngine:
                             self._rate_reservation.shared_dispatched = False
                             self._rate_reservation.shared_settled = False
                             self._rate_reservation.shared_budget_active = shared_budget is not None
+                            self._rate_reservation.shared_liability_micros = (
+                                shared_budget.liability_micros if shared_budget is not None else None
+                            )
                         except SharedAdmissionUnavailableError:
                             raise AISharedAdmissionUnavailableError() from None
                         except SharedAdmissionRejected as error:
@@ -673,6 +684,7 @@ class LLMTelemetryEngine:
                     self._rate_reservation.shared_dispatched = False
                     self._rate_reservation.shared_settled = False
                     self._rate_reservation.shared_budget_active = False
+                    self._rate_reservation.shared_liability_micros = None
 
     def mark_request_sent(self) -> None:
         """Commit an admitted rate reservation immediately before transport dispatch."""
@@ -765,6 +777,8 @@ class LLMTelemetryEngine:
             "actual_billed_cost_usd": billed_cost,
             "actual_billed_cost_provenance": billed_provenance,
             "provider_request_id": self._safe_request_id(provider_request_id),
+            "budget_settlement_status": "NOT_APPLICABLE",
+            "reserved_liability_usd": None,
             "request_sent": request_sent,
             "fallback_reason": self._safe_attempt_code(resolved_fallback),
             "error_code": self._safe_attempt_code(error_code),
@@ -802,28 +816,97 @@ class LLMTelemetryEngine:
         self, record: AttemptRecord, estimated_cost: float | None, request_sent: bool
     ) -> None:
         lease = getattr(self._rate_reservation, "shared_lease", None)
-        if lease is None:
+        budget_active = getattr(self._rate_reservation, "shared_budget_active", False)
+        liability_micros = getattr(self._rate_reservation, "shared_liability_micros", None)
+        if not budget_active or lease is None or type(liability_micros) is not int:
+            record["budget_settlement_status"] = "NOT_APPLICABLE"
+            record["reserved_liability_usd"] = None
             return
-        if not getattr(self._rate_reservation, "shared_budget_active", False):
+        record["reserved_liability_usd"] = round(liability_micros / 1_000_000, 6)
+        if not getattr(self._rate_reservation, "shared_dispatched", False):
+            record["budget_settlement_status"] = "REFUNDED"
             return
-        if (not request_sent
-                or not getattr(self._rate_reservation, "shared_dispatched", False)
-                or getattr(self._rate_reservation, "shared_settled", False)):
+        if not request_sent:
+            record["budget_settlement_status"] = "UNCERTAIN"
+            self._emit_settlement_warning(
+                "AI_BUDGET_UNCERTAIN", record, None, liability_micros)
+            return
+        if getattr(self._rate_reservation, "shared_settled", False):
             return
         billed = record.get("actual_billed_cost_usd")
         amount = billed if billed is not None else estimated_cost
         if amount is None:
-            # Unknown cost keeps the dispatched liability held (uncertain).
+            # Unknown cost keeps the dispatched liability held and blocks the
+            # affected budget scope as uncertain; never treat it as zero.
+            record["budget_settlement_status"] = "UNCERTAIN"
+            self._emit_settlement_warning(
+                "AI_BUDGET_UNCERTAIN", record, None, liability_micros)
             return
         try:
             micros = max(0, round(float(amount) * 1_000_000))
-            if micros > MAX_BUDGET_MICROS:
-                return
+        except Exception:
+            record["budget_settlement_status"] = "UNCERTAIN"
+            self._emit_settlement_warning(
+                "AI_BUDGET_UNCERTAIN", record, None, liability_micros)
+            return
+        over_liability = micros > liability_micros
+        if micros > MAX_BUDGET_MICROS:
+            # Not representable in the ledger; release marks the scope
+            # uncertain and the observed amount remains on the attempt record.
+            record["budget_settlement_status"] = "OVER_LIABILITY"
+            self._emit_settlement_warning(
+                "AI_BUDGET_OVER_LIABILITY", record, micros, liability_micros)
+            return
+        try:
             lease.settle(micros)
             self._rate_reservation.shared_settled = True
         except Exception:
             # A failed settlement leaves the ledger liability held; fail closed.
+            record["budget_settlement_status"] = "UNCERTAIN"
+            self._emit_settlement_warning(
+                "AI_BUDGET_UNCERTAIN", record, micros, liability_micros)
             return
+        if over_liability:
+            record["budget_settlement_status"] = "OVER_LIABILITY"
+            self._emit_settlement_warning(
+                "AI_BUDGET_OVER_LIABILITY", record, micros, liability_micros)
+        else:
+            record["budget_settlement_status"] = "SETTLED"
+
+    def _emit_settlement_warning(
+        self,
+        event_name: str,
+        record: AttemptRecord,
+        observed_micros: int | None,
+        liability_micros: int,
+    ) -> None:
+        event: dict[str, object] = {
+            "event": event_name,
+            "scope": "attempt",
+            "task": record["task"],
+            "provider": record["provider"],
+            "reserved_liability_usd": round(liability_micros / 1_000_000, 6),
+        }
+        if observed_micros is not None:
+            event["observed_cost_usd"] = round(observed_micros / 1_000_000, 6)
+        listener = self.budget_warning_listener
+        if listener is not None:
+            try:
+                listener(event)
+            except Exception:
+                pass
+        elif observed_micros is not None:
+            _LOGGER.warning(
+                "%s task=%s provider=%s observed_cost_usd=%.6f reserved_liability_usd=%.6f",
+                event_name, record["task"], record["provider"],
+                observed_micros / 1_000_000, liability_micros / 1_000_000,
+            )
+        else:
+            _LOGGER.warning(
+                "%s task=%s provider=%s reserved_liability_usd=%.6f",
+                event_name, record["task"], record["provider"],
+                liability_micros / 1_000_000,
+            )
 
     def _emit_budget_warnings(self, task_key: str, provider_key: str) -> None:
         threshold = self.budget_warning_threshold
@@ -843,14 +926,16 @@ class LLMTelemetryEngine:
             scopes.append(("provider", self.provider_budget_ceilings_usd[provider_key]))
         if not scopes:
             return
+        blocked_scopes: dict[str, bool] = {}
         if self._shared_budget_active():
             totals = self._read_shared_budget_totals(task_key, provider_key)
             if totals is None:
                 return
-            spends = {
-                scope: totals.get(scope, {}).get("committed_micros", 0) / 1_000_000
-                for scope, _ceiling in scopes
-            }
+            spends: dict[str, float] = {}
+            for scope, _ceiling in scopes:
+                scope_totals = totals.get(scope, {})
+                spends[scope] = scope_totals.get("committed_micros", 0) / 1_000_000
+                blocked_scopes[scope] = bool(scope_totals.get("blocked"))
         else:
             with self._lock:
                 spends = {
@@ -860,7 +945,8 @@ class LLMTelemetryEngine:
                 }
         for scope, ceiling in scopes:
             spend = spends.get(scope, 0.0)
-            if spend < ceiling * threshold:
+            blocked = blocked_scopes.get(scope, False)
+            if not blocked and spend < ceiling * threshold:
                 continue
             marker = (
                 scope,
@@ -879,6 +965,7 @@ class LLMTelemetryEngine:
                 "spend_usd": round(spend, 6),
                 "ceiling_usd": round(ceiling, 6),
                 "warning_threshold_ratio": round(float(threshold), 6),
+                "blocked": blocked,
             }
             listener = self.budget_warning_listener
             if listener is not None:
@@ -930,12 +1017,15 @@ class LLMTelemetryEngine:
         if self.budget_ceiling_usd is not None:
             budget_spend = total_cost
             if self._shared_budget_active():
-                totals = self._read_shared_budget_totals("general", "general")
+                totals = self._read_shared_budget_totals(None, "general")
                 if totals is None:
                     warning_triggered = True
                     budget_spend = None
                 else:
-                    budget_spend = totals.get("workspace", {}).get("committed_micros", 0) / 1_000_000
+                    workspace_totals = totals.get("workspace", {})
+                    budget_spend = workspace_totals.get("committed_micros", 0) / 1_000_000
+                    if workspace_totals.get("blocked"):
+                        warning_triggered = True
             if budget_spend is not None:
                 remaining_budget = max(0.0, self.budget_ceiling_usd - budget_spend)
                 if budget_spend >= (self.budget_ceiling_usd * self.budget_warning_threshold):
@@ -1037,6 +1127,40 @@ class LLMTelemetryEngine:
                     "budget_warning_triggered": self._warning_for(task_costs.get(t, 0.0), ceiling),
                     "budget_cost_status": "UNKNOWN" if t in unknown_tasks else "KNOWN",
                 }
+
+        if self._shared_budget_active():
+            for p, rep in by_provider.items():
+                ceiling = self.provider_budget_ceilings_usd.get(p)
+                if ceiling is None:
+                    continue
+                totals = self._read_shared_budget_totals(None, p)
+                if totals is None:
+                    rep["budget_warning_triggered"] = True
+                    rep["budget_cost_status"] = "UNKNOWN"
+                    continue
+                provider_totals = totals.get("provider", {})
+                spend = provider_totals.get("committed_micros", 0) / 1_000_000
+                blocked = bool(provider_totals.get("blocked"))
+                rep["budget_spend_usd"] = round(spend, 6)
+                rep["budget_warning_triggered"] = blocked or self._warning_for(spend, ceiling)
+                if blocked:
+                    rep["budget_cost_status"] = "UNKNOWN"
+            for t, ts in by_task.items():
+                ceiling = self.task_budget_ceilings_usd.get(t)
+                if ceiling is None:
+                    continue
+                totals = self._read_shared_budget_totals(t, "general")
+                if totals is None:
+                    ts["budget_warning_triggered"] = True
+                    ts["budget_cost_status"] = "UNKNOWN"
+                    continue
+                task_totals = totals.get("task", {})
+                spend = task_totals.get("committed_micros", 0) / 1_000_000
+                blocked = bool(task_totals.get("blocked"))
+                ts["budget_spend_usd"] = round(spend, 6)
+                ts["budget_warning_triggered"] = blocked or self._warning_for(spend, ceiling)
+                if blocked:
+                    ts["budget_cost_status"] = "UNKNOWN"
 
         return {
             "total_calls": total_calls,

@@ -64,16 +64,22 @@ When shared admission is enabled with the migrated budget ledger, the same
 task/provider/workspace ceilings reserve an integer USD-micro liability per
 attempt through `AdmissionBudget` (task scopes included), settle known cost
 when the attempt finishes, and keep an unknown-cost dispatched liability held as
-uncertain instead of refunding it. Provider-billed cost is preferred for
-settlement when the configured provider response supplies a valid finite
-nonnegative `usage.cost` in USD; otherwise the documented price-table estimate
-is used only when usage and pricing are both complete. Missing usage, unpriced
-models, or missing per-attempt liability bounds fail closed under a shared
-budget. OpenAI-compatible and Azure requests carry a bounded `max_tokens`
-output cap so the pre-dispatch liability estimate is finite. Committed spend
-and warning gates survive the RQ work-horse fork because they are read from the
-shared ledger rather than inherited process memory. Budget warnings are emitted
-once per scope as fixed `AI_BUDGET_WARNING` records with sanitized task/provider
-names and amounts only; prompts, responses, models, and credentials are never
-logged. Actual provider invoice reconciliation, persisted fallback-chain
-settings, and deployed PostgreSQL/Redis validation remain unverified.
+uncertain instead of refunding it. An observed cost or token-derived estimate
+above the reserved liability is recorded in full rather than clamped, marks the
+hold `over_liability`, emits an `AI_BUDGET_OVER_LIABILITY` warning, and blocks
+further budgeted admission on that scope; an unknown cost emits
+`AI_BUDGET_UNCERTAIN` and likewise blocks the scope until disposition.
+Provider-billed cost is preferred for settlement when the configured provider
+response supplies a valid finite nonnegative `usage.cost` in USD; otherwise the
+documented price-table estimate is used only when usage and pricing are both
+complete. Missing usage, unpriced models, or missing per-attempt liability
+bounds fail closed under a shared budget. OpenAI-compatible and Azure requests
+carry a bounded `max_tokens` output cap so the pre-dispatch liability estimate
+is finite. Committed spend and warning gates survive the RQ work-horse fork
+because they are read from the shared ledger rather than inherited process
+memory; summary per-task and per-provider budget spend is read from that ledger
+for configured scopes. Budget warnings are emitted as fixed `AI_BUDGET_WARNING`
+records with sanitized task/provider names and amounts only; prompts, responses,
+models, and credentials are never logged. Actual provider invoice
+reconciliation, persisted fallback-chain settings, and deployed
+PostgreSQL/Redis validation remain unverified.

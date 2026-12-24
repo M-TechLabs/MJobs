@@ -131,14 +131,21 @@ class SharedBudgetAdmissionTests(unittest.TestCase):
                 lease.settle(invalid)
         self.assertEqual(self.holds(), [("owner-a", "held", None)])
 
-    def test_overage_settlement_is_charged_in_full_to_later_admission(self):
+    def test_overage_settlement_records_full_cost_and_blocks_the_scope(self):
         lease = self.acquire("owner-a", budget=_budget())
         lease.mark_dispatched()
         lease.settle(9_000_000)
+        self.assertEqual(self.totals() and next(iter(self.totals().values())),
+                         (9_000_000, 0))
+        self.assertEqual(self.holds(), [("owner-a", "over_liability", 9_000_000)])
         with self.assertRaises(SharedBudgetRejected):
             self.acquire("owner-b", budget=_budget())
-        self.acquire("owner-c", budget=_budget(liability=1_000_000))
-        self.assertEqual(self._single_workspace_held(), 1_000_000)
+        # Even a small liability that would fit the remaining ceiling is
+        # refused while an over-liability hold blocks the scope.
+        with self.assertRaises(SharedBudgetRejected):
+            self.acquire("owner-c", budget=_budget(liability=1_000_000))
+        self.assertEqual(holds := self.holds(), [("owner-a", "over_liability", 9_000_000)])
+        self.assertEqual(next(iter(self.totals().values())), (9_000_000, 0))
 
     def test_provider_ceiling_is_independent_of_other_provider_scopes(self):
         budget = _budget(liability=SIX_USD, workspace=100 * TEN_USD, provider=TEN_USD)
