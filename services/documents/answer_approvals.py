@@ -47,6 +47,9 @@ def is_answer_approved(approvals, question, text, fact_ids=None):
     key = question_key(question)
     if not key or not isinstance(text, str) or not text.strip():
         return False
+    from services.answers.review import is_review_sensitive_question
+    if is_review_sensitive_question(question):
+        return False
     if not isinstance(approvals, (list, tuple)):
         return False
     for approval in approvals:

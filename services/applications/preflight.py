@@ -723,7 +723,7 @@ def _safe_answer_review_metadata(rows):
     """Keep only value-free answer-review gate evidence in the audit record."""
     allowed_reasons = {
         None, "CHANGED_ANSWER", "UNKNOWN_ANSWER", "SENSITIVE_QUESTION",
-        "CONFLICTING_ANSWERS",
+        "CONFLICTING_ANSWERS", "APPROVAL_REQUIRED",
     }
     if not isinstance(rows, list) or len(rows) > MAX_QUESTIONS:
         return []

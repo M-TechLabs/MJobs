@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from packages.persistence import models as m
 from services.career_profile.story_bank import StoryBankError, list_stories
-from services.documents.answers import _SENSITIVE_TERMS
+from services.answers.review import is_review_sensitive_question
 
 
 class AnswerStoryCitationError(ValueError):
@@ -41,7 +41,7 @@ def validate_answer_story_citations(store, profile_id: str, items, citations) ->
         if item_index >= len(items):
             raise AnswerStoryCitationError("APPLICATION_ANSWER_STORY_CITATION_INVALID")
         question = items[item_index].question.strip()
-        if _SENSITIVE_TERMS.search(question):
+        if is_review_sensitive_question(question):
             raise AnswerStoryCitationError(
                 "APPLICATION_ANSWER_STORY_CITATION_SENSITIVE_QUESTION")
         story = by_identity.get((citation.story_id, citation.revision))

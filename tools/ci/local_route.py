@@ -5,9 +5,11 @@ job's ``runs-on``. This adds availability and, for a merge group, proof that
 the merge queue entry matches this run's merge commit, that every pull request
 in that commit range comes from this repository, that the queue holds no fork
 pull request, and that no older active merge-group integration run still holds
-a live merge queue entry after routing shards to a local runner. A dead or
-GitHub-hosted older run does not block later groups from using the local pool.
-Every uncertain case is hosted.
+a live merge queue entry after routing shards to a local runner. Merge-group
+integration shards run inside the ``ci.yml`` caller's reusable-workflow run, so
+that listing reads ``ci.yml`` merge-group runs and recognises the caller-prefixed
+shard job names. A dead or GitHub-hosted older run does not block later groups
+from using the local pool. Every uncertain case is hosted.
 """
 from __future__ import annotations
 
@@ -39,6 +41,7 @@ ACTIVE_STATUSES = frozenset({'queued', 'in_progress', 'waiting', 'requested', 'p
 HOSTED_RUNNER_LABELS = frozenset({'ubuntu-24.04', 'windows-latest'})
 LOCAL_RUNNER_LABELS = frozenset({'self-hosted', 'mtl-local', 'mtl-local-large'})
 SHARD_JOB_PREFIX = 'Integration / shard '
+MERGE_GROUP_WORKFLOW_FILE = 'ci.yml'
 RUNS_PAGE_SIZE = 100
 MAX_RUN_PAGES = 20
 
@@ -242,7 +245,7 @@ def oldest_live_enqueue_time(reply: object) -> str | None:
 
 
 def fetch_active_merge_group_runs(created_after: str) -> object:
-    """List merge-group runs created since the oldest live queue entry.
+    """List ci.yml merge-group runs created since the oldest live queue entry.
 
     The listing is unfiltered by run status so a status transition during
     pagination cannot make an active run disappear from the snapshot. Pages
@@ -260,7 +263,8 @@ def fetch_active_merge_group_runs(created_after: str) -> object:
             'per_page': str(RUNS_PAGE_SIZE),
             'page': str(page),
         })
-        reply = _api_request('/repos/{owner}/{name}/actions/workflows/integration.yml/runs?'
+        reply = _api_request('/repos/{owner}/{name}/actions/workflows/'
+                             + MERGE_GROUP_WORKFLOW_FILE + '/runs?'
                              + query)
         if not isinstance(reply, dict) or reply.get('errors'):
             return None
@@ -343,7 +347,8 @@ def run_routed_local(reply: object) -> bool | None:
                 saw_local = True
             elif not label_set <= HOSTED_RUNNER_LABELS:
                 return None
-            if name.startswith(SHARD_JOB_PREFIX):
+            # Reusable-workflow jobs are listed as "<caller job name> / <called job name>".
+            if SHARD_JOB_PREFIX in name:
                 saw_shard = True
         if saw_local:
             return True

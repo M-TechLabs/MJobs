@@ -29,7 +29,6 @@ describe('application answer question matching',()=>{
     ['Which tools do you use for deployments?','I have PTSD.'],
     ['Which tools do you use for deployments?','I use Terraform while I have asthma.'],
     ['What is your salary?','900 USD a day'],
-    ['Are you 18+?','Yes'],
     ['Which tools do you use?','Terraform'],
   ])('never suggests an unapproved answer: %s / %s',(question,text)=>{
     const bank=[{id:'saved',question,text,source:'synthetic',confidence:95,verified:true,user_approved:true}];
@@ -39,6 +38,17 @@ describe('application answer question matching',()=>{
     expect(suggestAnswers(question,bank,undefined,[approval('Another question?',text)])).toEqual([]);
     expect(suggestAnswers(question.toUpperCase(),bank,undefined,[approval(question,text)])
       .map(item=>item.answer.id)).toEqual(['saved']);
+  });
+
+  it.each([
+    'Are you over 18?',
+    'Are you 18+?',
+    'Do you certify that the information provided is true and complete?',
+    'Do you confirm that the information provided is true and complete?',
+  ])('never suggests sensitive or legal wording even with an exact approval: %s',question=>{
+    const bank=[{id:'saved',question,text:'Yes',source:'synthetic',confidence:95,verified:true,user_approved:true}];
+    expect(suggestAnswers(question,bank,undefined,[approval(question,'Yes')])).toEqual([]);
+    expect(matchAnswerQuestion(question,question)).toBeNull();
   });
 
   it('keeps symbol-bearing and non-ASCII subjects apart in every matching tier',()=>{

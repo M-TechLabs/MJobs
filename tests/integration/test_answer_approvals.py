@@ -20,6 +20,7 @@ from services.documents.answer_approvals import (
     active_answer_approvals,
     approve_answer,
     is_answer_approved,
+    question_key,
     revoke_answer_approval,
 )
 from services.profile_restore import build_restore_plan, preview_profile_restore
@@ -104,6 +105,29 @@ class AnswerApprovalTests(unittest.TestCase):
         approve_answer(self.store, "fixture", TOOLS, "I have PTSD.")
         self.assertEqual(
             active_answer_approvals(self.store, self.store.profile("other")), [])
+
+    def test_legal_age_and_attestation_wording_cannot_be_approved_or_reused(self):
+        questions = (
+            "Are you over 18?",
+            "Are you 18+?",
+            "Do you certify that the information provided is true and complete?",
+            "Do you confirm that the information provided is true and complete?",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                with self.assertRaisesRegex(ValueError, "ANSWER_APPROVAL_SENSITIVE_QUESTION"):
+                    approve_answer(self.store, "fixture", question, "Synthetic answer")
+                response = self.client.post(
+                    "/profiles/fixture/answer-approvals",
+                    json={"question": question, "text": "Synthetic answer"},
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(response.json()["detail"]["code"],
+                                 "ANSWER_APPROVAL_SENSITIVE_QUESTION")
+                self.assertFalse(is_answer_approved(
+                    [{"question_key": question_key(question),
+                      "text": "Synthetic answer", "fact_ids": []}],
+                    question, "Synthetic answer"))
 
     def test_editing_a_cited_fact_requires_approval_again(self):
         approve_answer(self.store, "fixture", TOOLS, FACT["text"], ["deploy"])

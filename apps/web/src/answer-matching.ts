@@ -47,8 +47,10 @@ const questionNegation = /\b(?:no|not|never|without|neither|nor|unavailable|cann
 const fuzzyFillerWords=new Set(['a','an','the','please']);
 
 const privateOrLegalQuestion = /\b(?:national origin|military service|served in the armed forces|social security(?: number)?|ssn|national id|arrest\w*|expected salary|expected compensation|salary requirements?|restrictive covenants?|legal certifications?|(?:at least |over |under )?\d{1,3}\s*(?:years?\s*(?:of age|old|or older)|\+\s*years?)|permi(?:tted|ssion) to work|allow\w* to work|medical\w*|health(?:care)?\s+(?:condition|status|history)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
+// Keep the age/attestation cues aligned with services/answers/review.py.
+const ageOrAttestationQuestion = /(?:(?:\b(?:at least|over|under|older than)\s+(?:18|eighteen)\b|\b(?:18|eighteen)\s*(?:\+|plus)(?=\W|$)|\b(?:18|eighteen)\s*(?:years?\s*)?(?:or\s+(?:older|more|over)|and\s+over)\b|\b(?:are|were)\s+you\s+(?:(?:at least|over|under|older than)\s+)?(?:18|eighteen)\b)(?!\s*(?:years?\s+)?(?:of\s+)?(?:[\w.+#/-]+\s+)*experience\b)|\b(?:attest\w*|certif(?:y|ies)|legal\s+certif\w*|under\s+penalty|sworn|affidavit|true\s+and\s+(?:complete|correct)|accurate\s+and\s+complete|(?:acknowledg\w*|confirm)\s+(?:that\s+)?(?:all\s+)?(?:the\s+)?information)\b)/i;
 
-export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value);
+export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value)||ageOrAttestationQuestion.test(value);
 const isNegatedQuestion = (value:string) => questionNegation.test(value);
 
 // Fold case, spacing and label punctuation; keep everything else. Quotes and

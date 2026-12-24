@@ -298,7 +298,10 @@ def test_native_confidence_threshold_refuses_below_and_admits_equality(native_ap
     assert decisions[-1].allowed is False
     assert decisions[-1].reasons == ("CONFIDENCE_BELOW_THRESHOLD",)
     assert case["faults"]["posts"] == 0
-    assert calls == [100]
+    # Production admission now receives the fixture-tested adapter score (80)
+    # instead of caller-supplied material confidence. The test still injects
+    # 79/80 at the common admission seam to exercise the policy boundary.
+    assert calls == [80]
     assert httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json() == {
         "status": "not_found"
     }
@@ -314,7 +317,7 @@ def test_native_confidence_threshold_refuses_below_and_admits_equality(native_ap
     assert admitted["state"] == "CONFIRMED", admitted["trace"]
     assert decisions[-1].allowed is True
     assert decisions[-1].reasons == ()
-    assert calls == [100, 100]
+    assert calls == [80, 80]
     assert case["faults"]["posts"] == 1
     receipt = httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json()
     assert receipt == admitted["confirmation"]

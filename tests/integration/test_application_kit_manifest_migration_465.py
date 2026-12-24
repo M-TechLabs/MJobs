@@ -68,7 +68,12 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
             url = f"sqlite:///{(Path(directory) / 'kit-migration.db').as_posix()}"
             config = self._config(url)
             script = ScriptDirectory.from_config(config)
-            self.assertEqual(script.get_heads(), [MIGRATION])
+            heads = script.get_heads()
+            self.assertEqual(len(heads), 1)
+            self.assertIn(MIGRATION, {
+                revision.revision
+                for revision in script.walk_revisions(base="base", head=heads[0])
+            })
             self.assertEqual(script.get_revision(MIGRATION).down_revision, PARENT)
             engine = self._engine(url)
             try:
@@ -127,6 +132,7 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
             config = self._config(url)
             engine = self._engine(url)
             try:
+                head = ScriptDirectory.from_config(config).get_heads()[0]
                 self._upgrade(config, url)
                 self._seed(engine)
                 with patch.dict(os.environ, {"MJOBS_DATABASE_URL": url}), \
@@ -143,7 +149,7 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
                     ))
                     self.assertEqual(connection.execute(text(
                         "SELECT version_num FROM alembic_version")).scalar_one(),
-                        MIGRATION)
+                        head)
             finally:
                 engine.dispose()
 

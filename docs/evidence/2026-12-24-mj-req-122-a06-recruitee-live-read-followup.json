@@ -1,0 +1,379 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-122.A06-RECRUITEE-LIVE-READ-FOLLOWUP-20261224",
+  "github_issue": 351,
+  "requirement_id": "MJ-REQ-122.A06",
+  "parent_requirement_id": "MJ-REQ-122",
+  "adapter": "recruitee",
+  "recorded_at_utc": "2026-12-24T18:49:52Z",
+  "result": "PARTIAL",
+  "candidate_verdict": "BOUNDED_LIVE_READ_COMPLETED_WITH_ROUTE_AND_PROMPT_PARSER_FIXES_PENDING_INDEPENDENT_REVIEW",
+  "scope": "Follow-up to merged PRs #1996 (Recruitee application adapter and fixtures) and #2059 (ten-adapter live-read evidence, whose Recruitee attempt returned HTTP 404). Performs a bounded unauthenticated read-only check of one valid public Recruitee posting after confirming robots.txt allows the path and the published terms contain no visitor automated-access prohibition, records value-free observations and digests, and fixes the two parser gaps exposed by the live markup: the /o/<slug>/c/new application route alias and the native standard-contact placeholders. The historical 404 record in docs/evidence/2026-12-24-mj-req-122-a06-recruitee-live-read.json is left unchanged. No accounts, cookies, credentials, browser navigation to the site, form interaction, document upload, challenge bypass, or external submission was used.",
+  "prior_evidence": [
+    "docs/evidence/2026-12-23-mj-req-122-a06-recruitee-adapter.json",
+    "docs/evidence/2026-12-24-mj-req-122-a06-recruitee-live-read.json"
+  ],
+  "gap_analysis": {
+    "remaining_gaps_before": [
+      "The only recorded live posting read for Recruitee returned HTTP 404 (inconclusive; posting not found), so issue #351 acceptance criterion 'Perform bounded live read-only validation where appropriate and safe' was NOT_MET.",
+      "The Recruitee application adapter's route normalization rejected the real /o/<slug>/c/new application URL shape.",
+      "Native Recruitee standard contact placeholder copy ('Your email address', 'Your phone number') was missing from the known-contact prompt allowlist, so the prompt-authority review gate flagged standard email and phone fields on markup shaped like the real posting."
+    ],
+    "remaining_gaps_after": [
+      "Bounded live read-only validation is recorded on a real public Recruitee posting with route normalization and truthful fail-closed behavior; live form metadata extraction from real Recruitee pages is NOT established because the real page exceeds the bounded static markup cap and the offline DOM path encounters Recruitee's empty captcha token placeholder containers (fail-closed CHALLENGE_PRESENT) and rendered label text (shared UNSAFE_TEXT_CONTEXT).",
+      "No cap relaxation, challenge-check bypass, or browser-site navigation was attempted.",
+      "Planning matrices, progress files, and issue state were not modified; independent non-author review and integration-owner acceptance remain pending."
+    ]
+  },
+  "parser_gaps_fixed": [
+    {
+      "path": "services/applications/adapters/recruitee.py",
+      "gap": "normalize_route accepted only https://<tenant>.recruitee.com/o/<job-slug> and rejected the real application suffix /c/new.",
+      "evidence": "A public web-search index result linked a real Recruitee application page with the /c/new suffix; one bounded live GET of https://tether.recruitee.com/o/ai-inference-engineer-qvac-100-remote-worldwide-1/c/new returned HTTP 200 text/html. Open draft PR #2092 also records that Recruitee board tenant parsers accept /o/{slug}/c/new URLs.",
+      "fix": "Accept only the exact optional lowercase /c/new suffix and canonicalize it back to the canonical /o/<slug> posting route; all other suffixes and shapes remain rejected."
+    },
+    {
+      "path": "services/applications/adapters/recruitee.py",
+      "gap": "Native Recruitee placeholders 'Your email address' and 'Your phone number' were missing from _KNOWN_FIELDS, so requires_human_review flagged the standard email and phone fields even when the accessible prompt was Recruitee's native copy.",
+      "evidence": "The bounded live posting HTML carries those placeholder strings on its standard contact inputs; deterministic offline regression covers the live-observed label and placeholder shapes.",
+      "fix": "Add exactly those two observed standard placeholder phrases to the known-contact prompt allowlist; custom prompts, non-ASCII prompts and other unknown prompts still require human review."
+    }
+  ],
+  "source": {
+    "branch": "MulattoTech/live-351",
+    "base_commit": "222946991943e69af732eb773218c883f43b7db6",
+    "tested_commit": "22d4aba6f4eebe30df0b818c59295988c0a6dc6b",
+    "tested_tree": "9bd9b5225fab0884da7c8faf746d69fd76b11fa5",
+    "evidence_only_on_top": true,
+    "changed_files": [
+      "services/applications/adapters/recruitee.py",
+      "tests/unit/test_recruitee_live_read_351.py",
+      "docs/evidence/2026-12-24-mj-req-122-a06-recruitee-live-read-followup.json"
+    ],
+    "source_sha256": {
+      "services/applications/adapters/recruitee.py": "3671946b41e46d36dd5b118a3de992bbbed764c64f29fe3b5820a24f8c941209",
+      "tests/unit/test_recruitee_live_read_351.py": "e4497b30f3ba732b76fe1d368e8a870fde1486f6980e9a6465440974d32ced77"
+    }
+  },
+  "capabilities": {
+    "route_normalization": true,
+    "form_metadata_extraction": true,
+    "human_review_for_uncertainty": true,
+    "mock_fixture_upload": false,
+    "document_upload": false,
+    "live_form_interaction": false,
+    "submission": false
+  },
+  "acceptance_after": [
+    {
+      "criterion": "Declare exact capabilities supported rather than implying unsupported behavior",
+      "status": "MET",
+      "evidence": "Capability declaration is unchanged and exact; route normalization now also canonicalizes the live-observed /c/new application alias. tests/unit/test_recruitee_adapter_351.py and tests/unit/test_recruitee_live_read_351.py pin the declaration and alias behavior."
+    },
+    {
+      "criterion": "Add deterministic fixtures/contract tests",
+      "status": "MET",
+      "evidence": "Merged 18 fixtures and golden reports remain; new tests/unit/test_recruitee_live_read_351.py adds 5 deterministic offline regressions (alias normalization/dispatch, live-observed standard prompts, bounded markup-limit fail-closed, and captcha-token placeholder fail-closed)."
+    },
+    {
+      "criterion": "Perform bounded live read-only validation where appropriate and safe",
+      "status": "MET",
+      "evidence": "One real public Recruitee posting URL returned HTTP 200 text/html; charset=utf-8 (3,437,346 bytes, SHA-256 2ff916cc3a8d7b29bcf23854bbd6c09e686d6f97a27bb58e96973552d0a835ac) and its /c/new application alias returned HTTP 200 text/html; charset=utf-8 (Content-Length 3,437,993; first 262,144 bytes sampled, prefix SHA-256 06ce82fde431cad4ac149213bf198c81aa45d4fa45f410072df6bb3134b01c79). Route normalization accepted both canonical and alias shapes; bounded saved-page analysis failed closed with REVIEW_REQUIRED / MARKUP_LIMIT_EXCEEDED (over the 100,000-character static cap) and offline DOM analysis failed closed with CHALLENGE_PRESENT on the empty captcha token placeholder containers. No challenge, login, access control, cookie, credential, or rate limit was bypassed; raw response content was not committed."
+    },
+    {
+      "criterion": "Record limitations and last-tested evidence",
+      "status": "MET",
+      "evidence": "This record captures tested revision/tree, rules checks, bounded requests, digests, adapter results, regression tests, and limitations; the earlier inconclusive 404 record remains as history."
+    },
+    {
+      "criterion": "Never add anti-bot/access-control circumvention to make the integration appear supported",
+      "status": "MET",
+      "evidence": "No cap relaxation or challenge-selector weakening was added; both the empty captcha token placeholder and oversize markup still fail closed and are pinned by tests."
+    }
+  ],
+  "live_read_only_validation": {
+    "performed_utc_window": "2026-12-24T18:45:10Z/2026-12-24T18:48:31Z",
+    "selected_posting": {
+      "url": "https://tether.recruitee.com/o/ai-inference-engineer-qvac-100-remote-worldwide-1",
+      "application_alias_url": "https://tether.recruitee.com/o/ai-inference-engineer-qvac-100-remote-worldwide-1/c/new",
+      "posting_host": "tether.recruitee.com",
+      "tenant": "tether",
+      "classification": "real public Recruitee tenant posting page, not a synthetic fixture"
+    },
+    "client_user_agent": "MJobs-ReadOnlyCheck/1.0",
+    "rule_basis": {
+      "test_applied": "Fetch only if robots.txt explicitly allows the path and no published term plausibly restricts a visitor's automated read",
+      "robots": [
+        {
+          "url": "https://tether.recruitee.com/robots.txt",
+          "checked_before_posting_fetch": true,
+          "http_status": 200,
+          "content_type": "text/plain; charset=utf-8",
+          "bytes": 82,
+          "result": "User-Agent: *; Disallow: /v/; Sitemap: https://tether.recruitee.com/sitemap.xml. The /o/ posting and /c/new alias paths are allowed."
+        },
+        {
+          "url": "https://ecconsultants.recruitee.com/robots.txt",
+          "checked_at_utc": "2026-12-24T18:45:10Z",
+          "http_status": 200,
+          "content_type": "text/plain; charset=utf-8",
+          "bytes": 89,
+          "result": "Candidate tenant screening only; same rule (User-Agent: *; Disallow: /v/). No ecconsultants posting was requested."
+        },
+        {
+          "url": "https://framestore.recruitee.com/robots.txt",
+          "checked_before_posting_fetch": true,
+          "http_status": 200,
+          "content_type": "text/plain; charset=utf-8",
+          "bytes": 86,
+          "result": "Candidate tenant screening only; same rule (User-Agent: *; Disallow: /v/). No framestore posting was requested."
+        }
+      ],
+      "terms": [
+        {
+          "url": "https://recruitee.com/terms",
+          "checked_before_posting_fetch": true,
+          "http_status": 200,
+          "content_type": "text/html; charset=UTF-8",
+          "bytes": 249675,
+          "stated_date": "Last modified: 15th of June 2026",
+          "result": "SaaS subscriber agreement; keyword review found no visitor automated-access prohibition. Not a legal review."
+        }
+      ],
+      "decision": "FETCHED_BOUNDED",
+      "reason": "The selected tenant robots.txt disallows only /v/ and allows /o/ paths; the published terms contained no visitor prohibition on a single unauthenticated read-only GET."
+    },
+    "boundaries": {
+      "method": "GET only",
+      "redirects_followed_for_posting_and_alias": 0,
+      "accounts_or_credentials": false,
+      "cookies_or_auth_headers": false,
+      "site_javascript_or_site_browser_navigation": false,
+      "offline_saved_bytes_dom_harness": "headless Chromium with JavaScript disabled served the saved response bytes at the posting URL in the browser and aborted every other request; no live browser navigation occurred",
+      "form_fill_upload_submission_or_click": false,
+      "captcha_or_anti_bot_challenge_interaction": false,
+      "anti_bot_or_access_control_bypass": false,
+      "raw_response_content_committed": false,
+      "discovery_method": "Web search index used only to nominate a candidate public posting URL; no candidate posting page was fetched during screening."
+    },
+    "requests": [
+      {
+        "requested_url": "https://ecconsultants.recruitee.com/robots.txt",
+        "purpose": "candidate tenant rules screening",
+        "http_status": 200,
+        "content_type": "text/plain; charset=utf-8",
+        "bytes": 89
+      },
+      {
+        "requested_url": "https://recruitee.com/terms",
+        "purpose": "publisher terms screening before posting fetch",
+        "http_status": 200,
+        "content_type": "text/html; charset=UTF-8",
+        "bytes": 249675
+      },
+      {
+        "requested_url": "https://tether.recruitee.com/robots.txt",
+        "purpose": "selected tenant rules check before posting fetch",
+        "http_status": 200,
+        "content_type": "text/plain; charset=utf-8",
+        "bytes": 82
+      },
+      {
+        "requested_url": "https://framestore.recruitee.com/robots.txt",
+        "purpose": "candidate tenant rules screening",
+        "http_status": 200,
+        "content_type": "text/plain; charset=utf-8",
+        "bytes": 86
+      },
+      {
+        "requested_url": "https://tether.recruitee.com/o/ai-inference-engineer-qvac-100-remote-worldwide-1",
+        "requested_at_utc": "2026-12-24T18:45:25Z",
+        "purpose": "canonical public posting page validation (first attempt)",
+        "http_status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "content_length": 3437346,
+        "bytes_retained": 0,
+        "note": "The transfer was aborted by the 400,000-byte client max-filesize cap before any body was retained; headers showed HTTP 200 and Content-Length 3437346. A single follow-up bounded GET completed the saved read."
+      },
+      {
+        "requested_url": "https://tether.recruitee.com/o/ai-inference-engineer-qvac-100-remote-worldwide-1",
+        "requested_at_utc": "2026-12-24T18:45:29Z",
+        "purpose": "canonical public posting page for bounded saved-byte analysis",
+        "http_status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "bytes": 3437346,
+        "truncated": false,
+        "response_sha256": "2ff916cc3a8d7b29bcf23854bbd6c09e686d6f97a27bb58e96973552d0a835ac",
+        "raw_response_committed": false
+      },
+      {
+        "requested_url": "https://tether.recruitee.com/o/ai-inference-engineer-qvac-100-remote-worldwide-1/c/new",
+        "requested_at_utc": "2026-12-24T18:48:31Z",
+        "purpose": "application alias route verification",
+        "http_status": 200,
+        "final_url": "https://tether.recruitee.com/o/ai-inference-engineer-qvac-100-remote-worldwide-1/c/new",
+        "content_type": "text/html; charset=utf-8",
+        "content_length": 3437993,
+        "bytes_read": 262144,
+        "truncated": true,
+        "prefix_sha256": "06ce82fde431cad4ac149213bf198c81aa45d4fa45f410072df6bb3134b01c79",
+        "raw_response_committed": false
+      }
+    ],
+    "posting_analysis": {
+      "route_normalization": {
+        "canonical_route_accepted": true,
+        "canonical_route": "https://tether.recruitee.com/o/ai-inference-engineer-qvac-100-remote-worldwide-1",
+        "application_alias_accepted_after_fix": true,
+        "application_alias_canonicalized_to": "https://tether.recruitee.com/o/ai-inference-engineer-qvac-100-remote-worldwide-1"
+      },
+      "static_saved_page_analysis": {
+        "input": "full 3,437,346-byte saved response bytes, route_url = canonical posting URL",
+        "raw_analysis_status": "UNKNOWN",
+        "raw_analysis_reason": "MARKUP_LIMIT_EXCEEDED",
+        "raw_analysis_field_count": 0,
+        "adapter_report_status": "REVIEW_REQUIRED",
+        "adapter_report_reason": "MARKUP_LIMIT_EXCEEDED",
+        "adapter_report_field_count": 0,
+        "interpretation": "The real posting page exceeds the shared bounded 100,000-character static markup cap (services/applications/adapters/lever_markup.py). The adapter truthfully failed closed without fields or values; no cap relaxation was attempted."
+      },
+      "dom_offline_harness": {
+        "harness": "headless Chromium, JavaScript disabled, saved bytes served at the posting URL, all other requests aborted",
+        "external_asset_requests_aborted": 7,
+        "external_assets_loaded": false,
+        "adapter_revision": "22d4aba6f4eebe30df0b818c59295988c0a6dc6b",
+        "route": {
+          "provider": "recruitee",
+          "tenant": "tether",
+          "requisition": "ai-inference-engineer-qvac-100-remote-worldwide-1",
+          "url": "https://tether.recruitee.com/o/ai-inference-engineer-qvac-100-remote-worldwide-1"
+        },
+        "adapter_result": {
+          "status": "UNKNOWN",
+          "reason": "CHALLENGE_PRESENT",
+          "field_count": 0,
+          "field_tags": {},
+          "field_sensitivity": {},
+          "requires_human_review": true
+        },
+        "shared_analyzer_result": {
+          "status": "UNKNOWN",
+          "reason": "UNSAFE_TEXT_CONTEXT",
+          "field_count": 0
+        },
+        "dom": {
+          "forms": 1,
+          "form_controls_input_select_textarea": 64,
+          "all_inputs": 60,
+          "password_inputs": 0,
+          "captcha_or_challenge_nodes": 2,
+          "file_inputs": 2
+        },
+        "challenge_nodes_observation": "The two challenge-selector matches are empty placeholder containers (a div whose id contains input-captchaToken plus its role=alert error div). No challenge iframe or active challenge widget was present in the saved DOM, and the embedded Recruitee configuration names an invisible captcha. The adapter's existing challenge selector counted these placeholder containers and failed closed with CHALLENGE_PRESENT; no selector relaxation or bypass was added.",
+        "interpretation": "Offline DOM analysis of the real posting truthfully failed closed with no fields. The real page contains one application form with 64 controls including two file inputs, but no field metadata or values are recorded here."
+      }
+    },
+    "interpretation": "One bounded unauthenticated read-only GET of a valid real public Recruitee posting returned HTTP 200 static HTML (3,437,346 bytes) after robots.txt allowed the /o/ path and the published terms showed no visitor automated-access prohibition. Route normalization accepted the canonical posting URL and, after the parser fix, canonicalized the live-verified /c/new application alias. Bounded saved-page analysis failed closed with REVIEW_REQUIRED / MARKUP_LIMIT_EXCEEDED and offline DOM analysis failed closed with CHALLENGE_PRESENT on empty captcha token placeholders, so live form metadata extraction is not established and no caps or challenge checks were weakened. The live markup also exposed and drove deterministic regressions for the missing native standard-contact placeholders and the /c/new route alias."
+  },
+  "tests_added": [
+    "tests/unit/test_recruitee_live_read_351.py::RecruiteeLiveReadParserRegressionTests::test_c_new_application_alias_normalizes_to_canonical_posting",
+    "tests/unit/test_recruitee_live_read_351.py::RecruiteeLiveReadParserRegressionTests::test_application_alias_dispatches_to_same_value_free_analysis",
+    "tests/unit/test_recruitee_live_read_351.py::RecruiteeLiveReadParserRegressionTests::test_live_observed_standard_prompts_pass_while_custom_prompts_require_review",
+    "tests/unit/test_recruitee_live_read_351.py::RecruiteeLiveReadParserRegressionTests::test_oversized_saved_page_fails_closed_at_markup_limit",
+    "tests/unit/test_recruitee_live_read_351.py::RecruiteeLiveReadParserRegressionTests::test_empty_recruitee_captcha_token_placeholder_stays_challenge_protected"
+  ],
+  "checks": [
+    {
+      "command": "python -m pytest -q tests/unit/test_recruitee_live_read_351.py tests/unit/test_recruitee_adapter_351.py tests/unit/test_recruitee_application_adapter.py tests/unit/test_application_form_review_providers.py -p no:cacheprovider",
+      "revision": "22d4aba6f4eebe30df0b818c59295988c0a6dc6b",
+      "result": "PASS",
+      "detail": "45 passed, 121 subtests passed in 1.28s; offline sentinels forbid sockets and browser launch."
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_fleet_t05_registry.py tests/unit/test_fleet_t05_raw_route_identity.py tests/unit/test_fleet_t07_b_provider_contracts.py tests/unit/test_fleet_t08_input_freshness.py tests/unit/test_saved_page_field_review_123.py tests/unit/test_application_form_review.py tests/unit/test_application_form_review_worker.py -p no:cacheprovider",
+      "revision": "22d4aba6f4eebe30df0b818c59295988c0a6dc6b",
+      "result": "PASS",
+      "detail": "294 passed, 58 subtests passed in 15.76s."
+    },
+    {
+      "command": "python -m pytest -q tests/browser/test_recruitee_application_adapter.py -p no:cacheprovider",
+      "revision": "22d4aba6f4eebe30df0b818c59295988c0a6dc6b",
+      "result": "PASS",
+      "detail": "2 passed in 1.45s; local synthetic fixtures only, headless Chromium, all page requests aborted."
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit 22d4aba6f4eebe30df0b818c59295988c0a6dc6b",
+      "revision": "22d4aba6f4eebe30df0b818c59295988c0a6dc6b",
+      "result": "PASS",
+      "detail": "PASS: provenance complete for 2 source files."
+    },
+    {
+      "command": "python -m tools.ci.check_repository",
+      "revision": "22d4aba6f4eebe30df0b818c59295988c0a6dc6b",
+      "result": "PASS",
+      "detail": "Public repository policy: PASS (0 errors)."
+    },
+    {
+      "command": "python -m tools.verification.catalogue",
+      "revision": "22d4aba6f4eebe30df0b818c59295988c0a6dc6b",
+      "result": "PASS",
+      "detail": "Catalogue validation: PASS."
+    },
+    {
+      "command": "python -m tools.verification.progress validate",
+      "revision": "22d4aba6f4eebe30df0b818c59295988c0a6dc6b",
+      "result": "PASS",
+      "detail": "Progress journal validation: PASS."
+    },
+    {
+      "command": "python -m tools.verification.progress_dashboard --check",
+      "revision": "22d4aba6f4eebe30df0b818c59295988c0a6dc6b",
+      "result": "PASS",
+      "detail": "Progress dashboard: CURRENT."
+    },
+    {
+      "command": "git diff --check",
+      "revision": "22d4aba6f4eebe30df0b818c59295988c0a6dc6b",
+      "result": "PASS",
+      "detail": "No whitespace errors."
+    },
+    {
+      "command": "docker run --rm -v <fresh-temp-clone>:/repo -w /repo ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git . --log-opts=origin/main..HEAD --redact --no-banner --report-format json --report-path /tmp/gitleaks-report.json --gitleaks-ignore-path .gitleaksignore",
+      "revision": "<evidence-branch>",
+      "result": "RECORDED_IN_PR_VALIDATION_SUMMARY",
+      "detail": "Pinned gitleaks v8.30.1 image is the only permitted local gitleaks route, run on a fresh temporary clone of the branch; Docker Desktop must not be started. Result is recorded in the draft PR validation summary (or CI secret-scan fallback)."
+    }
+  ],
+  "limitations": [
+    "The real public Recruitee posting HTML (3,437,346 bytes) exceeds the shared 100,000-character bounded static markup cap, so saved-page analysis truthfully returns REVIEW_REQUIRED / MARKUP_LIMIT_EXCEEDED with no fields; live form metadata extraction from real Recruitee pages is not established and no cap was relaxed.",
+    "Offline DOM analysis of the saved live bytes truthfully returns UNKNOWN / CHALLENGE_PRESENT because two empty captcha token placeholder containers match the existing challenge selector; the underlying shared analyzer also fails closed with UNSAFE_TEXT_CONTEXT for rendered labels/legend. No challenge-check or label-safety weakening was added.",
+    "The /c/new alias was confirmed by one bounded live GET returning HTTP 200 and by a public search-result URL observation; the alias response prefix was not analyzed for form metadata.",
+    "The first posting GET was aborted at the 400,000-byte client cap before retaining a body; a single follow-up bounded GET (4,000,000-byte cap) captured the full 3,437,346 bytes. Raw content was not committed and was removed from temporary storage.",
+    "Terms and robots reviews were keyword/context checks, not legal advice.",
+    "The earlier 404 live-read record remains in docs/evidence/2026-12-24-mj-req-122-a06-recruitee-live-read.json as history; this follow-up supersedes its inconclusive outcome.",
+    "Planning/CAPABILITY_MATRIX.json, planning/PROGRESS_* and issue state were not modified; result remains PARTIAL pending independent non-author review and integration-owner acceptance."
+  ],
+  "not_run": [
+    "Full tests/unit suite, full browser suite, PostgreSQL/Redis integration, Docker Compose/E2E, web build, and hosted CI checks.",
+    "Any form fill, click, document upload, CAPTCHA/challenge interaction, submission, confirmation, or live form metadata extraction from the real Recruitee page.",
+    "Local pinned-image gitleaks result is recorded in the PR validation summary; no local gitleaks binary was used.",
+    "Independent non-author review of the exact PR head."
+  ],
+  "policy": {
+    "external_submission": "OFF",
+    "live_form_interaction": "OFF",
+    "bounded_live_read_only_validation": "PERFORMED_ON_REAL_PUBLIC_RECRUITEE_POSTING_NO_CREDENTIALS_NO_SITE_BROWSER",
+    "anti_bot_or_access_control_circumvention": false,
+    "captcha_interaction": false,
+    "secrets_or_settings_changed": false,
+    "force_push_used": false,
+    "paid_services_or_accounts_used": false,
+    "raw_live_content_retained": false
+  },
+  "safety": {
+    "external_application_submission": "OFF",
+    "personal_data": "NOT_USED; no raw field values, identifiers, prompts, option text, or page content retained",
+    "secret_or_settings_changes": "NONE",
+    "ci_or_workflow_changes": "NONE"
+  }
+}

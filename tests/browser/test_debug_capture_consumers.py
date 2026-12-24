@@ -17,6 +17,10 @@ from services.applications import controlled_dry_run, manual_auth
 from services.applications.browser_profiles import browser_profile_path
 from services.discovery.pipeline import MockClient
 from tests.integration import test_controlled_application_dry_run as flow
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 PRIVATE = 'SYNTHETIC_PRIVATE_DIAGNOSTIC_CANARY'

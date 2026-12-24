@@ -7,8 +7,9 @@ from sqlalchemy import delete, select, update
 from packages.domain.safety import Policy
 from packages.persistence import models as m
 from services.applications.form_classification_receipts import ACTION
-from services.applications.preflight import build_preflight_result, persist_preflight
+from services.applications.preflight import persist_preflight
 from services.applications.submission_admission import authorize_submission
+from tests.answer_approval_fixtures import approved_preflight
 from tests.integration.mock_admission_review_fixture import _QUESTIONS
 
 
@@ -116,7 +117,7 @@ class FormClassificationAdmission141Tests(unittest.TestCase):
         }
         profile = self.support.store.profile(
             application["profile_id"], application["profile_version"])
-        current_preflight = build_preflight_result(
+        current_preflight = approved_preflight(
             profile, route, questionnaire, document_kinds,
             application_id=application_id,
         )

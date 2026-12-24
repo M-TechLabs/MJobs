@@ -16,7 +16,7 @@ from services.applications.rule_engine import (
 
 GOOD = {
     "match_score": 92,
-    "application_adapter_confidence": 0.96,
+    "application_adapter_confidence": 96,
     "required_questions_resolved": True,
     "sensitive_review_required": False,
     "captcha": False,
@@ -40,16 +40,16 @@ class AutoSubmitRuleTests(unittest.TestCase):
     def test_issue_example_passes_above_thresholds(self):
         self.assertTrue(evaluate_auto_submit_rule({
             **GOOD, "match_score": 100,
-            "application_adapter_confidence": 1.0}).allowed)
+            "application_adapter_confidence": 100}).allowed)
         self.assertTrue(evaluate_auto_submit_rule({
             **GOOD, "match_score": 99.5,
-            "application_adapter_confidence": 0.999}).allowed)
+            "application_adapter_confidence": 99.999}).allowed)
 
     def test_each_criterion_can_fail_independently(self):
         cases = {
             "match_score": {"match_score": 91.99},
             "application_adapter_confidence": {
-                "application_adapter_confidence": 0.959999},
+                "application_adapter_confidence": 95.999},
             "required_questions_resolved": {"required_questions_resolved": False},
             "sensitive_review_required": {"sensitive_review_required": True},
             "captcha": {"captcha": True},
@@ -107,12 +107,22 @@ class AutoSubmitRuleTests(unittest.TestCase):
                 self.assertEqual(
                     failed({**GOOD, "match_score": value}),
                     {"match_score": RULE_FACT_MALFORMED})
-        for value in (1.01, 96, -0.0001):
+        for value in (100.01, 150, -0.0001):
             with self.subTest(field="confidence", value=value):
                 self.assertEqual(
                     failed({**GOOD,
                             "application_adapter_confidence": value}),
                     {"application_adapter_confidence": RULE_FACT_MALFORMED})
+
+    def test_adapter_confidence_ratio_values_are_scores_not_acceptance(self):
+        # The owner decision maps the spec's 0.96 to 96 on the 0-100 scale.
+        # Small ratio-shaped values such as 0.96 are valid scores but far below
+        # the threshold, so they fail rather than being treated as 96%.
+        for value in (0, 0.96, 1.0):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    failed({**GOOD, "application_adapter_confidence": value}),
+                    {"application_adapter_confidence": RULE_FAILED})
 
     def test_boolean_criteria_are_type_strict(self):
         for field in (

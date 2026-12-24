@@ -4,6 +4,7 @@ import tempfile
 
 from packages.persistence.store import Store
 from services.applications.preflight import (
+    build_preflight_result,
     latest_preflight,
     persist_preflight,
 )
@@ -264,4 +265,33 @@ def test_unknown_gate_metadata_survives_sqlite_readback_without_answer_values():
             "review_required": True,
         }]
         assert sensitive_value not in str(stored)
+        reopened.engine.dispose()
+
+
+def test_approval_required_gate_survives_sqlite_readback_without_answer_values():
+    with tempfile.TemporaryDirectory() as directory:
+        database = Path(directory) / "approval.db"
+        store = Store(f"sqlite:///{database.as_posix()}")
+        store.migrate()
+        result = build_preflight_result(
+            {"version": 1, "answers": [saved()]}, ROUTE, questionnaire(), {"resume"})
+        assert result["result"] == "UNKNOWN"
+        assert result["reason"] == "ANSWER_REVIEW_APPROVAL_REQUIRED"
+        assert result["answer_review"][0]["reason"] == "APPROVAL_REQUIRED"
+        result["profile_version"] = 1
+        result["document_version"] = 1
+        persist_preflight(store, "synthetic-application", result)
+        store.engine.dispose()
+
+        reopened = Store(f"sqlite:///{database.as_posix()}")
+        stored = latest_preflight(reopened, "synthetic-application")
+        assert stored["result"] == "UNKNOWN"
+        assert stored["reason"] == "ANSWER_REVIEW_APPROVAL_REQUIRED"
+        assert stored["answer_review"] == [{
+            "question_id": "weekends",
+            "fingerprint": result["answer_review"][0]["fingerprint"],
+            "reason": "APPROVAL_REQUIRED",
+            "review_required": True,
+        }]
+        assert ANSWER not in str(stored)
         reopened.engine.dispose()

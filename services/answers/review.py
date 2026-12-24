@@ -65,6 +65,18 @@ _LEGAL_OR_PRIVATE = re.compile(
     r"\+\s*years?\b(?!\s+(?:experience|of\s+(?:[\w.+#/-]+\s+)*experience)\b))|"
     r"permi(?:tted|ssion) to work|allow\w* to work)\b", re.IGNORECASE,
 )
+_AGE_OR_ATTESTATION = re.compile(
+    r"(?:"
+    r"\b(?:at least|over|under|older than)\s+(?:18|eighteen)\b"
+    r"|\b(?:18|eighteen)\s*(?:\+|plus)(?=\W|$)"
+    r"|\b(?:18|eighteen)\s*(?:years?\s*)?(?:or\s+(?:older|more|over)|and\s+over)\b"
+    r"|\b(?:are|were)\s+you\s+(?:(?:at least|over|under|older than)\s+)?(?:18|eighteen)\b"
+    r")(?!\s*(?:years?\s+)?(?:of\s+)?(?:[\w.+#/-]+\s+)*experience\b)"
+    r"|\b(?:attest\w*|certif(?:y|ies)|legal\s+certif\w*|under\s+penalty|sworn|affidavit|"
+    r"true\s+and\s+(?:complete|correct)|accurate\s+and\s+complete|"
+    r"(?:acknowledg\w*|confirm)\s+(?:that\s+)?(?:all\s+)?(?:the\s+)?information)\b",
+    re.IGNORECASE,
+)
 _BINDING_FIELDS = ("id", "question", "text", "source", "confidence", "verified",
                    "user_approved", "requires_review", "allowed_for_auto_use")
 
@@ -114,6 +126,7 @@ def is_review_sensitive_question(question):
         _SENSITIVE_TERMS.search(question) or _MEDICAL.search(question)
         or _PERSONAL_HEALTH_CONTEXT.search(question)
         or _LEGAL_OR_PRIVATE.search(question)
+        or _AGE_OR_ATTESTATION.search(question)
         or classify_sensitive_category(question) is not None
         or (_MEDICAL_SOFTWARE.search(question) and not _is_professional_medical_software_question(question))
     )

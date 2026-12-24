@@ -5,9 +5,32 @@ import sys
 import unittest
 
 from services.documents.answers import match_answer_question
+from services.answers.review import assess_answer_review, is_review_sensitive_question
+from services.documents.answer_approvals import question_key
 
 
 class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
+    def test_age_and_attestation_questions_fail_closed_through_shared_review(self):
+        row = {"id": "saved", "question": "Are you over 18?",
+               "text": "Yes", "source": "Synthetic", "confidence": 100,
+               "verified": True, "user_approved": True}
+        for question in (
+            "Are you over 18?",
+            "Are you 18+?",
+            "Do you certify that the information provided is true and complete?",
+            "Do you confirm that the information provided is true and complete?",
+        ):
+            with self.subTest(question=question):
+                self.assertTrue(is_review_sensitive_question(question))
+                result = assess_answer_review(
+                    question, [{**row, "question": question}],
+                    approvals=[{"question_key": question_key(question),
+                                "text": "Yes", "fact_ids": []}],
+                )
+                self.assertTrue(result["review_required"])
+                self.assertEqual(result["reason"], "SENSITIVE_QUESTION")
+                self.assertEqual(result["matches"], [])
+
     def test_sensitive_and_legal_paraphrases_never_become_exact_reuse(self):
         questions = (
             "What is your race or ethnicity?",
@@ -26,6 +49,14 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
             "Are you 18 + years old?",
             "Are you 18+years or older?",
             "Are you 18+ years?",
+            "Are you over 18?",
+            "Are you 18+?",
+            "Do you certify that the information provided is true and complete?",
+            "I certify that all information provided is true and complete.",
+            "Do you confirm that the information provided is true and complete?",
+            "Do you attest that the information provided is accurate and complete?",
+            "Under penalty of perjury, is the information provided true and complete?",
+            "Do you acknowledge that the information provided is true and complete?",
             "Do you have conflicts of interest?",
             "What legal certifications do you hold?",
             "What is your expected salary?",

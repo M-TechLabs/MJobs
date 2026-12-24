@@ -31,6 +31,10 @@ PARAPHRASES = (
     "What legal certifications do you hold?",
     "Are you at least 18 years old?",
     "Are you 18+ years old?",
+    "Are you over 18?",
+    "Are you 18+?",
+    "Do you certify that the information provided is true and complete?",
+    "Do you confirm that the information provided is true and complete?",
     "Which medical software have you used to track your own medical condition?",
 )
 
