@@ -4,18 +4,20 @@
   "objective": "Issue 458 per-job tasks, reminders and due dates",
   "owner": "sprint-458",
   "branch": "MulattoTech/sprint-458",
-  "head_sha": "891919b41bd76d7ba988254e5332956ef25a5582",
+  "head_sha": "099eba3faa3debfe9142b80c47b758660205af37",
   "routing_state": "VERIFY",
-  "next_action": "Independent review; then let API and UI supply fold so repeated DST hour times can be saved",
-  "created_at": "2026-12-24T05:02:07.759128+00:00",
-  "requirements": [],
+  "next_action": "Independent re-review of the pushed head; hosted CI runs the full suites",
+  "created_at": "2026-12-24T06:08:41.252278+00:00",
+  "requirements": [
+    "MJ-REF-047"
+  ],
   "tests": [
     {
-      "command": "tests/browser/test_job_tasks_workflow_458.py (3 local runs); tests/integration/test_job_tasks_458.py, test_job_tasks_routes_458.py, tests/unit/test_job_tasks_mount_458.py (20 passed)",
+      "command": "job-task integration and unit tests (22 passed); web build, lint and vitest (2747 passed); tests/browser/test_job_tasks_workflow_458.py on Windows and in a Linux container (3 runs each)",
       "result": "PASS"
     },
     {
-      "command": "full unit suite; hosted CI; gitleaks",
+      "command": "full suites on this head are left to hosted CI",
       "result": "NOT_RUN"
     }
   ],
