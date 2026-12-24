@@ -1,0 +1,31 @@
+{
+  "fixture_only": true,
+  "provider": "builtin",
+  "expected_registration": false,
+  "expected_error_code": "SOURCE_UNSUPPORTED",
+  "collection_strategy": "DISABLED",
+  "capabilities": {
+    "DISCOVERY": false,
+    "JOB_DETAIL": false,
+    "SALARY": false,
+    "REMOTE_METADATA": false,
+    "APPLICATION_REDIRECT": false,
+    "DIRECT_APPLICATION": false,
+    "APPLICATION_STATUS": false
+  },
+  "policy": {
+    "max_failure_retries": 0,
+    "circumvention_attempted": false,
+    "job_endpoint_attempted": false,
+    "business_terms_updated": "April 15, 2026",
+    "community_terms_updated": "May 23, 2025",
+    "prohibited_automation_section": "3(f)",
+    "official_api_or_feed_contract_found": false,
+    "inbound_job_sync_feed_found": true
+  },
+  "policy_responses": {
+    "synthetic": true,
+    "http_status": 200,
+    "server": "cloudflare"
+  }
+}

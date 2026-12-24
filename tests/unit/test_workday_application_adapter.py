@@ -61,12 +61,15 @@ class WorkdayApplicationAdapterTests(unittest.TestCase):
             "https://acme.wd5.myworkdayjobs.com/en-US/Acme/job/Title_R12/extra",
             "https://acme.wd5.myworkdayjobs.com/en-US/Acme/job/Title%2FR12",
             "https://acme.wd5.myworkdayjobs.com/en-US/Acme/job/Title_R12#section",
+            "https://\u017fcme.wd5.myworkdayjobs.com/en-US/Acme/job/Title_R12",
+            "https://acme.wd5.myworkdayjob\u017f.com/en-US/Acme/job/Title_R12",
         )
         for url in invalid_urls:
             with self.subTest(url=url):
                 self.assertIsNone(self.adapter.normalize_route({
                     "provider": "workday", "url": url,
                 }))
+                self.assertIsNone(normalize_application_route("workday", url))
 
     def test_rejects_conflicting_provider_tenant_or_requisition_metadata(self):
         base = {"provider": "workday", "url": self.route_url}

@@ -195,6 +195,231 @@ class ApplicationKnowledgeTests(unittest.TestCase):
         self.assertEqual(result["adapter_key"], "mock-ats")
         self.assertFalse(result["external_submission_enabled"])
 
+    def test_discovery_identity_matching_url_resolves_adapter_without_route_rewrite(self):
+        from services.applications.capability_filter import effective_application_capability
+        from services.applications.knowledge import application_adapter_knowledge
+
+        tenant = self.tenant()
+        with self.store.engine.begin() as c:
+            c.execute(update(m.routes).values(
+                provider="rss",
+                tenant="board",
+                requisition="1",
+                url="https://boards.greenhouse.io/acme/jobs/1",
+            ))
+        with patch("httpx.Client.get", side_effect=AssertionError("No network")), \
+                patch("services.ats_detection.detector.detect_ats",
+                      side_effect=AssertionError("No rediscovery")):
+            with self.store.engine.connect() as c:
+                result = application_adapter_knowledge(
+                    c, "route", operation_mode="PERSONAL",
+                )
+                capability = effective_application_capability(c, "route")
+        self.assertEqual(result["basis"], "ROUTE_AND_DISCOVERY")
+        self.assertEqual(result["provider"], "greenhouse")
+        self.assertEqual(result["tenant_identifier"], "acme")
+        self.assertEqual(result["ats_tenant_id"], tenant["id"])
+        self.assertEqual(result["adapter_key"], "greenhouse")
+        self.assertEqual(result["adapter_status"], "REVIEW_REQUIRED")
+        self.assertTrue(result["adapter_capabilities"]["route_normalization"])
+        self.assertTrue(result["adapter_capabilities"]["form_metadata_extraction"])
+        self.assertFalse(result["adapter_capabilities"]["submission"])
+        self.assertFalse(result["adapter_capabilities"]["live_form_interaction"])
+        self.assertFalse(result["adapter_capabilities"]["document_upload"])
+        self.assertFalse(result["external_submission_enabled"])
+        self.assertEqual(capability, "REVIEW_REQUIRED")
+        with self.store.engine.connect() as c:
+            stored = c.execute(select(m.routes).where(m.routes.c.id == "route")).mappings().one()
+        self.assertEqual(stored["provider"], "rss")
+        self.assertEqual(stored["tenant"], "board")
+        self.assertEqual(stored["url"], "https://boards.greenhouse.io/acme/jobs/1")
+
+    def test_discovery_identity_requires_exact_discovered_tenant_and_evidence(self):
+        self.tenant(provider="greenhouse", tenant="different-board")
+        with self.store.engine.begin() as c:
+            c.execute(update(m.routes).values(
+                provider="rss",
+                tenant="board",
+                requisition="1",
+                url="https://boards.greenhouse.io/acme/jobs/1",
+            ))
+        result = self.knowledge()
+        self.assertEqual(result["basis"], "COMPANY_DISCOVERY")
+        self.assertEqual(result["provider"], "greenhouse")
+        self.assertEqual(result["tenant_identifier"], "different-board")
+        self.assertEqual(result["adapter_status"], "UNSUPPORTED")
+        self.assertIsNone(result["adapter_key"])
+        self.assertIsNone(result["adapter_capabilities"])
+        self.assertFalse(result["external_submission_enabled"])
+
+        with self.store.engine.begin() as c:
+            c.execute(update(m.company_ats_tenants).values(confidence=0.45))
+        weak = self.knowledge()
+        self.assertEqual(weak["basis"], "INSUFFICIENT_EVIDENCE")
+        self.assertIsNone(weak["provider"])
+        self.assertEqual(weak["adapter_status"], "REVIEW_REQUIRED")
+        self.assertIsNone(weak["adapter_key"])
+        self.assertIsNone(weak["adapter_capabilities"])
+
+    def test_casefold_route_provider_still_enforces_discovered_tenant(self):
+        tenant = self.tenant(provider="greenhouse", tenant="different-board")
+        with self.store.engine.begin() as c:
+            c.execute(update(m.routes).values(
+                provider="Greenhouse",
+                tenant="acme",
+                requisition="1",
+                url="https://boards.greenhouse.io/acme/jobs/1",
+            ))
+        result = self.knowledge()
+        self.assertEqual(result["basis"], "COMPANY_DISCOVERY")
+        self.assertEqual(result["provider"], "greenhouse")
+        self.assertEqual(result["tenant_identifier"], "different-board")
+        self.assertEqual(result["ats_tenant_id"], tenant["id"])
+        self.assertEqual(result["adapter_status"], "UNSUPPORTED")
+        self.assertIsNone(result["adapter_key"])
+        self.assertIsNone(result["adapter_capabilities"])
+        self.assertFalse(result["external_submission_enabled"])
+
+        with self.store.engine.begin() as c:
+            c.execute(update(m.company_ats_tenants).values(tenant_identifier="acme"))
+        matched = self.knowledge()
+        self.assertEqual(matched["basis"], "ROUTE_AND_DISCOVERY")
+        self.assertEqual(matched["provider"], "greenhouse")
+        self.assertEqual(matched["tenant_identifier"], "acme")
+        self.assertEqual(matched["adapter_key"], "greenhouse")
+        self.assertEqual(matched["adapter_status"], "REVIEW_REQUIRED")
+
+    def test_unicode_authorities_never_resolve_installed_adapters(self):
+        cases = (
+            ("workday", "scme", "R123",
+             "https://\u017fcme.wd1.myworkdayjobs.com/en-US/board/job/Title_R123"),
+            ("recruitee", "strasse", "job-1",
+             "https://stra\u00dfe.recruitee.com/o/job-1"),
+            ("greenhouse", "acme", "1",
+             "https://boards.greenhou\u017fe.io/acme/jobs/1"),
+            ("lever", "acme", "123e4567-e89b-12d3-a456-426614174000",
+             "https://job\u017f.lever.co/acme/123e4567-e89b-12d3-a456-426614174000"),
+            ("ashby", "acme", "abc12s",
+             "https://job\u017f.ashbyhq.com/acme/abc12s"),
+        )
+        for provider, tenant, _requisition, _url in cases:
+            self.tenant(provider=provider, tenant=tenant)
+        for provider, tenant, requisition, url in cases:
+            with self.subTest(provider=provider):
+                with self.store.engine.begin() as c:
+                    c.execute(update(m.routes).values(
+                        provider=provider,
+                        tenant=tenant,
+                        requisition=requisition,
+                        url=url,
+                    ))
+                result = self.knowledge()
+                self.assertEqual(result["basis"], "ROUTE_AND_DISCOVERY")
+                self.assertEqual(result["provider"], provider)
+                self.assertEqual(result["adapter_status"], "UNSUPPORTED")
+                self.assertIsNone(result["adapter_key"])
+                self.assertIsNone(result["adapter_capabilities"])
+
+    def test_discovery_identity_fails_closed_for_disabled_or_autofill_adapters(self):
+        from services.applications.knowledge import application_adapter_knowledge
+        from services.applications.provider_registry import ApplicationAdapterRegistry
+
+        self.tenant()
+        with self.store.engine.begin() as c:
+            c.execute(update(m.routes).values(
+                provider="rss",
+                tenant="board",
+                url="https://boards.greenhouse.io/acme/jobs/1",
+            ))
+        disabled = ApplicationAdapterRegistry(disabled=("greenhouse",))
+        with self.store.engine.connect() as c:
+            result = application_adapter_knowledge(
+                c, "route", operation_mode="PERSONAL", registry=disabled,
+            )
+        self.assertEqual(result["basis"], "COMPANY_DISCOVERY")
+        self.assertEqual(result["provider"], "greenhouse")
+        self.assertEqual(result["adapter_status"], "UNSUPPORTED")
+        self.assertIsNone(result["adapter_key"])
+        self.assertIsNone(result["adapter_capabilities"])
+
+        class AutofillAdapter:
+            provider = "jobvite"
+
+            def capabilities(self):
+                return {
+                    "route_normalization": True,
+                    "submission": False,
+                    "live_form_interaction": False,
+                    "document_upload": False,
+                    "human_review_for_uncertainty": True,
+                    "autofill": True,
+                }
+
+            def normalize_route(self, route):
+                return {
+                    "provider": "jobvite",
+                    "tenant": "acme",
+                    "url": route.get("url"),
+                }
+
+        with self.store.engine.begin() as c:
+            c.execute(m.company_ats_tenants.delete())
+        self.tenant(provider="jobvite", tenant="acme")
+        with self.store.engine.begin() as c:
+            c.execute(update(m.routes).values(
+                provider="rss",
+                tenant="board",
+                url="https://jobs.jobvite.com/acme/job/1",
+            ))
+        registry = ApplicationAdapterRegistry([("jobvite", lambda: AutofillAdapter())])
+        with self.store.engine.connect() as c:
+            result = application_adapter_knowledge(
+                c, "route", operation_mode="PERSONAL", registry=registry,
+            )
+        self.assertEqual(result["basis"], "COMPANY_DISCOVERY")
+        self.assertEqual(result["provider"], "jobvite")
+        self.assertEqual(result["adapter_status"], "UNSUPPORTED")
+        self.assertIsNone(result["adapter_key"])
+        self.assertIsNone(result["adapter_capabilities"])
+
+    def test_discovery_identity_adapter_projects_to_audit_and_application_api(self):
+        tenant = self.tenant()
+        with self.store.engine.begin() as c:
+            c.execute(update(m.routes).values(
+                provider="rss",
+                tenant="board",
+                requisition="1",
+                url="https://boards.greenhouse.io/acme/jobs/1",
+            ))
+        application_id = prepare(self.store, "job", "fixture", self.root)
+        with self.store.engine.connect() as c:
+            event = c.execute(select(m.audit).where(
+                m.audit.c.action == "DOCUMENTS_PREPARED",
+            )).mappings().one()
+        knowledge = event["payload"]["adapter_knowledge"]
+        self.assertEqual(knowledge["basis"], "ROUTE_AND_DISCOVERY")
+        self.assertEqual(knowledge["provider"], "greenhouse")
+        self.assertEqual(knowledge["ats_tenant_id"], tenant["id"])
+        self.assertEqual(knowledge["adapter_key"], "greenhouse")
+        self.assertEqual(knowledge["adapter_status"], "REVIEW_REQUIRED")
+        self.assertTrue(knowledge["adapter_capabilities"]["route_normalization"])
+        self.assertFalse(knowledge["adapter_capabilities"]["submission"])
+        with TestClient(create_app(self.store, "http://127.0.0.1:8090", self.root)) as client:
+            application = client.get(f"/profiles/fixture/applications/{application_id}").json()
+            routes = client.get("/jobs/job/routes").json()
+        self.assertEqual(application["route_id"], "route")
+        self.assertEqual(application["target"], "REAL")
+        self.assertEqual(application["state"], "PREPARED")
+        self.assertEqual(application["adapter_knowledge"]["adapter_key"], "greenhouse")
+        self.assertEqual(application["adapter_knowledge"]["adapter_status"], "REVIEW_REQUIRED")
+        self.assertFalse(application["adapter_knowledge"]["external_submission_enabled"])
+        preferred = routes["all_options"][0]["preferred_route"]
+        self.assertEqual(preferred["id"], "route")
+        self.assertEqual(preferred["provider"], "rss")
+        self.assertEqual(preferred["adapter_knowledge"]["adapter_key"], "greenhouse")
+        self.assertFalse(preferred["adapter_knowledge"]["adapter_capabilities"]["submission"])
+        self.assertEqual(self.store.count("worker_operations"), 0)
+
     def test_preparation_audit_and_api_expose_knowledge_without_changing_route(self):
         tenant = self.tenant()
         application_id = prepare(self.store, "job", "fixture", self.root)
