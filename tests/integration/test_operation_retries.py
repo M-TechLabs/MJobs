@@ -36,7 +36,7 @@ class OperationRetryTests(unittest.TestCase):
             with self.subTest(initial_robots=load_robots):
                 candidate = {"company_name": "Synthetic Retry", "company_website": "https://example.test"}
                 identifier = enqueue_operation(self.store, "COMPANY_DISCOVER", "transport-candidate-" + str(load_robots), {
-                    "candidate": candidate})
+                    "candidate": candidate, "profile_id": "fixture"})
                 before = datetime.now(UTC)
                 def fail(*args, candidate=candidate, load_robots=load_robots, **kwargs):
                     raise public_transport_failure(ConnectionResetError("private transport diagnostic"), load_robots=load_robots,
@@ -78,7 +78,7 @@ class OperationRetryTests(unittest.TestCase):
 
     def test_public_transport_retry_stops_if_fresh_robots_policy_denies(self):
         identifier = enqueue_operation(self.store, "COMPANY_DISCOVER", "retry-robots-denied", {
-            "candidate": {"company_website": "https://example.test"}})
+            "candidate": {"company_website": "https://example.test"}, "profile_id": "fixture"})
         failure = public_transport_failure(ConnectionResetError(), load_robots=True)
         with patch("workers.tasks.discover_company_source", side_effect=failure):
             self.assertEqual(execute_operation(identifier)["status"], "QUEUED")
@@ -113,7 +113,7 @@ class OperationRetryTests(unittest.TestCase):
         for index, failure in enumerate(failures):
             with self.subTest(index=index):
                 identifier = enqueue_operation(self.store, "COMPANY_DISCOVER", f"terminal-{index}", {
-                    "candidate": {"company_website": "https://example.test"}})
+                    "candidate": {"company_website": "https://example.test"}, "profile_id": "fixture"})
                 with patch("workers.tasks.discover_company_source", side_effect=failure):
                     result = execute_operation(identifier)
                 self.assertIn(result["status"], {"BLOCKED", "DEAD_LETTERED"})
@@ -372,4 +372,3 @@ class PostgreSQLOperationRetryTests(OperationRetryTests):
 
 if __name__ == "__main__":
     unittest.main()
-
