@@ -2,9 +2,12 @@
 
 Status: implementation evidence for a draft PR; **no acceptance record is
 changed**. #464 stays open and MJ-REF-053 acceptance is not promoted here.
-Base: `origin/main` `b46cc934d`; code/test revision:
-`48a5f710c039774bf4d602d1ea366879c2cb7984`, followed by review fixes at
-`c0eda957b` (merged `origin/main` `c3f732f0e` first). Synthetic fixtures only;
+Base: `origin/main` `3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b` (includes PR #2052's
+`20261223ak01`); decision-brief code/test revisions:
+`48a5f710c039774bf4d602d1ea366879c2cb7984`, review fixes at `c0eda957b` and
+`5c108383daa5fec02241a9e953d800e39cd59c7d`, migration chain update
+`a336d34faecdfcaf38f6b3c36274eb49c4907e49`, and the sync merge of PR #2076's
+review fixes at `5e0b90718f613ff8fb794462de7fabfd613478a0`. Synthetic fixtures only;
 no live provider call, container, PostgreSQL instance, external submission or
 GUI window was started.
 
@@ -89,11 +92,9 @@ GUI window was started.
 - Targeted rerun on `c0eda957b`:
   `python -m pytest -q tests/integration/test_job_decision_brief_rationale_versions_464.py tests/integration/test_job_decision_brief_api_464.py tests/unit/test_job_decision_brief_464.py tests/unit/test_job_decision_support_464.py tests/browser/test_job_decision_brief_panel_464.py`
   -> `40 passed, 16 subtests passed`.
-- Migration parent note: `origin/main` does not yet contain PR #2052's
-  `20261223ak01`, and PR #2076 also adds `20261224ro01`; the migration stays
-  parented on `20261222au01` until #2052 merges, and the PR remains draft. Re-run
-  `python -m alembic heads` after #2052/#2076 merges and reparent
-  `20261224jd01` onto the merged head.
+- Migration parent note at that revision: `origin/main` did not yet contain PR #2052's
+  `20261223ak01` and PR #2076's `20261224ro01`, so the migration was parented on
+  `20261222au01`; this is superseded by the migration reparent section below.
 
 ## Second review follow-up at `5c108383d`
 
@@ -119,3 +120,26 @@ GUI window was started.
 - Targeted rerun on `5c108383d`:
   `python -m pytest -q tests/integration/test_job_decision_brief_rationale_versions_464.py tests/integration/test_job_decision_brief_api_464.py tests/unit/test_job_decision_brief_464.py tests/unit/test_job_decision_support_464.py tests/browser/test_job_decision_brief_panel_464.py`
   -> `41 passed, 16 subtests passed`.
+
+## Migration reparent and sync with #2076 review fixes
+
+- After PR #2052 merged (`origin/main` `3f484b8e0e41ec9ab6374abe10056f7f4edbeb3b`),
+  revision `20261224jd01` was reparented from `20261222au01` onto `20261224ro01`,
+  which chains onto `20261223ak01`; the branch includes the identical
+  `20261224ro01` migration file and was synced by merging PR #2076's review-fix
+  head `127b9062286595cc07e8ec391eec306946249ec7` (merge
+  `5e0b90718f613ff8fb794462de7fabfd613478a0`). The graph has exactly one head:
+  `20261224jd01`. **PR #2076 must merge first and PR #2087 second** so both
+  migrations land in one chain.
+- The stacked migration test
+  `tests/integration/test_application_kit_manifest_migration_465.py` now derives
+  the current single head dynamically and asserts `20261223ak01` remains an
+  ancestor, keeping its populated-downgrade refusal and unchanged-version
+  checks; no other test on this branch hardcodes an Alembic head.
+- Targeted checks on the synced code/test revision
+  `5e0b90718f613ff8fb794462de7fabfd613478a0`:
+  - `python -m pytest -q tests/integration/test_application_kit_manifest_migration_465.py tests/integration/test_migration_graph.py tests/integration/test_job_decision_brief_rationale_versions_464.py tests/integration/test_job_decision_brief_api_464.py tests/integration/test_resume_outcome_backup_restore.py` -> `24 passed, 13 subtests passed`.
+  - ScriptDirectory inspection -> single head `20261224jd01` with `20261223ak01 -> 20261224ro01 -> 20261224jd01`.
+  - `git diff --check` -> clean.
+- This evidence update is a documentation-only follow-up commit after the tested
+  revision above.
