@@ -2,8 +2,9 @@
 
 Issue #128 (MJ-REQ-127), owner decision 2026-12-24. Task
 `task_9d7f6e6a6384`, branch `MulattoTech/build-128-acl`. Base `origin/main`
-`37598714e2deb7b5882613c65d9bd3ba3b517d86`; tested source commit
-`22adbdd1c15f5f2603174f0f72bfee679a08b3f3`; evidence commit follows it on the
+`37598714e2deb7b5882613c65d9bd3ba3b517d86`; initial tested source commit
+`22adbdd1c15f5f2603174f0f72bfee679a08b3f3`; review-fix tested source commit
+`efc749760e0f32bccfd2aaf78fdba57eb5f0b598`; evidence commit follows it on the
 same branch. Synthetic temporary files only: no real `.env`, notification token,
 SMTP password file, provider credential, host ACL or production deployment was
 opened or changed, and no full test suite, browser run or frontend build was
@@ -31,10 +32,13 @@ coordinator-owned and unchanged.
   refuses the credential as `NOTIFICATION_CREDENTIAL_UNAVAILABLE`; no path,
   secret, principal or exception text is logged. Existing POSIX mode checks and
   their rejection behavior are unchanged.
-- `cli/init_env.py` restricts a newly created staging `.env` descriptor to the
-  current Windows user before writing secrets, restricts an existing regular
-  single-link `.env` on Windows, and converts any failure to the fixed
-  `PrivateConfigurationError` message with CLI exit 2. POSIX keeps its existing
+- `cli/init_env.py` stays stdlib-only and runs isolated: its Windows ACL code
+  is self-contained ctypes with no `services` import at module load or later.
+  It restricts a newly created staging `.env` descriptor to the current
+  Windows user before writing secrets, restricts an existing regular
+  single-link `.env` on Windows, and fails closed with the fixed
+  `PrivateConfigurationError` message and CLI exit 2 for existing Windows
+  symlinks, hardlinks, directories or reparse points. POSIX keeps its existing
   `fchmod(0o600)` behavior and never rewrites existing POSIX modes.
 - `Start-MJobs.ps1` adds the Windows-only
   `Set-MJobsPrivateConfigurationAcl` helper using .NET ACL APIs. It restricts
@@ -60,12 +64,15 @@ coordinator-owned and unchanged.
 python -m pytest -q -rs tests/unit/test_mj_req_127_windows_private_files.py tests/unit/test_notification_credential_acl_restriction.py tests/unit/test_notification_configuration.py tests/unit/test_notification_credential_file_safety.py tests/unit/test_notification_credential_compatibility.py tests/unit/test_notification_credential_stability.py tests/unit/test_notification_protective_recovery.py tests/unit/test_init_env.py tests/unit/test_start_mjobs.py tests/unit/test_mj_req_127_posix_secret_file_modes.py tests/unit/test_mj_req_127_credential_logging_boundary.py tests/unit/test_credential_store.py
 ```
 
-Result: **414 passed, 15 skipped, 10 subtests passed** in 10.76s. The 15 skips
+Result on review-fix source commit `efc749760`: **421 passed, 15 skipped, 10
+subtests passed** in 9.42s. The 15 skips
 are the POSIX-only mode cases (12 + 2 in
 `test_mj_req_127_posix_secret_file_modes.py`, 1 in
 `test_notification_credential_stability.py`), not passes. The run executed real
 Windows ACL checks on temporary token, SMTP-password and `.env` files, including
-failure injection, cleanup and no-leak assertions.
+failure injection, cleanup and no-leak assertions. It also executed real
+temporary symlink, hardlink and directory rejection tests for an existing
+Windows `.env`, plus deterministic non-regular metadata cases.
 
 The same PowerShell launcher script was also exercised against temporary
 directories with both `pwsh` 7 and Windows PowerShell 5.1 for fresh and existing
@@ -75,15 +82,18 @@ also covers the fixed failure message when `.env` is an unusable directory.
 
 ### Linux focused tests (short-lived container, non-root, no network)
 
-Executed via `git archive HEAD | docker run --rm -i --network none --cap-drop ALL
---entrypoint /bin/sh -w /tmp mjobs-main-integration:bf2ed4f ...` on a temporary
-extraction of the tested tree:
+Executed in a short-lived container mounting the tested tree read-only,
+`--rm --network none --cap-drop ALL --entrypoint /bin/sh` with the existing
+`mjobs-main-integration:bf2ed4f` image:
 
 ```text
-PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -rs tests/unit/test_mj_req_127_posix_secret_file_modes.py tests/unit/test_notification_credential_file_safety.py tests/unit/test_notification_credential_stability.py tests/unit/test_notification_credential_acl_restriction.py tests/unit/test_init_env.py
+PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -rs -p no:cacheprovider tests/unit/test_linux_launcher.py tests/unit/test_mj_req_127_posix_secret_file_modes.py tests/unit/test_notification_credential_file_safety.py tests/unit/test_notification_credential_stability.py tests/unit/test_notification_credential_acl_restriction.py tests/unit/test_init_env.py
 ```
 
-Result: **99 passed** in 1.09s. This covers the POSIX owner-only mode and
+Result on review-fix source commit `efc749760`: **109 passed, 8 subtests
+passed** in 24.98s. This covers the isolated `cli/init_env.py` Linux launcher
+tests (the previous implementation failed 12 cases with `ModuleNotFoundError:
+services`), the POSIX owner-only mode and
 unchanged mode-rejection behavior (including the 14 tests skipped on Windows),
 plus the platform-neutral restriction and `.env` tests. The container was
 removed with `--rm`; no Docker Desktop or long-lived host process was started.
@@ -97,8 +107,8 @@ removed with `--rm`; no Docker Desktop or long-lived host process was started.
 | `python -m tools.verification.progress_dashboard --check` | CURRENT |
 | `python -m tools.verification.reference_provenance` | PASS |
 | `git diff --check` | PASS |
-| `python -m tools.verification.commit_provenance --commit HEAD` on `22adbdd1c` | PASS (11 source files) |
-| Gitleaks v8.30.1 via pinned Docker image `ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f` on a fresh temporary clone, `git /repo --log-opts=<base>..HEAD --redact --no-banner --gitleaks-ignore-path /repo/.gitleaksignore` | PASS, exit 0, 1 commit scanned, no leaks found; temporary clone removed |
+| `python -m tools.verification.commit_provenance --commit HEAD` on `22adbdd1c` and `efc749760` | PASS (11 and 2 source files) |
+| Gitleaks v8.30.1 via pinned Docker image `ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f` on a fresh temporary clone, `git /repo --log-opts=<merge-base>..HEAD --redact --no-banner --gitleaks-ignore-path /repo/.gitleaksignore` on `efc749760` | PASS, exit 0, 3 commits scanned, no leaks found; temporary clone removed |
 
 ## Known limitations / not run
 
