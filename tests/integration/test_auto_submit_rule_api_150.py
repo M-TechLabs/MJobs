@@ -1,4 +1,5 @@
 """MJ-REQ-150: read-only rule explanation from persisted, current evidence."""
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -241,6 +242,16 @@ class AutoSubmitRuleApiTests(unittest.TestCase):
             response = self.client.get(path + "/auto-submit-rule")
             self.assertEqual(response.status_code, 404)
             self.assertEqual(response.json()["detail"]["code"], "APPLICATION_NOT_FOUND")
+
+    def test_read_leaves_no_database_lock(self):
+        # Two events: the first already proves a duplicate, one is left unread.
+        self._track("APPLIED", "lock-applied")
+        self._track("SAVED", "lock-reset")
+        self._get()
+        raw = sqlite3.connect(self.store.engine.url.database, timeout=0)
+        self.addCleanup(raw.close)
+        raw.execute("BEGIN EXCLUSIVE")
+        raw.rollback()
 
     def test_read_writes_nothing(self):
         def snapshot():

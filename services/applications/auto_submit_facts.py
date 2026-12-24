@@ -78,7 +78,8 @@ def _already_applied(connection, application) -> bool:
         m.audit.c.action.in_((
             "EXTERNAL_APPLICATION_REPORTED", "APPLICATION_PIPELINE_STATUS")),
     ))
-    for action, payload in events:
+    # .all(): returning from an unfinished cursor can keep a SQLite read lock.
+    for action, payload in events.all():
         if (action == "EXTERNAL_APPLICATION_REPORTED"
                 or payload.get("status") in _APPLIED_PIPELINE_STATUSES):
             return True
