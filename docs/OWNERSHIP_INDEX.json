@@ -474,9 +474,10 @@
         "MJ-REQ-008",
         "MJ-REQ-281",
         "MJ-REQ-290",
+        "MJ-REQ-294",
         "MJ-REQ-300"
       ],
-      "sha256": "075c72b0d92781102afd9f3c94ecd9346cb3ab52cf264e49c373b73cddca38da"
+      "sha256": "81f05f762af4079e50d94b774253db37a12da73e7fc676686b9b56911ae30cba"
     },
     {
       "path": "workers/AREA.md",
