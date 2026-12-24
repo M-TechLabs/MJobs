@@ -130,10 +130,14 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
             "Do you certify that the information provided is true and complete?",
             "I certify that all information provided is true and complete.",
             "Can you legally work in the United States?",
+            "Can you work in the United States?",
             "Are you older than 18?",
             "Have you ever been found guilty of a crime?",
             "Will you need immigration support?",
             "Are you currently subject to any non-competition agreement?",
+            "What is your salary?",
+            "What is your desired salary?",
+            "What compensation are you targeting?",
             "Do you have a disability?",
         ):
             with self.subTest(question=question):

@@ -1,5 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {isSensitiveAnswerQuestion,matchAnswerQuestion,suggestAnswers} from './answer-matching';
+import legalQuestionSensitivity from '../../../tests/fixtures/legal_question_sensitivity.json';
 
 describe('application answer question matching',()=>{
   it('normalizes punctuation and case without upgrading the match method',()=>{
@@ -429,6 +430,26 @@ describe('application answer question matching',()=>{
     ]){
       expect(isSensitiveAnswerQuestion(question)).toBe(false);
       expect(matchAnswerQuestion(question,question)).toEqual({method:'EXACT_NORMALIZATION',score:1});
+    }
+  });
+
+  it('shares the legal and salary sensitivity table with the Python gates',()=>{
+    const sensitive = [
+      ...Object.values(legalQuestionSensitivity.preflight_classes).flat(),
+      ...legalQuestionSensitivity.extra_sensitive_questions,
+    ];
+    for(const question of sensitive){
+      expect(isSensitiveAnswerQuestion(question),question).toBe(true);
+      expect(matchAnswerQuestion(question,question),question).toBeNull();
+      expect(suggestAnswers(question,[{
+        id:'legal',question,text:'Synthetic legal answer',source:'Synthetic fixture',
+        confidence:100,verified:true,user_approved:true,
+      }]),question).toEqual([]);
+    }
+    for(const question of legalQuestionSensitivity.ordinary_questions){
+      expect(isSensitiveAnswerQuestion(question),question).toBe(false);
+      expect(matchAnswerQuestion(question,question),question)
+        .toEqual({method:'EXACT_NORMALIZATION',score:1});
     }
   });
 

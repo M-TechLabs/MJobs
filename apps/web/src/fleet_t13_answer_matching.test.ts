@@ -42,7 +42,9 @@ describe('Team 13 legacy answer review gates', () => {
     'I certify that all information provided is true and complete.',
     'Can you legally work in the United States?', 'Are you older than 18?',
     'Have you ever been found guilty of a crime?', 'Will you need immigration support?',
-    'Are you currently subject to any non-competition agreement?'])(
+    'Are you currently subject to any non-competition agreement?',
+    'Can you work in the United States?', 'What is your salary?',
+    'What is your desired salary?', 'What compensation are you targeting?'])(
     'withholds known sensitive or legal wording: %s', label => {
     expect(suggestAnswers(label, [{...saved('private', 'Synthetic private response'), question: label}])).toEqual([]);
   });

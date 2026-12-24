@@ -148,8 +148,12 @@ class ApplicationAnswerStoryCitationExportTests(unittest.TestCase):
     def test_sensitive_question_rejects_citation_without_export_or_audit(self):
         for question in (
             "Are you authorized to work in the United States?",
+            "Can you work in the United States?",
             "Are you 18 or older?",
             "Do you certify that the information provided is true and complete?",
+            "What is your salary?",
+            "What is your desired salary?",
+            "What compensation are you targeting?",
         ):
             with self.subTest(question=question):
                 response = self.client.post(self.export_url, json={

@@ -1,0 +1,112 @@
+"""Shared legal/salary classifier table and fail-closed preflight guards (Refs #108)."""
+import json
+from pathlib import Path
+import unittest
+
+from services.answers.legal_question_patterns import legal_question_classes
+from services.answers.question_sensitivity import is_sensitive_question
+from services.answers.review import is_review_sensitive_question
+from services.applications.preflight import build_preflight_result
+from services.documents.answers import match_answer_question
+from tests.integration.test_legal_question_preflight import ROUTE, questionnaire
+from tests.integration.test_spine import PROFILE
+
+
+FIXTURE = json.loads(
+    (Path(__file__).resolve().parents[1] / "fixtures" / "legal_question_sensitivity.json")
+    .read_text(encoding="utf-8")
+)
+SECRET = "SYNTHETIC_LEGAL_CLASSIFIER_VALUE_DO_NOT_ECHO"
+
+
+def sensitive_questions():
+    return [
+        *[label for labels in FIXTURE["preflight_classes"].values() for label in labels],
+        *FIXTURE["extra_sensitive_questions"],
+    ]
+
+
+class SharedLegalQuestionClassifierTests(unittest.TestCase):
+    def test_shared_sensitivity_table_matches_python_answer_gates(self):
+        for label in sensitive_questions():
+            with self.subTest(label=label):
+                self.assertTrue(is_sensitive_question(label))
+                self.assertTrue(is_review_sensitive_question(label))
+                self.assertIsNone(match_answer_question(label, label))
+                self.assertIsNone(match_answer_question(label.upper(), label))
+        for label in FIXTURE["ordinary_questions"]:
+            with self.subTest(label=label):
+                self.assertFalse(is_sensitive_question(label))
+                self.assertFalse(is_review_sensitive_question(label))
+                self.assertEqual(match_answer_question(label, label), {
+                    "method": "EXACT_NORMALIZATION", "score": 1.0,
+                })
+
+    def test_preflight_legal_and_salary_classes_are_always_sensitive(self):
+        for path, labels in FIXTURE["preflight_classes"].items():
+            field = path.split(".", 1)[1]
+            value = "NOT_REQUIRED" if field == "sponsorship_needs" else SECRET
+            profile = {
+                **PROFILE,
+                "preferences": {**PROFILE.get("preferences", {}), field: value},
+            }
+            for index, label in enumerate(labels):
+                with self.subTest(path=path, label=label):
+                    self.assertEqual(legal_question_classes(label), [path])
+                    self.assertTrue(is_review_sensitive_question(label))
+                    item = {
+                        "id": f"class-{field}-{index}",
+                        "label": label,
+                        "required": True,
+                        "requirements": {"profile_paths": [path]},
+                    }
+                    result = build_preflight_result(
+                        profile, ROUTE, questionnaire(item), {"resume", "cover-letter"},
+                    )
+                    self.assertEqual(result["result"], "PASS", result)
+                    self.assertEqual(result["mappings"][0]["profile_paths"], [path])
+                    self.assertNotIn(SECRET, str(result))
+
+    def test_optional_sensitive_questions_mapped_to_email_fail_closed(self):
+        preferences = {
+            path.split(".", 1)[1]: (
+                "NOT_REQUIRED" if path.endswith("sponsorship_needs") else SECRET
+            )
+            for path in FIXTURE["preflight_classes"]
+        }
+        profile = {**PROFILE, "preferences": preferences}
+        labels = (
+            "What is your visa status?",
+            "Do you have a visa?",
+            "visa",
+            "Have you committed a misdemeanor?",
+            "misdemeanor",
+            "Do you have a noncompete?",
+            "noncompete",
+            "Are you a minor?",
+            "minor",
+            "Can you work in the United States?",
+            "What is your salary?",
+            "What is your desired salary?",
+            "What compensation are you targeting?",
+            "What is your current salary?",
+        )
+        for index, label in enumerate(labels):
+            with self.subTest(label=label):
+                item = {
+                    "id": f"optional-sensitive-{index}",
+                    "label": label,
+                    "required": False,
+                    "requirements": {"profile_paths": ["email"]},
+                }
+                result = build_preflight_result(
+                    profile, ROUTE, questionnaire(item), {"resume", "cover-letter"},
+                )
+                self.assertEqual(result["result"], "UNKNOWN", result)
+                self.assertEqual(result["reason"], "UNMAPPED_REQUIRED_QUESTION")
+                self.assertEqual(result["mappings"], [])
+                self.assertNotIn(SECRET, str(result))
+
+
+if __name__ == "__main__":
+    unittest.main()

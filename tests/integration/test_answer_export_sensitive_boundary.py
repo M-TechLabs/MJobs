@@ -45,10 +45,14 @@ PARAPHRASES = (
     "Do you confirm that the information provided is true and complete?",
     "Under penalty of perjury, is the information provided true and complete?",
     "Can you legally work in the United States?",
+    "Can you work in the United States?",
     "Are you older than 18?",
     "Have you ever been found guilty of a crime?",
     "Will you need immigration support?",
     "Are you currently subject to any non-competition agreement?",
+    "What is your salary?",
+    "What is your desired salary?",
+    "What compensation are you targeting?",
     "Which medical software have you used to track your own medical condition?",
 )
 

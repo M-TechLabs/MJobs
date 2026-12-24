@@ -11,7 +11,10 @@ from sqlalchemy.exc import NoResultFound
 from packages.persistence import models as m
 from packages.persistence.store import now
 from services.answers.review import assess_answer_review, is_review_sensitive_question
-from services.answers.legal_question_patterns import matches_legal_question_wording
+from services.answers.legal_question_patterns import (
+    LEGAL_QUESTION_CLASSES,
+    legal_question_classes,
+)
 from services.documents.answers import (
     DEFAULT_ANSWER_CONFIDENCE_POLICY,
     validate_answer_confidence_policy,
@@ -20,108 +23,14 @@ from services.documents.answers import (
 
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 _PROFILE_PATH = re.compile(r"^[A-Za-z0-9_-]{1,80}(?:\.[A-Za-z0-9_-]{1,80})?$")
-_UNEXPECTED_SENSITIVE_QUESTION = re.compile(
-    r"\b(?:race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|"
-    r"date of birth|birth date|social security(?: number)?|ssn|national id|national origin|"
-    r"age|marital|citizenship|citizen|authoriz\w*|work authorization|"
-    r"eligible to work|eligible for employment|work eligibility|right to work|"
-    r"permi(?:tted|ssion) to work|allow\w* to work|"
-    r"visa|sponsorship|criminal|convict\w*|felon\w*|misdemeanor|background (?:check|screen\w*)|"
-    r"legally authorized|salary expectation\w*|salary range|"
-    r"salary requirements?|expected (?:salary|compensation)|"
-    r"desired compensation|compensation expectation\w*|compensation requirements?|"
-    r"non[ -]?compete|conflict\w* of interest|"
-    r"minimum age|attest\w*|legal\s+certif\w*|under\s+penalty|"
-    r"sworn|affidavit)(?=\W|$)",
-    re.IGNORECASE)
 _PROFILE_PATHS = {
     "name", "email", "preferences.work_authorization", "preferences.sponsorship_needs",
     "preferences.salary_expectations", "preferences.criminal_history_attestation",
     "preferences.minimum_age_attestation", "preferences.conflict_of_interest_disclosure",
     "preferences.legal_certifications", "preferences.non_compete_obligations",
 }
-_LEGAL_PROFILE_PATHS = {
-    "preferences.work_authorization", "preferences.sponsorship_needs",
-    "preferences.salary_expectations", "preferences.criminal_history_attestation",
-    "preferences.minimum_age_attestation", "preferences.conflict_of_interest_disclosure",
-    "preferences.legal_certifications", "preferences.non_compete_obligations",
-}
-_SUPPORTED_WORK_AUTHORIZATION_QUESTION = re.compile(
-    r"^\s*(?:(?:are you\s+|can you\s+)?(?:legally\s+)?authorized (?:to work|for employment)|"
-    r"(?:are you\s+|can you\s+)?(?:legally\s+)?(?:eligible|permitted|allowed|able) (?:to work|for employment)|"
-    r"(?:can you\s+)?(?:legally\s+|lawfully\s+)?work(?:ing)?(?:\s+(?:legally|lawfully))?|"
-    r"(?:do you have\s+)?(?:the\s+)?(?:legal\s+)?(?:right|permission|authorization) to work|"
-    r"(?:do you have\s+)?(?:valid\s+)?work authorization|"
-    r"(?:what is your\s+)?(?:current\s+)?work authorization(?: status)?)(?:\s+in\s+(?:the\s+)?"
-    r"(?:u\.?s\.?a?\.?|united states|canada|(?:this\s+)?country(?:\s+of\s+employment)?))?\s*[.?!]?$",
-    re.IGNORECASE)
-_SUPPORTED_SPONSORSHIP_QUESTION = re.compile(
-    r"^\s*(?:do|will|would) you (?:(?:now|currently)(?: or in the future)?\s+)?"
-    r"(?:(?:need|require) (?:employer |immigration |visa )?sponsorship"
-    r"(?:\s+(?:for|to)\s+(?:(?:employment\s+)?visa(?: status)?|employment|work(?: authorization)?|an? employment visa))?"
-    r"|(?:need|require) (?:employer\s+)?(?:immigration|visa|work[- ]permit)\s+(?:support|assistance|sponsorship|help)"
-    r"|(?:need|require) (?:support|assistance|help)\s+(?:with|for)\s+(?:your\s+)?(?:immigration|visa|work[- ]permit))"
-    r"(?:\s+in\s+(?:the\s+)?(?:u\.?s\.?a?\.?|united states|canada|country of employment))?"
-    r"\s*[?.!]?$", re.IGNORECASE)
-_SUPPORTED_SALARY_EXPECTATIONS_QUESTION = re.compile(
-    r"^\s*(?:what (?:are|is) your (?:(?:desired|expected)\s+)?(?:salary|compensation)"
-    r"(?:\s+(?:expectations?|requirements?|range))?"
-    r"|what (?:salary|compensation) (?:are you expecting|do you expect|are you targeting|would you like)"
-    r"|(?:please\s+)?(?:state|provide|share) your (?:(?:desired|expected)\s+)?(?:salary|compensation)"
-    r"\s+(?:expectations?|requirements?))\s*[?.!]?$", re.IGNORECASE)
-# MJ-REQ-107: exact single-class wording only; anything else stays UNKNOWN.
-_SUPPORTED_CRIMINAL_HISTORY_QUESTION = re.compile(
-    r"^\s*(?:"
-    r"(?:have you (?:ever\s+)?been (?:convicted|found guilty) of|"
-    r"have you (?:ever\s+)?(?:plead(?:ed)?|pled) guilty (?:to|of)|"
-    r"were you (?:ever\s+)?convicted of)\s+(?:a|any)\s+(?:felony|crime|misdemeanor)"
-    r"(?:\s+or\s+(?:a\s+|any\s+)?(?:felony|crime|misdemeanor))?"
-    r"|do you have (?:any\s+)?(?:felony|misdemeanor|criminal) convictions?"
-    r"|do you have a criminal record)\s*[?.!]?$",
-    re.IGNORECASE)
-_SUPPORTED_MINIMUM_AGE_QUESTION = re.compile(
-    r"^\s*(?:are you\s+(?:(?:at least|over|older than|above|over the age of|above the age of)\s+)?"
-    r"(?:16|18|21|sixteen|eighteen|twenty[-\s]?one)(?:\s*\(\d+\))?(?:\s*\+)?"
-    r"(?:\s+years?)?(?:\s*(?:old|of age))?(?:\s*(?:or|and)\s+(?:older|over|above|more))?"
-    r"|do you meet the minimum age(?: requirement)?(?:\s+of)?\s+(?:16|18|21|sixteen|eighteen|twenty[-\s]?one)"
-    r"(?:\s+years?)?(?:\s*(?:old|of age))?)\s*[?.!]?$",
-    re.IGNORECASE)
-_SUPPORTED_CONFLICT_OF_INTEREST_QUESTION = re.compile(
-    r"^\s*(?:do you have|are you aware of)\s+(?:(?:a|an|any)\s+)?"
-    r"(?:(?:actual|potential|outside|personal|or|and)\s+)*conflicts? of interest"
-    r"(?:\s+(?:with|that\s+could\s+affect)\s+(?:a|the|our|this)\s+(?:employer|company|position|role))?"
-    r"\s*[?.!]?$", re.IGNORECASE)
-_SUPPORTED_LEGAL_CERTIFICATION_QUESTION = re.compile(
-    r"^\s*(?:"
-    r"(?:(?:do you|are you)\s+(?:certify|certifying|attest|attesting|confirm|confirming|"
-    r"acknowledge|acknowledging)|i\s+(?:certify|attest|confirm|acknowledge))"
-    r"\s+(?:that\s+)?"
-    r"(?:(?:all\s+)?(?:the\s+)?(?:information|answers?|responses?|statements?|details?)"
-    r"(?:\s+(?:provided|you\s+(?:have\s+)?provided|in\s+this\s+application|on\s+this\s+application))?)"
-    r"\s+(?:is|are)\s+(?:true|accurate|correct|truthful|complete)"
-    r"(?:\s+and\s+(?:complete|correct|accurate|truthful|true))?"
-    r"|(?:under\s+penalty\s+of\s+perjury[,\s]+)?(?:is|are)\s+(?:the\s+)?"
-    r"(?:information|answers?|responses?|statements?|details?)"
-    r"(?:\s+(?:provided|in\s+this\s+application|on\s+this\s+application))?"
-    r"\s+(?:true|accurate|correct|truthful|complete)"
-    r"(?:\s+and\s+(?:complete|correct|accurate|truthful|true))?"
-    r")\s*[?.!]?$", re.IGNORECASE)
-_SUPPORTED_NON_COMPETE_QUESTION = re.compile(
-    r"^\s*(?:are you\s+(?:(?:currently\s+)?(?:subject to|bound by|under|party to)|currently\s+subject to)"
-    r"\s+(?:a|an|any)\s+non[ -]?(?:compete|competition)\s+(?:agreement|obligation|clause|covenant)s?"
-    r"|do you have\s+(?:a|an|any)\s+non[ -]?(?:compete|competition)\s+(?:agreement|obligation|clause|covenant)s?)"
-    r"\s*[?.!]?$",
-    re.IGNORECASE)
-_LEGAL_QUESTION_CLASSES = {
-    "preferences.work_authorization": _SUPPORTED_WORK_AUTHORIZATION_QUESTION,
-    "preferences.sponsorship_needs": _SUPPORTED_SPONSORSHIP_QUESTION,
-    "preferences.salary_expectations": _SUPPORTED_SALARY_EXPECTATIONS_QUESTION,
-    "preferences.criminal_history_attestation": _SUPPORTED_CRIMINAL_HISTORY_QUESTION,
-    "preferences.minimum_age_attestation": _SUPPORTED_MINIMUM_AGE_QUESTION,
-    "preferences.conflict_of_interest_disclosure": _SUPPORTED_CONFLICT_OF_INTEREST_QUESTION,
-    "preferences.legal_certifications": _SUPPORTED_LEGAL_CERTIFICATION_QUESTION,
-    "preferences.non_compete_obligations": _SUPPORTED_NON_COMPETE_QUESTION,
-}
+_LEGAL_PROFILE_PATHS = set(LEGAL_QUESTION_CLASSES)
+_LEGAL_QUESTION_CLASSES = LEGAL_QUESTION_CLASSES
 _AMBIGUOUS_WORK_AUTHORIZATION = re.compile(
     r"\b(?:unknown|unspecified|not specified|not sure|unsure|uncertain|maybe|"
     r"i think|i believe|i expect|i hope|i guess|i assume|think|believe|expect|hope|guess|assume|"
@@ -393,7 +302,7 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                 sensitive["answer_review"] = result["answer_review"]
             return sensitive
         if (mapping is not None and legal_path is None
-                and (_legal_question_classes(question)
+                and (is_review_sensitive_question(question["label"])
                      or any(path in _LEGAL_PROFILE_PATHS
                             for path in mapping["profile_paths"]))):
             return _unknown(profile, route, questionnaire, document_kinds,
@@ -443,9 +352,7 @@ def _profile_value(profile, path):
 
 
 def _legal_question_classes(question):
-    label = question["label"]
-    return [key for key, pattern in _LEGAL_QUESTION_CLASSES.items()
-            if pattern.fullmatch(label) is not None]
+    return legal_question_classes(question["label"])
 
 
 def _legal_profile_mapping(question, mapping):
@@ -481,9 +388,7 @@ def _legal_profile_value(profile, path):
 
 def _is_unexpected_sensitive_question(question):
     """Recognize high-risk/legal question wording without evaluating any answers."""
-    label = question["label"]
-    return (_UNEXPECTED_SENSITIVE_QUESTION.search(label) is not None
-            or matches_legal_question_wording(label))
+    return is_review_sensitive_question(question["label"])
 
 
 def _bounded_string_list(value, *, maximum, pattern=None, label=False):
