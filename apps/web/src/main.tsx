@@ -52,7 +52,7 @@ import { JobSalary, type SalaryFields } from './job-salary';
 import { JobDetailFacts } from './job-detail-facts';
 import { JobDetailActivity, type JobDetailActivityClient } from './job-detail-activity';
 import { JobSourceFilter } from './job-source-filter';
-import { isSensitiveAnswerQuestion, replaceBankAnswer, sameAnswerQuestion, suggestAnswers } from './answer-matching';
+import { isSensitiveAnswerQuestion, suggestAnswers } from './answer-matching';
 import { ApplicationAnswerMatching } from './application-answer-matching';
 import {
   createApplicationAnswerResumeClient,
@@ -75,6 +75,7 @@ import {
 } from './application-answer-matching-client';
 import { ApplicationReviewQueue, selectApplicationReviewItems, type ReviewQueueApplication } from './application-review-queue';
 import { DailyReviewInboxConnected } from './daily-review-inbox-connected';
+import { replaceBankAnswer, sameAnswerQuestion } from './answer-matching';
 import { ApplicationAdapterKnowledgePanel } from './application-adapter-knowledge';
 import { ApplicationPreviewConfidence } from './application-preview-confidence';
 import { ApplicationFollowUpReadback, type ApplicationFollowUpReadbackIdentity } from './application-follow-up-readback';

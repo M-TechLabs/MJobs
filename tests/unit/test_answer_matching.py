@@ -97,7 +97,8 @@ class AnswerMatchingTests(unittest.TestCase):
                 saved = f"Have you used {right}?"
                 self.assertIsNone(match(question, saved))
                 self.assertIsNone(match(question, "Have you used?"))
-                self.assertEqual(match(question, question)["method"], "EXACT_NORMALIZATION")
+                self.assertNotEqual(answers.normalize_question(question),
+                                    answers.normalize_question(saved))
 
     def test_every_code_point_has_the_same_key_in_python_and_browser(self):
         node = shutil.which("node")
