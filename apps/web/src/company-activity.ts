@@ -15,6 +15,13 @@ export type DiscoveryAttemptDetails = {
 export type DiscoveryActivity = {
   id: string; message: string; timestamp: string | null; origin?: string; details?: DiscoveryAttemptDetails;
 };
+export type DiscoveryOriginLabel =
+  | 'Arbeitnow'
+  | 'Remote OK'
+  | 'Remotive'
+  | 'USAJOBS'
+  | 'We Work Remotely'
+  | 'YubHub';
 
 type ActivityKind =
   | 'COMPANY_DISCOVERED'
@@ -56,6 +63,7 @@ const DISCOVERY_PROVIDERS = new Set([
 const DISCOVERY_ORIGINS = new Set([
   'Arbeitnow', 'Remote OK', 'Remotive', 'USAJOBS', 'We Work Remotely', 'YubHub',
 ]);
+const PUBLIC_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const DISCOVERY_ERRORS = new Set([
   'An official employer website could not be identified.',
   'No official employer website could be verified.',
@@ -123,6 +131,17 @@ function recordedSourceSummary(row: Record<string, unknown>): string | null {
   return `Imported ${imported} jobs from ${enumerated} feed records.`;
 }
 
+function recordedDiscoveryOrigin(row: Record<string, unknown>): string | null {
+  if (row.action !== 'COMPANY_SOURCE_DISCOVERED') return null;
+  const details = record(row.details);
+  const discoveredFrom = record(details?.discovered_from);
+  const origin = discoveredFrom?.origin_label;
+  const jobId = discoveredFrom?.job_id;
+  if (typeof origin !== 'string' || !DISCOVERY_ORIGINS.has(origin)
+      || typeof jobId !== 'string' || !PUBLIC_JOB_ID.test(jobId)) return null;
+  return `Discovered from ${origin} job ${jobId}.`;
+}
+
 function attemptDetails(value: unknown): DiscoveryAttemptDetails {
   const input = record(value) ?? {};
   const company = typeof input.company === 'string' && safeName(input.company) ? input.company : null;
@@ -159,8 +178,9 @@ function attemptDetails(value: unknown): DiscoveryAttemptDetails {
 /**
  * The server returns profile-scoped events newest first. Preserve that stable
  * order, including equal timestamps. Prefer the sanitized summary contract;
- * the legacy source provenance contract is reduced through one allowlisted
- * action and bounded counts. Ignore all remaining raw fields.
+ * the legacy source provenance contract is reduced through allowlisted
+ * actions, reviewed collection origins, a bounded public job id, and bounded
+ * counts. Ignore all remaining raw fields.
  */
 export function discoveryActivity(events: unknown, maxRows = 20): DiscoveryActivity[] {
   if (!Array.isArray(events)) return [];
@@ -169,7 +189,9 @@ export function discoveryActivity(events: unknown, maxRows = 20): DiscoveryActiv
   for (const candidate of events.slice(0, limit)) {
     const row = record(candidate);
     if (!row || typeof row.id !== 'string' || !row.id || row.id.length > 128) continue;
-    const message = summaryFor(row.event_type, row.summary) ?? recordedSourceSummary(row);
+    const message = summaryFor(row.event_type, row.summary)
+      ?? recordedSourceSummary(row)
+      ?? recordedDiscoveryOrigin(row);
     if (!message) continue;
     output.push({
       id: row.id, message, timestamp: timestamp(row.timestamp),

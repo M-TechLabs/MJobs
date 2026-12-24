@@ -181,6 +181,36 @@ describe('saved match explanation client', () => {
     }
   });
 
+  it('accepts signed feedback and preferred-skill deduction contributions', async () => {
+    const breakdown = {
+      ...current,
+      score: 55.37,
+      scoring_contributions: [
+        { ...current.scoring_contributions[0], dimension: 'skills',
+          weight: 100, raw_score: 66.67, weighted_contribution: 66.67 },
+        { dimension: 'feedback_preference_salary', weight: 15, raw_score: 0,
+          weighted_contribution: -8.3,
+          explanation: 'Reviewed salary feedback preference reduced the score.',
+          provenance: { source: 'FEEDBACK_PREFERENCE_SALARY_FIT',
+            evidence_ref: 'match:fit_factors/salary' } },
+        { dimension: 'preferred_skill_deduction_kubernetes', weight: 3, raw_score: 0,
+          weighted_contribution: -3,
+          explanation: 'Preferred skill explicitly denied: Kubernetes (-3 points).',
+          provenance: { source: 'EXPLICIT_APPROVED_DENIAL',
+            evidence_ref: 'preferred_skill_denial:KUBERNETES' } },
+      ],
+    };
+    const client = createMatchingExplanationClient({
+      fetchImpl: vi.fn().mockResolvedValue(jsonResponse(breakdown)),
+    });
+    const loaded = await client.load(profileId, searchProfileId, jobId);
+    expect(loaded).toMatchObject({ score: 55.37, state: 'READY' });
+    if ('scoring_contributions' in loaded) {
+      expect(loaded.scoring_contributions.map(row => row.weighted_contribution))
+        .toEqual([66.67, -8.3, -3]);
+    }
+  });
+
   it('rejects path-changing identifiers without issuing a request', async () => {
     const fetchImpl = vi.fn();
     const client = createMatchingExplanationClient({ fetchImpl });

@@ -26,6 +26,8 @@ MAX_DOCX_UNCOMPRESSED = 30 * 10 * 1024 * 1024
 MAX_DOCX_XML_BYTES = 2 * 1024 * 1024
 NATIVE_PARSER_TIMEOUT = 15
 MAX_PARSER_OUTPUT_BYTES = 2 * 1024 * 1024
+NATIVE_PARSER_TIMEOUT_WARNING = 'Resume parser exceeded its time limit'
+NATIVE_PARSER_START_FAILURE_WARNING = 'Resume parser could not start'
 
 
 class ResumeExtractionCancelled(Exception):
@@ -353,9 +355,9 @@ def _run_native_parser(data: bytes, kind: str, cancelled=None) -> tuple[list[str
     except ResumeExtractionCancelled:
         raise
     except subprocess.TimeoutExpired:
-        return [], ['Resume parser exceeded its time limit'], []
+        return [], [NATIVE_PARSER_TIMEOUT_WARNING], []
     except OSError:
-        return [], ['Resume parser could not start'], []
+        return [], [NATIVE_PARSER_START_FAILURE_WARNING], []
     if result.returncode != 0 or len(result.stdout) > MAX_PARSER_OUTPUT_BYTES:
         return [], ['Resume parser could not read the document'], []
     try:

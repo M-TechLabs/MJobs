@@ -157,6 +157,50 @@ class LeverAdapterAcceptanceTests(unittest.TestCase):
         ))
         self.assertIsNone(normalize_application_route("greenhouse", ROUTE))
 
+    def test_bounded_markup_limit_and_apply_alias_fail_closed(self):
+        from services.applications.adapters.lever_markup import MAX_MARKUP_LENGTH
+
+        expected = json.loads((FIXTURES / "expected_reports.json").read_text(
+            encoding="utf-8"))
+        standard = (FIXTURES / "standard_contact.html").read_text(encoding="utf-8")
+        self.assertEqual(normalize_application_route("lever", ROUTE + "/apply"), {
+            "provider": "lever",
+            "tenant": "example",
+            "requisition": "123e4567-e89b-12d3-a456-426614174000",
+            "url": ROUTE,
+        })
+        self.assertEqual(
+            analyze_application_form(
+                "lever", standard, route_url=ROUTE + "/apply"),
+            expected["standard_contact.html"],
+        )
+
+        # Real Lever posting HTML exceeded the bounded read/analysis cap in the
+        # live read-only validation. Any over-limit document must fail closed
+        # through both the direct analyzer and provider dispatch without fields.
+        oversized = (
+            "<!doctype html><html><head>"
+            + "x" * (MAX_MARKUP_LENGTH + 1)
+            + "</head><body>" + standard + "</body></html>"
+        )
+        self.assertEqual(analyze_lever_markup(oversized), {
+            "status": "UNKNOWN",
+            "reason": "MARKUP_LIMIT_EXCEEDED",
+            "fields": [],
+        })
+        self.assertEqual(analyze_application_form(
+            "lever", oversized, route_url=ROUTE), {
+            "status": "REVIEW_REQUIRED",
+            "reason": "MARKUP_LIMIT_EXCEEDED",
+            "fields": [],
+        })
+        self.assertEqual(analyze_application_form(
+            "lever", oversized.encode("utf-8"), route_url=ROUTE + "/apply"), {
+            "status": "REVIEW_REQUIRED",
+            "reason": "MARKUP_LIMIT_EXCEEDED",
+            "fields": [],
+        })
+
     def test_fixture_reports_match_exact_goldens_and_stay_value_free(self):
         expected = json.loads((FIXTURES / "expected_reports.json").read_text(
             encoding="utf-8"))

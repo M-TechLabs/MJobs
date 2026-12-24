@@ -10,12 +10,14 @@ from services.ai.usage_receipt import project_usage_receipts
 from services.discovery.jobs_query_policy import resolve_jobs_query
 from services.discovery.matching import build_explanation
 from services.matching.selected_search_scoring import compose_selected_search_match
+from services.matching.user_match_feedback import list_feedback_preferences
 
 
 def build_inputs(store, profile_id, policy, configuration, search_profile_id=None):
     # Imported locally to keep the existing durable exception contract in one place.
     from services.ai.durable_evaluation import DurableEvaluationError, EVALUATOR_VERSION, _digest
     profile = store.profile(profile_id)
+    feedback_preferences = list_feedback_preferences(store, profile_id)["items"]
     scope, criteria, evidence = None, None, {}
     options = {}
     minimum = 0
@@ -63,8 +65,11 @@ def build_inputs(store, profile_id, policy, configuration, search_profile_id=Non
                 } for item in components['requirements']],
             }
         else:
-            composed = compose_selected_search_match(row, {'score': baseline['score']}, criteria,
-                                                     candidate_profile=profile)
+            composed = compose_selected_search_match(
+                row, {'score': baseline['score']}, criteria,
+                candidate_profile=profile,
+                feedback_preferences=feedback_preferences,
+            )
             score = composed['score']
             evidence[row['id']] = {'base_score': baseline['score'], **composed}
         if score is None or score < minimum:
@@ -132,9 +137,8 @@ def evaluation_history(store, profile_id, limit=20, *, run_id=None):
         snapshot = batch.get('snapshot', {})
         candidates = {row['job_id']: row for row in snapshot.get('candidates', [])}
         run['provider_access'] = public_access(snapshot.get('provider_binding'))
-        usage = project_usage_receipts(batch.get('candidate_states', {}))
-        if usage['attempt_count']:
-            run['usage'] = usage
+        # Always attached: zero recorded attempts is not the same as no call.
+        run['usage'] = project_usage_receipts(batch.get('candidate_states'))
         run['search_scope'] = snapshot.get('search_scope')
         run['scoring_basis'] = snapshot.get('scoring_basis')
         for item in run['evaluations']:

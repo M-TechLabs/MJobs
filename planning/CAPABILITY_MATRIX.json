@@ -4487,9 +4487,11 @@
       "requirement_id": "MJ-REQ-122.A02",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-10-11-connected-feature-batch.json"
+        "docs/evidence/2026-10-11-connected-feature-batch.json",
+        "docs/evidence/2026-12-23-mj-req-122-a02-lever-adapter.json",
+        "docs/evidence/2026-12-24-mj-req-122-a02-lever-live-readonly.json"
       ],
-      "note": "Bounded implementation is integrated locally; broader requirement remains PARTIAL. See connected feature batch evidence.",
+      "note": "Review-first Lever application adapter is integrated (PR #2001 merged at 2ae6f35d8). Exact capability declaration, deterministic fixtures/contract tests, limitations, and bounded unauthenticated read-only validation are recorded; live public Lever pages exceeded the bounded static markup cap and failed closed with REVIEW_REQUIRED/MARKUP_LIMIT_EXCEEDED and no fields. No values, cookies, credentials, browser interaction, challenge bypass, upload, or external submission. Child acceptance criteria have evidence; result remains PARTIAL pending independent review and integration-owner acceptance within parent MJ-REQ-122.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"

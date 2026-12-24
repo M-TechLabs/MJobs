@@ -25,6 +25,47 @@ class CollectionStrategy(StrEnum):
     DISABLED = "DISABLED"
 
 
+# MJ-REQ-018 requirement ladder. Only the automatic collection rungs have
+# mapped strategies here; accessibility/DOM interpretation and OCR fallback
+# remain separate stages (OCR is intentionally not implemented or required by
+# this module).
+REQUIREMENT_COLLECTION_PRECEDENCE = (
+    "DOCUMENTED_OFFICIAL_API",
+    "DOCUMENTED_PUBLIC_FEED",
+    "RSS_ATOM",
+    "PUBLIC_STRUCTURED_JSON",
+    "STRUCTURED_HTML",
+    "BROWSER_RENDERING",
+    "ACCESSIBILITY_DOM",
+    "OCR_FALLBACK",
+)
+_STRATEGY_PRECEDENCE = {
+    CollectionStrategy.API: "DOCUMENTED_OFFICIAL_API",
+    CollectionStrategy.FEED: "RSS_ATOM",
+    CollectionStrategy.PUBLIC_JSON: "PUBLIC_STRUCTURED_JSON",
+    CollectionStrategy.PUBLIC_HTML: "STRUCTURED_HTML",
+    CollectionStrategy.BROWSER: "BROWSER_RENDERING",
+}
+
+
+def collection_precedence_tier(strategy) -> str | None:
+    """Return the implemented requirement-ladder rung for one strategy."""
+    if not isinstance(strategy, CollectionStrategy):
+        try:
+            strategy = CollectionStrategy(strategy)
+        except (TypeError, ValueError):
+            return None
+    return _STRATEGY_PRECEDENCE.get(strategy)
+
+
+def collection_precedence_order(tier) -> int | None:
+    """Return the 1-based requirement-ladder position for a known tier."""
+    try:
+        return REQUIREMENT_COLLECTION_PRECEDENCE.index(tier) + 1
+    except ValueError:
+        return None
+
+
 class LocaleCapabilityState(StrEnum):
     """Coverage of one locale fact; absence of a declaration remains unknown."""
 

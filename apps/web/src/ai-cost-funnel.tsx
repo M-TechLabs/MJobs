@@ -32,6 +32,7 @@ export interface AICostFunnelProps {
 
 export interface AIEvaluationUsage {
   coverage?: unknown;
+  unrecorded_calls?: unknown;
   attempt_count?: unknown;
   sent_attempt_count?: unknown;
   fallback_attempt_count?: unknown;
@@ -60,12 +61,16 @@ export function AIEvaluationUsageSummary({ usage }: { usage?: AIEvaluationUsage 
     && nonnegativeInteger(usage.prompt_tokens) && nonnegativeInteger(usage.completion_tokens);
   const costComplete = bounded && usage?.cost_provenance === 'COMPLETE'
     && validCost(usage.estimated_cost_usd);
+  const shown = (value: number | null) => {
+    if (usage?.unrecorded_calls !== true) return value === null ? 'unavailable' : value.toLocaleString();
+    return value ? `at least ${value.toLocaleString()}` : 'unavailable';
+  };
   const money = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 6 });
 
   return (
     <p aria-label="Evaluation attempt usage" className="muted">
-      Per-run completed evaluation attempts: {attempts === null ? 'unavailable' : attempts.toLocaleString()}
-      {' · '}Fallback attempts: {fallbacks === null ? 'unavailable' : fallbacks.toLocaleString()}
+      Per-run completed evaluation attempts: {shown(attempts)}
+      {' · '}Fallback attempts: {shown(fallbacks)}
       {' · '}Prompt tokens: {tokensComplete ? Number(usage.prompt_tokens).toLocaleString() : 'unavailable'}
       {' · '}Completion tokens: {tokensComplete ? Number(usage.completion_tokens).toLocaleString() : 'unavailable'}
       {' · '}Estimated cost: {costComplete ? money.format(Number(usage.estimated_cost_usd)) : 'unavailable'}
