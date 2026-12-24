@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "github_issue": 349,
+  "requirement_id": "MJ-REQ-122.A04",
+  "adapter": "smartrecruiters",
+  "recorded_at_utc": "2026-12-24T09:56:23Z",
+  "authorization": "Owner-approved bounded unauthenticated read-only check of one public posting per site, only where site rules allow it",
+  "client_user_agent": "MJobs-ReadOnlyCheck/1.0",
+  "posting_host": "jobs.smartrecruiters.com",
+  "rule_basis": {
+    "test_applied": "Fetch only if robots.txt explicitly allows the path and no published term plausibly restricts a visitor's automated read",
+    "robots": [
+      {
+        "url": "https://jobs.smartrecruiters.com/robots.txt",
+        "checked_at_utc": "2026-12-24T09:52:52Z",
+        "result": "HTTP 404 HTML page: no robots rules published"
+      },
+      {
+        "url": "https://www.smartrecruiters.com/robots.txt",
+        "checked_at_utc": "2026-12-24T09:52:52Z",
+        "result": "Vendor site only: per-employer path disallows; not the posting host"
+      }
+    ],
+    "terms": [
+      {
+        "url": "https://www.smartrecruiters.com/legal/terms-of-use/",
+        "checked_at_utc": "2026-12-24T09:53:21Z",
+        "stated_date": "Last modified 14 May 2019",
+        "result": "Restriction with unclear reach",
+        "quote": "Use automatic means to access content or data from other users"
+      }
+    ],
+    "decision": "NOT_FETCHED",
+    "reason": "The candidate terms bar automatic access to content or data from other users; whether an employer's job posting is such content is unclear."
+  },
+  "outcome": "NOT_PERFORMED_SITE_RULES",
+  "live_check": null,
+  "adapter_source": {
+    "pull_request": 2009,
+    "state_at_check": "merged",
+    "pr_head": "fa174adb540c7acc73489e23fd86edd2f2a7ad20"
+  },
+  "issue_criteria": {
+    "declared_capabilities": "present on main",
+    "deterministic_fixtures_and_tests": "present on main; not re-run for this record",
+    "bounded_live_read_only_validation": "NOT_PERFORMED: whether 'where appropriate and safe' is satisfied by this refusal is the integration owner's decision",
+    "limitations_and_last_tested_evidence": "recorded here",
+    "no_circumvention": "held: no challenge, login or access control was bypassed",
+    "all_met": false
+  },
+  "limitations": [
+    "No posting was requested, so nothing about the adapter's live behaviour is proven.",
+    "Terms were checked by keyword search and reading the relevant sections; this is not a legal review."
+  ]
+}

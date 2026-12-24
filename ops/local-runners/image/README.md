@@ -27,6 +27,25 @@ before use.
   unreachable download host so any unexpected browser download fails the build.
 - The npm global-install permission fix for the job user under `/usr/local`.
 
+## Playwright version bumps
+
+The browsers are baked in, and local jobs skip `--with-deps`. After a Playwright version change,
+update the pins in `Dockerfile` and `requirements-playwright.txt` and rebuild both image layers
+before the pools run it. `~/.cache/ms-playwright` links to the baked browsers, because test workers
+do not inherit `PLAYWRIGHT_BROWSERS_PATH`.
+
+## Download caches
+
+`Dockerfile.cache` adds a layer with the pip, npm and pinned GitHub action downloads, so local jobs
+do not fetch them on every run. Build it from the repository root; inputs come from `origin/main`:
+
+```sh
+pwsh -File ops/local-runners/build-cache-image.ps1 -Base mtl-local-runner:ubuntu-2404-6 -Tag mtl-local-runner:ubuntu-2404-7
+```
+
+Rebuild after lock files or action pins change. A stale cache only means that file is downloaded.
+Each runner is thrown away after one job, so a job cannot change what the next one reads.
+
 ## Shared cache and trust isolation
 
 The image sets only `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright` (immutable baked browsers).

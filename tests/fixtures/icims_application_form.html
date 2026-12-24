@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>iCIMS synthetic application fixture</title></head>
+<body>
+  <form id="icims-application" method="post" action="#">
+    <label for="candidate-email">Email address</label>
+    <input id="candidate-email" name="email" type="email"
+           value="SYNTHETIC-ICIMS-EMAIL"
+           aria-label="Why do you want to work here?">
+    <label for="candidate-name">Full name</label>
+    <input id="candidate-name" name="full_name" type="text"
+           placeholder="Full name" value="SYNTHETIC-ICIMS-NAME">
+    <label for="candidate-phone">Phone</label>
+    <input id="candidate-phone" name="phone" type="tel"
+           value="SYNTHETIC-ICIMS-PHONE">
+    <label for="candidate-auth">Are you legally authorized to work in this country?</label>
+    <select id="candidate-auth" name="authorization" required>
+      <option value="yes" selected>Yes, I am authorized</option>
+      <option value="no">No</option>
+    </select>
+    <button type="submit">Submit application</button>
+  </form>
+</body>
+</html>

@@ -213,7 +213,11 @@ export function DynamicApplicationFormConnected({
       return;
     }
     try {
-      await client.load(profileId, applicationId, undefined, current.fields.fingerprint);
+      const refreshed = await client.load(profileId, applicationId, undefined, current.fields.fingerprint);
+      if (refreshed.profile_id !== profileId || refreshed.application_id !== applicationId
+          || refreshed.fingerprint !== current.fields.fingerprint) {
+        throw new DynamicApplicationFieldsClientError('STALE');
+      }
       const key = dynamicApplicationFormDraftStorageKey(profileId, applicationId, current.fields.fingerprint);
       const draft = { answers: payload.answers, enabled_optional_sections: payload.enabled_optional_sections };
       try {

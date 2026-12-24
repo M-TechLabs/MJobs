@@ -12,7 +12,7 @@ exact persisted objects (or exact ``career_facts.fact_id`` values). A citation
 must resolve and its displayed text/value must equal the resolved source field.
 Persist ``scope`` and ``content_sha256`` immutably; any source/profile change
 changes the identity. This service treats external text as data and makes no
-model/provider call.
+model/provider call: the summary it embeds is the deterministic extractive one.
 
 Match explanations are inferences from persisted scoring contributions. A
 positive candidate-fit inference is shown only when its reference resolves to
@@ -27,6 +27,9 @@ import hashlib
 import json
 import math
 from typing import Any
+
+from services.matching.job_decision_support import build_decision_support
+from services.matching.job_description_summary import summarize_job_description
 
 
 _MAX_ID = 200
@@ -412,7 +415,8 @@ def build_job_decision_brief(*, source_snapshot: Mapping[str, Any],
                              match_snapshot: Mapping[str, Any] | None = None,
                              responsibilities: list[dict[str, Any]] | None = None,
                              requirements: list[dict[str, Any]] | None = None,
-                             risks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                             risks: list[dict[str, Any]] | None = None,
+                             truncated_sections: list[str] | None = None) -> dict[str, Any]:
     """Build a brief from exact persisted source rows and profile facts.
 
     Quote inputs are ``{text, evidence_ref}`` with RFC 6901 pointers into the
@@ -438,22 +442,31 @@ def build_job_decision_brief(*, source_snapshot: Mapping[str, Any],
         match_snapshot, profile_id=profile_id, profile_version=profile_version,
         job_id=job_id, source_snapshot=snapshot, source_version=source_version,
         source_sha256=source_sha256, approved_facts=profile_by_id)
+    truncated = [f"{section.upper()}_TRUNCATED" for section in truncated_sections or []]
     unknowns = sorted(set(profile_unknowns + responsibility_unknowns + requirement_unknowns
-                          + risk_unknowns + rationale_unknowns))
+                          + risk_unknowns + rationale_unknowns + truncated))
     job = snapshot["canonical_job"]
     scope = {"job_id": job_id, "source_version": source_version,
              "source_sha256": source_sha256, "profile_id": profile_id,
              "profile_version": profile_version}
+    compensation = _compensation(snapshot)
+    revision = snapshot["description_revision"]
     content = {
         "title": job.get("title") if isinstance(job.get("title"), str) else None,
+        "summary": summarize_job_description(
+            revision["description"], description_sha256=revision["description_hash"]),
         "responsibilities": responsibility_rows,
         "requirements": requirement_rows,
-        "compensation": _compensation(snapshot),
+        "compensation": compensation,
         "risks": risk_rows,
         "unknowns": unknowns,
         "approved_profile_facts": approved_facts,
         "match_rationale": rationale,
+        "decision_support": build_decision_support(
+            job=job, approved_facts=profile_by_id, requirements=requirement_rows,
+            risks=risk_rows, compensation=compensation,
+            incomplete_source=bool(truncated)),
     }
-    result = {"schema_version": 2, "scope": scope, **content}
-    result["content_sha256"] = _digest({"schema_version": 2, "scope": scope, **content})
+    result = {"schema_version": 3, "scope": scope, **content}
+    result["content_sha256"] = _digest(result)
     return deepcopy(result)

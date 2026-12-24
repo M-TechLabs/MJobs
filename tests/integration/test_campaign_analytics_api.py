@@ -104,18 +104,24 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
                     "search_runs": 2,
                     "runs_with_new_job_counts": 1,
                     "runs_missing_new_job_counts": 1,
+                    "match_batches": 0,
+                    "match_results": 0,
+                    "applications": 0,
+                    "raw_application_events": 0,
+                    "deduplicated_application_events": 0,
+                    "outcome_unknown": 0,
                 },
                 "known_new_jobs": 2,
                 "discovered_jobs": None,
                 "qualified_matches": None,
-                "applications": None,
-                "responses": None,
-                "interviews": None,
+                "applications": 0,
+                "responses": 0,
+                "interviews": 0,
                 "outcomes": {
-                    "offers": None,
-                    "rejections": None,
-                    "withdrawals": None,
-                    "unknown": None,
+                    "offers": 0,
+                    "rejections": 0,
+                    "withdrawals": 0,
+                    "unknown": 0,
                 },
                 "configurations": [
                     {
@@ -150,10 +156,28 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
                     },
                 ],
                 "attribution_coverage": "DISCOVERY_ONLY",
+                "drilldown": {
+                    "qualified_matches": [],
+                    "applications": [],
+                    "responses": [],
+                    "interviews": [],
+                    "outcomes": {
+                        "offers": [],
+                        "rejections": [],
+                        "withdrawals": [],
+                    },
+                    "truncated": False,
+                },
             }],
             "limitations": [
                 "These observational summaries do not establish causal effectiveness.",
-                "Match and application outcomes remain unknown until directly attributed to a campaign.",
+                "Qualified matches, applications, responses, interviews, and outcomes are "
+                "counted only when durable campaign lineage explicitly connects them; "
+                "records without deterministic lineage appear in the unattributed group "
+                "rather than being guessed.",
+                "Duplicate match captures and duplicate application events are deduplicated "
+                "per campaign, job, or application; counts are observed lower bounds when "
+                "outcomes are missing or run counts are absent.",
             ],
         })
 
@@ -198,7 +222,13 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
             "campaigns": [],
             "limitations": [
                 "These observational summaries do not establish causal effectiveness.",
-                "Match and application outcomes remain unknown until directly attributed to a campaign.",
+                "Qualified matches, applications, responses, interviews, and outcomes are "
+                "counted only when durable campaign lineage explicitly connects them; "
+                "records without deterministic lineage appear in the unattributed group "
+                "rather than being guessed.",
+                "Duplicate match captures and duplicate application events are deduplicated "
+                "per campaign, job, or application; counts are observed lower bounds when "
+                "outcomes are missing or run counts are absent.",
             ],
         })
 
@@ -231,7 +261,9 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
         self.assertIsNone(report["campaign_id"])
         self.assertEqual(report["attribution_coverage"], "UNATTRIBUTED")
         self.assertEqual(report["discovered_jobs"], 2)
-        self.assertIsNone(report["applications"])
+        self.assertEqual(report["applications"], 0)
+        self.assertEqual(report["responses"], 0)
+        self.assertIsNone(report["qualified_matches"])
 
 
 if __name__ == "__main__":

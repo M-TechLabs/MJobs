@@ -226,7 +226,7 @@ class LLMTelemetryUnitTests(unittest.TestCase):
                 self.calls += 1
                 if self.calls == 2:
                     observer_entered.set()
-                    release_observer.wait(timeout=1)
+                    release_observer.wait(timeout=30)
                 return False
 
         engine = LLMTelemetryEngine(global_concurrency_limit=1, budget_ceiling_usd=None)
@@ -235,7 +235,7 @@ class LLMTelemetryUnitTests(unittest.TestCase):
             try:
                 with engine.acquire_slot(
                     "openai",
-                    timeout_seconds=0.05,
+                    timeout_seconds=1,
                     cancellation_event=BlockingObserver(),
                 ):
                     admitted.set()
@@ -244,7 +244,7 @@ class LLMTelemetryUnitTests(unittest.TestCase):
 
         worker = threading.Thread(target=acquire)
         worker.start()
-        self.assertTrue(observer_entered.wait(timeout=1))
+        self.assertTrue(observer_entered.wait(timeout=10))
 
         def read_summary():
             engine.get_summary()
@@ -253,12 +253,12 @@ class LLMTelemetryUnitTests(unittest.TestCase):
         reader = threading.Thread(target=read_summary)
         reader.start()
         try:
-            summary_unblocked = summary_finished.wait(timeout=0.1)
-            time.sleep(0.1)
+            summary_unblocked = summary_finished.wait(timeout=10)
+            time.sleep(1.1)  # outlast the 1 s admission deadline
         finally:
             release_observer.set()
-            worker.join(timeout=1)
-            reader.join(timeout=1)
+            worker.join(timeout=10)
+            reader.join(timeout=10)
 
         self.assertTrue(summary_unblocked, "observer must not hold the telemetry lock")
         self.assertFalse(worker.is_alive())

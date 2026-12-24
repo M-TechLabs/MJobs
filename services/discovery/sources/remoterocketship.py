@@ -1,8 +1,10 @@
 """Remote Rocketship's documented fictional sandbox preview only.
 
-Live searches require a paid subscription and bearer key. This adapter deliberately
-supports only the provider's no-key sandbox, which returns fictional data and is
-not a production discovery source.
+Live searches require an active paid subscription and a personal bearer key.
+The provider's terms also prohibit scraping, automated browser sessions and
+request bursts that mimic scraping. This adapter deliberately supports only the
+provider's documented no-key sandbox, which returns fictional data and is not a
+production discovery source; no live, paid or scraping path is implemented.
 """
 import json
 import math

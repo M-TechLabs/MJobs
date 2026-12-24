@@ -30,6 +30,7 @@ from services.dedupe.route_redirects import (
     ROUTE_CHECK_TIMEOUT_SECONDS, _domain, qualified_ats_tenant, resolve_aggregator_redirect,
 )
 from services.dedupe.routes import qualify_route_authority, route_underlying_key
+from services.tracking.applications import has_applied_tracking_evidence
 
 
 GRANTED = "LIVE_SUBMISSION_INTENT_GRANTED"
@@ -37,6 +38,9 @@ CONSUMED = "LIVE_SUBMISSION_INTENT_CONSUMED"
 _ROUTE_LIMIT_RECEIPT_SCHEMA = 2
 _ROUTE_LIMIT_HISTORY_BOUND = 1000
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_DUPLICATE_SUBMISSION_STATES = (
+    "SUBMITTING", "CONFIRMED", "SUBMISSION_UNCONFIRMED", "EXTERNALLY_APPLIED",
+)
 
 
 def _utc_now() -> datetime:
@@ -623,10 +627,73 @@ def _validated_materials(connection, application: dict) -> tuple[bool, bool, boo
     return quality_approved, facts_verified, sensitive_answers_approved
 
 
+def _duplicate_submission_exists(connection, application: dict, job: dict) -> bool:
+    """Refuse a second submission when durable evidence proves a prior one.
+
+    The canonical job/profile unique key stops a second application row for the
+    same job, but duplicate canonical jobs can still carry distinct route rows
+    for the same employer requisition or canonical URL. Compare the existing
+    route identity without relying on provider/tenant labels so those aliases
+    cannot receive two submissions for one profile. Restored applications keep
+    durable tracking evidence in audit history and external-report targets, so
+    both the current row and its route aliases remain closed after a restore.
+    """
+    current = connection.execute(select(m.routes).where(
+        m.routes.c.id == application["route_id"],
+        m.routes.c.job_id == job["id"],
+        m.routes.c.company_id == job["company_id"],
+    )).mappings().one_or_none()
+    if current is None:
+        return False
+    try:
+        current_key = route_underlying_key(dict(current))
+    except (TypeError, ValueError):
+        return False
+    rows = connection.execute(select(
+        m.applications.c.id.label("application_id"),
+        m.applications.c.state.label("application_state"),
+        m.applications.c.target.label("application_target"),
+        m.applications.c.submitted_at.label("application_submitted_at"),
+        m.routes.c.id.label("route_id"), m.routes.c.company_id,
+        m.routes.c.provider, m.routes.c.tenant, m.routes.c.requisition,
+        m.routes.c.url,
+    ).select_from(m.applications.join(
+        m.routes, m.applications.c.route_id == m.routes.c.id,
+    )).where(
+        m.applications.c.profile_id == application["profile_id"],
+    ).order_by(m.routes.c.id).limit(_ROUTE_LIMIT_HISTORY_BOUND + 1)).mappings().all()
+    if len(rows) > _ROUTE_LIMIT_HISTORY_BOUND:
+        return True
+    for row in rows:
+        route = {
+            "id": row["route_id"], "company_id": row["company_id"],
+            "provider": row["provider"], "tenant": row["tenant"],
+            "requisition": row["requisition"], "url": row["url"],
+        }
+        try:
+            matches_route = route_underlying_key(route) == current_key
+        except (TypeError, ValueError):
+            return True
+        if not matches_route:
+            continue
+        if row["application_id"] != application["id"]:
+            if (row["application_state"] in _DUPLICATE_SUBMISSION_STATES
+                    or row["application_target"] == "EXTERNAL_REPORTED"
+                    or row["application_submitted_at"] is not None):
+                return True
+        elif (row["application_target"] == "EXTERNAL_REPORTED"
+              or row["application_state"] == "SUBMISSION_UNCONFIRMED"):
+            return True
+        if has_applied_tracking_evidence(
+                connection, application["profile_id"], row["application_id"]):
+            return True
+    return False
+
+
 def _context(application: dict, match: dict, confidence: float, hourly: int,
              daily: int, company: int, evaluated_at: datetime,
              intent: dict | None, barrier: str | None,
-             materials: tuple[bool, bool, bool]) -> SubmissionContext:
+             materials: tuple[bool, bool, bool], duplicate: bool = False) -> SubmissionContext:
     is_live = application["target"] == "REAL"
     quality_approved, facts_verified, sensitive_answers_approved = materials
     return SubmissionContext(
@@ -644,6 +711,7 @@ def _context(application: dict, match: dict, confidence: float, hourly: int,
         quality_approved=quality_approved, facts_verified=facts_verified,
         source_allowed=(intent["source_allowed"] if intent else not is_live),
         sensitive_answers_approved=sensitive_answers_approved,
+        duplicate=duplicate,
         hourly_count=hourly, daily_count=daily, company_count=company,
         barrier=barrier,
     )
@@ -889,9 +957,10 @@ def _authorize_transaction(
         if application["target"] == "REAL":
             intent, intent_error = _load_intent(
                 connection, intent_receipt_id, application, timestamp)
+        duplicate = _duplicate_submission_exists(connection, application, job)
         decision = evaluate_submission(_context(
             application, match, confidence, hourly, daily, company,
-            timestamp, intent, barrier, materials), policy)
+            timestamp, intent, barrier, materials, duplicate), policy)
         if intent_error and intent_error not in decision.reasons:
             decision = Decision(False, (*decision.reasons, intent_error))
         if not decision.allowed:
@@ -984,6 +1053,17 @@ def _authorize_transaction(
                         or not has_current_mock_pass(
                             connection, application, route, active_attempt_id)):
                     return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
+            # MOCK is a synthetic execution target, but the same current
+            # document, verified-fact and resolved-question gates still apply.
+            quality_approved, facts_verified, sensitive_answers_approved = (
+                _validated_materials(connection, application))
+            material_reasons = tuple(reason for failed, reason in (
+                (not quality_approved, "QUALITY_REVIEW_REQUIRED"),
+                (not facts_verified, "UNVERIFIED_FACTS"),
+                (not sensitive_answers_approved, "SENSITIVE_REVIEW_REQUIRED"),
+            ) if failed)
+            if material_reasons:
+                return Decision(False, material_reasons)
         if (application["state"] != "READY_TO_SUBMIT"
                 or not is_transition_allowed(application["state"], "SUBMITTING")):
             return Decision(False, ("SUBMISSION_ALREADY_CLAIMED",))

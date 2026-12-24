@@ -73,7 +73,7 @@ def _payload():
         }],
     }
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "export_type": "profile_backup",
         "profile_id": profile_id,
         "profile": profile,
@@ -131,6 +131,7 @@ def _payload():
             "provider": "fixture", "application_url": "https://jobs.example.test/apply/req-1",
             "created_at": "2026-10-11T12:00:00Z", "submitted_at": None,
         }],
+        "application_tracking": [],
         "application_route_choices": [],
         "attempts": [],
         "provider_credentials": [{"secret": "must never be copied"}],
@@ -151,7 +152,7 @@ def _versioned_fact_backup(fact_counts, *, fact_text="SQL"):
     contact = {"name": "Synthetic Bounds", "email": "bounds@example.invalid",
                "contact": ContactDetails().model_dump(), "preferences": preferences}
     payload = {
-        "schema_version": 1, "export_type": "profile_backup", "profile_id": profile_id,
+        "schema_version": 2, "export_type": "profile_backup", "profile_id": profile_id,
         "profile": {"id": profile_id, "name": contact["name"], "email": contact["email"],
                     "version": "v0"},
         "profile_versions": [], "facts": [],
@@ -159,7 +160,8 @@ def _versioned_fact_backup(fact_counts, *, fact_text="SQL"):
                      "ai_cost_policy": [], "answer_confidence_policy": []},
     }
     for section in (
-        "jobs", "application_routes", "job_matches", "applications", "application_route_choices",
+        "jobs", "application_routes", "job_matches", "applications", "application_tracking",
+        "application_route_choices",
         "documents", "attempts", "career_stories", "resume_workspace_revisions", "interview_prep_packs",
         "ai_evaluation_runs", "ai_job_evaluations", "ai_document_reviews", "source_candidates",
         "source_candidate_reviews", "resume_revisions", "uploaded_resumes",
@@ -273,7 +275,7 @@ class ProfileRestoreTests(unittest.TestCase):
     def test_preview_and_plan_reserve_capacity_for_new_active_snapshot_and_facts(self):
         cases = {
             "fact_row_expansion": ([200, 9700], "SQL"),
-            "node_expansion": ([200] * 48, "SQL"),
+            "node_expansion": ([200] * 47, "SQL"),
             "byte_expansion": ([200, 200], "x" * 9000),
         }
         for name, (fact_counts, fact_text) in cases.items():
@@ -294,13 +296,13 @@ class ProfileRestoreTests(unittest.TestCase):
                 self.assertEqual(payload, original)
 
     def test_near_limit_history_with_room_for_active_snapshot_remains_accepted(self):
-        payload = _versioned_fact_backup([200] * 47)
+        payload = _versioned_fact_backup([200] * 46)
         original = copy.deepcopy(payload)
         preview = preview_profile_restore(payload)
         plan = build_restore_plan(payload, "bounded-restored")
         self.assertEqual(preview["counts"]["facts"], 200)
-        self.assertEqual(len(plan["history"]["profile_versions"]), 47)
-        self.assertEqual(len(plan["history"]["profile_facts"]), 9400)
+        self.assertEqual(len(plan["history"]["profile_versions"]), 46)
+        self.assertEqual(len(plan["history"]["profile_facts"]), 9200)
         self.assertEqual(len(plan["profile"]["facts"]), 200)
         self.assertEqual(payload, original)
 
@@ -417,8 +419,10 @@ class ProfileRestoreTests(unittest.TestCase):
         self.assertEqual(result["counts"], {
             "facts": 1, "answers": 1, "uploaded_files": 1,
             "generated_documents": 1, "jobs": 1, "applications": 1,
+            "application_tracking": 0,
             "search_profiles": 1, "ai_task_settings": 0,
             "company_discovery_history": 0,
+            "resume_outcome_bindings": 0, "resume_outcome_events": 0,
         })
         self.assertIn("IMPORTED_FACTS_REQUIRE_REVIEW", result["warnings"])
         self.assertIn("SEARCH_PROFILES_DISABLED", result["warnings"])
@@ -606,7 +610,8 @@ class ProfileRestoreTests(unittest.TestCase):
 
     def test_rejects_unsupported_version_export_and_malformed_current_snapshot(self):
         for update in (
-            {"schema_version": 2},
+            {"schema_version": 0},
+            {"schema_version": 3},
             {"export_type": "database_dump"},
         ):
             payload = _payload()

@@ -35,6 +35,7 @@ from apps.api.automation_global_switches import (
     require_company_discovery_profile,
     require_profile_automation_switch,
 )
+from apps.api.source_submission_policy import create_source_submission_policy_router
 from services.career_profile.durable_extraction import (
     DurableExtractionError, OPERATION_KIND as DURABLE_RESUME_EXTRACT_KIND,
     read_extraction as read_durable_extraction, queue_extraction as queue_durable_extraction,
@@ -57,7 +58,9 @@ from services.documents.answers import (
     save_answer_confidence_policy, validate_answer_export_application_id,
 )
 from services.dedupe.reviews import list_duplicate_reviews, record_review_decision
-from services.dedupe.routes import (load_job_routes, list_route_choices, plan_application_routes,
+from services.dedupe.routes import (application_destination_explanation,
+                                    application_route_explanation,
+                                    load_job_routes, list_route_choices, plan_application_routes,
                                     project_route_canonical_ats_identity,
                                     project_route_plan_canonical_ats_identity,
                                     qualify_route_authority, route_authority, save_verified_redirect_destination,
@@ -421,6 +424,9 @@ class ResumeExtractionQueueInput(BaseModel):
 class ApplicationInput(DiscoveryBaseInput):
     job_id: str = Field(min_length=64, max_length=64)
     campaign_id: str | None = Field(default=None, min_length=1, max_length=128)
+    campaign_configuration_version: str | None = Field(
+        default=None, pattern=r"^sha256:[0-9a-f]{64}$",
+    )
     route_mode: Literal["DEFAULT", "THIS_ROUTE", "EMPLOYER_SITE", "ALL_DISTINCT"] = "DEFAULT"
     route_id: str | None = Field(default=None, min_length=1, max_length=128)
     tailor_resume: bool = Field(default=True, strict=True)
@@ -440,6 +446,8 @@ class ApplicationInput(DiscoveryBaseInput):
 
     @model_validator(mode='after')
     def selected_facts_require_tailoring_and_snapshot(self):
+        if self.campaign_configuration_version is not None and self.campaign_id is None:
+            raise ValueError('A campaign policy version requires a campaign')
         if self.tailor_fact_ids is not None and (not self.tailor_resume or not self.expected_profile_version):
             raise ValueError('Explicit resume facts require tailoring and the observed profile version')
         if self.tailor_fact_rewrites is not None and (
@@ -869,7 +877,7 @@ class SourceInput(BaseModel):
         if self.provider == 'lever':
             from services.discovery.sources.lever import tenant_identity
             self.tenant = tenant_identity(self.tenant)
-        elif self.provider in {"remotive", "remoteok", "wwr", "yubhub"} and self.tenant != "default":
+        elif self.provider in {"remotive", "remoteok", "wwr", "yubhub", "arbeitnow", "usajobs"} and self.tenant != "default":
             raise ValueError("Global sources use the canonical default tenant")
         if self.provider == "yubhub":
             if "rate_limit" not in self.model_fields_set:
@@ -1157,9 +1165,14 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_application_kit_manifest_router(store))
     from apps.api.application_attempt_history import create_application_attempt_history_router
     app.include_router(create_application_attempt_history_router(store))
+    from apps.api.application_auto_submit_rule import create_application_auto_submit_rule_router
+    app.include_router(create_application_auto_submit_rule_router(store))
     from apps.api.application_automation_modes import create_application_automation_modes_router
     app.include_router(create_application_automation_modes_router(store))
     app.include_router(create_automation_global_switches_router(store))
+    from apps.api.application_rules import create_application_rules_router
+    app.include_router(create_application_rules_router(store))
+    app.include_router(create_source_submission_policy_router(store))
     from apps.api.daily_review_inbox_routes import create_daily_review_inbox_router
     app.include_router(create_daily_review_inbox_router(store))
     from apps.api.resume_outcomes import create_resume_outcomes_router
@@ -1732,6 +1745,39 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if ('preferences' in payload
                 and 'automation_switches' not in value.preferences.model_fields_set):
             payload['preferences'].pop('automation_switches')
+        if 'preferences' in payload:
+            # The model dump omits default rules, so restore an explicit value:
+            # disabled-and-empty must clear saved rules, not look like omission.
+            if 'application_rules' in value.preferences.model_fields_set:
+                payload['preferences']['application_rules'] = (
+                    value.preferences.application_rules.model_dump())
+            else:
+                payload['preferences'].pop('application_rules', None)
+        if ('preferences' in payload
+                and 'source_submission_policy'
+                not in value.preferences.model_fields_set):
+            payload['preferences'].pop('source_submission_policy')
+        incoming_preferences = payload.get('preferences')
+        incoming_switches = (
+            incoming_preferences.get('automation_switches')
+            if isinstance(incoming_preferences, dict) else None
+        )
+        if (isinstance(incoming_switches, dict)
+                and incoming_switches.get('auto_submit_enabled') is True):
+            try:
+                existing = store.profile(value.id)
+            except NoResultFound:
+                existing = None
+            existing_enabled = bool(
+                existing and (
+                    ((existing.get('preferences') or {}).get('automation_switches') or {})
+                    .get('auto_submit_enabled') is True
+                )
+            )
+            if not existing_enabled:
+                raise HTTPException(409, {
+                    'code': 'AUTO_SUBMIT_REQUIRES_EXPLICIT_SWITCH_SAVE',
+                })
         try:
             version = store.save_profile(payload, expected_version=value.expected_version,
                                          require_expected_version=True)
@@ -2495,7 +2541,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         offset = JobsListQuery.decode_cursor(cursor, scope, max_offset=max_offset) if cursor is not None else 0
         if sort == "application_priority":
             candidates = store.jobs(
-                profile_id=profile_id, sort="score", limit=500, offset=0, **options,
+                profile_id=profile_id, sort="score", limit=500, offset=0,
+                application_registry=application_registry, **options,
             )
             from apps.api.application_priority import rank_jobs_by_application_priority
             try:
@@ -2514,7 +2561,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             )
         else:
             rows = store.jobs(
-                profile_id=profile_id, sort=sort, limit=limit + 1, offset=offset, **options,
+                profile_id=profile_id, sort=sort, limit=limit + 1, offset=offset,
+                application_registry=application_registry, **options,
             )
             if cursor is not None and not rows:
                 raise HTTPException(409, "Jobs pagination cursor points past available results; refresh the listing")
@@ -2547,7 +2595,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 routes = qualify_route_authority(connection, raw_routes)
                 card_routes = []
                 adapter_knowledge = application_adapter_knowledge_many(
-                    connection, routes, operation_mode=operation_mode)
+                    connection, routes, operation_mode=operation_mode,
+                    registry=application_registry)
                 for route, knowledge in zip(routes, adapter_knowledge):
                     card_routes.append({
                         "id": route["id"],
@@ -2584,13 +2633,16 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         routes = load_job_routes(store, job_id, profile_id)
         with store.engine.connect() as connection:
             for route in routes:
-                route["adapter_knowledge"] = application_adapter_knowledge(connection, route["id"], operation_mode=operation_mode)
+                route["adapter_knowledge"] = application_adapter_knowledge(
+                    connection, route["id"], operation_mode=operation_mode,
+                    registry=application_registry)
         plan = plan_application_routes(routes, "ALL_DISTINCT")
         with store.engine.connect() as connection:
             postings = [dict(row) for row in connection.execute(select(m.postings).where(m.postings.c.job_id == job_id).order_by(m.postings.c.id)).mappings()]
         return {
             **project_route_plan_canonical_ats_identity(plan),
             "source_records": source_provenance_inventory(postings),
+            "destination_explanation": application_destination_explanation(routes, postings),
         }
 
     @app.put("/profiles/{profile_id}/companies/{company_id}/preferred-application-route")
@@ -3062,12 +3114,31 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             if any(story["profile_version"] != profile["version"]
                    for story in selection["stories"]):
                 raise HTTPException(409, {"code": "STORY_SELECTION_CONTEXT_STALE"})
+        campaign_configuration_version = None
         with store.engine.connect() as connection:
             connection.execute(select(m.jobs.c.id).where(m.jobs.c.id == value.job_id)).one()
             try:
                 require_route_review(connection, value.job_id, value.route_mode, value.route_id)
             except ValueError as error:
                 raise HTTPException(409, str(error)) from error
+            if value.campaign_id is not None:
+                from services.applications.campaign_policy import (
+                    CampaignPolicyError, document_policy_for_campaign,
+                )
+                try:
+                    campaign_policy = document_policy_for_campaign(
+                        connection, value.campaign_id, value.profile_id,
+                        user_requested=True,
+                    )
+                except CampaignPolicyError as error:
+                    raise HTTPException(409, {"code": str(error)}) from None
+                if (value.campaign_configuration_version is not None
+                        and value.campaign_configuration_version
+                        != campaign_policy["configuration_version"]):
+                    raise HTTPException(
+                        409, {"code": "APPLICATION_CAMPAIGN_POLICY_CHANGED"},
+                    )
+                campaign_configuration_version = campaign_policy["configuration_version"]
         route_preference = (profile.get("preferences") or {}).get(
             "application_route_preference", "PREFER_VERIFIED")
         if route_preference == "USER_CHOICE" and value.route_mode != "THIS_ROUTE":
@@ -3082,10 +3153,26 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if operation_mode == "PERSONAL" and any(route["provider"] == "mock-ats" for route in selected_routes):
             raise HTTPException(409, "Fictional applications are unavailable in personal mode")
         from services.matching.preparation_priority import admission_snapshot
-        priority = admission_snapshot(job, profile, now())
+        from services.matching.user_match_feedback import (
+            list_feedback_preferences, list_feedback_preferences_on,
+        )
+        feedback_preferences = (
+            list_feedback_preferences_on(operation_connection, value.profile_id)
+            if operation_connection is not None
+            else list_feedback_preferences(store, value.profile_id)
+        )["items"]
+        priority = (
+            admission_snapshot(
+                job, profile, now(), feedback_preferences=feedback_preferences,
+            )
+            if feedback_preferences
+            else admission_snapshot(job, profile, now())
+        )
         operation = queued("PREPARE", value.profile_id, {
             "job_id": value.job_id, "profile_version": profile["version"], "request_id": value.request_id,
-            **({"campaign_id": value.campaign_id} if value.campaign_id is not None else {}),
+            **({"campaign_id": value.campaign_id,
+                "campaign_configuration_version": campaign_configuration_version}
+               if value.campaign_id is not None else {}),
             **({'ai_evaluation_run_id': value.ai_evaluation_run_id} if value.ai_evaluation_run_id else {}),
             "route_mode": value.route_mode, "route_id": value.route_id,
             "tailor_resume": value.tailor_resume,
@@ -3140,6 +3227,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 )
             prepare(
                 store, application_row["job_id"], profile_id, output_dir,
+                application_registry=application_registry,
                 profile_version=value.expected_profile_version,
                 preserve_fact_ids=config.pop("preserve_fact_ids", None),
                 reviewed_cover_letter_document_id=value.reviewed_cover_letter_document_id,
@@ -3168,9 +3256,22 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.applications.review_queue import derive_review_blockers
         data["review_blockers"] = derive_review_blockers(store, data, operation_mode)
         with store.engine.connect() as connection:
-            data["adapter_knowledge"] = application_adapter_knowledge(connection, data["route_id"], operation_mode=operation_mode)
+            data["adapter_knowledge"] = application_adapter_knowledge(
+                connection, data["route_id"], operation_mode=operation_mode,
+                registry=application_registry)
             data["attempts"] = [dict(row) for row in connection.execute(select(m.attempts).where(m.attempts.c.application_id == application_id).order_by(m.attempts.c.started_at)).mappings()]
         data["route_choices"] = list_route_choices(store, application_id)
+        has_route_plan = bool(data.get("job_id"))
+        if has_route_plan:
+            routes = load_job_routes(store, data["job_id"], profile_id)
+            with store.engine.connect() as connection:
+                postings = [dict(row) for row in connection.execute(
+                    select(m.postings).where(m.postings.c.job_id == data["job_id"])
+                    .order_by(m.postings.c.id)
+                ).mappings()]
+            data["route_explanation"] = application_route_explanation(
+                routes, postings, data["route_choices"], data.get("route_id"),
+            )
         return data
 
     @app.get("/profiles/{profile_id}/applications/{application_id}/documents")
@@ -3240,7 +3341,11 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 store, profile_id, value.items, value.citations)
         except AnswerStoryCitationError as error:
             raise HTTPException(422, {"code": error.code}) from None
-        record = export_answers(store, application_id, output_dir, value.items)
+        record = export_answers(
+            store, application_id, output_dir, value.items,
+            require_profile_gate=lambda profile: require_profile_automation_switch(
+                profile, "document_generation_enabled"),
+        )
         record_answer_story_citations(
             store, application_id=application_id, document_id=record["id"],
             document_version=record["version"], citations=citations)
@@ -3449,6 +3554,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if application["target"] != "MOCK":
             raise HTTPException(409, "External submission is disabled; this application supports manual preparation only")
         from services.applications.attempt_history import AttemptConflict
+        from services.applications.automation_mode_gate import automation_mode_blocker
         from services.applications.run_requests import (
             intervention_run_blocker,
             queue_mock_run,
@@ -3474,6 +3580,19 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     require_application_unpaused(
                         connection, profile_id, application_id, lock=True,
                     )
+                    blocker = automation_mode_blocker(
+                        connection, application_id, submit=value.submit)
+                    if blocker:
+                        # Replaying an earlier request returns its receipt and
+                        # queues nothing, as the request_id contract does.
+                        prior = connection.execute(select(
+                            m.operations.c.id, m.operations.c.state,
+                        ).where(m.operations.c.id == identity(
+                            "APPLY_MOCK", application_id, {"submit": value.submit},
+                        ))).one_or_none()
+                        if prior is None:
+                            raise HTTPException(409, {"code": blocker})
+                        return {"operation_id": prior.id, "state": prior.state}
                     return queued("APPLY_MOCK", application_id,
                                   {"submit": value.submit}, connection=connection)
             except RehearsalStoreError as error:
@@ -3593,6 +3712,12 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     item["retryable"] = item["kind"] in QUEUES and item["kind"] not in NON_RETRYABLE_KINDS
                     if not item["retryable"]:
                         item["retry_blocked_reason"] = "OPERATION_NOT_RETRYABLE"
+                    elif item["kind"] == "APPLICATION_DRY_RUN":
+                        from services.applications.automation_mode_gate import dry_run_retry_blocker
+                        blocker = dry_run_retry_blocker(connection, item, lock=False)
+                        if blocker:
+                            item["retryable"] = False
+                            item["retry_blocked_reason"] = blocker
                 operations.append(item)
             return {"count": count, "operations": operations}
 

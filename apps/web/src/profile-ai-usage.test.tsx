@@ -59,6 +59,18 @@ describe('profile AI usage aggregate', () => {
       .toContain('Prompt tokens: 0 · Completion tokens: 0 · Estimated cost: $0.00');
   });
 
+  it('never presents unrecorded calls as zero or as no sent calls', async () => {
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', {
+      run_count: 1, unrecorded_calls: true, token_provenance: 'INCOMPLETE', cost_provenance: 'INCOMPLETE',
+    }));
+    await render('profile-a');
+    const text = getByRole(container, 'region', { name: 'Profile AI evaluation usage' }).textContent;
+    expect(text).toContain('Attempts: unavailable · Sent attempts: unavailable · Fallback attempts: unavailable');
+    expect(text).toContain('Prompt tokens: unavailable · Completion tokens: unavailable · Estimated cost: unavailable');
+    expect(text).toContain('Some calls in this sample have no usage receipt.');
+    expect(text).not.toContain('no sent calls');
+  });
+
   it('clears old-profile data and ignores a late response for that profile', async () => {
     let resolveOld!: (value: ProfileAIUsage) => void;
     apiMock.mockReturnValueOnce(new Promise<ProfileAIUsage>(resolve => { resolveOld = resolve; }));
@@ -157,6 +169,28 @@ describe('profile AI usage aggregate', () => {
     await render('profile-a', 1);
     expect(getByRole(container, 'region', { name: 'Configured AI budget warning gates' }).textContent)
       .toContain('local monetary ceilings block admission fail-closed');
+
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', {
+      budget_gates: {
+        status: 'AVAILABLE',
+        warning_threshold_ratio: 0.8,
+        enforcement_scope: 'SHARED_ADMISSION_LEDGER_BUDGETS',
+        shared_admission_enabled: true,
+        task_ceilings: [{
+          task: 'job_scoring',
+          ceiling_usd: 0.5,
+          warning_gate_usd: 0.4,
+        }],
+        provider_ceilings: [],
+      },
+    }));
+    await render('profile-a', 2);
+    const sharedLedgerText = getByRole(container, 'region', {
+      name: 'Configured AI budget warning gates',
+    }).textContent;
+    expect(sharedLedgerText).toContain('Shared admission ledger enforces');
+    expect(sharedLedgerText).toContain('retained across RQ fork resets');
+    expect(sharedLedgerText).toContain('job_scoring: ceiling $0.50 · warning gate (80%) $0.40');
   });
 
   it('omits alias-only, unknown, and malformed gate rows and treats missing gates as unavailable', async () => {

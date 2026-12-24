@@ -187,9 +187,10 @@ def test_default_registries_preserve_builtin_order_and_are_read_only():
         "browser",
     )
     assert applications.providers() == (
-        "ashby", "bamboohr", "breezy", "generic_html", "greenhouse",
-        "icims", "lever", "recruitee", "smartrecruiters", "successfactors",
-        "teamtailor", "workable", "workday",
+        "ashby", "bamboohr", "breezy", "dayforce", "generic_html",
+        "greenhouse", "icims", "lever", "oracle_taleo", "recruitee",
+        "smartrecruiters", "successfactors", "teamtailor", "workable",
+        "workday",
     )
     assert isinstance(sources.factories, MappingProxyType)
     assert isinstance(applications.factories, MappingProxyType)
@@ -269,6 +270,24 @@ def test_configure_source_uses_the_supplied_registry_without_global_mutation(tmp
         with pytest.raises(ValueError):
             SourceAdapterRegistry(extensions)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "provider",
+    ("google_jobs", "indeed", "linkedin", "ziprecruiter", "glassdoor"),
+)
+def test_configure_source_refuses_assessed_aggregator_without_persisting(tmp_path, provider):
+    from packages.persistence.store import Store
+    from services.discovery.sources.collect import configure_source
+
+    store = Store(f"sqlite:///{(tmp_path / f'{provider}.db').as_posix()}")
+    store.migrate()
+    try:
+        with pytest.raises(SourceError, match="^SOURCE_UNSUPPORTED$"):
+            configure_source(store, "assessed-tenant", provider=provider)
+        assert store.count("job_sources") == 0
+    finally:
+        store.engine.dispose()
 
 
 def test_application_registry_isolated_snapshot_and_fail_closed_factory_admission():

@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "github_issue": 359,
+  "requirement_id": "MJ-REQ-122.L04",
+  "adapter": "successfactors",
+  "recorded_at_utc": "2026-12-24T09:56:23Z",
+  "authorization": "Owner-approved bounded unauthenticated read-only check of one public posting per site, only where site rules allow it",
+  "client_user_agent": "MJobs-ReadOnlyCheck/1.0",
+  "posting_host": "*.successfactors.(com|eu|de)",
+  "rule_basis": {
+    "test_applied": "Fetch only if robots.txt explicitly allows the path and no published term plausibly restricts a visitor's automated read",
+    "robots": [
+      {
+        "url": "https://www.sap.com/robots.txt",
+        "checked_at_utc": "2026-12-24T09:52:52Z",
+        "result": "User-agent * Disallow: /; no SAP page was fetched; no tenant host was contacted"
+      }
+    ],
+    "terms": [
+      {
+        "url": null,
+        "checked_at_utc": "2026-12-24T09:53:21Z",
+        "stated_date": null,
+        "result": "Unclear: not read"
+      }
+    ],
+    "decision": "NOT_FETCHED",
+    "reason": "No applicable terms could be read: sap.com robots.txt disallows all paths for generic clients, and no visitor terms were found by web search."
+  },
+  "outcome": "NOT_PERFORMED_SITE_RULES",
+  "live_check": null,
+  "adapter_source": {
+    "pull_request": 1998,
+    "state_at_check": "open draft",
+    "pr_head": "4b3f53c12f120365c698343bc834292b57a3599e"
+  },
+  "issue_criteria": {
+    "declared_capabilities": "present only on unmerged PR #1998",
+    "deterministic_fixtures_and_tests": "present only on unmerged PR #1998; not re-run for this record",
+    "bounded_live_read_only_validation": "NOT_PERFORMED: whether 'where appropriate and safe' is satisfied by this refusal is the integration owner's decision",
+    "limitations_and_last_tested_evidence": "recorded here",
+    "no_circumvention": "held: no challenge, login or access control was bypassed",
+    "all_met": false
+  },
+  "limitations": [
+    "No posting was requested, so nothing about the adapter's live behaviour is proven.",
+    "No terms were read for this site, so its terms position is unknown; this is not a legal review."
+  ]
+}
