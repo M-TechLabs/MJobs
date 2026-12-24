@@ -57,7 +57,9 @@ from services.documents.answers import (
     save_answer_confidence_policy, validate_answer_export_application_id,
 )
 from services.dedupe.reviews import list_duplicate_reviews, record_review_decision
-from services.dedupe.routes import (load_job_routes, list_route_choices, plan_application_routes,
+from services.dedupe.routes import (application_destination_explanation,
+                                    application_route_explanation,
+                                    load_job_routes, list_route_choices, plan_application_routes,
                                     project_route_canonical_ats_identity,
                                     project_route_plan_canonical_ats_identity,
                                     qualify_route_authority, route_authority, save_verified_redirect_destination,
@@ -2596,6 +2598,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         return {
             **project_route_plan_canonical_ats_identity(plan),
             "source_records": source_provenance_inventory(postings),
+            "destination_explanation": application_destination_explanation(routes, postings),
         }
 
     @app.put("/profiles/{profile_id}/companies/{company_id}/preferred-application-route")
@@ -3179,6 +3182,17 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 registry=application_registry)
             data["attempts"] = [dict(row) for row in connection.execute(select(m.attempts).where(m.attempts.c.application_id == application_id).order_by(m.attempts.c.started_at)).mappings()]
         data["route_choices"] = list_route_choices(store, application_id)
+        has_route_plan = bool(data.get("job_id"))
+        if has_route_plan:
+            routes = load_job_routes(store, data["job_id"], profile_id)
+            with store.engine.connect() as connection:
+                postings = [dict(row) for row in connection.execute(
+                    select(m.postings).where(m.postings.c.job_id == data["job_id"])
+                    .order_by(m.postings.c.id)
+                ).mappings()]
+            data["route_explanation"] = application_route_explanation(
+                routes, postings, data["route_choices"], data.get("route_id"),
+            )
         return data
 
     @app.get("/profiles/{profile_id}/applications/{application_id}/documents")

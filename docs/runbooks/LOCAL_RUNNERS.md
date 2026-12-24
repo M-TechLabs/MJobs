@@ -1,10 +1,11 @@
 # Local CI runners (mtl-local)
 
-Owner decisions 2026-12-23: the CI `Python / unit and integrity` job and, on pull request and
-manual runs, the integration shards may run on M-TechLabs organization runners on MulattoTechBox.
-Privileged Docker-capable ephemeral runners are approved for this. Fork pull requests never use
-them. Merge groups stay hosted. Fork workflows from outside contributors need approval before they
-run; do not approve one that asks for a local runner.
+Owner decisions 2026-12-23: the CI Python, web and repository-policy jobs may run on M-TechLabs
+organization runners on MulattoTechBox for pull request runs, and the integration shards for pull
+request and manual runs. Privileged Docker-capable ephemeral runners are approved. Fork pull
+requests never use them. Merge groups stay hosted until recovering a stuck one has been tried live.
+Fork workflows from outside contributors need approval before they run; do not approve one that
+asks for a local runner.
 
 ## Routing
 
@@ -16,13 +17,15 @@ A job takes local labels only when all of these hold; anything else is GitHub-ho
 
 | Job | Label | Switch | Heartbeat |
 |---|---|---|---|
-| Python unit | `mtl-local` | `MJOBS_PYTHON_RUNS_ON` | `MJOBS_LOCAL_UNTIL` |
+| CI Python, web, repository policy | `mtl-local` | `MJOBS_PYTHON_RUNS_ON` | `MJOBS_LOCAL_UNTIL` |
 | Integration shards | `mtl-local-large` | `MJOBS_INTEGRATION_RUNS_ON` | `MJOBS_LOCAL_DOCKER_UNTIL` |
 
 The `changes` job checks switch and heartbeat (`tools/ci/local_route.py`).
 `ops/local-runners/watchdog.ps1` writes each heartbeat 15 minutes ahead while its pool can take
-jobs. The Docker pool counts only while all its runners are idle, so a second run goes to GitHub
-instead of waiting. No secret is involved.
+jobs: the light pool needs one free runner, the Docker pool needs all of them free, so extra runs go
+to GitHub instead of piling up. No secret is involved.
+
+A queued job is treated as stuck only when its pool has no runner online.
 
 A manual integration run is local only when dispatched from `main`; other branches and tags are hosted.
 

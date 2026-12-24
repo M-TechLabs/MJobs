@@ -303,10 +303,11 @@ def _routed_jobs():
             if 'needs.' in job['runs-on'] or 'vars.' in job['runs-on']]
 
 
-def test_only_the_python_unit_job_and_integration_shards_are_routed():
+def test_only_light_ci_jobs_and_integration_shards_are_routed():
     jobs = _routed_jobs()
     found = {(name, job_id): job for name, job_id, job in jobs}
-    assert set(found) == set(ROUTED_JOBS) == {('ci.yml', 'python'), ('integration.yml', 'shard')}
+    assert set(found) == set(ROUTED_JOBS) == {
+        ('ci.yml', 'python'), ('ci.yml', 'web'), ('ci.yml', 'repository'), ('integration.yml', 'shard')}
     for key, job in found.items():
         assert job['runs-on'] == ROUTED_JOBS[key]
         assert 'changes' in job['needs']
@@ -493,3 +494,10 @@ def test_heavy_aggregate_shell_requires_success_unless_pr_scope_exception():
             env = dict(os.environ, RESULT=result, HEAVY=heavy, DRAFT=draft)
             run = subprocess.run([bash, '-c', script], env=env, capture_output=True, text=True, check=False)
             assert run.returncode == expected, (name, result, heavy, draft, run.stdout)
+
+
+def test_web_caps_vitest_workers_only_on_the_local_runner():
+    steps = dict(_workflows())['ci.yml']['jobs']['web']['steps']
+    cap = next(i for i, step in enumerate(steps) if 'VITEST_MAX_WORKERS=2' in step.get('run', ''))
+    assert steps[cap]['if'] == "runner.environment == 'self-hosted'"
+    assert cap < next(i for i, step in enumerate(steps) if step.get('run') == 'npm test --prefix apps/web')
