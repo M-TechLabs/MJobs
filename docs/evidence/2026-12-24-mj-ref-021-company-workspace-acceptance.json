@@ -1,0 +1,341 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-021-COMPANY-WORKSPACE-20261224",
+  "recorded_at_utc": "2026-12-24T12:34:51Z",
+  "requirement_id": "MJ-REF-021",
+  "github_issue": 391,
+  "issue_title": "[MJ-REF-021] Company intelligence and advisor workspace with revision history",
+  "result": "PARTIAL",
+  "scope": "Verify the five MJ-REF-021 functional acceptance criteria and the reference-matrix/feature-completeness guardrail on current origin/main using merged PRs #1156, #1210, #1806, #1911 and #2032, targeted local Python and Vitest suites, the three connected headless Chromium browser witnesses, and one additional headless synthetic local throwaway instance run exercising the built web app and API together. Overall matrix result remains PARTIAL because required real live-deployment acceptance and a PostgreSQL/Redis connected workspace run remain NOT_RUN; no real deployment, hosted acceptance, or external submission is claimed.",
+  "tested_revision": {
+    "branch": "MulattoTech/evidence-391",
+    "base_commit": "5da895f515d39ac8ee535070b563b12401799aad",
+    "tested_commit": "5da895f515d39ac8ee535070b563b12401799aad",
+    "tested_tree": "b00767acccb8615e3b69eb5eacde9276176c258b",
+    "origin_main": "5da895f515d39ac8ee535070b563b12401799aad",
+    "tested_at_utc": "2026-12-24T12:34:51Z",
+    "evidence_only_on_top": true,
+    "workspace": "C:\\Users\\Dylan\\orca\\workspaces\\MJobs\\evidence-391"
+  },
+  "merged_work": [
+    {
+      "number": 1156,
+      "title": "[MJ-REF-021] Add company advisor milestone report",
+      "state": "MERGED",
+      "merged_at_utc": "2026-12-07T17:40:47Z",
+      "head": "47a95ec1799cca9a987eb927b8d2ed11cf88828f",
+      "merge_commit": "7479304c1a07da46f6ce3ec0ca742405346337ed",
+      "merge_is_ancestor_of_tested_commit": true,
+      "scope": "Read-only advisor company milestone report grouped by company and deduplicated per application/status in a UTC date window."
+    },
+    {
+      "number": 1210,
+      "title": "Recover the profile-scoped read-only company workspace",
+      "state": "MERGED",
+      "merged_at_utc": "2026-12-10T13:38:04Z",
+      "head": "6ee9044bc2882e34055d2c4b2f35b832362462a1",
+      "merge_commit": "fd1fd54abe33061489d6001149eef88cbf035d80",
+      "merge_is_ancestor_of_tested_commit": true,
+      "scope": "Profile/company-scoped read-only workspace aggregation with evaluated source snapshot digest."
+    },
+    {
+      "number": 1806,
+      "title": "feat(discovery): wire employer-statement extractor into company-context refresh (#391)",
+      "state": "MERGED",
+      "merged_at_utc": "2026-12-20T01:04:15Z",
+      "head": "6151cc16f2d01685a7f366b63aefadab4d41ef00",
+      "merge_commit": "31c28ccf22e84d33fcae2f826ba70ea3baf46575",
+      "merge_is_ancestor_of_tested_commit": true,
+      "scope": "Grounded generated company context, employer_statement provenance, immutable revisions, failed-refresh preservation, and profile/source fencing."
+    },
+    {
+      "number": 1911,
+      "title": "feat(web): company intelligence workspace and employer statement provenance (#391)",
+      "state": "MERGED",
+      "merged_at_utc": "2026-12-23T16:42:54Z",
+      "head": "d7bac260bc453a1a950040edd2a73e99adf33b1a",
+      "merge_commit": "c7f91f60c060f3e18bc1927b7cfb4b0232c8eda7",
+      "merge_is_ancestor_of_tested_commit": true,
+      "scope": "Mounted company intelligence workspace panel, generated company context review UI with employer-statement provenance, mobile overflow assertion, and before/after screenshots."
+    },
+    {
+      "number": 2032,
+      "title": "feat(discovery): restore generated company context revisions (Refs #391)",
+      "state": "MERGED",
+      "merged_at_utc": "2026-12-24T11:16:15Z",
+      "head": "28a6cca7e9e5ad820f980688e071b972d28f59f2",
+      "merge_commit": "05da4bfe0459205af73795cdc6e6e7606c0d8107",
+      "merge_is_ancestor_of_tested_commit": true,
+      "scope": "Append-only restore-as-new-pending-proposal from saved source snapshot without fetch or provider call, with restore UI, browser witnesses, and restore screenshots."
+    }
+  ],
+  "criteria": [
+    {
+      "id": 1,
+      "criterion": "Company page combines verified domains/sources, relevant jobs, applications, notes, source health, and discovery evidence.",
+      "result": "PASS",
+      "evidence": "services/company_discovery/company_workspace.py::build_company_workspace composes verified and ranked candidate domains, sources, source health, relevant jobs, applications, company notes, discovery evidence, and one evaluated source_snapshot digest from a single read connection; apps/api/company_workspace.py mounts it for the profile/company scope; apps/web/src/company-intelligence-workspace.tsx lazy-loads the panel from GET /profiles/{profile_id}/companies/{company_id}/workspace. Executed integration tests in tests/integration/test_company_workspace.py and the connected browser witness tests/browser/test_company_intelligence_workspace_connected_391.py passed, and the local throwaway instance browser run verified lazy loading, verified/candidate domains, match score/missing requirement, application milestone, note, discovery evidence and no 390x844 horizontal overflow.",
+      "tests": [
+        "tests/integration/test_company_workspace.py",
+        "tests/browser/test_company_intelligence_workspace_connected_391.py",
+        "apps/web/src/company-intelligence-workspace.test.tsx"
+      ]
+    },
+    {
+      "id": 2,
+      "criterion": "Optional generated company profile is grounded only in fetched first-party evidence plus approved career facts.",
+      "result": "PASS",
+      "evidence": "services/company_discovery/company_context_refresh.py grounds generated summaries only in the bounded first-party fetched page evidence and approved career facts, requires exact verified company identity, rejects unsupported claims before persistence, and stores employer_statement provenance; apps/web/src/company-generated-context.tsx displays the attributed employer statement marked not independently verified. Executed tests include test_unsupported_summary_claim_is_rejected_before_revision_persistence, test_missing_source_evidence_fails_closed, test_employer_statement_provenance_is_stored_grounded_and_preserved, test_generated_summary_company_name_must_match_verified_company_identity, and the connected generated-context browser test using synthetic in-process first-party fetch and structured-output provider fakes with zero external requests.",
+      "tests": [
+        "tests/integration/test_company_context_refresh.py",
+        "tests/integration/test_company_context_refresh_mount.py",
+        "tests/browser/test_company_generated_context_connected_391.py",
+        "apps/web/src/company-generated-context.test.tsx"
+      ]
+    },
+    {
+      "id": 3,
+      "criterion": "Store source snapshot/hash and profile version; failed refresh cannot overwrite a good prior profile.",
+      "result": "PASS",
+      "evidence": "company_context_refresh.py stores source_snapshot, source_snapshot_sha256, content_sha256, profile_version and immutable revisions; refresh/review are profile/source/version fenced and failed fetch, invalid summary, stale revision, or failed statement extraction leave existing approved rows exact. Executed tests include test_failed_fetch_invalid_summary_and_stale_revision_leave_exact_rows, test_failed_statement_extraction_preserves_approved_revision_and_rows, and test_successful_refresh_stays_unapproved_and_preserves_history_and_fences. The connected browser witness and local throwaway instance run confirmed a 409 COMPANY_CONTEXT_FETCH_FAILED rejected refresh preserved the approved revision 1 rows and UI, and each stored revision carried distinct source_snapshot_sha256 values for revisions 1 and 2.",
+      "tests": [
+        "tests/integration/test_company_context_refresh.py",
+        "tests/integration/test_company_context_refresh_mount.py",
+        "tests/browser/test_company_generated_context_connected_391.py"
+      ]
+    },
+    {
+      "id": 4,
+      "criterion": "Provide undo/history and 'why this fits' provenance.",
+      "result": "PASS",
+      "evidence": "services/company_discovery/company_context_refresh.py::restore_generated_company_context appends a new PENDING revision from a saved source snapshot without fetching or calling the provider; apps/api/company_context_refresh.py mounts POST restore; apps/web/src/company-generated-context.tsx renders revision history and 'Restore revision N as new proposal'; the workspace panel shows relevant jobs with match score, matched components, missing requirements and application milestone. Executed tests include test_restore_appends_pending_revision_from_saved_snapshot_and_replays, test_restore_rejects_invalid_scope_identity_facts_and_tampering, test_restore_route_appends_pending_revision_without_fetch_or_provider, test_api_restores_selected_prior_snapshot_as_unapproved_source_revision, apps/web/src/company-generated-context.test.tsx, and the connected browser witnesses. The local throwaway instance run restored revision 1 as pending revision 3 with identical content_sha256 and source_snapshot_sha256 to revision 1 and unchanged fetch/provider counts.",
+      "tests": [
+        "tests/integration/test_company_context_refresh.py",
+        "tests/integration/test_company_context_refresh_mount.py",
+        "tests/integration/test_company_context.py",
+        "tests/browser/test_company_generated_context_connected_391.py",
+        "apps/web/src/company-generated-context.test.tsx",
+        "apps/web/src/company-context-history.test.tsx"
+      ]
+    },
+    {
+      "id": 5,
+      "criterion": "Advisor report summarizes real application milestones by company/time window without double-counting status churn.",
+      "result": "PASS",
+      "evidence": "services/tracking/advisor_company_report.py::advisor_company_report groups persisted applications and user-reported pipeline milestones by company in an inclusive UTC date window and deduplicates per application/status; GET /profiles/{profile_id}/advisor/company-report is mounted and apps/web/src/company-advisor-report.tsx renders the read-only report. Executed tests include tests/integration/test_advisor_company_report.py (grouping, status-churn deduplication, window ordering/profile scope), apps/web/src/company-advisor-report.test.tsx, and tests/browser/test_company_advisor_report_connected_391.py. The local throwaway instance run loaded the 2026-01-01..2026-01-07 window and verified repeated INTERVIEW milestones counted once (APPLIED: 1, INTERVIEW: 1), out-of-window REJECTED excluded, beta OFFER counted once, and only GET requests used by the advisor flow.",
+      "tests": [
+        "tests/integration/test_advisor_company_report.py",
+        "tests/browser/test_company_advisor_report_connected_391.py",
+        "apps/web/src/company-advisor-report.test.tsx"
+      ]
+    }
+  ],
+  "guardrails": {
+    "matrix_and_feature_completeness_updated": true,
+    "matrix_update": {
+      "matrix": "planning/REFERENCE_GAP_MATRIX.json result_by_id MJ-REF-021 updated from stale 2026-12-14 evidence/note to this dated evidence record with result PARTIAL; generated_at refreshed.",
+      "derived_index": "planning/REQUIREMENT_INDEX.json regenerated with python tools/mjobs_reconcile_planning.py --apply.",
+      "dashboard_and_card": "docs/PROGRESS_DASHBOARD.md, docs/PROGRESS_CARD.json and docs/PROGRESS_CARD.svg refreshed with python -m tools.verification.progress_dashboard --write and verified CURRENT.",
+      "feature_completeness_report": "docs/FEATURE_COMPLETENESS.md updated with the MJ-REF-021 status note, executed evidence summary, and remaining live-deployment gap.",
+      "previous_ui_evidence_preserved": "docs/evidence/2026-12-22-mj-ref-021-ui-workspace-evidence.json and docs/design/screenshots/391/README.md remain unchanged historical evidence."
+    },
+    "truthfulness_and_privacy": "All data used is fictional synthetic fixture data (Synthetic Workspace Systems, Synthetic Context Employer, Synthetic Advisor Alpha/Beta, Alex Fixture). No real resume, job application, employer account, credential, or applicant data was used. External submission remains disabled and OFF; no submission request was made.",
+    "browser_network_boundary": "Headless Chromium aborted every non-loopback browser request; recorded external_requests is empty and no GUI dialog/window was opened.",
+    "deployment_scope_distinction": "The local throwaway loopback instance is recorded as supplementary local runtime evidence only; it is not claimed to satisfy real live-deployment acceptance."
+  },
+  "deployment_evidence": {
+    "local_throwaway_instance": {
+      "result": "PASS_LOCAL_SUPPLEMENTARY",
+      "method": "A fresh temporary directory was created under ignored outputs/test-tmp. A separate Python subprocess (real uvicorn server bound to 127.0.0.1 on an ephemeral port, not a GUI and not Docker) seeded a temporary SQLite database via Store.migrate/bind_workspace_mode PERSONAL with synthetic PROFILE data, workspaces, sources, advisor milestones and notes, then served the normal create_app wiring with built apps/web/dist static assets. MJOBS_DEPLOY_SHA was set to the tested commit so GET /__deployment reported deployment identity. Synthetic first-party fetch and structured-output provider fakes were injected exactly as in the merged connected browser witnesses; no network egress or provider call occurred. A parent process ran httpx endpoint checks and headless Chromium (Playwright, viewport 1365x1000 plus a 390x844 overflow check), then terminated the subprocess, removed the temporary directory, and confirmed the port was closed.",
+      "tested_source_revision": "5da895f515d39ac8ee535070b563b12401799aad",
+      "built_web_assets": {
+        "apps/web/dist/index.html": "758ec15ef8a0bb6ffbeb1a4aff30b4fa6b661030f9a1f4f1e10f586644cf619b",
+        "apps/web/dist/assets/index-Cwkzlomg.css": "012385fbb5fdd99e972cd6d2f221ed759ba84f440e7eff3f767621562d4c8b8c",
+        "apps/web/dist/assets/index-BqThgpIf.js": "19d6d69b1266b0d92a7e5cf4f4155d54d808ffef1f17c3c57137208277ebb43a"
+      },
+      "http_observations": {
+        "GET /health": {
+          "status": 200,
+          "body": {
+            "status": "ok",
+            "check": "liveness",
+            "mode": "LOCAL_FIRST",
+            "operation_mode": "PERSONAL",
+            "external_submission_enabled": false
+          }
+        },
+        "GET /__deployment": {
+          "status": 200,
+          "body": {
+            "commit": "5da895f515d39ac8ee535070b563b12401799aad",
+            "version": "0.1.0-dev",
+            "operation_mode": "PERSONAL"
+          }
+        },
+        "GET /ready": {
+          "status": 503,
+          "body": {
+            "status": "degraded",
+            "checks": {
+              "configuration": true,
+              "database": true,
+              "queue": false,
+              "worker": false,
+              "scheduler": false,
+              "workers": {
+                "mjobs-ai": false,
+                "mjobs-application": false,
+                "mjobs-company-discovery": false,
+                "mjobs-document": false,
+                "mjobs-discovery": false
+              }
+            },
+            "db_backend": "sqlite"
+          },
+          "interpretation": "Expected for this SQLite-only single-process throwaway instance: configuration and database checks pass, but there is no Redis queue, scheduler heartbeat, or required worker processes. This is why it is not a real deployment."
+        },
+        "GET /": {
+          "status": 200,
+          "content_type": "text/html; charset=utf-8",
+          "bytes": 411
+        },
+        "GET /assets/index-BqThgpIf.js": {
+          "status": 200,
+          "content_type": "text/javascript; charset=utf-8",
+          "bytes": 1700957
+        }
+      },
+      "browser_journey": {
+        "workspace_panel": "Sources page showed the synthetic source card; no workspace GET occurred before disclosure open; opening the Company intelligence workspace issued exactly one GET .../workspace (200) and displayed verified domain workspace-synthetic.example, unverified candidate unverified-ws.example, Synthetic Platform Lead, Match score: 82.5, missing Terraform, APPLIED (USER_REPORTED) milestone, and the synthetic note; 390x844 horizontal overflow was false.",
+        "generated_context": "Initial mount showed no generated revisions with zero fetch/provider calls and zero DB revision rows. Refresh created revision 1 (HTTP 201) and displayed grounded text from the synthetic first-party page; review approval returned 200 and DB row 1 became APPROVED. Reload showed revision 1 approved without refetch. A forced fetch failure rejected refresh with HTTP 409 code COMPANY_CONTEXT_FETCH_FAILED, showed the failure alert, preserved revision 1 as APPROVED and left exact rows unchanged. A second refresh created revision 2 (HTTP 201), review approved it (200), and restoring revision 1 returned HTTP 201 revision 3 review_state PENDING user_approved false without incrementing fetch (3) or provider-call (2) counts; DB rows were [1 APPROVED, 2 APPROVED, 3 PENDING] with revision 3 content_sha256 and source_snapshot_sha256 equal to revision 1 and reviewed_at null.",
+        "advisor_report": "Advisor report mounted read-only; explicit 2026-01-01..2026-01-07 load returned 200 (advisor GET count 3 across initial mount, reload mount, and explicit load). Window showed advisor-alpha (applications created 2, with milestones 1, APPLIED: 1, INTERVIEW: 1, no in-window REJECTED) and advisor-beta (applications created 1, with milestones 1, OFFER: 1), excluding the out-of-window application and deduplicating repeated INTERVIEW status.",
+        "network_and_safety": {
+          "external_requests": [],
+          "page_errors": [],
+          "mutating_requests": 6,
+          "mutating_paths_summary": "3 POST generated-contexts/refresh (201, 409, 201), 2 POST generated-contexts/.../review (200, 200), 1 POST generated-contexts/.../restore (201)",
+          "submission_requests": 0
+        },
+        "cleanup": {
+          "temp_dir_removed": true,
+          "port_closed": true,
+          "server_subprocess": "terminated after checks with no stderr output",
+          "containers_started": 0,
+          "gui_windows_or_dialogs_opened": 0
+        }
+      },
+      "limitations": [
+        "Loopback-only single uvicorn process serving built static files with a temporary SQLite database, not PostgreSQL/Redis and not a multi-service deployment.",
+        "First-party fetch, structured-output provider, and synthetic data were injected fakes in the server process; no real external network or paid provider was contacted.",
+        "GET /ready returned 503 degraded because queue, scheduler and required workers were absent; external submission remained disabled.",
+        "The transient harness lived in gitignored outputs/test-tmp and was removed after execution; the merged browser and integration tests are the committed reproducible counterparts."
+      ]
+    },
+    "postgres_redis_connected_workspace_acceptance": {
+      "result": "NOT_RUN",
+      "what_is_needed": "A guarded disposable full fixture (python -m tools.dev_fixture_guard run ...) or an authorized deployed stack with PostgreSQL 17 schema heads current, Redis queue/scheduler heartbeats and all five required workers healthy, then exercise the company workspace/context/advisor acceptance. The local throwaway instance above used SQLite only and is not PostgreSQL/Redis connected evidence."
+    },
+    "live_deployment_acceptance": {
+      "result": "NOT_RUN",
+      "what_is_needed": "An authorized real deployment of the exact reviewed commit to the actual target (for example the protected mjobs-micro host deployment via infra/deploy/windows/deploy_sha.ps1 with owner-only inputs and required backup/restore proof, or an approved hosted deployment), followed by: GET /__deployment returning the exact reviewed commit, GET /ready HTTP 200 with PostgreSQL schema heads current and Redis/queue/scheduler/required workers healthy, and executing the synthetic company-workspace/context/advisor browser or API journey against that deployed origin. None of this was authorized or available in this task; existing stopped mjobs-micro containers were not started or modified. The local throwaway run above must not be cited as real deployment acceptance."
+    },
+    "browser_evidence_on_tested_revision": {
+      "result": "PASS",
+      "commands": [
+        "tests/browser/test_company_intelligence_workspace_connected_391.py",
+        "tests/browser/test_company_generated_context_connected_391.py",
+        "tests/browser/test_company_advisor_report_connected_391.py"
+      ],
+      "screenshots": "docs/design/screenshots/391/README.md (existing before/after and restore-before/after element crops retained; no real data)."
+    }
+  },
+  "executed_validation": {
+    "runtime": "Windows; pinned H:\\DEV\\MJobs\\.venv Python 3.12.10; local Node v27.0.0-alpha.0.0.0 and npm 12.2.3 with workspace apps/web/node_modules junction to shared installed dependencies; local Playwright headless Chromium; TEMP/TMP under gitignored outputs/test-tmp. No package installs, no Docker containers for the throwaway instance, no Docker Desktop start, no GUI window/dialog.",
+    "commands": [
+      {
+        "command": "npm --prefix apps/web run build",
+        "result": "PASS",
+        "details": "TypeScript tsc --noEmit and Vite 8.3.3 production build succeeded; 236 modules transformed; existing >500kB chunk advisory only; dist assets hashed above."
+      },
+      {
+        "command": "npm --prefix apps/web test -- --run src/company-intelligence-workspace.test.tsx src/company-generated-context.test.tsx src/company-advisor-report.test.tsx src/company-context-history.test.tsx",
+        "result": "PASS",
+        "details": "4 test files passed; 29 tests passed; 0 failures; 0 skips; reported duration 1.61s."
+      },
+      {
+        "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -m pytest -q -rs tests/integration/test_company_workspace.py tests/integration/test_company_context.py tests/integration/test_company_context_refresh.py tests/integration/test_company_context_refresh_mount.py tests/integration/test_advisor_company_report.py",
+        "result": "PASS",
+        "details": "58 passed, 12 subtests passed in 44.04s."
+      },
+      {
+        "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -m pytest -q -rs tests/browser/test_company_intelligence_workspace_connected_391.py tests/browser/test_company_generated_context_connected_391.py tests/browser/test_company_advisor_report_connected_391.py",
+        "result": "PASS",
+        "details": "3 passed in 12.50s; each test launched its own isolated loopback SQLite uvicorn instance serving built dist and headless Chromium with loopback-only routing."
+      },
+      {
+        "command": "H:/DEV/MJobs/.venv/Scripts/python.exe outputs/test-tmp/instance_391_driver.py 5da895f515d39ac8ee535070b563b12401799aad",
+        "result": "PASS",
+        "details": "Local throwaway loopback instance smoke completed all endpoint and browser assertions; summary above; temp dir removed and port closed."
+      },
+      {
+        "command": "python tools/mjobs_reconcile_planning.py --apply",
+        "result": "PASS",
+        "details": "Regenerated planning metadata, GITHUB_ISSUE_MAP.json, REQUIREMENT_INDEX.json and LABELS.json from canonical matrices after MJ-REF-021 evidence/note update."
+      },
+      {
+        "command": "python -m tools.verification.catalogue",
+        "result": "PASS",
+        "details": "Catalogue validation: PASS."
+      },
+      {
+        "command": "python -m tools.verification.progress validate",
+        "result": "PASS",
+        "details": "Progress journal validation: PASS."
+      },
+      {
+        "command": "python -m tools.verification.progress_dashboard --write && python -m tools.verification.progress_dashboard --check",
+        "result": "PASS",
+        "details": "Generated progress dashboard/card refreshed for reference matrix as_of and status counts; check reports CURRENT."
+      },
+      {
+        "command": "git diff --check",
+        "result": "PASS",
+        "details": "No whitespace errors."
+      },
+      {
+        "command": "python -m tools.verification.commit_provenance --commit HEAD",
+        "result": "RUN_AFTER_EVIDENCE_COMMIT",
+        "details": "Documentation/planning-only commit; required AI trailers included and validator run after committing."
+      },
+      {
+        "command": "gitleaks",
+        "result": "NOT_RUN",
+        "details": "Not run locally; no gitleaks binary executed. CI uses the pinned gitleaks container/hosted secret scan; policy limits local gitleaks to the pinned Docker image on a fresh temporary clone."
+      }
+    ],
+    "source_sha256": {
+      "services/company_discovery/company_workspace.py": "d8e7a5eec4d4b603f89108ef9de97a37e5027ff182c417e4995f79a2f23ff446",
+      "services/company_discovery/company_context_refresh.py": "e5c4fa7e56d59d6e31ce089ad4613d1a181252bdfb77a386bfa7caeb25555368",
+      "services/tracking/advisor_company_report.py": "84af555b6f258dbd1f898df2d519315c1379f57ae37d42398a4f5dcc3b0ae8ba",
+      "apps/api/company_workspace.py": "de8f5a1c088d6bcce06a9db99803d1ecd3fa1a2451581e5121dde8272bcacc22",
+      "apps/api/company_context_refresh.py": "30dede3006e928599c27267e21beace767a8e65a3a814167ceb1461fa120d87e",
+      "apps/web/src/company-intelligence-workspace.tsx": "bf2b6efa113b8e6d5c18b62c8cdef6cce4fb6868e04b2badababbf1ae433655b",
+      "apps/web/src/company-generated-context.tsx": "ef64cbd28845fd4b0ae34b8bfc64c5ad426df9a31cd9734b174b570aacbbc3f3",
+      "apps/web/src/company-advisor-report.tsx": "5822de4402ab880aecc3b9990446ab722330e8559e617f2d23dbd25fd4c3960a",
+      "tests/integration/test_company_workspace.py": "1ab2e0067b15beee4e083a4665ce5e7d0b178e461709927019dd026d6647e510",
+      "tests/integration/test_company_context.py": "d16c5fa02b1ee88455236235539df59c594e0eca9e324fe3ec4d10bef535ac0f",
+      "tests/integration/test_company_context_refresh.py": "9d38855058a65641816659388fbb9ffe0a3eae7c47467cf213dab14137ab0fbc",
+      "tests/integration/test_company_context_refresh_mount.py": "dacfcae7705df80d63d85e6c10c51bbc3d4973a13a5c82bc9fd3834cd60e562c",
+      "tests/integration/test_advisor_company_report.py": "29105c066bd36a1dfbea851c71a77f1b7c350e5db439a9a5eab1c1fb6e6126e7",
+      "tests/browser/test_company_intelligence_workspace_connected_391.py": "c1d7c75f1d659050c0ccb9050879539e05a5ea1a0059ea3d69e1383860f44b87",
+      "tests/browser/test_company_generated_context_connected_391.py": "f0cd33181ef9d954536d7f7e02f42d1f31cf13700ccf0eea2a45428a14c410f0",
+      "tests/browser/test_company_advisor_report_connected_391.py": "f93768dd03e34e64d9fd60ca0af87dc00731786221295c7c9c23bac6a4cc51f0"
+    }
+  },
+  "remaining": [
+    "Overall matrix result remains PARTIAL and issue #391 remains OPEN because real live-deployment acceptance is NOT_RUN; it requires an authorized deployment of the exact reviewed commit with healthy PostgreSQL/Redis/workers and deployment identity plus the synthetic company-workspace journey against that deployed origin, as detailed in deployment_evidence.live_deployment_acceptance.",
+    "PostgreSQL/Redis connected workspace acceptance is NOT_RUN; the local throwaway instance used temporary SQLite and its /ready correctly returned 503 degraded without Redis or workers.",
+    "Hosted CI / required on the evidence PR, fresh independent non-author review, and protected merge are NOT_RUN at recording time; no PR was armed or auto-merged by this work.",
+    "Generated company context inference uses deterministic synthetic in-process fakes in tests/local instance; no paid provider or real employer page was used, and external application submission remains OFF."
+  ]
+}
