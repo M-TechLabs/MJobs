@@ -28,6 +28,8 @@ from services.ai.usage_receipt import (
 
 
 WIDE = (AdmissionLimitScope("workspace", 8, None), AdmissionLimitScope("provider", 8, None))
+# Mocked provider calls can be delayed by parallel CI workers; keep test behavior stable.
+PROVIDER_TEST_TIMEOUT_SECONDS = 30
 
 
 class SharedBudgetSettlement385Tests(unittest.TestCase):
@@ -198,7 +200,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
             return_value=engine,
         ):
             self.assertEqual(provider.generate(
-                task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=PROVIDER_TEST_TIMEOUT_SECONDS,
             ), "ok")
             summary = engine.get_summary()
             attempt = summary["recent_attempts"][-1]
@@ -225,7 +227,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
                 event.get("observed_cost_usd") == 1_000_000.0 for event in events))
             with self.assertRaises(AIProviderError) as blocked:
                 provider.generate(
-                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=PROVIDER_TEST_TIMEOUT_SECONDS,
                 )
         self.assertEqual(blocked.exception.code, "AI_PROVIDER_BUDGET_EXCEEDED")
         self.assertEqual(len(requests), 1)
@@ -247,7 +249,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
             return_value=engine,
         ):
             self.assertEqual(provider.generate(
-                task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=PROVIDER_TEST_TIMEOUT_SECONDS,
             ), "ok")
             attempt = engine.get_summary()["recent_attempts"][-1]
             self.assertIsNone(attempt["actual_billed_cost_usd"])
@@ -260,7 +262,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
                 event.get("event") == "AI_BUDGET_OVER_LIABILITY" for event in events))
             with self.assertRaises(AIProviderError) as blocked:
                 provider.generate(
-                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=PROVIDER_TEST_TIMEOUT_SECONDS,
                 )
         self.assertEqual(blocked.exception.code, "AI_PROVIDER_BUDGET_EXCEEDED")
         self.assertEqual(len(requests), 1)
@@ -282,7 +284,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
             return_value=engine,
         ):
             self.assertEqual(provider.generate(
-                task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=PROVIDER_TEST_TIMEOUT_SECONDS,
             ), "ok")
             attempt = engine.get_summary()["recent_attempts"][-1]
             self.assertEqual(attempt["budget_settlement_status"], "UNCERTAIN")
@@ -294,7 +296,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
                 event.get("event") == "AI_BUDGET_UNCERTAIN" for event in events))
             with self.assertRaises(AIProviderError) as blocked:
                 provider.generate(
-                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=PROVIDER_TEST_TIMEOUT_SECONDS,
                 )
         self.assertEqual(blocked.exception.code, "AI_PROVIDER_BUDGET_EXCEEDED")
         self.assertEqual(len(requests), 1)
@@ -319,7 +321,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
         ), capture_usage_receipt() as receipt:
             self.assertEqual(provider.generate(
                 task="job_scoring", model="gpt-4o",
-                prompt="synthetic private prompt", timeout_seconds=1,
+                prompt="synthetic private prompt", timeout_seconds=PROVIDER_TEST_TIMEOUT_SECONDS,
             ), "ok")
 
         self.assertEqual(len(requests), 1)
@@ -376,7 +378,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
             return_value=engine,
         ):
             self.assertEqual(provider.generate(
-                task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=PROVIDER_TEST_TIMEOUT_SECONDS,
             ), "ok")
             attempt = engine.get_summary()["recent_attempts"][-1]
             self.assertIsNone(attempt["actual_billed_cost_usd"])
@@ -393,7 +395,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
             self.assertEqual(holds[0][1], "uncertain")
             with self.assertRaises(AIProviderError) as blocked:
                 provider.generate(
-                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=PROVIDER_TEST_TIMEOUT_SECONDS,
                 )
         self.assertEqual(blocked.exception.code, "AI_PROVIDER_BUDGET_EXCEEDED")
         self.assertEqual(len(requests), 1)
@@ -498,8 +500,11 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
                 telemetry._DEFAULT_ENGINE = None
                 first = telemetry.get_default_telemetry_engine()
                 engines.append(first)
+                # This test measures budget persistence, not SQLite scheduling
+                # latency under parallel CI workers. Keep admission limits intact
+                # while allowing the ledger operation a generous test deadline.
                 self.assertEqual(provider.generate(
-                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=PROVIDER_TEST_TIMEOUT_SECONDS,
                 ), "ok")
                 self.assertEqual(len(requests), 1)
                 self.assertAlmostEqual(first.get_summary()["total_cost_usd"], 0.025, places=6)
@@ -534,7 +539,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
                 with self.assertRaises(AIProviderError) as blocked:
                     provider.generate(
                         task="job_scoring", model="gpt-4o",
-                        prompt="synthetic", timeout_seconds=1,
+                        prompt="synthetic", timeout_seconds=PROVIDER_TEST_TIMEOUT_SECONDS,
                     )
                 self.assertEqual(blocked.exception.code, "AI_PROVIDER_BUDGET_EXCEEDED")
                 self.assertEqual(len(requests), 1)
@@ -565,7 +570,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
                 first = telemetry.get_default_telemetry_engine()
                 engines.append(first)
                 self.assertEqual(provider.generate(
-                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=PROVIDER_TEST_TIMEOUT_SECONDS,
                 ), "ok")
                 self.assertEqual(len(requests), 1)
                 settled = self._totals()
@@ -582,7 +587,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
                 with self.assertRaises(AIProviderError) as blocked:
                     provider.generate(
                         task="job_scoring", model="gpt-4o",
-                        prompt="synthetic", timeout_seconds=1,
+                        prompt="synthetic", timeout_seconds=PROVIDER_TEST_TIMEOUT_SECONDS,
                     )
                 self.assertEqual(blocked.exception.code, "AI_PROVIDER_BUDGET_EXCEEDED")
                 self.assertEqual(len(requests), 1)

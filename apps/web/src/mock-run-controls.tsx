@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {ApplicationAutomationPauseControl} from './application-automation-pause';
 import {MockDynamicReview} from './mock-dynamic-review';
 import {cancelMockRun,forgetTerminalMockRun,loadMockRunIntent,lookupMockRun,mockRunTerminal,
   postMockRun,saveMockRunIntent,type MockRunIntent,type MockRunReceipt,type MockRunScope} from './mock-run-client';
@@ -41,7 +42,10 @@ export function MockRunControlsView(props:ViewProps) {
 
 export function MockRunControls(props:Props) {
   // A profile/application switch destroys the old controller and its late responses.
-  return <MockRunController key={`${props.profileId}\u0000${props.applicationId}`} {...props}/>;
+  return <>
+    <ApplicationAutomationPauseControl profileId={props.profileId} applicationId={props.applicationId} disabled={props.disabled}/>
+    <MockRunController key={`${props.profileId}\u0000${props.applicationId}`} {...props}/>
+  </>;
 }
 
 function MockRunController(props:Props) {

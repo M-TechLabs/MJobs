@@ -300,6 +300,31 @@ describe('ProfileLedger (Career Ledger #1851)', () => {
       host.remove();
     }
   });
+
+  it('mounts profile application rules and reports edits as a profile preference', () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const onPreferenceChange = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      act(() => {
+        root.render(<ProfileLedger {...makeProps({ onPreferenceChange })} />);
+      });
+      expect(host.textContent).toContain('Automatic application rules');
+      expect(host.textContent).toContain('They do not enable or submit applications.');
+      const addRule = Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Add rule');
+      expect(addRule).toBeTruthy();
+      act(() => addRule!.click());
+      expect(onPreferenceChange).toHaveBeenCalledWith('application_rules', {
+        enabled: false,
+        rules: [{ id: 'profile-rule-1', field: 'match_score', op: 'gte', value: 85, allow_unknown: false }],
+      });
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
 });
 
 describe('MJ-REQ-107 legal declarations', () => {
