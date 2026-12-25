@@ -5,6 +5,7 @@ import math
 import pytest
 
 from services.applications.form_matching_order import (
+    ARIA_FORM_ROLES,
     ARIA_ROLES,
     CONTROLLED_FUZZY,
     LABELS,
@@ -24,6 +25,7 @@ from services.applications.form_matching_order import (
     SURROUNDING_TEXT,
     VISUAL_OCR_FALLBACK,
     FormMatchDecision,
+    normalize_aria_role,
     resolve_form_match,
 )
 
@@ -66,6 +68,16 @@ def test_fixed_seven_tier_fallback_order_is_exact():
         VISUAL_OCR_FALLBACK,
     )
     assert len(set(MATCHING_ORDER)) == 7
+
+
+def test_aria_role_normalization_uses_extracted_role_tokens():
+    for role in ARIA_FORM_ROLES:
+        assert normalize_aria_role(role) == role
+        assert normalize_aria_role(" " + role.upper() + " ") == role
+    assert normalize_aria_role("presentation textbox") == "textbox"
+    for invalid in (None, "", "   ", "presentation", "none", "generic",
+                    ["textbox"], {"textbox": True}):
+        assert normalize_aria_role(invalid) is None
 
 
 @pytest.mark.parametrize("tier", SIMPLE_TIERS)
