@@ -853,7 +853,8 @@ def _record_route_check(store, connection, application_id, probe, *, status=None
 def authorize_submission(
         store, application_id: str, confidence: float, policy: Policy | None = None,
         *, intent_receipt_id: str | None = None, barrier: str | None = None,
-        check=None, active_attempt_id: str | None = None) -> Decision:
+        check=None, active_attempt_id: str | None = None,
+        field_confidences: dict[str, float] | None = None) -> Decision:
     """Check a REAL route outside locks, then atomically revalidate and claim.
 
     Disabled or otherwise inadmissible requests never fetch. The deployment's
@@ -863,7 +864,8 @@ def authorize_submission(
     """
     first = _authorize_transaction(store, application_id, confidence, policy,
         intent_receipt_id=intent_receipt_id, barrier=barrier, check=check,
-        active_attempt_id=active_attempt_id)
+        active_attempt_id=active_attempt_id,
+        field_confidences=field_confidences)
     if isinstance(first, Decision):
         return first
     if check:
@@ -877,12 +879,14 @@ def authorize_submission(
                     completed_monotonic=time.monotonic())
     return _authorize_transaction(store, application_id, confidence, policy,
         intent_receipt_id=intent_receipt_id, barrier=barrier, check=check,
-        active_attempt_id=active_attempt_id, probe=probe)
+        active_attempt_id=active_attempt_id, probe=probe,
+        field_confidences=field_confidences)
 
 
 def _authorize_transaction(
         store, application_id, confidence, policy, *, intent_receipt_id,
-        barrier, check, active_attempt_id=None, probe=None):
+        barrier, check, active_attempt_id=None, probe=None,
+        field_confidences=None):
     if policy is None:
         policy = configured_submission_policy()
     with store.engine.begin() as connection:
@@ -966,6 +970,41 @@ def _authorize_transaction(
             decision = Decision(False, (*decision.reasons, intent_error))
         if not decision.allowed:
             return decision
+        # MJ-REQ-140 / MJ-REQ-150: numeric per-field classification confidence gate.
+        if field_confidences is not None:
+            from urllib.parse import urlsplit
+            from services.applications.form_classification_receipts import (
+                _MOCK_STAGE_IDENTITIES,
+                has_acceptable_field_classification_confidence,
+            )
+            from services.applications.owned_ats_execution import native_route
+            from services.applications.owned_ats_fixture import OwnedATSFixtureError
+
+            expected_identities = None
+            if application["target"] == "MOCK":
+                route_row = connection.execute(select(m.routes).where(
+                    m.routes.c.id == application["route_id"],
+                    m.routes.c.job_id == job["id"],
+                    m.routes.c.company_id == job["company_id"],
+                )).mappings().one_or_none()
+                if route_row is not None and route_row.get("provider") == "mock-ats":
+                    try:
+                        parts = urlsplit(route_row.get("url", ""))
+                        route_origin = (f"{parts.scheme}://{parts.netloc}"
+                                        if parts.scheme and parts.netloc else "")
+                        native_for_conf = (
+                            native_route(route_row, route_origin) if route_origin else None
+                        )
+                    except (TypeError, ValueError, OwnedATSFixtureError):
+                        native_for_conf = object()
+                    if native_for_conf is None:
+                        expected_identities = _MOCK_STAGE_IDENTITIES
+            if not has_acceptable_field_classification_confidence(
+                field_confidences,
+                expected_identities=expected_identities,
+                minimum_confidence=policy.minimum_confidence,
+            ):
+                return Decision(False, ("FIELD_CLASSIFICATION_CONFIDENCE_BELOW_THRESHOLD",))
         # MJ-REQ-125 source submission policy: the per-source autosubmit row,
         # the profile's global Auto Submit switch and the deployment gate must
         # all authorize this route provider. Invalid stored policy fails closed.
@@ -1068,12 +1107,30 @@ def _authorize_transaction(
                     connection=connection)
                 if not has_current_native_review(
                         connection, application, route, current_profile,
-                        active_attempt_id, native):
+                        active_attempt_id, native,
+                        minimum_field_confidence=policy.minimum_confidence):
                     return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
             else:
-                if (route.get("provider") != "mock-ats"
-                        or not has_current_mock_pass(
-                            connection, application, route, active_attempt_id)):
+                if route.get("provider") != "mock-ats":
+                    return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
+                preflight = _latest_audit(
+                    connection, application["id"], "APPLICATION_QUESTION_PREFLIGHT")
+                preflight_payload = preflight["payload"] if preflight is not None else None
+                if not isinstance(preflight_payload, dict):
+                    return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
+                from services.applications.form_classification_receipts import (
+                    _MOCK_STAGE_IDENTITIES,
+                    _preflight_field_confidence_acceptable,
+                )
+                if not _preflight_field_confidence_acceptable(
+                    preflight_payload,
+                    expected_identities=_MOCK_STAGE_IDENTITIES,
+                    minimum_confidence=policy.minimum_confidence,
+                ):
+                    return Decision(False, ("FIELD_CLASSIFICATION_CONFIDENCE_BELOW_THRESHOLD",))
+                if not has_current_mock_pass(
+                        connection, application, route, active_attempt_id,
+                        minimum_field_confidence=policy.minimum_confidence):
                     return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
             # MOCK is a synthetic execution target, but the same current
             # document, verified-fact and resolved-question gates still apply.

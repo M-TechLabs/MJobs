@@ -79,6 +79,7 @@ _BUILTINS = (
     ("greenhouse", _factory("services.discovery.sources.greenhouse", "Greenhouse")),
     ("recruitee", _factory("services.discovery.sources.recruitee", "Recruitee")),
     ("workable", _factory("services.discovery.sources.workable", "Workable")),
+    ("smartrecruiters", _factory("services.discovery.sources.smartrecruiters", "SmartRecruiters")),
     ("testedrecruits", _factory("services.discovery.sources.testedrecruits", "TestedRecruits")),
     ("remotive", _factory("services.discovery.sources.remotive", "Remotive", default_tenant=True)),
     ("wwr", _factory("services.discovery.sources.wwr", "WeWorkRemotely", default_tenant=True)),

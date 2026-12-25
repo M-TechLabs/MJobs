@@ -1,6 +1,8 @@
 """Bounded read-only extraction of application form control metadata."""
 from __future__ import annotations
 
+import math
+
 from services.applications.semantic_fields import (
     map_semantic_field,
     metadata_contains_sensitive_taxonomy_alias,
@@ -16,6 +18,140 @@ from workers.operations import (
 MAX_CONTROLS = 100
 MAX_OPTIONS = 100
 MAX_METADATA_LENGTH = 500
+DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE = 80.0
+
+
+def is_valid_confidence_score(value: object) -> bool:
+    """Return True iff value is a finite real score in [0, 100] (not a bool)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        numeric = float(value)
+    except (OverflowError, ValueError):
+        return False
+    return math.isfinite(numeric) and 0.0 <= numeric <= 100.0
+
+
+def field_classification_confidence(field: object) -> float:
+    """Compute deterministic 0-100 classification confidence from safe metadata."""
+    if not isinstance(field, dict) or field.get("ambiguous") is True:
+        return 0.0
+    if not field.get("semantic_field_id"):
+        return 0.0
+    score = 60.0
+    if field.get("labels"):
+        score += 25.0
+    if field.get("aria_label"):
+        score += 25.0
+    if field.get("name"):
+        score += 25.0
+    if field.get("id"):
+        score += 20.0
+    if field.get("placeholder"):
+        score += 5.0
+    if field.get("input_type"):
+        score += 5.0
+    has_direct_identity = any((
+        field.get("labels"),
+        field.get("aria_label"),
+        field.get("name"),
+        field.get("id"),
+    ))
+    if not has_direct_identity and any((
+        field.get("nearby_text"),
+        field.get("section_heading"),
+        field.get("fieldset_legend"),
+    )):
+        # Context-only matches stay below the default 80.0 admission gate.
+        score = min(score, 70.0)
+    return round(min(100.0, max(0.0, score)), 2)
+
+
+def analyze_field_confidences(analysis: object) -> dict[str, float] | None:
+    """Project an analyze_controls result into {identity: confidence_score}."""
+    if (not isinstance(analysis, dict)
+            or analysis.get("status") != "PASS"
+            or not isinstance(analysis.get("fields"), list)
+            or not analysis["fields"]):
+        return None
+    scores: dict[str, float] = {}
+    for field in analysis["fields"]:
+        if not isinstance(field, dict) or field.get("ambiguous") is True:
+            return None
+        identity_key = field.get("id") or field.get("name")
+        if not isinstance(identity_key, str) or not identity_key or identity_key in scores:
+            return None
+        scores[identity_key] = field_classification_confidence(field)
+    return scores
+
+
+def evaluate_field_classification_confidence(
+    analysis: object,
+    *,
+    minimum_confidence: float = DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE,
+) -> dict:
+    """Fail-closed numeric gate over per-field classification confidence scores."""
+    if not is_valid_confidence_score(minimum_confidence):
+        return {
+            "passed": False,
+            "minimum_confidence": None,
+            "min_observed_confidence": None,
+            "failing_fields": [],
+            "reason": "INVALID_MINIMUM_CONFIDENCE",
+        }
+    threshold = float(minimum_confidence)
+    if (not isinstance(analysis, dict)
+            or analysis.get("status") != "PASS"
+            or not isinstance(analysis.get("fields"), list)
+            or not analysis["fields"]):
+        return {
+            "passed": False,
+            "minimum_confidence": threshold,
+            "min_observed_confidence": None,
+            "failing_fields": [],
+            "reason": "INVALID_FORM_ANALYSIS",
+        }
+    failing_fields = []
+    min_observed: float | None = None
+    for index, field in enumerate(analysis["fields"]):
+        if not isinstance(field, dict):
+            return {
+                "passed": False,
+                "minimum_confidence": threshold,
+                "min_observed_confidence": None,
+                "failing_fields": [],
+                "reason": "INVALID_FORM_ANALYSIS",
+            }
+        if field.get("ambiguous") is True:
+            score: float | None = 0.0
+            reason = "AMBIGUOUS_CONTROL_IDENTITY"
+        elif "classification_confidence" in field:
+            raw_score = field["classification_confidence"]
+            if not is_valid_confidence_score(raw_score):
+                score = None
+                reason = "MISSING_OR_INVALID_CONFIDENCE"
+            else:
+                score = float(raw_score)
+                reason = "BELOW_THRESHOLD"
+        else:
+            score = field_classification_confidence(field)
+            reason = "BELOW_THRESHOLD"
+        if score is not None:
+            min_observed = score if min_observed is None else min(min_observed, score)
+        if score is None or score < threshold:
+            failing_fields.append({
+                "index": field.get("index", index),
+                "identity": field.get("id") or field.get("name"),
+                "classification_confidence": score,
+                "reason": reason,
+            })
+    return {
+        "passed": not failing_fields,
+        "minimum_confidence": threshold,
+        "min_observed_confidence": min_observed,
+        "failing_fields": failing_fields,
+        "reason": "FIELD_CLASSIFICATION_CONFIDENCE_BELOW_THRESHOLD" if failing_fields else None,
+    }
 
 def call_bounded_browser_operation(page, locator, method: str, *args, check=None):
     """Run a Playwright locator operation with cancellation at the worker deadline."""
