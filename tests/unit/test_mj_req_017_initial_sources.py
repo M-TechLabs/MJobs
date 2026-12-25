@@ -55,6 +55,8 @@ def declaration_for(provider, monkeypatch):
         return source_adapter({"provider": "lever", "tenant": "global:acme"}).capabilities()
     if provider in {"recruitee", "workable"}:
         return source_adapter({"provider": provider, "tenant": "acme"}).capabilities()
+    if provider == "smartrecruiters":
+        return source_adapter({"provider": provider, "tenant": "acme"}).capabilities()
     if provider == "testedrecruits":
         return source_adapter({
             "provider": "testedrecruits", "tenant": "7/acme-company",

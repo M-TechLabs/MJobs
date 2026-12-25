@@ -53,6 +53,11 @@ def _workable_endpoint(tenant):
     return endpoint(tenant)
 
 
+def _smartrecruiters_endpoint(tenant):
+    from services.discovery.sources.smartrecruiters import endpoint
+    return endpoint(tenant)
+
+
 def _supported_ats_provider(provider):
     return isinstance(provider, str) and public_ats_provider_contract(provider) is not None
 
