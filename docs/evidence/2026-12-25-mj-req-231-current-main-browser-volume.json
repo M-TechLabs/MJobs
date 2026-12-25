@@ -1,0 +1,63 @@
+{
+  "requirement_id": "MJ-REQ-231",
+  "issue": 232,
+  "status": "PARTIAL",
+  "recorded_at_utc": "2026-12-25T19:19:33Z",
+  "base_origin_main": "91416fb6bd434e9f61965d99a6305c989b5866d5",
+  "tested_source_commit": "9fb20431be8eebbc027885c6b54f6536f93371a6",
+  "scope": "Headless synthetic browser verification of company-source pagination and browser memory on current origin/main.",
+  "checks": [
+    {
+      "name": "web_build",
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS",
+      "summary": "TypeScript typecheck and Vite production build passed; Vite emitted the existing large-chunk advisory (1.78 MB minified JS)."
+    },
+    {
+      "name": "headless_company_source_browser_memory",
+      "command": "$env:MJOBS_RUN_COMPANY_SOURCE_PAGINATION_232='1'; python -m pytest -q -s --tb=short tests/browser/test_company_source_view_pagination_232.py",
+      "result": "PASS",
+      "summary": "1 passed in 38.02s using headless Chromium and a synthetic SQLite-backed fixture on the rebased current-main branch.",
+      "observations": {
+        "synthetic_company_sources": 2000,
+        "page_size": 40,
+        "initial_dom_rows": 40,
+        "final_dom_rows": 40,
+        "distinct_source_rows_seen_across_two_pages": 80,
+        "api_page_requests": 8,
+        "js_heap_before_bytes": 15867660,
+        "js_heap_after_bytes": 22820980,
+        "minimum_observed_free_host_memory_gb": 6.5
+      },
+      "acceptance_observed": "Every company-source API response was requested with limit=40 and returned no more than 40 rows; two visited pages exposed 80 distinct source IDs out of 2,000, and the mounted source table remained at 40 rows."
+    },
+    {
+      "name": "stated_posting_job_application_database_volumes",
+      "result": "NOT_RUN",
+      "reason": "The 100,000-posting, 10,000-canonical-job and 2,000-application probe requires disposable PostgreSQL, which this task explicitly excludes."
+    },
+    {
+      "name": "local_gitleaks",
+      "result": "NOT_RUN",
+      "reason": "No local scanner was run; any gitleaks scan must use the authorized Docker image on a fresh temporary clone or the CI secret-scan job."
+    },
+    {
+      "name": "full_suites_and_sustained_load",
+      "result": "NOT_RUN",
+      "reason": "Full suites, sustained multi-user load, 250,000-plus postings, and multi-profile latency targets are outside this bounded headless run."
+    }
+  ],
+  "development_note": "An initial browser attempt failed because the synthetic schedule row was selected from all rows after index 39. The fixture selection was narrowed to the three page-boundary tie rows; the final exact-source run passed.",
+  "limitations": [
+    "The browser result proves the 2,000-source listing path only; database-backed posting, canonical-job and application scale remains NOT_RUN in this task.",
+    "The JS heap values are single-run observations, not a memory SLA or sustained-load measurement.",
+    "MJ-REQ-231 remains PARTIAL and issue #232 remains OPEN."
+  ],
+  "safety": {
+    "synthetic_data_only": true,
+    "headless_browser_only": true,
+    "no_external_submissions": true,
+    "free_memory_stop_threshold_gb": 4,
+    "no_old_evidence_or_diagnostics_folders_accessed": true
+  }
+}
