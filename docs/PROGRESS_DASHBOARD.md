@@ -7,7 +7,7 @@ Original requirements: **289 PASS / 48 PARTIAL / 29 NOT_RUN** (366 total; 79.0% 
 Additional reference gaps: **41 PASS / 14 PARTIAL / 4 NOT_RUN** (59 total; 69.5% fully accepted).
 Full-spec release readiness: **UNKNOWN** (separate from local slice tests).
 
-Original matrix as of: `2026-12-25T11:57:46Z`. Reference matrix as of: `2026-12-24T12:46:39Z`.
+Original matrix as of: `2026-12-25T11:57:46Z`. Reference matrix as of: `2026-12-25T16:43:23Z`.
 Latest recorded implementation milestone: `20261223-mj-req-234-rate-gate-slice`.
 
 PASS requires evidence for the whole acceptance contract of that ID. PARTIAL is not a percentage. NOT_RUN does not necessarily mean no code exists. Local PASS is not hosted CI or full release acceptance.
