@@ -35,7 +35,7 @@ DISCOVERY_PROVIDERS = frozenset({
     "recruitee",
 })
 COLLECTOR_PROVIDERS = frozenset({
-    "greenhouse", "lever", "recruitee", "smartrecruiters", "workable",
+    "greenhouse", "lever", "workable",
 })
 
 
