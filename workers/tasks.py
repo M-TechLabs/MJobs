@@ -80,6 +80,7 @@ from workers.operations import (
 from workers.structured_logging import log_operation_finished
 from workers.retries import ai_not_sent_retry_plan, discovery_retry_plan
 from workers.application_form_review import FormReviewError, handle_form_review
+from services.applications.form_rendered_observer import observe_rendered_form
 from services.applications.provider_registry import (
     ApplicationAdapterRegistry,
     configured_application_registry,
@@ -1054,6 +1055,7 @@ def execute_operation(operation_id, *, registry_module=None,
                     review_options["registry"] = application_registry
                 result = handle_form_review(
                     store, operation, fetch_html=fetch_form_html, check=check,
+                    observe_rendered_form=observe_rendered_form,
                     **review_options,
                 )
             elif operation["kind"] == "PREPARE":

@@ -1727,9 +1727,11 @@
     },
     {
       "requirement_id": "MJ-REQ-125",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-25-acceptance-records-126-143-385-150-154-402.md"
+      ],
+      "note": "PASS on current main 80faed5f3fbb46e0db2c6f127ae1cd095a984fe5. Source-specific policy unit/integration/consumer tests passed (35 tests, 77 subtests), and the source-policy UI tests passed (6); configured per-source overrides are persisted and malformed/ambiguous policy fails closed. Real ATS behavior and external application submissions are NOT_RUN and remain OFF; they are not claimed as this policy-engine acceptance.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -1929,9 +1931,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-10-08-authentication-resume.json",
-        "docs/evidence/2026-10-10-application-recovery-transfer-validation.json"
+        "docs/evidence/2026-10-10-application-recovery-transfer-validation.json",
+        "docs/evidence/2026-12-25-acceptance-records-126-143-385-150-154-402.md"
       ],
-      "note": "Fixture MOCK sign-in opens the saved profile and now resumes through a separate explicit dry-run admission after AUTH_REQUIRED. Browser evidence preserves the original terminal attempt, proves reload and lost-ack recovery, and observes zero submissions. Real ATS authentication and hosted/PostgreSQL checks remain NOT_RUN; full requirement remains PARTIAL.",
+      "note": "PARTIAL on current main 80faed5f3fbb46e0db2c6f127ae1cd095a984fe5. Authentication-required detection, persisted progress and local MOCK recovery passed focused unit/integration checks (13 tests); the connected manual-sign-in browser test passed. Two headless worker-resume browser tests failed because the resumed operations ended BLOCKED with BROWSER_PROFILE_UNSAFE, so successful resumed worker completion is not proven. Real ATS authentication is NOT_RUN.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -2010,9 +2013,11 @@
     },
     {
       "requirement_id": "MJ-REQ-149",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-25-acceptance-records-126-143-385-150-154-402.md"
+      ],
+      "note": "PASS on current main 80faed5f3fbb46e0db2c6f127ae1cd095a984fe5 for the local/mock automatic-rule behavior. Rule-engine boundaries, persisted profile configuration, fail-closed admission, receipts and compatibility with source-specific policy passed (84 tests, 190 subtests); the profile rule UI tests passed (11). Real provider execution and any external application submission are NOT_RUN; auto-submit remains OFF by default.",
       "priority": "P4",
       "area": "application_automation",
       "category": "bookkeeping"
@@ -2048,11 +2053,12 @@
     },
     {
       "requirement_id": "MJ-REQ-153",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-13-mj-req-153-company-source-pause.json"
+        "docs/evidence/2026-12-13-mj-req-153-company-source-pause.json",
+        "docs/evidence/2026-12-25-acceptance-records-126-143-385-150-154-402.md"
       ],
-      "note": "One company-source pause/resume path is mounted and verified. Broader workspace, queue, and application controls remain open.",
+      "note": "PASS on current main 80faed5f3fbb46e0db2c6f127ae1cd095a984fe5 for all six pause/resume scopes and state retention. Focused application, company, per-queue, discovery/source and saved-search integration tests passed (67 tests, 8 subtests); the company-source headless browser check passed (1), and global, company, source and application controls passed 19 focused web tests. PostgreSQL-only pause persistence is NOT_RUN; local fixture persistence and resume paths are covered.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
