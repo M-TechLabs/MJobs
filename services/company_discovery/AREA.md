@@ -74,3 +74,32 @@ A cross-origin career redirect denied by the bounded public client records revie
 PUBLIC_HTTPS feed refreshes use the same robots-aware, origin-bound client for up to five distinct accepted posting identities. A UTC-day/hash ordering rotates samples without new clients, retry or submission. Exactly one bounded JSON-LD JobPosting must agree with the imported external identifier, title and full requested/final URL before declaring a match. HTTP 404/410 are observed negative link results; blocked, missing, conflicting and unsupported identity remains UNKNOWN. This proves declared identity only, not employer authority, a usable application form or current job availability.
 
 Reports are revalidated against the raw SHA-256, exact URL, endpoint and time before insertion beside their immutable candidate and source-quality batch. Successful import, source last-success and observations commit together; failures retain their own collection observation. No backfill or route replacement is performed. The API/UI shows sampled/conclusive/unknown counts and accepted feed rows (which can repeat identities). Quality uses only conclusive checks; UNKNOWN is never zero accuracy. Other ATS origins need independently authorized provider scope; periodic collection is supported for reviewed same-origin feeds, while full MJ-REQ-083 acceptance remains open.
+
+## Exact company-name confirmation and non-English limitation
+
+Cover letters require `company_name_verified`: the company's exact current displayed
+name must match an explicitly recorded `VERIFIED_NAME` alias from
+`USER_CONFIRMED_VERIFIED_DOMAIN`. The comparison applies no Unicode compatibility
+folding, case folding, whitespace collapsing or punctuation removal, and a fresh
+confirmation retires earlier confirmed names so an old confirmation cannot be
+silently reused after a rename. Wholly non-Latin and mixed-script names use the same
+exact spelling requirement and can be confirmed.
+
+`POST /profiles/{profile_id}/jobs/{job_id}/company-name-confirmation` is the
+production path for a company whose official domain evidence is already verified but
+whose discovery request is completed/unavailable. It authorizes the active profile
+and a job that is a current match or owned application, requires the exact current
+company name, refuses companies without verified official-domain evidence, and never
+creates or upgrades domain evidence. The job and application cover-letter review
+surfaces show a small explicit confirmation prompt when a letter is blocked with
+`COVER_LETTER_COMPANY_UNVERIFIED`; after confirmation the user can retry letter
+review/preparation. The separate fixture identity route remains FIXTURE-only.
+
+Known limitation: generated company-context refresh still uses the ASCII
+`normalize_company_name` helper for employer-statement extraction/attribution and
+generated-context binding. Wholly non-Latin names (and mixed names whose Latin
+portion normalizes to empty) therefore still cannot refresh company details. Full
+non-English normalization support is not implemented; those names instead always
+require exact explicit user confirmation before cover-letter use, and the production
+confirmation route/prompt lets the user confirm so letters are not permanently
+blocked.

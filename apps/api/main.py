@@ -1236,6 +1236,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_profile_section_recommendations_router(store))
     from apps.api.cover_letter_preview import create_cover_letter_preview_router
     app.include_router(create_cover_letter_preview_router(store, output_dir))
+    from apps.api.company_name_confirmation import create_company_name_confirmation_router
+    app.include_router(create_company_name_confirmation_router(store))
     from apps.api.interview_preparation import create_interview_preparation_router
     app.include_router(create_interview_preparation_router(store))
     from apps.api.job_tasks import create_job_tasks_router, profile_job_authority

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select, text
 
 from packages.persistence import models as m
-from packages.persistence.store import identity, upsert
+from packages.persistence.store import identity, now, upsert
 
 
 AGGREGATOR_HOSTS = {
@@ -237,13 +237,11 @@ def resolve_official_domain(candidates):
             **winner}
 
 
-def resolve_verified_company_domain(store, company_id):
-    """Select only persisted, evidenced official domains for an existing company."""
-    with store.engine.connect() as connection:
-        rows = connection.execute(select(m.company_domains).where(
-            m.company_domains.c.company_id == company_id,
-            m.company_domains.c.verified.is_(True),
-        )).mappings().all()
+def _verified_domain_proof(connection, company_id):
+    rows = connection.execute(select(m.company_domains).where(
+        m.company_domains.c.company_id == company_id,
+        m.company_domains.c.verified.is_(True),
+    )).mappings().all()
     candidates = [
         {"domain": row["domain"], "method": row["verification_method"],
          "evidence": row["evidence"] or []}
@@ -253,6 +251,57 @@ def resolve_verified_company_domain(store, company_id):
     if not candidates:
         return {"status": "NOT_FOUND", "domain": "", "confidence": 0.0, "evidence": []}
     return resolve_official_domain(candidates)
+
+
+def resolve_verified_company_domain(store, company_id):
+    """Select only persisted, evidenced official domains for an existing company."""
+    with store.engine.connect() as connection:
+        return _verified_domain_proof(connection, company_id)
+
+
+def confirm_verified_company_name(store, company_id, confirmed_company_name, *,
+                                  connection=None):
+    """Record an explicit exact-name confirmation for a verified-domain company.
+
+    This is the production path for a company whose official domain evidence is
+    already verified but whose discovery request is completed or unavailable.
+    It never creates or upgrades domain evidence and never accepts a near match.
+    """
+    if not isinstance(confirmed_company_name, str) or not confirmed_company_name.strip():
+        raise ValueError("COMPANY_NAME_CONFIRMATION_REQUIRED")
+    if len(confirmed_company_name) > 200:
+        raise ValueError("COMPANY_NAME_CONFIRMATION_INVALID")
+    if connection is not None:
+        return _confirm_verified_company_name(
+            connection, company_id, confirmed_company_name,
+        )
+    with store.engine.begin() as owned:
+        if owned.dialect.name == "sqlite":
+            owned.exec_driver_sql("BEGIN IMMEDIATE")
+        return _confirm_verified_company_name(
+            owned, company_id, confirmed_company_name,
+        )
+
+
+def _confirm_verified_company_name(connection, company_id, confirmed_company_name):
+    row = connection.execute(select(m.companies.c.id, m.companies.c.name).where(
+        m.companies.c.id == company_id).with_for_update()).mappings().one_or_none()
+    if row is None:
+        raise ValueError("COMPANY_NAME_CONFIRMATION_COMPANY_NOT_FOUND")
+    proof = _verified_domain_proof(connection, company_id)
+    if proof.get("status") != "VERIFIED" or not proof.get("domain"):
+        raise ValueError("COMPANY_NAME_CONFIRMATION_DOMAIN_UNVERIFIED")
+    current_name = row["name"]
+    if (not isinstance(current_name, str) or not current_name
+            or confirmed_company_name != current_name):
+        raise ValueError("COMPANY_NAME_CONFIRMATION_REQUIRED")
+    _record_verified_company_name(connection, company_id, now(), confirmed_company_name)
+    return {
+        "company_id": company_id,
+        "company_name": current_name,
+        "confirmed_company_name": confirmed_company_name,
+        "verified": True,
+    }
 
 
 def resolve_persisted_company_domain(store, company_id, *, connection=None):

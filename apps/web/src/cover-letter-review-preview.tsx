@@ -1,4 +1,5 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {CompanyNameConfirmationPrompt} from './company-name-confirmation-prompt';
 
 export type CoverLetterPreviewStyle='professional'|'warm'|'technical'|'direct'|'conversational'|'formal';
 export type CoverLetterPreviewLength='VERY_SHORT'|'CONCISE'|'NORMAL'|'DETAILED';
@@ -185,14 +186,16 @@ export function CoverLetterReviewPreview({profileId,profileVersion,jobId,jobFing
   const [style,setStyle]=useState<CoverLetterPreviewStyle>('professional');
   const [length,setLength]=useState<CoverLetterPreviewLength>('NORMAL');
   const [busy,setBusy]=useState(false);
-  const [state,setState]=useState<{scope:string;preview?:CoverLetterPreviewResult;error?:string}|null>(null);
-  useEffect(()=>{sequence.current+=1;setBusy(false);setState(null);},[scope]);
+  const [companyNameConfirmed,setCompanyNameConfirmed]=useState(false);
+  const [state,setState]=useState<{scope:string;preview?:CoverLetterPreviewResult;error?:string;errorCode?:CoverLetterPreviewErrorCode}|null>(null);
+  useEffect(()=>{sequence.current+=1;setBusy(false);setCompanyNameConfirmed(false);setState(null);},[scope]);
   const generate=useCallback(async()=>{
-    const call=++sequence.current,requestedScope=scope;setBusy(true);setState(null);
+    const call=++sequence.current,requestedScope=scope;setBusy(true);setCompanyNameConfirmed(false);setState(null);
     try{const value=await createCoverLetterPreviewClient({api,...selection}).generate({style,length});
       if(sequence.current===call&&activeScope.current===requestedScope)setState({scope:requestedScope,preview:value});
     }catch(error){if(sequence.current===call&&activeScope.current===requestedScope)
-      setState({scope:requestedScope,error:error instanceof Error?error.message:'The preview could not be loaded.'});
+      setState({scope:requestedScope,error:error instanceof Error?error.message:'The preview could not be loaded.',
+        ...(error instanceof CoverLetterPreviewError?{errorCode:error.code}:{})});
     }finally{if(sequence.current===call&&activeScope.current===requestedScope)setBusy(false);}
   },[api,length,scope,selection,style]);
   const current=state?.scope===scope?state:null;
@@ -218,6 +221,10 @@ export function CoverLetterReviewPreview({profileId,profileVersion,jobId,jobFing
     {current?.error&&<div role="alert"><p>{current.error}</p>
       {current.error.includes('Reload the selected profile and job')&&<p>Refresh the selected profile and job before requesting another preview.</p>}
     </div>}
+    {current?.errorCode==='COMPANY_UNVERIFIED'&&<CompanyNameConfirmationPrompt profileId={profileId} jobId={jobId}
+      company={company} api={api} disabled={busy}
+      onConfirmed={()=>{setState({scope});setCompanyNameConfirmed(true);}}/>}
+    {companyNameConfirmed&&!current?.preview&&<p role="status">Company name confirmed. Preview the cover letter again.</p>}
     {evidenceError&&<p role="alert">{evidenceError}</p>}
     {current?.preview&&!evidenceError&&<CoverLetterReviewPreviewCard profileId={profileId} jobId={jobId} jobTitle={jobTitle}
       company={company} approvedFacts={approvedFacts} preview={current.preview}/>}
