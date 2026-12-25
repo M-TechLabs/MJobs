@@ -80,7 +80,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
 
     def test_generated_factual_proposal_and_export_manifest_tier(self):
         response = self.client.post(
-            self.generate_url, json={"question": "Which tools do you use for deployments?"})
+            self.generate_url, json={"question": "Which tools do you use?"})
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         proposal = body["generated_answer"]
@@ -98,7 +98,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         self.assertEqual(body["external_submission"], "OFF")
 
         explicit = self.client.post(self.generate_url, json={
-            "question": "Which tool do you use for deployments?",
+            "question": "Which tools do you use?",
             "fact_ids": ["deploy-terraform"],
         })
         self.assertEqual(explicit.status_code, 200, explicit.text)
@@ -110,7 +110,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         request = {
             "profile_id": "fixture",
             "items": [{
-                "question": "Which tools do you use for deployments?",
+                "question": "Which tools do you use?",
                 "text": proposal["text"],
                 "generated_fact_ids": proposal["fact_ids"],
                 "reviewed": True,
@@ -119,10 +119,10 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         # "reviewed" on the export request is not an approval of the text.
         unapproved = self.client.post(self.export_url, json=request)
         self.assertEqual(unapproved.status_code, 422, unapproved.text)
-        self.approve("Which tools do you use for deployments?", proposal["text"],
+        self.approve("Which tools do you use?", proposal["text"],
                      proposal["fact_ids"])
         approved = self.client.post(self.generate_url, json={
-            "question": "Which tools do you use for deployments?"})
+            "question": "Which tools do you use?"})
         self.assertFalse(approved.json()["generated_answer"]["review_required"])
         exported = self.client.post(self.export_url, json=request)
         self.assertEqual(exported.status_code, 201, exported.text)
@@ -141,7 +141,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         denied_text = self.client.post(self.export_url, json={
             "profile_id": "fixture",
             "items": [{
-                "question": "Which tools do you use for deployments?",
+                "question": "Which tools do you use?",
                 "text": proposal["text"] + " Also Kubernetes.",
                 "generated_fact_ids": proposal["fact_ids"],
                 "reviewed": True,
@@ -151,7 +151,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         denied_fact = self.client.post(self.export_url, json={
             "profile_id": "fixture",
             "items": [{
-                "question": "Which tools do you use for deployments?",
+                "question": "Which tools do you use?",
                 "text": "I use Kubernetes for deployments.",
                 "generated_fact_ids": ["deploy-unapproved"],
                 "reviewed": True,
@@ -161,7 +161,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         denied_both = self.client.post(self.export_url, json={
             "profile_id": "fixture",
             "items": [{
-                "question": "Which tools do you use for deployments?",
+                "question": "Which tools do you use?",
                 "text": "I use Terraform for deployments",
                 "answer_id": "some-answer",
                 "generated_fact_ids": ["deploy-terraform"],
@@ -210,7 +210,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 422, response.text)
         other = self.client.post(
             f"/profiles/other/applications/{self.application_id}/answers/generate-factual",
-            json={"question": "Which tools do you use for deployments?"})
+            json={"question": "Which tools do you use?"})
         self.assertEqual(other.status_code, 404, other.text)
 
     def test_per_tier_thresholds_are_persisted_and_enforced(self):
@@ -273,7 +273,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
             "reason": "IDENTICAL_QUESTION"})
 
         blocked_generation = self.client.post(self.generate_url, json={
-            "question": "Which tools do you use for deployments?"})
+            "question": "Which tools do you use?"})
         self.assertEqual(blocked_generation.status_code, 200, blocked_generation.text)
         self.assertFalse(blocked_generation.json()["generated_answer"]["generated"])
         self.assertIsNone(blocked_generation.json()["generated_answer"]["text"])
@@ -332,7 +332,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
             "reason": "CASE_SPACING_OR_PUNCTUATION_VARIANT"})
 
         generated = self.client.post(self.generate_url, json={
-            "question": "Which tools do you use for deployments?"})
+            "question": "Which tools do you use?"})
         self.assertEqual(generated.status_code, 200, generated.text)
         self.assertTrue(generated.json()["generated_answer"]["generated"])
         self.assertEqual(generated.json()["answer_confidence"]["tier"],
@@ -388,7 +388,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         rows = (
             ("What is your salary?", "I earn a synthetic amount."),
             ("Are you 18+?", "Yes, synthetic."),
-            ("Which tools do you use for deployments?", "I have PTSD."),
+            ("Which tools do you use?", "I have PTSD."),
             ("What tools do you use for asthma?", "Synthetic tools answer."),
             ("Which tools do you use?", "I have PTSD and use tools"),
             ("Do you have experience with software license management?",
@@ -456,7 +456,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         profile = dict(PROFILE, facts=[*FACTS, sensitive_fact], answers=[])
         self.assertEqual(self.put_profile(profile).status_code, 200)
         generated = self.client.post(self.generate_url, json={
-            "question": "Which tools do you use for deployments?",
+            "question": "Which tools do you use?",
             "fact_ids": ["sensitive-fact"],
         })
         self.assertEqual(generated.status_code, 200, generated.text)
@@ -468,7 +468,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         denied = self.client.post(self.export_url, json={
             "profile_id": "fixture",
             "items": [{
-                "question": "Which tools do you use for deployments?",
+                "question": "Which tools do you use?",
                 "text": "I am a US citizen",
                 "generated_fact_ids": ["sensitive-fact"],
                 "reviewed": True,

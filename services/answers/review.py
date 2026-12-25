@@ -111,7 +111,7 @@ _ATTESTATION = re.compile(
 _FIRST_PERSON = re.compile(
     r"\b(?:i|i['’]m|i['’]ve|i['’]d|me|my|mine|myself)\b", re.IGNORECASE)
 _HEALTH_TOPIC = re.compile(
-    r"\b(?:ptsd|post[-\s]?traumatic\s+stress(?:\s+disorder)?|asthma|epilepsy|"
+    r"\b(?:hiv|aids|ptsd|post[-\s]?traumatic\s+stress(?:\s+disorder)?|asthma|epilepsy|"
     r"seizures?|diabetes|cancer\w*|depression|anxiety|adhd|"
     r"mental\s+(?:health|illness|condition|disorder)|pregnan\w*|hospitaliz\w*|"
     r"medical\s+(?:condition|history|diagnosis|treatment|issue)|diagnos\w*|"

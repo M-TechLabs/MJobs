@@ -229,6 +229,16 @@ def test_optional_review_gate_is_recorded_without_changing_missing_answer_semant
     assert "answer_review" not in missing
 
 
+def test_optional_mapped_field_uses_the_same_gate_and_never_carries_the_answer():
+    metadata = questionnaire(label="What is your greatest weakness?")
+    metadata["questions"][0].update(id="country", required=False)
+    result = evaluate([saved(question="What is your greatest weakness?")], metadata)
+    assert result["result"] == "PASS"
+    assert result["answer_review"][0]["review_required"] is True
+    assert result["answer_review"][0]["reason"] == "REVIEW_REQUIRED"
+    assert result["mappings"][0]["answer_ids"] == []
+
+
 def test_shared_sensitive_classifier_blocks_required_question_without_saved_answer():
     metadata = questionnaire(
         label="Do restrictive covenants limit your employment?", answer_ids=(),

@@ -20,7 +20,7 @@ def fixture_inputs(provider="greenhouse", *, custom=False):
     ]
     if custom:
         controls.append({"tag": "textarea", "name": "availability",
-                         "aria_label": "Which days are you available?"})
+                         "aria_label": "Can you work weekends?"})
     documents = []
     for kind in ("resume", "cover-letter"):
         content = b"%PDF-1.4\nsynthetic " + kind.encode()
@@ -29,8 +29,8 @@ def fixture_inputs(provider="greenhouse", *, custom=False):
                                         hashlib.sha256(content).hexdigest()))
     route = ("https://boards.greenhouse.io/example/jobs/12345" if provider == "greenhouse"
              else "https://jobs.lever.co/example/01234567-89ab-cdef-0123-456789abcdef")
-    answers = [{"id": "availability-1", "question": "Which days are you available?",
-                "text": "Weekdays only.", "verified": True, "user_approved": True}]
+    answers = [{"id": "availability-1", "question": "Can you work weekends?",
+                "text": "Yes, weekends are available.", "verified": True, "user_approved": True}]
     return {"answer_approvals": approvals_for(answers), "workspace_mode": "FIXTURE", "application_id": "application-1", "provider": provider,
                 "route": {"provider": provider, "url": route}, "origin": "http://127.0.0.1:8765",
                 "page_url": "http://127.0.0.1:8765/owned/application", "template": b"<form>owned fixture</form>",
@@ -49,7 +49,7 @@ def test_contract_is_immutable_and_contains_no_applicant_values(provider):
     assert validate_fixture(contract, **inputs) == contract
     assert contract.provider == provider
     assert contract.reviewed_fields[0].field_key == "availability"
-    assert "Weekdays only." not in repr(contract)
+    assert "Yes, weekends are available." not in repr(contract)
     assert "synthetic@example.invalid" not in repr(contract)
     assert "%PDF" not in repr(contract)
     with pytest.raises(FrozenInstanceError):
@@ -95,8 +95,8 @@ def test_changed_reviewed_input_is_rejected(change):
     elif change == "document_id":
         current["documents"][0] = replace(current["documents"][0], document_id="other-document")
     elif change == "question":
-        current["analysis"]["fields"][-1]["aria_label"] = "Which nights are you available?"
-        current["profile"]["answers"][0]["question"] = "Which nights are you available?"
+        current["analysis"]["fields"][-1]["aria_label"] = "Can you work nights?"
+        current["profile"]["answers"][0]["question"] = "Can you work nights?"
     elif change == "template":
         current["template"] += b"changed"
     elif change == "origin":

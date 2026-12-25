@@ -31,13 +31,13 @@ function findButtons(node: ReactNode): ReactElement<{
 const ordinaryScope: ApplicationAnswerMatchScope = {
   profileId: 'saved-prompt-profile',
   applicationId: 'saved-prompt-application',
-  question: 'Which tools do you use for deployments?',
+  question: 'Which tools do you use?',
 };
 
 const savedCandidate = (question: string): ApplicationAnswerMatchCandidate => ({
   answer_id: 'reviewed-saved-answer',
   question,
-  text: 'Synthetic experience with clinical systems.',
+  text: 'Synthetic tools experience with build systems.',
   source: 'Synthetic approved professional answer',
   confidence: 98,
   verified: true,

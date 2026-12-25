@@ -1,14 +1,16 @@
-"""Strict allowlist for automatic reuse of approved answers (MJ-REQ-105).
+"""Strict finite allowlist for automatic reuse of approved answers (MJ-REQ-105).
 
-An approval only authorizes automatic reuse for a small set of clearly
-low-risk question types.  Each type is matched against the whole normalized
-question (or a known structured field type), never by keyword presence.
-Everything else must be reviewed for the specific application each time.
+An approval only authorizes automatic reuse for a small, closed set of
+low-risk exact normalized question templates or existing fixed structured
+slots.  Tool names are a finite list; there are no open-ended question slots.
+Caller-supplied field types or form ids never authorize a question by
+themselves: whole-question templates are derived from the label, and a
+structured slot requires both the known id and its exact known label.
 
 The sensitive-question classifier remains an additional deny gate, and stored
-free-text answers are checked for restricted personal content as well.
-Keep these bounded concepts aligned with apps/web/src/answer-matching.ts and
-the shared fixture apps/web/src/answer-auto-reuse-cases.json.
+free-text answers are rejected for health or salary content as well as other
+restricted personal content.  Keep these finite concepts aligned with
+apps/web/src/answer-matching.ts and apps/web/src/answer-auto-reuse-cases.json.
 """
 from __future__ import annotations
 
@@ -17,166 +19,276 @@ import re
 from services.documents.answers import normalize_question
 
 
-# Structured field types supplied by known application form metadata.
-_FIELD_TYPE_CLASSES = {
-    **{alias: "how_heard_about_job" for alias in (
-        "how_heard", "how_heard_about_job", "how_heard_about_us",
-        "how_did_you_hear_about_us", "referral_source", "application_source",
-        "source",
-    )},
-    **{alias: "portfolio_or_profile_link" for alias in (
-        "portfolio", "portfolio_url", "portfolio_link", "personal_website",
-        "website", "website_url", "linkedin", "linkedin_url", "linkedin_profile",
-        "github", "github_url", "github_profile", "professional_profile_url",
-        "professional_profile", "profile_url", "profile_link",
-    )},
-    **{alias: "preferred_name" for alias in (
-        "preferred_name", "preferred_first_name",
-    )},
-    **{alias: "years_with_technical_tool" for alias in (
-        "years_with_technical_tool", "technical_tool_years",
-        "years_experience_with_technical_tool",
-    )},
-    **{alias: "technical_tools_used" for alias in (
-        "technical_tools", "technical_tools_used", "tools_used",
-        "programming_languages", "languages_used",
-    )},
-    **{alias: "weekend_availability" for alias in (
-        "weekend_availability", "availability_weekends", "can_work_weekends",
-    )},
-    **{alias: "structured_application_field" for alias in (
-        "country", "remote",
-    )},
-    "fixture_question": "structured_fixture_field",
+def _norm(value):
+    return normalize_question(value)
+
+
+def _questions(*values):
+    return frozenset(_norm(value) for value in values)
+
+
+# Explicit finite technical tool list. Never accept an arbitrary noun here.
+_TOOL_NAMES = (
+    "python", "java", "javascript", "typescript", "c", "c++", "c#", "f#", ".net",
+    "vb.net", "objective-c", "sql", "nosql", "go", "golang", "rust", "ruby",
+    "ruby on rails", "php", "kotlin", "swift", "scala", "r", "bash", "powershell",
+    "perl", "lua", "dart", "flutter", "elixir", "erlang", "haskell", "julia",
+    "matlab", "sas", "spss", "react", "react native", "angular", "vue", "vue.js",
+    "next.js", "node.js", "express", "django", "flask", "fastapi", "spring",
+    "spring boot", "rails", "docker", "kubernetes", "helm", "terraform", "ansible",
+    "puppet", "chef", "jenkins", "github actions", "gitlab ci", "circleci",
+    "argocd", "git", "github", "gitlab", "aws", "amazon web services", "azure",
+    "google cloud", "google cloud platform", "gcp", "linux", "unix", "windows",
+    "postgresql", "postgres", "mysql", "sql server", "microsoft sql server",
+    "oracle", "mongodb", "redis", "elasticsearch", "cassandra", "dynamodb",
+    "kafka", "rabbitmq", "spark", "apache spark", "hadoop", "airflow",
+    "apache airflow", "databricks", "snowflake", "bigquery", "graphql", "rest",
+    "rest apis", "html", "css", "sass", "tailwind css", "webpack", "vite", "jest",
+    "pytest", "selenium", "playwright", "jira", "confluence", "servicenow",
+    "salesforce", "workday", "hubspot", "zendesk", "asana", "trello", "notion",
+    "excel", "microsoft excel", "tableau", "power bi", "looker", "datadog",
+    "splunk", "prometheus", "grafana", "nginx", "apache", "iam", "oauth", "okta",
+    "active directory", "sharepoint", "microsoft teams", "slack", "zoom", "figma",
+    "photoshop", "illustrator", "sap", "quickbooks", "netsuite", "ci/cd",
+)
+_YEARS_NUMBERS = tuple(range(1, 11)) + (15, 20)
+_YEARS_TEMPLATES = (
+    "how many years of experience do you have with {tool}",
+    "how many years of experience have you had with {tool}",
+    "how many years of experience with {tool} do you have",
+    "how many years of {tool} experience do you have",
+    "how many years of professional experience do you have with {tool}",
+    "how many years of professional experience have you had with {tool}",
+    "how many years of relevant experience do you have with {tool}",
+    "how many years of hands on experience do you have with {tool}",
+    "how many years have you worked with {tool}",
+    "how many years have you used {tool}",
+    "how many years have you been using {tool}",
+    "how many years did you work with {tool}",
+    "how many years did you use {tool}",
+    "what number of years of experience do you have with {tool}",
+    "years of experience with {tool}",
+    "years of experience in {tool}",
+    "years of experience using {tool}",
+    "years with {tool}",
+    "years using {tool}",
+    "years of {tool} experience",
+    "years {tool} experience",
+)
+_YEARS_NUMBER_TEMPLATES = (
+    "do you have {n} years of {tool} experience",
+    "do you have {n}+ years of {tool} experience",
+    "do you have {n} + years of {tool} experience",
+    "do you have {n}+years of {tool} experience",
+    "do you have {n} years of experience with {tool}",
+    "do you have {n}+ years of experience with {tool}",
+    "do you have {n} + years of experience with {tool}",
+    "do you have at least {n} years of experience with {tool}",
+    "do you have at least {n} years of {tool} experience",
+    "do you have over {n} years of experience with {tool}",
+    "do you have more than {n} years of experience with {tool}",
+    "do you have {n} years working with {tool}",
+    "do you have {n}+ years working with {tool}",
+    "do you have {n} years working in {tool}",
+    "do you have {n}+ years working in {tool}",
+)
+_YEARS_QUESTIONS = frozenset(
+    _norm(template.format(tool=tool))
+    for tool in _TOOL_NAMES
+    for template in _YEARS_TEMPLATES
+) | frozenset(
+    _norm(template.format(tool=tool, n=number))
+    for tool in _TOOL_NAMES
+    for number in _YEARS_NUMBERS
+    for template in _YEARS_NUMBER_TEMPLATES
+)
+
+_HOW_HEARD_QUESTIONS = _questions(
+    "How did you hear about this job?",
+    "How did you hear about this position?",
+    "How did you hear about this role?",
+    "How did you hear about this opening?",
+    "How did you hear about this opportunity?",
+    "How did you hear about this vacancy?",
+    "How did you hear about the job?",
+    "How did you hear about the position?",
+    "How did you hear about the role?",
+    "How did you hear about the opening?",
+    "How did you hear about the opportunity?",
+    "How did you hear about the vacancy?",
+    "How did you hear about us?",
+    "How did you hear about our company?",
+    "How did you hear about the company?",
+    "How did you hear about this company?",
+    "How did you hear about the employer?",
+    "How did you hear of this job?",
+    "How did you hear of us?",
+    "Where did you hear about this job?",
+    "Where did you hear about this position?",
+    "Where did you hear about this role?",
+    "Where did you hear about the job?",
+    "Where did you hear about us?",
+    "Where did you hear about our company?",
+    "How did you find out about this job?",
+    "How did you find out about this position?",
+    "How did you find out about this opening?",
+    "How did you find out about this role?",
+    "How did you learn about this job?",
+    "How did you learn about the role?",
+    "How did you learn about this role?",
+    "How did you learn about this opening?",
+    "How did you learn about this position?",
+    "What is your referral source?",
+    "Referral source",
+    "Source of application",
+)
+
+_PORTFOLIO_BASES = (
+    "portfolio", "portfolio url", "portfolio link", "portfolio or profile",
+    "personal website", "personal website url", "website", "website url",
+    "linkedin", "linkedin profile", "linkedin url", "linkedin profile url",
+    "github", "github profile", "github url", "github profile url",
+    "professional profile", "professional profile url", "professional profile link",
+    "profile url", "profile link",
+)
+_PORTFOLIO_PREFIXES = (
+    "", "your ", "what is your ", "what s your ", "please share your ",
+    "please provide your ", "please enter your ", "share your ", "provide your ",
+    "enter your ", "paste your ", "link to your ", "link to ", "links to ",
+)
+_PORTFOLIO_QUESTIONS = frozenset(
+    _norm(f"{prefix}{base}")
+    for prefix in _PORTFOLIO_PREFIXES
+    for base in _PORTFOLIO_BASES
+)
+
+_PREFERRED_NAME_QUESTIONS = _questions(
+    "Preferred name",
+    "Preferred first name",
+    "Preferred name optional",
+    "Preferred name if any",
+    "What is your preferred name?",
+    "What's your preferred name?",
+    "What is your preferred first name?",
+    "Please enter your preferred name",
+    "Please provide your preferred name",
+    "Please share your preferred name",
+    "What should we call you?",
+    "How should we address you?",
+    "How should we call you?",
+    "What would you like to be called?",
+    "How would you like to be addressed?",
+    "How would you like us to address you?",
+    "What name would you like to be called?",
+    "Name you prefer",
+    "Name you prefer to be called",
+)
+
+_TECHNICAL_TOOLS_USED_QUESTIONS = _questions(
+    "Which tools do you use?",
+    "What tools do you use?",
+    "Which tools have you used?",
+    "What tools have you used?",
+    "Which tools are you using?",
+    "What tools are you using?",
+    "Which technologies have you used?",
+    "What technologies have you used?",
+    "Which programming languages have you used?",
+    "What programming languages have you used?",
+    "Which programming languages do you use?",
+    "What programming languages do you use?",
+    "What coding languages have you worked with?",
+    "Which coding languages have you worked with?",
+    "Which ITSM tools have you used?",
+    "Which IT service management tools have you used?",
+    "Which CRM tools have you used?",
+    "What CRM systems have you used?",
+    "Which customer relationship management systems have you used?",
+    "What cloud providers have you used?",
+    "Which cloud platforms have you worked with?",
+    "Which cloud platforms have you used?",
+    "Which software have you used?",
+    "What software have you used?",
+    "Which frameworks have you used?",
+    "What frameworks have you used?",
+)
+
+_WEEKEND_AVAILABILITY_QUESTIONS = _questions(
+    "Weekend availability",
+    "Availability on weekends",
+    "Availability for weekends",
+    "Availability weekends",
+    "Can you work weekends?",
+    "Could you work weekends?",
+    "Can you work on weekends?",
+    "Are you available to work weekends?",
+    "Are you available to work on weekends?",
+    "Are you available on weekends?",
+    "Are you available for weekends?",
+    "Are you available weekends?",
+    "Would you be available to work weekends?",
+    "Are you able to work weekends?",
+    "Do you have weekend availability?",
+)
+
+_QUESTION_TYPES = (
+    ("how_heard_about_job", _HOW_HEARD_QUESTIONS),
+    ("portfolio_or_profile_link", _PORTFOLIO_QUESTIONS),
+    ("preferred_name", _PREFERRED_NAME_QUESTIONS),
+    ("years_with_technical_tool", _YEARS_QUESTIONS),
+    ("technical_tools_used", _TECHNICAL_TOOLS_USED_QUESTIONS),
+    ("weekend_availability", _WEEKEND_AVAILABILITY_QUESTIONS),
+)
+
+# Only existing fixed slots are accepted, and only when both the slot id and
+# its exact normalized question label match. No general caller field_type map.
+_KNOWN_STRUCTURED_SLOTS = {
+    "country": _questions("Country"),
+    "remote": _questions("Remote role", "Remote work"),
+    "fixture_question": _questions("Approved fixture answer", "Fictional test question"),
+    "region": _questions("State or province"),
+    "state": _questions("State or province"),
+    "weekend_availability": _questions(
+        "Can you work weekends?", "Are you available to work weekends?",
+        "Weekend availability",
+    ),
+    "availability_weekends": _questions(
+        "Can you work weekends?", "Are you available to work weekends?",
+        "Weekend availability",
+    ),
+    "can_work_weekends": _questions(
+        "Can you work weekends?", "Are you available to work weekends?",
+        "Weekend availability",
+    ),
 }
-KNOWN_FIELD_TYPES = frozenset(_FIELD_TYPE_CLASSES)
 
-_HOW_HEARD = re.compile(
-    r"^(?:how|where)\s+(?:(?:did|do|does|have)\s+)?(?:you\s+)?"
-    r"(?:hear|heard|find\s+out|found\s+out|learn|learned)\s+(?:about|of)\s+"
-    r"(?:this\s+|the\s+|our\s+)?"
-    r"(?:job|position|role|opening|opportunity|vacancy|posting|employer|company|us)"
-    r"(?:\s+(?:posting|opening|opportunity|position|role|vacancy))?$"
-    r"|^(?:what\s+is\s+)?(?:your\s+)?(?:referral\s+source|source\s+of\s+application)$",
-    re.IGNORECASE,
-)
-_PORTFOLIO_PROFILE = re.compile(
-    r"^(?:(?:what\s+is|what\s+are|what\s+s|please\s+(?:share|provide|enter|add|paste)|"
-    r"share|provide|enter|add|paste)\s+)?"
-    r"(?:(?:a\s+|the\s+|your\s+)?(?:link|url)s?\s+(?:to\s+)?)?"
-    r"(?:your\s+|the\s+)?"
-    r"(?:portfolio|personal\s+website|website|"
-    r"linkedin(?:\s+(?:profile|url|profile\s+url))?|"
-    r"github(?:\s+(?:profile|url|profile\s+url))?|"
-    r"professional\s+(?:profile|profile\s+url|profile\s+link)|"
-    r"profile\s+(?:url|link))"
-    r"(?:\s+(?:url|link|address|profile))?$"
-    r"|^links?\s+to\s+(?:your\s+)?(?:portfolio|profile)"
-    r"(?:\s+or\s+(?:profile|portfolio))?$",
-    re.IGNORECASE,
-)
-_PREFERRED_NAME = re.compile(
-    r"^(?:(?:what\s+is|what\s+s|please\s+(?:enter|provide|share))\s+)?"
-    r"(?:your\s+)?preferred\s+(?:first\s+)?name(?:\s+(?:optional|if\s+any))?$"
-    r"|^(?:what|how)\s+(?:should|would|can|do)\s+(?:we|you\s+want\s+us\s+to)\s+"
-    r"(?:call|address)\s+you$"
-    r"|^what\s+would\s+you\s+like\s+to\s+be\s+called$"
-    r"|^how\s+would\s+you\s+like\s+to\s+be\s+addressed$"
-    r"|^name\s+you\s+prefer(?:\s+to\s+be\s+called)?$",
-    re.IGNORECASE,
-)
-_TOOLS_USED = re.compile(
-    r"^(?:which|what)\s+"
-    r"(?:(?:technical|software|development|devops|cloud|data|programming|coding|"
-    r"itsm|it\s+service\s+management|crm|customer\s+relationship\s+management|"
-    r"orchestration)\s+)?"
-    r"(?:tools?|technologies|technology|programming\s+languages?|"
-    r"coding\s+languages?|languages?|frameworks?|libraries|platforms?|"
-    r"providers?|systems?|software|tech\s+stack|stacks?)"
-    r"\s+(?:do\s+you\s+use|have\s+you\s+used|have\s+you\s+worked\s+with|"
-    r"are\s+you\s+using|did\s+you\s+use|do\s+you\s+have\s+experience\s+with)"
-    r"(?:\s+for\s+[a-z0-9][a-z0-9 /-]{0,60})?$",
-    re.IGNORECASE,
-)
-_WEEKEND_AVAILABILITY = re.compile(
-    r"^(?:weekend\s+availability|availability\s+(?:on\s+|for\s+)?weekends?)$"
-    r"|^(?:can|could|are|would)\s+you\s+"
-    r"(?:(?:able|available)\s+to\s+(?:work\s+)?|available\s+(?:on\s+)?)?"
-    r"(?:work\s+)?(?:on\s+)?weekends?$"
-    r"|^(?:are\s+you\s+)?available\s+(?:to\s+work\s+|on\s+|for\s+)?weekends?$"
-    r"|^(?:do\s+you\s+have\s+)?weekend\s+availability$",
-    re.IGNORECASE,
-)
 _AUTO_REUSE_DENY = re.compile(
-    r"\b(?:salary|pay|payroll|compensation|wage|income|bonus|equity|earn\w*|"
-    r"day\s+rate|hourly\s+rate|annual\s+rate|age|aged|birth\w*|born|"
+    r"\b(?:hiv|aids|ptsd|post[-\s]?traumatic\s+stress(?:\s+disorder)?|asthma|"
+    r"epilepsy|seizures?|diabetes|cancer\w*|depression|anxiety|adhd|"
+    r"mental\s+(?:health|illness|condition|disorder)|pregnan\w*|hospitaliz\w*|"
     r"medical|health|healthcare|patient|clinical|diagnos\w*|illness\w*|"
-    r"disease\w*|medication\w*|treatment\w*|disab\w*|race|racial|ethnic\w*|"
-    r"gender|sex|sexual|relig\w*|veteran\w*|marital|citizen\w*|visa|"
-    r"sponsor\w*|criminal|convict\w*|felon\w*|arrest\w*|ssn|social\s+security|"
-    r"national\s+id|attest\w*|certif\w*|swear\w*|affirm\w*|declar\w*|legal|"
-    r"attorney|lawyer|cpa|licen[cs]\w*|identity)\b",
+    r"disease\w*|medication\w*|treatment\w*|blood\s+pressure|migraines?|"
+    r"disabilit\w*|chronic\s+(?:pain|illness|condition)|fatigue|recovery|"
+    r"symptoms?|tumou?r\w*|chemotherapy|being\s+treated|treated\s+(?:for|with)|"
+    r"salary|pay|payroll|compensation|wage|income|bonus|equity|earn\w*|"
+    r"day\s+rate|hourly\s+rate|annual\s+rate|usd|dollars?|"
+    r"age|aged|birth\w*|born|race|racial|ethnic\w*|gender|sex|sexual|"
+    r"relig\w*|veteran\w*|marital|citizen\w*|visa|sponsor\w*|criminal|"
+    r"convict\w*|felon\w*|arrest\w*|ssn|social\s+security|national\s+id|"
+    r"attest\w*|certif\w*|swear\w*|affirm\w*|declar\w*|legal|attorney|"
+    r"lawyer|cpa|licen[cs]\w*|identity)\b",
     re.IGNORECASE,
 )
-
-_TOOL_TOKEN = r"\.?[a-z0-9][a-z0-9+#./-]{0,29}"
-_TOOL = rf"{_TOOL_TOKEN}(?:\s+{_TOOL_TOKEN}){{0,2}}"
-_TOOL_BANNED = frozenset({
-    "a", "an", "the", "this", "that", "these", "those", "i", "me", "my", "mine",
-    "myself", "we", "our", "us", "you", "your", "yours", "they", "them", "their",
-    "and", "or", "but", "with", "without", "for", "of", "to", "in", "at",
-    "by", "from", "as", "is", "are", "was", "were", "be", "been", "having",
-    "have", "has", "had", "do", "does", "did", "experience", "years", "year",
-    "tools", "tool", "ptsd", "professional", "relevant", "hands", "work",
-    "working",
-})
-_YEARS_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    rf"^(?:how\s+many|what\s+number\s+of)\s+years(?:\s+of)?\s+"
-    rf"(?:(?:professional|work|hands\s+on|relevant)\s+)?"
-    rf"(?:(?:experience\s+)?(?:(?:do\s+you\s+have|have\s+you\s+had)\s+)?"
-    rf"(?:with|in|using)\s+({_TOOL})|({_TOOL})\s+experience)"
-    rf"(?:\s+(?:do\s+you\s+have|have\s+you\s+had))?$",
-    rf"^how\s+many\s+years\s+(?:have\s+you|did\s+you)\s+"
-    rf"(?:worked|work|used|use|been\s+using)\s+(?:with|in|on)?\s*({_TOOL})$",
-    rf"^(?:do|did)\s+you\s+have\s+(?:(?:at\s+least|over|more\s+than)\s+)?"
-    rf"[0-9]{{1,2}}(?:\s*(?:\+|plus))?\s*years(?:\s+of)?\s+"
-    rf"(?:(?:professional|work|hands\s+on|relevant)\s+)?"
-    rf"(?:(?:experience\s+)?(?:(?:working|work)\s+)?"
-    rf"(?:with|in|using)\s+({_TOOL})|({_TOOL})\s+experience)$",
-    rf"^years?(?:\s+of)?(?:\s+experience)?\s+(?:with|in|using)\s+({_TOOL})$",
-    rf"^years?\s+(?:with|in|using)\s+({_TOOL})$",
-))
-
-
-def _safe_tool(match):
-    for value in match.groups():
-        if value is None:
-            continue
-        if not value or len(value) > 40:
-            return None
-        tokens = value.split()
-        if any(token in _TOOL_BANNED for token in tokens):
-            return None
-        return value
-    return None
-
-
-def _matches_years_with_tool(normalized):
-    for pattern in _YEARS_PATTERNS:
-        match = pattern.fullmatch(normalized)
-        if match is not None and _safe_tool(match) is not None:
-            return True
-    return False
 
 
 def _normalize_field_type(field_type):
     if not isinstance(field_type, str):
         return ""
-    return re.sub(r"[\s-]+", "_", field_type.strip().casefold())
+    return "_".join(field_type.strip().lower().replace("-", " ").split())
 
 
 def classify_auto_reuse_question(question, field_type=None):
-    """Return the allowlisted type for this whole question/field, else None."""
+    """Return the allowlisted type for an exact label or known fixed slot."""
     if not isinstance(question, str) or not question.strip() or len(question) > 2000:
         return None
     from services.answers.review import (
@@ -187,26 +299,19 @@ def classify_auto_reuse_question(question, field_type=None):
             or is_restricted_personal_content(question)
             or _AUTO_REUSE_DENY.search(question)):
         return None
-    normalized_field = _normalize_field_type(field_type)
-    if normalized_field in _FIELD_TYPE_CLASSES:
-        return _FIELD_TYPE_CLASSES[normalized_field]
-    normalized = normalize_question(question)
-    if normalized.endswith(" please"):
-        normalized = normalized[:-len(" please")]
-    if not normalized:
+    normalized = _norm(question)
+    key = normalized[:-len(" please")] if normalized.endswith(" please") else normalized
+    if not key:
         return None
-    if _HOW_HEARD.fullmatch(normalized):
-        return "how_heard_about_job"
-    if _PORTFOLIO_PROFILE.fullmatch(normalized):
-        return "portfolio_or_profile_link"
-    if _PREFERRED_NAME.fullmatch(normalized):
-        return "preferred_name"
-    if _TOOLS_USED.fullmatch(normalized):
-        return "technical_tools_used"
-    if _WEEKEND_AVAILABILITY.fullmatch(normalized):
-        return "weekend_availability"
-    if _matches_years_with_tool(normalized):
-        return "years_with_technical_tool"
+    # Whole-question templates are derived from the label only; field_type
+    # is never trusted to turn another question into a reusable one.
+    for question_type, questions in _QUESTION_TYPES:
+        if key in questions:
+            return question_type
+    # Fixed structured slots require BOTH a known slot id and exact label.
+    labels = _KNOWN_STRUCTURED_SLOTS.get(_normalize_field_type(field_type))
+    if labels is not None and key in labels:
+        return "structured_fixed_slot"
     return None
 
 
@@ -214,12 +319,9 @@ def is_auto_reuse_question(question, field_type=None):
     return classify_auto_reuse_question(question, field_type) is not None
 
 
-def is_safe_auto_reuse_answer(question, answer_text, field_type=None):
-    """Allow automatic reuse only for an allowlisted question and safe answer."""
-    if classify_auto_reuse_question(question, field_type) is None:
-        return False
+def _answer_is_allowed(answer_text, max_length):
     if (not isinstance(answer_text, str) or not answer_text.strip()
-            or len(answer_text) > 4000):
+            or len(answer_text) > max_length):
         return False
     from services.answers.review import (
         is_restricted_personal_content,
@@ -228,7 +330,14 @@ def is_safe_auto_reuse_answer(question, answer_text, field_type=None):
     return not (
         is_review_sensitive_question(answer_text)
         or is_restricted_personal_content(answer_text)
+        or _AUTO_REUSE_DENY.search(answer_text)
     )
+
+
+def is_safe_auto_reuse_answer(question, answer_text, field_type=None):
+    if classify_auto_reuse_question(question, field_type) is None:
+        return False
+    return _answer_is_allowed(answer_text, 4000)
 
 
 def is_automatic_question_allowed(question, field_type=None):
@@ -236,14 +345,4 @@ def is_automatic_question_allowed(question, field_type=None):
 
 
 def is_automatic_fact_allowed(fact_text):
-    if (not isinstance(fact_text, str) or not fact_text.strip()
-            or len(fact_text) > 2000):
-        return False
-    from services.answers.review import (
-        is_restricted_personal_content,
-        is_review_sensitive_question,
-    )
-    return not (
-        is_review_sensitive_question(fact_text)
-        or is_restricted_personal_content(fact_text)
-    )
+    return _answer_is_allowed(fact_text, 2000)

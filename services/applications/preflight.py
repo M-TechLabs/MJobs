@@ -302,8 +302,15 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             expected_answer_review_fingerprints is not None
             and mapping is not None and bool(mapping["answer_ids"])
         )
+        optional_mapped_answer_review = (
+            not question["required"] and mapping is not None
+            and bool(mapping["answer_ids"])
+            and bool(mapped_question_answer_ids or mapped_profile_ids)
+        )
+        optional_review_failed = False
         if (mapped_question_answer_ids or sensitive_question or incomplete_mapped_review
-                or expected_review_requested or unapproved_ids):
+                or expected_review_requested or unapproved_ids
+                or optional_mapped_answer_review):
             if expected_answer_review_fingerprints is None:
                 expected = None
             elif (isinstance(expected_answer_review_fingerprints, dict)
@@ -354,6 +361,8 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                     "question_id": question["id"], "question": question["label"],
                 }]
                 return blocked
+            if review_required and not question["required"]:
+                optional_review_failed = True
         if (question["required"] and _is_unexpected_sensitive_question(question)
                 and legal_path is None):
             sensitive = _unknown(profile, route, questionnaire, document_kinds,
@@ -379,10 +388,11 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
         if question["required"] and not mapped_count:
             return _unknown(profile, route, questionnaire, document_kinds,
                             "UNMAPPED_REQUIRED_QUESTION")
-        if not question["required"] and unapproved_ids:
-            # An unapproved answer is never carried into an optional mapping.
+        if not question["required"] and (unapproved_ids or optional_review_failed):
+            # A failed or unapproved answer is never carried into an optional mapping.
             mapping = {**mapping, "answer_ids": [value for value in mapping["answer_ids"]
-                                                 if value not in unapproved_ids]}
+                                                 if value not in unapproved_ids
+                                                 and not optional_review_failed]}
         row = {"question_id": question["id"], "question": question["label"],
                **mapping}
         result["mappings"].append(row)

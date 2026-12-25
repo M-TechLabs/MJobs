@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from services.documents.answer_approvals import is_answer_approved
-from services.documents.answer_auto_reuse import is_automatic_fact_allowed
+from services.documents.answer_auto_reuse import is_safe_auto_reuse_answer
 from services.applications.adapters.ashby import AshbyApplicationAdapter
 from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
 from services.applications.adapters.lever import LeverApplicationAdapter
@@ -254,7 +254,7 @@ def _review_bindings(fields, profile, reviewed_fields, *, provider=None,
                 or not isinstance(question, str)
                 or any(" ".join(prompt.split()) != " ".join(question.split()) for prompt in prompts)
                 or not is_answer_approved(answer_approvals, question, answer["text"])
-                or not is_automatic_fact_allowed(answer["text"])
+                or not is_safe_auto_reuse_answer(question, answer["text"], field_type=key)
                 or (field["input_type"] or "").casefold() == "file"):
             _fail("OWNED_ATS_FIELD_REVIEW_REQUIRED")
         bindings[key] = ReviewedFieldBinding(key, _digest(field), answer_id, _digest(answer))

@@ -113,13 +113,13 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         profile["answers"].extend([
             {"id": "state", "question": "State or province", "text": "Oklahoma",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
-            {"id": "role-one", "question": "Remote role", "text": "yes",
+            {"id": "role-one", "question": "Which tools do you use?", "text": "yes",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
-            {"id": "role-two", "question": "Approved fixture answer", "text": "Controlled fictional test application.",
+            {"id": "role-two", "question": "How did you hear about this job?", "text": "Controlled fictional test application.",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
         ])
         answers = {item["id"]: item for item in profile["answers"]}
-        optional = {**self.row, "question_id": "optional-region", "optional": True,
+        optional = {**self.row, "question_id": "region", "optional": True,
                     "optional_sections": ["details"]}
         repeat_one = {**self.row, "question_id": "experience-one", "question": answers["role-one"]["question"],
                       "answer_ids": ["role-one"], "options": [answers["role-one"]["text"]],
@@ -138,7 +138,7 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                     "input_type": "select-one", "required": True, "repeatable": False,
                     "optional": False, "visible": True, "conditional": True, **shape}
         controls = [
-            control("optional-region", required=False, optional=True,
+            control("region", required=False, optional=True,
                     optional_section_id="details"),
             control("experience-one", repeatable=True, repeatable_group="experience",
                     repeatable_row_id="row-one", repeatable_row_order=0),
@@ -170,6 +170,22 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                   "options": [answers["role-one"]["text"]]}
         self.assertIsNone(_shape_choice_details(profile,
             {"mappings": [optional, repeat_one, reused]}, controls))
+
+    def test_optional_mapped_field_with_greatest_weakness_is_not_selectable(self):
+        profile = copy.deepcopy(PROFILE)
+        profile["answers"].append({
+            "id": "weakness", "question": "What is your greatest weakness?",
+            "text": "Oklahoma", "source": "fictional-test-profile",
+            "verified": True, "user_approved": True, "confidence": 100,
+        })
+        row = {**self.row, "question_id": "region", "question": "What is your greatest weakness?",
+               "answer_ids": ["weakness"], "options": ["Oklahoma"],
+               "optional": True, "optional_sections": ["details"]}
+        control = {**self.control, "question_id": "region", "label": "What is your greatest weakness?",
+                   "required": False, "optional": True, "optional_section_id": "details",
+                   "visible": True, "conditional": True,
+                   "options": [{"label": "Oklahoma", "value": "OK"}]}
+        self.assertIsNone(_shape_choice_details(profile, {"mappings": [row]}, [control]))
 
     def test_thread_error_stage_and_subclass_classifiers_are_bounded_without_messages(self):
         from tests.browser.test_mock_dynamic_review import (
@@ -391,9 +407,9 @@ class MockDynamicFieldContractTests(unittest.TestCase):
     def test_shape_authority_restores_repeatable_group_projection_fail_closed(self):
         profile = copy.deepcopy(PROFILE)
         profile["answers"].extend([
-            {"id": "role-one", "question": "Remote role", "text": "yes",
+            {"id": "role-one", "question": "Which tools do you use?", "text": "yes",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
-            {"id": "role-two", "question": "Approved fixture answer", "text": "Controlled fictional test application.",
+            {"id": "role-two", "question": "How did you hear about this job?", "text": "Controlled fictional test application.",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
         ])
         answers = {item["id"]: item for item in profile["answers"]}

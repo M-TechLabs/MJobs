@@ -89,6 +89,8 @@ describe('application answer question matching',()=>{
       expect(isSafeAutoReuseAnswer(pair.question,pair.text),pair.text).toBe(false);
     for(const pair of autoReuseCases.structured_fields)
       expect(classifyAutoReuseQuestion(pair.question,pair.field_type),pair.field_type).not.toBeNull();
+    for(const pair of autoReuseCases.must_ask_structured_fields)
+      expect(classifyAutoReuseQuestion(pair.question,pair.field_type),`${pair.field_type}/${pair.question}`).toBeNull();
   });
 
   it('keeps symbol-bearing and non-ASCII subjects apart in every matching tier',()=>{

@@ -28,7 +28,7 @@ from tests.integration.test_spine import PROFILE
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TOOLS = "Which tools do you use for deployments?"
+TOOLS = "Which tools do you use?"
 FACT = {"id": "deploy", "text": "I use Terraform for deployments", "kind": "skill",
         "source": "Synthetic profile", "verified": True, "user_approved": True,
         "confidence": 95}
@@ -86,10 +86,10 @@ class AnswerApprovalTests(unittest.TestCase):
         approvals = self.approvals()
         self.assertTrue(is_answer_approved(approvals, TOOLS, "I have PTSD."))
         self.assertTrue(is_answer_approved(
-            approvals, "  which tools do you use for deployments ", "I have PTSD."))
+            approvals, "  which tools do you use ", "I have PTSD."))
         for question, text in (
             (TOOLS, "I have PTSD"),
-            ("Which tools do you use?", "I have PTSD."),
+            ("Which tools have you used?", "I have PTSD."),
             ("What is your salary?", "I have PTSD."),
         ):
             with self.subTest(question=question, text=text):

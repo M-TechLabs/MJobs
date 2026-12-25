@@ -246,7 +246,7 @@ describe('application answer matching API client',()=>{
 
   it.each([
     'Which programming languages have you used?',
-    'Which tools do you use for deployments?',
+    'Which tools do you use?',
     'What is your preferred name?',
   ])('retains an ordinary professional saved prompt and explicit draft selection: %s',async question=>{
     const ordinaryCandidate={...candidates[2],question};

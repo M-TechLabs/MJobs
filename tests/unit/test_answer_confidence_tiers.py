@@ -19,7 +19,7 @@ from services.documents.generated_answers import propose_generated_factual_answe
 from services.documents.answer_approvals import question_key
 
 
-QUESTION = "Which tools do you use for deployments?"
+QUESTION = "Which tools do you use?"
 
 
 def fact(identifier, text, **overrides):
@@ -43,9 +43,9 @@ class SavedMatchTierTests(unittest.TestCase):
             "reason": "IDENTICAL_QUESTION"})
 
     def test_presentation_only_variant_is_the_normalized_tier(self):
-        for saved in ("which tools do you use for deployments",
-                      "Which  tools do you use for deployments!",
-                      "Which tools do you use, for deployments?"):
+        for saved in ("which tools do you use",
+                      "Which  tools do you use!",
+                      "Which tools do you use ?"):
             with self.subTest(saved=saved):
                 self.assertEqual(self.tier(QUESTION, saved), {
                     "tier": "NORMALIZED_APPROVED", "score": 0.99,
@@ -292,7 +292,7 @@ class GeneratedFactualProducerTests(unittest.TestCase):
             QUESTION, FACTS, policy, approvals=[approval])
         self.assertEqual((approved["approved"], approved["review_required"]), (True, False))
         for changed in ({**approval, "text": "I use Terraform for deployments"},
-                        {**approval, "question_key": question_key("Which tools do you use?")}):
+                        {**approval, "question_key": question_key("Which tools have you used?")}):
             with self.subTest(changed=changed):
                 proposal = propose_generated_factual_answer(
                     QUESTION, FACTS, policy, approvals=[changed])

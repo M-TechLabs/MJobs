@@ -64,7 +64,7 @@ const attestationQuestion = new RegExp(
 
 // Bounded restricted personal-content cues, aligned with services/answers/review.py.
 const restrictedFirstPerson = /\b(?:i|i['’]m|i['’]ve|i['’]d|me|my|mine|myself)\b/i;
-const restrictedHealthTopic = /\b(?:ptsd|post[-\s]?traumatic\s+stress(?:\s+disorder)?|asthma|epilepsy|seizures?|diabetes|cancer\w*|depression|anxiety|adhd|mental\s+(?:health|illness|condition|disorder)|pregnan\w*|hospitaliz\w*|medical\s+(?:condition|history|diagnosis|treatment|issue)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*|blood\s+pressure|migraines?|disabilit\w*|chronic\s+(?:pain|illness|condition)|fatigue|recovery|symptoms?|tumou?r\w*|chemotherapy|being\s+treated|treated\s+(?:for|with))\b/i;
+const restrictedHealthTopic = /\b(?:hiv|aids|ptsd|post[-\s]?traumatic\s+stress(?:\s+disorder)?|asthma|epilepsy|seizures?|diabetes|cancer\w*|depression|anxiety|adhd|mental\s+(?:health|illness|condition|disorder)|pregnan\w*|hospitaliz\w*|medical\s+(?:condition|history|diagnosis|treatment|issue)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*|blood\s+pressure|migraines?|disabilit\w*|chronic\s+(?:pain|illness|condition)|fatigue|recovery|symptoms?|tumou?r\w*|chemotherapy|being\s+treated|treated\s+(?:for|with))\b/i;
 const restrictedProfessionalHealthContext = /\b(?:medical\s+software|ehr|emr|electronic\s+health\s+records?|health\s+records?|patients?|clinical|clinic|research|stud(?:y|ies)|trials?|registry|registries|epidemiolog\w*|public\s+health|mental\s+health\s+(?:software|ehr|emr|platforms?|tools?|systems?|records?|data))\b/i;
 const restrictedPayTopic = /\b(?:salary|pay|compensation|wage|income|earnings|day\s+rate|daily\s+rate|hourly\s+rate|weekly\s+rate|monthly\s+rate|annual\s+rate|minimum\s+acceptable\s+salary|total\s+compensation|earn(?:s|ed|ing)?|paid|remuneration|stipend|usd|dollars?)\b/i;
 const restrictedCredentialTopic = /\b(?:attorney|lawyer|cpa|pe\s+license|professional\s+license|licensed\s+(?:attorney|lawyer|cpa|nurse|physician|doctor|therapist|engineer|electrician|plumber|architect|accountant|teacher|pharmacist|social\s+worker|psychologist|dentist|veterinarian|realtor)|licensed\s+to\s+practice|admitted\s+to\s+(?:the\s+)?(?:state\s+)?bar|member\s+of\s+(?:the\s+)?(?:state\s+)?bar|bar\s+(?:admission|membership|exam)|professional\s+certification|legal\s+certifications?|certified\s+public\s+accountant|admitted\s+to\s+practice|(?:i\s+am|i['’]m)\s+(?:an?\s+)?(?:certified|licensed)\b)\b/i;
@@ -127,77 +127,176 @@ export const normalizeAnswerQuestion = (value:string) => {
   return normalized;
 };
 
-// Strict whole-question allowlist for automatic reuse, aligned with
-// services/documents/answer_auto_reuse.py.
-const autoReuseFieldTypes = new Map<string,string>([
-  ...['how_heard','how_heard_about_job','how_heard_about_us','how_did_you_hear_about_us','referral_source','application_source','source'].map(value=>[value,'how_heard_about_job'] as [string,string]),
-  ...['portfolio','portfolio_url','portfolio_link','personal_website','website','website_url','linkedin','linkedin_url','linkedin_profile','github','github_url','github_profile','professional_profile_url','professional_profile','profile_url','profile_link'].map(value=>[value,'portfolio_or_profile_link'] as [string,string]),
-  ...['preferred_name','preferred_first_name'].map(value=>[value,'preferred_name'] as [string,string]),
-  ...['years_with_technical_tool','technical_tool_years','years_experience_with_technical_tool'].map(value=>[value,'years_with_technical_tool'] as [string,string]),
-  ...['technical_tools','technical_tools_used','tools_used','programming_languages','languages_used'].map(value=>[value,'technical_tools_used'] as [string,string]),
-  ...['weekend_availability','availability_weekends','can_work_weekends'].map(value=>[value,'weekend_availability'] as [string,string]),
-  ...['country','remote'].map(value=>[value,'structured_application_field'] as [string,string]),
-  ['fixture_question','structured_fixture_field'],
-]);
-const howHeardQuestion = /^(?:how|where)\s+(?:(?:did|do|does|have)\s+)?(?:you\s+)?(?:hear|heard|find\s+out|found\s+out|learn|learned)\s+(?:about|of)\s+(?:this\s+|the\s+|our\s+)?(?:job|position|role|opening|opportunity|vacancy|posting|employer|company|us)(?:\s+(?:posting|opening|opportunity|position|role|vacancy))?$|^(?:what\s+is\s+)?(?:your\s+)?(?:referral\s+source|source\s+of\s+application)$/i;
-const portfolioProfileQuestion = /^(?:(?:what\s+is|what\s+are|what\s+s|please\s+(?:share|provide|enter|add|paste)|share|provide|enter|add|paste)\s+)?(?:(?:a\s+|the\s+|your\s+)?(?:link|url)s?\s+(?:to\s+)?)?(?:your\s+|the\s+)?(?:portfolio|personal\s+website|website|linkedin(?:\s+(?:profile|url|profile\s+url))?|github(?:\s+(?:profile|url|profile\s+url))?|professional\s+(?:profile|profile\s+url|profile\s+link)|profile\s+(?:url|link))(?:\s+(?:url|link|address|profile))?$|^links?\s+to\s+(?:your\s+)?(?:portfolio|profile)(?:\s+or\s+(?:profile|portfolio))?$/i;
-const preferredNameQuestion = /^(?:(?:what\s+is|what\s+s|please\s+(?:enter|provide|share))\s+)?(?:your\s+)?preferred\s+(?:first\s+)?name(?:\s+(?:optional|if\s+any))?$|^(?:what|how)\s+(?:should|would|can|do)\s+(?:we|you\s+want\s+us\s+to)\s+(?:call|address)\s+you$|^what\s+would\s+you\s+like\s+to\s+be\s+called$|^how\s+would\s+you\s+like\s+to\s+be\s+addressed$|^name\s+you\s+prefer(?:\s+to\s+be\s+called)?$/i;
-const technicalToolsQuestion = /^(?:which|what)\s+(?:(?:technical|software|development|devops|cloud|data|programming|coding|itsm|it\s+service\s+management|crm|customer\s+relationship\s+management|orchestration)\s+)?(?:tools?|technologies|technology|programming\s+languages?|coding\s+languages?|languages?|frameworks?|libraries|platforms?|providers?|systems?|software|tech\s+stack|stacks?)\s+(?:do\s+you\s+use|have\s+you\s+used|have\s+you\s+worked\s+with|are\s+you\s+using|did\s+you\s+use|do\s+you\s+have\s+experience\s+with)(?:\s+for\s+[a-z0-9][a-z0-9 /-]{0,60})?$/i;
-const weekendAvailabilityQuestion = /^(?:weekend\s+availability|availability\s+(?:on\s+|for\s+)?weekends?)$|^(?:can|could|are|would)\s+you\s+(?:(?:able|available)\s+to\s+(?:work\s+)?|available\s+(?:on\s+)?)?(?:work\s+)?(?:on\s+)?weekends?$|^(?:are\s+you\s+)?available\s+(?:to\s+work\s+|on\s+|for\s+)?weekends?$|^(?:do\s+you\s+have\s+)?weekend\s+availability$/i;
-const autoReuseDeny = /\b(?:salary|pay|payroll|compensation|wage|income|bonus|equity|earn\w*|day\s+rate|hourly\s+rate|annual\s+rate|age|aged|birth\w*|born|medical|health|healthcare|patient|clinical|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*|disab\w*|race|racial|ethnic\w*|gender|sex|sexual|relig\w*|veteran\w*|marital|citizen\w*|visa|sponsor\w*|criminal|convict\w*|felon\w*|arrest\w*|ssn|social\s+security|national\s+id|attest\w*|certif\w*|swear\w*|affirm\w*|declar\w*|legal|attorney|lawyer|cpa|licen[cs]\w*|identity)\b/i;
-const toolToken='\\.?[a-z0-9][a-z0-9+#./-]{0,29}';
-const toolPattern=`${toolToken}(?:\\s+${toolToken}){0,2}`;
-const toolBanned=new Set(['a','an','the','this','that','these','those','i','me','my','mine','myself','we','our','us','you','your','yours','they','them','their','and','or','but','with','without','for','of','to','in','at','by','from','as','is','are','was','were','be','been','having','have','has','had','do','does','did','experience','years','year','tools','tool','ptsd','professional','relevant','hands','work','working']);
-const yearsPatterns = [
-  new RegExp(`^(?:how\\s+many|what\\s+number\\s+of)\\s+years(?:\\s+of)?\\s+(?:(?:professional|work|hands\\s+on|relevant)\\s+)?(?:(?:experience\\s+)?(?:(?:do\\s+you\\s+have|have\\s+you\\s+had)\\s+)?(?:with|in|using)\\s+(${toolPattern})|(${toolPattern})\\s+experience)(?:\\s+(?:do\\s+you\\s+have|have\\s+you\\s+had))?$`,'i'),
-  new RegExp(`^how\\s+many\\s+years\\s+(?:have\\s+you|did\\s+you)\\s+(?:worked|work|used|use|been\\s+using)\\s+(?:with|in|on)?\\s*(${toolPattern})$`,'i'),
-  new RegExp(`^(?:do|did)\\s+you\\s+have\\s+(?:(?:at\\s+least|over|more\\s+than)\\s+)?[0-9]{1,2}(?:\\s*(?:\\+|plus))?\\s*years(?:\\s+of)?\\s+(?:(?:professional|work|hands\\s+on|relevant)\\s+)?(?:(?:experience\\s+)?(?:(?:working|work)\\s+)?(?:with|in|using)\\s+(${toolPattern})|(${toolPattern})\\s+experience)$`,'i'),
-  new RegExp(`^years?(?:\\s+of)?(?:\\s+experience)?\\s+(?:with|in|using)\\s+(${toolPattern})$`,'i'),
-  new RegExp(`^years?\\s+(?:with|in|using)\\s+(${toolPattern})$`,'i'),
-];
-const safeTool = (match:RegExpExecArray) => {
-  for(const value of match.slice(1)){
-    if(!value||value.length>40||value.split(' ').some(token=>toolBanned.has(token)))continue;
-    return value;
+// Strict finite exact-question allowlist for automatic reuse, aligned with
+// services/documents/answer_auto_reuse.py. No open-ended question slots.
+const exactAutoReuseQuestions = new Map<string,string>();
+const autoReuseDeny = /\b(?:hiv|aids|ptsd|post[-\s]?traumatic\s+stress(?:\s+disorder)?|asthma|epilepsy|seizures?|diabetes|cancer\w*|depression|anxiety|adhd|mental\s+(?:health|illness|condition|disorder)|pregnan\w*|hospitaliz\w*|medical|health|healthcare|patient|clinical|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*|blood\s+pressure|migraines?|disab\w*|chronic\s+(?:pain|illness|condition)|fatigue|recovery|symptoms?|tumou?r\w*|chemotherapy|being\s+treated|treated\s+(?:for|with)|salary|pay|payroll|compensation|wage|income|bonus|equity|earn\w*|day\s+rate|hourly\s+rate|annual\s+rate|usd|dollars?|age|aged|birth\w*|born|race|racial|ethnic\w*|gender|sex|sexual|relig\w*|veteran\w*|marital|citizen\w*|visa|sponsor\w*|criminal|convict\w*|felon\w*|arrest\w*|ssn|social\s+security|national\s+id|attest\w*|certif\w*|swear\w*|affirm\w*|declar\w*|legal|attorney|lawyer|cpa|licen[cs]\w*|identity)\b/i;
+const addAutoReuseQuestions = (type:string,values:Iterable<string>) => {
+  for(const value of values){
+    const key=normalizeAnswerQuestion(value);
+    if(key)exactAutoReuseQuestions.set(key,type);
   }
-  return null;
 };
-const matchesYearsWithTool = (normalized:string) =>
-  yearsPatterns.some(pattern=>{const match=pattern.exec(normalized);return Boolean(match&&safeTool(match));});
+addAutoReuseQuestions('how_heard_about_job',[
+  'How did you hear about this job?','How did you hear about this position?','How did you hear about this role?',
+  'How did you hear about this opening?','How did you hear about this opportunity?','How did you hear about this vacancy?',
+  'How did you hear about the job?','How did you hear about the position?','How did you hear about the role?',
+  'How did you hear about the opening?','How did you hear about the opportunity?','How did you hear about the vacancy?',
+  'How did you hear about us?','How did you hear about our company?','How did you hear about the company?',
+  'How did you hear about this company?','How did you hear about the employer?','How did you hear of this job?',
+  'How did you hear of us?','Where did you hear about this job?','Where did you hear about this position?',
+  'Where did you hear about this role?','Where did you hear about the job?','Where did you hear about us?',
+  'Where did you hear about our company?','How did you find out about this job?','How did you find out about this position?',
+  'How did you find out about this opening?','How did you find out about this role?','How did you learn about this job?',
+  'How did you learn about the role?','How did you learn about this role?','How did you learn about this opening?','How did you learn about this position?',
+  'What is your referral source?','Referral source','Source of application',
+]);
+const portfolioBases=[
+  'portfolio','portfolio url','portfolio link','portfolio or profile','personal website','personal website url',
+  'website','website url','linkedin','linkedin profile','linkedin url','linkedin profile url','github',
+  'github profile','github url','github profile url','professional profile','professional profile url',
+  'professional profile link','profile url','profile link',
+];
+const portfolioPrefixes=[
+  '','your ','what is your ','what s your ','please share your ','please provide your ','please enter your ',
+  'share your ','provide your ','enter your ','paste your ','link to your ','link to ','links to ',
+];
+addAutoReuseQuestions('portfolio_or_profile_link',
+  portfolioPrefixes.flatMap(prefix=>portfolioBases.map(base=>`${prefix}${base}`)));
+addAutoReuseQuestions('preferred_name',[
+  'Preferred name','Preferred first name','Preferred name optional','Preferred name if any',
+  'What is your preferred name?',"What's your preferred name?",'What is your preferred first name?',
+  'Please enter your preferred name','Please provide your preferred name','Please share your preferred name',
+  'What should we call you?','How should we address you?','How should we call you?',
+  'What would you like to be called?','How would you like to be addressed?',
+  'How would you like us to address you?','What name would you like to be called?',
+  'Name you prefer','Name you prefer to be called',
+]);
+addAutoReuseQuestions('technical_tools_used',[
+  'Which tools do you use?','What tools do you use?','Which tools have you used?','What tools have you used?',
+  'Which tools are you using?','What tools are you using?','Which technologies have you used?',
+  'What technologies have you used?','Which programming languages have you used?',
+  'What programming languages have you used?','Which programming languages do you use?',
+  'What programming languages do you use?','What coding languages have you worked with?',
+  'Which coding languages have you worked with?','Which ITSM tools have you used?',
+  'Which IT service management tools have you used?','Which CRM tools have you used?',
+  'What CRM systems have you used?','Which customer relationship management systems have you used?',
+  'What cloud providers have you used?','Which cloud platforms have you worked with?',
+  'Which cloud platforms have you used?','Which software have you used?','What software have you used?',
+  'Which frameworks have you used?','What frameworks have you used?',
+]);
+addAutoReuseQuestions('weekend_availability',[
+  'Weekend availability','Availability on weekends','Availability for weekends','Availability weekends',
+  'Can you work weekends?','Could you work weekends?','Can you work on weekends?',
+  'Are you available to work weekends?','Are you available to work on weekends?',
+  'Are you available on weekends?','Are you available for weekends?','Are you available weekends?',
+  'Would you be available to work weekends?','Are you able to work weekends?',
+  'Do you have weekend availability?',
+]);
+const autoReuseTools=[
+  'python','java','javascript','typescript','c','c++','c#','f#','.net','vb.net','objective-c','sql','nosql',
+  'go','golang','rust','ruby','ruby on rails','php','kotlin','swift','scala','r','bash','powershell','perl',
+  'lua','dart','flutter','elixir','erlang','haskell','julia','matlab','sas','spss','react','react native',
+  'angular','vue','vue.js','next.js','node.js','express','django','flask','fastapi','spring','spring boot',
+  'rails','docker','kubernetes','helm','terraform','ansible','puppet','chef','jenkins','github actions',
+  'gitlab ci','circleci','argocd','git','github','gitlab','aws','amazon web services','azure','google cloud',
+  'google cloud platform','gcp','linux','unix','windows','postgresql','postgres','mysql','sql server',
+  'microsoft sql server','oracle','mongodb','redis','elasticsearch','cassandra','dynamodb','kafka',
+  'rabbitmq','spark','apache spark','hadoop','airflow','apache airflow','databricks','snowflake','bigquery',
+  'graphql','rest','rest apis','html','css','sass','tailwind css','webpack','vite','jest','pytest','selenium',
+  'playwright','jira','confluence','servicenow','salesforce','workday','hubspot','zendesk','asana','trello',
+  'notion','excel','microsoft excel','tableau','power bi','looker','datadog','splunk','prometheus','grafana',
+  'nginx','apache','iam','oauth','okta','active directory','sharepoint','microsoft teams','slack','zoom',
+  'figma','photoshop','illustrator','sap','quickbooks','netsuite','ci/cd',
+];
+const autoReuseNumbers=[...Array.from({length:10},(_,index)=>String(index+1)),'15','20'];
+const yearsTemplates=[
+  'how many years of experience do you have with {tool}',
+  'how many years of experience have you had with {tool}',
+  'how many years of experience with {tool} do you have',
+  'how many years of {tool} experience do you have',
+  'how many years of professional experience do you have with {tool}',
+  'how many years of professional experience have you had with {tool}',
+  'how many years of relevant experience do you have with {tool}',
+  'how many years of hands on experience do you have with {tool}',
+  'how many years have you worked with {tool}',
+  'how many years have you used {tool}',
+  'how many years have you been using {tool}',
+  'how many years did you work with {tool}',
+  'how many years did you use {tool}',
+  'what number of years of experience do you have with {tool}',
+  'years of experience with {tool}',
+  'years of experience in {tool}',
+  'years of experience using {tool}',
+  'years with {tool}',
+  'years using {tool}',
+  'years of {tool} experience',
+  'years {tool} experience',
+];
+const yearsNumberTemplates=[
+  'do you have {n} years of {tool} experience',
+  'do you have {n}+ years of {tool} experience',
+  'do you have {n} + years of {tool} experience',
+  'do you have {n}+years of {tool} experience',
+  'do you have {n} years of experience with {tool}',
+  'do you have {n}+ years of experience with {tool}',
+  'do you have {n} + years of experience with {tool}',
+  'do you have at least {n} years of experience with {tool}',
+  'do you have at least {n} years of {tool} experience',
+  'do you have over {n} years of experience with {tool}',
+  'do you have more than {n} years of experience with {tool}',
+  'do you have {n} years working with {tool}',
+  'do you have {n}+ years working with {tool}',
+  'do you have {n} years working in {tool}',
+  'do you have {n}+ years working in {tool}',
+];
+for(const tool of autoReuseTools){
+  addAutoReuseQuestions('years_with_technical_tool',
+    yearsTemplates.map(template=>template.replace('{tool}',tool)));
+  for(const number of autoReuseNumbers){
+    addAutoReuseQuestions('years_with_technical_tool',
+      yearsNumberTemplates.map(template=>template.replace('{tool}',tool).replace('{n}',number)));
+  }
+}
+const fixedStructuredSlot=(labels:string[])=>new Set(labels.map(label=>normalizeAnswerQuestion(label)));
+const fixedStructuredSlots=new Map<string,Set<string>>([
+  ['country',fixedStructuredSlot(['Country'])],
+  ['remote',fixedStructuredSlot(['Remote role','Remote work'])],
+  ['fixture_question',fixedStructuredSlot(['Approved fixture answer','Fictional test question'])],
+  ['region',fixedStructuredSlot(['State or province'])],
+  ['state',fixedStructuredSlot(['State or province'])],
+  ['weekend_availability',fixedStructuredSlot(['Can you work weekends?','Are you available to work weekends?','Weekend availability'])],
+  ['availability_weekends',fixedStructuredSlot(['Can you work weekends?','Are you available to work weekends?','Weekend availability'])],
+  ['can_work_weekends',fixedStructuredSlot(['Can you work weekends?','Are you available to work weekends?','Weekend availability'])],
+]);
 const normalizeFieldType = (fieldType:unknown) =>
   typeof fieldType==='string'?fieldType.trim().toLowerCase().replace(/[\s-]+/g,'_'):'';
 
 export function classifyAutoReuseQuestion(question:string,fieldType?:unknown):string|null {
   if(typeof question!=='string'||!question.trim()||question.length>2000)return null;
   if(isSensitiveAnswerQuestion(question)||isRestrictedPersonalContent(question)||autoReuseDeny.test(question))return null;
-  const normalizedField=normalizeFieldType(fieldType);
-  const fieldClass=autoReuseFieldTypes.get(normalizedField);
-  if(fieldClass)return fieldClass;
   const normalized=normalizeAnswerQuestion(question);
-  const allowlistNormalized=normalized.endsWith(' please')?normalized.slice(0,-' please'.length):normalized;
-  if(!allowlistNormalized)return null;
-  if(howHeardQuestion.test(allowlistNormalized))return 'how_heard_about_job';
-  if(portfolioProfileQuestion.test(allowlistNormalized))return 'portfolio_or_profile_link';
-  if(preferredNameQuestion.test(allowlistNormalized))return 'preferred_name';
-  if(technicalToolsQuestion.test(allowlistNormalized))return 'technical_tools_used';
-  if(weekendAvailabilityQuestion.test(allowlistNormalized))return 'weekend_availability';
-  if(matchesYearsWithTool(allowlistNormalized))return 'years_with_technical_tool';
+  const key=normalized.endsWith(' please')?normalized.slice(0,-' please'.length):normalized;
+  if(!key)return null;
+  const derived=exactAutoReuseQuestions.get(key);
+  if(derived)return derived;
+  const labels=fixedStructuredSlots.get(normalizeFieldType(fieldType));
+  if(labels?.has(key))return 'structured_fixed_slot';
   return null;
 }
 
 export const isAutoReuseQuestion = (question:string,fieldType?:unknown) =>
   classifyAutoReuseQuestion(question,fieldType)!==null;
 
-export const isSafeAutoReuseAnswer = (question:string,answerText:string,fieldType?:unknown) => {
-  if(classifyAutoReuseQuestion(question,fieldType)===null)return false;
-  if(typeof answerText!=='string'||!answerText.trim()||answerText.length>4000)return false;
-  return !isSensitiveAnswerQuestion(answerText)&&!isRestrictedPersonalContent(answerText);
-};
+const safeAutoReuseText = (value:string,maxLength:number) =>
+  typeof value==='string'&&Boolean(value.trim())&&value.length<=maxLength&&
+  !isSensitiveAnswerQuestion(value)&&!isRestrictedPersonalContent(value)&&!autoReuseDeny.test(value);
+
+export const isSafeAutoReuseAnswer = (question:string,answerText:string,fieldType?:unknown) =>
+  classifyAutoReuseQuestion(question,fieldType)!==null&&safeAutoReuseText(answerText,4000);
 
 export const isAutomaticQuestionAllowed = isAutoReuseQuestion;
-export const isAutomaticFactAllowed = (factText:string) =>
-  typeof factText==='string'&&Boolean(factText.trim())&&factText.length<=2000&&
-  !isSensitiveAnswerQuestion(factText)&&!isRestrictedPersonalContent(factText);
+export const isAutomaticFactAllowed = (factText:string) => safeAutoReuseText(factText,2000);
 
 export const sameAnswerQuestion = (left:string,right:string) => {
   const key=normalizeAnswerQuestion(left);

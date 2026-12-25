@@ -37,7 +37,6 @@
     "How many years of experience do you have with C++?",
     "Years of experience with TypeScript?",
     "Which tools do you use?",
-    "Which tools do you use for deployments?",
     "Which tools have you used?",
     "Which programming languages have you used?",
     "What coding languages have you worked with?",
@@ -114,33 +113,119 @@
     "Do you have experience with Python?",
     "How many years of professional experience have you had?",
     "How many years of experience do you have?",
-    "How many years of experience do you have with Python and PTSD?"
+    "How many years of experience do you have with Python and PTSD?",
+    "Which tools do you use to track HIV patients?",
+    "How many years of experience do you have with HIV tracking tools?",
+    "How many years of experience do you have with leadership?",
+    "How many years of experience do you have with nursing?",
+    "How many years of experience do you have with management?",
+    "What is your greatest weakness?",
+    "Salary 150000 USD",
+    "I am HIV positive"
   ],
   "allow_answers": [
-    {"question": "How did you hear about this job?", "text": "LinkedIn"},
-    {"question": "How did you hear about this job?", "text": "A friend referred me."},
-    {"question": "What is your portfolio URL?", "text": "https://portfolio.example.test/alex"},
-    {"question": "LinkedIn profile", "text": "https://www.linkedin.com/in/alex-example"},
-    {"question": "What is your preferred name?", "text": "Alex"},
-    {"question": "How many years of experience do you have with Python?", "text": "5 years"},
-    {"question": "How many years of experience do you have with Python?", "text": "I have five years of Python experience."},
-    {"question": "Do you have 5+ years of Python experience?", "text": "7 years"},
-    {"question": "Which tools do you use?", "text": "Terraform and Ansible"},
-    {"question": "Which tools do you use for deployments?", "text": "Terraform"},
-    {"question": "Can you work weekends?", "text": "Yes, weekends are available."}
+    {
+      "question": "How did you hear about this job?",
+      "text": "LinkedIn"
+    },
+    {
+      "question": "How did you hear about this job?",
+      "text": "A friend referred me."
+    },
+    {
+      "question": "What is your portfolio URL?",
+      "text": "https://portfolio.example.test/alex"
+    },
+    {
+      "question": "LinkedIn profile",
+      "text": "https://www.linkedin.com/in/alex-example"
+    },
+    {
+      "question": "What is your preferred name?",
+      "text": "Alex"
+    },
+    {
+      "question": "How many years of experience do you have with Python?",
+      "text": "5 years"
+    },
+    {
+      "question": "How many years of experience do you have with Python?",
+      "text": "I have five years of Python experience."
+    },
+    {
+      "question": "Do you have 5+ years of Python experience?",
+      "text": "7 years"
+    },
+    {
+      "question": "Which tools do you use?",
+      "text": "Terraform and Ansible"
+    },
+    {
+      "question": "Can you work weekends?",
+      "text": "Yes, weekends are available."
+    }
   ],
   "must_ask_answers": [
-    {"question": "How did you hear about this job?", "text": "I have PTSD and use tools"},
-    {"question": "Which tools do you use?", "text": "I have PTSD and use tools"},
-    {"question": "Which tools do you use for deployments?", "text": "I have PTSD and use tools"},
-    {"question": "How many years of experience do you have with Python?", "text": "I have PTSD and use tools"},
-    {"question": "How many years of experience do you have with Python?", "text": "I have asthma."},
-    {"question": "What is your preferred name?", "text": "I have PTSD and use tools"},
-    {"question": "Can you work weekends?", "text": "I have asthma."},
-    {"question": "What is your portfolio URL?", "text": "I am a US citizen."},
-    {"question": "How did you hear about this job?", "text": "My day rate is 900 USD."},
-    {"question": "How many years of experience do you have with Python?", "text": "I have a bachelor's degree."},
-    {"question": "How many years of experience do you have with Python?", "text": "I was born in 1995."}
+    {
+      "question": "How did you hear about this job?",
+      "text": "I have PTSD and use tools"
+    },
+    {
+      "question": "Which tools do you use?",
+      "text": "I have PTSD and use tools"
+    },
+    {
+      "question": "How many years of experience do you have with Python?",
+      "text": "I have PTSD and use tools"
+    },
+    {
+      "question": "How many years of experience do you have with Python?",
+      "text": "I have asthma."
+    },
+    {
+      "question": "What is your preferred name?",
+      "text": "I have PTSD and use tools"
+    },
+    {
+      "question": "Can you work weekends?",
+      "text": "I have asthma."
+    },
+    {
+      "question": "What is your portfolio URL?",
+      "text": "I am a US citizen."
+    },
+    {
+      "question": "How did you hear about this job?",
+      "text": "My day rate is 900 USD."
+    },
+    {
+      "question": "How many years of experience do you have with Python?",
+      "text": "I have a bachelor's degree."
+    },
+    {
+      "question": "How many years of experience do you have with Python?",
+      "text": "I was born in 1995."
+    },
+    {
+      "question": "How did you hear about this job?",
+      "text": "Salary 150000 USD"
+    },
+    {
+      "question": "How did you hear about this job?",
+      "text": "I am HIV positive"
+    },
+    {
+      "question": "Which tools do you use?",
+      "text": "I am HIV positive"
+    },
+    {
+      "question": "Which tools do you use?",
+      "text": "Salary 150000 USD"
+    },
+    {
+      "question": "What is your preferred name?",
+      "text": "HIV tool tracking"
+    }
   ],
   "must_ask_questions_not_sensitive": [
     "What is your favorite color?",
@@ -153,20 +238,88 @@
     "What is your country of residence?",
     "Which tools do you use for salary trend analysis?",
     "Which tools do you use for patient scheduling?",
-    "Which tools do you use for identity management?"
+    "Which tools do you use for identity management?",
+    "What is your greatest weakness?",
+    "Which tools do you use to track HIV patients?",
+    "How many years of experience do you have with leadership?",
+    "How many years of experience do you have with nursing?",
+    "How many years of experience do you have with management?",
+    "Salary 150000 USD"
   ],
   "structured_fields": [
-    {"field_type": "referral_source", "question": "How did you hear about us?"},
-    {"field_type": "how_heard_about_job", "question": "Source"},
-    {"field_type": "portfolio_url", "question": "Link"},
-    {"field_type": "linkedin_url", "question": "Profile"},
-    {"field_type": "github_url", "question": "Code profile"},
-    {"field_type": "preferred_name", "question": "Name"},
-    {"field_type": "years_with_technical_tool", "question": "Experience"},
-    {"field_type": "technical_tools_used", "question": "Stack"},
-    {"field_type": "weekend_availability", "question": "Availability"},
-    {"field_type": "country", "question": "Country"},
-    {"field_type": "remote", "question": "Remote role"},
-    {"field_type": "fixture_question", "question": "Approved fixture answer"}
+    {
+      "field_type": "country",
+      "question": "Country"
+    },
+    {
+      "field_type": "remote",
+      "question": "Remote role"
+    },
+    {
+      "field_type": "remote",
+      "question": "Remote work"
+    },
+    {
+      "field_type": "fixture_question",
+      "question": "Approved fixture answer"
+    },
+    {
+      "field_type": "fixture_question",
+      "question": "Fictional test question"
+    },
+    {
+      "field_type": "weekend_availability",
+      "question": "Can you work weekends?"
+    },
+    {
+      "field_type": "region",
+      "question": "State or province"
+    },
+    {
+      "field_type": "state",
+      "question": "State or province"
+    }
+  ],
+  "must_ask_structured_fields": [
+    {
+      "field_type": "fixture_question",
+      "question": "What is your greatest weakness?"
+    },
+    {
+      "field_type": "Website",
+      "question": "What is your greatest weakness?"
+    },
+    {
+      "field_type": "country",
+      "question": "What is your greatest weakness?"
+    },
+    {
+      "field_type": "preferred_name",
+      "question": "What is your greatest weakness?"
+    },
+    {
+      "field_type": "portfolio_url",
+      "question": "What is your greatest weakness?"
+    },
+    {
+      "field_type": "remote",
+      "question": "What is your greatest weakness?"
+    },
+    {
+      "field_type": "weekend_availability",
+      "question": "What is your greatest weakness?"
+    },
+    {
+      "field_type": "country",
+      "question": "Remote role"
+    },
+    {
+      "field_type": "referral_source",
+      "question": "Source"
+    },
+    {
+      "field_type": "region",
+      "question": "What is your greatest weakness?"
+    }
   ]
 }

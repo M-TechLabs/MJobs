@@ -245,7 +245,7 @@ describe('application answer matching picker', () => {
 
   it.each([
     'Which programming languages have you used?',
-    'Which tools do you use for deployments?',
+    'Which tools do you use?',
     'What is your preferred name?',
   ])('keeps an ordinary professional saved prompt visible and selectable: %s', question => {
     const ordinaryCandidate = { ...candidate, question };
@@ -272,7 +272,7 @@ describe('application answer matching picker', () => {
 
 describe('application answer approval', () => {
   it('offers approval and blocks selection for an unapproved candidate', () => {
-    const scope = {profileId: 'p', applicationId: 'a', question: 'Which tools do you use for deployments?'};
+    const scope = {profileId: 'p', applicationId: 'a', question: 'Which tools do you use?'};
     const markup = renderToStaticMarkup(<ApplicationAnswerMatching
       {...scope}
       response={{scope, profile_id: 'p', application_id: 'a', question: scope.question, candidates: [{
