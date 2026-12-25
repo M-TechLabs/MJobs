@@ -163,4 +163,109 @@ describe('connected application form review hydration', () => {
       '/profiles/profile-b/applications/application-c/form-reviews/latest',
     ]);
   });
+
+  it('parses review-only OCR provenance and strips raw recognized text', async () => {
+    const secretLine = 'private-ocr-applicant@example.test';
+    const digest = 'a'.repeat(64);
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      ...base,
+      ...completedResponse,
+      source_precedence: 'OCR_FALLBACK_ELIGIBLE',
+      ocr: {
+        status: 'REVIEW_REQUIRED',
+        reason: 'OCR_TEXT_UNCERTAIN',
+        invoked: true,
+        source_precedence: 'OCR_FALLBACK_ELIGIBLE',
+        engine: 'tesseract',
+        language: 'eng',
+        page_segmentation: 6,
+        input_sha256: digest,
+        image_width: 640,
+        image_height: 240,
+        line_count: 1,
+        word_count: 3,
+        confidence_min: 55,
+        confidence_mean: 64,
+        truncated: false,
+        redacted: true,
+        lines: [{ text: secretLine, confidence: 55 }],
+      },
+    }));
+
+    const snapshot = await createApplicationFormReviewClient(base.profile_id, base.application_id, fetcher).load();
+    expect(snapshot.status).toBe('completed');
+    expect(snapshot.sourcePrecedence).toBe('OCR_FALLBACK_ELIGIBLE');
+    expect(snapshot.ocr).toEqual({
+      reason: 'OCR_TEXT_UNCERTAIN',
+      invoked: true,
+      sourcePrecedence: 'OCR_FALLBACK_ELIGIBLE',
+      engine: 'tesseract',
+      language: 'eng',
+      inputSha256Prefix: 'aaaaaaaaaaaa',
+      lineCount: 1,
+      wordCount: 3,
+      confidenceMin: 55,
+      confidenceMean: 64,
+      uncertain: true,
+      truncated: false,
+      redacted: true,
+    });
+    expect(JSON.stringify(snapshot)).not.toContain(secretLine);
+  });
+
+  it('fails closed when OCR provenance contradicts source precedence or invocation', async () => {
+    const contradictory = [
+      {
+        source_precedence: 'SOURCE_DATA_AVAILABLE',
+        ocr: {
+          status: 'REVIEW_REQUIRED',
+          reason: 'OCR_TEXT_UNCERTAIN',
+          invoked: true,
+          source_precedence: 'OCR_FALLBACK_ELIGIBLE',
+          engine: 'tesseract',
+          language: 'eng',
+          page_segmentation: 6,
+          input_sha256: null,
+          image_width: null,
+          image_height: null,
+          line_count: 1,
+          word_count: 1,
+          confidence_min: 40,
+          confidence_mean: 40,
+          truncated: false,
+          redacted: false,
+          lines: [],
+        },
+      },
+      {
+        source_precedence: 'SOURCE_DATA_AVAILABLE',
+        ocr: {
+          status: 'REVIEW_REQUIRED',
+          reason: 'OCR_PRECEDENCE_NOT_ELIGIBLE',
+          invoked: true,
+          source_precedence: 'SOURCE_DATA_AVAILABLE',
+          engine: 'tesseract',
+          language: 'eng',
+          page_segmentation: 6,
+          input_sha256: null,
+          image_width: null,
+          image_height: null,
+          line_count: 0,
+          word_count: 0,
+          confidence_min: null,
+          confidence_mean: null,
+          truncated: false,
+          redacted: false,
+          lines: [],
+        },
+      },
+    ];
+    for (const extra of contradictory) {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+        ...base, ...completedResponse, ...extra,
+      }));
+      await expect(createApplicationFormReviewClient(base.profile_id, base.application_id, fetcher).load())
+        .resolves.toEqual({ status: 'error', fields: [] });
+    }
+  });
 });
