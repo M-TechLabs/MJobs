@@ -283,6 +283,13 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 self.assertEqual(result["result"], "PASS", result)
                 self.assertEqual(result["mappings"][0]["profile_paths"], ["email"])
 
+    def test_application_id_context_wordings_are_ordinary(self):
+        labels = ("Application ID", "What is the application ID?",
+                  "Enter the application ID")
+        for label in labels:
+            with self.subTest(label=label):
+                self.assertEqual(classify_question(label), "ORDINARY")
+
     def test_salary_expectation_paraphrases_fail_closed(self):
         labels = (
             "What is your annual salary?",

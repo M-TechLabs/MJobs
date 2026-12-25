@@ -494,6 +494,12 @@ describe('application answer question matching',()=>{
       .toBe('ORDINARY');
   });
 
+  it('recognizes application identifiers as ordinary application context',()=>{
+    for(const question of ['Application ID','What is the application ID?','Enter the application ID']){
+      expect(classifyAnswerQuestion(question),question).toBe('ORDINARY');
+    }
+  });
+
   it('suggests only eligible answers and ranks exact matches before weaker matches',()=>{
     const bank=[
       {id:'fuzzy',question:'How many years of professional experience have you had, please?',text:'seven years',source:'synthetic profile',confidence:91,verified:true,user_approved:true},

@@ -39,6 +39,7 @@
     "work_examples": "\\b(?:describe|tell me about|walk me through)\\b[^?.!]{0,100}\\b(?:project|challenge|achievement|accomplishment|time|incident|problem|migration|release|implementation|team|customer|client)\\b",
     "professional_tasks": "\\b(?:resolve|manage|handle|coordinate|prioritize|monitor|maintain|implement\\w*|design|build|debug|evaluat\\w*|research|administer\\w*)\\b[^?.!]{0,100}\\b(?:team|teams|service|system|application|project|release|incident|migration|pipeline|pipelines?|customer|client|code|database|conflicts? between|divided responsibilities|candidate|candidates|test|tests|queue|analytics|patients?|asthma|diabetes|blood pressure|servers?)\\b|\\basthma patients? that you monitor at work\\b",
     "career_motivation": "\\bwhy\\s+(?:are you interested in|do you want|would you like)\\s+(?:this|the)\\s+(?:role|position|company|team)\\b",
-    "contact_details": "(?:^\\s*(?:name|email(?: address)?|resume|cv|cover letter)\\s*[?.!]*$|\\bwhat is your (?:full )?name\\b|\\bwhat is your email address\\b)"
+    "contact_details": "(?:^\\s*(?:name|email(?: address)?|resume|cv|cover letter)\\s*[?.!]*$|\\bwhat is your (?:full )?name\\b|\\bwhat is your email address\\b)",
+    "application_context": "^\\s*(?:(?:what is|enter|provide|type)\\s+(?:the\\s+)?application\\s+(?:id|number)|application\\s+(?:id|number))\\s*[?.!]*$"
   }
 }
