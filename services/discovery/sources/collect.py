@@ -419,8 +419,14 @@ def configure_source(store, tenant, provider="greenhouse", enabled=True, poll_in
     if provider == "greenhouse":
         tenant = tenant_identifier(tenant)
     elif provider == "lever":
-        from services.discovery.sources.lever import tenant_identity
-        tenant = tenant_identity(tenant)
+        from services.discovery.sources.lever import tenant_identity as lever_tenant_identity
+        tenant = lever_tenant_identity(tenant)
+    elif provider == "recruitee":
+        from services.discovery.sources.recruitee import tenant_identity as recruitee_tenant_identity
+        tenant = recruitee_tenant_identity(tenant)
+    elif provider == "workable":
+        from services.discovery.sources.workable import tenant_identifier as workable_tenant_identifier
+        tenant = workable_tenant_identifier(tenant)
     else:
         tenant = str(tenant or "default").strip().casefold()
     values = (poll_interval, concurrency, request_timeout, rate_limit, jitter_seconds)
@@ -764,7 +770,8 @@ def _collection_parent_lineage(connection, source_id, profile, operation_id, att
 
 
 def _configured_company_source_disabled(connection, source, source_id):
-    if source["provider"] not in {"greenhouse", "lever"}:
+    from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
+    if public_ats_provider_contract(source.get("provider")) is None:
         return False
     return connection.execute(select(m.company_sources.c.id).where(
         m.company_sources.c.collector_source_id == source_id,
@@ -830,6 +837,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 adapter.set_authoritative_tenant_binding(bound is not None)
             if native_posting_id is not None and (
                     type(native_posting_id) is not int or native_posting_id <= 0
+                    or source["provider"] != "greenhouse"
                     or not isinstance(adapter, Greenhouse) or bound is not None
                     or parent_operation_id is None or profile is None):
                 raise SourceError("SOURCE_CHANGED")
@@ -872,7 +880,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 parsed = adapter.normalize(item.raw)
                 # Greenhouse retains its explicit metadata-only inventory contract.
                 # Direct normalizers retain their sparse-description behavior.
-                if source["provider"] in {"lever", "remotive", "remoteok", "wwr"}:
+                if source["provider"] in {
+                        "lever", "recruitee", "remotive", "remoteok", "workable", "wwr"}:
                     description = parsed.get("description")
                     if not isinstance(description, str) or not description.strip():
                         raise SourceError("SOURCE_INVALID_JOB")
@@ -884,7 +893,9 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
         # profile-relevant metadata-only rows. Revalidate the same live
         # bootstrap lease and source binding before each bounded detail phase;
         # ordinary Greenhouse polling keeps its original request behavior.
-        if (collection_operation is not None and isinstance(adapter, Greenhouse)
+        if (collection_operation is not None
+                and source["provider"] == "greenhouse"
+                and isinstance(adapter, Greenhouse)
                 and bound is not None and complete_inventory and not rejected):
             detail_candidates = _greenhouse_detail_candidates(normalized, profile)
             if detail_candidates:
@@ -941,6 +952,19 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 if source['provider']=='lever':
                     from services.discovery.sources.lever import listing_url
                     valid = listing_url(source['tenant'],url,identifier=job['requisition']) is not None
+                elif source['provider'] == 'workable':
+                    parsed = urlsplit(url) if url else None
+                    valid = not url or (
+                        parsed.scheme == 'https' and parsed.hostname == 'apply.workable.com'
+                        and parsed.path == f"/{source['tenant']}/j/{job['requisition']}"
+                        and parsed.query == '' and parsed.fragment == '')
+                elif source['provider'] == 'recruitee':
+                    parsed = urlsplit(url) if url else None
+                    valid = not url or (
+                        parsed.scheme == 'https'
+                        and parsed.hostname == f"{source['tenant']}.recruitee.com"
+                        and parsed.path == f"/o/{job['requisition']}"
+                        and parsed.query == '' and parsed.fragment == '')
                 else:
                     valid = not url or urlsplit(url).path.split('/')[:2] == ['',source['tenant']]
                 if not valid:
@@ -1001,7 +1025,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 authority_rejected = True
                 raise
             bound = fresh_bound
-            first_party_ats = source["provider"] in {"greenhouse", "lever"}
+            from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
+            first_party_ats = public_ats_provider_contract(source.get("provider")) is not None
             aggregator_identity = not bound and source["provider"] in {
                 "wwr", "remoteok", "remotive", "arbeitnow", "usajobs", "yubhub",
             }

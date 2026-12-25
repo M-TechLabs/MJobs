@@ -1,0 +1,31 @@
+{
+  "offers": [
+    {
+      "id": 101,
+      "guid": "fixture101",
+      "slug": "platform-engineer",
+      "status": "published",
+      "title": "Platform Engineer",
+      "company_name": "Acme Systems",
+      "description": "<p>Build Python systems.</p><script>privateAttack()</script>",
+      "requirements": "<p>Python and SQL.</p>",
+      "highlight": "<p>Remote friendly.</p>",
+      "careers_url": "https://acme.recruitee.com/o/platform-engineer",
+      "careers_apply_url": "https://acme.recruitee.com/o/platform-engineer/c/new",
+      "published_at": "2026-10-20T12:00:00+00:00",
+      "employment_type_code": "fulltime_permanent",
+      "remote": true,
+      "hybrid": false,
+      "on_site": false,
+      "location": "United Kingdom",
+      "city": "London",
+      "state_name": "England",
+      "country": "United Kingdom",
+      "locations": [
+        {"name": "London, England, United Kingdom", "city": "London",
+         "state": "England", "country": "United Kingdom"}
+      ],
+      "salary": {"min": "70000", "max": "90000", "currency": "GBP", "period": "year"}
+    }
+  ]
+}

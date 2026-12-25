@@ -16,9 +16,13 @@ from services.ats_detection.detector import (
 from services.ats_detection.observations import (
     OBSERVATION_KEYS,
     ROLE_CAREER_PAGE,
+    ROLE_DISCOVERY_JOB_FEED,
     ROLE_JOB_FEED_ENDPOINT,
+    ROLE_REFRESH_JOB_FEED,
     consume_verify_observation_advisory,
+    produce_endpoint_observation,
     produce_verify_observation,
+    validate_endpoint_observation,
     validate_verify_observation,
 )
 
@@ -366,6 +370,104 @@ class VerifiedFetchObservation064Tests(unittest.TestCase):
         self.assertIsNone(project_verified_fetch_advisory(
             detect_ats("https://verify.example/careers"),
             ATSDetectionAdvisory(provider="workable")))
+
+    def test_refresh_and_discovery_endpoint_observations_are_scoped_and_consumable(self):
+        page = _page_detection()
+        response = _response("https://apply.workable.com/acme/jobs.json")
+        detection = detect_ats("https://apply.workable.com/acme/jobs.json")
+        refresh = produce_endpoint_observation(
+            role=ROLE_REFRESH_JOB_FEED,
+            page_detection=page,
+            response=response,
+            authorized_url="https://apply.workable.com/acme/jobs.json",
+            source_id=SOURCE_ID,
+            company_id=COMPANY_ID,
+            profile_id=PROFILE_ID,
+            operation_id=OPERATION_ID,
+            source_version=SOURCE_VERSION,
+            monitoring_revision=MONITORING_REVISION,
+        )
+        self.assertEqual(set(refresh), OBSERVATION_KEYS)
+        self.assertEqual(refresh["role"], ROLE_REFRESH_JOB_FEED)
+        self.assertTrue(validate_endpoint_observation(
+            refresh, expected_role=ROLE_REFRESH_JOB_FEED,
+            source_id=SOURCE_ID, company_id=COMPANY_ID, profile_id=PROFILE_ID,
+            operation_id=OPERATION_ID, source_version=SOURCE_VERSION,
+            monitoring_revision=MONITORING_REVISION))
+        self.assertFalse(validate_endpoint_observation(
+            refresh, expected_role=ROLE_JOB_FEED_ENDPOINT,
+            source_id=SOURCE_ID, company_id=COMPANY_ID, profile_id=PROFILE_ID,
+            operation_id=OPERATION_ID, source_version=SOURCE_VERSION,
+            monitoring_revision=MONITORING_REVISION))
+        self.assertEqual(consume_verify_observation_advisory(
+            refresh, detection, expected_role=ROLE_REFRESH_JOB_FEED), ATSDetectionAdvisory("workable"))
+        for revision in (None, 2):
+            discovery = produce_endpoint_observation(
+                role=ROLE_DISCOVERY_JOB_FEED,
+                page_detection=page,
+                response=response,
+                authorized_url="https://apply.workable.com/acme/jobs.json",
+                source_id=SOURCE_ID,
+                company_id=COMPANY_ID,
+                profile_id=PROFILE_ID,
+                operation_id=OPERATION_ID,
+                source_version=SOURCE_VERSION,
+                monitoring_revision=revision,
+            )
+            self.assertIsNotNone(discovery)
+            self.assertEqual(set(discovery), OBSERVATION_KEYS)
+            self.assertEqual(discovery["monitoring_revision"], revision)
+            self.assertTrue(validate_endpoint_observation(
+                discovery, expected_role=ROLE_DISCOVERY_JOB_FEED,
+                source_id=SOURCE_ID, company_id=COMPANY_ID, profile_id=PROFILE_ID,
+                operation_id=OPERATION_ID, source_version=SOURCE_VERSION,
+                monitoring_revision=revision))
+            self.assertEqual(consume_verify_observation_advisory(
+                discovery, detection, expected_role=ROLE_DISCOVERY_JOB_FEED,
+                expected_binding={
+                    "company_source_id": SOURCE_ID, "company_id": COMPANY_ID,
+                    "profile_id": PROFILE_ID, "operation_id": OPERATION_ID,
+                    "source_version": SOURCE_VERSION,
+                    "monitoring_revision": revision,
+                }), ATSDetectionAdvisory("workable"))
+        for role, revision in (
+            (ROLE_REFRESH_JOB_FEED, None),
+            (ROLE_REFRESH_JOB_FEED, 0),
+            (ROLE_REFRESH_JOB_FEED, True),
+            (ROLE_DISCOVERY_JOB_FEED, 0),
+            (ROLE_DISCOVERY_JOB_FEED, True),
+            (ROLE_DISCOVERY_JOB_FEED, "2"),
+        ):
+            with self.subTest(role=role, revision=revision):
+                self.assertIsNone(_produce(page, response, role=role,
+                                           monitoring_revision=revision))
+        discovery = produce_endpoint_observation(
+            role=ROLE_DISCOVERY_JOB_FEED,
+            page_detection=page,
+            response=response,
+            authorized_url="https://apply.workable.com/acme/jobs.json",
+            source_id=SOURCE_ID,
+            company_id=COMPANY_ID,
+            profile_id=PROFILE_ID,
+            operation_id=OPERATION_ID,
+            source_version=SOURCE_VERSION,
+            monitoring_revision=None,
+        )
+        self.assertFalse(validate_endpoint_observation(
+            dict(discovery, monitoring_revision=1),
+            expected_role=ROLE_DISCOVERY_JOB_FEED,
+            source_id=SOURCE_ID, company_id=COMPANY_ID, profile_id=PROFILE_ID,
+            operation_id=OPERATION_ID, source_version=SOURCE_VERSION,
+            monitoring_revision=None))
+        self.assertIsNone(consume_verify_observation_advisory(
+            dict(discovery, monitoring_revision=1), detection,
+            expected_binding={"monitoring_revision": None}))
+        self.assertIsNone(consume_verify_observation_advisory(
+            dict(discovery, provider="lever"), detection,
+            expected_role=ROLE_DISCOVERY_JOB_FEED))
+        self.assertIsNone(consume_verify_observation_advisory(
+            dict(discovery, role=ROLE_JOB_FEED_ENDPOINT), detection,
+            expected_role=ROLE_DISCOVERY_JOB_FEED))
 
 
 if __name__ == "__main__":

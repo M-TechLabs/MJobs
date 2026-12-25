@@ -1386,7 +1386,18 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                             store, application_id, barrier,
                             profile_use=profile_use)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    page.locator('[data-validated="true"]').wait_for()
+                    # A login can expire after the form work but before review.
+                    # Detect that explicit boundary instead of misreporting it as
+                    # a validation/document failure; keep all completed phases.
+                    page.locator('[data-validated="true"], [data-auth-required]').first.wait_for()
+                    check()
+                    if page.locator("[data-auth-required]").count() > 0:
+                        store.transition(application_id, ["FILLING"], "AUTH_REQUIRED",
+                                         "AUTH_REQUIRED")
+                        # Written with the use record, after the browser is gone.
+                        if profile_use is not None:
+                            profile_use.auth_required = True
+                        return store.application(application_id)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     barrier = _page_barrier(page)
                     if barrier is not None:
