@@ -1,0 +1,1842 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REQ-293",
+  "tracked_issues": 140,
+  "open_prerequisites": [
+    18,
+    19,
+    57,
+    65,
+    71,
+    75,
+    77,
+    78,
+    80,
+    85,
+    101,
+    105,
+    106,
+    108,
+    113,
+    121,
+    123,
+    124,
+    125,
+    126,
+    127,
+    128,
+    129,
+    131,
+    132,
+    133,
+    134,
+    135,
+    136,
+    138,
+    141,
+    143,
+    144,
+    148,
+    149,
+    150,
+    151,
+    153,
+    154,
+    193,
+    225,
+    232,
+    235,
+    295,
+    298,
+    304,
+    305,
+    306,
+    307,
+    310,
+    311,
+    312,
+    313,
+    314,
+    315,
+    333,
+    346,
+    347,
+    348,
+    349,
+    350,
+    351,
+    352,
+    353,
+    354,
+    355,
+    357,
+    358,
+    359,
+    360,
+    361,
+    364,
+    379,
+    385,
+    391,
+    402,
+    405,
+    424,
+    456,
+    457,
+    458,
+    459,
+    460,
+    461,
+    462,
+    464,
+    465,
+    466,
+    468,
+    469,
+    470,
+    525,
+    526,
+    904,
+    1080,
+    1082,
+    1095,
+    1660,
+    1793
+  ],
+  "blockers": [
+    {
+      "issue": 18,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 19,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 57,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 65,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 71,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 75,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 77,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 78,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 80,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 85,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 101,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 105,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 106,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 108,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 113,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 121,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 123,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 124,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 125,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 126,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 127,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 128,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 129,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 131,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 132,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 133,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 134,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 135,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 136,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 138,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 141,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 143,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 144,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 148,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 149,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 150,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 151,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 153,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 154,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 193,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 225,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 232,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 235,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 295,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 298,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 304,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 305,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 306,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 307,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 310,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 311,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 312,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 313,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 314,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 315,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 333,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 346,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 347,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 348,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 349,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 350,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 351,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 352,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 353,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 354,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 355,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 357,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 358,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 359,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 360,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 361,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 364,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 379,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 385,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 391,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 402,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 405,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 424,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 456,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 457,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 458,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 459,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 460,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 461,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 462,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 464,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 465,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 466,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 468,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 469,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 470,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 525,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 526,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 904,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 905,
+      "reason": "OWNER_DISPOSITION_REVIEW_REQUIRED"
+    },
+    {
+      "issue": 1080,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 1082,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 1095,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 1660,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 1793,
+      "reason": "OPEN_PREREQUISITE"
+    },
+    {
+      "issue": 379,
+      "requirement": "MJ-REF-009",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 385,
+      "requirement": "MJ-REF-015",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 391,
+      "requirement": "MJ-REF-021",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 392,
+      "requirement": "MJ-REF-022",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 402,
+      "requirement": "MJ-REF-032",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 403,
+      "requirement": "MJ-REF-033",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 405,
+      "requirement": "MJ-REF-035",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 424,
+      "requirement": "MJ-REF-041",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 456,
+      "requirement": "MJ-REF-045",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 457,
+      "requirement": "MJ-REF-046",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 458,
+      "requirement": "MJ-REF-047",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 459,
+      "requirement": "MJ-REF-048",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 460,
+      "requirement": "MJ-REF-049",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 461,
+      "requirement": "MJ-REF-050",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 462,
+      "requirement": "MJ-REF-051",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 464,
+      "requirement": "MJ-REF-053",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 465,
+      "requirement": "MJ-REF-054",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 466,
+      "requirement": "MJ-REF-055",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 468,
+      "requirement": "MJ-REF-057",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 469,
+      "requirement": "MJ-REF-058",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 470,
+      "requirement": "MJ-REF-059",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 5,
+      "requirement": "MJ-REQ-004",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 9,
+      "requirement": "MJ-REQ-008",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 18,
+      "requirement": "MJ-REQ-017",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 311,
+      "requirement": "MJ-REQ-017.F01",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 312,
+      "requirement": "MJ-REQ-017.F02",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 313,
+      "requirement": "MJ-REQ-017.F03",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 314,
+      "requirement": "MJ-REQ-017.F04",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 315,
+      "requirement": "MJ-REQ-017.F05",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 304,
+      "requirement": "MJ-REQ-017.S03",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 305,
+      "requirement": "MJ-REQ-017.S04",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 306,
+      "requirement": "MJ-REQ-017.S05",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 307,
+      "requirement": "MJ-REQ-017.S06",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 310,
+      "requirement": "MJ-REQ-017.S09",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 19,
+      "requirement": "MJ-REQ-018",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 55,
+      "requirement": "MJ-REQ-054",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 56,
+      "requirement": "MJ-REQ-055",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 57,
+      "requirement": "MJ-REQ-056",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 61,
+      "requirement": "MJ-REQ-060",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 333,
+      "requirement": "MJ-REQ-063.D16",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 65,
+      "requirement": "MJ-REQ-064",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 71,
+      "requirement": "MJ-REQ-070",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 75,
+      "requirement": "MJ-REQ-074",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 77,
+      "requirement": "MJ-REQ-076",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 78,
+      "requirement": "MJ-REQ-077",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 80,
+      "requirement": "MJ-REQ-079",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 85,
+      "requirement": "MJ-REQ-084",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 101,
+      "requirement": "MJ-REQ-100",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 105,
+      "requirement": "MJ-REQ-104",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 106,
+      "requirement": "MJ-REQ-105",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 108,
+      "requirement": "MJ-REQ-107",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 113,
+      "requirement": "MJ-REQ-112",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 114,
+      "requirement": "MJ-REQ-113",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 121,
+      "requirement": "MJ-REQ-120",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 123,
+      "requirement": "MJ-REQ-122",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 346,
+      "requirement": "MJ-REQ-122.A01",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 347,
+      "requirement": "MJ-REQ-122.A02",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 348,
+      "requirement": "MJ-REQ-122.A03",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 349,
+      "requirement": "MJ-REQ-122.A04",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 350,
+      "requirement": "MJ-REQ-122.A05",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 351,
+      "requirement": "MJ-REQ-122.A06",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 352,
+      "requirement": "MJ-REQ-122.A07",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 353,
+      "requirement": "MJ-REQ-122.A08",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 354,
+      "requirement": "MJ-REQ-122.A09",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 355,
+      "requirement": "MJ-REQ-122.A10",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 357,
+      "requirement": "MJ-REQ-122.L02",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 358,
+      "requirement": "MJ-REQ-122.L03",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 359,
+      "requirement": "MJ-REQ-122.L04",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 360,
+      "requirement": "MJ-REQ-122.L05",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 361,
+      "requirement": "MJ-REQ-122.L06",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 124,
+      "requirement": "MJ-REQ-123",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 125,
+      "requirement": "MJ-REQ-124",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 126,
+      "requirement": "MJ-REQ-125",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 127,
+      "requirement": "MJ-REQ-126",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 128,
+      "requirement": "MJ-REQ-127",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 129,
+      "requirement": "MJ-REQ-128",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 131,
+      "requirement": "MJ-REQ-130",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 132,
+      "requirement": "MJ-REQ-131",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 133,
+      "requirement": "MJ-REQ-132",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 134,
+      "requirement": "MJ-REQ-133",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 135,
+      "requirement": "MJ-REQ-134",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 136,
+      "requirement": "MJ-REQ-135",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 138,
+      "requirement": "MJ-REQ-137",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 141,
+      "requirement": "MJ-REQ-140",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 143,
+      "requirement": "MJ-REQ-142",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 144,
+      "requirement": "MJ-REQ-143",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 148,
+      "requirement": "MJ-REQ-147",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 149,
+      "requirement": "MJ-REQ-148",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 150,
+      "requirement": "MJ-REQ-149",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 151,
+      "requirement": "MJ-REQ-150",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 153,
+      "requirement": "MJ-REQ-152",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    },
+    {
+      "issue": 154,
+      "requirement": "MJ-REQ-153",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 156,
+      "requirement": "MJ-REQ-155",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 172,
+      "requirement": "MJ-REQ-171",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 173,
+      "requirement": "MJ-REQ-172",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 193,
+      "requirement": "MJ-REQ-192",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 364,
+      "requirement": "MJ-REQ-204.N03",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 225,
+      "requirement": "MJ-REQ-224",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 232,
+      "requirement": "MJ-REQ-231",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 235,
+      "requirement": "MJ-REQ-234",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 295,
+      "requirement": "MJ-REQ-294",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 298,
+      "requirement": "MJ-REQ-297",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "PARTIAL"
+    },
+    {
+      "issue": 299,
+      "requirement": "MJ-REQ-298",
+      "reason": "RECORDED_ACCEPTANCE_NOT_PASS",
+      "status": "NOT_RUN"
+    }
+  ],
+  "result": "BLOCKED",
+  "acceptance_proof": "NOT_EVALUATED",
+  "closure_authorized": false,
+  "limitations": "Recorded PASS and closed issues are not evidence proof; exact-source acceptance, owner dispositions, independent review, CI and publication gates require separate review.",
+  "source_revision": "7a301c5a5737158abb92a220cdbf4946bc961e06",
+  "provider_mode": "LIVE_READ",
+  "started_at": "2026-12-22T20:30:22.545442+00:00",
+  "finished_at": "2026-12-22T20:30:25.194680+00:00",
+  "input_sha256": {
+    "planning/acceptance/MJ-REQ-293-scope.json": "0b73525a382835e74f9395c9dbd9d69fb7210449436aa63e2490061fc8d63d9a",
+    "planning/REQUIREMENT_INDEX.json": "cd30833fdd1f68fde9329e31c751dddaf497794219a093a8ce7474b5d4948eb9",
+    "campaign_plan": "e111998a620f7efb88bf19e291419688c9134b0fde7cc523c840c975e73fa92b",
+    "tools/verification/dod_close_last.py": "3b393e5c3015b1776bc46fed3db051c322989c74808dac29ee66dc8d0500a49c"
+  },
+  "issues": [
+    {
+      "number": 1,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 5,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 9,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 18,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 19,
+      "state": "OPEN",
+      "stateReason": "REOPENED"
+    },
+    {
+      "number": 55,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 56,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 57,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 61,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 65,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 71,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 75,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 77,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 78,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 80,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 85,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 101,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 105,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 106,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 108,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 109,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 113,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 114,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 121,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 123,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 124,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 125,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 126,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 127,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 128,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 129,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 131,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 132,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 133,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 134,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 135,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 136,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 138,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 141,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 143,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 144,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 148,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 149,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 150,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 151,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 153,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 154,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 156,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 172,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 173,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 193,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 225,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 232,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 235,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 291,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 294,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 295,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 298,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 299,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 300,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 301,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 304,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 305,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 306,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 307,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 310,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 311,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 312,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 313,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 314,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 315,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 333,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 346,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 347,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 348,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 349,
+      "state": "OPEN",
+      "stateReason": "REOPENED"
+    },
+    {
+      "number": 350,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 351,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 352,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 353,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 354,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 355,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 357,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 358,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 359,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 360,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 361,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 364,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 379,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 385,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 391,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 392,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 402,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 403,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 405,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 424,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 456,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 457,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 458,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 459,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 460,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 461,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 462,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 464,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 465,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 466,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 468,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 469,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 470,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 524,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 525,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 526,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 903,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 904,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 905,
+      "state": "CLOSED",
+      "stateReason": "NOT_PLANNED"
+    },
+    {
+      "number": 919,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1080,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 1082,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 1095,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 1660,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 1793,
+      "state": "OPEN",
+      "stateReason": null
+    },
+    {
+      "number": 1808,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1839,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1840,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1841,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1842,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1843,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1844,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1845,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1846,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1847,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1848,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1849,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1850,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1851,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1852,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1853,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1854,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1855,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    },
+    {
+      "number": 1856,
+      "state": "CLOSED",
+      "stateReason": "COMPLETED"
+    }
+  ]
+}

@@ -5339,14 +5339,19 @@
           "issue_number": 294,
           "requirement_id": "MJ-REQ-293",
           "pr_number": 1896,
-          "status": "DRAFT_PENDING_INDEPENDENT_REVIEW",
+          "status": "MERGED_PARTIAL",
           "branch": "MulattoTech/finish-294-refill-astra",
           "tested_source_head": "3a6479f9a96c9d9a553106076d9db444c96510c4",
+          "reviewed_head": "067291df8846ac5fd1c30f2e8de7817eda3cabd7",
+          "merge_commit": "bea18cdd9b555e27d18ff9badb004bcaaf8a1c32",
+          "merged_at": "2026-12-21T21:56:12Z",
           "closes_issue_on_merge": false,
           "auto_merge": false,
-          "scope": "PR #1896 (DRAFT, Refs #294, auto-merge OFF) adds the read-only close-last validator and 140-issue scope manifest; tested producer 3a6479f9a96c9d9a553106076d9db444c96510c4. Regenerated raw CLI evidence from committed LF inputs: docs/evidence/2026-12-21-mj-req-293-close-last.json. Preflight remains BLOCKED: 102 open prerequisites, 104 recorded non-PASS requirements and 12 closed-issue acceptance discrepancies. No canonical acceptance promotion or closure; fresh independent exact-head DeepSeek audit and hosted checks remain required.",
+          "scope": "PR #1896 (Refs #294) merged through the merge queue after an independent DeepSeek GO on 067291df8846ac5fd1c30f2e8de7817eda3cabd7. It adds the read-only close-last validator and 140-issue scope manifest only. A live preflight at 2026-12-22T20:30:22Z (source 7a301c5a5737158abb92a220cdbf4946bc961e06) has 99 open prerequisites, #905 closed NOT_PLANNED awaiting owner disposition, 103 recorded non-PASS requirements (61 PARTIAL, 42 NOT_RUN) and 12 closed-issue acceptance discrepancies. #294 remains OPEN and the close-last preflight is BLOCKED. REQUIREMENT_INDEX records MJ-REQ-293 as PASS (scoped local acceptance); this slice does not change it, and it is not closure authority.",
           "validation": [
-            "docs/evidence/2026-12-21-mj-req-293-close-last.json"
+            "docs/evidence/2026-12-21-mj-req-293-close-last.json",
+            "docs/evidence/2026-12-22-mj-req-293-close-last.json",
+            "docs/evidence/2026-12-22-mj-req-293-close-last-after-905.json"
           ]
         }
       ]
