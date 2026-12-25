@@ -28,8 +28,8 @@ _ROUTE_INTENT_PREFIX = "verified-route-discovery-v1"
 _TYPED_REASON = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 # Providers whose exact tenant URL form the redirect resolver can verify.
 # Reviewed route-save intents persist uniform route/tenant provenance for all
-# of them, while only providers with a bounded discovery collector may enqueue
-# collection after approval.
+# of them, while only providers with an explicitly bounded route-intent
+# collector may enqueue collection after approval.
 DISCOVERY_PROVIDERS = frozenset({
     "greenhouse", "lever", "ashby", "workable", "smartrecruiters", "jobvite", "workday",
     "recruitee",
