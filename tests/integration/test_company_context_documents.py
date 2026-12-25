@@ -315,6 +315,15 @@ class CompanyContextDocumentTests(unittest.TestCase):
         self.assertEqual(snapshot["source_snapshot_sha256"], revision["source_snapshot_sha256"])
         self.assertEqual(generated_letter["generation_context"]["job_snapshot"]["company_context"], snapshot)
         self.assertIsNone(generated_letter["preview_error"])
+        # Direct Prepare never showed a preview: history still carries each
+        # claim's source sentence, from the snapshot saved with the letter.
+        self.assertEqual(letters[1]["company_claims"], [])
+        claims = generated_letter["company_claims"]
+        self.assertEqual([claim["field"] for claim in claims],
+                         ["summary", "industry", "key_signal"])
+        for claim in claims:
+            self.assertEqual([source["sentence"] for source in claim["sources"]],
+                             ["Acme builds regional infrastructure."])
 
     def test_letter_includes_only_reviewed_context_and_preserves_source_snapshot(self):
         paragraphs, context = build_cover_letter(

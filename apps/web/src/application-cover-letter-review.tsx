@@ -3,6 +3,7 @@ import {
   CoverLetterPreviewError, CoverLetterReviewPreviewCard, type CoverLetterPreviewApi,
   type CoverLetterPreviewLength, type CoverLetterPreviewStyle,
 } from './cover-letter-review-preview';
+import {CompanyClaimSources} from './company-claim-sources';
 import {CompanyNameConfirmationPrompt} from './company-name-confirmation-prompt';
 import {
   ApplicationCoverLetterError, createApplicationCoverLetterClient, readReviewedCoverLetter,
@@ -167,6 +168,8 @@ export function ApplicationCoverLetterReview({profileId, applicationId, jobId, a
         <p>{current.prepared ? 'This exact approved letter is now in the current prepared revision.' :
           'The saved letter was verified from document history. It is not the current prepared revision yet.'}</p>
         <pre className="document-preview">{current.saved.text}</pre>
+        {current.saved.companyClaims.length > 0 && <CompanyClaimSources claims={current.saved.companyClaims}
+          sourceUrl={current.saved.companySourceUrl}/>}
         <details><summary>Saved revision identity</summary>
           <p>Document: {current.saved.documentId}</p><p>Reviewed preview checksum: {current.saved.previewSha256}</p>
         </details>
