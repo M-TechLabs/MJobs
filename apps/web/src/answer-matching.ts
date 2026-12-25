@@ -1,3 +1,5 @@
+import legalQuestionClassifier from '../../../contracts/legal_question_classifier.v1.json' with { type: 'json' };
+
 export type AnswerMatchMethod = 'EXACT_NORMALIZATION' | 'FUZZY' | 'CURATED_SEMANTIC';
 
 export type AnswerQuestionMatch = {method:AnswerMatchMethod;score:number};
@@ -22,14 +24,23 @@ export type AnswerSuggestionPolicy = {
   minimum_question_match_confidence:number;
 };
 
-const sensitiveQuestion = /\b(race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|date of birth|birth date|age|marital|citizenship|citizen|authoriz\w*|work authorization|eligible to work|work eligibility|right to work|visa|sponsorship|criminal|convict\w*|felon\w*|background check|salary expectation\w*|salary range|desired compensation|compensation expectation\w*|non[ -]?compete|conflict\w* of interest|minimum age|attest\w*|certif\w* under penalty)\b/i;
+const tokenClass = legalQuestionClassifier.token_class;
+const compileQuestionPattern = (pattern:string) => new RegExp(pattern.replaceAll('{TOKEN}',tokenClass),'i');
+const sharedSensitiveQuestion = compileQuestionPattern(legalQuestionClassifier.patterns.sensitive_terms);
+const sharedLegalQuestionPatterns = [
+  ...Object.values(legalQuestionClassifier.legal_classes),
+  ...Object.entries(legalQuestionClassifier.patterns)
+    .filter(([name]) => name !== 'sensitive_terms')
+    .map(([, pattern]) => pattern),
+].map(compileQuestionPattern);
+// Browser active-question gates keep medical wording conservative; the saved
+// prompt policy applies the professional-software exception separately.
+const medicalQuestion = /\b(?:medical\w*|health(?:care)?\s+(?:condition|status|history)|(?:your|my)\s+(?:own\s+)?blood\s+pressure|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
 // Check ability wording independently so "not unable" still differs from "unable".
 const abilityNegation = /\b(?:unable|incapable|lack(?:s|ed|ing)?)\b/i;
 const questionNegation = /\b(?:no|not|never|without|neither|nor|unavailable|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|couldn['’]t|didn['’]t|doesn['’]t|don['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|mustn['’]t)\b/i;
 const fuzzyFillerWords=new Set(['a','an','the','please']);
-const privateOrLegalQuestion = /\b(?:national origin|military service|served in the armed forces|social security(?: number)?|ssn|national id|arrest\w*|expected salary|expected compensation|salary requirements?|restrictive covenants?|legal certifications?|(?:at least |over |under )?\d{1,3}\s*(?:years?\s*(?:of age|old|or older)|\+\s*years?)|permi(?:tted|ssion) to work|allow\w* to work|medical\w*|health(?:care)?\s+(?:condition|status|history)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
-
-export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value);
+export const isSensitiveAnswerQuestion = (value:string) => sharedSensitiveQuestion.test(value)||medicalQuestion.test(value)||sharedLegalQuestionPatterns.some(pattern=>pattern.test(value));
 const isNegatedQuestion = (value:string) => questionNegation.test(value);
 
 // Fold case, spacing and label punctuation; keep everything else. Quotes and

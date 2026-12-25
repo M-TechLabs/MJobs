@@ -217,7 +217,7 @@ const multipageApplicationPages:ApplicationMultipagePage[]=[
 type Fact = { id: string; fact_id?: string; kind: string; text: string; source: string; confidence: number; verified: boolean; user_approved: boolean };
 type Answer = Omit<Fact, 'kind' | 'fact_id'> & {question?:string};
 type Contact = {first_name:string;middle_name:string;last_name:string;preferred_name:string;phones:string[];address_line1:string;address_line2:string;city:string;state:string;postal_code:string;country:string;linkedin:string;github:string;portfolio:string};
-type Preferences = {desired_roles:string[];employment_types:string[];work_arrangements:string[];shifts:string[];max_commute_miles:number|null;max_commute_minutes:number|null;travel_preference:string;salary_expectations:string;career_goals:string;work_authorization:string;sponsorship_needs:string;avoid_terms:string[];sensitive_answer_policies:SensitiveAnswerPolicyValue;company_discovery:CompanyDiscoveryPolicyValue;application_route_preference:ApplicationRoutePreferenceValue;form_preparation_enabled:boolean};
+type Preferences = {desired_roles:string[];employment_types:string[];work_arrangements:string[];shifts:string[];max_commute_miles:number|null;max_commute_minutes:number|null;travel_preference:string;salary_expectations:string;career_goals:string;work_authorization:string;sponsorship_needs:string;criminal_history_attestation:string;minimum_age_attestation:string;conflict_of_interest_disclosure:string;legal_certifications:string;non_compete_obligations:string;avoid_terms:string[];sensitive_answer_policies:SensitiveAnswerPolicyValue;company_discovery:CompanyDiscoveryPolicyValue;application_route_preference:ApplicationRoutePreferenceValue;form_preparation_enabled:boolean};
 type Profile = {id:string; name:string; email:string; version?:string; facts:Fact[]; answers:Answer[]; contact?:Partial<Contact>; preferences?:Partial<Preferences>};
 type MatchExplanationProjection = {
   positive_factors:MatchFactorItemView[];
@@ -2075,6 +2075,8 @@ function App() {
     const nonMatchingPreferences = new Set([
       'avoid_terms', 'sensitive_answer_policies', 'company_discovery',
       'application_route_preference', 'form_preparation_enabled',
+      'criminal_history_attestation', 'minimum_age_attestation', 'conflict_of_interest_disclosure',
+      'legal_certifications', 'non_compete_obligations',
     ]);
     const matchingPreferences=(preferences:Partial<Preferences>)=>Object.fromEntries(
       Object.entries(preferences).filter(([key])=>!nonMatchingPreferences.has(key)));

@@ -103,8 +103,21 @@ def _private_web_import(web_root, source_file, specifier):
     """Return true for imports that cross from web code into backend runtime."""
     if specifier.startswith("."):
         resolved = (source_file.parent / specifier).resolve()
-        public_taxonomy = (web_root.parent.parent / "contracts" / "semantic_field_taxonomy.v1.json").resolve()
-        if resolved == public_taxonomy and public_taxonomy.is_file():
+        repo_root = web_root.parent.parent
+        public_contracts = (
+            (repo_root / "contracts" / "semantic_field_taxonomy.v1.json").resolve(),
+            (repo_root / "contracts" / "legal_question_classifier.v1.json").resolve(),
+        )
+        if any(resolved == contract and contract.is_file() for contract in public_contracts):
+            return False
+        shared_test_fixture = (
+            repo_root / "tests" / "fixtures" / "legal_question_sensitivity.json"
+        ).resolve()
+        if (
+            resolved == shared_test_fixture
+            and shared_test_fixture.is_file()
+            and source_file.name.endswith((".test.ts", ".test.tsx"))
+        ):
             return False
         return not resolved.is_relative_to(web_root.resolve())
 
@@ -200,4 +213,9 @@ def test_web_import_boundary_rejects_backend_paths_and_allows_web_or_public_modu
     assert not _private_web_import(web_root, source, "./component-utils")
     assert not _private_web_import(web_root, source, "react")
     assert not _private_web_import(web_root, source, "../../../contracts/semantic_field_taxonomy.v1.json")
+    assert not _private_web_import(web_root, source, "../../../contracts/legal_question_classifier.v1.json")
     assert _private_web_import(web_root, source, "../../../services/semantic_field_taxonomy.v1.json")
+    assert _private_web_import(web_root, source, "../../../services/answers/legal_question_classifier.json")
+    assert _private_web_import(web_root, source, "../../../tests/fixtures/legal_question_sensitivity.json")
+    test_source = web_root / "src" / "answer-matching.test.ts"
+    assert not _private_web_import(web_root, test_source, "../../../tests/fixtures/legal_question_sensitivity.json")
