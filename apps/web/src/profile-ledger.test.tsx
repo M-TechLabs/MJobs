@@ -153,6 +153,27 @@ describe('ProfileLedger (Career Ledger #1851)', () => {
     expect(html).not.toContain('<select multiple');
   });
 
+  it('offers an opt-in policy for separately tracking evidence-proven application channels', () => {
+    const html = renderToStaticMarkup(<ProfileLedger {...makeProps()} />);
+    expect(html).toContain('Applications across distinct submission channels');
+    expect(html).toContain('Keep one application');
+    expect(html).toContain('Track each proven channel separately');
+    expect(html).toContain('This preference never submits an application.');
+    expect(html).toContain('value="SINGLE_APPLICATION" selected');
+  });
+
+  it('sends the selected channel policy through the existing profile save flow', () => {
+    const onPreferenceChange = vi.fn();
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    act(() => root.render(<ProfileLedger {...makeProps({ onPreferenceChange })} />));
+    const select = host.querySelector('#application-channel-policy') as HTMLSelectElement;
+    select.value = 'SEPARATE_APPLICATIONS';
+    act(() => select.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(onPreferenceChange).toHaveBeenCalledWith('application_channel_policy', 'SEPARATE_APPLICATIONS');
+    act(() => root.unmount());
+  });
+
   it('prioritizes daily career editing for saved profiles and Contact first for new profiles', () => {
     const savedHtml = renderToStaticMarkup(<ProfileLedger {...makeProps()} />);
     expect(savedHtml.indexOf('id="profile-facts"')).toBeLessThan(savedHtml.indexOf('id="profile-answers"'));
@@ -295,6 +316,31 @@ describe('ProfileLedger (Career Ledger #1851)', () => {
         contract!.click();
       });
       expect(onPreferenceChange).toHaveBeenCalledWith('employment_types', ['FULL_TIME', 'CONTRACT']);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('mounts profile application rules and reports edits as a profile preference', () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const onPreferenceChange = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      act(() => {
+        root.render(<ProfileLedger {...makeProps({ onPreferenceChange })} />);
+      });
+      expect(host.textContent).toContain('Automatic application rules');
+      expect(host.textContent).toContain('They do not enable or submit applications.');
+      const addRule = Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Add rule');
+      expect(addRule).toBeTruthy();
+      act(() => addRule!.click());
+      expect(onPreferenceChange).toHaveBeenCalledWith('application_rules', {
+        enabled: false,
+        rules: [{ id: 'profile-rule-1', field: 'match_score', op: 'gte', value: 85, allow_unknown: false }],
+      });
     } finally {
       act(() => root.unmount());
       host.remove();

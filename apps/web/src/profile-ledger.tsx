@@ -1,6 +1,10 @@
 import React from 'react';
 import { ApplicationRoutePreference, type ApplicationRoutePreferenceValue } from './application-route-preference';
 import {
+  ProfileApplicationRules,
+  type ProfileApplicationRulesValue,
+} from './application-rules-profile';
+import {
   CareerFactRejection,
   CareerFactReviewReload,
   FACT_REVIEW_VERSION_MISMATCH_MESSAGE,
@@ -81,6 +85,8 @@ export type ProfilePreferences = {
   sensitive_answer_policies: SensitiveAnswerPolicyValue;
   company_discovery: CompanyDiscoveryPolicyValue;
   application_route_preference: ApplicationRoutePreferenceValue;
+  application_channel_policy?: 'SINGLE_APPLICATION' | 'SEPARATE_APPLICATIONS';
+  application_rules: ProfileApplicationRulesValue;
   form_preparation_enabled: boolean;
 };
 
@@ -209,7 +215,7 @@ export type ProfileLedgerProps = {
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
   onEditorChange: (next: ProfileRecord) => void;
   onContactChange: (key: keyof ProfileContact, value: string) => void;
-  onPreferenceChange: (key: keyof ProfilePreferences, value: unknown) => void;
+  onPreferenceChange: (key: keyof Omit<ProfilePreferences, 'application_channel_policy'>, value: unknown) => void;
   onAddFact: () => void;
   onEditFact: (index: number, change: Partial<ProfileFact>) => void;
   onRemoveFact: (index: number) => void;
@@ -782,6 +788,34 @@ export function ProfileLedger({
               value={editor.preferences?.application_route_preference}
               onValueChange={preference => onPreferenceChange('application_route_preference', preference)}
               disabled={busy}
+            />
+          </div>
+
+          <div className="profile-field-group" aria-label="Application channel policy">
+            <Field
+              id="application-channel-policy"
+              label="Applications across distinct submission channels"
+              hint="Separate applications are created only when route evidence proves different submission systems. This preference never submits an application."
+            >
+              <select
+                value={editor.preferences?.application_channel_policy || 'SINGLE_APPLICATION'}
+                disabled={busy || loadingSelected}
+                onChange={event => onPreferenceChange(
+                  'application_channel_policy' as keyof Omit<ProfilePreferences, 'application_channel_policy'>,
+                  event.currentTarget.value,
+                )}
+              >
+                <option value="SINGLE_APPLICATION">Keep one application</option>
+                <option value="SEPARATE_APPLICATIONS">Track each proven channel separately</option>
+              </select>
+            </Field>
+          </div>
+
+          <div className="profile-anchor-wrap profile-embedded-host">
+            <ProfileApplicationRules
+              value={editor.preferences?.application_rules || { enabled: false, rules: [] }}
+              onValueChange={rules => onPreferenceChange('application_rules', rules)}
+              disabled={busy || loadingSelected}
             />
           </div>
 

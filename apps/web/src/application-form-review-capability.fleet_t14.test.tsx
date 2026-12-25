@@ -76,6 +76,7 @@ describe('fleet T14 registry capability gate', () => {
     const fetcher = vi.fn<typeof fetch>();
     const html = renderToStaticMarkup(<ApplicationFormReviewCapabilityConnected
       profileId="p" applicationId="a" fetcher={fetcher} />);
+    expect(html).toContain('Application automation pause');
     expect(html).toContain('Checking read-only form review availability');
     expect(html).not.toContain('Inspect form fields');
     expect(fetcher).not.toHaveBeenCalled();

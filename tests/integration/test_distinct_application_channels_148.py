@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -196,6 +196,9 @@ class DistinctApplicationChannelPreparationTests(DistinctApplicationsFixture):
             listed = reopened.applications("fixture")
             self.assertEqual(len(listed), 2)
             self.assertEqual({row["id"] for row in listed}, {legacy_id, channel_id})
+            listed_by_id = {row["id"]: row for row in listed}
+            self.assertEqual(listed_by_id[legacy_id]["route_provider"], "job-board")
+            self.assertEqual(listed_by_id[channel_id]["route_provider"], "lever")
         finally:
             reopened.engine.dispose()
 
@@ -428,6 +431,75 @@ class DistinctApplicationChannelApiTests(DistinctApplicationsFixture):
         result = execute_operation(admitted["operation_id"])
         self.assertEqual(result["status"], "COMPLETED", result)
         return admitted, legacy_id
+
+    def test_all_distinct_queues_and_prepares_each_proven_channel_in_one_operation(self):
+        proofs = self.proofs()
+        rejected = self.client.post("/applications", json={
+            "profile_id": "fixture", "job_id": self.job_id,
+            "request_id": "all-distinct-channel-unproven-1",
+            "route_mode": "ALL_DISTINCT",
+        })
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertEqual(
+            rejected.json()["detail"], "APPLICATION_CHANNEL_EVIDENCE_REQUIRED",
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(delete(m.routes).where(
+                m.routes.c.id.in_((self.route_gh_alias, self.route_unproven)),
+            ))
+
+        response = self.client.post("/applications", json={
+            "profile_id": "fixture", "job_id": self.job_id,
+            "request_id": "all-distinct-channel-fanout-1",
+            "route_mode": "ALL_DISTINCT",
+        })
+        self.assertEqual(response.status_code, 202, response.text)
+        admitted = response.json()
+        self.assertEqual(set(admitted["route_ids"]), {self.route_gh, self.route_lever})
+        expected_ids = [identity(self.job_id, "fixture")]
+        expected_ids.extend(
+            identity("application-channel", self.job_id, "fixture", proofs[route_id])
+            for route_id in admitted["route_ids"][1:]
+        )
+        self.assertEqual(admitted["application_ids"], expected_ids)
+
+        completed = execute_operation(admitted["operation_id"])
+        self.assertEqual(completed["status"], "COMPLETED", completed)
+        self.assertEqual(self.store.count("applications"), 2)
+        self.assertEqual(
+            {self.store.application(application_id)["route_id"]
+             for application_id in expected_ids},
+            {self.route_gh, self.route_lever},
+        )
+
+        replay = self.client.post("/applications", json={
+            "profile_id": "fixture", "job_id": self.job_id,
+            "request_id": "all-distinct-channel-fanout-1",
+            "route_mode": "ALL_DISTINCT",
+        })
+        self.assertEqual(replay.status_code, 202, replay.text)
+        self.assertEqual(replay.json()["operation_id"], admitted["operation_id"])
+
+    def test_all_distinct_worker_rechecks_channel_evidence_before_fanout(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(delete(m.routes).where(
+                m.routes.c.id.in_((self.route_gh_alias, self.route_unproven)),
+            ))
+        response = self.client.post("/applications", json={
+            "profile_id": "fixture", "job_id": self.job_id,
+            "request_id": "all-distinct-channel-stale-1",
+            "route_mode": "ALL_DISTINCT",
+        })
+        self.assertEqual(response.status_code, 202, response.text)
+        admitted = response.json()
+        with self.store.engine.begin() as connection:
+            connection.execute(delete(m.routes).where(
+                m.routes.c.id == self.route_lever,
+            ))
+
+        completed = execute_operation(admitted["operation_id"])
+        self.assertEqual(completed["status"], "DEAD_LETTERED", completed)
+        self.assertEqual(self.store.count("applications"), 0)
 
     def test_api_queue_readback_reprepare_and_evidence_gate(self):
         proofs = self.proofs()

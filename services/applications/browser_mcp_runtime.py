@@ -1,13 +1,14 @@
-"""Local fixture browser runtime for the optional least-privilege MCP bridge.
+"""Loopback browser runtime for the optional least-privilege MCP bridge.
 
-The runtime owns one headless Chromium context whose request interception
-serves only a fixed, script-free, in-memory fixture origin and aborts every
-other request. Read tools inspect bounded, value-free DOM metadata through the
-existing form analyzer. Navigation and fill calls only create single-use
-proposals; an explicit host review and deterministic policy check must approve
-them before the owned session mutates the local fixture page. Fill values are
-accepted only for synthetic fixtures, stay in process memory, and are never
-included in proposal metadata, results, or error messages.
+The default runtime serves a fixed, script-free, in-memory fixture origin and
+aborts every other request. A separately configured real-app origin is
+accepted only when it is an explicit HTTP loopback origin; requests to that
+exact origin are continued and every other origin is aborted. Read tools
+inspect bounded, value-free DOM metadata through the existing form analyzer.
+Navigation and fill calls only create single-use proposals; an explicit host
+review and deterministic policy check must approve them before the owned
+session mutates a page. Fill values must be synthetic and stay in process
+memory; they are never included in proposal metadata, results, or errors.
 """
 from __future__ import annotations
 
@@ -102,6 +103,23 @@ _CSP_HEADERS = {
 }
 
 
+def _local_application_origin(value: object) -> str:
+    """Validate an explicitly configured loopback MJobs application origin."""
+    try:
+        parsed = urlsplit(value) if isinstance(value, str) else None
+        port = parsed.port if parsed is not None else None
+    except ValueError:
+        parsed, port = None, None
+    if (parsed is None or parsed.scheme != "http"
+            or parsed.hostname not in {"127.0.0.1", "localhost"}
+            or parsed.username is not None or parsed.password is not None
+            or parsed.path not in {"", "/"} or parsed.query or parsed.fragment
+            or port is None or not 1 <= port <= 65535
+            or parsed.netloc != f"{parsed.hostname}:{port}"):
+        raise _safe_error("BROWSER_MCP_CONFIGURATION_INVALID")
+    return f"http://{parsed.netloc}"
+
+
 class _Deadline:
     """Cooperative per-operation deadline compatible with form_analysis checks."""
 
@@ -162,13 +180,18 @@ class PlaywrightFixtureSession:
     """
 
     def __init__(self, *, timeout_ms: int = 5000,
-                 application_root: str | Path | None = None):
+                 application_root: str | Path | None = None,
+                 application_origin: str | None = None):
         if type(timeout_ms) is not int or not 100 <= timeout_ms <= 30000:
             raise _safe_error("BROWSER_MCP_CONFIGURATION_INVALID")
         self._timeout_ms = timeout_ms
         self._application_root = (
             _application_root_path(application_root)
             if application_root is not None else None
+        )
+        self._application_origin = (
+            _local_application_origin(application_origin)
+            if application_origin is not None else None
         )
         self._playwright = None
         self._browser = None
@@ -196,7 +219,9 @@ class PlaywrightFixtureSession:
                 self._page = self._context.new_page()
             self._page.set_default_timeout(self._timeout_ms)
             self._page.set_default_navigation_timeout(self._timeout_ms)
-            self._navigate_path("/application/contact")
+            self._navigate_path(
+                "/" if self._application_origin is not None
+                else "/application/contact")
         except BaseException as error:
             code = str(error) if isinstance(error, ValueError) else ""
             self.close()
@@ -248,6 +273,13 @@ class PlaywrightFixtureSession:
         try:
             request = route.request
             parsed = urlsplit(request.url)
+            if (self._application_origin is not None
+                    and parsed.scheme == "http"
+                    and parsed.netloc == urlsplit(self._application_origin).netloc
+                    and request.method in {"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"}
+                    and request.redirected_from is None):
+                route.continue_()
+                return
             same_fixture_origin = (
                 parsed.scheme == "http" and parsed.netloc == FIXTURE_HOST
                 and not parsed.query and not parsed.fragment
@@ -281,10 +313,14 @@ class PlaywrightFixtureSession:
     def page_path(self) -> str:
         try:
             parsed = urlsplit(self._page.url)
-            if (parsed.scheme != "http" or parsed.netloc != FIXTURE_HOST
-                    or parsed.query or parsed.fragment or parsed.path not in _FIXTURE_PAGES):
+            on_fixture = parsed.scheme == "http" and parsed.netloc == FIXTURE_HOST
+            on_application = (self._application_origin is not None
+                              and f"{parsed.scheme}://{parsed.netloc}" == self._application_origin)
+            if (not (on_fixture or on_application) or parsed.query or parsed.fragment
+                    or (on_fixture and parsed.path not in _FIXTURE_PAGES)
+                    or (on_application and parsed.path not in {"/", "/application/contact"})):
                 raise _safe_error("BROWSER_MCP_PAGE_UNAVAILABLE")
-            return parsed.path
+            return "/application/contact" if on_application else parsed.path
         except ValueError:
             raise
         except Exception:
@@ -295,10 +331,15 @@ class PlaywrightFixtureSession:
             parsed = urlsplit(target) if isinstance(target, str) else None
         except ValueError:
             parsed = None
+        allowed_paths = set(_FIXTURE_PAGES)
+        if self._application_origin is not None:
+            allowed_paths.update({"/", "/application/contact"})
         if (parsed is None or parsed.scheme != "fixture" or parsed.netloc != "mjobs"
-                or parsed.path not in _FIXTURE_PAGES or parsed.query or parsed.fragment
+                or parsed.path not in allowed_paths or parsed.query or parsed.fragment
                 or parsed.username is not None or parsed.password is not None):
             raise _safe_error("BROWSER_MCP_TARGET_NOT_ALLOWED")
+        if self._application_origin is not None and parsed.path == "/":
+            return "/application/contact"
         return parsed.path
 
     def page_summary(self) -> dict[str, Any]:
@@ -392,7 +433,9 @@ class PlaywrightFixtureSession:
             raise _safe_error("BROWSER_MCP_PAGE_UNAVAILABLE") from None
 
     def _navigate_path(self, path: str) -> None:
-        expected = FIXTURE_ORIGIN + path
+        origin = self._application_origin or FIXTURE_ORIGIN
+        expected = origin + ("/" if self._application_origin is not None
+                             and path == "/application/contact" else path)
         self._blocked = False
         check = _Deadline(self._timeout_ms)
         try:
@@ -411,7 +454,9 @@ class PlaywrightFixtureSession:
             raise _safe_error("BROWSER_MCP_NAVIGATION_FAILED") from None
 
     def navigate(self, path: str) -> None:
-        if path not in _FIXTURE_PAGES:
+        if path not in _FIXTURE_PAGES and not (
+                self._application_origin is not None
+                and path in {"/", "/application/contact"}):
             raise _safe_error("BROWSER_MCP_TARGET_NOT_ALLOWED")
         self._navigate_path(path)
 

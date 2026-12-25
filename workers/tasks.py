@@ -1059,32 +1059,92 @@ def execute_operation(operation_id, *, registry_module=None,
             elif operation["kind"] == "PREPARE":
                 prepared_application_id = _validated_resume_prepare_checkpoint(store, operation)
                 if prepared_application_id is None:
-                    prepared_application_id = prepare(
-                        store, operation["params"]["job_id"], operation["entity_id"], Path(os.environ["MJOBS_OUTPUT_DIR"]),
-                        application_registry=application_registry,
-                        ai_evaluation_run_id=operation['params'].get('ai_evaluation_run_id'),
-                        expected_job_fingerprint=(operation["params"].get("preparation_priority") or {}).get("job_fingerprint"),
-                        check=check, profile_version=operation["params"].get("profile_version"),
-                        route_mode=operation["params"].get("route_mode", "DEFAULT"), route_id=operation["params"].get("route_id"),
-                        tailor_resume=operation["params"].get("tailor_resume", False),
-                        tailor_fact_ids=operation['params'].get('tailor_fact_ids'),
-                        tailor_fact_rewrites=operation['params'].get('tailor_fact_rewrites'),
-                        include_resume_contact=operation['params'].get('include_resume_contact',False),
-                        cover_letter_style=operation['params'].get('cover_letter_style','professional'),
-                        cover_letter_length=operation['params'].get('cover_letter_length','normal'),
-                        source_language=operation['params'].get('source_language','en'),
-                        document_language=operation['params'].get('document_language'),
-                        role_lens_id=operation['params'].get('role_lens_id'),
-                        expected_role_lens_version=operation['params'].get('expected_role_lens_version'),
-                        cover_letter_story_ids=operation['params'].get('cover_letter_story_ids'),
-                        cover_letter_story_job_fingerprint=operation['params'].get(
+                    preparation_options = {
+                        "application_registry": application_registry,
+                        "ai_evaluation_run_id": operation['params'].get('ai_evaluation_run_id'),
+                        "expected_job_fingerprint": (operation["params"].get(
+                            "preparation_priority") or {}).get("job_fingerprint"),
+                        "check": check,
+                        "profile_version": operation["params"].get("profile_version"),
+                        "tailor_resume": operation["params"].get("tailor_resume", False),
+                        "tailor_fact_ids": operation['params'].get('tailor_fact_ids'),
+                        "tailor_fact_rewrites": operation['params'].get('tailor_fact_rewrites'),
+                        "include_resume_contact": operation['params'].get(
+                            'include_resume_contact', False),
+                        "cover_letter_style": operation['params'].get(
+                            'cover_letter_style', 'professional'),
+                        "cover_letter_length": operation['params'].get(
+                            'cover_letter_length', 'normal'),
+                        "source_language": operation['params'].get('source_language', 'en'),
+                        "document_language": operation['params'].get('document_language'),
+                        "role_lens_id": operation['params'].get('role_lens_id'),
+                        "expected_role_lens_version": operation['params'].get(
+                            'expected_role_lens_version'),
+                        "cover_letter_story_ids": operation['params'].get(
+                            'cover_letter_story_ids'),
+                        "cover_letter_story_job_fingerprint": operation['params'].get(
                             'cover_letter_story_job_fingerprint'),
-                        resume_story_ids=operation['params'].get('resume_story_ids'),
-                        resume_story_job_fingerprint=operation['params'].get(
+                        "resume_story_ids": operation['params'].get('resume_story_ids'),
+                        "resume_story_job_fingerprint": operation['params'].get(
                             'resume_story_job_fingerprint'),
-                        campaign_id=operation['params'].get('campaign_id'),
-                        campaign_configuration_version=operation['params'].get(
-                            'campaign_configuration_version'))
+                        "campaign_id": operation['params'].get('campaign_id'),
+                        "campaign_configuration_version": operation['params'].get(
+                            'campaign_configuration_version'),
+                    }
+                    if operation["params"].get("application_channel_fanout") is True:
+                        route_ids = operation["params"].get(
+                            "application_channel_route_ids")
+                        if (not isinstance(route_ids, list) or len(route_ids) < 2
+                                or any(not isinstance(route_id, str) or not route_id
+                                       for route_id in route_ids)
+                                or len(set(route_ids)) != len(route_ids)):
+                            raise PreparationError(
+                                "APPLICATION_CHANNEL_FANOUT_INVALID",
+                                "The selected application channels must be reviewed again",
+                            )
+                        from services.dedupe.routes import (
+                            application_channel_policy, load_job_routes,
+                            route_channel_proof,
+                        )
+                        profile = store.profile(operation["entity_id"])
+                        current_routes = {
+                            route["id"]: route for route in load_job_routes(
+                                store, operation["params"]["job_id"],
+                                operation["entity_id"],
+                            )
+                        }
+                        proofs = [
+                            route_channel_proof(current_routes.get(route_id))
+                            for route_id in route_ids
+                        ]
+                        if (application_channel_policy(profile)
+                                != "SEPARATE_APPLICATIONS"
+                                or any(proof is None for proof in proofs)
+                                or len(set(proofs)) != len(proofs)):
+                            raise PreparationError(
+                                "APPLICATION_CHANNEL_FANOUT_STALE",
+                                "The selected application channels changed; review them again",
+                            )
+                        application_ids = []
+                        for route_id in route_ids:
+                            check()
+                            application_ids.append(prepare(
+                                store, operation["params"]["job_id"],
+                                operation["entity_id"],
+                                Path(os.environ["MJOBS_OUTPUT_DIR"]),
+                                route_mode="THIS_ROUTE", route_id=route_id,
+                                **preparation_options,
+                            ))
+                        prepared_application_id = application_ids[0]
+                    else:
+                        prepared_application_id = prepare(
+                            store, operation["params"]["job_id"],
+                            operation["entity_id"],
+                            Path(os.environ["MJOBS_OUTPUT_DIR"]),
+                            route_mode=operation["params"].get("route_mode", "DEFAULT"),
+                            route_id=operation["params"].get("route_id"),
+                            **preparation_options,
+                        )
             elif operation['kind'] == AI_EVALUATION_KIND:
                 durable_ai_result = evaluate_for_operation(store, operation, check)
             elif operation["kind"] == COMPARISON_KIND:

@@ -829,17 +829,13 @@ def test_synthetic_validation_stage_proves_contract_for_implemented_adapters(pro
 
         # Malformed per-control validity entries fail closed as REVIEW_REQUIRED.
         bad_entries = (
-            (
-                None,
-                {"valid": True},
-                {"validates": "yes", "valid": True},
-                {"validates": True},
-                {"validates": False, "valid": "yes"},
-                {"validates": 1, "valid": 1},
-                {"validates": True, "valid": True, "extra": True},
-            )
-            if provider in {"workable", "breezy", "smartrecruiters"}
-            else (None,)
+            None,
+            {"valid": True},
+            {"validates": "yes", "valid": True},
+            {"validates": True},
+            {"validates": False, "valid": "yes"},
+            {"validates": 1, "valid": 1},
+            {"validates": True, "valid": True, "extra": True},
         )
         for bad_entry in bad_entries:
             malformed = _SyntheticFormPage(
