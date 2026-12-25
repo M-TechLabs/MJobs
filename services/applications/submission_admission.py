@@ -972,11 +972,36 @@ def _authorize_transaction(
             return decision
         # MJ-REQ-140 / MJ-REQ-150: numeric per-field classification confidence gate.
         if field_confidences is not None:
+            from urllib.parse import urlsplit
             from services.applications.form_classification_receipts import (
+                _MOCK_STAGE_IDENTITIES,
                 has_acceptable_field_classification_confidence,
             )
+            from services.applications.owned_ats_execution import native_route
+            from services.applications.owned_ats_fixture import OwnedATSFixtureError
+
+            expected_identities = None
+            if application["target"] == "MOCK":
+                route_row = connection.execute(select(m.routes).where(
+                    m.routes.c.id == application["route_id"],
+                    m.routes.c.job_id == job["id"],
+                    m.routes.c.company_id == job["company_id"],
+                )).mappings().one_or_none()
+                if route_row is not None and route_row.get("provider") == "mock-ats":
+                    try:
+                        parts = urlsplit(route_row.get("url", ""))
+                        route_origin = (f"{parts.scheme}://{parts.netloc}"
+                                        if parts.scheme and parts.netloc else "")
+                        native_for_conf = (
+                            native_route(route_row, route_origin) if route_origin else None
+                        )
+                    except (TypeError, ValueError, OwnedATSFixtureError):
+                        native_for_conf = object()
+                    if native_for_conf is None:
+                        expected_identities = _MOCK_STAGE_IDENTITIES
             if not has_acceptable_field_classification_confidence(
                 field_confidences,
+                expected_identities=expected_identities,
                 minimum_confidence=policy.minimum_confidence,
             ):
                 return Decision(False, ("FIELD_CLASSIFICATION_CONFIDENCE_BELOW_THRESHOLD",))
@@ -1094,10 +1119,12 @@ def _authorize_transaction(
                 if not isinstance(preflight_payload, dict):
                     return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
                 from services.applications.form_classification_receipts import (
+                    _MOCK_STAGE_IDENTITIES,
                     _preflight_field_confidence_acceptable,
                 )
                 if not _preflight_field_confidence_acceptable(
                     preflight_payload,
+                    expected_identities=_MOCK_STAGE_IDENTITIES,
                     minimum_confidence=policy.minimum_confidence,
                 ):
                     return Decision(False, ("FIELD_CLASSIFICATION_CONFIDENCE_BELOW_THRESHOLD",))

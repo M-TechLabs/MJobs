@@ -38,13 +38,23 @@ def has_acceptable_field_classification_confidence(
     expected_identities: set[str] | frozenset[str] | None = None,
     minimum_confidence: float = DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE,
 ) -> bool:
-    """Return True iff every provided (and expected) field score meets the threshold."""
+    """Return True iff every expected field identity has an acceptable score."""
     if not _valid_confidence_score(minimum_confidence):
         return False
     threshold = float(minimum_confidence)
     if not isinstance(field_confidences, Mapping) or not field_confidences:
         return False
-    if expected_identities is not None and set(field_confidences) != set(expected_identities):
+    if (expected_identities is None
+            or isinstance(expected_identities, (str, bytes))
+            or not expected_identities):
+        return False
+    try:
+        expected = set(expected_identities)
+    except TypeError:
+        return False
+    if (not expected
+            or not all(isinstance(item, str) and bool(item) for item in expected)
+            or set(field_confidences) != expected):
         return False
     return all(
         isinstance(key, str) and bool(key)
@@ -57,6 +67,7 @@ def has_acceptable_field_classification_confidence(
 def _preflight_field_confidence_acceptable(
     preflight: object,
     *,
+    expected_identities: set[str] | frozenset[str] | None = None,
     minimum_confidence: float = DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE,
 ) -> bool:
     """Validate optional numeric field-confidence evidence carried by preflight."""
@@ -68,6 +79,7 @@ def _preflight_field_confidence_acceptable(
     if "field_confidences" in preflight:
         if not has_acceptable_field_classification_confidence(
             preflight["field_confidences"],
+            expected_identities=expected_identities,
             minimum_confidence=threshold,
         ):
             return False
@@ -109,6 +121,14 @@ _WORKFLOW_CONTROLS = {
         "confirmed": ("input", "checkbox", True, False, "synthetic_consent"),
     },
 }
+_MOCK_STAGE_IDENTITIES: frozenset[str] = frozenset(
+    {contract[1] for contract in _QUESTION_CONTROLS.values()}
+    | {
+        identity_value
+        for controls in _WORKFLOW_CONTROLS.values()
+        for identity_value in controls
+    }
+)
 _OPTIONAL_QUESTION_ABSENCE = {"optional_note": "NOT_RENDERED_BY_MOCK_FIXTURE"}
 _CONDITIONAL_QUESTION_ABSENCE = {
     "region": "RENDERED_ONLY_BY_EXPLICIT_DYNAMIC_FIXTURE_MODE",
@@ -252,7 +272,9 @@ def has_current_mock_pass(connection, application: dict, route: dict,
             and preflight.get("result") == _RESULT
             and _preflight_has_resolved_required_questions(preflight)
             and _preflight_field_confidence_acceptable(
-                preflight, minimum_confidence=minimum_field_confidence)
+                preflight,
+                expected_identities=_MOCK_STAGE_IDENTITIES,
+                minimum_confidence=minimum_field_confidence)
             and preflight.get("route_id") == route.get("id")
             and preflight.get("profile_version") == application.get("profile_version")
             and preflight.get("document_version") == application.get("document_version")

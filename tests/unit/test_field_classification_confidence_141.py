@@ -425,6 +425,75 @@ class FieldConfidenceReceiptAndAdmissionTests(unittest.TestCase):
         # Huge int in field_confidences fails closed without OverflowError.
         self.assertFalse(has_acceptable_field_classification_confidence({"email": 10**400}))
 
+    def test_partial_or_unbounded_field_confidence_maps_fail_closed(self):
+        # Without expected identities, even a high-scoring map must fail closed.
+        self.assertFalse(has_acceptable_field_classification_confidence({"email": 95.0}))
+        self.assertFalse(has_acceptable_field_classification_confidence(
+            {"email": 95.0}, expected_identities=set(),
+        ))
+        self.assertFalse(has_acceptable_field_classification_confidence(
+            {"email": 95.0}, expected_identities={"email", "name"},
+        ))
+        self.assertTrue(has_acceptable_field_classification_confidence(
+            {"email": 95.0}, expected_identities={"email"},
+        ))
+
+        questionnaire = _mock_questionnaire(self.route)
+        expected = analyze_visible_questionnaire(questionnaire)
+        observed = _rendered_stages()
+        identities = _all_stage_identities(observed)
+        fingerprint = questionnaire_fingerprint(questionnaire)
+
+        # Preflight carrying a partial high-score map fails closed in receipt and admission.
+        self._persist_preflight(fingerprint, field_confidences={"email": 95.0})
+        attempt_id = self._reserve_attempt("s-141b-partial-map")
+        self.assertTrue(record_form_classification_receipt(
+            self.store, application_id=self.application["id"], attempt_id=attempt_id,
+            route_id=self.application["route_id"],
+            profile_version=self.application["profile_version"],
+            document_version=self.application["document_version"],
+            questionnaire_sha256=fingerprint, form_valid=True,
+            confirmation_form_valid=True,
+            expected_analysis=expected, observed_analysis=observed,
+            field_confidences={key: 95.0 for key in identities},
+        ))
+        with self.store.engine.connect() as connection:
+            self.assertFalse(has_current_mock_pass(
+                connection, self.store.application(self.application["id"]),
+                self.route, attempt_id, minimum_field_confidence=80.0,
+            ))
+        decision_preflight = authorize_submission(
+            self.store, self.application["id"], 95.0,
+            policy=Policy(minimum_confidence=80.0),
+            active_attempt_id=attempt_id,
+        )
+        self.assertFalse(decision_preflight.allowed)
+        self.assertIn("FIELD_CLASSIFICATION_CONFIDENCE_BELOW_THRESHOLD", decision_preflight.reasons)
+
+        # Complete preflight + partial direct field_confidences map is also rejected.
+        self._persist_preflight(
+            fingerprint,
+            field_confidences={key: 95.0 for key in identities},
+            min_field_classification_confidence=95.0,
+        )
+        decision_direct = authorize_submission(
+            self.store, self.application["id"], 95.0,
+            policy=Policy(minimum_confidence=80.0),
+            active_attempt_id=attempt_id,
+            field_confidences={"email": 95.0},
+        )
+        self.assertFalse(decision_direct.allowed)
+        self.assertIn("FIELD_CLASSIFICATION_CONFIDENCE_BELOW_THRESHOLD", decision_direct.reasons)
+
+        # Complete direct map on the same mock route is admitted.
+        decision_ok = authorize_submission(
+            self.store, self.application["id"], 95.0,
+            policy=Policy(minimum_confidence=80.0),
+            active_attempt_id=attempt_id,
+            field_confidences={key: 95.0 for key in identities},
+        )
+        self.assertTrue(decision_ok.allowed)
+
 
 if __name__ == "__main__":
     unittest.main()
