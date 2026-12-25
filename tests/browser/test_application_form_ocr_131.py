@@ -329,7 +329,7 @@ class ApplicationFormOcrCaptureBrowserTests(unittest.TestCase):
             page.set_content(html, wait_until="domcontentloaded")
             self.assertEqual(page.locator("body").inner_text().strip(), "")
             self.assertEqual(page.locator("input, textarea, select").count(), 0)
-            image = page.locator("#mock-form").screenshot(type="png")
+            image = page.locator("#mock-form-image").screenshot(type="png")
             browser.close()
 
         result = form_ocr.execute_form_ocr(

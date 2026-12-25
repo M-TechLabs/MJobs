@@ -344,6 +344,12 @@
     ],
     "browser": [
       {
+        "reason": "Local form OCR requires bundled Tesseract in the supported Linux image",
+        "nodeids": [
+          "tests/browser/test_application_form_ocr_131.py::ApplicationFormOcrCaptureBrowserTests::test_real_browser_capture_of_custom_mock_form_runs_product_ocr"
+        ]
+      },
+      {
         "reason": "Native Windows creator-independent recovery",
         "nodeids": [
           "tests/browser/test_manual_auth_departed_recovery.py::ManualAuthDepartedRecoveryTests::test_api_departure_closed_tree_recovery_reload_then_explicit_retry"
