@@ -34,7 +34,9 @@ DISCOVERY_PROVIDERS = frozenset({
     "greenhouse", "lever", "ashby", "workable", "smartrecruiters", "jobvite", "workday",
     "recruitee",
 })
-COLLECTOR_PROVIDERS = frozenset({"greenhouse", "lever", "workable"})
+COLLECTOR_PROVIDERS = frozenset({
+    "ashby", "greenhouse", "lever", "recruitee", "smartrecruiters", "workable",
+})
 
 
 def _digest(value):

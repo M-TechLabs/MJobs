@@ -27,10 +27,10 @@ def contract(provider="synthetic"):
 
 def test_registered_public_ats_contracts_bind_evidence_endpoint_parser_and_collector():
     assert set(PUBLIC_ATS_PROVIDER_REGISTRY.contracts) == {
-        "greenhouse", "lever", "recruitee", "workable"}
+        "ashby", "greenhouse", "lever", "recruitee", "smartrecruiters", "workable"}
     assert set(PUBLIC_ATS_PROVIDER_REGISTRY.contracts).issubset(
         DEFAULT_SOURCE_ADAPTER_REGISTRY.providers())
-    for provider in ("greenhouse", "lever", "recruitee", "workable"):
+    for provider in ("ashby", "greenhouse", "lever", "recruitee", "smartrecruiters", "workable"):
         selected = public_ats_provider_contract(provider)
         assert selected is not None
         assert selected.tenant_evidence.startswith("services.ats_detection.board_links.")

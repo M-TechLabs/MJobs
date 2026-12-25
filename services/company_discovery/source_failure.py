@@ -27,7 +27,9 @@ from services.company_discovery.sources import _url
 from workers.dispatch import enqueue_operation
 
 
-FIRST_PARTY_PROVIDERS = frozenset({"greenhouse", "lever", "workable"})
+FIRST_PARTY_PROVIDERS = frozenset({
+    "ashby", "greenhouse", "lever", "recruitee", "smartrecruiters", "workable",
+})
 STRUCTURAL_FAILURES = frozenset({
     "SOURCE_HTTP_404",
     "SOURCE_HTTP_410",
