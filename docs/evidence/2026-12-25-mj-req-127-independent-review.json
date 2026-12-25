@@ -1,0 +1,535 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-127",
+  "issue": "https://github.com/M-TechLabs/MJobs/issues/128",
+  "recorded_at_utc": "2026-12-25T09:44:52Z",
+  "reviewer": {
+    "agent": "Claude Code (Orca dispatched worker), task_d32952ba3aee",
+    "model": "claude-sonnet-5-6",
+    "independence": "This task authored none of the product or test changes in PRs #1895, #1915, #2088 or #1951. It is an AI review, not a human review, and not the integration owner's acceptance decision."
+  },
+  "source": {
+    "repository": "M-TechLabs/MJobs",
+    "tested_commit": "7bb85e75f22b588663216669df0097ffe03ac55c",
+    "tested_tree": "d5222a29cbc53f5eeba2e81ad48de0f2187a83c2",
+    "note": "Code reading started at d6c7e162c63c83bda1a7bf61782c1b28feb6b995. origin/main then advanced to the tested commit; the diff between the two is PR #2160 (company-claim sources in cover-letter review, with web, browser-companion, documents, docs and test changes) and changes none of the files listed under files_opened. Local tests were rerun at the tested commit."
+  },
+  "related_prs_from_api": [
+    {
+      "pr": 1895,
+      "merged": true,
+      "head": "9d5dac0a5ffabd522a1e8fd1949318e136d4f1ed",
+      "merge_commit": "bf2ed4f93ef5b040f08a577190c4454e486a2c62",
+      "merged_at": "2026-12-21T21:58:54Z"
+    },
+    {
+      "pr": 1915,
+      "merged": true,
+      "head": "fba1d499fed1c6072097eed760e61d48775ac1b0",
+      "merge_commit": "40577d69e23c715831470d97011ec29f9c19f2f9",
+      "merged_at": "2026-12-24T15:23:38Z"
+    },
+    {
+      "pr": 2088,
+      "merged": true,
+      "head": "666498e60baac040ed339cf4d00fd5cbe8853cea",
+      "merge_commit": "92cae9896abb666900ae504fc581eaa7fb342c5d",
+      "merged_at": "2026-12-24T20:21:19Z"
+    },
+    {
+      "pr": 1951,
+      "merged": true,
+      "head": "c346eb4018ce1f4c610aa4be46ebb82132866157",
+      "merge_commit": "1115d2d649c93a83d74003087395b7cb8b2f5d2d",
+      "merged_at": "2026-12-24T20:36:34Z"
+    }
+  ],
+  "files_opened": {
+    "read_in_full": [
+      "services/credentials/connection.py",
+      "services/credentials/vault.py",
+      "apps/api/credential_errors.py",
+      "services/notifications/credential_acl.py",
+      "services/applications/browser_profiles.py",
+      "cli/init_env.py",
+      "cli/provision_database.py",
+      "workers/structured_logging.py",
+      "services/notifications/providers/private_http.py"
+    ],
+    "read_in_part": [
+      "services/documents/private_storage.py",
+      "services/notifications/configuration.py",
+      "services/ai/provider_credentials.py",
+      "services/applications/debug_capture.py",
+      "apps/api/gmail_verification.py",
+      "apps/api/main.py",
+      "workers/main.py",
+      "workers/dispatch.py",
+      "workers/tasks.py",
+      "cli/migration_precondition.py",
+      "Start-MJobs.ps1",
+      "compose.yml",
+      "tests/unit/test_start_mjobs.py"
+    ],
+    "prior_records_read_as_context": [
+      "docs/evidence/2026-12-22-mj-req-127-acceptance-gaps.md",
+      "docs/evidence/2026-12-24-mj-req-127-windows-private-files.md",
+      "docs/evidence/2026-12-24-mj-req-127-acceptance-evidence.json"
+    ],
+    "requirement_text": "docs/spec/source/MJobs_Startup_Prompt.original.md lines 4099-4116",
+    "seen_only_as_search_results": [
+      "packages/persistence/store.py",
+      "services/applications/browser_capture.py",
+      "services/notifications/providers/discord.py",
+      "services/notifications/providers/slack.py",
+      "services/notifications/providers/ntfy.py",
+      "cli/local_backup.py"
+    ]
+  },
+  "observations": [
+    "CredentialCipher uses AES-256-GCM with a random 12-byte nonce and binds profile ID and provider as associated data; its errors carry fixed codes.",
+    "credential_error_boundary replaces unexpected exceptions with fixed codes and raises 'from None'. The Gmail routes use their own route class that logs only the exception class name.",
+    "Store creates its SQLAlchemy engine with hide_parameters=True. The engines in cli/provision_database.py and cli/migration_precondition.py do not set it; provision_database.main catches Exception and prints a fixed message. Other callers of migrate_guarded were not reviewed.",
+    "The provider connection probe reads only the response status and returns fixed codes.",
+    "private_webhook_http suppresses httpx/httpcore records during Discord and Slack delivery.",
+    "Notification token and SMTP password files: links, non-regular files and, off Windows, group/other bits or another owner are rejected; on Windows the open file is restricted to the current user before it is read.",
+    "cli/init_env.py restricts the new .env before writing secrets; cli/provision_database.py sets 0600 on the runtime database URL file before writing it.",
+    "Gap: services/applications/debug_capture.py creates its capture directories and JSON files with default permissions (mkdir without a mode, Path.write_text), and neither it nor browser_capture.py was found to call chmod or private_storage. The screenshot helper is named capture_redacted_screenshot; its redaction was not reviewed, and whether any capture can hold one of the five secret categories, and what protects the capture root in deployment, were not verified."
+  ],
+  "local_validation": {
+    "host": "Windows 11, Python 3.12.10",
+    "runs": [
+      {
+        "started_utc": "2026-12-25T09:43:38Z",
+        "ended_utc": "2026-12-25T09:44:01Z",
+        "commit": "7bb85e75f22b588663216669df0097ffe03ac55c",
+        "command": "python -m pytest -q -rs -p no:cacheprovider tests/unit/test_mj_req_127_windows_private_files.py tests/unit/test_mj_req_127_credential_logging_boundary.py tests/unit/test_credential_store.py tests/unit/test_browser_profile_privacy.py tests/unit/test_notification_credential_acl_restriction.py tests/unit/test_init_env.py tests/integration/test_browser_profile_acl_windows.py tests/integration/test_mj_req_127_browser_session_lifecycle.py tests/integration/test_named_browser_profile.py tests/integration/test_mj_req_127_secret_category_logs.py",
+        "result": "PASS",
+        "summary": "78 passed, 3 skipped (POSIX directory-mode admission), 35 subtests passed"
+      },
+      {
+        "started_utc": "2026-12-25T09:44:01Z",
+        "ended_utc": "2026-12-25T09:44:09Z",
+        "commit": "7bb85e75f22b588663216669df0097ffe03ac55c",
+        "command": "MJOBS_WINDOWS_BROWSER_READMISSION_127=1 python -m pytest -q -rs -p no:cacheprovider tests/browser/test_windows_browser_profile_readmission_127.py tests/unit/test_start_mjobs.py",
+        "result": "PASS",
+        "summary": "7 passed, 8 subtests passed"
+      }
+    ]
+  },
+  "hosted_ci": {
+    "source": "gh api, read at recorded_at_utc",
+    "merge_queue_run": {
+      "id": 51762082675,
+      "name": "CI - fast",
+      "event": "merge_group",
+      "head_sha": "7bb85e75f22b588663216669df0097ffe03ac55c",
+      "status": "completed",
+      "conclusion": "success",
+      "run_attempt": 1,
+      "created_at": "2026-12-25T09:20:54Z",
+      "updated_at": "2026-12-25T09:41:33Z"
+    },
+    "jobs": [
+      {
+        "id": 160019418785,
+        "name": "Scope / heavy jobs needed",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:20:57Z",
+        "completed_at": "2026-12-25T09:21:05Z"
+      },
+      {
+        "id": 160019419160,
+        "name": "Dependency review worker / Dependencies / introduced vulnerabilities",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:20:57Z",
+        "completed_at": "2026-12-25T09:21:08Z"
+      },
+      {
+        "id": 160019419433,
+        "name": "Secret scan worker / Security / secret scan",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:20:57Z",
+        "completed_at": "2026-12-25T09:21:13Z"
+      },
+      {
+        "id": 160019490612,
+        "name": "Python / unit and integrity",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:21:08Z",
+        "completed_at": "2026-12-25T09:25:46Z"
+      },
+      {
+        "id": 160019490616,
+        "name": "Web / Vitest and production build",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:21:07Z",
+        "completed_at": "2026-12-25T09:22:36Z"
+      },
+      {
+        "id": 160019490718,
+        "name": "Repository / policy and docs",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:21:07Z",
+        "completed_at": "2026-12-25T09:21:21Z"
+      },
+      {
+        "id": 160019491196,
+        "name": "Connected acceptance worker / Scope / heavy jobs needed",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:21:08Z",
+        "completed_at": "2026-12-25T09:21:18Z"
+      },
+      {
+        "id": 160019491258,
+        "name": "Integration worker / Scope / heavy jobs needed",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:21:11Z",
+        "completed_at": "2026-12-25T09:21:25Z"
+      },
+      {
+        "id": 160019580539,
+        "name": "Connected acceptance worker / Disposable Compose / mock end-to-end (run)",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:21:23Z",
+        "completed_at": "2026-12-25T09:32:04Z"
+      },
+      {
+        "id": 160019626509,
+        "name": "Integration worker / Integration / shard 0",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:22:52Z",
+        "completed_at": "2026-12-25T09:34:38Z"
+      },
+      {
+        "id": 160019626547,
+        "name": "Integration worker / Integration / shard 5",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:22:53Z",
+        "completed_at": "2026-12-25T09:32:31Z"
+      },
+      {
+        "id": 160019626605,
+        "name": "Integration worker / Integration / shard 6",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:23:05Z",
+        "completed_at": "2026-12-25T09:34:19Z"
+      },
+      {
+        "id": 160019626627,
+        "name": "Integration worker / Integration / shard 4",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:22:51Z",
+        "completed_at": "2026-12-25T09:33:56Z"
+      },
+      {
+        "id": 160019626628,
+        "name": "Integration worker / Integration / shard 1",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:22:39Z",
+        "completed_at": "2026-12-25T09:36:36Z"
+      },
+      {
+        "id": 160019626635,
+        "name": "Integration worker / Integration / shard 3",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:25:10Z",
+        "completed_at": "2026-12-25T09:38:42Z"
+      },
+      {
+        "id": 160019626646,
+        "name": "Integration worker / Integration / shard 2",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:24:45Z",
+        "completed_at": "2026-12-25T09:38:03Z"
+      },
+      {
+        "id": 160019626658,
+        "name": "Integration worker / Integration / shard 7",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:24:26Z",
+        "completed_at": "2026-12-25T09:37:02Z"
+      },
+      {
+        "id": 160024004134,
+        "name": "Connected acceptance worker / Disposable Compose / mock end-to-end",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:32:12Z",
+        "completed_at": "2026-12-25T09:32:14Z"
+      },
+      {
+        "id": 160026699885,
+        "name": "Integration worker / Integration / PostgreSQL and Redis",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:39:07Z",
+        "completed_at": "2026-12-25T09:39:17Z"
+      },
+      {
+        "id": 160026933276,
+        "name": "CI / required",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T09:41:21Z",
+        "completed_at": "2026-12-25T09:41:32Z"
+      }
+    ],
+    "artifact_ids": {
+      "integration-results-2": 17840173300,
+      "integration-results-5": 17840030803,
+      "integration-results-6": 17839996787,
+      "integration-results-4": 17839977963,
+      "integration-results-1": 17839854277,
+      "integration-results-3": 17839138643,
+      "integration-results-0": 17838909113,
+      "integration-results-7": 17838569916,
+      "unit-results": 17838568478
+    },
+    "requirement_related_results_from_junit": {
+      "tests/integration/test_application_log_privacy.py": {
+        "passed": 8
+      },
+      "tests/integration/test_backup_credential_recoverability_postgres.py": {
+        "passed": 1
+      },
+      "tests/integration/test_browser_profile_acl_windows.py": {
+        "skipped": 7
+      },
+      "tests/integration/test_credential_error_privacy.py": {
+        "passed": 23
+      },
+      "tests/integration/test_discord_credential_wire_recovery.py": {
+        "passed": 2
+      },
+      "tests/integration/test_gmail_verification_api.py": {
+        "passed": 6
+      },
+      "tests/integration/test_gmail_verification_migration.py": {
+        "passed": 2
+      },
+      "tests/integration/test_mj_req_127_browser_session_lifecycle.py": {
+        "passed": 2
+      },
+      "tests/integration/test_mj_req_127_secret_category_logs.py": {
+        "passed": 12
+      },
+      "tests/integration/test_mock_browser_profile_refusal_172.py": {
+        "passed": 1
+      },
+      "tests/integration/test_named_browser_profile.py": {
+        "passed": 1
+      },
+      "tests/integration/test_profile_ai_credentials.py": {
+        "passed": 17
+      },
+      "tests/integration/test_profile_ai_credentials_postgres.py": {
+        "passed": 16
+      },
+      "tests/integration/test_protected_config_credential_recovery.py": {
+        "passed": 2
+      },
+      "tests/integration/test_provider_credential_connection_bounds.py": {
+        "passed": 15
+      },
+      "tests/integration/test_provider_credential_timeout_api.py": {
+        "passed": 1
+      },
+      "tests/integration/test_provider_credentials_api.py": {
+        "passed": 7
+      },
+      "tests/integration/test_provider_credentials_migration.py": {
+        "passed": 2
+      },
+      "tests/unit/test_backup_credential_restore.py": {
+        "passed": 3
+      },
+      "tests/unit/test_browser_debug_capture.py": {
+        "passed": 21
+      },
+      "tests/unit/test_browser_profile_acl.py": {
+        "passed": 35
+      },
+      "tests/unit/test_browser_profile_configuration.py": {
+        "passed": 25
+      },
+      "tests/unit/test_browser_profile_metadata.py": {
+        "passed": 47
+      },
+      "tests/unit/test_browser_profile_privacy.py": {
+        "passed": 13,
+        "skipped": 10
+      },
+      "tests/unit/test_credential_connection_bounds.py": {
+        "passed": 5
+      },
+      "tests/unit/test_credential_store.py": {
+        "passed": 5
+      },
+      "tests/unit/test_database_exception_privacy.py": {
+        "passed": 1
+      },
+      "tests/unit/test_email_provider.py": {
+        "passed": 22
+      },
+      "tests/unit/test_gmail_verification.py": {
+        "passed": 17
+      },
+      "tests/unit/test_init_env.py": {
+        "passed": 7
+      },
+      "tests/unit/test_linux_launcher.py": {
+        "passed": 10
+      },
+      "tests/unit/test_mj_req_127_credential_logging_boundary.py": {
+        "passed": 5
+      },
+      "tests/unit/test_mj_req_127_posix_secret_file_modes.py": {
+        "passed": 14
+      },
+      "tests/unit/test_mj_req_127_windows_private_files.py": {
+        "skipped": 14
+      },
+      "tests/unit/test_notification_credential_acl_restriction.py": {
+        "passed": 5
+      },
+      "tests/unit/test_notification_credential_compatibility.py": {
+        "passed": 120
+      },
+      "tests/unit/test_notification_credential_file_safety.py": {
+        "passed": 36
+      },
+      "tests/unit/test_notification_credential_selectors.py": {
+        "passed": 196
+      },
+      "tests/unit/test_notification_credential_stability.py": {
+        "passed": 37
+      },
+      "tests/unit/test_start_mjobs.py": {
+        "passed": 5,
+        "skipped": 1
+      },
+      "tests/unit/test_validation_error_privacy.py": {
+        "passed": 4
+      },
+      "tests/unit/test_webhook_private_http.py": {
+        "passed": 5
+      }
+    },
+    "requirement_related_skips": [
+      {
+        "file": "tests/integration/test_browser_profile_acl_windows.py",
+        "reason": "Windows DACL behaviour",
+        "count": 7
+      },
+      {
+        "file": "tests/unit/test_browser_profile_privacy.py",
+        "reason": "Windows ACL admission required",
+        "count": 5
+      },
+      {
+        "file": "tests/unit/test_browser_profile_privacy.py",
+        "reason": "Windows cookie-file ACL admission",
+        "count": 3
+      },
+      {
+        "file": "tests/unit/test_browser_profile_privacy.py",
+        "reason": "Windows cookie-path reparse admission",
+        "count": 1
+      },
+      {
+        "file": "tests/unit/test_browser_profile_privacy.py",
+        "reason": "Windows file-handle confinement",
+        "count": 1
+      },
+      {
+        "file": "tests/unit/test_mj_req_127_windows_private_files.py",
+        "reason": "Native Windows owner-only file ACL check",
+        "count": 14
+      },
+      {
+        "file": "tests/unit/test_start_mjobs.py",
+        "reason": "Windows ACL restriction is Windows-only",
+        "count": 1
+      }
+    ],
+    "junit_selection": "Test files under tests/unit and tests/integration whose names match the credential, browser-profile, log-privacy, Gmail, email, .env and launcher patterns; not every test in the run.",
+    "push_runs_on_tested_commit_at_recording": [
+      {
+        "id": 51764727885,
+        "name": "MJobs deployment candidate",
+        "event": "push",
+        "status": "in_progress",
+        "conclusion": null
+      },
+      {
+        "id": 51764727884,
+        "name": "Secret scan - reviewed history",
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 51764727961,
+        "name": "Documentation site",
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 51764727925,
+        "name": "CI - fast",
+        "event": "push",
+        "status": "in_progress",
+        "conclusion": null
+      }
+    ]
+  },
+  "acceptance": {
+    "result": "PARTIAL",
+    "criteria": [
+      {
+        "criterion": "Never place passwords, cookies, tokens, API secrets or session credentials into normal logs.",
+        "result": "PARTIAL",
+        "evidence": "The log-privacy tests listed above passed for the paths they exercise, and no secret logging was seen in the code read. Not every log site, route or process was audited."
+      },
+      {
+        "criterion": "Use server-side secrets and appropriate file permissions.",
+        "result": "PARTIAL",
+        "evidence": "Encrypted server-side credential storage and the permission checks on .env, notification credential files and browser profiles are covered by passing tests (POSIX in the hosted run, Windows locally). Debug-capture permissions are a gap or at least unverified, and backup artifact permissions were not reviewed."
+      }
+    ]
+  },
+  "not_run": [
+    "Full unit or integration suites and the frontend build locally.",
+    "Local PostgreSQL, Linux container, Docker and gitleaks runs; the hosted jobs above are the only evidence cited for Linux, PostgreSQL and secret scanning.",
+    "RQ's own failed-job traceback logging, uvicorn access logging across all routes, reverse proxy, cloudflared and OS logs.",
+    "Backup and restore artifact permissions.",
+    "Real .env, credential files, browser profiles, provider or mailbox credentials.",
+    "Independent human review; review of this record itself by a second reviewer."
+  ],
+  "commands_run": [
+    "python -m tools.agent_context bootstrap --task MJ-REQ-127",
+    "gh issue view 128, gh pr view 2163 (context only)",
+    "git fetch, log, diff, ls-files, grep, and file reads (cat, sed, grep)",
+    "gh api for PRs, workflow runs, jobs and artifacts; gh run download for the unit and integration JUnit artifacts, parsed with a throwaway script",
+    "the two pytest commands under local_validation (also run earlier at d6c7e162c with the same pass and skip counts)"
+  ]
+}
