@@ -153,6 +153,27 @@ describe('ProfileLedger (Career Ledger #1851)', () => {
     expect(html).not.toContain('<select multiple');
   });
 
+  it('offers an opt-in policy for separately tracking evidence-proven application channels', () => {
+    const html = renderToStaticMarkup(<ProfileLedger {...makeProps()} />);
+    expect(html).toContain('Applications across distinct submission channels');
+    expect(html).toContain('Keep one application');
+    expect(html).toContain('Track each proven channel separately');
+    expect(html).toContain('This preference never submits an application.');
+    expect(html).toContain('value="SINGLE_APPLICATION" selected');
+  });
+
+  it('sends the selected channel policy through the existing profile save flow', () => {
+    const onPreferenceChange = vi.fn();
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    act(() => root.render(<ProfileLedger {...makeProps({ onPreferenceChange })} />));
+    const select = host.querySelector('#application-channel-policy') as HTMLSelectElement;
+    select.value = 'SEPARATE_APPLICATIONS';
+    act(() => select.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(onPreferenceChange).toHaveBeenCalledWith('application_channel_policy', 'SEPARATE_APPLICATIONS');
+    act(() => root.unmount());
+  });
+
   it('prioritizes daily career editing for saved profiles and Contact first for new profiles', () => {
     const savedHtml = renderToStaticMarkup(<ProfileLedger {...makeProps()} />);
     expect(savedHtml.indexOf('id="profile-facts"')).toBeLessThan(savedHtml.indexOf('id="profile-answers"'));
