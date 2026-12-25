@@ -439,21 +439,13 @@ class OperationCancellationCommitTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertTrue(local.pending())
 
-    def test_watcher_waits_for_unresolved_commit_without_durable_read(self):
+    def test_watcher_bounded_wait_skips_durable_read_for_never_resolving_commit(self):
         identifier = self.seed()
         local = operations.register_operation_cancellation(identifier)
         self.addCleanup(operations.unregister_operation_cancellation, identifier, local)
         attempt = local.stage()
         self.addCleanup(attempt.resolve, False)
-        wait_entered = threading.Event()
-        observed_timeouts = []
         outcomes = []
-        original_wait = local.wait_for_commit
-
-        def observe_wait(*args, **kwargs):
-            observed_timeouts.append(kwargs.get("timeout", 1))
-            wait_entered.set()
-            return original_wait(*args, **kwargs)
 
         def watcher():
             try:
@@ -464,25 +456,22 @@ class OperationCancellationCommitTests(unittest.TestCase):
             except BaseException as error:
                 outcomes.append(type(error).__name__)
 
-        with patch.object(local, "wait_for_commit", side_effect=observe_wait):
+        with self.store.engine.connect() as blocker:
+            blocker.exec_driver_sql("BEGIN EXCLUSIVE")
             watcher_thread = threading.Thread(
-                target=watcher, name="mjobs-remoteok-cancellation", daemon=True,
+                target=watcher, name="mjobs-request-deadline", daemon=True,
             )
             watcher_thread.start()
             try:
-                self.assertTrue(wait_entered.wait(5), "Owned watcher never awaited commit")
-                self.assertEqual(observed_timeouts, [None])
-                with self.store.engine.connect() as blocker:
-                    blocker.exec_driver_sql("BEGIN EXCLUSIVE")
-                    self.assertTrue(
-                        watcher_thread.is_alive(),
-                        "Watcher fell through to a durable read while commit was unresolved",
-                    )
+                watcher_thread.join(5)
+                self.assertFalse(
+                    watcher_thread.is_alive(),
+                    "Watcher stalled on an unresolved cancellation commit",
+                )
             finally:
                 attempt.resolve(True)
                 watcher_thread.join(5)
-        self.assertFalse(watcher_thread.is_alive())
-        self.assertEqual(outcomes, ["CANCELLED"])
+        self.assertEqual(outcomes, ["RUNNING"])
 
     def assert_execution_thread_negative_control(self, *, precommit_delay=0):
         # A non-watcher name takes the real SQL path and must trip the read-lock

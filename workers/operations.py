@@ -90,14 +90,13 @@ class _LocalCancellation:
         return attempt
 
     def wait_for_commit(self, timeout=1):
-        deadline = None if timeout is None else time.monotonic() + timeout
+        deadline = time.monotonic() + timeout
         while True:
             with self._lock:
                 attempt = self._attempt
             if attempt is None:
                 return False
-            remaining = None if deadline is None else max(0, deadline - time.monotonic())
-            if not attempt.resolved.wait(remaining):
+            if not attempt.resolved.wait(max(0, deadline - time.monotonic())):
                 return False
             if attempt.committed:
                 return True
@@ -106,10 +105,11 @@ class _LocalCancellation:
                     return False
             # A failed attempt may already have a successor. Observe that
             # transaction without restarting this call's finite wait budget.
-            if deadline is not None and time.monotonic() >= deadline:
+            if time.monotonic() >= deadline:
                 return False
 
     def pending(self):
+        """Return whether the latest staged cancellation attempt is unresolved."""
         with self._lock:
             attempt = self._attempt
         return attempt is not None and not attempt.resolved.is_set()
@@ -597,15 +597,18 @@ def check_cancelled(store, operation_id, attempt_count=None, local_cancellation=
                 "mjobs-request-deadline", "mjobs-greenhouse-cancellation",
                 "mjobs-remotive-cancellation", "mjobs-remoteok-cancellation",
                 "mjobs-wwr-cancellation",
-            }
-            and local_cancellation.wait_for_commit(timeout=None)):
+            }):
         # The staged token pauses this watcher's SQLite polling, but only a
         # committed transaction authorizes request-owned I/O interruption.
-        # Wait until the attempt resolves: a time-limited wait that fell
-        # through to the durable read while the writer transaction was still
-        # open would contend with its lock and misreport unavailable control.
+        if local_cancellation.wait_for_commit():
+            raise OperationCancelled("Operation no longer authorized to continue")
+        if local_cancellation.pending():
+            # The bounded wait slice expired while the cancellation transaction
+            # is still unresolved. Skip the durable read for this slice instead
+            # of stalling without a bound or contending with the in-flight
+            # SQLite writer; the watcher loop retries on its next poll.
+            return
         # Execution threads always read the durable row below.
-        raise OperationCancelled("Operation no longer authorized to continue")
     row = _read_operation_control(store, operation_id)
     if (row.cancel_requested or row.state != "RUNNING"
             or not row.lease_expires_at or row.lease_expires_at <= now()
