@@ -1,14 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MJobs accepted 289 of 366 requirements; 48 partial, 29 not run, 79.0% accepted; matrix as of 2026-12-25T11:57:46Z" viewBox="0 0 900 176" width="900" height="176">
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MJobs accepted 327 of 366 requirements; 26 partial, 13 not run, 89.3% accepted; matrix as of 2026-12-25T22:07:00Z" viewBox="0 0 900 176" width="900" height="176">
   <title>MJobs verified requirement acceptance</title>
   <rect x="0" y="0" width="900" height="176" rx="12" fill="#101113"/>
   <g font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif">
     <text x="30" y="35" font-size="16" font-weight="600" letter-spacing="0.5" fill="#AFB7C4">MJOBS — VERIFIED REQUIREMENT ACCEPTANCE</text>
-    <text x="30" y="77" font-size="31" font-weight="700" fill="#F7FAFD">289 / 366</text>
+    <text x="30" y="77" font-size="31" font-weight="700" fill="#F7FAFD">327 / 366</text>
     <text x="205" y="76" font-size="17" fill="#D0D5DD">original requirements fully accepted</text>
     <rect x="30" y="98" width="838" height="12" rx="6" fill="#303238"/>
-    <rect x="30" y="98" width="661.7" height="12" rx="6" fill="#27B56E"/>
-    <text x="30" y="139" font-size="15" fill="#CBD0D9">48 partial · 29 not yet validated</text>
-    <text x="868" y="139" text-anchor="end" font-size="16" font-weight="700" fill="#F3F5F8">79.0%</text>
-    <text x="30" y="162" font-size="11" fill="#939AA6">Canonical matrix checkpoint: 2026-12-25T11:57:46Z · no inference from unmerged work</text>
+    <rect x="30" y="98" width="748.7" height="12" rx="6" fill="#27B56E"/>
+    <text x="30" y="139" font-size="15" fill="#CBD0D9">26 partial · 13 not yet validated</text>
+    <text x="868" y="139" text-anchor="end" font-size="16" font-weight="700" fill="#F3F5F8">89.3%</text>
+    <text x="30" y="162" font-size="11" fill="#939AA6">Canonical matrix checkpoint: 2026-12-25T22:07:00Z · no inference from unmerged work</text>
   </g>
 </svg>

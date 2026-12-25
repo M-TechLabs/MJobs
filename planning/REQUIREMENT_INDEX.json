@@ -655,7 +655,7 @@
       "priority": "P1",
       "area": "core_search_model",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-017.F01",
@@ -1087,7 +1087,7 @@
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-056",
@@ -1127,7 +1127,7 @@
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-061",
@@ -1279,7 +1279,7 @@
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-063.D17",
@@ -1335,7 +1335,7 @@
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-065",
@@ -1415,7 +1415,7 @@
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-075",
@@ -1431,7 +1431,7 @@
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-077",
@@ -1455,7 +1455,7 @@
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-080",
@@ -1495,7 +1495,7 @@
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-085",
@@ -1655,7 +1655,7 @@
       "priority": "P3",
       "area": "career_profile_documents",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-105",
@@ -1767,7 +1767,7 @@
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-113",
@@ -1775,7 +1775,7 @@
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-114",
@@ -1831,7 +1831,7 @@
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-121",
@@ -1855,7 +1855,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.A02",
@@ -1863,7 +1863,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.A03",
@@ -1871,7 +1871,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.A04",
@@ -1879,7 +1879,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.A05",
@@ -1887,7 +1887,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.A06",
@@ -1895,7 +1895,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.A07",
@@ -1903,7 +1903,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.A08",
@@ -1911,7 +1911,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.A09",
@@ -1919,7 +1919,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.A10",
@@ -1927,7 +1927,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.L01",
@@ -1943,7 +1943,7 @@
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.L03",
@@ -1951,7 +1951,7 @@
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.L04",
@@ -1959,7 +1959,7 @@
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.L05",
@@ -1967,7 +1967,7 @@
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122.L06",
@@ -1975,7 +1975,7 @@
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-123",
@@ -1991,7 +1991,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "bookkeeping",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-125",
@@ -2007,7 +2007,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-127",
@@ -2055,7 +2055,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-133",
@@ -2063,7 +2063,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-134",
@@ -2095,7 +2095,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-138",
@@ -2215,7 +2215,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-153",
@@ -2535,7 +2535,7 @@
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-193",
@@ -2831,7 +2831,7 @@
       "priority": "P1",
       "area": "test_harness",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-225",
@@ -2911,7 +2911,7 @@
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-235",
@@ -3423,7 +3423,7 @@
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-299",
@@ -3443,9 +3443,9 @@
     }
   ],
   "summary": {
-    "PASS": 330,
-    "NOT_RUN": 33,
-    "PARTIAL": 62
+    "PASS": 368,
+    "NOT_RUN": 17,
+    "PARTIAL": 40
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

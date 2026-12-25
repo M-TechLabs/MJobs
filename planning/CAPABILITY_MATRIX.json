@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-25T11:57:46Z",
+  "timestamp": "2026-12-25T22:07:00Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -100,9 +100,12 @@
         "docs/evidence/2026-11-03-webpro-1e2ff1-cohort/source-execution.json",
         "docs/evidence/2026-11-03-webpro-23e5-cold-ssl/source-execution.json",
         "docs/evidence/2026-11-03-webpro-1e2ff1-cohort-refresh/independent-cold-ssl-review.json",
-        "docs/evidence/2026-12-14-mj-req-004-resume-extraction-cancellation.json"
+        "docs/evidence/2026-12-14-mj-req-004-resume-extraction-cancellation.json",
+        "docs/evidence/2026-12-05-mj-req-004-merged-rq-timeouts-518060e2.md",
+        "verification.md",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Historical checkpoint: The credential timeout outcome is now shown in AI Settings using fixed safe copy; connected UI distinguishes provider timeout from invalid credential and network unavailability. Provider calls remain synthetic/mocked. Broader timeouts/retries across all external operations remain incomplete. Scoped provider response cancellation now interrupts blocked socket reads for OpenAI-compatible, OpenAI, Azure OpenAI and Local Endpoint. Synthetic Linux transport, durable SQLite API/worker cancellation and mounted browser cancellation PASS; full external-operation acceptance remains PARTIAL. HTTP AI response bodies now obey the remaining request deadline even while bytes trickle continuously. Five-provider real loopback transport and durable timeout/no-partial-result readback PASS locally. Connected pre-response-header reads now share the request deadline and cancellation guard across all five HTTP AI providers, with real TCP/TLS loopback and durable terminal-state proof. DNS/TCP/TLS establishment before stream exposure and broader external-operation acceptance remain PARTIAL. Current verified campaign closeout: Current campaign PR662 adds executed bounded DNS/TCP/TLS establishment/deadline/cancellation and synthetic loopback/durable terminal-state proof; prior connection-establishment limitation is superseded for this slice. Broader external-operation parent remains PARTIAL; no whole-parent approval or live-provider/paid-inference execution claimed.\n\n2026-11-01 Pro reliability acceptance at source 9993b184f90c6e46210dc441d28bdd61bd20b321, protected PR #879: Retain the existing broader external-operation parent limitation. Frontend deadlines, native DOM capture bounds and real loopback socket tests prove bounded slices only; they do not establish all external-operation timeout/retry/cancellation criteria. Raw CDP bytes are decoded before retained-size caps, and synchronous diagnostic filesystem work is checkpointed rather than hard-preempted. Criterion and merge proof: docs/evidence/2026-11-01-pro-reliability/criteria.json; delivery: docs/evidence/2026-11-01-pro-reliability-delivery.json. Deployment is recorded separately.\n\n2026-11-02 verified partial progress at source 2e0f3df8f6952088b39fc494f9cd38838b020af4: Verified updater subprocess deadlines, combined stdout/stderr byte cap, cancellation, pipe/child cleanup and safe fixed diagnostics are deployed. Complete bounds for raw CDP decoding, synchronous filesystem work and browser-context cleanup remain unproven.\n\n2026-11-02 Pro boundaries, protected source e67c5dfcb14bfb126a93170819e2f5bd875665ec: Additional verified PARTIAL slice: transaction-local PostgreSQL/SQLite control-query limits, a database-independent request socket clock, ownership-safe cancellation, fixed unavailable-authority classification and source-worker BLOCKED propagation are protected-merged and deployed. Actual lock/network regression cases and full required CI passed. Pool checkout, connect/DNS/network black holes, arbitrary callbacks, recovery/finalization writes and the full original external-operation boundary remain unproved.\n\n2026-11-03 webpro-89c21f / PR894: exact source b78e40517f239f26b575c746acf744361a704373 adds a one-second Store QueuePool capacity wait. Real SQLite/PostgreSQL saturation, caller transaction preservation, capacity return, disposal/recreation and durable worker BLOCKED readback after capacity returns passed (75 tests and 22 subtests, zero skips). Constructor-time dialect selection preserves memory SQLite and pool capacity. This supersedes only the queue-capacity waiting gap; connect/DNS/pre-ping/network/reset/recovery/finalization bounds remain unproved. All Store queue callers can fail sooner under sustained exhaustion. Parent remains PARTIAL; updated candidate CI, protected merge and deployment are recorded separately in PR894.\n\n2026-11-03 cold-SSL fixture correction: the original hosted missing-phase failure is retained and independently reproduced. Frozen910/77c137a2 (sourceb7bb430d) separates controlled cold-SSL deadline accounting from a real-clock timeout before SSL starts; the real SSL factory, single0.8s deadline, zero-connect/HTTP and reopened durable timeout oracles remain. Owner source18 tests+11subtests and independent5 tests+3subtests pass; published test blob is exact. This is not real cold trust-store latency measurement or full004 acceptance. Fresh combined candidate/protected verification remains pending; PARTIAL and all earlier evidence remain.\n\nResume extraction observes the existing operation cancellation and deadline while projecting contact data, facts and review dates. The worker leaves the cancelled or timed-out intent terminal and writes no review result. The upload and profile remain intact. A fresh explicit intent completes. Scoped local SQLite, parser and worker evidence advances #5, which remains PARTIAL.",
+      "note": "Historical checkpoint: The credential timeout outcome is now shown in AI Settings using fixed safe copy; connected UI distinguishes provider timeout from invalid credential and network unavailability. Provider calls remain synthetic/mocked. Broader timeouts/retries across all external operations remain incomplete. Scoped provider response cancellation now interrupts blocked socket reads for OpenAI-compatible, OpenAI, Azure OpenAI and Local Endpoint. Synthetic Linux transport, durable SQLite API/worker cancellation and mounted browser cancellation PASS; full external-operation acceptance remains PARTIAL. HTTP AI response bodies now obey the remaining request deadline even while bytes trickle continuously. Five-provider real loopback transport and durable timeout/no-partial-result readback PASS locally. Connected pre-response-header reads now share the request deadline and cancellation guard across all five HTTP AI providers, with real TCP/TLS loopback and durable terminal-state proof. DNS/TCP/TLS establishment before stream exposure and broader external-operation acceptance remain PARTIAL. Current verified campaign closeout: Current campaign PR662 adds executed bounded DNS/TCP/TLS establishment/deadline/cancellation and synthetic loopback/durable terminal-state proof; prior connection-establishment limitation is superseded for this slice. Broader external-operation parent remains PARTIAL; no whole-parent approval or live-provider/paid-inference execution claimed.\n\n2026-11-01 Pro reliability acceptance at source 9993b184f90c6e46210dc441d28bdd61bd20b321, protected PR #879: Retain the existing broader external-operation parent limitation. Frontend deadlines, native DOM capture bounds and real loopback socket tests prove bounded slices only; they do not establish all external-operation timeout/retry/cancellation criteria. Raw CDP bytes are decoded before retained-size caps, and synchronous diagnostic filesystem work is checkpointed rather than hard-preempted. Criterion and merge proof: docs/evidence/2026-11-01-pro-reliability/criteria.json; delivery: docs/evidence/2026-11-01-pro-reliability-delivery.json. Deployment is recorded separately.\n\n2026-11-02 verified partial progress at source 2e0f3df8f6952088b39fc494f9cd38838b020af4: Verified updater subprocess deadlines, combined stdout/stderr byte cap, cancellation, pipe/child cleanup and safe fixed diagnostics are deployed. Complete bounds for raw CDP decoding, synchronous filesystem work and browser-context cleanup remain unproven.\n\n2026-11-02 Pro boundaries, protected source e67c5dfcb14bfb126a93170819e2f5bd875665ec: Additional verified PARTIAL slice: transaction-local PostgreSQL/SQLite control-query limits, a database-independent request socket clock, ownership-safe cancellation, fixed unavailable-authority classification and source-worker BLOCKED propagation are protected-merged and deployed. Actual lock/network regression cases and full required CI passed. Pool checkout, connect/DNS/network black holes, arbitrary callbacks, recovery/finalization writes and the full original external-operation boundary remain unproved.\n\n2026-11-03 webpro-89c21f / PR894: exact source b78e40517f239f26b575c746acf744361a704373 adds a one-second Store QueuePool capacity wait. Real SQLite/PostgreSQL saturation, caller transaction preservation, capacity return, disposal/recreation and durable worker BLOCKED readback after capacity returns passed (75 tests and 22 subtests, zero skips). Constructor-time dialect selection preserves memory SQLite and pool capacity. This supersedes only the queue-capacity waiting gap; connect/DNS/pre-ping/network/reset/recovery/finalization bounds remain unproved. All Store queue callers can fail sooner under sustained exhaustion. Parent remains PARTIAL; updated candidate CI, protected merge and deployment are recorded separately in PR894.\n\n2026-11-03 cold-SSL fixture correction: the original hosted missing-phase failure is retained and independently reproduced. Frozen910/77c137a2 (sourceb7bb430d) separates controlled cold-SSL deadline accounting from a real-clock timeout before SSL starts; the real SSL factory, single0.8s deadline, zero-connect/HTTP and reopened durable timeout oracles remain. Owner source18 tests+11subtests and independent5 tests+3subtests pass; published test blob is exact. This is not real cold trust-store latency measurement or full004 acceptance. Fresh combined candidate/protected verification remains pending; PARTIAL and all earlier evidence remain.\n\nResume extraction observes the existing operation cancellation and deadline while projecting contact data, facts and review dates. The worker leaves the cancelled or timed-out intent terminal and writes no review result. The upload and profile remain intact. A fresh explicit intent completes. Scoped local SQLite, parser and worker evidence advances #5, which remains PARTIAL.\n\n2026-12-25 reconciliation (db234fbbe19f14575f0f0a992c598088c47ee01e): kept PARTIAL (reopen/owner-disposition candidate for #5). Linked verification.md (accepted POSIX limitation) and RQ timeout evidence, but DB connect/DNS/pre-ping/network/reset/recovery/finalization bounds and synchronous diagnostic filesystem hard-preemption remain unproven with no explicit owner waiver comment on #5.",
       "latest_evidence_comment": "https://github.com/MulattoTech/MJobs/issues/5#issuecomment-6045946420",
       "latest_release_comment": "https://github.com/MulattoTech/MJobs/issues/5#issuecomment-6045955420",
       "priority": "P0",
@@ -175,9 +178,11 @@
         "docs/evidence/2026-11-03-webpro-1e2ff1-journal-concurrency/candidate-execution.json",
         "docs/evidence/2026-11-03-webpro-1e2ff1-journal-concurrency/cohort-protected-merge.json",
         "docs/evidence/2026-12-14-mj-req-008-journal-browser-recovery.json",
-        "docs/evidence/2026-12-14-mj-req-008-codex-turn-recovery.json"
+        "docs/evidence/2026-12-14-mj-req-008-codex-turn-recovery.json",
+        "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "The durable implementation journal and recovery behavior have been partially exercised across interruption surfaces: terminal/session checkpoints, container recovery, SQLite product-worker process crash and stale-attempt fencing, Chromium renderer/browser-process crashes, and now current-schema disposable PostgreSQL process-crash lease recovery, audit readback, replacement completion and stale-attempt fencing (docs/evidence/2026-10-07-postgres-worker-crash-recovery.json). Requirement remains PARTIAL because physical host restart and broader release acceptance are NOT_RUN. Protected merged PR715 (248eb34f -> 9efaaab9) and PR716 (19e5a83b -> 41d51974) add scoped lease-loss/NULL-lease fencing, attempt/receipt recovery and consistent backup snapshots; exact-head hosted gates and qualified local evidence are recorded in docs/evidence/2026-10-17-merged-lifecycle-snapshot-recovery.json. Physical host restart, actual RQ maintenance redelivery, named Redis interruption opt-in and whole six-interruption/journal acceptance remain incomplete; PARTIAL unchanged.\n\n2026-11-01 Pro reliability acceptance at source 9993b184f90c6e46210dc441d28bdd61bd20b321, protected PR #879: Preserve the canonical remaining limits: physical host restart, actual RQ maintenance redelivery, the named Redis interruption opt-in and whole six-interruption/journal acceptance remain incomplete. Current fixture reopen and source-budget checks do not close those clauses. Criterion and merge proof: docs/evidence/2026-11-01-pro-reliability/criteria.json; delivery: docs/evidence/2026-11-01-pro-reliability-delivery.json. Deployment is recorded separately.\n\n2026-11-03 coordinated cohort: Explicit sync repairs a stale/corrupt derivative after a real child exit between replacements; strict readers compare all11 fields and identity metadata. Canonical destinations are refused before any write. Source3027783f: Windows30PASS/21subtests; Linux30PASS;0SKIP. Full interruption, physical-host/power-loss and multi-writer obligations remain PARTIAL.\n\n2026-11-03 owned concurrency follow-up: committed source6c9dc906 and initial proposed merge8c9cd974 serialize cooperating local record/sync read-validation-publication with a persistent OS lock and three-second contention budget. Successful concurrent-record loss was reproduced on the prior blob; eight baseline assertion failures are retained. Source and proposed merge each pass Windows36 tests+25subtests/1POSIXskip and Linux37 tests/no skips. Real process-death/fresh-sync recovery passes with the lock. No physical host/power-loss, nonparticipating-writer, network-filesystem or already-lost-history recovery is established; PARTIAL and all prior limitations remain. Independent review, final proposed merge and protected delivery of PR908 remain pending. Earlier898/895 and four peer sources were merged through906 at9a21b98b; deployment is separately owned and not inferred.\n\n2026-12-14. Guarded Windows Chromium on protected 28291bde verifies renderer retry and explicit recovery after the owned browser process exits. Current journal checks cover 43 tests and 47 subtests with seven environment skips. Physical host restart and actual Codex interruption remain unverified. See docs/evidence/2026-12-14-mj-req-008-journal-browser-recovery.json.\n\n2026-12-14. One active Codex child was interrupted after durable checkpoint publication, and a fresh child with no preceding turn history resumed from the journal and completed the isolated task. Physical host restart remains unverified.",
+      "note": "The durable implementation journal and recovery behavior have been partially exercised across interruption surfaces: terminal/session checkpoints, container recovery, SQLite product-worker process crash and stale-attempt fencing, Chromium renderer/browser-process crashes, and now current-schema disposable PostgreSQL process-crash lease recovery, audit readback, replacement completion and stale-attempt fencing (docs/evidence/2026-10-07-postgres-worker-crash-recovery.json). Requirement remains PARTIAL because physical host restart and broader release acceptance are NOT_RUN. Protected merged PR715 (248eb34f -> 9efaaab9) and PR716 (19e5a83b -> 41d51974) add scoped lease-loss/NULL-lease fencing, attempt/receipt recovery and consistent backup snapshots; exact-head hosted gates and qualified local evidence are recorded in docs/evidence/2026-10-17-merged-lifecycle-snapshot-recovery.json. Physical host restart, actual RQ maintenance redelivery, named Redis interruption opt-in and whole six-interruption/journal acceptance remain incomplete; PARTIAL unchanged.\n\n2026-11-01 Pro reliability acceptance at source 9993b184f90c6e46210dc441d28bdd61bd20b321, protected PR #879: Preserve the canonical remaining limits: physical host restart, actual RQ maintenance redelivery, the named Redis interruption opt-in and whole six-interruption/journal acceptance remain incomplete. Current fixture reopen and source-budget checks do not close those clauses. Criterion and merge proof: docs/evidence/2026-11-01-pro-reliability/criteria.json; delivery: docs/evidence/2026-11-01-pro-reliability-delivery.json. Deployment is recorded separately.\n\n2026-11-03 coordinated cohort: Explicit sync repairs a stale/corrupt derivative after a real child exit between replacements; strict readers compare all11 fields and identity metadata. Canonical destinations are refused before any write. Source3027783f: Windows30PASS/21subtests; Linux30PASS;0SKIP. Full interruption, physical-host/power-loss and multi-writer obligations remain PARTIAL.\n\n2026-11-03 owned concurrency follow-up: committed source6c9dc906 and initial proposed merge8c9cd974 serialize cooperating local record/sync read-validation-publication with a persistent OS lock and three-second contention budget. Successful concurrent-record loss was reproduced on the prior blob; eight baseline assertion failures are retained. Source and proposed merge each pass Windows36 tests+25subtests/1POSIXskip and Linux37 tests/no skips. Real process-death/fresh-sync recovery passes with the lock. No physical host/power-loss, nonparticipating-writer, network-filesystem or already-lost-history recovery is established; PARTIAL and all prior limitations remain. Independent review, final proposed merge and protected delivery of PR908 remain pending. Earlier898/895 and four peer sources were merged through906 at9a21b98b; deployment is separately owned and not inferred.\n\n2026-12-14. Guarded Windows Chromium on protected 28291bde verifies renderer retry and explicit recovery after the owned browser process exits. Current journal checks cover 43 tests and 47 subtests with seven environment skips. Physical host restart and actual Codex interruption remain unverified. See docs/evidence/2026-12-14-mj-req-008-journal-browser-recovery.json.\n\n2026-12-14. One active Codex child was interrupted after durable checkpoint publication, and a fresh child with no preceding turn history resumed from the journal and completed the isolated task. Physical host restart remains unverified.\n\n2026-12-25 reconciliation (db234fbbe19f14575f0f0a992c598088c47ee01e): kept PARTIAL (reopen/owner-disposition candidate for #9). Linked 2026-12-20-mj-req-008-journal-integrity.json; physical host restart and power-loss durability remain NOT_RUN with no explicit owner waiver comment on #9, whose last comment notes PR #1825 closed without implementing code.",
       "priority": "P0",
       "area": "governance_safety",
       "category": "major-feature"
@@ -299,7 +304,7 @@
     },
     {
       "requirement_id": "MJ-REQ-017",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-06-remotive-job-source-adapter.json",
         "docs/evidence/2026-10-06-we-work-remotely-job-source-adapter.json",
@@ -314,9 +319,11 @@
         "docs/evidence/2026-11-03-webpro-23e5-company-identity/reconciled-candidate-execution.json",
         "docs/evidence/2026-11-03-webpro-23e5-company-identity/reconciled-candidate-tests.xml",
         "docs/evidence/2026-11-03-webpro-23e5-company-identity/reconciled-candidate-review.json",
-        "docs/evidence/2026-11-03-webpro-23e5-company-identity/reconciled-candidate-checkpoint.json"
+        "docs/evidence/2026-11-03-webpro-23e5-company-identity/reconciled-candidate-checkpoint.json",
+        "docs/evidence/2026-12-20-mj-req-017-remoteok-inventory.md",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Supported Greenhouse/Remotive/RemoteOK/WWR sources can now be enrolled through API/UI with canonical global tenants. Aggregator provenance no longer asserts ATS tenancy; company identity remains low-confidence. Controlled enrollment/reload/toggle/collection and bounded live Greenhouse read-only preparation verified. Remaining global targets pending.\n\n2026-11-02 verified partial progress at source 2e0f3df8f6952088b39fc494f9cd38838b020af4: WWR detail lookup now refuses conflicting duplicate native identities consistently and collection rollback is covered. A fresh bounded official-feed observation found 100 entries, 98 identities and two conflicting groups with identical GUID/link strings. The later row-count observer harness error is preserved separately. No live WWR PASS is claimed; MJ-REQ-017.S02 existing synthetic acceptance remains unchanged.\n\n2026-11-03T04:40:51.175294+00:00 Scoped source-integrity contribution in PR #899, source 9a8d138f1455190dabedb7c1e6253b54074c12d6: collector refuses conflicting company labels that collapse to one aggregator identity, within incoming batches and under the existing persisted-company lock. 141 tests plus 25 subtests passed,2 opt-in live checks skipped/NOT_RUN; independent three-provider privacy/recovery review passed. Six before-fix WWR failures are retained. No adapter IDs, historical company records or first-party ATS name-update behavior changed. This does not establish equal-label employer identity or complete provider breadth; parent 017 remains PARTIAL and existing 017.S02 acceptance gains no new credit. See docs/evidence/2026-11-03-webpro-23e5-company-identity/acceptance-candidate.json. Containing PR still requires its own protected candidate and deployment gates.\n\n2026-11-03 run23e5 final correction: source 323f3e1ce9f59046118815dec9c61a49c8bf1275 passed 72 focused cases (31 collision, 35 bounded-history/bootstrap, 2 real PostgreSQL races, 4 enrollment API), zero failures/skips. Versioned provider/company label receipts are atomic with successful ingestion. Legacy provenance requires exact validated raw snapshots and bindings, limited to 64 snapshots plus overflow sentinel. Bare mismatched names without source evidence require review; equivalent names and valid receipt/history associations are preserved. Earlier 9a8 evidence, hosted failures, the intermediate timing failure, and the corrected bare-name review assumption remain retained. Full parent 017 stays PARTIAL; no automatic historical repair or real-employer identity claim. Fresh-main reconciliation and all final protected gates remain separate.\n\n2026-11-03T05:59:31.437084+00:00 Run23e5 exact reconciled candidate 11d5e7f48fde0c919faae02534c36edc4d1ff950 (tree 18239bc010e6035b6686788a3e53c6776ca22a27) passed 151 parent cases plus 83 subtests (234 reported), zero failures/errors/skips; all eight recorded commands passed, including owned npm ci/build and canonical/provenance checks. The earlier CRLF-only preflight refusal is retained and ran no tests. 017 remains PARTIAL; 269 remains PASS under its existing scoped acceptance. Resolver-helper review is separately attributed; independent final combined peer review, fresh hosted gates, protected merge and guarded deployment remain separate pending steps. See docs/evidence/2026-11-03-webpro-23e5-company-identity/reconciled-candidate-checkpoint.json.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e under Dylan's 2026-12-25 1.0 scope decision recorded on #18: Remote OK (PR #1832) satisfies 1.0 initial source target scope; remaining initial targets are out of 1.0 scope. Targeted Remote OK inventory/salary/integration run on db234fbbe19f14575f0f0a992c598088c47ee01e: 62 passed, 1 skipped (opt-in live check), 451 subtests passed. Existing Remotive/WWR historical evidence retained.",
       "priority": "P1",
       "area": "core_search_model",
       "category": "major-feature"
@@ -769,12 +776,14 @@
     },
     {
       "requirement_id": "MJ-REQ-055",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-01-company-discovery-core.json",
-        "docs/evidence/2026-10-04-company-source-monitoring.json"
+        "docs/evidence/2026-10-04-company-source-monitoring.json",
+        "docs/evidence/finish-company-discovery/verification.md",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Reviewed/verified same-origin public feeds now refresh continuously into profile matching. Broader ATS/domain acquisition and complete discovery flywheel remain open.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e for the local 1.0 discovery flywheel via merged PR #1867 (a1a0032aa). End-to-end controlled-HTTP contract composes aggregator intake, domain corroboration, employer enrollment, canonical imports, matching, API readback, restart and scheduler refresh; disables cleanly with zero applications. Supported automatic native-link acquisition is Greenhouse-specific and ATS enumeration covers Greenhouse/Lever plus supported feeds/structured pages; PostgreSQL lock-order subclasses and live providers remain NOT_RUN.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -829,7 +838,7 @@
     },
     {
       "requirement_id": "MJ-REQ-060",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-01-company-alias-domain-career-discovery.json",
         "docs/evidence/2026-10-03-public-company-discovery.json",
@@ -837,9 +846,11 @@
         "docs/evidence/2026-10-09-official-domain-evidence-order.json",
         "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json",
         "docs/evidence/2026-12-14-mj-req-060-structured-employer-observation.json",
-        "docs/evidence/2026-12-14-mj-req-060-structured-workspace-readback.json"
+        "docs/evidence/2026-12-14-mj-req-060-structured-workspace-readback.json",
+        "docs/evidence/finish-company-discovery/verification.md",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Discovery without a supplied website now reuses a uniquely resolved existing company’s persisted VERIFIED domain only when its verification method is approved and evidence is present; first-party job-link evidence outranks stored-domain evidence, and same-tier conflicts remain ambiguous. Automatic acquisition across all original evidence sources and supported discovery paths remains incomplete.\n\n2026-12-14. The normal supplied-homepage worker persists a candidate-only observation. Only the associated workspace profile can read it after reopen, and the verified-domain resolver does not acquire it. Ordinary configured search, public metadata and other source-bound evidence tiers are not produced by this path.\n\nOrdinary authorized structured HTML refresh now saves a bounded advisory employer observation in the import transaction. The ordinary workspace projection and configured web-search producer remain open.\n\nThe normal company workspace now projects current scoped advisory employer evidence from an admitted rediscovery operation. Configured provider discovery and other literal evidence priorities remain open.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e for the seven ordered official-domain evidence tiers and intermediary exclusion via merged PR #1867 (a1a0032aa) and PR #1759. All 49 ordered persistence pairs and reopen checks pass in docs/evidence/finish-company-discovery/verification.md. Live search providers and PostgreSQL lock-order subclasses remain NOT_RUN.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -881,14 +892,17 @@
     },
     {
       "requirement_id": "MJ-REQ-064",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-01-ats-detection-search.json",
         "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json",
         "docs/evidence/2026-12-14-mj-req-064-fetched-ats-observation.json",
-        "docs/evidence/2026-12-14-mj-req-064-verify-typed-advisory.json"
+        "docs/evidence/2026-12-14-mj-req-064-verify-typed-advisory.json",
+        "docs/evidence/2026-12-21-mj-req-064-redirected-feed-policy.json",
+        "docs/evidence/2026-12-24-mj-req-064-refresh-discovery-endpoint-observation.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Hostname, redirect, URL structure, script/public API URL patterns, form actions, explicit widget configuration and structured JSON-LD are covered. At the original checkpoint HTML-signature and dynamically observed public endpoint detection were unverified. See docs/evidence/2026-10-01-ats-detection-search.json.\n\n2026-12-14. Captured HTML signatures and resource hints corroborate ATS detection. Synthetic flywheel controls preserve a supported advertised feed and the handoff of exact native tenant evidence. A trusted normal producer for dynamically observed public request evidence remains absent. The native handoff test substitutes fixture enrollment.\n\nScoped local verification records a bounded advisory observation for the actual fetched endpoint. Detector use of observed endpoint evidence remains PARTIAL.\n\nOrdinary authorized Verify consumes an independent exact fetched URL advisory after classification. Dynamic public page endpoint evidence remains partial.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2016. All ten literal ATS detection signals (hostname, redirect chain, URL structure, HTML signatures, script URLs, embedded widget configuration, structured metadata, public API patterns, form signatures, network-visible public endpoints) are produced through the normal entry point; dynamic endpoint observations are bound to source/profile/operation scope and validated on readback within the documented threat model (database-write attacker out of scope). Live providers and deployment checks remain NOT_RUN.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1005,11 +1019,13 @@
     },
     {
       "requirement_id": "MJ-REQ-074",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-02-company-source-watch-and-priority.json"
+        "docs/evidence/2026-10-02-company-source-watch-and-priority.json",
+        "docs/evidence/2026-12-22-mj-req-074-profile-priority-restart.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Existing priority classes persist, but full ranking across job relevance, match, recency, application and interview outcomes is not implemented. See evidence for tested scope and gaps.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #1926. All seven priority signals and five priority classes persist per career profile, recompute automatically after preference/outcome writes, preserve user pins and watched-source safeguards, and survive store reopen. PostgreSQL/Redis integration passed in the PR #1926 merge queue.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1028,12 +1044,13 @@
     },
     {
       "requirement_id": "MJ-REQ-076",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-04-company-source-monitoring.json",
-        "docs/evidence/2026-12-13-protected-partial-workflow-slices.json"
+        "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Periodic supported-feed domain authorization, exact career/feed/provider/tenant binding and parser checks are durable. Structural change queues bounded rediscovery without source history loss; broader ATS revalidation remains open.\n\n2026-12-13, protected PR #1310. A scheduled verified RSS change queues a bound rediscovery. Its worker-created same-origin JSON Feed review can now be listed and approved by the local operator, with history and cadence retained after reopen. Broader native ATS revalidation remains open.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2027. Periodic company-source revalidation covers enrolled Greenhouse and Lever board sources as well as feed sources, checking domain/career URL/provider/tenant/feed-API/parser and queueing bounded rediscovery on unexpected change without replacing reviewed sources. Targeted run on db234fbbe19f14575f0f0a992c598088c47ee01e: tests/integration/test_board_source_revalidation_076.py passed 12/12. Live providers remain NOT_RUN.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1063,15 +1080,16 @@
     },
     {
       "requirement_id": "MJ-REQ-079",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-02-company-source-confidence-and-view.json",
         "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
         "docs/evidence/2026-12-13-protected-local-continuation.json",
         "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json",
-        "docs/evidence/2026-12-14-mj-req-079-verified-domain-lineage.json"
+        "docs/evidence/2026-12-14-mj-req-079-verified-domain-lineage.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "PARTIAL: new fixture/feed discovery events carry explicit source IDs and the view exposes bounded source-linked evidence; historic unlinked events are not inferred or backfilled.\n\n2026-12-13, protected PR #1308. Company Sources now exposes a scoped public job ID and allowlisted collection origin from exact durable enrollment/request/operation/profile/candidate evidence. Duplicate and malformed evidence fails closed. Older unlinked history and unsupported learned origins remain unknown.\n\n2026-12-13. Protected PR #1394 verified a bounded scope. Normal feed and ATS enrollment preserve an exact site-only web-search origin. The actual aggregator worker retains the separately bound originating job, and associated profiles can read it after reopening storage. Legacy unlinked records and unsupported origins remain unknown. The receipt covers locally supported, synthetic discovery and mounted evidence readback.\n\n2026-12-14. Confirmed ATS board source provenance binds the reviewed request, operation, revision, origin candidate, source and owning profile, with saved readback after reopen. The remaining acquisition families and disposable PostgreSQL verification were not established.\n\nAn ordinary verified-domain second operation now records its locked request and operation lineage without adding authority or replacing prior source evidence. Other learned-source families and PostgreSQL ordering remain open.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #1308, #1805 and #1992. Learned sources persist company, official domain, career URL, ATS, confidence and reviewed origin job where present; unlinked legacy origins remain unknown. Targeted run on db234fbbe19f14575f0f0a992c598088c47ee01e: 16 passed, 5 skipped (PostgreSQL-only lineage subclasses).",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1131,13 +1149,14 @@
     },
     {
       "requirement_id": "MJ-REQ-084",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-09-application-ats-knowledge-ui.json",
         "docs/evidence/2026-10-17-merged-saved-filter-employer-identity.json",
-        "docs/evidence/2026-12-14-protected-workflow-continuation.json"
+        "docs/evidence/2026-12-14-protected-workflow-continuation.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Prepared application details reuse persisted company ATS discovery and exact route identity to show provider, tenant, evidence basis, and actual application-adapter capability. Company-level evidence is explicitly distinguished from a verified application URL; ambiguous identities do not select an adapter. No network rediscovery occurs. Evidence: docs/evidence/2026-10-09-application-ats-knowledge-ui.json. Greenhouse is correctly classified as unsupported for application automation, so manual preparation remains necessary; external submission, hosted checks, PostgreSQL, and live ATS verification are NOT_RUN. Full MJ-REQ-084 remains PARTIAL. Protected merged PR718 (c794d70c -> a7b33753) rejects route/ATS knowledge from a different canonical job employer; persisted same-employer knowledge UI/readback and unchanged-input evidence are recorded in docs/evidence/2026-10-17-merged-saved-filter-employer-identity.json. No broader detector or application automation acceptance is inferred; PARTIAL unchanged.\n\nProtected PR #1442 verified that exact persisted company ATS knowledge changes preparation routing for a newly matched synthetic job. Wrong company, wrong tenant and low confidence preserve advisory status. Live-provider and versioned existing-application coverage remain open.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #1990 and #2025. Application preparation resolves the review-first adapter from persisted company ATS discovery identity without rediscovering ATS information; ambiguous or mismatched identities fail closed. Targeted run on db234fbbe19f14575f0f0a992c598088c47ee01e: 22 passed, 5 subtests passed. Live ATS calls remain NOT_RUN.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1429,7 +1448,7 @@
     },
     {
       "requirement_id": "MJ-REQ-104",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-05-reviewed-application-answers.json",
         "docs/evidence/2026-10-08-answer-matching.json",
@@ -1437,9 +1456,10 @@
         "docs/evidence/2026-10-08-answer-semantic-match-refinement.json",
         "docs/evidence/2026-10-08-answer-match-polarity-guard.json",
         "docs/evidence/2026-10-08-answer-weekend-availability-semantic-match.json",
-        "docs/evidence/2026-10-09-core-feature-integration-batch.json"
+        "docs/evidence/2026-10-09-core-feature-integration-batch.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Deterministic, curated ITSM to IT service management expansion is now shown with an explainable match score and explicit per-job answer selection/review; durable export provenance and service-desk near-miss/sensitive-question controls pass locally. Full requirement remains PARTIAL. Additional bounded slice: opposite-polarity saved-answer suggestions and export reuse are blocked for common explicit negation cues; rejected export creates no document, while deliberate per-job manual review remains available. Evidence docs/evidence/2026-10-08-answer-match-polarity-guard.json. Full requirement remains PARTIAL. Additional exact ordinary weekend availability aliases are integrated at main 9808cdce34ab0302bf5231b09d6ae5fd56a33b81. The backend and client return CURATED_SEMANTIC 0.95 for the two narrow variants and preserve weekday, unavailable, explicit-polarity and sensitive/legal rejection. Exact checks: 39 Python unit/API tests, 1 connected feature browser, 104 frontend tests, build, compile, hashes, diff and local delegated review PASS. One adjacent profile-threshold browser server-shutdown failure remains recorded; broad matching remains PARTIAL. Additional issue #105 slice integrated on local main d61eabcd9276bc519e40cbe0154fe5bce3945260: connected answer matching review/selection passed 22 Python tests and 10 subtests, two connected browser tests, 18 frontend tests and TypeScript/Vite build. Broad semantic matching remains incomplete; requirement stays PARTIAL.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e under Dylan's 2026-12-25 1.0 decision recorded on #105: exact normalization, fuzzy matching and curated-semantic synonym matching satisfy 1.0 (broader semantic matching not required). Sensitive/legal prompts remain review-gated. Targeted run on db234fbbe19f14575f0f0a992c598088c47ee01e: 77 passed, 154 subtests passed.",
       "priority": "P3",
       "area": "career_profile_documents",
       "category": "major-feature"
@@ -1504,9 +1524,11 @@
       "evidence": [
         "docs/evidence/2026-10-06-ai-task-configuration.json",
         "docs/evidence/2026-10-06-ai-task-settings-persistence.json",
-        "docs/evidence/2026-10-13-profile-ai-credentials.json"
+        "docs/evidence/2026-10-13-profile-ai-credentials.json",
+        "docs/evidence/2026-11-09-web-82ee-task-settings-acceptance.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "All seven per-profile provider/model choices now have a durable API and browser UI with disabled defaults; consumer wiring and model inference remain unverified. Profile-bound durable OpenAI scoring now connects saved encrypted credentials, fixed destination, credential-rotation fences and truthful UI history; synthetic SQLite/PostgreSQL/process/browser and restored Compose evidence PASS. Live inference and complete umbrella acceptance remain PARTIAL.",
+      "note": "All seven per-profile provider/model choices now have a durable API and browser UI with disabled defaults; consumer wiring and model inference remain unverified. Profile-bound durable OpenAI scoring now connects saved encrypted credentials, fixed destination, credential-rotation fences and truthful UI history; synthetic SQLite/PostgreSQL/process/browser and restored Compose evidence PASS. Live inference and complete umbrella acceptance remain PARTIAL.\n\n2026-12-25 reconciliation (db234fbbe19f14575f0f0a992c598088c47ee01e): kept PARTIAL (reopen/owner-disposition candidate for #110). Linked 2026-11-09-web-82ee-task-settings-acceptance.json; connected-browser test_ai_seven_task_settings_acceptance.py remains NOT_RUN there and downstream consumer/inference evidence remains open.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"
@@ -1544,7 +1566,7 @@
     },
     {
       "requirement_id": "MJ-REQ-112",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-29-mock-spine.md",
         "docs/evidence/2026-09-30-user-testing.md",
@@ -1552,20 +1574,24 @@
         "docs/evidence/2026-10-05-core-workflow-trial-combined.json",
         "docs/evidence/2026-10-13-grounded-ai-candidates.json",
         "docs/evidence/2026-12-14-protected-workflow-continuation.json",
-        "docs/evidence/2026-12-14-mj-req-112-match-score-availability.json"
+        "docs/evidence/2026-12-14-mj-req-112-match-score-availability.json",
+        "docs/evidence/2026-10-10-job-matching-engine.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Combined journey shows approved-fact match evidence and unknown/missing evidence; broad matching requirements remain PARTIAL. Current grounded profile-wide AI candidate selection and frozen per-skill explanations verified at 3fc521236daf622f3c6b776f4abc8e5de513633f; unknown coverage excluded even at zero threshold, no private evidence added to provider prompts. SQLite/PostgreSQL/Redis/browser and full units/frontend/build pass. Whole requirement remains PARTIAL; new hosted gates pending.\n\nProtected PR #1446 verified atomic scoring and audit events for newly captured manual jobs with an explicit profile. Exact replay, conflicting reuse, missing-profile refusal and scoped readback passed. Existing unscored jobs retain explicit rescoring. Full matching acceptance remains open.\n\nMatching preserves unavailable evidence as null and distinguishes it from a measured zero. Scoring, comparison, priority, explanatory detail, learning, analytics and submission admissions retain that distinction. The SQLite migration only converts rows whose numeric zero, explicit denominator and stored percentage support the legacy no-evidence interpretation. The mounted Jobs flow keeps measured scores and their transparent explanations. Broader matching, PostgreSQL and release acceptance remain open.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #509, #1446, #1546, #2058 and #2189. Every job receives a transparent canonical score ('91/100 — Excellent Match') or explicit unknown/unscored explanation without rounding across category boundaries. Targeted run on db234fbbe19f14575f0f0a992c598088c47ee01e: 8 passed. Earlier headless browser and Vitest checks are recorded on #113 at 155796e8c.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-113",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-05-explainable-matching.json"
+        "docs/evidence/2026-10-05-explainable-matching.json",
+        "docs/evidence/2026-10-10-match-components.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Bounded deterministic approved-fact skill explanations and persisted rescore passed exact-head PR #509 independent review, push run 37275627438 and pull_request run 37275632400 with all nine reports and PR tree-equality gate. Full MJ-REQ-112..119 remains open.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #1826 (fce48abde), tightening 12-dimension truthfulness and edge-case checks in services/matching/components.py. Targeted run on db234fbbe19f14575f0f0a992c598088c47ee01e: tests/unit/test_match_components.py and tests/integration/test_match_components_integration.py passed 43/43.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"
@@ -1661,13 +1687,15 @@
     },
     {
       "requirement_id": "MJ-REQ-120",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-09-match-feedback-history.json",
         "docs/evidence/2026-10-09-reviewed-feedback-priority.json",
-        "docs/evidence/2026-10-09-feedback-seniority-priority.json"
+        "docs/evidence/2026-10-09-feedback-seniority-priority.json",
+        "docs/evidence/2026-12-24-mj-req-120-feedback-scoring.md",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Connected selected-job feedback and durable history are verified. Users can explicitly apply reviewed preferences; explainable advisory priority weighting and search-result sorting respond to reviewed salary, company, location and exact normalized TOO_SENIOR evidence without changing hard rules or match scores. Seniority remains UNKNOWN for unmarked or different levels. Saved-search/job-match scoring remains incomplete pending the MJ-PR-032 dependency chain; whole MJ-REQ-120 remains PARTIAL.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2024. All eight feedback types persist, improve deterministic preferences and scoring only when explicitly reviewed/applied by the user, and never silently alter hard application rules.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"
@@ -1712,15 +1740,16 @@
     },
     {
       "requirement_id": "MJ-REQ-124",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-29-mock-spine.md",
         "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json",
         "docs/evidence/2026-12-14-mj-req-124-first-run-tailoring-default.json",
         "docs/evidence/2026-12-14-mj-req-124-private-restore-prerequisite.json",
-        "docs/evidence/2026-12-14-mj-req-124-local-form-preparation.json"
+        "docs/evidence/2026-12-14-mj-req-124-local-form-preparation.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "The selected job and profile now retain the first-run tailoring default on. The normal Prepare Application action produces the requested resume and cover letter from approved facts, while an explicit opt-out remains honored. Whole automation defaults and explicit unattended enablement remain partial.\n\nControlled Windows restore now succeeds with verified private owned leaves. Existing permissive POSIX leaves and files are refused by descriptor checks with a function-level Linux proof. The first-run preparation preference follows in its own slice.\n\nThe current profile's durable default now gates only automatic local rehearsal. Explicit OFF and existing first-run/form-analysis prerequisites remain observable. Composed acceptance of all six defaults remains open.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #1993 and #2039. All six first-run defaults are enforced (Discovery ON, Scoring ON, Resume tailoring ON, Cover-letter generation ON, Form preparation ON, Final unattended submission OFF); explicit opt-in is required to enable unattended submission and generic profile saves refuse silent enablement. Targeted run on db234fbbe19f14575f0f0a992c598088c47ee01e: 11 passed.",
       "priority": "P4",
       "area": "application_automation",
       "category": "bookkeeping"
@@ -1738,9 +1767,11 @@
     },
     {
       "requirement_id": "MJ-REQ-126",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e under Dylan's 2026-12-25 1.0 decision recorded on #127: fake-site manual sign-in testing suffices (no real-service session required). Persistent Playwright contexts, profile metadata fields, ACL checks and cookie-free logging are covered. Targeted run on db234fbbe19f14575f0f0a992c598088c47ee01e: 67 passed, 1 skipped (platform-specific on Windows); headless manual sign-in check previously recorded passing on #127.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -1802,25 +1833,28 @@
     },
     {
       "requirement_id": "MJ-REQ-132",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-14-guarded-application-and-source-acceptance.json"
+        "docs/evidence/2026-12-14-guarded-application-and-source-acceptance.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Protected SQLite and guarded Chromium verify versioned page navigation, state recovery and controlled multi-page Greenhouse/Lever review fixtures. The integrated submit page and a final consented effect bound to the reviewed page state are still missing.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2050 and Dylan's 2026-12-24 1.0 decision on #133 (stopping on the final submit page suffices for 1.0). All six multipage actions and durable cross-page state recovery are covered. Targeted run on db234fbbe19f14575f0f0a992c598088c47ee01e: 37 passed, 16 subtests passed. Real employer submissions remain OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-133",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-08-dynamic-form-conditional-field.json",
         "docs/evidence/2026-10-09-dynamic-form-review.json",
         "docs/evidence/2026-10-09-dynamic-form-device-draft.json",
-        "docs/evidence/2026-12-14-mj-req-133-mounted-dynamic-shapes.json"
+        "docs/evidence/2026-12-14-mj-req-133-mounted-dynamic-shapes.json",
+        "docs/evidence/2026-12-23-mj-req-133-dynamic-form-review-gaps.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Profile-scoped dynamic-fields API and connected mock-ATS review support conditional questions, dependent choices, optional sections, bounded repeatable rows, sensitive-field manual review, and fingerprint staleness. New browser recovery: explicit opt-in keeps reviewed answer text in local browser storage scoped to profile/application/form fingerprint; a restarted browser restores text without review approval; the saved copy can be cleared. Storage failures keep the form recoverable; browser verification records same-origin GET-only traffic and no ATS writes/submission. Evidence: docs/evidence/2026-10-09-dynamic-form-device-draft.json. Full requirement remains PARTIAL for broader ATS/provider support; hosted/live ATS/PostgreSQL checks NOT_RUN.\n\nThe mounted MOCK application review shows validated optional-section and repeatable-group identifiers and directs users to manual review. Existing conditional consent still applies to the supported dry-run field. The broader automation for optional section visibility and repeatable data remains unverified.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #1952 for review-only and mock dynamic-form flows (conditional questions, dependent dropdowns, newly revealed fields, optional sections, repeatable rows, nested visibility and stale-draft pruning). Live ATS filling is not a stated criterion and remains NOT_RUN.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -1863,14 +1897,17 @@
     },
     {
       "requirement_id": "MJ-REQ-137",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-12-14-application-taxonomy-and-state-evidence.json",
         "docs/evidence/2026-12-14-mj-req-137-confirmation-origin-fence.json",
         "docs/evidence/2026-12-14-mj-req-137-worker-log-fixture.json",
-        "docs/evidence/2026-12-14-mj-req-137-application-state-graph.json"
+        "docs/evidence/2026-12-14-mj-req-137-application-state-graph.json",
+        "docs/evidence/2026-12-23-mj-req-137-local-state-machine-slice.json",
+        "docs/evidence/2026-12-24-mj-req-137-postgres-replay-browser.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Protected #1466 prevents an unprepared DRAFT from reaching CONFIRMED even with a receipt, preserves existing receipt-backed PREPARED confirmation and exercises SQLite recovery. Complete invalid-edge coverage is outstanding.\n\nThe Store confirmation transition now accepts a stored submission state and a receipt together. Ordinary pre-submission review, authorization and dry-run states cannot be marked confirmed. Confirmed retries remain idempotent, and existing receipt reconciliation and validity checks remain. The evidence covers the selected local state and recovery checks. The complete application state machine remains PARTIAL.\n\nThe worker log-enrichment regression now exercises an admitted persisted fixture application. The three focused Python cases passed. The state machine remains PARTIAL.\n\nExplicit application state transitions verified in SQLite and mounted fixture flows. PostgreSQL recovery and audit cases remain NOT_RUN.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e. All four criteria are recorded PASS in docs/evidence/2026-12-24-mj-req-137-postgres-replay-browser.json: explicit closed state graph, exhaustive invalid-edge fail-closed rejection (334 forbidden edges), guarded PostgreSQL 17 concurrent/stale-writer rejection and idempotent replay with mutation verification (9 passed, 18 subtests), and headless Chromium confirmation consumers (2 passed). Real external submissions remain OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -2044,9 +2081,11 @@
     },
     {
       "requirement_id": "MJ-REQ-152",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #2017, #1929 and #2040. All six global automation switches (Discovery, Company Discovery, AI Processing, Document Generation, Application Prep, Auto Submit) are prominently displayed with explicit save/readback, execution-time queue re-checks, and answer-export gating; Auto Submit stays safety-gated OFF. Targeted backend run on db234fbbe19f14575f0f0a992c598088c47ee01e: 34 passed, 23 subtests passed.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -2084,9 +2123,10 @@
         "docs/evidence/2026-10-11-six-team-followups.json",
         "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json",
         "docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json",
-        "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json"
+        "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Protected #1321 verifies a single fictional confirmation followed by durable tracking and analytics. Wider continuous pipeline acceptance remains open.\n\n2026-12-14. Protected PR #1439. A mounted synthetic company and ATS enrollment drives shortlist, document preparation, explicit review after blocked preflight, dry run, one consented mock confirmation, store reopen and separate user-reported application tracking. Local analytics retain unavailable source attribution where source-candidate lineage is absent. Existing confirmation and rejection controls pass. Default safe Windows browser-profile readmission, real provider interaction and full continuous-pipeline acceptance remain unverified.\n\n2026-12-14. Protected PR #1505. The company enrollment fixture completes document and answer review, local consented mock confirmation, tracking and analytics. The aggregator fixture preserves source lineage through dedupe and explicit assisted preparation, then refuses mock execution on its REAL target. The joined proof covers controlled inputs, scoped analytics and approved local outcomes. The full automated pipeline and external submission remain unverified. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
+      "note": "Protected #1321 verifies a single fictional confirmation followed by durable tracking and analytics. Wider continuous pipeline acceptance remains open.\n\n2026-12-14. Protected PR #1439. A mounted synthetic company and ATS enrollment drives shortlist, document preparation, explicit review after blocked preflight, dry run, one consented mock confirmation, store reopen and separate user-reported application tracking. Local analytics retain unavailable source attribution where source-candidate lineage is absent. Existing confirmation and rejection controls pass. Default safe Windows browser-profile readmission, real provider interaction and full continuous-pipeline acceptance remain unverified.\n\n2026-12-14. Protected PR #1505. The company enrollment fixture completes document and answer review, local consented mock confirmation, tracking and analytics. The aggregator fixture preserves source lineage through dedupe and explicit assisted preparation, then refuses mock execution on its REAL target. The joined proof covers controlled inputs, scoped analytics and approved local outcomes. The full automated pipeline and external submission remain unverified. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.\n\n2026-12-25 reconciliation (db234fbbe19f14575f0f0a992c598088c47ee01e): kept PARTIAL (reopen/owner-disposition candidate for #156). PR #1822 proves discovery -> AI preview/evaluation -> rules/shortlist -> reviewed preparation -> analytics without form fill, validation, confirmation or tracking in that continuous flow; no dedicated docs/evidence/ file records the PR #1822 combined run and no explicit owner closure comment appears on #156.",
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature"
@@ -2326,9 +2366,10 @@
         "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json",
         "docs/evidence/2026-12-13-verified-cookie-acls-and-source-sandbox.json",
         "docs/evidence/2026-12-13-mj-req-171-browser-profile-refusal.json",
-        "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json"
+        "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Unsafe browser-profile refusal is durably blocked before launch. The Windows post-close ACL readmission issue and broader PII acceptance are open.\n\n2026-12-14. Windows answer-export TXT downloads return the same bounded private bytes checked by the handle policy, hash and avoid-list validation. Profile refusal and storage refusal remain scoped, and the full snapshot retains its attachment metadata. The POSIX-only cases, broader document and session protection and post-close browser profile readmission remain outside this proof.",
+      "note": "Unsafe browser-profile refusal is durably blocked before launch. The Windows post-close ACL readmission issue and broader PII acceptance are open.\n\n2026-12-14. Windows answer-export TXT downloads return the same bounded private bytes checked by the handle policy, hash and avoid-list validation. Profile refusal and storage refusal remain scoped, and the full snapshot retains its attachment metadata. The POSIX-only cases, broader document and session protection and post-close browser profile readmission remain outside this proof.\n\n2026-12-25 reconciliation (db234fbbe19f14575f0f0a992c598088c47ee01e): kept PARTIAL (reopen/owner-disposition candidate for #172). Last comment on #172 (PR #1828) explicitly states #172 stays PARTIAL: legacy files under unknown Chromium internals, persistent sign-in / original-profile readmission and hosted/production validation remain open.",
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature"
@@ -2340,9 +2381,11 @@
         "docs/evidence/2026-11-03-webpro-642e4b-web-security/source-execution.json",
         "docs/evidence/2026-11-03-webpro-642e4b-web-security/review.json",
         "docs/evidence/2026-11-03-webpro-642e4b-web-security/protected-merge.json",
-        "docs/evidence/2026-12-13-protected-local-continuation.json"
+        "docs/evidence/2026-12-13-protected-local-continuation.json",
+        "docs/security/web_request_boundary.md",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Not implemented or verified in current milestones\n\n2026-11-03 UTC, webpro-20261103T031738Z-642e4b, source d096d03deba8aa749f478f9dd6c91029379ec50f: Verified PARTIAL web-request slice: strict Referer-origin fallback, duplicate security-header rejection, public-host mutation admission, durable saved-data preservation and controlled Chromium proxy-condition coverage. Exact source: 151 tests / 33 subtests PASS, no skips; independent internal review found no blocker. Headerless local-native compatibility remains an explicit exception. Complete authentication/authorization coverage, including the external-evaluation Access policy, remains unverified. No whole-parent PASS or production rollout is claimed by this source record; containing PR final receipt records protected delivery.\n\n2026-11-03 UTC, webpro-20261103T031738Z-642e4b: Protected PR #893 merged at ea5fbf9f0c3c27ecb0d86b90168f276df0349c6b, tree 68712813bd808cb1b16572b26b2f4ab94ef52348 identical to tested candidate cbc172fadfb66e5cf661ca6eff667f57f1db379f. Candidate 151 tests/33 subtests PASS, no skips; all five required hosted gates and CodeQL PASS. Parent remains PARTIAL. New-main deployment gates and guarded rollout were pending at this integration checkpoint; see protected-merge.json and containing PR final release receipt.\n\n2026-12-13. Protected PR #1397 verified a bounded scope. An inert synthetic third-party job description survives normal collection, storage and the Jobs API as capped normalized text. Mounted React renders both the normalized description and benign literal legacy formatting as text. Deployed authentication, authorization and session-cookie behavior remain unverified by this local fixture set.",
+      "note": "2026-11-03 UTC, webpro-20261103T031738Z-642e4b, source d096d03deba8aa749f478f9dd6c91029379ec50f: Verified PARTIAL web-request slice: strict Referer-origin fallback, duplicate security-header rejection, public-host mutation admission, durable saved-data preservation and controlled Chromium proxy-condition coverage. Exact source: 151 tests / 33 subtests PASS, no skips; independent internal review found no blocker. Headerless local-native compatibility remains an explicit exception. Complete authentication/authorization coverage, including the external-evaluation Access policy, remains unverified. No whole-parent PASS or production rollout is claimed by this source record; containing PR final receipt records protected delivery.\n\n2026-11-03 UTC, webpro-20261103T031738Z-642e4b: Protected PR #893 merged at ea5fbf9f0c3c27ecb0d86b90168f276df0349c6b, tree 68712813bd808cb1b16572b26b2f4ab94ef52348 identical to tested candidate cbc172fadfb66e5cf661ca6eff667f57f1db379f. Candidate 151 tests/33 subtests PASS, no skips; all five required hosted gates and CodeQL PASS. Parent remains PARTIAL. New-main deployment gates and guarded rollout were pending at this integration checkpoint; see protected-merge.json and containing PR final release receipt.\n\n2026-12-13. Protected PR #1397 verified a bounded scope. An inert synthetic third-party job description survives normal collection, storage and the Jobs API as capped normalized text. Mounted React renders both the normalized description and benign literal legacy formatting as text. Deployed authentication, authorization and session-cookie behavior remain unverified by this local fixture set.\n\n2026-12-25 reconciliation (db234fbbe19f14575f0f0a992c598088c47ee01e): kept PARTIAL (reopen/owner-disposition candidate for #173). Removed stale 'Not implemented or verified' prefix and linked docs/security/web_request_boundary.md, which states remote auth/authz, HTTPS and session-cookie attributes remain unverified by local fixtures.",
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature"
@@ -2630,14 +2673,18 @@
     },
     {
       "requirement_id": "MJ-REQ-192",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-05-job-dispositions-notes.json",
         "docs/evidence/2026-10-05-core-workflow-trial-combined.json",
         "docs/evidence/2026-12-13-mj-req-192-profile-blacklist.json",
-        "docs/evidence/2026-12-13-protected-local-continuation.json"
+        "docs/evidence/2026-12-13-protected-local-continuation.json",
+        "docs/evidence/2026-12-21-mj-req-192-job-action-tracking-ui.json",
+        "docs/evidence/2026-12-22-mj-req-192-job-actions-ui-slice.json",
+        "docs/evidence/2026-12-24-mj-req-192-document-worker-pdf.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Profile-owned blacklist is verified through the mounted app. Other job-action acceptance remains partial.\n\n2026-12-13. Protected PR #1393 verified a bounded scope. Open Original uses the exact captured reference URL, separate from the application route. The mounted popup omits the referrer and leaves application, attempt and operation records unchanged. The proof covers Open Original and retains the profile-scoped blacklist checks. Broader action combinations remain open.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2020. All 13 job actions are present and covered across unit/UI tests, local tracking UI evidence and unmocked disposable Compose document-worker PDF rendering. External submissions remain OFF.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
@@ -3034,7 +3081,7 @@
     },
     {
       "requirement_id": "MJ-REQ-224",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-11-01-prepared-contact-answer-revocation.json",
         "docs/evidence/2026-11-01-mock-environments-backup-diagnostics.json",
@@ -3051,9 +3098,11 @@
         "docs/evidence/2026-12-13-mj-req-224-recruitee-validation.json",
         "docs/evidence/2026-12-13-protected-local-workflow-evidence.json",
         "docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json",
-        "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json"
+        "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json",
+        "docs/evidence/2026-12-25-mj-req-224-scope-amendment.md",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Recruitee controlled DOM validation is verified. Broader provider adapter, confirmation and live coverage remains partial.\n\n2026-12-13 protected PR #1408. A synthetic Recruitee custom question takes the normal form-review worker path and persists a value-free review outcome after reopen. Other provider behaviors and confirmation remain under their individual capability gates.\n\n2026-12-14. Protected PR #1438. The controlled Workday-shaped fixture traverses two local pages with six exact field sources and two fixture documents. Chromium verifies local selected bytes, and stored worker receipts replay without another browser run or submission. Live Workday DOM, sign-in, real employer upload and provider acceptance remain unverified. The 13 disposable PostgreSQL cases were skipped.\n\n2026-12-14. Protected PR #1504. The owning profile reopens a value-free required-field review on the saved iCIMS route. Foreign readback refuses and the application state and attempt history are unchanged. This verifies bounded iCIMS form review. Broader adapter navigation, uploads, confirmation and live provider behavior remain open. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e under the owner-approved 2026-12-25 scope amendment merged in PR #2146. Seven adapters (Ashby, Breezy, Greenhouse, Lever, Recruitee, SmartRecruiters, Workable) prove all seven stages against controlled fixtures; nine adapters are accepted on detection/review hand-off (automatic filling deferred to #2136-#2144). Recorded targeted run: 364 passed, 642 subtests passed.",
       "priority": "P1",
       "area": "test_harness",
       "category": "major-feature"
@@ -3167,16 +3216,17 @@
     },
     {
       "requirement_id": "MJ-REQ-234",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-12-13-verified-source-counts-and-pooling.json",
         "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json",
         "docs/evidence/2026-12-14-protected-match-source-review-receipts.json",
         "docs/evidence/2026-12-14-mj-req-234-wwr-shared-http.json",
         "docs/evidence/2026-12-14-mj-req-234-source-http-pooling.json",
-        "docs/evidence/2026-12-14-mj-req-234-remoteok-shared-client.json"
+        "docs/evidence/2026-12-14-mj-req-234-remoteok-shared-client.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "We Work Remotely now uses the shared bounded response path for its fixed RSS feed. The replay checks response size, deadlines, per-fragment cancellation, retry classification, redirects, XML safety and unchanged collector audit. Broader adapter, pooling and cache acceptance remains partial.\n\nOrdinary YubHub detail reads reuse a bounded, operation-owned connection with cookie isolation and deterministic cleanup. Governed retry and consistent adoption across remaining adapter paths remain scoped separately.\n\nOrdinary RemoteOK source reads now use the shared bounded client and retain existing observable deadlines, pacing, error categories and fresh response semantics. Broader adapter parity remains open.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e under Dylan's 2026-12-25 1.0 decision recorded on #235 (no response caching required; retries via retry hints + durable backoff rather than inline). Shared SourceHttpClient provides timeouts, pooling, rate limiting, user agent and safe logging across source adapters, Dice preview and public company reads. Targeted run on db234fbbe19f14575f0f0a992c598088c47ee01e: 44 passed, 7 subtests passed.",
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature"
@@ -3992,9 +4042,12 @@
     },
     {
       "requirement_id": "MJ-REQ-298",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-20-mj-req-298-local-acceptance.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #1858 (2d0d7a7dd). Connected core design flow, persistence, scheduler/worker lifecycle, recovery and adapter contracts pass locally including guarded PostgreSQL (175 + 283 + 13 passed). Live-only observations remain NOT_RUN and are not 1.0 blockers; external submissions remain OFF.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
@@ -4049,8 +4102,11 @@
     {
       "requirement_id": "MJ-REQ-017.S03",
       "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-017-s03-wellfound-evaluation.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "NOT_PLANNED (closed 2026-12-24 per Dylan item 93): no permitted public collection route; no adapter registered. Evaluation and disabled-contract tests recorded.",
       "priority": "P5",
       "area": "core_search_model",
       "category": "major-feature"
@@ -4058,8 +4114,11 @@
     {
       "requirement_id": "MJ-REQ-017.S04",
       "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-017-s04-hiringcafe-evaluation.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "NOT_PLANNED (closed 2026-12-24 per Dylan item 93): terms restrict material to personal use and prohibit copying/redistribution; no adapter registered. Evaluation and disabled-contract tests recorded.",
       "priority": "P5",
       "area": "core_search_model",
       "category": "major-feature"
@@ -4067,8 +4126,11 @@
     {
       "requirement_id": "MJ-REQ-017.S05",
       "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-017-s05-workingnomads-evaluation.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "NOT_PLANNED (closed 2026-12-24 per Dylan item 93): no documented permitted public API/feed contract; terms restrict competitive use; no adapter registered. Evaluation and disabled-contract tests recorded.",
       "priority": "P5",
       "area": "core_search_model",
       "category": "major-feature"
@@ -4077,9 +4139,11 @@
       "requirement_id": "MJ-REQ-017.S06",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-12-13-verified-cookie-acls-and-source-sandbox.json"
+        "docs/evidence/2026-12-13-verified-cookie-acls-and-source-sandbox.json",
+        "docs/evidence/2026-12-23-mj-req-017-s06-remoterocketship-evaluation.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Protected explicit fictional sandbox preview passes synthetic registry, deadline/response, transport and output checks. No live source or subscription integration recorded.",
+      "note": "PARTIAL / NOT_PLANNED (closed 2026-12-24 per Dylan item 93): explicit fictional sandbox preview only; live API requires paid subscription/key and terms prohibit scraping. No live collection route implemented.",
       "priority": "P5",
       "area": "core_search_model",
       "category": "major-feature"
@@ -4109,8 +4173,11 @@
     {
       "requirement_id": "MJ-REQ-017.S09",
       "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-017-s09-builtin-evaluation.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "NOT_PLANNED (closed 2026-12-24 per Dylan item 93): Community Terms prohibit automated collection and no outbound public jobs API exists; no adapter registered. Evaluation and disabled-contract tests recorded.",
       "priority": "P5",
       "area": "core_search_model",
       "category": "major-feature"
@@ -4118,8 +4185,11 @@
     {
       "requirement_id": "MJ-REQ-017.F01",
       "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-017-f01-linkedin-evaluation.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "NOT_PLANNED (closed 2026-12-24 per Dylan item 93): User Agreement and robots.txt prohibit unauthorized scraping; no public retrieval API; no adapter registered. Evaluation and disabled-contract tests recorded.",
       "priority": "P6",
       "area": "core_search_model",
       "category": "major-feature"
@@ -4127,8 +4197,11 @@
     {
       "requirement_id": "MJ-REQ-017.F02",
       "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-017-f02-indeed-evaluation.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "NOT_PLANNED (closed 2026-12-24 per Dylan item 93): Terms prohibit automated access/data-mining; no public backend jobs API; no adapter registered. Evaluation and disabled-contract tests recorded.",
       "priority": "P6",
       "area": "core_search_model",
       "category": "major-feature"
@@ -4136,8 +4209,11 @@
     {
       "requirement_id": "MJ-REQ-017.F03",
       "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-017-f03-ziprecruiter-evaluation.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "NOT_PLANNED (closed 2026-12-24 per Dylan item 93): Terms prohibit scraping/AI ingestion and MCP endpoint returned HTTP 403; no adapter registered. Evaluation and disabled-contract tests recorded.",
       "priority": "P6",
       "area": "core_search_model",
       "category": "major-feature"
@@ -4145,8 +4221,11 @@
     {
       "requirement_id": "MJ-REQ-017.F04",
       "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-017-f04-glassdoor-evaluation.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "NOT_PLANNED (closed 2026-12-24 per Dylan item 93): Terms prohibit automated scraping and public pages returned HTTP 403; no adapter registered. Evaluation and disabled-contract tests recorded.",
       "priority": "P6",
       "area": "core_search_model",
       "category": "major-feature"
@@ -4154,8 +4233,11 @@
     {
       "requirement_id": "MJ-REQ-017.F05",
       "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-017-f05-monster-evaluation.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "NOT_PLANNED (closed 2026-12-24 per Dylan item 93): Terms prohibit data mining/robots and Job Search API requires partner credentials; no adapter registered. Evaluation and disabled-contract tests recorded.",
       "priority": "P6",
       "area": "core_search_model",
       "category": "major-feature"
@@ -4350,12 +4432,14 @@
     },
     {
       "requirement_id": "MJ-REQ-063.D16",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json",
-        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json"
+        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json",
+        "docs/evidence/2026-12-23-adp-recruiting-detection-acceptance.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Protected #1369 verifies ordinary local detection with explicit same-origin feed gating. Live ADP detection and application remain unverified.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e for detection-only ADP Recruiting adapter via PR #1984 (activity timeline label) plus prior PRs #1369/#1419/#1927. Exact detection-only capabilities, deterministic fixtures/contract tests, bounded live read-only checks on public workforcenow.adp.com and myjobs.adp.com, limitations and no circumvention are recorded. Application capabilities remain unsupported (false).",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -4494,96 +4578,133 @@
     },
     {
       "requirement_id": "MJ-REQ-122.A01",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-11-connected-feature-batch.json"
+        "docs/evidence/2026-10-11-connected-feature-batch.json",
+        "docs/evidence/2026-10-10-greenhouse-application-adapter.json",
+        "docs/evidence/2026-12-23-mj-req-122-a01-greenhouse-adapter.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Bounded implementation is integrated locally; broader requirement remains PARTIAL. See connected feature batch evidence.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #1962 for the five child-requirement criteria (review-first adapter + loopback fixture upload only). Capabilities, deterministic fixtures/contract tests, bounded live read (challenge-protected, fail-closed review), limitations and no circumvention are recorded. Public autofill/upload/submission remain unsupported and OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.A02",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-11-connected-feature-batch.json",
         "docs/evidence/2026-12-23-mj-req-122-a02-lever-adapter.json",
-        "docs/evidence/2026-12-24-mj-req-122-a02-lever-live-readonly.json"
+        "docs/evidence/2026-12-24-mj-req-122-a02-lever-live-readonly.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "Review-first Lever application adapter is integrated (PR #2001 merged at 2ae6f35d8). Exact capability declaration, deterministic fixtures/contract tests, limitations, and bounded unauthenticated read-only validation are recorded; live public Lever pages exceeded the bounded static markup cap and failed closed with REVIEW_REQUIRED/MARKUP_LIMIT_EXCEEDED and no fields. No values, cookies, credentials, browser interaction, challenge bypass, upload, or external submission. Child acceptance criteria have evidence; result remains PARTIAL pending independent review and integration-owner acceptance within parent MJ-REQ-122.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #2001 and #2034 for the five child-requirement criteria (review-first adapter + loopback fixture upload only). Capabilities, deterministic fixtures/contract tests, bounded live read (HTTP 200 exceeded markup cap, fail-closed MARKUP_LIMIT_EXCEEDED), limitations and no circumvention are recorded. Public autofill/upload/submission remain unsupported and OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.A03",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-122-a03-ashby-application-adapter.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2012 for the five child-requirement criteria (review-first adapter + loopback fixture upload only). Capabilities, deterministic fixtures/contract tests, bounded live GET (client-rendered shell, fail-closed NO_FORM), limitations and no circumvention are recorded. Public autofill/upload/submission remain unsupported and OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.A04",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-122-a04-smartrecruiters-adapter.json",
+        "docs/evidence/2026-12-24-mj-req-122-a04-smartrecruiters-live-read.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2009 for the five child-requirement criteria (loaded-DOM review-first adapter). Site terms bar automated access; recorded refusal counts as the bounded live check under the 2026-12-24 owner decision. Fixtures/contract tests, limitations and no circumvention are recorded. Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.A05",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-122-a05-workable-adapter.json",
+        "docs/evidence/2026-12-24-mj-req-122-a05-workable-hardening.json",
+        "docs/evidence/2026-12-24-mj-req-122-a05-workable-live-read.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2033 for the five child-requirement criteria (review-first adapter). Bounded live read returned HTTP 200 JS shell and failed closed (NO_FORM, human review); live form fields and shortcode lowercasing are recorded as untested. Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.A06",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-122-a06-recruitee-adapter.json",
+        "docs/evidence/2026-12-24-mj-req-122-a06-recruitee-live-read.json",
+        "docs/evidence/2026-12-24-mj-req-122-a06-recruitee-live-read-followup.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #1996, #2059 and #2102 for the five child-requirement criteria (review-first adapter). Bounded live read fetched one real public posting and its /c/new alias, failing closed (MARKUP_LIMIT_EXCEEDED / CHALLENGE_PRESENT) without weakening guards. Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.A07",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-122-a07-teamtailor-adapter.json",
+        "docs/evidence/2026-12-24-mj-req-122-a07-teamtailor-live-read.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2005 for the five child-requirement criteria (review-first adapter). Bounded live read hit a real public posting (only non-application /auto_join form present; human review required, recorded as limitation). Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.A08",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-122-a08-breezy-adapter.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #1973 for the five child-requirement criteria (inspection-only adapter). Capabilities, fixtures/contract tests, bounded live GET (client-rendered shell, live form fields unverified), limitations and no circumvention are recorded. Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.A09",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-122-a09-bamboohr-adapter.json",
+        "docs/evidence/2026-12-24-mj-req-122-a09-bamboohr-live-read.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2010 for the five child-requirement criteria (route-only, fail-closed adapter). Site terms bar automated copying; recorded refusal counts as the bounded live check under the 2026-12-24 owner decision. Form semantics, autofill, upload and submission remain unsupported and OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.A10",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-122-a10-generic-html-adapter.json",
+        "docs/evidence/2026-12-24-mj-req-122-a10-generic-html-raw-text.json",
+        "docs/evidence/2026-12-24-mj-req-122-a10-generic-html-live-readonly.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #1988, #2036 and #2078 for the five child-requirement criteria (static metadata-only review adapter). Bounded live read-only check on a real employer Generic HTML form recorded 6 review-required entries with no values retained. Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -4591,53 +4712,76 @@
     {
       "requirement_id": "MJ-REQ-122.L01",
       "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "evidence": [
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "NOT_RUN on main db234fbbe19f14575f0f0a992c598088c47ee01e: closed 2026-12-16 without a five-criterion adapter audit or docs/evidence/ live-read/refusal record; last comment on #356 states PR #680 is deferred/unmerged and #356 remains open. Older Workday modules exist on main, and MJ-REQ-224 covers review hand-off only. Candidate for reopen or explicit owner disposition.",
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.L02",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-24-mj-req-122-l02-icims-adapter.json",
+        "docs/evidence/2026-12-24-mj-req-122-l02-icims-live-read.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2042 for the five child-requirement criteria (review-first static adapter). Site terms bar automated access; recorded refusal counts as the bounded live check under the 2026-12-24 owner decision. Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.L03",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-122-l03-jobvite-adapter.json",
+        "docs/evidence/2026-12-24-mj-req-122-l03-jobvite-live-read.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #1995 for the five child-requirement criteria (review-first static adapter). Recorded site-rules refusal satisfies the bounded live check per the 2026-12-25 owner decision on #358. Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.L04",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-122-l04-successfactors-adapter.json",
+        "docs/evidence/2026-12-24-mj-req-122-l04-successfactors-live-read.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #1998 for the five child-requirement criteria (review-first static adapter). sap.com robots.txt disallows generic automated access; recorded refusal counts as the bounded live check per the 2026-12-24 owner decision. Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.L05",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-122-l05-taleo-adapter.json",
+        "docs/evidence/2026-12-24-mj-req-122-l05-taleo-live-read.json",
+        "docs/evidence/2026-12-24-mj-req-122-l05-taleo-review-fix.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #2013 and #2052 for the five child-requirement criteria (review-first static adapter). Site terms bar automated access; recorded refusal counts as the bounded live check per the 2026-12-24 owner decision. Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.L06",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-23-mj-req-122-l06-dayforce-adapter.json",
+        "docs/evidence/2026-12-24-mj-req-122-l06-dayforce-live-read.json",
+        "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
+      ],
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #2008 and #2052 for the five child-requirement criteria (review-first static adapter). Site terms bar automated access; recorded refusal counts as the bounded live check per the 2026-12-24 owner decision. Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature"
