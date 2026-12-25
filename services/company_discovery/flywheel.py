@@ -339,6 +339,36 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                             operation_id=None):
     """Resolve one employer, prove its careers/ATS source, enroll, and enumerate immediately."""
     check = check or (lambda: None)
+    if operation_id:
+        from services.company_discovery.requests import authorize_source_less_discovery
+
+        with store.engine.connect() as connection:
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one_or_none()
+        operation = dict(operation) if operation is not None else None
+        if operation is not None and isinstance(operation.get('params'), dict) \
+                and 'source_binding' in operation['params']:
+            previous_check = check
+
+            def check_source_less_trigger():
+                previous_check()
+                with store.engine.connect() as current_connection:
+                    current_operation = current_connection.execute(select(m.operations).where(
+                        m.operations.c.id == operation_id)).mappings().one_or_none()
+                if current_operation is None:
+                    raise PublicFetchError('DISCOVERY_TRIGGER_INVALID')
+                return authorize_source_less_discovery(store, dict(current_operation))
+
+            check = check_source_less_trigger
+            if enrollment_guard is None:
+                def enrollment_guard(current_connection):
+                    current_operation = current_connection.execute(select(m.operations).where(
+                        m.operations.c.id == operation_id)).mappings().one_or_none()
+                    if current_operation is None:
+                        raise ValueError('DISCOVERY_TRIGGER_INVALID')
+                    return authorize_source_less_discovery(
+                        store, dict(current_operation), connection=current_connection,
+                    )
     observation_profile_version = profile_version
     if monitored_operation is not None and profile_id and not observation_profile_version:
         profile_snapshot = store.profile(profile_id)
