@@ -17,7 +17,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 
-from cli.company_source_pages import read_company_source_pages
+from cli.company_source_pages import read_company_source_pages, read_company_source_registry_pages
 from cli import local_persistence_acceptance as persistence
 from cli.compose_recovery import (collect_baseline_job_inventory, validate_public_job_inventory,
     validate_baseline, verify_recovered_application, compare_public_job_inventory,
@@ -184,7 +184,11 @@ class _Session:
 
 
 def _source(session, source_id):
-    rows = session.get('/company-sources')['company_sources']
+    rows = read_company_source_registry_pages(
+        lambda params: session.get('/company-sources?' + urlencode(params)),
+        fail=lambda code: _require(False, code),
+        error_code='MONITOR_SOURCE_IDENTITY_AMBIGUOUS',
+    )
     matches = [row for row in rows if row.get('id') == source_id]
     _require(len(matches) == 1, 'MONITOR_SOURCE_IDENTITY_AMBIGUOUS')
     return matches[0]

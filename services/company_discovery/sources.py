@@ -303,6 +303,30 @@ def list_company_job_sources(store, company_id=None):
         return [dict(row) for row in connection.execute(query).mappings()]
 
 
+def list_company_job_sources_page(store, company_id=None, *, limit=40, offset=0):
+    """Return a bounded page of durable employer sources with exact total_count."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("COMPANY_SOURCE_PAGE_LIMIT_INVALID")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("COMPANY_SOURCE_PAGE_OFFSET_INVALID")
+    normalized_company_id = _token(company_id, "COMPANY_ID", 128) if company_id else None
+    context = store.engine.connect() if isinstance(store, Store) else nullcontext(store)
+    with context as connection:
+        count_query = select(func.count()).select_from(m.company_sources)
+        query = select(m.company_sources).order_by(
+            m.company_sources.c.company_id,
+            m.company_sources.c.provider,
+            m.company_sources.c.tenant,
+            m.company_sources.c.id,
+        )
+        if normalized_company_id is not None:
+            count_query = count_query.where(m.company_sources.c.company_id == normalized_company_id)
+            query = query.where(m.company_sources.c.company_id == normalized_company_id)
+        total_count = int(connection.execute(count_query).scalar_one())
+        rows = [dict(row) for row in connection.execute(query.limit(limit).offset(offset)).mappings()]
+        return {"company_sources": rows, "total_count": total_count}
+
+
 def list_company_catalog(store, *, query="", limit=100, offset=0):
     """List persisted companies independently of whether they have a source."""
     context = store.engine.connect() if isinstance(store, Store) else nullcontext(store)

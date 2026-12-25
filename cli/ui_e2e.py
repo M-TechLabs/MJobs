@@ -3534,12 +3534,22 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 response = context.request.get(base_url + path)
                 assert response.ok, 'Persistence download failed'
                 return response.body()
-            sources = request('/company-sources')['company_sources']
+            from cli.company_source_pages import read_company_source_registry_pages
+            from urllib.parse import urlencode as _urlencode_sources
+            def _read_all_company_sources():
+                def _fail(code):
+                    raise AssertionError(f'Invalid company sources response: {code}')
+                return read_company_source_registry_pages(
+                    lambda params: request('/company-sources?' + _urlencode_sources(params)),
+                    fail=_fail,
+                    error_code='COMPANY_SOURCE_RESPONSE_INVALID',
+                )
+            sources = _read_all_company_sources()
             assert sources, 'Persistence proof requires a seeded company source'
             pinned = context.request.put(base_url + '/company-sources/' + sources[0]['id'] + '/pin',
                                          data={'pinned': True})
             assert pinned.ok, 'Synthetic company source control did not persist'
-            assert next(row for row in request('/company-sources')['company_sources']
+            assert next(row for row in _read_all_company_sources()
                         if row['id'] == sources[0]['id'])['priority'] == 'USER_PINNED'
             local_persistence = persistence.collect(request, read_bytes, profile_id, identifier)
             if onboarding:

@@ -30,6 +30,7 @@ from cli.acceptance_containment import (
     _require,
 )
 from cli.acceptance_public_source import FINGERPRINT_FIELDS
+from cli.company_source_pages import read_company_source_registry_pages
 
 CHILD_FIELDS = (
     "request_id", "revision", "company_id", "company_source_id", "profile_id",
@@ -516,9 +517,16 @@ class OwnedPublicSourceContainment(OwnedPublicContainment):
             if row.get("id") not in baseline and row.get("id") not in owned_ids:
                 raise ContainmentError("UNOWNED_COMPANY_DISCOVERY_EXISTS")
 
+    def _read_company_source_registry_rows(self):
+        return read_company_source_registry_pages(
+            lambda params: self.request("GET", "/company-sources", params=params),
+            fail=lambda code: _require(False, code),
+            error_code="COMPANY_SOURCE_RESPONSE_INVALID",
+        )
+
     def _capture_initial_child_resources(self):
         source_rows = self._rows(self._api_get("/sources"), "sources", "SOURCE_RESPONSE_INVALID")
-        company_rows = self._rows(self._api_get("/company-sources"), "company_sources", "COMPANY_SOURCE_RESPONSE_INVALID")
+        company_rows = self._read_company_source_registry_rows()
         source_map = {}
         for row in source_rows:
             _require(isinstance(row.get("id"), str) and row["id"] not in source_map,
@@ -546,7 +554,7 @@ class OwnedPublicSourceContainment(OwnedPublicContainment):
             result[row["id"]] = row
         return result
     def _read_current_company_sources(self):
-        rows = self._rows(self._api_get("/company-sources"), "company_sources", "COMPANY_SOURCE_RESPONSE_INVALID")
+        rows = self._read_company_source_registry_rows()
         result = {}
         for row in rows:
             _require(isinstance(row.get("id"), str) and row["id"] not in result,
