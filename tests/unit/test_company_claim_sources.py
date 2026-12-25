@@ -1,7 +1,10 @@
 """Every company claim is shown with its whole source sentence (MJ-REQ-100)."""
 import json
+import random
 import unittest
 
+from services.ai.structured_output import CompanySummaryResult
+from services.company_discovery.company_context_refresh import _summary_has_source_support
 from services.documents.company_claim_sources import (
     company_claim_sources, saved_letter_claim_sources,
 )
@@ -79,6 +82,57 @@ class CompanyClaimSourcesTests(unittest.TestCase):
         self.assertEqual(claims[0]["sources"][0]["sentence"], "Acme is not a bank.")
         self.assertEqual(claims[1]["sources"][0]["sentence"], "Rail is our past.")
         self.assertEqual(claims[2]["sources"][0]["sentence"], "We make signals.")
+
+    def test_quote_across_statement_lines_shows_the_whole_sentence(self):
+        found = sources(
+            "<p>Rail</p>", "run private data centres",
+            statement="We no longer do this. The old plan was to run\nprivate data centres.")
+        self.assertEqual(found, [{
+            "origin": "EMPLOYER_STATEMENT",
+            "sentence": "The old plan was to run private data centres.",
+            "preceding": ["We no longer do this."], "cut_off": False,
+        }])
+
+    def test_quote_across_list_lines_keeps_the_lead_in(self):
+        found = sources(
+            "<p>Rail</p>", "build rail signals",
+            statement="We do not:\n- Sell data.\n- Hire.\n- build rail\nsignals")
+        self.assertIn("We do not:", " ".join(found[0]["preceding"] + [found[0]["sentence"]]))
+
+    def test_quote_within_a_line_and_across_lines_lists_both(self):
+        self.assertEqual(sentences(
+            "<p>Rail</p>", "builds signals",
+            statement="Acme builds signals.\nAcme no longer builds\nsignals."),
+            ["Acme builds signals.", "Acme no longer builds signals."])
+
+    def test_every_claim_the_support_check_accepts_has_a_source_sentence(self):
+        # Approval trusts the support check; review and Prepare need a sentence.
+        words = ("Acme", "builds", "rail", "not", "e.g.", "R&amp;D", "non-profit",
+                 "Stra\u00dfe", "\ufb01ne", "2.5", "a", "a-a", "We do:")
+        joins = (" ", " ", "\n", ". ", ".\n", "\n- ", "\t", "-")
+        generator = random.Random(101)
+        accepted = 0
+        for _ in range(3000):
+            text = generator.choice(words)
+            for _ in range(generator.randint(1, 8)):
+                text += generator.choice(joins) + generator.choice(words)
+            flat = " ".join(text.split())
+            start = generator.randrange(len(flat))
+            claim = flat[start:generator.randint(start + 1, len(flat))].strip()
+            if not claim:
+                continue
+            result = CompanySummaryResult(
+                company_name="Acme", industry=claim, summary=claim, key_signals=[])
+            for kwargs in ({"statement": text}, {}):
+                page = "<p>Rail</p>" if kwargs else f"<p>{text}</p>"
+                value = context(page, claim, industry=claim, **kwargs)
+                if not _summary_has_source_support(result, value["source_snapshot"]):
+                    continue
+                accepted += 1
+                with self.subTest(text=text, claim=claim, **kwargs):
+                    self.assertTrue(all(
+                        row["sources"] for row in company_claim_sources(value)))
+        self.assertGreater(accepted, 500)
 
     def test_typed_text_has_no_captured_sentence(self):
         self.assertEqual(
