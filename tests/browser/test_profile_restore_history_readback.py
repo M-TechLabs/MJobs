@@ -157,9 +157,9 @@ class ProfileRestoreHistoryReadbackBrowserTests(unittest.TestCase):
                                         for table in (m.jobs, m.applications, m.profile_recovery_history_snapshots)}
 
                     # Reload must reconstruct the archive from durable API state.
-                    page.reload(wait_until='domcontentloaded')
-                    navigate_to_tab(page, "Profile")
+                    page.reload(wait_until='networkidle')
                     expect(page.get_by_label('Active profile', exact=True)).to_have_value(restored_id)
+                    navigate_to_tab(page, "Profile")
                     expect(history).to_contain_text('HIGH_MATCH_JOB')
                     self.assertEqual(page.request.get(heatmap_url).json(), restored_heatmap)
                     # Tab navigation unmounts ProfileRestore independently of a page reload.
@@ -171,7 +171,8 @@ class ProfileRestoreHistoryReadbackBrowserTests(unittest.TestCase):
                     def fail_read(route):
                         route.fulfill(status=503, json={'detail': 'PRIVATE_SYNTHETIC_ERROR'})
                     page.route(history_url, fail_read)
-                    page.reload(wait_until='domcontentloaded')
+                    page.reload(wait_until='networkidle')
+                    expect(page.get_by_label('Active profile', exact=True)).to_have_value(restored_id)
                     navigate_to_tab(page, "Profile")
                     expect(history.get_by_role('alert')).to_contain_text('could not be loaded')
                     expect(history).not_to_contain_text('HIGH_MATCH_JOB')
