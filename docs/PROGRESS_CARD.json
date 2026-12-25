@@ -11,12 +11,12 @@
   },
   "reference": {
     "pass": 39,
-    "partial": 12,
-    "not_run": 8,
+    "partial": 13,
+    "not_run": 7,
     "total": 59,
     "accepted_percent": 66.1,
     "as_of": "2026-12-24T14:25:41Z"
   },
-  "milestone": "20261220-mj-req-108-local-acceptance",
+  "milestone": "20261223-mj-req-234-rate-gate-slice",
   "release_readiness": "UNKNOWN"
 }

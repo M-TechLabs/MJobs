@@ -33,10 +33,16 @@ class Port:
     'all_text_contents', 'count', 'get_attribute', 'fulfill', 'abort',
     'route', 'route_web_socket', 'close',
 ])
-def test_stalled_native_call_is_cancelled_and_never_replayed(method):
+def test_stalled_native_call_is_cancelled_and_never_replayed(method, monkeypatch):
+    # Advance a module-local clock only once the native coroutine starts, so
+    # runner scheduling delay cannot expire the 0.06 s budget before it ever
+    # starts and fail the cancellation assertions for the wrong reason.
+    now = [0.0]
+    monkeypatch.setattr(browser_bounds, 'time', SimpleNamespace(monotonic=lambda: now[0]))
     started, ended = [], []
     async def operation():
         started.append(True)
+        now[0] += .07
         try:
             await asyncio.Event().wait()
         finally:

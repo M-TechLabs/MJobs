@@ -1,9 +1,15 @@
 name: Integration - PostgreSQL and Redis
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
-  merge_group:
+  workflow_call:
+    inputs:
+      shards:
+        description: Full-suite shard count for manual benchmarking only
+        type: string
+        default: '8'
+      postgres_template:
+        description: Opt-in disposable database template benchmark with independent equivalence proof
+        type: boolean
+        default: false
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:

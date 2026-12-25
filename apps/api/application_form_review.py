@@ -140,6 +140,8 @@ def create_application_form_review_router(store, *, registry=None) -> APIRouter:
                     "state": "IDLE",
                     "error_code": None,
                     "analysis": None,
+                    "source_precedence": None,
+                    "ocr": None,
                 }
             params = row["params"] if isinstance(row["params"], dict) else {}
             try:
@@ -150,6 +152,8 @@ def create_application_form_review_router(store, *, registry=None) -> APIRouter:
             except FormReviewError as error:
                 raise HTTPException(409, {"code": error.code}) from None
             report = receipt["analysis"] if receipt else None
+            source_precedence = receipt["source_precedence"] if receipt else None
+            ocr = receipt["ocr"] if receipt else None
         params = row["params"] if isinstance(row["params"], dict) else {}
         if (current_input_fingerprint is not None
                 and params.get("input_fingerprint") != current_input_fingerprint):
@@ -158,6 +162,8 @@ def create_application_form_review_router(store, *, registry=None) -> APIRouter:
                 "state": "UNKNOWN",
                 "error_code": None,
                 "analysis": None,
+                "source_precedence": None,
+                "ocr": None,
             }
         error = row["error"] if isinstance(row["error"], str) and _SAFE_ERROR.fullmatch(row["error"]) else None
         response = {
@@ -165,6 +171,8 @@ def create_application_form_review_router(store, *, registry=None) -> APIRouter:
             "state": row["state"],
             "error_code": error,
             "analysis": report,
+            "source_precedence": source_precedence,
+            "ocr": ocr,
         }
         if params.get("provider") == "workday":
             # Resolve revocation/expiry after closing the receipt connection:

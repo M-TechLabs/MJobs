@@ -380,8 +380,11 @@
       "note": "Current-main verification on b46cc934d (merged PRs #1692, #1939, #2049): targeted Python tests 34 passed, frontend professional-contacts Vitest 17 passed, and web build passed. Proposals record exact source URL, observation time, role evidence and uncertainty review reasons; missing/foreign/conflicting evidence is review-only; differing names for one profile/company/job require review and can be resolved by explicit dismissal; prior proposals already REVIEW_REQUIRED keep their existing reasons rather than gaining CONFLICTING_IDENTITIES; review requires user_reviewed=true and creates a profile-scoped CRM contact with company/job links and no outbound routing (pure build/review/dismiss results report outbound_action NONE; create/list/read responses omit that field). Frontend Vitest does not cover a successful create or review UI path. Result remains PARTIAL and issue #457 remains open: there is no public-source proposal path (only user-provided evidence; blocked-source/request-limit fixtures absent), and any two differing names for one job conflict, so a recruiter and hiring manager cannot both stay eligible. Evidence docs/evidence/2026-12-24-mj-ref-046-contact-proposal-verification.json."
     },
     "MJ-REF-047": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-24-mj-ref-047-per-job-tasks-reminders.json"
+      ],
+      "note": "All three acceptance criteria are locally verified on merged origin/main b46cc934d137abbe1f9a6c3603146296a8ab1add (PRs #1776/#1930/#2048) with targeted Python, Vitest, web build and headless Chromium checks; overall remains PARTIAL because prerequisite MJ-REQ-153 is PARTIAL with issue #154 open (workspace/queue/company/application pause-resume controls unverified) and queue foundations MJ-PR-034/042/055/073 are not complete. Hosted CI, independent review and PostgreSQL/live acceptance are not claimed."
     },
     "MJ-REF-048": {
       "result": "PARTIAL",

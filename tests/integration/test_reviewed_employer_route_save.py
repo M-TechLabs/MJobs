@@ -1580,7 +1580,8 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
                 {"candidate": {
                     "company_name": "Route Save Employer",
                     "company_website": "https://routesave.example",
-                }, "fetch_mode": "PUBLIC_HTTPS", "trigger_reason": "NEW_ATS_TENANT"},
+                }, "fetch_mode": "PUBLIC_HTTPS", "trigger_reason": "NEW_ATS_TENANT",
+                 "profile_id": self.profile["id"]},
                 connection=connection, task_key="legacy-route-trigger-fixture",
             )
         client_calls = []
