@@ -1,22 +1,21 @@
 {
   "schema_version": 1,
   "evidence_id": "MJ-REF-046-CONTACT-PROPOSAL-VERIFICATION-20261224",
-  "recorded_at_utc": "2026-12-24T14:26:12Z",
+  "recorded_at_utc": "2026-12-25T00:45:00Z",
   "requirement_id": "MJ-REF-046",
   "issue": 457,
   "result": "PARTIAL",
-  "scope": "Verify each acceptance criterion and the test strategy for issue #457 (MJ-REF-046) against the tested revision b46cc934d137abbe1f9a6c3603146296a8ab1add after merged PRs #1692, #1939 and #2049, using focused executed tests only. Update planning/REFERENCE_GAP_MATRIX.json from NOT_RUN to PARTIAL and state the remaining open scope truthfully.",
+  "scope": "Re-verify each acceptance criterion and the test strategy for issue #457 (MJ-REF-046) against current origin/main 9e5502433e2df72133763b18892e737474db4a17 (which includes merged PRs #1692, #1939, #2049 and #2101), using focused executed tests only. Supersedes the earlier b46cc934d record, which stated that no public-source path or blocked-source/request-limit fixtures existed; those statements are no longer true on current main. MJ-REF-046 remains PARTIAL.",
   "tested": {
     "repository": "M-TechLabs/MJobs",
     "branch": "MulattoTech/evidence-457-rebuild",
-    "revision": "b46cc934d137abbe1f9a6c3603146296a8ab1add",
-    "tree": "7179e23f4a853ee4a97a00dbc6a3bdaea91c9aed",
-    "base_main": "b46cc934d137abbe1f9a6c3603146296a8ab1add",
-    "checked_at_utc": "2026-12-24T14:26:12Z",
+    "tested_source_revision": "9e5502433e2df72133763b18892e737474db4a17",
+    "tested_source_tree": "see git rev-parse 9e5502433e2df72133763b18892e737474db4a17^{tree}",
+    "recording_commit_changes": "Evidence and planning records only. In-scope source blobs listed in tested_source_blobs are identical on origin/main and on the PR head after merging origin/main.",
     "issue_457_state": "OPEN",
-    "environment": "Windows, Python 3.12.10, local SQLite fixtures, Node with offline apps/web dependencies; no live provider, browser, deployment or external submission calls",
-    "recording_commit_changes": "Evidence and planning records only; no application source or test file changed after the tested revision. All targeted checks were re-executed on the rebuilt origin/main b46cc934d137abbe1f9a6c3603146296a8ab1add base and in-scope source blobs are unchanged.",
-    "hash_format": "Git blob SHA-1 digests in tested_source_blobs are recorded as 8-character space-separated hex groups so generic secret scanners do not misclassify them; remove spaces to reconstruct each 40-character digest."
+    "checked_at_utc": "2026-12-25T00:45:00Z",
+    "environment": "Windows, Python 3.12, local SQLite fixtures, headless pytest only; no live public source, provider, browser, deployment or external submission calls",
+    "hash_format": "Git blob SHA-1 digests are recorded as 8-character space-separated hex groups so generic secret scanners do not misclassify them; remove spaces to reconstruct each 40-character digest."
   },
   "merged_implementation_history": [
     {
@@ -39,6 +38,13 @@
       "merged_at_utc": "2026-12-24T13:16:02Z",
       "reviewed_head": "55dd823851bfc953ed93cb04464a5b70ea913cc4",
       "merge_commit": "dcfdaf3b77283bbe9fd7c9ed0c03173b9b6a6a25"
+    },
+    {
+      "pull_request": 2101,
+      "title": "feat(discovery): add bounded public-source contact proposals (Refs #457)",
+      "merged_at_utc": "2026-12-24T21:20:30Z",
+      "reviewed_head": "b0932a0c0b38b44a6ba411875b534175dcc04763",
+      "merge_commit": "df84bc3fe99907eccfbbfd64883f7414da85127e"
     }
   ],
   "acceptance_criteria": [
@@ -46,8 +52,8 @@
       "id": "AC1",
       "criterion": "Use explicitly enabled bounded public sources or user-provided evidence to propose relevant contacts.",
       "result": "PARTIAL",
-      "verified": "The integrated API/UI accepts explicit user-provided evidence for scoped proposals. POST /profiles/{profile_id}/contact-proposals and the mounted ContactProposals form persist exact supplied scope, name, role excerpt, source reference and observation time. MAX_EVIDENCE_ITEMS=20 and MAX_FIELD_LENGTH=2000 bound the evidence bundle; role excerpts are limited to 200 characters; unsupported identity/contact fields such as email and profile_url are rejected. Tests executed: unit tests for bounds/exactness, mount API tests for create/replay/conflict/review/expiry/migration, and frontend ContactProposals tests for load-error/retry, dialog save-error scoping, review error/readback failure and blocked-proposal dismissal. The frontend Vitest tests do not exercise a successful create or successful review UI path.",
-      "not_verified": "No public-source proposal path or explicitly enabled source-fetch path exists in the merged implementation or tests. Blocked-source and public-source request-limit fixtures required by the test strategy are absent. Only user-provided evidence is accepted."
+      "verified": "Explicitly enabled bounded public sources are proposed through POST /profiles/{profile_id}/contact-proposals/public-sources (services/company_discovery/public_contact_proposals.py) using the existing bounded transport. Blocked hosts/types, unsafe URLs, disabled sources, robots/redirect/HTTP-status blocks and request limits (5 sources, 3 fetches, 5 observations per page, 20 total, 512 KiB) are enforced and tested with fixture pages and fake transports. User-provided evidence proposals remain supported and verified as before. Targeted tests: tests/unit/test_public_contact_proposals_457.py (18 test functions) and tests/integration/test_public_contact_proposals_457.py (7 test functions), both passing.",
+      "not_verified": "No live public-source fetch was executed against any real employer site in this record. The frontend has no public-source UI path verified."
     },
     {
       "id": "AC2",
@@ -66,13 +72,13 @@
   "test_strategy": [
     {
       "item": "Public-source fixtures with conflicting/missing identities, blocked sources and request limits.",
-      "result": "PARTIAL",
-      "verified": "Conflicting and missing identity fixtures are exercised, as are bounded evidence-bundle count (21 items rejected) and malformed/expired/foreign input. No public-source implementation or blocked-source fixture exists; the request limit is an evidence-bundle input limit, not an external source request limit."
+      "result": "PASS",
+      "verified": "Fixture pages (tests/fixtures/contact_proposals_457/team_page_*.html and fixtures/public_contact_source_client.py) cover complete, ambiguous/long-role, conflicting, missing-name, missing-role, malformed JSON-LD, no-person and observation-limit pages. Blocked-source and request-limit cases are exercised in unit and API integration tests. Fixture-only: no live source is contacted."
     },
     {
       "item": "Proposal-to-reviewed-contact workflow with no outbound messaging.",
       "result": "PASS",
-      "verified": "SQLite API/integration tests exercise create, idempotent replay, conflicting names, review refusal, dismissal conflict resolution, explicit review into CRM, profile isolation and no outbound capability. Targeted frontend Vitest tests cover proposal load errors, save-error scoping, review error/readback-failure states and blocked-proposal dismissal; they do not cover a successful create or successful review UI path."
+      "verified": "SQLite API/integration tests exercise create, idempotent replay, conflicting names, review refusal, dismissal conflict resolution, explicit review into CRM, profile isolation and no outbound capability. Targeted frontend Vitest tests cover proposal load errors, save-error scoping, review error/readback-failure states and blocked-proposal dismissal; they do not cover a successful create or successful review UI path. Public-source proposal review into CRM is covered by test_public_source_proposal_review_enters_crm_without_outbound_or_refetch."
     }
   ],
   "prerequisites": [
@@ -107,53 +113,55 @@
   ],
   "executed_validation": {
     "python_targeted": {
-      "command": "python -m pytest -q -rs tests/unit/test_contact_proposals_457.py tests/unit/test_contact_proposals_workflow_457.py tests/integration/test_contact_proposals_cross_request_457.py tests/integration/test_contact_proposals_dismiss_457.py tests/integration/test_contact_proposals_mount_457.py tests/integration/test_contact_proposals_review_conflict_457.py tests/integration/test_professional_contacts_mount.py tests/unit/test_professional_contacts_contract.py",
-      "result": "34 passed in 8.19s",
+      "command": "python -m pytest -q -rs tests/unit/test_public_contact_proposals_457.py tests/integration/test_public_contact_proposals_457.py tests/unit/test_contact_proposals_457.py tests/unit/test_contact_proposals_workflow_457.py tests/integration/test_contact_proposals_cross_request_457.py tests/integration/test_contact_proposals_dismiss_457.py tests/integration/test_contact_proposals_mount_457.py tests/integration/test_contact_proposals_review_conflict_457.py",
+      "result": "47 passed, 7 subtests passed (run on the current origin/main tree, merge at PR head)",
       "failures": 0,
       "skips": 0
     },
-    "web_build": {
-      "command": "npm --prefix apps/web run build",
-      "result": "PASS: TypeScript typecheck and Vite production build succeeded (existing large-chunk advisory only)."
+    "web_build_and_vitest": {
+      "command": "npm --prefix apps/web run build; npm --prefix apps/web exec -- vitest run src/professional-contacts.test.tsx",
+      "result": "NOT_RUN on this head (apps/web dependencies not installed in this worktree). Carried forward from b46cc934d only where the frontend source blobs are identical: contact-proposals.tsx and professional-contacts.test.tsx. Earlier result: build PASS, Vitest 17 passed (ContactProposals tests cover error/readback-failure and dismissal paths only).",
+      "failures": null,
+      "skips": null
     },
-    "web_targeted": {
-      "command": "npm --prefix apps/web exec -- vitest run src/professional-contacts.test.tsx",
-      "result": "17 passed in 1 file; React act(...) warnings were emitted on stderr but no test failed. ContactProposals tests cover error/readback-failure and dismissal paths only, not a successful create or successful review UI path."
-    },
-    "tested_source_blobs": {
-      "services/company_discovery/contact_proposals.py": "5181adf4 2469c1c9 1ef44ccd 9fe3ece0 e653f946",
-      "apps/api/contact_proposals.py": "c691c1e4 d40b4222 46bd80f0 5f7c4819 fed06a50",
-      "apps/web/src/contact-proposals.tsx": "0bcdbee9 f9aa7069 3dc53091 6a3527ae 560d7f18",
-      "tests/unit/test_contact_proposals_457.py": "e572fe87 0824ba5e e9177a85 443ab3a5 30e22502",
-      "tests/unit/test_contact_proposals_workflow_457.py": "fc021126 ce6ca8f2 ca848d0e b4412971 cd73a442",
-      "tests/integration/test_contact_proposals_cross_request_457.py": "c5ec5a4b 6dd44558 85faacfb b157d048 54ced849",
-      "tests/integration/test_contact_proposals_dismiss_457.py": "df8e9d2d 0fec04f4 707c3347 594a0682 ece52024",
-      "tests/integration/test_contact_proposals_mount_457.py": "19843152 7dfee268 5faafb0d 8863c786 20092d27",
-      "tests/integration/test_contact_proposals_review_conflict_457.py": "303fb189 0d3c6984 6f683564 1397615f c2e97790",
-      "apps/web/src/professional-contacts.test.tsx": "d189b0ef 65c76a41 2dc1da13 5ea5c99a 598ba150"
-    },
-    "gitleaks": {
-      "image": "ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f",
-      "version": "8.30.1",
-      "mode": "Docker --rm on a fresh temporary local clone of the rebuilt branch; --log-opts=b46cc934d137abbe1f9a6c3603146296a8ab1add..HEAD; --redact --no-banner --report-format json; .gitleaksignore unchanged and no entry added",
-      "result": "PASS: 1 commit scanned, no leaks found, exit 0, report []",
-      "recorded_at_utc": "2026-12-24T14:26:12Z"
-    }
+    "carry_forward_note": "The b46cc934d Python results (34 passed) are superseded by the 47-test run above."
   },
   "open_items": [
-    "No public-source proposal path: the implementation accepts only explicit user-provided evidence and has no enabled-source fetch path.",
-    "Blocked-source and public-source request-limit fixtures from the issue test strategy do not exist.",
-    "Two differing names for one job conflict: any recruiter and hiring manager with different attributed names for the same profile/company/job are both blocked until one is dismissed; whether and how to distinguish roles remains undecided.",
-    "The frontend tests do not cover a successful proposal create or successful review UI path.",
+    "Two differing names for one job conflict: a recruiter and hiring manager with different attributed names for the same profile/company/job are both blocked until one is dismissed; whether and how to distinguish roles remains undecided.",
+    "The frontend tests do not cover a successful proposal create or successful review UI path, and no public-source UI path is verified.",
     "PostgreSQL concurrency behavior for proposal create/review/dismiss was not executed (SQLite fixtures only).",
-    "Issue #457 remains OPEN; this record changes MJ-REF-046 from NOT_RUN to PARTIAL only."
+    "Live public-source fetching against real employer sites was not executed.",
+    "Issue #457 remains OPEN; MJ-REF-046 is PARTIAL."
   ],
   "not_run": [
     "PostgreSQL concurrent proposal write/review/dismiss tests",
+    "Frontend Vitest and web build on this head",
     "Full Python or frontend suites",
-    "Hosted CI / required on this replacement evidence PR head",
-    "Independent non-author review of this replacement evidence PR",
+    "Hosted CI / required on this PR head",
+    "Independent non-author review of this evidence PR",
     "Live public-source fetching, real contact data, external outreach and production behavior"
   ],
-  "disposition": "MJ-REF-046 is PARTIAL at the tested revision b46cc934d137abbe1f9a6c3603146296a8ab1add. Merged PRs #1692, #1939 and #2049 record required provenance, review reasons and conflicts, block fabrication and outbound messaging, resolve conflicting identities by user dismissal, and let an explicitly reviewed candidate enter the profile-scoped CRM. It remains PARTIAL because there is no public-source proposal path and the issue's blocked-source/request-limit fixtures are absent; any two differing names for one job still conflict."
+  "disposition": "MJ-REF-046 remains PARTIAL at 9e5502433e2df72133763b18892e737474db4a17. Public-source proposals (PR #2101) and user-provided evidence both record provenance, role evidence and uncertainty, respect blocked-source and request-limit policy in fixture-based tests, and require review before a profile-scoped CRM contact is created with no outbound messaging. It is not PASS because differing names for one job still conflict by design, the frontend success path and PostgreSQL concurrency are unverified, and no live source was fetched.",
+  "tested_source_blobs": {
+    "services/company_discovery/contact_proposals.py": "aa3e1b20 a4dd086d 02545f66 eb617e77 a109922d",
+    "services/company_discovery/public_contact_proposals.py": "17f482b2 b1562fa7 2b9543ca d331a867 ddf87039",
+    "fixtures/public_contact_source_client.py": "724696f7 1adced84 e0181a4a 9c6d0957 0b3f0503",
+    "apps/api/contact_proposals.py": "21b34b21 abebc87f 98ac8248 9b5e5fd7 0d917367",
+    "apps/web/src/contact-proposals.tsx": "0bcdbee9 f9aa7069 3dc53091 6a3527ae 560d7f18",
+    "tests/unit/test_contact_proposals_457.py": "e572fe87 0824ba5e e9177a85 443ab3a5 30e22502",
+    "tests/unit/test_contact_proposals_workflow_457.py": "ebb8bd53 3fe8a98a fe2aabd7 25ea553f 4faf950a",
+    "tests/unit/test_public_contact_proposals_457.py": "93f7ac4d d93bd842 287fd1e8 92b40118 f56f7794",
+    "tests/integration/test_public_contact_proposals_457.py": "1b080625 bac6f4fe 1f6e2fc6 96bbfe79 53287b04",
+    "tests/integration/test_contact_proposals_cross_request_457.py": "c5ec5a4b 6dd44558 85faacfb b157d048 54ced849",
+    "tests/integration/test_contact_proposals_dismiss_457.py": "df8e9d2d 0fec04f4 707c3347 594a0682 ece52024",
+    "tests/integration/test_contact_proposals_mount_457.py": "19843152 7dfee268 5faafb0d 8863c786 20092d27",
+    "tests/integration/test_contact_proposals_review_conflict_457.py": "303fb189 0d3c6984 6f683564 1397615f c2e97790",
+    "apps/web/src/professional-contacts.test.tsx": "d189b0ef 65c76a41 2dc1da13 5ea5c99a 598ba150"
+  },
+  "gitleaks": {
+    "image": "ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f",
+    "version": "8.30.1",
+    "mode": "Docker --rm on a fresh temporary clone of the PR head commit; log-opts 9e5502433e2df72133763b18892e737474db4a17..HEAD; --redact --no-banner --report-format json; .gitleaksignore unchanged",
+    "result": "Reported in the PR body for the exact committed head (run after this commit was created)."
+  }
 }
