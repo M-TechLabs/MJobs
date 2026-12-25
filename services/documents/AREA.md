@@ -1,5 +1,14 @@
 # Factual documents
 
+Cover-letter previews list each company claim with every whole captured source
+sentence that quotes it and the text just before (`company_claim_sources.py`).
+Generated claims are checked word for word only; a meaning (entailment) check is
+deferred to after 1.0 and not met (#2159). Typed company text has no captured
+sentence. Saved letters keep the context snapshot they were built from, and
+application document history derives the same claims from it, so direct Prepare
+and reviewed letters show them too. Tests: unit.test_company_claim_sources and
+browser.test_cover_letter_claim_sources.
+
 Own verified-fact DOCX/PDF/TXT preparation and version/provenance/hash records.
 Also own profile-scoped base-resume storage. PDF, DOCX and UTF-8 TXT uploads
 are bounded to 10 MiB, validated before storage, marked STORED_UNREVIEWED,

@@ -9,6 +9,7 @@ import { BulkSelectCheckbox } from './bulk-actions';
 import type { IconName } from './icons';
 import { RouteDestinationExplanation, type RouteExplanationData } from './route-destination-explanation';
 import { Button, EmptyState, StatusChip } from './ui/components';
+import { SavedLetterClaimSources } from './company-claim-sources';
 
 export type ApplicationsViewMode = 'list' | 'board';
 
@@ -25,6 +26,8 @@ export type ApplicationLedgerItem = {
 };
 
 export type ApplicationReviewDocument = PreviewConfidenceDocument & {
+  generation_context?: unknown;
+  company_claims?: unknown;
   fact_ids: string[];
   files: Record<string, unknown>;
 };
@@ -414,6 +417,7 @@ export function ApplicationReviewLedger({
               {letter.preview_text}
             </pre>
           )}
+          {letter?.preview_text && <SavedLetterClaimSources letter={letter} />}
         </dd>
         <dt>All answers</dt>
         <dd>
