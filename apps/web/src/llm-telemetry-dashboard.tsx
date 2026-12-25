@@ -11,6 +11,7 @@ export type ProviderTelemetry = {
   unknown_usage_calls?: number;
   unknown_cost_calls?: number;
   error_rate: number;
+  incomplete?: boolean;
 };
 
 export type TaskUsage = {
@@ -24,6 +25,7 @@ export type TaskUsage = {
   unknown_usage_calls?: number;
   unknown_cost_calls?: number;
   avg_latency_ms: number;
+  incomplete?: boolean;
 };
 
 export type AttemptRecord = {
@@ -49,12 +51,15 @@ export type LLMTelemetryDashboardProps = {
   totalCalls?: number;
   successfulCalls?: number;
   failedCalls?: number;
+  unrecordedCalls?: boolean;
+  tokenProvenance?: string;
+  costProvenance?: string;
   activeConcurrency?: number;
   globalConcurrencyLimit?: number;
-  totalPromptTokens?: number;
-  totalCompletionTokens?: number;
-  totalTokens?: number;
-  totalCostUsd?: number;
+  totalPromptTokens?: number | null;
+  totalCompletionTokens?: number | null;
+  totalTokens?: number | null;
+  totalCostUsd?: number | null;
   actualBilledCostUsd?: number | null;
   actualBilledCostProvenance?: string | null;
   enforcementScope?: string | null;
@@ -72,6 +77,9 @@ export function LLMTelemetryDashboard({
   totalCalls = 0,
   successfulCalls = 0,
   failedCalls = 0,
+  unrecordedCalls = false,
+  tokenProvenance,
+  costProvenance,
   activeConcurrency,
   globalConcurrencyLimit,
   totalPromptTokens = 0,
@@ -92,13 +100,15 @@ export function LLMTelemetryDashboard({
 }: LLMTelemetryDashboardProps) {
   const [selectedTab, setSelectedTab] = useState<'OVERVIEW' | 'PROVIDERS' | 'TASKS' | 'ATTEMPTS'>('OVERVIEW');
 
+  const isTokensIncomplete = unrecordedCalls || totalTokens == null || totalPromptTokens == null || totalCompletionTokens == null || tokenProvenance === 'INCOMPLETE';
+  const isCostIncomplete = unrecordedCalls || totalCostUsd == null || costProvenance === 'INCOMPLETE';
   const showConcurrency = typeof activeConcurrency === 'number' && typeof globalConcurrencyLimit === 'number';
   const showProviderConcurrency = Object.values(byProvider).some(
     (p) => typeof p.active_concurrency === 'number' && typeof p.concurrency_limit === 'number'
   );
   const successRate = totalCalls > 0 ? (successfulCalls / totalCalls) * 100 : 100;
   const budgetUsagePercent =
-    budgetCeilingUsd != null && budgetCeilingUsd > 0
+    budgetCeilingUsd != null && budgetCeilingUsd > 0 && totalCostUsd != null
       ? Math.min(100, (totalCostUsd / budgetCeilingUsd) * 100)
       : 0;
 
@@ -125,13 +135,21 @@ export function LLMTelemetryDashboard({
             </span>
           )}
           <span
-            className={`status ${budgetWarningTriggered || unknownCostCalls > 0 ? 'warn' : 'good'}`}
+            className={`status ${budgetWarningTriggered || unknownCostCalls > 0 || isCostIncomplete || isTokensIncomplete ? 'warn' : 'good'}`}
             data-testid="total-cost-status"
           >
-            Known cost: ${totalCostUsd.toFixed(4)}
+            {isCostIncomplete
+              ? 'Cost: incomplete'
+              : `Known cost: $${totalCostUsd.toFixed(4)}`}
           </span>
         </div>
       </div>
+
+      {unrecordedCalls && (
+        <p role="status" className="description" data-testid="unrecorded-calls-warning">
+          Incomplete: one or more completed runs have no usage receipt. Totals that include unrecorded calls are marked incomplete.
+        </p>
+      )}
 
       <p className="description">
         Recorded AI attempts show provider, model, latency, known token use, and estimated cost.
@@ -176,7 +194,9 @@ export function LLMTelemetryDashboard({
             KNOWN ESTIMATED SPEND
           </span>
           <div style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0.25rem 0' }} data-testid="kpi-total-cost">
-            ${totalCostUsd.toFixed(4)}{unknownCostCalls > 0 ? ` + ${unknownCostCalls} unknown` : ""}
+            {totalCostUsd == null
+              ? `Incomplete${unknownCostCalls > 0 ? ` (${unknownCostCalls} unknown)` : ''}`
+              : `${unrecordedCalls || costProvenance === 'INCOMPLETE' ? 'Incomplete · ' : ''}$${totalCostUsd.toFixed(4)}${unknownCostCalls > 0 ? ` + ${unknownCostCalls} unknown` : ""}`}
           </div>
           <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
             {budgetCeilingUsd != null
@@ -219,10 +239,12 @@ export function LLMTelemetryDashboard({
             TOKEN CONSUMPTION
           </span>
           <div style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0.25rem 0' }} data-testid="kpi-total-tokens">
-            {totalTokens.toLocaleString()}{unknownUsageCalls > 0 ? ` + ${unknownUsageCalls} unknown calls` : ""}
+            {totalTokens == null
+              ? `Incomplete${unknownUsageCalls > 0 ? ` (${unknownUsageCalls} unknown)` : ''}`
+              : `${unrecordedCalls || tokenProvenance === 'INCOMPLETE' ? 'Incomplete · ' : ''}${totalTokens.toLocaleString()}${unknownUsageCalls > 0 ? ` + ${unknownUsageCalls} unknown calls` : ""}`}
           </div>
           <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
-            Prompt: {totalPromptTokens.toLocaleString()} • Completion: {totalCompletionTokens.toLocaleString()}
+            Prompt: {totalPromptTokens == null || unrecordedCalls ? 'incomplete' : totalPromptTokens.toLocaleString()} • Completion: {totalCompletionTokens == null || unrecordedCalls ? 'incomplete' : totalCompletionTokens.toLocaleString()}
           </span>
         </div>
 
@@ -263,10 +285,14 @@ export function LLMTelemetryDashboard({
             REQUEST SUCCESS RATE
           </span>
           <div style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0.25rem 0' }} data-testid="kpi-success-rate">
-            {successRate.toFixed(1)}%
+            {unrecordedCalls ? 'Incomplete' : `${successRate.toFixed(1)}%`}
           </div>
           <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
-            {successfulCalls} succeeded • {failedCalls} failed
+            {unrecordedCalls
+              ? totalCalls > 0
+                ? `at least ${successfulCalls} succeeded • at least ${failedCalls} failed (incomplete)`
+                : 'unavailable (unrecorded calls)'
+              : `${successfulCalls} succeeded • ${failedCalls} failed`}
           </span>
         </div>
       </div>
@@ -320,11 +346,13 @@ export function LLMTelemetryDashboard({
                 {Object.keys(byProvider).length === 0 ? (
                   <tr>
                     <td colSpan={showProviderConcurrency ? 6 : 5} style={{ padding: '1rem', textAlign: 'center', color: 'var(--muted)' }}>
-                      No provider activity recorded yet.
+                      {unrecordedCalls ? 'Incomplete: one or more completed runs have no usage receipt.' : 'No provider activity recorded yet.'}
                     </td>
                   </tr>
                 ) : (
-                  Object.values(byProvider).map((p) => (
+                  Object.values(byProvider).map((p) => {
+                    const rowIncomplete = Boolean(p.incomplete || unrecordedCalls);
+                    return (
                     <tr key={p.provider} style={{ borderBottom: '1px solid var(--surface-subtle)' }}>
                       <td style={{ padding: '0.5rem', fontWeight: 600 }}>{p.provider}</td>
                       {showProviderConcurrency && (
@@ -334,16 +362,17 @@ export function LLMTelemetryDashboard({
                             : '—'}
                         </td>
                       )}
-                      <td style={{ padding: '0.5rem' }}>{p.total_calls}</td>
-                      <td style={{ padding: '0.5rem' }}>{p.total_tokens.toLocaleString()}{p.unknown_usage_calls ? ` + ${p.unknown_usage_calls} unknown` : ""}</td>
-                      <td style={{ padding: '0.5rem' }}>${p.total_cost_usd.toFixed(4)}{p.unknown_cost_calls ? ` + ${p.unknown_cost_calls} unknown` : ""}</td>
+                      <td style={{ padding: '0.5rem' }}>{rowIncomplete ? `at least ${p.total_calls} (incomplete)` : p.total_calls}</td>
+                      <td style={{ padding: '0.5rem' }}>{p.total_tokens.toLocaleString()}{rowIncomplete ? ' (incomplete)' : p.unknown_usage_calls ? ` + ${p.unknown_usage_calls} unknown` : ""}</td>
+                      <td style={{ padding: '0.5rem' }}>${p.total_cost_usd.toFixed(4)}{rowIncomplete ? ' (incomplete)' : p.unknown_cost_calls ? ` + ${p.unknown_cost_calls} unknown` : ""}</td>
                       <td style={{ padding: '0.5rem' }}>
-                        <span className={`status ${p.error_rate === 0 ? 'good' : 'bad'}`}>
-                          {(p.error_rate * 100).toFixed(1)}%
+                        <span className={`status ${rowIncomplete ? 'warn' : p.error_rate === 0 ? 'good' : 'bad'}`}>
+                          {rowIncomplete ? 'incomplete' : `${(p.error_rate * 100).toFixed(1)}%`}
                         </span>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -370,21 +399,24 @@ export function LLMTelemetryDashboard({
                 {Object.keys(byTask).length === 0 ? (
                   <tr>
                     <td colSpan={5} style={{ padding: '1rem', textAlign: 'center', color: 'var(--muted)' }}>
-                      No task telemetry recorded.
+                      {unrecordedCalls ? 'Incomplete: one or more completed runs have no usage receipt.' : 'No task telemetry recorded.'}
                     </td>
                   </tr>
                 ) : (
-                  Object.entries(byTask).map(([taskName, t]) => (
+                  Object.entries(byTask).map(([taskName, t]) => {
+                    const rowIncomplete = Boolean(t.incomplete || unrecordedCalls);
+                    return (
                     <tr key={taskName} style={{ borderBottom: '1px solid var(--surface-subtle)' }}>
                       <td style={{ padding: '0.5rem', fontWeight: 600 }}>{taskName}</td>
                       <td style={{ padding: '0.5rem' }}>
-                        {t.successful_calls}/{t.total_calls} ok
+                        {rowIncomplete ? `at least ${t.successful_calls}/${t.total_calls} ok (incomplete)` : `${t.successful_calls}/${t.total_calls} ok`}
                       </td>
-                      <td style={{ padding: '0.5rem' }}>{t.total_tokens.toLocaleString()}{t.unknown_usage_calls ? ` + ${t.unknown_usage_calls} unknown` : ""}</td>
-                      <td style={{ padding: '0.5rem' }}>${t.total_cost_usd.toFixed(4)}{t.unknown_cost_calls ? ` + ${t.unknown_cost_calls} unknown` : ""}</td>
+                      <td style={{ padding: '0.5rem' }}>{t.total_tokens.toLocaleString()}{rowIncomplete ? ' (incomplete)' : t.unknown_usage_calls ? ` + ${t.unknown_usage_calls} unknown` : ""}</td>
+                      <td style={{ padding: '0.5rem' }}>${t.total_cost_usd.toFixed(4)}{rowIncomplete ? ' (incomplete)' : t.unknown_cost_calls ? ` + ${t.unknown_cost_calls} unknown` : ""}</td>
                       <td style={{ padding: '0.5rem' }}>{t.avg_latency_ms.toFixed(0)} ms</td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -413,7 +445,7 @@ export function LLMTelemetryDashboard({
                 {recentAttempts.length === 0 ? (
                   <tr>
                     <td colSpan={7} style={{ padding: '1rem', textAlign: 'center', color: 'var(--muted)' }}>
-                      No recent attempts.
+                      {unrecordedCalls ? 'Incomplete: one or more completed runs have no usage receipt.' : 'No recent attempts.'}
                     </td>
                   </tr>
                 ) : (
@@ -463,13 +495,16 @@ export function LLMTelemetryDashboard({
 export type TelemetrySummaryResponse = {
   status: string;
   profile_id: string;
+  unrecorded_calls?: boolean;
+  token_provenance?: string;
+  cost_provenance?: string;
   total_calls: number;
   successful_calls: number;
   failed_calls: number;
-  total_prompt_tokens: number;
-  total_completion_tokens: number;
-  total_tokens: number;
-  total_cost_usd: number;
+  total_prompt_tokens: number | null;
+  total_completion_tokens: number | null;
+  total_tokens: number | null;
+  total_cost_usd: number | null;
   actual_billed_cost_usd?: number | null;
   actual_billed_cost_provenance?: string | null;
   unknown_usage_calls: number;
@@ -547,6 +582,9 @@ export function ConnectedLLMTelemetryDashboard({
       totalCalls={summary.total_calls}
       successfulCalls={summary.successful_calls}
       failedCalls={summary.failed_calls}
+      unrecordedCalls={summary.unrecorded_calls === true}
+      tokenProvenance={summary.token_provenance}
+      costProvenance={summary.cost_provenance}
       totalPromptTokens={summary.total_prompt_tokens}
       totalCompletionTokens={summary.total_completion_tokens}
       totalTokens={summary.total_tokens}

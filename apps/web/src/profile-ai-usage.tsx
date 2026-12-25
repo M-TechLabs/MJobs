@@ -262,7 +262,7 @@ export function ProfileAIEvaluationUsage({ profileId, refreshToken = 0 }: { prof
               </>
             )}
             <p className="muted">
-              Scope note: configured ceilings and warning gates reflect server configuration only, not profile-scoped spend or other profiles&apos; spend. Live process/ledger spend and warning totals appear in the LLM Telemetry dashboard below.
+              Scope note: configured ceilings and warning gates reflect server configuration only, not profile-scoped spend or other profiles&apos; spend. The LLM Telemetry dashboard below shows only this profile&apos;s recorded evaluation receipts, not live process or ledger spend or warning totals.
             </p>
           </>
         )}

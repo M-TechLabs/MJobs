@@ -155,6 +155,9 @@ describe('profile AI usage aggregate', () => {
     expect(gatesSection.textContent).not.toContain('warning reached');
     expect(gatesSection.textContent).not.toContain('warning not triggered');
     expect(gatesSection.textContent).toContain("other profiles' spend");
+    expect(gatesSection.textContent).toContain("only this profile's recorded evaluation receipts");
+    expect(gatesSection.textContent).toContain('not live process or ledger spend or warning totals');
+    expect(gatesSection.textContent).not.toContain('Live process/ledger spend and warning totals appear');
 
     apiMock.mockResolvedValueOnce(emptyUsage('profile-a', {
       budget_gates: {

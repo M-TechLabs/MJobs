@@ -131,6 +131,8 @@ def project_profile_telemetry_summary(store, profile_id: str, limit: int = 100) 
 
     projected = [project_usage_receipts(batches.get(run_id)) for run_id in run_ids]
     billed = combine_billed_costs(projected)
+    unrecorded_calls = any(row["unrecorded_calls"] for row in projected)
+    sent_attempts = sum(row["sent_attempt_count"] for row in projected)
 
     total_calls = 0
     successful_calls = 0
@@ -140,6 +142,7 @@ def project_profile_telemetry_summary(store, profile_id: str, limit: int = 100) 
     total_cost = 0.0
     unknown_usage = 0
     unknown_cost = 0
+    unrecorded_entries = 0
     by_provider: dict[str, dict] = {}
     by_task: dict[str, dict] = {}
     task_latencies: dict[str, list[float]] = {}
@@ -148,10 +151,15 @@ def project_profile_telemetry_summary(store, profile_id: str, limit: int = 100) 
     for run_id in run_ids:
         candidate_states = batches.get(run_id)
         timestamp_utc = run_timestamps.get(run_id, "")
-        for state_key, state in (candidate_states or {}).items():
+        if candidate_states is None:
+            unrecorded_entries += 1
+            continue
+        for state_key, state in candidate_states.items():
             if not isinstance(state, dict):
                 continue
             receipt = state.get("usage_receipt")
+            if state.get("state") in ("CALL_STARTED", "COMPLETED") and not receipt:
+                unrecorded_entries += 1
             if not isinstance(receipt, list):
                 continue
             for idx, row in enumerate(receipt):
@@ -247,27 +255,41 @@ def project_profile_telemetry_summary(store, profile_id: str, limit: int = 100) 
                         "timestamp_utc": timestamp_utc,
                     })
 
+    total_unknown_usage = unknown_usage + unrecorded_entries
+    total_unknown_cost = unknown_cost + unrecorded_entries
+    token_incomplete = unrecorded_calls or unknown_usage > 0
+    cost_incomplete = unrecorded_calls or unknown_cost > 0
+    token_complete = sent_attempts > 0 and not token_incomplete
+    cost_complete = sent_attempts > 0 and not cost_incomplete
+
     for rep in by_provider.values():
         failed = rep.pop("_failed_calls", 0)
         rep["error_rate"] = round(failed / rep["total_calls"], 3) if rep["total_calls"] else 0.0
+        if unrecorded_calls:
+            rep["incomplete"] = True
     for task_name, ts in by_task.items():
         lats = task_latencies.get(task_name, [])
         ts["avg_latency_ms"] = round(sum(lats) / len(lats), 1) if lats else 0.0
+        if unrecorded_calls:
+            ts["incomplete"] = True
 
     return {
         "status": "AVAILABLE",
         "profile_id": profile_id,
+        "unrecorded_calls": unrecorded_calls,
+        "token_provenance": "COMPLETE" if token_complete else "INCOMPLETE" if token_incomplete else "NOT_SENT",
+        "cost_provenance": "COMPLETE" if cost_complete else "INCOMPLETE" if cost_incomplete else "NOT_SENT",
         "total_calls": total_calls,
         "successful_calls": successful_calls,
         "failed_calls": failed_calls,
-        "total_prompt_tokens": total_prompt,
-        "total_completion_tokens": total_completion,
-        "total_tokens": total_prompt + total_completion,
-        "total_cost_usd": round(total_cost, 6),
+        "total_prompt_tokens": None if unrecorded_calls else total_prompt,
+        "total_completion_tokens": None if unrecorded_calls else total_completion,
+        "total_tokens": None if unrecorded_calls else total_prompt + total_completion,
+        "total_cost_usd": None if unrecorded_calls else round(total_cost, 6),
         "actual_billed_cost_usd": billed["actual_billed_cost_usd"],
         "actual_billed_cost_provenance": billed["actual_billed_cost_provenance"],
-        "unknown_usage_calls": unknown_usage,
-        "unknown_cost_calls": unknown_cost,
+        "unknown_usage_calls": total_unknown_usage,
+        "unknown_cost_calls": total_unknown_cost,
         "by_provider": by_provider,
         "by_task": by_task,
         "recent_attempts": recent_attempts,

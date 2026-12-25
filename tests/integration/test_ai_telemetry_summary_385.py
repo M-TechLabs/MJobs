@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from packages.persistence import models as m
 from services.ai import telemetry as ai_telemetry
@@ -161,6 +161,74 @@ class AITelemetrySummaryEndpointTests(unittest.TestCase):
         self.assertNotIn("enforcement_scope", payload)
         self.assertNotIn("shared_admission_enabled", payload)
         self.assertNotIn("secret-invalid-json-sentinel", json.dumps(payload))
+
+    def test_unrecorded_completed_run_and_mixed_totals_are_marked_incomplete(self):
+        operation_id = self._complete_run("telemetry-unrecorded-0001")
+        with self.h.store.engine.begin() as connection:
+            states = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                m.ai_evaluation_batches.c.id == operation_id,
+                m.ai_evaluation_batches.c.profile_id == "fixture",
+            )).scalar_one()
+            for state in states.values():
+                del state["usage_receipt"]
+            connection.execute(update(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id,
+                m.ai_evaluation_batches.c.profile_id == "fixture",
+            ).values(candidate_states=states))
+
+        unrecorded_resp = self.h.client.get("/profiles/fixture/ai-telemetry/summary")
+        self.assertEqual(unrecorded_resp.status_code, 200)
+        unrecorded = unrecorded_resp.json()
+        self.assertTrue(unrecorded["unrecorded_calls"])
+        self.assertEqual(unrecorded["token_provenance"], "INCOMPLETE")
+        self.assertEqual(unrecorded["cost_provenance"], "INCOMPLETE")
+        self.assertIsNone(unrecorded["total_prompt_tokens"])
+        self.assertIsNone(unrecorded["total_completion_tokens"])
+        self.assertIsNone(unrecorded["total_tokens"])
+        self.assertIsNone(unrecorded["total_cost_usd"])
+        self.assertIsNone(unrecorded["actual_billed_cost_usd"])
+        self.assertEqual(unrecorded["actual_billed_cost_provenance"], "UNAVAILABLE")
+        self.assertGreaterEqual(unrecorded["unknown_usage_calls"], 1)
+        self.assertGreaterEqual(unrecorded["unknown_cost_calls"], 1)
+
+        # Adding a recorded run must still keep combined totals and breakdowns marked incomplete.
+        self._complete_run("telemetry-recorded-0002")
+        mixed_resp = self.h.client.get("/profiles/fixture/ai-telemetry/summary")
+        self.assertEqual(mixed_resp.status_code, 200)
+        mixed = mixed_resp.json()
+        self.assertTrue(mixed["unrecorded_calls"])
+        self.assertEqual(mixed["token_provenance"], "INCOMPLETE")
+        self.assertEqual(mixed["cost_provenance"], "INCOMPLETE")
+        self.assertIsNone(mixed["total_prompt_tokens"])
+        self.assertIsNone(mixed["total_completion_tokens"])
+        self.assertIsNone(mixed["total_tokens"])
+        self.assertIsNone(mixed["total_cost_usd"])
+        self.assertGreaterEqual(mixed["total_calls"], 1)
+        self.assertGreaterEqual(mixed["unknown_usage_calls"], 1)
+        self.assertGreaterEqual(mixed["unknown_cost_calls"], 1)
+        self.assertIn("openai-compatible", mixed["by_provider"])
+        self.assertTrue(mixed["by_provider"]["openai-compatible"]["incomplete"])
+        self.assertIn("job_scoring", mixed["by_task"])
+        self.assertTrue(mixed["by_task"]["job_scoring"]["incomplete"])
+
+    def test_completed_run_without_batch_is_marked_incomplete(self):
+        operation_id = self._complete_run("telemetry-missing-batch-0001")
+        with self.h.store.engine.begin() as connection:
+            connection.execute(delete(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id,
+                m.ai_evaluation_batches.c.profile_id == "fixture",
+            ))
+
+        resp = self.h.client.get("/profiles/fixture/ai-telemetry/summary")
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertTrue(payload["unrecorded_calls"])
+        self.assertEqual(payload["token_provenance"], "INCOMPLETE")
+        self.assertEqual(payload["cost_provenance"], "INCOMPLETE")
+        self.assertIsNone(payload["total_tokens"])
+        self.assertIsNone(payload["total_cost_usd"])
+        self.assertEqual(payload["unknown_usage_calls"], 1)
+        self.assertEqual(payload["unknown_cost_calls"], 1)
 
 
 if __name__ == "__main__":
