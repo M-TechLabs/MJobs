@@ -453,6 +453,7 @@ describe('application answer question matching',()=>{
     const sensitive = [
       ...Object.values(legalQuestionSensitivity.preflight_classes).flat(),
       ...legalQuestionSensitivity.extra_sensitive_questions,
+      ...legalQuestionSensitivity.paraphrase_corpus.sensitive_questions,
     ];
     for(const question of sensitive){
       expect(isSensitiveAnswerQuestion(question),question).toBe(true);
@@ -462,7 +463,8 @@ describe('application answer question matching',()=>{
         confidence:100,verified:true,user_approved:true,
       }]),question).toEqual([]);
     }
-    for(const question of legalQuestionSensitivity.ordinary_questions){
+    for(const question of [...legalQuestionSensitivity.ordinary_questions,
+      ...legalQuestionSensitivity.paraphrase_corpus.ordinary_questions]){
       expect(isSensitiveAnswerQuestion(question),question).toBe(false);
       expect(matchAnswerQuestion(question,question),question)
         .toEqual({method:'EXACT_NORMALIZATION',score:1});

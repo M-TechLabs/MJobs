@@ -23,6 +23,7 @@ def sensitive_questions():
     return [
         *[label for labels in FIXTURE["preflight_classes"].values() for label in labels],
         *FIXTURE["extra_sensitive_questions"],
+        *FIXTURE["paraphrase_corpus"]["sensitive_questions"],
     ]
 
 
@@ -45,13 +46,41 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 self.assertTrue(is_review_sensitive_question(label))
                 self.assertIsNone(match_answer_question(label, label))
                 self.assertIsNone(match_answer_question(label.upper(), label))
-        for label in FIXTURE["ordinary_questions"]:
+        for label in [*FIXTURE["ordinary_questions"],
+                      *FIXTURE["paraphrase_corpus"]["ordinary_questions"]]:
             with self.subTest(label=label):
                 self.assertFalse(is_sensitive_question(label))
                 self.assertFalse(is_review_sensitive_question(label))
                 self.assertEqual(match_answer_question(label, label), {
                     "method": "EXACT_NORMALIZATION", "score": 1.0,
                 })
+
+    def test_synthetic_paraphrase_corpus_measures_fail_closed_recall_and_false_holds(self):
+        corpus = FIXTURE["paraphrase_corpus"]
+        sensitive = corpus["sensitive_questions"]
+        ordinary = corpus["ordinary_questions"]
+        held_sensitive = sum(is_review_sensitive_question(label) for label in sensitive)
+        held_ordinary = sum(is_review_sensitive_question(label) for label in ordinary)
+        recall = held_sensitive / len(sensitive)
+        false_hold_rate = held_ordinary / len(ordinary)
+        self.assertEqual((len(sensitive), held_sensitive), (25, 25),
+                         f"sensitive recall {held_sensitive}/{len(sensitive)} ({recall:.1%})")
+        self.assertEqual((len(ordinary), held_ordinary), (20, 0),
+                         f"ordinary false holds {held_ordinary}/{len(ordinary)} ({false_hold_rate:.1%})")
+
+        for index, label in enumerate(sensitive):
+            with self.subTest(corpus="sensitive", label=label):
+                self.assertIsNone(match_answer_question(label, label))
+                result = build_preflight_result(
+                    {**PROFILE, "email": "fixture@example.test"}, ROUTE,
+                    questionnaire({
+                        "id": f"paraphrase-sensitive-{index}", "label": label,
+                        "required": True,
+                        "requirements": {"profile_paths": ["email"]},
+                    }), {"resume", "cover-letter"},
+                )
+                self.assertEqual(result["result"], "UNKNOWN", result)
+                self.assertEqual(result["mappings"], [])
 
     def test_base_main_sensitive_examples_stay_sensitive(self):
         examples = (

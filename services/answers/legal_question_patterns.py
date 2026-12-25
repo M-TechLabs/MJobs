@@ -30,6 +30,9 @@ _PATTERNS = {
     name: _compile_rule(pattern)
     for name, pattern in _RULES["patterns"].items()
 }
+_FALLBACK_SENSITIVE_SIGNALS = tuple(
+    _compile_rule(pattern) for pattern in _RULES.get("fallback_sensitive_signals", {}).values()
+)
 
 SENSITIVE_TERMS = _PATTERNS["sensitive_terms"]
 AGE_QUESTION = _PATTERNS["age"]
@@ -64,4 +67,5 @@ def matches_legal_question_wording(value: object) -> bool:
         or CRIMINAL_HISTORY_QUESTION.search(value)
         or NON_COMPETE_QUESTION.search(value)
         or LEGAL_OR_PRIVATE_QUESTION.search(value)
+        or any(pattern.search(value) for pattern in _FALLBACK_SENSITIVE_SIGNALS)
     )

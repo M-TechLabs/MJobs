@@ -29,6 +29,7 @@ const compileQuestionPattern = (pattern:string) => new RegExp(pattern.replaceAll
 const sharedSensitiveQuestion = compileQuestionPattern(legalQuestionClassifier.patterns.sensitive_terms);
 const sharedLegalQuestionPatterns = [
   ...Object.values(legalQuestionClassifier.legal_classes),
+  ...Object.values(legalQuestionClassifier.fallback_sensitive_signals ?? {}),
   ...Object.entries(legalQuestionClassifier.patterns)
     .filter(([name]) => name !== 'sensitive_terms')
     .map(([, pattern]) => pattern),
