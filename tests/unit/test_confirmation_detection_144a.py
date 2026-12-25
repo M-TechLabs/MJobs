@@ -142,12 +142,43 @@ def test_page_level_detection_fails_closed_for_negative_ambiguous_or_invalid_tex
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        "Your application has not yet been confirmed. Thank you for applying",
+        "Your application has not yet been confirmed. Application received.",
+        "Application received. Unfortunately, you were not selected.",
+        "Thank you for applying. We regret to inform you that the position was filled.",
+        "Thank you for applying for our newsletter!",
+        "Thank you for applying to our newsletter. Confirmation ID: MOCK-144-ref",
+        "Newsletter: Application received? Learn more.",
+        "FAQ: What does Application received mean? Thank you for applying.",
+        "Frequently asked questions: How do I find my confirmation ID? "
+        "Application reference: MOCK-144-ref",
+        "Frequently asked questions: Application received means your application "
+        "was submitted. Thank you for applying.",
+        "Help article: Your confirmation ID appears after you submit. "
+        "Application reference: MOCK-144-ref",
+        "This page means your application was received. Application received.",
+        "Thank you for applying for our updates.",
+        "Application received? Check your email.",
+        "How do I know my application was received?",
+        "You will receive an email confirmation after you apply. "
+        "Application received. Application reference: MOCK-144-ref",
+    ],
+)
+def test_negated_refusal_newsletter_and_faq_pages_are_not_confirmed(text):
+    assert detect_confirmation_indicators(text) == ()
+
+
+@pytest.mark.parametrize(
     ("text", "expected"),
     [
         ("Application reference: MOCK-144-ref", "MOCK-144-ref"),
         ("Confirmation ID: ABC-123", "ABC-123"),
+        ("confirmation id:ABC-1", "ABC-1"),
         ("Confirmation number is REF_9", "REF_9"),
         ("Reference number ABC-9", "ABC-9"),
+        ("Reference: ABC-9", "ABC-9"),
         ("Application reference is REF-123.", "REF-123"),
         (
             "Application reference: REF-1. Reference number: ref-1.",
@@ -199,6 +230,116 @@ def test_observed_reference_must_be_safe_and_present_as_a_whole_token():
         ) is None
 
 
+@pytest.mark.parametrize(
+    "token",
+    ["applying", "received", "confirmation", "application", "thank", "you",
+     "submitted", "status"],
+)
+def test_generic_reference_tokens_are_rejected_even_when_labelled(token):
+    text = f"Thank you for applying. Application reference: {token}"
+
+    assert extract_confirmation_reference(
+        f"Application reference: {token}", observed_reference=token
+    ) is None
+    assert extract_confirmation_reference(f"Application reference: {token}") is None
+    assert validate_confirmation_capture(
+        valid_capture(confirmation_text=text, reference_number=token),
+        observed_reference=token,
+    ) is None
+    assert extract_confirmation_capture(
+        text,
+        confirmation_url=CONFIRMATION_URL,
+        timestamp=TIMESTAMP,
+        observed_reference=token,
+    ) is None
+
+
+def test_unlabelled_or_missing_observed_reference_is_rejected():
+    unlabelled = "Thank you for applying. MOCK-144-ref"
+    assert extract_confirmation_reference(
+        unlabelled, observed_reference=REFERENCE
+    ) is None
+    assert validate_confirmation_capture(
+        valid_capture(confirmation_text=unlabelled), observed_reference=REFERENCE
+    ) is None
+    assert validate_confirmation_capture(valid_capture()) is None
+    assert validate_confirmation_capture(
+        valid_capture(), observed_reference=None
+    ) is None
+    assert extract_confirmation_capture(
+        PAGE_TEXT,
+        confirmation_url=CONFIRMATION_URL,
+        timestamp=TIMESTAMP,
+        observed_reference=None,
+    ) is None
+
+
+def test_overlong_reference_token_is_not_truncated():
+    token128 = "MOCK-1" + "A" * 122
+    token129 = token128 + "B"
+    assert len(token128) == 128
+    assert len(token129) == 129
+    for suffix in ("", "."):
+        text = f"Application reference: {token129}{suffix}"
+        assert extract_confirmation_reference(
+            text, observed_reference=token128
+        ) is None
+        assert extract_confirmation_reference(text) is None
+        assert validate_confirmation_capture(
+            valid_capture(confirmation_text=text, reference_number=token128),
+            observed_reference=token128,
+        ) is None
+        assert extract_confirmation_capture(
+            f"Thank you for applying. {text}",
+            confirmation_url=CONFIRMATION_URL,
+            timestamp=TIMESTAMP,
+            observed_reference=token128,
+        ) is None
+
+
+def test_concatenated_confirmation_id_label_does_not_match_a_reference():
+    assert extract_confirmation_reference(
+        "confirmation idABC-1", observed_reference="ABC-1"
+    ) is None
+    assert extract_confirmation_reference(
+        "confirmation idABC-1", observed_reference="ABC"
+    ) is None
+    text = "Thank you for applying. confirmation idABC-1"
+    assert validate_confirmation_capture(
+        valid_capture(confirmation_text=text, reference_number="ABC-1"),
+        observed_reference="ABC-1",
+    ) is None
+    assert extract_confirmation_capture(
+        text,
+        confirmation_url=CONFIRMATION_URL,
+        timestamp=TIMESTAMP,
+        observed_reference="ABC-1",
+    ) is None
+
+
+def test_conflicting_labelled_references_are_ambiguous_and_not_confirmed():
+    text = (
+        "Thank you for applying. Application received. "
+        "Application reference: MOCK-144-ref. Confirmation ID: OTHER-999."
+    )
+    assert detect_confirmation_indicators(text) == (
+        "thank you for applying", "application received", "application reference",
+        "confirmation id",
+    )
+    assert extract_confirmation_reference(
+        text, observed_reference=REFERENCE
+    ) is None
+    assert validate_confirmation_capture(
+        valid_capture(confirmation_text=text), observed_reference=REFERENCE
+    ) is None
+    assert extract_confirmation_capture(
+        text,
+        confirmation_url=CONFIRMATION_URL,
+        timestamp=TIMESTAMP,
+        observed_reference=REFERENCE,
+    ) is None
+
+
 def test_validate_capture_preserves_all_four_fields_and_tolerates_extra_receipt_keys():
     record = valid_capture(
         application_id="app-1",
@@ -228,7 +369,9 @@ def test_validate_capture_preserves_all_four_fields_and_tolerates_extra_receipt_
 def test_missing_capture_field_fails_closed(field):
     record = valid_capture()
     del record[field]
-    assert validate_confirmation_capture(record) is None
+    assert validate_confirmation_capture(
+        record, observed_reference=REFERENCE
+    ) is None
 
 
 @pytest.mark.parametrize(
@@ -241,7 +384,9 @@ def test_missing_capture_field_fails_closed(field):
     ],
 )
 def test_non_mapping_or_incomplete_capture_fails_closed(record):
-    assert validate_confirmation_capture(record) is None
+    assert validate_confirmation_capture(
+        record, observed_reference=REFERENCE
+    ) is None
 
 
 @pytest.mark.parametrize(
@@ -261,7 +406,9 @@ def test_non_mapping_or_incomplete_capture_fails_closed(record):
     ],
 )
 def test_invalid_capture_timestamp_fails_closed(timestamp):
-    assert validate_confirmation_capture(valid_capture(timestamp=timestamp)) is None
+    assert validate_confirmation_capture(
+        valid_capture(timestamp=timestamp), observed_reference=REFERENCE
+    ) is None
 
 
 @pytest.mark.parametrize(
@@ -274,7 +421,9 @@ def test_invalid_capture_timestamp_fails_closed(timestamp):
     ],
 )
 def test_valid_timezone_aware_capture_timestamp_is_preserved(timestamp):
-    capture = validate_confirmation_capture(valid_capture(timestamp=timestamp))
+    capture = validate_confirmation_capture(
+        valid_capture(timestamp=timestamp), observed_reference=REFERENCE
+    )
     assert capture is not None
     assert capture["timestamp"] == timestamp
 
@@ -289,30 +438,65 @@ def test_valid_timezone_aware_capture_timestamp_is_preserved(timestamp):
         "javascript:alert(1)",
         "https://user:pass@example.test/thanks",
         "http://127.0.0.1:8765/ats/submit/role-144 ",
+        " http://127.0.0.1:8765/ats/submit/role-144",
+        "http://127.0.0.1:8765/ats/submit/role 144",
+        "http://127.0.0.1:8765/ats/submit/role-144\t",
+        "http://127.0.0.1:8765/ats/submit/role-144\n",
+        "http://127.0.0.1:8765/ats/submit/role-144\r\nX: injected",
+        "http://127.0.0.1:8765/ats/submit/role-144\u00a0",
+        "http://127.0.0.1:8765\\@example.test/thanks",
         "not a url",
         "https:///missing-host",
     ],
 )
 def test_invalid_capture_url_fails_closed(url):
-    assert validate_confirmation_capture(valid_capture(confirmation_url=url)) is None
+    assert validate_confirmation_capture(
+        valid_capture(confirmation_url=url), observed_reference=REFERENCE
+    ) is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:8765/ats/submit/role 144",
+        "http://127.0.0.1:8765/ats/submit/role-144\r\nLocation: https://example.test",
+        "http://127.0.0.1:8765/ats/submit/role-144\n",
+        "http://127.0.0.1:8765/ats/submit/role-144\t",
+    ],
+)
+def test_control_or_whitespace_url_is_not_confirmed(url):
+    assert extract_confirmation_capture(
+        PAGE_TEXT,
+        confirmation_url=url,
+        timestamp=TIMESTAMP,
+        observed_reference=REFERENCE,
+    ) is None
 
 
 def test_allowed_url_predicate_must_explicitly_allow_the_confirmation_url():
     assert validate_confirmation_capture(
-        valid_capture(), allowed_url=lambda url: url == CONFIRMATION_URL
+        valid_capture(), observed_reference=REFERENCE,
+        allowed_url=lambda url: url == CONFIRMATION_URL
     ) is not None
     assert validate_confirmation_capture(
-        valid_capture(), allowed_url=lambda url: False
+        valid_capture(), observed_reference=REFERENCE,
+        allowed_url=lambda url: False
     ) is None
     assert validate_confirmation_capture(
-        valid_capture(), allowed_url=lambda url: "yes"
+        valid_capture(), observed_reference=REFERENCE,
+        allowed_url=lambda url: "yes"
     ) is None
 
     def fail(url):
         raise RuntimeError("lookup failed")
 
-    assert validate_confirmation_capture(valid_capture(), allowed_url=fail) is None
-    assert validate_confirmation_capture(valid_capture(), allowed_url="not-callable") is None
+    assert validate_confirmation_capture(
+        valid_capture(), observed_reference=REFERENCE, allowed_url=fail
+    ) is None
+    assert validate_confirmation_capture(
+        valid_capture(), observed_reference=REFERENCE,
+        allowed_url="not-callable"
+    ) is None
 
 
 @pytest.mark.parametrize(
@@ -329,7 +513,9 @@ def test_allowed_url_predicate_must_explicitly_allow_the_confirmation_url():
     ],
 )
 def test_capture_text_requires_positive_bounded_confirmation_indicator(text):
-    assert validate_confirmation_capture(valid_capture(confirmation_text=text)) is None
+    assert validate_confirmation_capture(
+        valid_capture(confirmation_text=text), observed_reference=REFERENCE
+    ) is None
 
 
 @pytest.mark.parametrize(
@@ -347,13 +533,13 @@ def test_capture_text_requires_positive_bounded_confirmation_indicator(text):
 )
 def test_capture_reference_must_be_safe_and_present_in_text(reference):
     assert validate_confirmation_capture(
-        valid_capture(reference_number=reference)
+        valid_capture(reference_number=reference), observed_reference=REFERENCE
     ) is None
 
 
 def test_capture_reference_must_match_supplied_observed_reference():
     assert validate_confirmation_capture(
-        valid_capture(), observed_reference="MOCK-other"
+        valid_capture(), observed_reference="MOCK-other-1"
     ) is None
     assert validate_confirmation_capture(
         valid_capture(), observed_reference=42
@@ -365,6 +551,7 @@ def test_extract_capture_from_page_text_returns_only_the_validated_four_fields()
         PAGE_TEXT,
         confirmation_url=CONFIRMATION_URL,
         timestamp=TIMESTAMP,
+        observed_reference=REFERENCE,
         allowed_url=lambda url: url == CONFIRMATION_URL,
     )
 
@@ -394,10 +581,12 @@ def test_extract_capture_from_page_text_returns_only_the_validated_four_fields()
 def test_extract_capture_fails_closed_on_any_invalid_or_missing_field(kwargs):
     allowed = kwargs.pop("allowed_url", None)
     page_text = kwargs.pop("page_text")
+    observed = (kwargs["observed_reference"]
+                if "observed_reference" in kwargs else REFERENCE)
     assert extract_confirmation_capture(
         page_text,
         confirmation_url=kwargs.get("confirmation_url", CONFIRMATION_URL),
         timestamp=kwargs.get("timestamp", TIMESTAMP),
-        observed_reference=kwargs.get("observed_reference"),
+        observed_reference=observed,
         allowed_url=allowed,
     ) is None

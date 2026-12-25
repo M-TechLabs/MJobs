@@ -1,9 +1,10 @@
 """Provider-neutral, fail-closed application confirmation detection and capture.
 
 Only harmless case, whitespace and typographic apostrophe differences are
-normalized. Detection across surrounding page text rejects negated, pending and
-failed outcomes so a vague message cannot be treated as a positive confirmation.
-Captured evidence is bounded and requires all four required fields.
+normalized. Detection across surrounding page text rejects negated, pending,
+failed, promotional and help-text outcomes so a vague message cannot be treated
+as a positive confirmation. Captured evidence is bounded, requires a labelled
+observed reference, and requires all four required fields.
 """
 
 from __future__ import annotations
@@ -48,39 +49,65 @@ _INDICATOR_PATTERNS = (
 )
 _NEGATIVE_CUES = re.compile(
     r"(?<![a-z0-9])(?:"
-    r"not\s+(?:been\s+|yet\s+)?received"
-    r"|no\s+application\s+received"
-    r"|have\s+not\s+(?:been\s+)?received"
-    r"|has\s+not\s+been\s+received"
-    r"|haven't\s+received|hasn't\s+received"
-    r"|did\s+not\s+receive|didn't\s+receive"
-    r"|could\s+not\s+confirm|couldn't\s+confirm"
-    r"|cannot\s+confirm|can't\s+confirm"
-    r"|unable\s+to\s+confirm"
-    r"|not\s+confirmed|unconfirmed"
-    r"|confirmation\s+(?:id|number|no\.?)\s+(?:not\s+found|unavailable|invalid|missing)"
-    r"|confirmation\s+id\s+not\s+found"
-    r"|confirmation\s+id\s+unavailable"
+    # Explicit negation, refusal, failure, rejection or pending results.
+    r"not(?:\s+yet)?(?:\s+been)?\s+(?:received|confirmed|submitted|accepted|selected|successful|chosen|hired)"
+    r"|no\s+(?:application|submission)\s+(?:received|found)"
+    r"|no\s+confirmation|never\s+(?:received|confirmed)"
+    r"|cannot\s+(?:confirm|be\s+confirmed)|can't\s+(?:confirm|be\s+confirmed)"
+    r"|could\s+not\s+confirm|couldn't\s+confirm|unable\s+to\s+confirm"
+    r"|not\s+a\s+confirmation|isn't\s+a\s+confirmation|unconfirmed"
+    r"|unfortunately|regret(?:tably)?|rejected|declined|unsuccessful|failed"
+    r"|no\s+longer\s+(?:under\s+consideration|being\s+considered)"
+    r"|not\s+moving\s+forward|position\s+(?:has\s+been\s+)?filled"
+    r"|application\s+(?:failed|unsuccessful|not\s+submitted|declined|rejected|closed)"
     r"|submission\s+(?:failed|unsuccessful|not\s+submitted|error)"
-    r"|application\s+(?:failed|unsuccessful|not\s+submitted)"
-    r"|still\s+being\s+processed"
-    r"|pending|try\s+again|failed|unsuccessful|not\s+found|unavailable|invalid"
+    r"|still\s+being\s+processed|still\s+under\s+review|in\s+progress"
+    r"|pending|try\s+again|not\s+found|unavailable|invalid"
+    # Promotional, newsletter, help/FAQ and instructional text contexts.
+    r"|newsletter|subscribe|subscription|unsubscribe|marketing|promotional|alerts|updates"
+    r"|faq|q&a|frequently\s+asked|questions\s+and\s+answers"
+    r"|help\s+(?:center|article|page|topic|desk)|guides?|tutorials?|documentation"
+    r"|means|definitions?|explanations?|examples?|samples?|templates?|articles?"
+    r"|what\s+does|what\s+if|what\s+happens|how\s+do|how\s+can|how\s+to"
+    r"|when\s+will|where\s+(?:can|do|is)|why\s+(?:is|did|do)"
+    r"|if\s+you\s+(?:have|are|were|did|do|applied|see)|when\s+you\s+see"
+    r"|you\s+see\s+this|learn\s+more|for\s+more\s+information"
+    r"|you\s+will\s+(?:receive|get|see)\s+an?\s+(?:email|confirmation)"
+    r"|should\s+receive\s+an?\s+(?:email|confirmation)"
+    r"|after\s+you\s+(?:submit|apply)|once\s+you\s+(?:submit|apply)"
+    r"|check\s+your\s+(?:email|spam|inbox)"
     r")(?![a-z0-9])"
 )
-_REFERENCE_LABEL = re.compile(
+_REFERENCE_LABEL_PREFIX = (
     r"(?<![a-z0-9])(?:"
-    r"confirmation\s+(?:id|number|no\.?|code|#)"
-    r"|application\s+(?:reference(?:\s+number)?|id|number|code)"
+    r"confirmation\s+(?:id|number|no\.?|code|reference|#)"
+    r"|application\s+(?:reference(?:\s+number)?|id|number|code|ref)"
     r"|reference\s+(?:number|id|no\.?|code|#)"
-    r")\s*(?:is\s+|[:=#\-]\s*)?"
-    r"([A-Za-z0-9][A-Za-z0-9_-]{0,127})",
+    r"|reference(?=\s*[:=#-])"
+    r")(?![a-z0-9])"
+)
+_REFERENCE_SEPARATOR = r"(?:\s*[:=#-]\s*|\s+(?:is\s+)?)"
+_REFERENCE_LABEL = re.compile(
+    _REFERENCE_LABEL_PREFIX + _REFERENCE_SEPARATOR
+    + r"([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?![A-Za-z0-9_-])(?!\.[a-z0-9])",
     re.IGNORECASE,
 )
-_REFERENCE_STOPWORDS = frozenset({
-    "a", "above", "an", "application", "be", "below", "confirmation", "failed",
-    "here", "id", "invalid", "is", "missing", "no", "none", "not", "null",
-    "number", "pending", "provided", "reference", "required", "sent", "shown",
-    "the", "to", "unavailable", "will", "your",
+_OVERLONG_REFERENCE_LABEL = re.compile(
+    _REFERENCE_LABEL_PREFIX + _REFERENCE_SEPARATOR
+    + r"([A-Za-z0-9][A-Za-z0-9_-]{128,})",
+    re.IGNORECASE,
+)
+_GENERIC_REFERENCE_TOKENS = frozenset({
+    "a", "above", "alerts", "an", "and", "application", "applications",
+    "applying", "be", "below", "code", "company", "complete", "completed",
+    "confirm", "confirmation", "confirmed", "data", "detail", "details", "email",
+    "failed", "for", "here", "id", "information", "invalid", "is", "it", "job",
+    "message", "missing", "no", "none", "not", "null", "number", "offers", "or",
+    "page", "pending", "please", "position", "provided", "receive", "received",
+    "reference", "required", "role", "screen", "sent", "shown", "status", "step",
+    "steps", "submit", "submitted", "success", "successfully", "team", "thank",
+    "thanks", "thankyou", "that", "the", "this", "to", "unavailable", "updates",
+    "welcome", "will", "with", "you", "your",
 })
 
 
@@ -109,13 +136,16 @@ def detect_confirmation_indicators(text: object) -> tuple[str, ...]:
     """Return the recognized indicators present in bounded confirmation page text.
 
     Bounded matching tolerates surrounding page text and punctuation, but fails
-    closed for negated, pending, failed or ambiguous evidence. The canonical
-    indicators are returned in first-appearance order.
+    closed for negated, pending, failed, promotional, help/FAQ, interrogative or
+    ambiguous evidence. The canonical indicators are returned in first-appearance
+    order.
     """
     collapsed = _bounded_text(text)
     if collapsed is None:
         return ()
     normalized = collapsed.casefold()
+    if "?" in normalized or "\u00bf" in normalized:
+        return ()
     if _NEGATIVE_CUES.search(normalized):
         return ()
     found = []
@@ -127,42 +157,59 @@ def detect_confirmation_indicators(text: object) -> tuple[str, ...]:
     return tuple(indicator for _, indicator in found)
 
 
+def _is_plausible_reference(token: object) -> bool:
+    if not isinstance(token, str) or not _REFERENCE.fullmatch(token):
+        return False
+    if token.casefold() in _GENERIC_REFERENCE_TOKENS:
+        return False
+    return any(char.isdigit() for char in token) or "-" in token or "_" in token
+
+
+def _labelled_reference(collapsed: str) -> tuple[str | None, bool]:
+    """Return one labelled reference, or ``(None, True)`` when ambiguous/invalid."""
+    if _OVERLONG_REFERENCE_LABEL.search(collapsed):
+        return None, True
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for match in _REFERENCE_LABEL.finditer(collapsed):
+        token = match.group(1)
+        if not _is_plausible_reference(token):
+            return None, True
+        key = token.casefold()
+        if key not in seen:
+            seen.add(key)
+            candidates.append(token)
+        if len(candidates) > 1:
+            return None, True
+    if not candidates:
+        return None, False
+    return candidates[0], False
+
+
 def extract_confirmation_reference(
     text: object, *, observed_reference: object = None,
 ) -> str | None:
-    """Extract one bounded reference number bound to the confirmation text.
+    """Extract one bounded, labelled reference bound to the confirmation text.
 
-    A caller-supplied observed reference must be a safe reference token that
-    appears in the text. Otherwise, a single labeled reference is extracted;
-    missing or conflicting references fail closed.
+    A caller-supplied observed reference must be a plausible reference token and
+    must match a single labelled reference in the text. Missing, generic,
+    overlong, conflicting or unlabelled references fail closed.
     """
     collapsed = _bounded_text(text)
     if collapsed is None:
         return None
+    labelled, invalid = _labelled_reference(collapsed)
+    if invalid:
+        return None
     if observed_reference is not None:
-        if (not isinstance(observed_reference, str)
-                or not _REFERENCE.fullmatch(observed_reference)):
+        if not _is_plausible_reference(observed_reference) or labelled is None:
             return None
-        normalized = collapsed.casefold()
-        token = observed_reference.casefold()
-        pattern = re.compile(
-            r"(?<![a-z0-9_-])" + re.escape(token)
-            + r"(?![a-z0-9_-])(?!\.[a-z0-9])"
-        )
-        return observed_reference if pattern.search(normalized) else None
-    candidates: list[str] = []
-    seen: set[str] = set()
-    for match in _REFERENCE_LABEL.finditer(collapsed):
-        candidate = match.group(1)
-        if candidate.casefold() in _REFERENCE_STOPWORDS:
-            continue
-        key = candidate.casefold()
-        if key not in seen:
-            seen.add(key)
-            candidates.append(candidate)
-        if len(candidates) > 1:
+        if labelled.casefold() != observed_reference.casefold():
             return None
-    return candidates[0] if candidates else None
+        return observed_reference
+    if labelled is None or not _is_plausible_reference(labelled):
+        return None
+    return labelled
 
 
 def validate_confirmation_capture(
@@ -172,10 +219,11 @@ def validate_confirmation_capture(
     """Validate and return the four required captured confirmation fields.
 
     The timestamp must be an ISO-8601 instant with a timezone, the URL must be
-    an allowed credential-free HTTP(S) URL, the bounded text must contain a
-    positive confirmation indicator, and the reference number must be a safe
-    token present in the text. Any missing, malformed or unsupported field
-    fails closed.
+    an allowed credential-free HTTP(S) URL without whitespace or control
+    characters, the bounded text must contain a positive confirmation indicator
+    and a labelled reference, and the reference number must be a plausible
+    observed token bound to the labelled text reference. Any missing, malformed,
+    generic, ambiguous or unsupported field fails closed.
     """
     if not isinstance(record, Mapping):
         return None
@@ -204,7 +252,9 @@ def validate_confirmation_capture(
         return None
     if (not isinstance(confirmation_url, str)
             or not 1 <= len(confirmation_url) <= _MAX_URL_LENGTH
-            or confirmation_url != confirmation_url.strip()):
+            or confirmation_url != confirmation_url.strip()
+            or any(char.isspace() or ord(char) < 0x20 or ord(char) == 0x7f
+                   or char == "\\" for char in confirmation_url)):
         return None
     try:
         parts = urlsplit(confirmation_url)
@@ -221,11 +271,8 @@ def validate_confirmation_capture(
                 return None
         except Exception:
             return None
-    if (not isinstance(reference, str)
-            or not _REFERENCE.fullmatch(reference)):
-        return None
-    if observed_reference is not None and (
-            not isinstance(observed_reference, str)
+    if (not _is_plausible_reference(reference)
+            or not _is_plausible_reference(observed_reference)
             or reference != observed_reference):
         return None
     if extract_confirmation_reference(
@@ -246,7 +293,13 @@ def extract_confirmation_capture(
     observed_reference: object = None,
     allowed_url: Callable[[str], object] | None = None,
 ) -> dict | None:
-    """Detect an indicator and extract a validated four-field capture from a page."""
+    """Detect an indicator and extract a validated four-field capture from a page.
+
+    The observed reference is mandatory and must match a single labelled
+    reference in the bounded page text.
+    """
+    if not _is_plausible_reference(observed_reference):
+        return None
     if not detect_confirmation_indicators(page_text):
         return None
     reference = extract_confirmation_reference(

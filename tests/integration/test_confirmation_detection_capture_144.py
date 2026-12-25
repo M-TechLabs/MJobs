@@ -129,6 +129,34 @@ class ConfirmationDetectionCaptureTests(unittest.TestCase):
         missing_reference = {key: value for key, value in base.items()
                              if key != "reference_number"}
         assert_refused(missing_reference, "missing-ref-1")
+        assert_refused({**base, "confirmation_text": (
+            "Your application has not yet been confirmed. Thank you for applying. "
+            "Application reference: MOCK-capture-144"
+        )}, "not-yet-confirmed-1")
+        assert_refused({**base, "confirmation_text": (
+            "Application received. Unfortunately, you were not selected. "
+            "Application reference: MOCK-capture-144"
+        )}, "not-selected-1")
+        assert_refused({**base, "confirmation_text": (
+            "Thank you for applying to our newsletter. "
+            "Application reference: MOCK-capture-144"
+        )}, "newsletter-1")
+        assert_refused({**base, "confirmation_text": (
+            "FAQ: What does Application received mean? "
+            "Application reference: MOCK-capture-144"
+        )}, "faq-1")
+        assert_refused({
+            **base,
+            "reference_number": "applying",
+            "confirmation_text": "Thank you for applying. Application reference: applying",
+        }, "generic-ref-1")
+        assert_refused({**base, "confirmation_text": (
+            "Thank you for applying. Application received. MOCK-capture-144"
+        )}, "unlabelled-ref-1")
+        assert_refused({**base, "confirmation_text": (
+            "Thank you for applying. Application reference: MOCK-capture-144. "
+            "Confirmation ID: OTHER-999."
+        )}, "ambiguous-ref-1")
 
     def test_surrounding_page_text_capture_is_accepted_via_provider_neutral_detector(self):
         receipt = {
