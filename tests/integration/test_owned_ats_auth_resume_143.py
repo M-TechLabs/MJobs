@@ -22,7 +22,10 @@ from services.applications.manual_auth import _manual_login_url, _resolve_auth_a
 from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 from services.discovery.pipeline import MockClient, discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_owned_ats_execution import execute_native_operation, run_native
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -39,6 +42,7 @@ def test_native_auth_barrier_persists_progress_allows_manual_signin_lookup_and_r
         profile = deepcopy(PROFILE)
         for row in profile["answers"]:
             row["question"] = MOCK_ANSWER_SLOTS[row["id"]]
+        profile = profile_with_exact_country_marked_ordinary(profile)
         store.save_profile(profile)
 
         state = {"auth_expired": False, "posts": 0}

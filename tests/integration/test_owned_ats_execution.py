@@ -17,7 +17,10 @@ from packages.persistence.store import Store
 from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -103,6 +106,7 @@ def native_application(tmp_path, request):
         profile = deepcopy(PROFILE)
         for row in profile["answers"]:
             row["question"] = MOCK_ANSWER_SLOTS[row["id"]]
+        profile = profile_with_exact_country_marked_ordinary(profile)
         store.save_profile(profile)
         faults = {"posts": 0}
         server_app = create_mock_app(tmp_path / "receipts.json", scenario="native-" + request.param)

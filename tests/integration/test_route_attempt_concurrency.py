@@ -23,7 +23,10 @@ from services.applications import attempt_history as history
 from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.operations import OperationControlUnavailable, recover_expired
 from workers.tasks import execute_operation
@@ -69,6 +72,7 @@ class RouteAttemptConcurrencyTests(unittest.TestCase):
         for profile_id in ('fixture', 'fixture-other'):
             profile = deepcopy(PROFILE)
             profile['id'] = profile_id
+            profile = profile_with_exact_country_marked_ordinary(profile)
             self.store.save_profile(profile)
             discover(self.store, self.origin, profile_id)
         # Verify once after all discovery: verification rewrites posting sources,

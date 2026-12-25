@@ -18,7 +18,10 @@ from services.documents.errors import PreparationError
 from workers.operation_log_context import resolve_operation_log_context
 from workers.operations import OperationCancelled
 from workers.structured_logging import log_operation_finished
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
@@ -32,7 +35,7 @@ class OperationLogContextTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'context.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(PROFILE)
+        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
         self.server = fixture_server()
         self.origin = self.server.__enter__()
         discover(self.store, self.origin, "fixture")

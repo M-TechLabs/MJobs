@@ -21,7 +21,10 @@ from services.applications.mock_adapter import apply_mock
 from services.applications.preflight import build_preflight_result, persist_preflight, questionnaire_fingerprint
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -38,7 +41,7 @@ class MockDynamicReviewTests(unittest.TestCase):
         profile["answers"].append({"id": "state", "question": "State or province",
             "text": "Oklahoma", "source": "fictional-test-profile", "verified": True,
             "user_approved": True, "confidence": 100})
-        self.store.save_profile(profile)
+        self.store.save_profile(profile_with_exact_country_marked_ordinary(profile))
         self.fixture = fixture_server()
         self.origin = self.fixture.__enter__()
         discover(self.store, self.origin, "fixture")

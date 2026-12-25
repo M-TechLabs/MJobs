@@ -82,6 +82,7 @@ def exercise(report, root, timeout):
         from services.discovery.sources.registry import source_adapter
         from services.applications.mock_adapter import apply_mock
         from tests.integration.test_spine import PROFILE
+        from tests.answer_review_fixtures import profile_with_exact_country_marked_ordinary
         from tests.integration.verified_company_fixture import verify_job_company
         from workers.tasks import execute_operation
 
@@ -115,7 +116,10 @@ def exercise(report, root, timeout):
         store = Store(db)
         store.migrate()
         store.bind_workspace_mode("FIXTURE")
-        profile = dict(PROFILE, id="verification-" + report["invocation_id"])
+        # This readiness fixture tests a successful local dry run, not the
+        # Country hold; model the explicit exact-wording owner mark in its profile.
+        profile = profile_with_exact_country_marked_ordinary(
+            dict(PROFILE, id="verification-" + report["invocation_id"]))
         receipt_file = root / "receipts.json"
         with fixture_server(receipt_file=receipt_file) as origin:
             require(urlsplit(origin).hostname == "127.0.0.1", "fixture must bind loopback")

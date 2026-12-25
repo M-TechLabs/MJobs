@@ -16,7 +16,10 @@ from packages.persistence.store import Store
 from services.applications.browser_profiles import BrowserProfileUnsafe
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -34,7 +37,7 @@ class MockBrowserProfileRefusalTests(unittest.TestCase):
         self.addCleanup(self.store.engine.dispose)
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(dict(PROFILE))
+        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
         discover(self.store, self.fixture, "fixture")
         verify_discovered_jobs(self.store)
         job = self.store.jobs("fixture")[0]
